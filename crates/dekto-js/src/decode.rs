@@ -1,0 +1,3989 @@
+use dekto_core::{
+    Accessibility, AccessibilityRole, AccessibilityState, AccessibilityText, AccessibilityValue,
+    Acknowledgement, Batch, Checked, Color, Finite, FocusGroup, FocusGroupActivation,
+    FocusGroupOrientation, ItemExtent, Kind, Layer, Length, ListAxis, ListConfig,
+    MAX_ACCESSIBILITY_TEXT_BYTES, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, ModalLayer,
+    NodeId, NonNegative, Op, Overlay, Overscan, Patch, PopoverAlign, PopoverAnchor,
+    PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, PropsPatch, Scroll,
+    SignedLength, TextInputPatch, TextSelection, ValueError, editing::Utf16Offset,
+};
+use rquickjs::{Atom, Ctx, Object, Persistent, Value};
+
+// Paths the host bench resolves too: it includes this file with `#[path]`.
+#[path = "decode/style_values.rs"]
+mod style_values;
+
+use style_values::direction;
+
+#[path = "decode/layer_values.rs"]
+mod layer_values;
+
+use layer_values::{
+    layer_animation, popover_align, popover_initial_focus, popover_navigation, popover_side,
+};
+
+/// The keys of one scan list that an object carries, one bit per key in list order.
+/// By convention decoders take single-key values only from `scan_list!`, which derives
+/// each bit from the key's place in the list, so no presence test names a bit by
+/// number; only the scan machinery (`scan_object`, `fields_object`) works on places.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Presence(u64);
+
+impl Presence {
+    /// The widest scan list a mask can describe.
+    const BITS: usize = u64::BITS as usize;
+
+    /// The bit of the key at `position` in its list. `scan_list!` calls it in a
+    /// constant, so a position past the mask fails compilation.
+    const fn at(position: u32) -> Self {
+        Self(1 << position)
+    }
+
+    /// The keys of both sets.
+    const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether any key of `keys` is present; for one key, whether it is present.
+    const fn has(self, keys: Self) -> bool {
+        self.0 & keys.0 != 0
+    }
+
+    /// Whether no key of `keys` is present; for one key, whether it is absent.
+    const fn lacks(self, keys: Self) -> bool {
+        self.0 & keys.0 == 0
+    }
+
+    /// Whether every key of `keys` is present.
+    const fn has_all(self, keys: Self) -> bool {
+        self.0 & keys.0 == keys.0
+    }
+
+    /// Whether no key outside `keys` is present.
+    const fn only(self, keys: Self) -> bool {
+        self.0 & !keys.0 == 0
+    }
+
+    /// The present keys that are also in `keys`.
+    const fn intersection(self, keys: Self) -> Self {
+        Self(self.0 & keys.0)
+    }
+
+    /// The present keys that are not in `keys`.
+    const fn without(self, keys: Self) -> Self {
+        Self(self.0 & !keys.0)
+    }
+
+    /// How many keys are present.
+    const fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+}
+
+/// Declares the scan list of one object shape: a module holding its keys in scan order
+/// (`keys`, the slice `scan` takes) and one `Presence` constant per key, named after
+/// it, whose bit is the key's place in the list. Both come from the one list, so
+/// inserting a key cannot re-map another key's bit. A repeated key is a duplicate
+/// definition and a list wider than the mask fails const evaluation, so no two keys
+/// share a bit. `name: prefix { .. }` also checks at compile time that the list begins
+/// with every key of `prefix` in the same order, so code shared between shapes may
+/// test the prefix's bits on this list's presence.
+macro_rules! scan_list {
+    ($name:ident $(: $prefix:ident)? { $($key:ident),+ $(,)? }) => {
+        mod $name {
+            use super::{Atom, Keys, Persistent, Presence};
+
+            /// The place of each key in the list.
+            #[allow(non_camel_case_types, reason = "each place is named after its wire key")]
+            #[repr(u32)]
+            enum Place {
+                $($key,)+
+            }
+
+            /// The wire keys, in scan order.
+            pub(super) const NAMES: [&str; [$(stringify!($key)),+].len()] =
+                [$(stringify!($key)),+];
+
+            const _: () = assert!(
+                NAMES.len() <= Presence::BITS,
+                "a scan list must fit the presence mask"
+            );
+
+            $(
+                const _: () = assert!(
+                    super::starts_with(&NAMES, &super::$prefix::NAMES),
+                    "a scan list must begin with its prefix's keys, in order"
+                );
+            )?
+
+            $(
+                #[allow(
+                    non_upper_case_globals,
+                    reason = "a presence bit is named after its wire key"
+                )]
+                #[allow(dead_code, reason = "a required key is read without a presence test")]
+                pub(super) const $key: Presence = Presence::at(Place::$key as u32);
+            )+
+
+            /// The interned keys, in scan order, for `scan`.
+            #[allow(dead_code, reason = "a list that only serves as a prefix is never scanned")]
+            pub(super) fn keys(keys: &Keys) -> [&Persistent<Atom<'static>>; NAMES.len()] {
+                [$(&keys.$key),+]
+            }
+        }
+    };
+}
+
+// Declared after `scan_list!`, which the style and declaration decoders use.
+#[path = "decode/style_object.rs"]
+mod style_object;
+
+#[path = "decode/view_declarations.rs"]
+mod view_declarations;
+
+/// Whether `list` begins with every name of `prefix`, in order; `scan_list!` asserts it
+/// in a constant.
+const fn starts_with(list: &[&str], prefix: &[&str]) -> bool {
+    match (list, prefix) {
+        (_, []) => true,
+        ([name, list @ ..], [expected, prefix @ ..]) => {
+            same_bytes(name.as_bytes(), expected.as_bytes()) && starts_with(list, prefix)
+        }
+        ([], [_, ..]) => false,
+    }
+}
+
+/// Byte equality usable in a constant.
+const fn same_bytes(left: &[u8], right: &[u8]) -> bool {
+    match (left, right) {
+        ([], []) => true,
+        ([left_byte, left @ ..], [right_byte, right @ ..]) => {
+            *left_byte == *right_byte && same_bytes(left, right)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Debug)]
+enum Segment {
+    Field(&'static str),
+    Index(usize),
+    Key(String),
+}
+
+#[derive(Debug)]
+pub(crate) enum Budget {
+    StringBytes,
+    ImageBytes,
+    BatchImageBytes,
+    TextBytes,
+    BatchTextBytes,
+    ArrayEntries,
+    BatchListMetadataEntries,
+}
+
+impl std::fmt::Display for Budget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::ImageBytes => "image_bytes",
+            Self::BatchImageBytes => "batch_image_bytes",
+            Self::StringBytes => "string bytes",
+            Self::TextBytes => "text_bytes",
+            Self::BatchTextBytes => "batch_text_bytes",
+            Self::ArrayEntries => "array entries",
+            Self::BatchListMetadataEntries => "batch_list_metadata_entries",
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Reason {
+    #[error(transparent)]
+    Menu(#[from] dekto_core::MenuBarError),
+    #[error(transparent)]
+    Alert(#[from] dekto_core::AlertValidationError),
+    #[error(transparent)]
+    Scroll(#[from] dekto_core::ScrollError),
+    #[error("expected {0}")]
+    Type(&'static str),
+    #[error(transparent)]
+    Multiline(#[from] dekto_core::MultilineError),
+    #[error(transparent)]
+    FocusGroup(#[from] dekto_core::FocusGroupError),
+    #[error("expected nonnegative safe integer")]
+    Integer,
+    #[error(transparent)]
+    Range(#[from] ValueError),
+    #[error(transparent)]
+    AccessibilityValue(#[from] dekto_core::AccessibilityValueError),
+    #[error("unknown field")]
+    UnknownField,
+    #[error("unknown variant")]
+    UnknownVariant,
+    #[error("{0} budget exceeded")]
+    Budget(Budget),
+    #[error("engine property/conversion exception: {0}")]
+    Engine(rquickjs::Error),
+    #[error("expected exactly one variant")]
+    VariantCount,
+    #[error("expected {0} tuple entries, got {1}")]
+    TupleLength(&'static str, usize),
+    #[error("missing required field")]
+    MissingField,
+}
+
+#[derive(Debug)]
+pub(crate) struct DecodeError {
+    path: Vec<Segment>,
+    reason: Reason,
+}
+
+impl std::error::Error for DecodeError {}
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, segment) in self.path.iter().rev().enumerate() {
+            match segment {
+                Segment::Field(name) => {
+                    if index != 0 {
+                        formatter.write_str(".")?;
+                    }
+                    formatter.write_str(name)?;
+                }
+                Segment::Key(name) => {
+                    if index != 0 {
+                        formatter.write_str(".")?;
+                    }
+                    formatter.write_str(name)?;
+                }
+                Segment::Index(index) => write!(formatter, "[{index}]")?,
+            }
+        }
+        if !self.path.is_empty() {
+            formatter.write_str(": ")?;
+        }
+        write!(formatter, "{}", self.reason)
+    }
+}
+
+fn fail(reason: Reason) -> DecodeError {
+    DecodeError {
+        path: Vec::new(),
+        reason,
+    }
+}
+
+trait At<T> {
+    fn field(self, name: &'static str) -> Result<T, DecodeError>;
+    fn index(self, index: usize) -> Result<T, DecodeError>;
+}
+
+impl<T> At<T> for Result<T, DecodeError> {
+    fn field(self, name: &'static str) -> Self {
+        self.map_err(|mut error| {
+            error.path.push(Segment::Field(name));
+            error
+        })
+    }
+
+    fn index(self, index: usize) -> Self {
+        self.map_err(|mut error| {
+            error.path.push(Segment::Index(index));
+            error
+        })
+    }
+}
+
+fn engine(error: rquickjs::Error) -> DecodeError {
+    fail(Reason::Engine(error))
+}
+
+fn persistent_key(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<Persistent<Atom<'static>>> {
+    Ok(Persistent::save(ctx, Atom::from_str(ctx.clone(), name)?))
+}
+
+/// Generates `Keys` and `Keys::new` from one list of wire keys. Each field is named
+/// after its wire key, so `stringify!` gives the string the engine interns.
+macro_rules! keys {
+    ($($name:ident),+ $(,)?) => {
+        /// The engine atoms of every wire key, interned once per context so decoding
+        /// compares atoms instead of strings.
+        pub(crate) struct Keys {
+            array_is_array: Persistent<rquickjs::Function<'static>>,
+            $($name: Persistent<Atom<'static>>,)+
+        }
+
+        impl Keys {
+            /// Interns every wire key and saves `Array.isArray`; fails only when the
+            /// engine does.
+            pub(crate) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
+                Ok(Self {
+                    array_is_array: Persistent::save(
+                        ctx,
+                        ctx.eval::<rquickjs::Function, _>("Array.isArray")?,
+                    ),
+                    $($name: persistent_key(ctx, stringify!($name))?,)+
+                })
+            }
+
+            /// The wire name of an interned key, for an error path. Compares every key,
+            /// and runs no engine code: an exception may be pending.
+            #[cold]
+            fn name(&self, key: &Persistent<Atom<'static>>) -> &'static str {
+                $(
+                    if self.$name == *key {
+                        return stringify!($name);
+                    }
+                )+
+                unreachable!("decoders read interned keys only")
+            }
+        }
+    };
+}
+
+keys! {
+    root,
+    title,
+    message,
+    buttons,
+    level,
+    accessibility,
+    role,
+    label,
+    hint,
+    tooltip,
+    state,
+    disabled,
+    selected,
+    checked,
+    expanded,
+    busy,
+
+    stepper,
+    set_stepper_value,
+    wraps,
+    date,
+    arrows,
+    autorepeat,
+    slider,
+    now,
+    min,
+    max,
+    step,
+    value_change,
+    slide,
+    track_color,
+    fill_color,
+    thumb_color,
+    activity_indicator,
+    animating,
+    image,
+    source,
+    request,
+    bundle,
+    file,
+    data,
+    resize_mode,
+    load_start,
+    load,
+    error,
+    row_metadata,
+    sticky,
+    index,
+    menu_bar,
+    window,
+    menu,
+    edited,
+    app_items,
+    menus,
+    standard,
+    items,
+    item,
+    shortcut,
+    key,
+    mods,
+    separator,
+    scroll_list,
+    view_position,
+    view_offset,
+    end,
+    list_rows,
+    windowed,
+    mounted,
+    splices,
+    count,
+    start,
+    at,
+    create,
+    patch,
+    append,
+    insert,
+    remove,
+    destroy,
+    set_slider_value,
+    set_input_state,
+    revision,
+    expected_revision,
+    selection,
+    anchor,
+    head,
+
+    version,
+    ops,
+    length,
+    op,
+    id,
+    kind,
+    props,
+    text,
+    parent,
+    child,
+    before,
+    view,
+    text_input,
+    default_value,
+    placeholder,
+    editable,
+    max_length_utf16,
+    value,
+    change_text,
+    multiline,
+    combobox,
+    button,
+    enter,
+    min_lines,
+    max_lines,
+    submit,
+    raw,
+    style,
+    focus_style,
+    focusable,
+    hover_style,
+    pressed_style,
+    hidden,
+    press,
+    context_menu,
+    selectable,
+    number_of_lines,
+    ellipsize_mode,
+    list,
+    window_drag,
+    drop,
+    files,
+    selected_style,
+    inactive_style,
+    split,
+    outline,
+    outline_row,
+    table,
+    table_cell,
+    chevron,
+    focus_entry,
+    toolbar,
+    bar,
+    space,
+    alternating,
+    column,
+    expandable,
+    split_pane,
+    thickness,
+    divider_color,
+    split_change,
+    drag,
+    divider_inset,
+    priority,
+    collapsible,
+    default_size,
+    default_collapsed,
+    set_split_pane,
+    size,
+    collapsed,
+    set_list_selection,
+    ranges,
+    allow_empty,
+    highlight,
+    mode,
+    drop_style,
+    reorder,
+    dropped,
+    live,
+    focus_group,
+    orientation,
+    wrap,
+    activation,
+    columns,
+    layer,
+    popover,
+    point,
+    side,
+    offset,
+    match_width,
+    navigation,
+    initial_focus,
+    node,
+    sheet,
+    modal,
+    animation,
+    open,
+    axis,
+    estimated_item_extent,
+    item_extent,
+    overscan,
+    scroll,
+    set,
+    points,
+    percent,
+    direction,
+    justify,
+    align,
+    flex_wrap,
+    align_content,
+    align_self,
+    aspect_ratio,
+    gap,
+    row_gap,
+    column_gap,
+    padding,
+    margin,
+    position,
+    inset,
+    width,
+    height,
+    min_width,
+    min_height,
+    max_width,
+    max_height,
+    basis,
+    grow,
+    shrink,
+    border_width,
+    border_radius,
+    font_size,
+    line_height,
+    background,
+    border_color,
+    color,
+    inactive_color,
+    opacity,
+    font_weight,
+    font_family,
+    font_style,
+    text_align,
+    text_decoration_line,
+    text_decoration_color,
+    overflow,
+    transition_duration,
+    transition_easing,
+    cursor,
+}
+
+/// Whether a props shape includes the View-only `scroll` key.
+#[derive(Clone, Copy)]
+enum Scrollable {
+    Yes,
+    No,
+}
+
+// The keys every props shape lists first, in this order: `common_props` reads these
+// bits on the presence of any shape that declares `common` as its prefix.
+scan_list! {
+    common {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+    }
+}
+
+// View props. The `common` keys come first; `common_props` also reads `scroll` and
+// `list` from this list when the shape is scrollable.
+scan_list! {
+    view: common {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+        scroll,
+        list,
+        accessibility,
+        layer,
+        context_menu,
+        focus_group,
+        drop,
+        drop_style,
+        selected_style,
+        split,
+        split_pane,
+        outline_row,
+        table,
+        table_cell,
+        window_drag,
+        chevron,
+        focus_entry,
+        inactive_style,
+        toolbar,
+    }
+}
+
+// Text props: View's shape without `scroll`, so a Text that names one fails as an
+// unknown field.
+scan_list! {
+    text: common {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+        accessibility,
+        context_menu,
+        selectable,
+        selected_style,
+        number_of_lines,
+        ellipsize_mode,
+        inactive_style,
+    }
+}
+
+// Every key a props patch may carry; 56 keys, so the mask is wider than 32 bits.
+scan_list! {
+    props_patch {
+        style,
+        hover_style,
+        pressed_style,
+        press,
+        hidden,
+        focus_style,
+        focusable,
+        scroll,
+        list,
+        default_value,
+        placeholder,
+        editable,
+        max_length_utf16,
+        value,
+        change_text,
+        submit,
+        source,
+        resize_mode,
+        load_start,
+        load,
+        error,
+        accessibility,
+        animating,
+        min,
+        max,
+        step,
+        disabled,
+        value_change,
+        slide,
+        track_color,
+        fill_color,
+        thumb_color,
+        layer,
+        multiline,
+        context_menu,
+        selectable,
+        focus_group,
+        drop,
+        drop_style,
+        selected_style,
+        split,
+        split_pane,
+        outline_row,
+        wraps,
+        autorepeat,
+        table,
+        table_cell,
+        number_of_lines,
+        ellipsize_mode,
+        window_drag,
+        combobox,
+        date,
+        chevron,
+        focus_entry,
+        inactive_style,
+        toolbar,
+    }
+}
+
+struct Decoder<'keys> {
+    keys: &'keys Keys,
+    text_left: usize,
+    image_left: usize,
+    metadata_left: std::cell::Cell<usize>,
+}
+
+fn object(value: Value<'_>) -> Result<Object<'_>, DecodeError> {
+    if value.is_array() || value.is_function() {
+        return Err(fail(Reason::Type("object")));
+    }
+    value
+        .into_object()
+        .ok_or_else(|| fail(Reason::Type("object")))
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "decoders compose by value")]
+fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
+    let number = value
+        .as_number()
+        .ok_or_else(|| fail(Reason::Type("number")))?;
+    if !number.is_finite()
+        || number.fract() != 0.0
+        || !(0.0..=9_007_199_254_740_991.0).contains(&number)
+    {
+        return Err(fail(Reason::Integer));
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the checked safe-integer range makes both casts exact"
+    )]
+    Ok(number as u64)
+}
+
+fn version(value: Value<'_>) -> Result<u32, DecodeError> {
+    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+}
+
+/// A focus group's entry position: any `u32`, like serde's.
+fn focus_entry(value: Value<'_>) -> Result<u32, DecodeError> {
+    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+}
+
+fn id(value: Value<'_>) -> Result<NodeId, DecodeError> {
+    NodeId::new(integer(value)?).map_err(|error| fail(error.into()))
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "decoders compose by value")]
+fn boolean(value: Value<'_>) -> Result<bool, DecodeError> {
+    value.as_bool().ok_or_else(|| fail(Reason::Type("boolean")))
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "decoders compose by value")]
+fn number(value: Value<'_>) -> Result<f64, DecodeError> {
+    value
+        .as_number()
+        .ok_or_else(|| fail(Reason::Type("number")))
+}
+
+fn nonnegative(value: Value<'_>) -> Result<NonNegative, DecodeError> {
+    NonNegative::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn finite(value: Value<'_>) -> Result<Finite, DecodeError> {
+    Finite::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
+    let string = value
+        .into_string()
+        .ok_or_else(|| fail(Reason::Type("string")))?;
+    if string.clone().to_cstring().map_err(engine)?.len() > limit {
+        return Err(fail(Reason::Budget(Budget::StringBytes)));
+    }
+    // rquickjs 0.14 CString::as_str assumes UTF-8, which lone surrogates violate.
+    // Use its checked conversion until upstream exposes checked borrowed bytes.
+    string.to_string().map_err(engine)
+}
+
+/// An unknown field's name for its error, cut on a scalar boundary to at most 32 bytes
+/// with `…` marking the cut: every key is named, and a hostile one cannot grow the message.
+#[cold]
+fn unknown_name(atom: &Atom<'_>) -> Result<String, DecodeError> {
+    let whole = atom
+        .to_js_string()
+        .map_err(engine)?
+        .to_string()
+        .map_err(engine)?;
+    let mut name = String::new();
+    for scalar in whole.chars() {
+        if name.len() + scalar.len_utf8() > 32 {
+            name.push('…');
+            break;
+        }
+        name.push(scalar);
+    }
+    Ok(name)
+}
+
+impl Decoder<'_> {
+    /// Reads `key` of `object`. A read that throws already names the key, so callers name
+    /// the key only of what they decode from the value.
+    fn get<'js>(
+        &self,
+        object: &Object<'js>,
+        key: &Persistent<Atom<'static>>,
+    ) -> Result<Value<'js>, DecodeError> {
+        key.clone()
+            .restore(object.ctx())
+            .and_then(|atom| object.get(atom))
+            .map_err(|error| self.unread(key, error))
+    }
+
+    /// The error of a read that threw, at the key it read.
+    #[cold]
+    fn unread(&self, key: &Persistent<Atom<'static>>, error: rquickjs::Error) -> DecodeError {
+        let mut error = engine(error);
+        error.path.push(Segment::Field(self.keys.name(key)));
+        error
+    }
+
+    /// Reads one element of `array`, below its checked length. Like `get`, a read that
+    /// throws already names the element.
+    #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
+    fn element<'js>(&self, array: &Object<'js>, index: usize) -> Result<Value<'js>, DecodeError> {
+        u32::try_from(index)
+            .map_err(|_| fail(Reason::Integer))
+            .and_then(|position| array.get(position).map_err(engine))
+            .index(index)
+    }
+
+    fn scan<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
+        self.scan_object(object(value)?, allowed)
+    }
+
+    #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
+    fn scan_object<'js>(
+        &self,
+        object: Object<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
+        debug_assert!(
+            allowed.len() <= Presence::BITS,
+            "a scan list must fit the presence mask"
+        );
+        let mut present = 0;
+        for key in object.own_keys::<Atom>(rquickjs::Filter::new().string().symbol()) {
+            let key = Persistent::save(object.ctx(), key.map_err(engine)?);
+            if let Some(index) = allowed.iter().position(|allowed| **allowed == key) {
+                present |= 1 << index;
+            } else {
+                let atom = key.restore(object.ctx()).map_err(engine)?;
+                let mut error = fail(Reason::UnknownField);
+                error.path.push(Segment::Key(unknown_name(&atom)?));
+                return Err(error);
+            }
+        }
+        Ok((object, Presence(present)))
+    }
+
+    fn fields<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Object<'js>, DecodeError> {
+        self.fields_object(object(value)?, allowed)
+    }
+
+    fn fields_object<'js>(
+        &self,
+        object: Object<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Object<'js>, DecodeError> {
+        let (object, present) = self.scan_object(object, allowed)?;
+        if let Some((index, key)) = allowed
+            .iter()
+            .enumerate()
+            .find(|(index, _)| present.0 & (1 << index) == 0)
+        {
+            debug_assert!(index < allowed.len());
+            let mut error = fail(Reason::MissingField);
+            error.path.push(Segment::Key(
+                (*key)
+                    .clone()
+                    .restore(object.ctx())
+                    .map_err(engine)?
+                    .to_string()
+                    .map_err(engine)?,
+            ));
+            return Err(error);
+        }
+        Ok(object)
+    }
+
+    fn array_length(&self, array: &Object<'_>) -> Result<usize, DecodeError> {
+        integer(self.get(array, &self.keys.length)?)
+            .and_then(|length| usize::try_from(length).map_err(|_| fail(Reason::Integer)))
+            .field("length")
+    }
+
+    fn array<'js>(
+        &self,
+        value: Value<'js>,
+        cap: usize,
+    ) -> Result<(Object<'js>, usize), DecodeError> {
+        if !value.is_array() {
+            return Err(fail(Reason::Type("array")));
+        }
+        let object = value
+            .into_object()
+            .ok_or_else(|| fail(Reason::Type("array")))?;
+        let length = self.array_length(&object)?;
+        if length > cap {
+            return Err(fail(Reason::Budget(Budget::ArrayEntries)));
+        }
+        Ok((object, length))
+    }
+
+    fn raw(&mut self, value: Value<'_>) -> Result<String, DecodeError> {
+        let limit = MAX_TEXT_BYTES.min(self.text_left);
+        let text = text(value, limit).map_err(|mut error| {
+            if matches!(error.reason, Reason::Budget(_)) {
+                error.reason = Reason::Budget(if self.text_left < MAX_TEXT_BYTES {
+                    Budget::BatchTextBytes
+                } else {
+                    Budget::TextBytes
+                });
+            }
+            error
+        })?;
+        self.text_left -= text.len();
+        Ok(text)
+    }
+
+    fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
+        let object = object(value)?;
+        let tag_value = self.get(&object, &self.keys.op)?;
+        if !tag_value.is_string() {
+            return Err(fail(Reason::Type("string"))).field("op");
+        }
+        let tag = Persistent::save(
+            object.ctx(),
+            Atom::from_value(object.ctx().clone(), &tag_value).map_err(engine)?,
+        );
+        match tag {
+            tag if tag == self.keys.create => {
+                let object =
+                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.kind])?;
+                Ok(Op::Create {
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
+                    kind: self
+                        .kind(self.get(&object, &self.keys.kind)?)
+                        .field("kind")?,
+                })
+            }
+            tag if tag == self.keys.patch => {
+                let object =
+                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.props])?;
+                Ok(Op::Patch {
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
+                    props: self
+                        .props_patch(self.get(&object, &self.keys.props)?)
+                        .field("props")?,
+                })
+            }
+            tag if tag == self.keys.text => {
+                let object =
+                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.text])?;
+                Ok(Op::Text {
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
+                    text: self
+                        .raw(self.get(&object, &self.keys.text)?)
+                        .field("text")?,
+                })
+            }
+            tag if tag == self.keys.append => {
+                let object = self.fields_object(
+                    object,
+                    &[&self.keys.op, &self.keys.parent, &self.keys.child],
+                )?;
+                Ok(Op::Append {
+                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
+                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
+                })
+            }
+            tag if tag == self.keys.insert => {
+                let object = self.fields_object(
+                    object,
+                    &[
+                        &self.keys.op,
+                        &self.keys.parent,
+                        &self.keys.child,
+                        &self.keys.before,
+                    ],
+                )?;
+                Ok(Op::Insert {
+                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
+                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
+                    before: id(self.get(&object, &self.keys.before)?).field("before")?,
+                })
+            }
+            tag if tag == self.keys.remove => {
+                let object = self.fields_object(
+                    object,
+                    &[&self.keys.op, &self.keys.parent, &self.keys.child],
+                )?;
+                Ok(Op::Remove {
+                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
+                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
+                })
+            }
+            tag if tag == self.keys.destroy => {
+                let object = self.fields_object(object, &[&self.keys.op, &self.keys.id])?;
+                Ok(Op::Destroy {
+                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
+                })
+            }
+            tag if tag == self.keys.menu_bar => self.menu_bar(object),
+            tag if tag == self.keys.window => self.window(object),
+            tag if tag == self.keys.scroll_list => self.scroll_list(object),
+            tag if tag == self.keys.list_rows => self.list_rows(object),
+            tag if tag == self.keys.set_list_selection => self.list_selection(object),
+            tag if tag == self.keys.set_split_pane => self.split_pane_request(object),
+            tag if tag == self.keys.set_stepper_value => self.stepper_value(object),
+            tag if tag == self.keys.set_slider_value => self.slider_value(object),
+            tag if tag == self.keys.set_input_state => self.input_state(object),
+            _ => Err(fail(Reason::UnknownVariant)).field("op"),
+        }
+    }
+
+    fn window(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let object = self.fields_object(
+            object,
+            &[
+                &self.keys.op,
+                &self.keys.root,
+                &self.keys.title,
+                &self.keys.edited,
+            ],
+        )?;
+        Ok(Op::Window {
+            root: id(self.get(&object, &self.keys.root)?).field("root")?,
+            title: {
+                let title = self.get(&object, &self.keys.title)?;
+                if title.is_null() {
+                    None
+                } else {
+                    Some(text(title, dekto_core::MAX_WINDOW_TITLE_BYTES).field("title")?)
+                }
+            },
+            edited: boolean(self.get(&object, &self.keys.edited)?).field("edited")?,
+        })
+    }
+
+    fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        let object =
+            self.fields_object(object, &[&self.keys.op, &self.keys.root, &self.keys.menu])?;
+        let root = id(self.get(&object, &self.keys.root)?).field("root")?;
+        let menu = self.get(&object, &self.keys.menu)?;
+        let menu = if menu.is_null() {
+            None
+        } else {
+            Some(Box::new(self.menus(menu).field("menu")?))
+        };
+        Ok(Op::MenuBar { root, menu })
+    }
+
+    fn menus(&self, value: Value<'_>) -> Result<dekto_core::MenuBar, DecodeError> {
+        let menu = self.fields(value, &[&self.keys.app_items, &self.keys.menus])?;
+        let mut count = 0;
+        let mut label_bytes = 0;
+        let app_items = self
+            .menu_items(
+                self.get(&menu, &self.keys.app_items)?,
+                1,
+                &mut count,
+                &mut label_bytes,
+            )
+            .field("app_items")?;
+        let (menus, length) = self
+            .array(self.get(&menu, &self.keys.menus)?, dekto_core::MAX_MENUS)
+            .field("menus")?;
+        let mut decoded = Vec::with_capacity(length);
+        for index in 0..length {
+            decoded.push(
+                self.element(&menus, index)
+                    .and_then(|value| self.menu(value, &mut count, &mut label_bytes).index(index))
+                    .field("menus")?,
+            );
+        }
+        let menu = dekto_core::MenuBar {
+            app_items,
+            menus: decoded,
+        };
+        menu.validate().map_err(|error| fail(Reason::Menu(error)))?;
+        Ok(menu)
+    }
+
+    fn menu(
+        &self,
+        value: Value<'_>,
+        count: &mut usize,
+        label_bytes: &mut usize,
+    ) -> Result<dekto_core::Menu, DecodeError> {
+        scan_list! { menu_bar { standard, label, items } }
+
+        let (object, present) = self.scan(value, &menu_bar::keys(self.keys))?;
+        if present == menu_bar::standard {
+            Ok(dekto_core::Menu::Standard {
+                standard: standard_menu(self.get(&object, &self.keys.standard)?)
+                    .field("standard")?,
+            })
+        } else if present == menu_bar::label.union(menu_bar::items) {
+            Ok(dekto_core::Menu::Custom {
+                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
+                    .field("label")?,
+                items: self
+                    .menu_items(self.get(&object, &self.keys.items)?, 1, count, label_bytes)
+                    .field("items")?,
+            })
+        } else {
+            Err(fail(Reason::VariantCount))
+        }
+    }
+
+    fn menu_items(
+        &self,
+        value: Value<'_>,
+        depth: usize,
+        count: &mut usize,
+        label_bytes: &mut usize,
+    ) -> Result<Vec<dekto_core::MenuItem>, DecodeError> {
+        use dekto_core::{MAX_MENU_DEPTH, MAX_MENU_ITEMS, MenuBarError};
+
+        if depth > MAX_MENU_DEPTH {
+            return Err(fail(Reason::Menu(MenuBarError::Depth)));
+        }
+        let (array, length) = self.array(value, MAX_MENU_ITEMS.saturating_sub(*count))?;
+        *count += length;
+        let mut items = Vec::with_capacity(length);
+        for index in 0..length {
+            let value = self.element(&array, index)?;
+            items.push(
+                self.menu_item(value, depth, count, label_bytes)
+                    .index(index)?,
+            );
+        }
+        Ok(items)
+    }
+
+    fn menu_item(
+        &self,
+        value: Value<'_>,
+        depth: usize,
+        count: &mut usize,
+        label_bytes: &mut usize,
+    ) -> Result<dekto_core::MenuItem, DecodeError> {
+        use dekto_core::MenuItem;
+
+        scan_list! {
+            menu_items {
+                item,
+                label,
+                shortcut,
+                checked,
+                disabled,
+                role,
+                separator,
+                items,
+            }
+        }
+
+        // A command carries its token and label and may carry only the optional
+        // command keys besides.
+        const COMMAND_REQUIRED: Presence = menu_items::item.union(menu_items::label);
+        const COMMAND: Presence = COMMAND_REQUIRED
+            .union(menu_items::shortcut)
+            .union(menu_items::checked)
+            .union(menu_items::disabled);
+        let (object, present) = self.scan(value, &menu_items::keys(self.keys))?;
+        if present == menu_items::role {
+            Ok(MenuItem::Role {
+                role: menu_role(self.get(&object, &self.keys.role)?).field("role")?,
+            })
+        } else if present == menu_items::separator {
+            true_only(self.get(&object, &self.keys.separator)?).field("separator")?;
+            Ok(MenuItem::Separator {
+                separator: dekto_core::MenuSeparator,
+            })
+        } else if present == menu_items::label.union(menu_items::items) {
+            Ok(MenuItem::Submenu {
+                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
+                    .field("label")?,
+                items: self
+                    .menu_items(
+                        self.get(&object, &self.keys.items)?,
+                        depth + 1,
+                        count,
+                        label_bytes,
+                    )
+                    .field("items")?,
+            })
+        } else if present.has_all(COMMAND_REQUIRED) && present.only(COMMAND) {
+            Ok(MenuItem::Command {
+                item: menu_item_token(self.get(&object, &self.keys.item)?).field("item")?,
+                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
+                    .field("label")?,
+                shortcut: if present.has(menu_items::shortcut) {
+                    Some(
+                        self.menu_shortcut(self.get(&object, &self.keys.shortcut)?)
+                            .field("shortcut")?,
+                    )
+                } else {
+                    None
+                },
+                checked: present.has(menu_items::checked)
+                    && boolean(self.get(&object, &self.keys.checked)?).field("checked")?,
+                disabled: present.has(menu_items::disabled)
+                    && boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?,
+            })
+        } else {
+            Err(fail(Reason::VariantCount))
+        }
+    }
+
+    fn menu_shortcut(&self, value: Value<'_>) -> Result<dekto_core::MenuShortcut, DecodeError> {
+        let object = self.fields(value, &[&self.keys.key, &self.keys.mods])?;
+        let key = text(self.get(&object, &self.keys.key)?, 16).field("key")?;
+        let (array, length) = self
+            .array(self.get(&object, &self.keys.mods)?, 4)
+            .field("mods")?;
+        let mut mods = Vec::with_capacity(length);
+        for index in 0..length {
+            mods.push(
+                self.element(&array, index)
+                    .and_then(|value| menu_modifier(value).index(index))
+                    .field("mods")?,
+            );
+        }
+        Ok(dekto_core::MenuShortcut { key, mods })
+    }
+
+    /// Decodes `scroll_list`: an identity and exactly one of `index` (with optional
+    /// alignment), `offset` or `end: true`, each bounded by the core constructors.
+    fn scroll_list(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { scroll_list { op, id, index, view_position, view_offset, offset, end } }
+
+        // Exactly one target key; the view keys refine only an index target.
+        const TARGETS: Presence = scroll_list::index
+            .union(scroll_list::offset)
+            .union(scroll_list::end);
+        const VIEW: Presence = scroll_list::view_position.union(scroll_list::view_offset);
+        let (object, present) = self.scan_object(object, &scroll_list::keys(self.keys))?;
+        let target_id = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let targets = present.intersection(TARGETS);
+        if targets.count() != 1 || (targets != scroll_list::index && present.has(VIEW)) {
+            return Err(fail(Reason::VariantCount));
+        }
+        let target = if targets == scroll_list::index {
+            let row = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
+            let position = if present.has(scroll_list::view_position) {
+                number(self.get(&object, &self.keys.view_position)?).field("view_position")?
+            } else {
+                0.0
+            };
+            let offset = if present.has(scroll_list::view_offset) {
+                number(self.get(&object, &self.keys.view_offset)?).field("view_offset")?
+            } else {
+                0.0
+            };
+            let target = dekto_core::IndexTarget::new(row, position, offset)
+                .map_err(|error| fail(error.into()));
+            let field = match &target {
+                Err(DecodeError {
+                    reason: Reason::Scroll(dekto_core::ScrollError::Row),
+                    ..
+                }) => "index",
+                Err(DecodeError {
+                    reason: Reason::Scroll(dekto_core::ScrollError::ViewPosition),
+                    ..
+                }) => "view_position",
+                _ => "view_offset",
+            };
+            dekto_core::ScrollTarget::Index(target.field(field)?)
+        } else if targets == scroll_list::offset {
+            dekto_core::ScrollTarget::Offset(
+                dekto_core::ScrollOffset::new(
+                    number(self.get(&object, &self.keys.offset)?).field("offset")?,
+                )
+                .map_err(|error| fail(error.into()))
+                .field("offset")?,
+            )
+        } else {
+            if !boolean(self.get(&object, &self.keys.end)?).field("end")? {
+                return Err(fail(Reason::VariantCount)).field("end");
+            }
+            dekto_core::ScrollTarget::End
+        };
+        Ok(Op::ScrollList(dekto_core::ListScroll {
+            id: target_id,
+            target,
+        }))
+    }
+
+    /// Decodes `list_rows` with required identity, revision, count and mounted runs,
+    /// plus optional splices; rejects unknown fields and unbounded collections.
+    fn list_rows(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { list_rows { op, id, revision, count, mounted, splices } }
+
+        let (object, present) = self.scan_object(object, &list_rows::keys(self.keys))?;
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision = integer(self.get(&object, &self.keys.revision)?).field("revision")?;
+        let count = list_integer(self.get(&object, &self.keys.count)?).field("count")?;
+        if count > dekto_core::MAX_LIST_COUNT {
+            return Err(fail(Reason::Range(ValueError::ListRows))).field("count");
+        }
+        let (array, length) = self
+            .array(
+                self.get(&object, &self.keys.mounted)?,
+                dekto_core::MAX_LIST_RUNS,
+            )
+            .field("mounted")?;
+        let mut mounted = Vec::with_capacity(length);
+        for index in 0..length {
+            mounted.push(
+                self.element(&array, index)
+                    .and_then(|value| self.list_run(value).index(index))
+                    .field("mounted")?,
+            );
+        }
+        let mut splices = Vec::new();
+        if present.has(list_rows::splices) {
+            let (array, length) = self
+                .array(
+                    self.get(&object, &self.keys.splices)?,
+                    dekto_core::MAX_LIST_SPLICES,
+                )
+                .field("splices")?;
+            if length == 0 {
+                return Err(fail(Reason::Range(ValueError::ListRows))).field("splices");
+            }
+            splices.reserve(length);
+            for index in 0..length {
+                splices.push(
+                    self.element(&array, index)
+                        .and_then(|value| self.list_splice(value).index(index))
+                        .field("splices")?,
+                );
+            }
+        }
+        dekto_core::ListRowsRequest::new(
+            target,
+            revision,
+            count,
+            mounted.into_boxed_slice(),
+            splices.into_boxed_slice(),
+        )
+        .map(|request| Op::ListRows(Box::new(request)))
+        .map_err(|error| fail(error.into()))
+    }
+
+    fn list_run(&self, value: Value<'_>) -> Result<dekto_core::ListRun, DecodeError> {
+        let run = self.fields(value, &[&self.keys.start, &self.keys.count])?;
+        let start = list_integer(self.get(&run, &self.keys.start)?).field("start")?;
+        let count = list_integer(self.get(&run, &self.keys.count)?).field("count")?;
+        if count == 0 {
+            return Err(fail(Reason::Range(ValueError::ListRows))).field("count");
+        }
+        Ok(dekto_core::ListRun { start, count })
+    }
+
+    fn list_splice(&self, value: Value<'_>) -> Result<dekto_core::ListSplice, DecodeError> {
+        let splice = self.fields(
+            value,
+            &[&self.keys.at, &self.keys.remove, &self.keys.insert],
+        )?;
+        Ok(dekto_core::ListSplice {
+            at: list_integer(self.get(&splice, &self.keys.at)?).field("at")?,
+            remove: list_integer(self.get(&splice, &self.keys.remove)?).field("remove")?,
+            insert: list_integer(self.get(&splice, &self.keys.insert)?).field("insert")?,
+        })
+    }
+
+    fn selection_config(
+        &self,
+        value: Value<'_>,
+    ) -> Result<dekto_core::SelectionConfig, DecodeError> {
+        scan_list! { selection_config { mode, allow_empty, highlight } }
+
+        let (object, present) = self.scan(value, &selection_config::keys(self.keys))?;
+        let mode = selection_mode(self.get(&object, &self.keys.mode)?).field("mode")?;
+        let allow_empty = if present.has(selection_config::allow_empty) {
+            boolean(self.get(&object, &self.keys.allow_empty)?).field("allow_empty")?
+        } else {
+            true
+        };
+        let highlight = if present.has(selection_config::highlight) {
+            selection_highlight(self.get(&object, &self.keys.highlight)?).field("highlight")?
+        } else {
+            dekto_core::SelectionHighlight::Native
+        };
+        Ok(dekto_core::SelectionConfig {
+            mode,
+            allow_empty,
+            highlight,
+        })
+    }
+
+    fn list_selection(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { list_selection { op, id, expected_revision, ranges, anchor, cursor } }
+
+        let (object, present) = self.scan_object(object, &list_selection::keys(self.keys))?;
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let (array, length) = self
+            .array(
+                self.get(&object, &self.keys.ranges)?,
+                dekto_core::MAX_SELECTION_RANGES,
+            )
+            .field("ranges")?;
+        let mut ranges = Vec::with_capacity(length);
+        let mut previous_end = None;
+        for index in 0..length {
+            let range = self
+                .element(&array, index)
+                .and_then(|value| self.selection_range(value, previous_end).index(index))
+                .field("ranges")?;
+            previous_end = Some(u64::from(range.start) + u64::from(range.count));
+            ranges.push(range);
+        }
+        let anchor = if present.has(list_selection::anchor) {
+            Some(list_integer(self.get(&object, &self.keys.anchor)?).field("anchor")?)
+        } else {
+            None
+        };
+        let cursor = if present.has(list_selection::cursor) {
+            Some(list_integer(self.get(&object, &self.keys.cursor)?).field("cursor")?)
+        } else {
+            None
+        };
+        dekto_core::ListSelectionRequest::new(
+            target,
+            revision,
+            ranges.into_boxed_slice(),
+            anchor,
+            cursor,
+        )
+        .map(|request| Op::SetListSelection(Box::new(request)))
+        .map_err(|error| fail(error.into()))
+    }
+
+    /// Decodes a range that must leave a gap after `previous_end`, the end of the range
+    /// before it.
+    fn selection_range(
+        &self,
+        value: Value<'_>,
+        previous_end: Option<u64>,
+    ) -> Result<dekto_core::SelectionRange, DecodeError> {
+        let range = self.fields(value, &[&self.keys.start, &self.keys.count])?;
+        let start = list_integer(self.get(&range, &self.keys.start)?).field("start")?;
+        let count = list_integer(self.get(&range, &self.keys.count)?).field("count")?;
+        if count == 0 || previous_end.is_some_and(|end| u64::from(start) <= end) {
+            return Err(fail(Reason::Range(ValueError::ListSelection)));
+        }
+        Ok(dekto_core::SelectionRange { start, count })
+    }
+
+    fn split_pane_request(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { split_pane_request { op, id, size, collapsed } }
+
+        let (object, present) = self.scan_object(object, &split_pane_request::keys(self.keys))?;
+        if present.lacks(split_pane_request::id) {
+            return Err(fail(Reason::MissingField)).field("id");
+        }
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let size = if present.has(split_pane_request::size) {
+            Some(nonnegative(self.get(&object, &self.keys.size)?).field("size")?)
+        } else {
+            None
+        };
+        let collapsed = if present.has(split_pane_request::collapsed) {
+            Some(boolean(self.get(&object, &self.keys.collapsed)?).field("collapsed")?)
+        } else {
+            None
+        };
+        dekto_core::SplitPaneRequest::new(target, size, collapsed)
+            .map(Op::SetSplitPane)
+            .map_err(|error| fail(error.into()))
+    }
+
+    fn split(&self, value: Value<'_>) -> Result<dekto_core::Split, DecodeError> {
+        scan_list! {
+            split {
+                direction,
+                thickness,
+                divider_color,
+                split_change,
+                drag,
+                divider_inset,
+            }
+        }
+
+        let (object, present) = self.scan(value, &split::keys(self.keys))?;
+        let mut split = dekto_core::Split::default();
+        if present.has(split::direction) {
+            split.direction =
+                direction(self.get(&object, &self.keys.direction)?).field("direction")?;
+        }
+        if present.has(split::thickness) {
+            split.thickness =
+                split_thickness(self.get(&object, &self.keys.thickness)?).field("thickness")?;
+        }
+        if present.has(split::divider_color) {
+            split.divider_color = self
+                .color(self.get(&object, &self.keys.divider_color)?)
+                .field("divider_color")?;
+        }
+        if present.has(split::split_change) {
+            split.split_change =
+                boolean(self.get(&object, &self.keys.split_change)?).field("split_change")?;
+        }
+        if present.has(split::drag) {
+            split.drag = divider_drag(self.get(&object, &self.keys.drag)?).field("drag")?;
+        }
+        if present.has(split::divider_inset) {
+            split.divider_inset =
+                nonnegative(self.get(&object, &self.keys.divider_inset)?).field("divider_inset")?;
+        }
+        Ok(split)
+    }
+
+    fn split_pane(&self, value: Value<'_>) -> Result<dekto_core::SplitPane, DecodeError> {
+        scan_list! {
+            split_pane {
+                min,
+                max,
+                priority,
+                collapsible,
+                default_size,
+                default_collapsed,
+            }
+        }
+
+        let (object, present) = self.scan(value, &split_pane::keys(self.keys))?;
+        let mut pane = dekto_core::SplitPane::default();
+        if present.has(split_pane::min) {
+            pane.min = nonnegative(self.get(&object, &self.keys.min)?).field("min")?;
+        }
+        if present.has(split_pane::max) {
+            pane.max = Some(nonnegative(self.get(&object, &self.keys.max)?).field("max")?);
+        }
+        if present.has(split_pane::priority) {
+            pane.priority =
+                split_priority(self.get(&object, &self.keys.priority)?).field("priority")?;
+        }
+        if present.has(split_pane::collapsible) {
+            pane.collapsible =
+                boolean(self.get(&object, &self.keys.collapsible)?).field("collapsible")?;
+        }
+        if present.has(split_pane::default_size) {
+            pane.default_size = Some(
+                nonnegative(self.get(&object, &self.keys.default_size)?).field("default_size")?,
+            );
+        }
+        if present.has(split_pane::default_collapsed) {
+            pane.default_collapsed = boolean(self.get(&object, &self.keys.default_collapsed)?)
+                .field("default_collapsed")?;
+        }
+        Ok(pane)
+    }
+
+    fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { slider_value { op, id, expected_revision, value } }
+
+        let (object, present) = self.scan_object(object, &slider_value::keys(self.keys))?;
+        for (key, name) in [
+            (slider_value::id, "id"),
+            (slider_value::expected_revision, "expected_revision"),
+            (slider_value::value, "value"),
+        ] {
+            if present.lacks(key) {
+                return Err(fail(Reason::MissingField)).field(name);
+            }
+        }
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let value = slider_number(self.get(&object, &self.keys.value)?).field("value")?;
+        dekto_core::SliderValueRequest::new(target, revision, value)
+            .map(|request| Op::SetSliderValue(Box::new(request)))
+            .map_err(|error| fail(error.into()))
+    }
+
+    fn stepper_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { stepper_value { op, id, expected_revision, value } }
+
+        let (object, present) = self.scan_object(object, &stepper_value::keys(self.keys))?;
+        for (key, name) in [
+            (stepper_value::id, "id"),
+            (stepper_value::expected_revision, "expected_revision"),
+            (stepper_value::value, "value"),
+        ] {
+            if present.lacks(key) {
+                return Err(fail(Reason::MissingField)).field(name);
+            }
+        }
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let value = slider_number(self.get(&object, &self.keys.value)?).field("value")?;
+        dekto_core::StepperValueRequest::new(target, revision, value)
+            .map(|request| Op::SetStepperValue(Box::new(request)))
+            .map_err(|error| fail(error.into()))
+    }
+
+    fn input_state(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { input_state { op, id, expected_revision, text, selection } }
+
+        let (object, present) = self.scan_object(object, &input_state::keys(self.keys))?;
+        let required = |key: Presence, name: &'static str| {
+            if present.lacks(key) {
+                Err(fail(Reason::MissingField)).field(name)
+            } else {
+                Ok(())
+            }
+        };
+        required(input_state::id, "id")?;
+        required(input_state::expected_revision, "expected_revision")?;
+        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let expected_revision =
+            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
+        let text = if present.has(input_state::text) {
+            Some(
+                self.raw(self.get(&object, &self.keys.text)?)
+                    .field("text")?,
+            )
+        } else {
+            None
+        };
+        let selection = if present.has(input_state::selection) {
+            Some(
+                self.text_selection(self.get(&object, &self.keys.selection)?)
+                    .field("selection")?,
+            )
+        } else {
+            None
+        };
+        dekto_core::InputStateRequest::new(target, expected_revision, text, selection)
+            .map(Op::SetInputState)
+            .map_err(|error| fail(error.into()))
+    }
+
+    fn text_selection(&self, value: Value<'_>) -> Result<TextSelection, DecodeError> {
+        let object = self.fields(value, &[&self.keys.anchor, &self.keys.head])?;
+        let offset = |value| -> Result<Utf16Offset, DecodeError> {
+            usize::try_from(integer(value)?)
+                .map(Utf16Offset)
+                .map_err(|_| fail(Reason::Integer))
+        };
+        Ok(TextSelection {
+            anchor: offset(self.get(&object, &self.keys.anchor)?).field("anchor")?,
+            head: offset(self.get(&object, &self.keys.head)?).field("head")?,
+        })
+    }
+
+    fn kind(&mut self, value: Value<'_>) -> Result<Kind, DecodeError> {
+        scan_list! {
+            kind {
+                view,
+                text,
+                raw,
+                text_input,
+                image,
+                activity_indicator,
+                slider,
+                stepper,
+            }
+        }
+
+        let (object, present) = self.scan(value, &kind::keys(self.keys))?;
+        let kind = match present {
+            kind::stepper => self
+                .stepper(self.get(&object, &self.keys.stepper)?)
+                .map(|stepper| Kind::Stepper(Box::new(stepper)))
+                .field("stepper"),
+            kind::slider => self
+                .slider(self.get(&object, &self.keys.slider)?)
+                .map(|slider| Kind::Slider(Box::new(slider)))
+                .field("slider"),
+            kind::activity_indicator => self
+                .indicator(self.get(&object, &self.keys.activity_indicator)?)
+                .map(|indicator| Kind::ActivityIndicator(Box::new(indicator)))
+                .field("activity_indicator"),
+            kind::image => self
+                .image(self.get(&object, &self.keys.image)?)
+                .map(|image| Kind::Image(Box::new(image)))
+                .field("image"),
+            kind::view => Ok(Kind::View(
+                self.props(self.get(&object, &self.keys.view)?, Scrollable::Yes)
+                    .field("view")?,
+            )),
+            kind::text => Ok(Kind::Text(
+                self.props(self.get(&object, &self.keys.text)?, Scrollable::No)
+                    .field("text")?,
+            )),
+            kind::text_input => self
+                .input(self.get(&object, &self.keys.text_input)?)
+                .map(|input| Kind::TextInput(Box::new(input)))
+                .field("text_input"),
+            kind::raw => Ok(Kind::Raw(
+                self.raw(self.get(&object, &self.keys.raw)?).field("raw")?,
+            )),
+            _ => Err(fail(Reason::VariantCount)),
+        }?;
+        let props = match &kind {
+            Kind::View(props) | Kind::Text(props) => props,
+            Kind::Image(props) => &props.props,
+            Kind::Slider(props) => &props.props,
+            Kind::Stepper(props) => &props.props,
+            Kind::ActivityIndicator(props) => &props.props,
+            Kind::TextInput(_) | Kind::Raw(_) => return Ok(kind),
+        };
+        if props
+            .accessibility
+            .as_ref()
+            .and_then(|declaration| declaration.role)
+            == Some(AccessibilityRole::SearchBox)
+        {
+            return Err(fail(Reason::Type("searchbox role requires TextInput")));
+        }
+        Ok(kind)
+    }
+
+    /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
+    /// names one fails as an unknown field.
+    fn props(&mut self, value: Value<'_>, scrollable: Scrollable) -> Result<Props, DecodeError> {
+        let view_keys = view::keys(self.keys);
+        let text_keys = text::keys(self.keys);
+        // The keys both shapes carry, each at its own place in each shape's list.
+        let (allowed, accessibility, context_menu, inactive, selected): (
+            &[_],
+            Presence,
+            Presence,
+            Presence,
+            Presence,
+        ) = match scrollable {
+            Scrollable::Yes => (
+                &view_keys,
+                view::accessibility,
+                view::context_menu,
+                view::inactive_style,
+                view::selected_style,
+            ),
+            Scrollable::No => (
+                &text_keys,
+                text::accessibility,
+                text::context_menu,
+                text::inactive_style,
+                text::selected_style,
+            ),
+        };
+        let (object, present) = self.scan(value, allowed)?;
+        let mut props = self.common_props(&object, present, scrollable, false)?;
+        props.accessibility = self.declaration(&object, present, accessibility)?;
+        if matches!(scrollable, Scrollable::No) && present.has(text::selectable) {
+            props.selectable =
+                boolean(self.get(&object, &self.keys.selectable)?).field("selectable")?;
+        }
+        if matches!(scrollable, Scrollable::No) {
+            if present.has(text::number_of_lines) {
+                props.number_of_lines = Some(
+                    number_of_lines(self.get(&object, &self.keys.number_of_lines)?)
+                        .field("number_of_lines")?,
+                );
+            }
+            if present.has(text::ellipsize_mode) {
+                props.ellipsize_mode =
+                    ellipsize_mode(self.get(&object, &self.keys.ellipsize_mode)?)
+                        .field("ellipsize_mode")?;
+            }
+        }
+        if present.has(context_menu) {
+            props.context_menu =
+                boolean(self.get(&object, &self.keys.context_menu)?).field("context_menu")?;
+        }
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::layer) {
+            props.layer = Some(Box::new(
+                self.layer(self.get(&object, &self.keys.layer)?)
+                    .field("layer")?,
+            ));
+        }
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::focus_group) {
+            props.focus_group = Some(
+                self.focus_group(self.get(&object, &self.keys.focus_group)?)
+                    .field("focus_group")?,
+            );
+        }
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::drop) {
+            props.drop = Some(
+                self.drop(self.get(&object, &self.keys.drop)?)
+                    .field("drop")?,
+            );
+        }
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::drop_style) {
+            props.drop_style = self
+                .overlay(self.get(&object, &self.keys.drop_style)?)
+                .field("drop_style")?;
+        }
+        if present.has(selected) {
+            props.selected_style = self
+                .overlay(self.get(&object, &self.keys.selected_style)?)
+                .field("selected_style")?;
+        }
+        self.inactive_style(&object, present, inactive, &mut props)?;
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::window_drag) {
+            props.window_drag =
+                true_only(self.get(&object, &self.keys.window_drag)?).field("window_drag")?;
+        }
+        if matches!(scrollable, Scrollable::Yes) {
+            self.view_declarations(&object, present, &mut props)?;
+        }
+        Ok(props)
+    }
+
+    fn outline_row(&self, value: Value<'_>) -> Result<dekto_core::OutlineRow, DecodeError> {
+        let object = self.fields(
+            value,
+            &[&self.keys.level, &self.keys.expandable, &self.keys.expanded],
+        )?;
+        let level = list_integer(self.get(&object, &self.keys.level)?).field("level")?;
+        let expandable = boolean(self.get(&object, &self.keys.expandable)?).field("expandable")?;
+        let expanded = boolean(self.get(&object, &self.keys.expanded)?).field("expanded")?;
+        dekto_core::OutlineRow::new(level, expandable, expanded)
+            .map_err(Reason::from)
+            .map_err(fail)
+    }
+
+    fn drop(&self, value: Value<'_>) -> Result<dekto_core::Drop, DecodeError> {
+        let object = self.fields(value, &[&self.keys.files])?;
+        if !boolean(self.get(&object, &self.keys.files)?).field("files")? {
+            return Err(fail(Reason::UnknownVariant)).field("files");
+        }
+        Ok(dekto_core::Drop { files: true })
+    }
+
+    fn focus_group(&self, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
+        scan_list! { focus_group { orientation, wrap, activation, columns } }
+
+        let (object, present) = self.scan(value, &focus_group::keys(self.keys))?;
+        let mut orientation = FocusGroupOrientation::default();
+        let mut wrap = true;
+        let mut activation = FocusGroupActivation::default();
+        if present.has(focus_group::orientation) {
+            orientation = focus_group_orientation(self.get(&object, &self.keys.orientation)?)
+                .field("orientation")?;
+        }
+        if present.has(focus_group::wrap) {
+            wrap = boolean(self.get(&object, &self.keys.wrap)?).field("wrap")?;
+        }
+        if present.has(focus_group::activation) {
+            activation = focus_group_activation(self.get(&object, &self.keys.activation)?)
+                .field("activation")?;
+        }
+        let group = FocusGroup::new(orientation, wrap, activation);
+        if present.lacks(focus_group::columns) {
+            return Ok(group);
+        }
+        focus_group_columns(group, self.get(&object, &self.keys.columns)?).field("columns")
+    }
+
+    /// Decodes the `accessibility` field, whose presence bit in the props shape's list
+    /// is `key`, into its canonical form: an empty declaration is `None`.
+    fn declaration(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+        key: Presence,
+    ) -> Result<Option<Box<Accessibility>>, DecodeError> {
+        if present.lacks(key) {
+            return Ok(None);
+        }
+        let declaration = self
+            .accessibility(self.get(object, &self.keys.accessibility)?)
+            .field("accessibility")?;
+        Ok((!declaration.is_empty()).then(|| Box::new(declaration)))
+    }
+
+    fn accessibility(&mut self, value: Value<'_>) -> Result<Accessibility, DecodeError> {
+        scan_list! { accessibility { role, label, hint, hidden, state, tooltip, value, live } }
+
+        let (object, present) = self.scan(value, &accessibility::keys(self.keys))?;
+        let mut result = Accessibility::default();
+        if present.has(accessibility::role) {
+            result.role = Some(role(self.get(&object, &self.keys.role)?).field("role")?);
+        }
+        if present.has(accessibility::label) {
+            result.label = self
+                .accessibility_text(self.get(&object, &self.keys.label)?)
+                .field("label")?;
+        }
+        if present.has(accessibility::hint) {
+            result.hint = self
+                .accessibility_text(self.get(&object, &self.keys.hint)?)
+                .field("hint")?;
+        }
+        if present.has(accessibility::hidden) {
+            result.hidden = boolean(self.get(&object, &self.keys.hidden)?).field("hidden")?;
+        }
+        if present.has(accessibility::state) {
+            result.state = self
+                .accessibility_state(self.get(&object, &self.keys.state)?)
+                .field("state")?;
+        }
+        if present.has(accessibility::tooltip) {
+            result.tooltip = self
+                .accessibility_text(self.get(&object, &self.keys.tooltip)?)
+                .field("tooltip")?;
+        }
+        if present.has(accessibility::value) {
+            result.value = self
+                .accessibility_value(self.get(&object, &self.keys.value)?)
+                .field("value")?;
+        }
+        if present.has(accessibility::live) {
+            result.live = Some(
+                match text(self.get(&object, &self.keys.live)?, 16)
+                    .field("live")?
+                    .as_str()
+                {
+                    "polite" => dekto_core::AccessibilityLive::Polite,
+                    "assertive" => dekto_core::AccessibilityLive::Assertive,
+                    _ => return Err(fail(Reason::UnknownVariant)).field("live"),
+                },
+            );
+        }
+        Ok(result)
+    }
+
+    /// Decodes the bounded text and complete validated numeric range.
+    fn accessibility_value(
+        &mut self,
+        value: Value<'_>,
+    ) -> Result<Option<Box<AccessibilityValue>>, DecodeError> {
+        scan_list! { accessibility_value { text, now, min, max } }
+
+        let (object, present) = self.scan(value, &accessibility_value::keys(self.keys))?;
+        let text = if present.has(accessibility_value::text) {
+            self.accessibility_text(self.get(&object, &self.keys.text)?)
+                .field("text")?
+        } else {
+            None
+        };
+        let now = if present.has(accessibility_value::now) {
+            Some(number(self.get(&object, &self.keys.now)?).field("now")?)
+        } else {
+            None
+        };
+        let min = if present.has(accessibility_value::min) {
+            Some(number(self.get(&object, &self.keys.min)?).field("min")?)
+        } else {
+            None
+        };
+        let max = if present.has(accessibility_value::max) {
+            Some(number(self.get(&object, &self.keys.max)?).field("max")?)
+        } else {
+            None
+        };
+        AccessibilityValue::new(text, now, min, max)
+            .map_err(|error| fail(Reason::AccessibilityValue(error)))
+    }
+
+    fn accessibility_state(&self, value: Value<'_>) -> Result<AccessibilityState, DecodeError> {
+        scan_list! { accessibility_state { disabled, selected, checked, expanded, busy } }
+
+        let (object, present) = self.scan(value, &accessibility_state::keys(self.keys))?;
+        let mut result = AccessibilityState::default();
+        if present.has(accessibility_state::disabled) {
+            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        }
+        if present.has(accessibility_state::selected) {
+            result.selected =
+                Some(boolean(self.get(&object, &self.keys.selected)?).field("selected")?);
+        }
+        if present.has(accessibility_state::checked) {
+            result.checked =
+                Some(checked(self.get(&object, &self.keys.checked)?).field("checked")?);
+        }
+        if present.has(accessibility_state::expanded) {
+            result.expanded =
+                Some(boolean(self.get(&object, &self.keys.expanded)?).field("expanded")?);
+        }
+        if present.has(accessibility_state::busy) {
+            result.busy = boolean(self.get(&object, &self.keys.busy)?).field("busy")?;
+        }
+        Ok(result)
+    }
+
+    /// A label, hint, tooltip or value text: the length is checked against the per-string cap and the
+    /// remaining batch text budget before the string is copied out of the engine.
+    fn accessibility_text(
+        &mut self,
+        value: Value<'_>,
+    ) -> Result<Option<AccessibilityText>, DecodeError> {
+        let limit = MAX_ACCESSIBILITY_TEXT_BYTES.min(self.text_left);
+        let string = text(value, limit).map_err(|mut error| {
+            if matches!(error.reason, Reason::Budget(_)) {
+                error.reason = Reason::Budget(if self.text_left < MAX_ACCESSIBILITY_TEXT_BYTES {
+                    Budget::BatchTextBytes
+                } else {
+                    Budget::StringBytes
+                });
+            }
+            error
+        })?;
+        self.text_left -= string.len();
+        AccessibilityText::new(string).map_err(|error| fail(error.into()))
+    }
+
+    /// Decodes the keys every props shape shares. The `common` bits are valid on any
+    /// shape declared `: common`; `scroll` and `list` are read with `view`'s bits, which
+    /// holds because only `props` passes `Scrollable::Yes`, and it scans the `view`
+    /// list. The reads stay here, between `hidden` and `focus_style`, because their
+    /// order decides which bad field is reported first.
+    fn common_props(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+        scrollable: Scrollable,
+        focusable: bool,
+    ) -> Result<Props, DecodeError> {
+        let mut result = Props {
+            focusable,
+            ..Props::default()
+        };
+        if present.has(common::style) {
+            result.style = self
+                .style(self.get(object, &self.keys.style)?)
+                .map(Into::into)
+                .field("style")?;
+        }
+        if present.has(common::hover_style) {
+            result.hover_style = self
+                .overlay(self.get(object, &self.keys.hover_style)?)
+                .field("hover_style")?;
+        }
+        if present.has(common::pressed_style) {
+            result.pressed_style = self
+                .overlay(self.get(object, &self.keys.pressed_style)?)
+                .field("pressed_style")?;
+        }
+        if present.has(common::press) {
+            result.press = boolean(self.get(object, &self.keys.press)?).field("press")?;
+        }
+        if present.has(common::hidden) {
+            result.hidden = boolean(self.get(object, &self.keys.hidden)?).field("hidden")?;
+        }
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::scroll) {
+            result.scroll = scroll(self.get(object, &self.keys.scroll)?).field("scroll")?;
+        }
+        if present.has(common::focus_style) {
+            result.focus_style = self
+                .overlay(self.get(object, &self.keys.focus_style)?)
+                .field("focus_style")?;
+        }
+        if present.has(common::focusable) {
+            result.focusable =
+                boolean(self.get(object, &self.keys.focusable)?).field("focusable")?;
+        }
+        if matches!(scrollable, Scrollable::Yes) && present.has(view::list) {
+            result.list = Some(
+                self.list(self.get(object, &self.keys.list)?)
+                    .field("list")?,
+            );
+        }
+        Ok(result)
+    }
+
+    fn image_source(&mut self, value: Value<'_>) -> Result<dekto_core::ImageRequest, DecodeError> {
+        let object = self.fields(value, &[&self.keys.request, &self.keys.value])?;
+        Ok(dekto_core::ImageRequest {
+            request: image_request_id(self.get(&object, &self.keys.request)?).field("request")?,
+            value: self
+                .image_value(self.get(&object, &self.keys.value)?)
+                .field("value")?,
+        })
+    }
+
+    fn image_value(&mut self, value: Value<'_>) -> Result<dekto_core::ImageSource, DecodeError> {
+        scan_list! { image_source { bundle, file, data, dropped } }
+
+        use dekto_core::{ImageSource, MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES};
+
+        let (source, present) = self.scan(value, &image_source::keys(self.keys))?;
+        match present {
+            image_source::dropped => dropped_file(self.get(&source, &self.keys.dropped)?)
+                .map(ImageSource::Dropped)
+                .field("dropped"),
+            image_source::bundle => self
+                .image_text(self.get(&source, &self.keys.bundle)?, MAX_IMAGE_PATH_BYTES)
+                .map(ImageSource::Bundle)
+                .field("bundle"),
+            image_source::file => self
+                .image_text(self.get(&source, &self.keys.file)?, MAX_IMAGE_PATH_BYTES)
+                .map(ImageSource::File)
+                .field("file"),
+            image_source::data => self
+                .image_text(self.get(&source, &self.keys.data)?, MAX_IMAGE_DATA_BYTES)
+                .map(ImageSource::Data)
+                .field("data"),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    /// A path or data URL: the length is checked against `cap` and the remaining batch
+    /// image budget before the string is copied out of the engine.
+    fn image_text(&mut self, value: Value<'_>, cap: usize) -> Result<String, DecodeError> {
+        let source = text(value, cap.min(self.image_left)).map_err(|mut error| {
+            if matches!(error.reason, Reason::Budget(_)) {
+                error.reason = Reason::Budget(if self.image_left < cap {
+                    Budget::BatchImageBytes
+                } else {
+                    Budget::ImageBytes
+                });
+            }
+            error
+        })?;
+        self.image_left -= source.len();
+        Ok(source)
+    }
+
+    fn resize_mode(value: Value<'_>) -> Result<dekto_core::ResizeMode, DecodeError> {
+        match text(value, 16)?.as_str() {
+            "contain" => Ok(dekto_core::ResizeMode::Contain),
+            "cover" => Ok(dekto_core::ResizeMode::Cover),
+            "stretch" => Ok(dekto_core::ResizeMode::Stretch),
+            "center" => Ok(dekto_core::ResizeMode::Center),
+            _ => Err(fail(Reason::UnknownVariant)),
+        }
+    }
+
+    fn slider(&mut self, value: Value<'_>) -> Result<dekto_core::SliderProps, DecodeError> {
+        scan_list! {
+            slider: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                accessibility,
+                default_value,
+                min,
+                max,
+                step,
+                disabled,
+                value_change,
+                slide,
+                track_color,
+                fill_color,
+                thumb_color,
+                value,
+            }
+        }
+
+        let (object, present) = self.scan(value, &slider::keys(self.keys))?;
+        let mut result = dekto_core::SliderProps {
+            props: self.common_props(&object, present, Scrollable::No, true)?,
+            ..Default::default()
+        };
+        if present.has(slider::value) {
+            result.value =
+                Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
+        }
+        result.props.accessibility = self.declaration(&object, present, slider::accessibility)?;
+        if present.has(slider::default_value) {
+            result.default_value = Some(
+                slider_number(self.get(&object, &self.keys.default_value)?)
+                    .field("default_value")?,
+            );
+        }
+        if present.has(slider::min) {
+            result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
+        }
+        if present.has(slider::max) {
+            result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
+        }
+        if present.has(slider::step) {
+            result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
+        }
+        if present.has(slider::disabled) {
+            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        }
+        if present.has(slider::value_change) {
+            result.value_change =
+                boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
+        }
+        if present.has(slider::slide) {
+            result.slide = boolean(self.get(&object, &self.keys.slide)?).field("slide")?;
+        }
+        if present.has(slider::track_color) {
+            result.track_color = Some(
+                self.color(self.get(&object, &self.keys.track_color)?)
+                    .field("track_color")?,
+            );
+        }
+        if present.has(slider::fill_color) {
+            result.fill_color = Some(
+                self.color(self.get(&object, &self.keys.fill_color)?)
+                    .field("fill_color")?,
+            );
+        }
+        if present.has(slider::thumb_color) {
+            result.thumb_color = Some(
+                self.color(self.get(&object, &self.keys.thumb_color)?)
+                    .field("thumb_color")?,
+            );
+        }
+        Ok(result)
+    }
+
+    fn stepper(&mut self, value: Value<'_>) -> Result<dekto_core::StepperProps, DecodeError> {
+        scan_list! {
+            stepper: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                accessibility,
+                default_value,
+                min,
+                max,
+                step,
+                disabled,
+                value_change,
+                wraps,
+                autorepeat,
+                value,
+                date,
+            }
+        }
+
+        let (object, present) = self.scan(value, &stepper::keys(self.keys))?;
+        if present.has(stepper::press) {
+            return Err(fail(Reason::UnknownField)).field("press");
+        }
+        let mut result = dekto_core::StepperProps {
+            props: self.common_props(&object, present, Scrollable::No, true)?,
+            ..Default::default()
+        };
+        if present.has(stepper::date) {
+            result.date = Some(
+                self.date_mode(self.get(&object, &self.keys.date)?)
+                    .field("date")?,
+            );
+            result.min = -719_162.0;
+            result.max = 2_932_896.0;
+        }
+        if present.has(stepper::value) {
+            result.value =
+                Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
+        }
+        result.props.accessibility = self.declaration(&object, present, stepper::accessibility)?;
+        if present.has(stepper::default_value) {
+            result.default_value = Some(
+                slider_number(self.get(&object, &self.keys.default_value)?)
+                    .field("default_value")?,
+            );
+        }
+        if present.has(stepper::min) {
+            result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
+        }
+        if present.has(stepper::max) {
+            result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
+        }
+        if present.has(stepper::step) {
+            result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
+            if result.step <= 0.0 {
+                return Err(fail(Reason::UnknownVariant)).field("step");
+            }
+        }
+        if present.has(stepper::disabled) {
+            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        }
+        if present.has(stepper::value_change) {
+            result.value_change =
+                boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
+        }
+        if present.has(stepper::wraps) {
+            result.wraps = boolean(self.get(&object, &self.keys.wraps)?).field("wraps")?;
+        }
+        if present.has(stepper::autorepeat) {
+            result.autorepeat =
+                boolean(self.get(&object, &self.keys.autorepeat)?).field("autorepeat")?;
+        }
+        Ok(result)
+    }
+
+    fn date_mode(&mut self, value: Value<'_>) -> Result<Box<dekto_core::DateMode>, DecodeError> {
+        scan_list! { date_mode { arrows } }
+
+        let (object, present) = self.scan(value, &date_mode::keys(self.keys))?;
+        Ok(Box::new(dekto_core::DateMode {
+            arrows: if present.has(date_mode::arrows) {
+                boolean(self.get(&object, &self.keys.arrows)?).field("arrows")?
+            } else {
+                true
+            },
+        }))
+    }
+
+    fn indicator(
+        &mut self,
+        value: Value<'_>,
+    ) -> Result<dekto_core::ActivityIndicatorProps, DecodeError> {
+        scan_list! {
+            indicator: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                animating,
+                accessibility,
+            }
+        }
+
+        let (object, present) = self.scan(value, &indicator::keys(self.keys))?;
+        let mut props = self.common_props(&object, present, Scrollable::No, false)?;
+        props.accessibility = self.declaration(&object, present, indicator::accessibility)?;
+        Ok(dekto_core::ActivityIndicatorProps {
+            props,
+            animating: if present.has(indicator::animating) {
+                boolean(self.get(&object, &self.keys.animating)?).field("animating")?
+            } else {
+                true
+            },
+        })
+    }
+
+    fn image(&mut self, value: Value<'_>) -> Result<dekto_core::ImageProps, DecodeError> {
+        scan_list! {
+            image: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                source,
+                resize_mode,
+                load_start,
+                load,
+                error,
+                accessibility,
+                inactive_style,
+            }
+        }
+
+        let (object, present) = self.scan(value, &image::keys(self.keys))?;
+        if present.lacks(image::source) {
+            return Err(fail(Reason::MissingField)).field("source");
+        }
+        let mut props = self.common_props(&object, present, Scrollable::No, false)?;
+        props.accessibility = self.declaration(&object, present, image::accessibility)?;
+        self.inactive_style(&object, present, image::inactive_style, &mut props)?;
+        Ok(dekto_core::ImageProps {
+            props,
+            source: std::sync::Arc::new(
+                self.image_source(self.get(&object, &self.keys.source)?)
+                    .field("source")?,
+            ),
+            resize_mode: if present.has(image::resize_mode) {
+                Self::resize_mode(self.get(&object, &self.keys.resize_mode)?)
+                    .field("resize_mode")?
+            } else {
+                dekto_core::ResizeMode::default()
+            },
+            load_start: present.has(image::load_start)
+                && boolean(self.get(&object, &self.keys.load_start)?).field("load_start")?,
+            load: present.has(image::load)
+                && boolean(self.get(&object, &self.keys.load)?).field("load")?,
+            error: present.has(image::error)
+                && boolean(self.get(&object, &self.keys.error)?).field("error")?,
+        })
+    }
+
+    fn input(&mut self, value: Value<'_>) -> Result<dekto_core::TextInputProps, DecodeError> {
+        scan_list! {
+            input: common {
+                style,
+                hover_style,
+                pressed_style,
+                press,
+                hidden,
+                focus_style,
+                focusable,
+                default_value,
+                placeholder,
+                editable,
+                max_length_utf16,
+                value,
+                change_text,
+                submit,
+                accessibility,
+                multiline,
+                combobox,
+                inactive_style,
+            }
+        }
+
+        let (object, present) = self.scan(value, &input::keys(self.keys))?;
+        let mut props = self.common_props(&object, present, Scrollable::No, true)?;
+        props.accessibility = self.declaration(&object, present, input::accessibility)?;
+        self.inactive_style(&object, present, input::inactive_style, &mut props)?;
+        let mut result = dekto_core::TextInputProps {
+            props,
+            ..dekto_core::TextInputProps::default()
+        };
+        if present.has(input::default_value) {
+            result.default_value = self
+                .raw(self.get(&object, &self.keys.default_value)?)
+                .field("default_value")?;
+        }
+        if present.has(input::placeholder) {
+            result.placeholder = self
+                .raw(self.get(&object, &self.keys.placeholder)?)
+                .field("placeholder")?;
+        }
+        if present.has(input::editable) {
+            result.editable = boolean(self.get(&object, &self.keys.editable)?).field("editable")?;
+        }
+        if present.has(input::max_length_utf16) {
+            result.max_length_utf16 = Some(
+                usize::try_from(
+                    integer(self.get(&object, &self.keys.max_length_utf16)?)
+                        .field("max_length_utf16")?,
+                )
+                .map_err(|_| fail(Reason::Integer))
+                .field("max_length_utf16")?,
+            );
+        }
+        if present.has(input::value) {
+            result.value = Some(
+                self.raw(self.get(&object, &self.keys.value)?)
+                    .field("value")?,
+            );
+        }
+        if present.has(input::change_text) {
+            result.change_text =
+                boolean(self.get(&object, &self.keys.change_text)?).field("change_text")?;
+        }
+        if present.has(input::submit) {
+            result.submit = boolean(self.get(&object, &self.keys.submit)?).field("submit")?;
+        }
+        if present.has(input::multiline) {
+            result.multiline = Some(
+                self.multiline(self.get(&object, &self.keys.multiline)?)
+                    .field("multiline")?,
+            );
+        }
+        if present.has(input::combobox) {
+            result.combobox = Some(
+                self.combobox(self.get(&object, &self.keys.combobox)?)
+                    .field("combobox")?,
+            );
+        }
+        Ok(result)
+    }
+
+    fn combobox(&mut self, value: Value<'_>) -> Result<Box<dekto_core::Combobox>, DecodeError> {
+        scan_list! { combobox { list, button } }
+
+        let (object, present) = self.scan(value, &combobox::keys(self.keys))?;
+        Ok(Box::new(dekto_core::Combobox {
+            list: if present.has(combobox::list) {
+                Some(id(self.get(&object, &self.keys.list)?).field("list")?)
+            } else {
+                None
+            },
+            button: if present.has(combobox::button) {
+                Some(id(self.get(&object, &self.keys.button)?).field("button")?)
+            } else {
+                None
+            },
+        }))
+    }
+
+    fn multiline(&mut self, value: Value<'_>) -> Result<dekto_core::Multiline, DecodeError> {
+        scan_list! { multiline { enter, min_lines, max_lines } }
+
+        let (object, present) = self.scan(value, &multiline::keys(self.keys))?;
+        let enter = if present.lacks(multiline::enter) {
+            dekto_core::InputEnter::Newline
+        } else {
+            input_enter(self.get(&object, &self.keys.enter)?).field("enter")?
+        };
+        let minimum = if present.lacks(multiline::min_lines) {
+            1
+        } else {
+            integer(self.get(&object, &self.keys.min_lines)?).field("min_lines")?
+        };
+        let maximum = if present.lacks(multiline::max_lines) {
+            None
+        } else {
+            Some(integer(self.get(&object, &self.keys.max_lines)?).field("max_lines")?)
+        };
+        dekto_core::Multiline::new(enter, minimum, maximum)
+            .map_err(|error| fail(Reason::Multiline(error)))
+    }
+
+    /// Exact variant shapes keep live and serde decoding in agreement.
+    fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
+        scan_list! { layer { modal, popover, sheet } }
+
+        let (object, present) = self.scan(value, &layer::keys(self.keys))?;
+        match present {
+            layer::modal => self
+                .modal_layer(self.get(&object, &self.keys.modal)?)
+                .map(Layer::Modal)
+                .field("modal"),
+            layer::popover => self
+                .popover_layer(self.get(&object, &self.keys.popover)?)
+                .map(Layer::Popover)
+                .field("popover"),
+            layer::sheet => self
+                .sheet_layer(self.get(&object, &self.keys.sheet)?)
+                .map(Layer::Sheet)
+                .field("sheet"),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    fn popover_anchor(&self, value: Value<'_>) -> Result<PopoverAnchor, DecodeError> {
+        scan_list! { popover_anchor { node, point } }
+
+        let (object, present) = self.scan(value, &popover_anchor::keys(self.keys))?;
+        match present {
+            popover_anchor::node => id(self.get(&object, &self.keys.node)?)
+                .map(PopoverAnchor::Node)
+                .field("node"),
+            popover_anchor::point => self
+                .popover_point(self.get(&object, &self.keys.point)?)
+                .map(PopoverAnchor::Point)
+                .field("point"),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    fn popover_point(&self, value: Value<'_>) -> Result<[Finite; 2], DecodeError> {
+        let (point, length) = self.array(value, 2)?;
+        if length != 2 {
+            return Err(fail(Reason::TupleLength("two", length)));
+        }
+        let item = |index| finite(self.element(&point, index)?).index(index);
+        Ok([item(0)?, item(1)?])
+    }
+
+    fn popover_layer(&self, value: Value<'_>) -> Result<PopoverLayer, DecodeError> {
+        scan_list! {
+            popover_layer {
+                anchor,
+                side,
+                align,
+                offset,
+                match_width,
+                navigation,
+                initial_focus,
+            }
+        }
+
+        let (object, present) = self.scan(value, &popover_layer::keys(self.keys))?;
+        let anchor = self
+            .popover_anchor(self.get(&object, &self.keys.anchor)?)
+            .field("anchor")?;
+        let mut result = PopoverLayer {
+            anchor,
+            side: PopoverSide::default(),
+            align: PopoverAlign::default(),
+            offset: NonNegative::ZERO,
+            match_width: false,
+            navigation: PopoverNavigation::default(),
+            initial_focus: PopoverInitialFocus::default(),
+        };
+        if present.has(popover_layer::side) {
+            result.side = popover_side(self.get(&object, &self.keys.side)?).field("side")?;
+        }
+        if present.has(popover_layer::align) {
+            result.align = popover_align(self.get(&object, &self.keys.align)?).field("align")?;
+        }
+        if present.has(popover_layer::offset) {
+            result.offset = nonnegative(self.get(&object, &self.keys.offset)?).field("offset")?;
+        }
+        if present.has(popover_layer::match_width) {
+            result.match_width =
+                boolean(self.get(&object, &self.keys.match_width)?).field("match_width")?;
+        }
+        if present.has(popover_layer::navigation) {
+            result.navigation = popover_navigation(self.get(&object, &self.keys.navigation)?)
+                .field("navigation")?;
+        }
+        if present.has(popover_layer::initial_focus) {
+            result.initial_focus =
+                popover_initial_focus(self.get(&object, &self.keys.initial_focus)?)
+                    .field("initial_focus")?;
+        }
+        Ok(result)
+    }
+
+    fn sheet_layer(&self, value: Value<'_>) -> Result<dekto_core::SheetLayer, DecodeError> {
+        scan_list! { sheet_layer { open } }
+
+        let (object, present) = self.scan(value, &sheet_layer::keys(self.keys))?;
+        let mut result = dekto_core::SheetLayer::default();
+        if present.has(sheet_layer::open) {
+            result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
+        }
+        Ok(result)
+    }
+
+    fn modal_layer(&self, value: Value<'_>) -> Result<ModalLayer, DecodeError> {
+        scan_list! { modal_layer { animation, open } }
+
+        let (object, present) = self.scan(value, &modal_layer::keys(self.keys))?;
+        let mut result = ModalLayer::default();
+        if present.has(modal_layer::animation) {
+            result.animation =
+                layer_animation(self.get(&object, &self.keys.animation)?).field("animation")?;
+        }
+        if present.has(modal_layer::open) {
+            result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
+        }
+        Ok(result)
+    }
+
+    fn list(&self, value: Value<'_>) -> Result<Box<ListConfig>, DecodeError> {
+        scan_list! {
+            list {
+                axis,
+                item_extent,
+                overscan,
+                estimated_item_extent,
+                windowed,
+                row_metadata,
+                reorder,
+                selection,
+                outline,
+            }
+        }
+
+        let (object, present) = self.scan(value, &list::keys(self.keys))?;
+        let axis = list_axis(self.get(&object, &self.keys.axis)?).field("axis")?;
+        let extent = match (
+            present.has(list::item_extent),
+            present.has(list::estimated_item_extent),
+        ) {
+            (true, false) => dekto_core::ListExtent::Fixed(
+                item_extent(self.get(&object, &self.keys.item_extent)?).field("item_extent")?,
+            ),
+            (false, true) => dekto_core::ListExtent::Estimated(
+                estimated_item_extent(self.get(&object, &self.keys.estimated_item_extent)?)
+                    .field("estimated_item_extent")?,
+            ),
+            _ => return Err(fail(Reason::VariantCount)),
+        };
+        let overscan = if present.has(list::overscan) {
+            Some(overscan(self.get(&object, &self.keys.overscan)?).field("overscan")?)
+        } else {
+            None
+        };
+        let selection = if present.has(list::selection) {
+            Some(
+                self.selection_config(self.get(&object, &self.keys.selection)?)
+                    .field("selection")?,
+            )
+        } else {
+            None
+        };
+        Ok(Box::new(ListConfig {
+            outline: if present.has(list::outline) {
+                if !boolean(self.get(&object, &self.keys.outline)?).field("outline")? {
+                    return Err(fail(Reason::UnknownVariant)).field("outline");
+                }
+                true
+            } else {
+                false
+            },
+            selection,
+            row_metadata: if present.has(list::row_metadata) {
+                self.metadata(self.get(&object, &self.keys.row_metadata)?)
+                    .field("row_metadata")?
+            } else {
+                dekto_core::ListMetadata::default()
+            },
+            windowed: if present.has(list::windowed) {
+                if !boolean(self.get(&object, &self.keys.windowed)?).field("windowed")? {
+                    return Err(fail(Reason::UnknownVariant)).field("windowed");
+                }
+                true
+            } else {
+                false
+            },
+            reorder: if present.has(list::reorder) {
+                if !boolean(self.get(&object, &self.keys.reorder)?).field("reorder")? {
+                    return Err(fail(Reason::UnknownVariant)).field("reorder");
+                }
+                true
+            } else {
+                false
+            },
+            axis,
+            extent,
+            overscan,
+        }))
+    }
+
+    fn metadata(&self, value: Value<'_>) -> Result<dekto_core::ListMetadata, DecodeError> {
+        scan_list! { metadata { index, kind, sticky } }
+
+        let (array, length) = self.array(value, dekto_core::MAX_LIST_METADATA_ENTRIES)?;
+        let remaining = self
+            .metadata_left
+            .get()
+            .checked_sub(length)
+            .ok_or_else(|| fail(Reason::Budget(Budget::BatchListMetadataEntries)))?;
+        self.metadata_left.set(remaining);
+        let mut entries = Vec::with_capacity(length);
+        for position in 0..length {
+            let value = self.element(&array, position)?;
+            let decode = || {
+                let (object, present) = self.scan(value, &metadata::keys(self.keys))?;
+                let index = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
+                let kind = list_row_kind(self.get(&object, &self.keys.kind)?).field("kind")?;
+                let sticky = if present.has(metadata::sticky) {
+                    if !boolean(self.get(&object, &self.keys.sticky)?).field("sticky")? {
+                        return Err(fail(Reason::UnknownVariant)).field("sticky");
+                    }
+                    true
+                } else {
+                    false
+                };
+                dekto_core::ListRowMetadata::new(index, kind, sticky)
+                    .map_err(Reason::from)
+                    .map_err(fail)
+            };
+            entries.push(decode().index(position)?);
+        }
+        dekto_core::ListMetadata::new(&entries)
+            .map_err(Reason::from)
+            .map_err(fail)
+    }
+
+    /// A state or drop overlay: `style` enforces map-only decoding.
+    fn overlay(&self, value: Value<'_>) -> Result<Overlay, DecodeError> {
+        self.style(value).map(Overlay::new)
+    }
+
+    /// Decodes the inactive-window overlay (v53) when `key`, its presence bit in the
+    /// shape's scan list, is set; View, Text, `TextInput` and Image each list the key.
+    fn inactive_style(
+        &self,
+        object: &Object<'_>,
+        present: Presence,
+        key: Presence,
+        props: &mut Props,
+    ) -> Result<(), DecodeError> {
+        if present.has(key) {
+            props.inactive_style = self
+                .overlay(self.get(object, &self.keys.inactive_style)?)
+                .field("inactive_style")?;
+        }
+        Ok(())
+    }
+
+    fn patch<T>(
+        &mut self,
+        value: Value<'_>,
+        decode: impl FnOnce(&mut Self, Value<'_>) -> Result<T, DecodeError>,
+    ) -> Result<Patch<T>, DecodeError> {
+        if value.is_string() {
+            return match text(value, 32)?.as_str() {
+                "keep" => Ok(Patch::Keep),
+                "reset" => Ok(Patch::Reset),
+                _ => Err(fail(Reason::UnknownVariant)),
+            };
+        }
+        let object = self.fields(value, &[&self.keys.set])?;
+        Ok(Patch::Set(
+            decode(self, self.get(&object, &self.keys.set)?).field("set")?,
+        ))
+    }
+
+    /// The inactive-window overlay patch (v53); absence keeps it.
+    fn inactive_style_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Patch<Overlay>, DecodeError> {
+        if present.lacks(props_patch::inactive_style) {
+            return Ok(Patch::Keep);
+        }
+        self.patch(
+            self.get(object, &self.keys.inactive_style)?,
+            |decoder, value| decoder.overlay(value),
+        )
+        .field("inactive_style")
+    }
+
+    fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
+        let (object, present) = self.scan(value, &props_patch::keys(self.keys))?;
+        let mut result = self.common_props_patch(&object, present)?;
+        if present.has(props_patch::window_drag) {
+            result.window_drag = self
+                .patch(self.get(&object, &self.keys.window_drag)?, |_, value| {
+                    true_only(value)
+                })
+                .field("window_drag")?;
+        }
+        let stepper = dekto_core::StepperPatch {
+            date: if present.has(props_patch::date) {
+                self.patch(self.get(&object, &self.keys.date)?, Decoder::date_mode)
+                    .field("date")?
+            } else {
+                Patch::Keep
+            },
+            wraps: if present.has(props_patch::wraps) {
+                self.patch(self.get(&object, &self.keys.wraps)?, |_, value| {
+                    boolean(value)
+                })
+                .field("wraps")?
+            } else {
+                Patch::Keep
+            },
+            autorepeat: if present.has(props_patch::autorepeat) {
+                self.patch(self.get(&object, &self.keys.autorepeat)?, |_, value| {
+                    boolean(value)
+                })
+                .field("autorepeat")?
+            } else {
+                Patch::Keep
+            },
+        };
+        self.slider_patch(&object, present, &mut result)?;
+        if !stepper.is_keep() {
+            result.slider.get_or_insert_with(Box::default).stepper = Some(Box::new(stepper));
+        }
+        result.image = self.image_patch(&object, present)?;
+        result.layer = self.layer_patch(&object, present)?;
+        if present.has(props_patch::focus_group) {
+            result.focus_group = self
+                .patch(
+                    self.get(&object, &self.keys.focus_group)?,
+                    |decoder, value| decoder.focus_group(value),
+                )
+                .field("focus_group")?;
+        }
+        if present.has(props_patch::drop) {
+            result.drop = self
+                .patch(self.get(&object, &self.keys.drop)?, |decoder, value| {
+                    decoder.drop(value)
+                })
+                .field("drop")?;
+        }
+        if present.has(props_patch::drop_style) {
+            result.drop_style = self
+                .patch(
+                    self.get(&object, &self.keys.drop_style)?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("drop_style")?;
+        }
+        if present.has(props_patch::selected_style) {
+            result.selected_style = self
+                .patch(
+                    self.get(&object, &self.keys.selected_style)?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("selected_style")?;
+        }
+        if present.has(props_patch::number_of_lines) {
+            result.number_of_lines = self
+                .patch(
+                    self.get(&object, &self.keys.number_of_lines)?,
+                    |_, value| number_of_lines(value),
+                )
+                .field("number_of_lines")?;
+        }
+        if present.has(props_patch::ellipsize_mode) {
+            result.ellipsize_mode = self
+                .patch(self.get(&object, &self.keys.ellipsize_mode)?, |_, value| {
+                    ellipsize_mode(value)
+                })
+                .field("ellipsize_mode")?;
+        }
+        self.view_declarations_patch(&object, present, &mut result)?;
+        result.context_menu = self.context_menu_patch(&object, present)?;
+        if present.has(props_patch::selectable) {
+            result.selectable = self
+                .patch(self.get(&object, &self.keys.selectable)?, |_, value| {
+                    boolean(value)
+                })
+                .field("selectable")?;
+        }
+        Ok(result)
+    }
+
+    /// The `context_menu` patch; absence keeps it.
+    fn context_menu_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Patch<bool>, DecodeError> {
+        if present.lacks(props_patch::context_menu) {
+            return Ok(Patch::Keep);
+        }
+        self.patch(self.get(object, &self.keys.context_menu)?, |_, value| {
+            boolean(value)
+        })
+        .field("context_menu")
+    }
+
+    /// The `layer` patch. Explicit "keep" means no change and allocates nothing, as the
+    /// serde wire normalises it.
+    fn layer_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Option<Box<Patch<Layer>>>, DecodeError> {
+        if present.lacks(props_patch::layer) {
+            return Ok(None);
+        }
+        let update = self
+            .patch(self.get(object, &self.keys.layer)?, |decoder, value| {
+                decoder.layer(value)
+            })
+            .field("layer")?;
+        Ok((update != Patch::Keep).then(|| Box::new(update)))
+    }
+
+    fn common_props_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<PropsPatch, DecodeError> {
+        let mut result = PropsPatch::default();
+        if present.has(props_patch::style) {
+            result.style = self
+                .patch(self.get(object, &self.keys.style)?, |decoder, value| {
+                    decoder.style(value).map(Into::into)
+                })
+                .field("style")?;
+        }
+        if present.has(props_patch::hover_style) {
+            result.hover_style = self
+                .patch(
+                    self.get(object, &self.keys.hover_style)?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("hover_style")?;
+        }
+        if present.has(props_patch::pressed_style) {
+            result.pressed_style = self
+                .patch(
+                    self.get(object, &self.keys.pressed_style)?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("pressed_style")?;
+        }
+        if present.has(props_patch::press) {
+            result.press = self
+                .patch(self.get(object, &self.keys.press)?, |_, value| {
+                    boolean(value)
+                })
+                .field("press")?;
+        }
+        if present.has(props_patch::hidden) {
+            result.hidden = self
+                .patch(self.get(object, &self.keys.hidden)?, |_, value| {
+                    boolean(value)
+                })
+                .field("hidden")?;
+        }
+        if present.has(props_patch::list) {
+            let update = self
+                .patch(self.get(object, &self.keys.list)?, |decoder, value| {
+                    decoder.list(value)
+                })
+                .field("list")?;
+            result.list = match update {
+                Patch::Keep => None,
+                Patch::Reset => Some(Box::new(Patch::Reset)),
+                Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
+            };
+        }
+        if present.has(props_patch::scroll) {
+            result.scroll = self
+                .patch(self.get(object, &self.keys.scroll)?, |_, value| {
+                    scroll(value)
+                })
+                .field("scroll")?;
+        }
+        if present.has(props_patch::focus_style) {
+            result.focus_style = self
+                .patch(
+                    self.get(object, &self.keys.focus_style)?,
+                    |decoder, value| decoder.overlay(value),
+                )
+                .field("focus_style")?;
+        }
+        if present.has(props_patch::focusable) {
+            result.focusable = self
+                .patch(self.get(object, &self.keys.focusable)?, |_, value| {
+                    boolean(value)
+                })
+                .field("focusable")?;
+        }
+        if present.has(props_patch::accessibility) {
+            let update = self
+                .patch(
+                    self.get(object, &self.keys.accessibility)?,
+                    Decoder::accessibility,
+                )
+                .field("accessibility")?;
+            // Explicit "keep" means no change; normalise as the serde wire does.
+            result.accessibility = (update != Patch::Keep).then(|| Box::new(update));
+        }
+        if present.has(props_patch::animating) {
+            result.animating = self
+                .patch(self.get(object, &self.keys.animating)?, |_, value| {
+                    boolean(value)
+                })
+                .field("animating")?;
+        }
+        result.inactive_style = self.inactive_style_patch(object, present)?;
+        Ok(result)
+    }
+
+    fn slider_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+        result: &mut PropsPatch,
+    ) -> Result<(), DecodeError> {
+        let mut slider = dekto_core::SliderPatch::default();
+        let mut input_default = Patch::Keep;
+        let input_present = present.without(props_patch::default_value.union(props_patch::value));
+        let input_value = self.slider_value_patch(object, present, &mut slider)?;
+        self.slider_default_patch(object, present, &mut slider, &mut input_default)?;
+        if present.has(props_patch::min) {
+            slider.min = self
+                .patch(self.get(object, &self.keys.min)?, |_, value| {
+                    slider_number(value)
+                })
+                .field("min")?;
+        }
+        if present.has(props_patch::max) {
+            slider.max = self
+                .patch(self.get(object, &self.keys.max)?, |_, value| {
+                    slider_number(value)
+                })
+                .field("max")?;
+        }
+        if present.has(props_patch::step) {
+            slider.step = self
+                .patch(self.get(object, &self.keys.step)?, |_, value| {
+                    slider_step(value)
+                })
+                .field("step")?;
+        }
+        if present.has(props_patch::disabled) {
+            slider.disabled = self
+                .patch(self.get(object, &self.keys.disabled)?, |_, value| {
+                    boolean(value)
+                })
+                .field("disabled")?;
+        }
+        if present.has(props_patch::value_change) {
+            slider.value_change = self
+                .patch(self.get(object, &self.keys.value_change)?, |_, value| {
+                    boolean(value)
+                })
+                .field("value_change")?;
+        }
+        if present.has(props_patch::slide) {
+            slider.slide = self
+                .patch(self.get(object, &self.keys.slide)?, |_, value| {
+                    boolean(value)
+                })
+                .field("slide")?;
+        }
+        if present.has(props_patch::track_color) {
+            slider.track_color = self
+                .patch(
+                    self.get(object, &self.keys.track_color)?,
+                    |decoder, value| decoder.color(value),
+                )
+                .field("track_color")?;
+        }
+        if present.has(props_patch::fill_color) {
+            slider.fill_color = self
+                .patch(
+                    self.get(object, &self.keys.fill_color)?,
+                    |decoder, value| decoder.color(value),
+                )
+                .field("fill_color")?;
+        }
+        if present.has(props_patch::thumb_color) {
+            slider.thumb_color = self
+                .patch(
+                    self.get(object, &self.keys.thumb_color)?,
+                    |decoder, value| decoder.color(value),
+                )
+                .field("thumb_color")?;
+        }
+        result.slider = (!slider.is_keep()).then(|| Box::new(slider));
+        result.input = self.input_patch(object, input_present)?;
+        if input_value != Patch::Keep {
+            result
+                .input
+                .get_or_insert_with(|| Box::new(TextInputPatch::default()))
+                .value = input_value;
+        }
+        if input_default != Patch::Keep {
+            result
+                .input
+                .get_or_insert_with(|| Box::new(TextInputPatch::default()))
+                .default_value = input_default;
+        }
+        Ok(())
+    }
+
+    fn slider_value_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+        slider: &mut dekto_core::SliderPatch,
+    ) -> Result<Patch<String>, DecodeError> {
+        let mut input_value = Patch::Keep;
+        if present.has(props_patch::value) {
+            let update = self
+                .patch(self.get(object, &self.keys.value)?, |decoder, value| {
+                    if value.is_number() {
+                        Ok(SliderDefault::Number(slider_number(value)?))
+                    } else {
+                        decoder.raw(value).map(SliderDefault::Text)
+                    }
+                })
+                .field("value")?;
+            match update {
+                Patch::Keep => {}
+                Patch::Reset => input_value = Patch::Reset,
+                Patch::Set(SliderDefault::Number(number)) => slider.value = Patch::Set(number),
+                Patch::Set(SliderDefault::Text(text)) => input_value = Patch::Set(text),
+            }
+        }
+        Ok(input_value)
+    }
+
+    fn slider_default_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+        slider: &mut dekto_core::SliderPatch,
+        input_default: &mut Patch<String>,
+    ) -> Result<(), DecodeError> {
+        if present.has(props_patch::default_value) {
+            let value = self.get(object, &self.keys.default_value)?;
+            let update = self
+                .patch(value, |decoder, value| {
+                    if value.is_number() {
+                        Ok(SliderDefault::Number(slider_number(value)?))
+                    } else {
+                        decoder.raw(value).map(SliderDefault::Text)
+                    }
+                })
+                .field("default_value")?;
+            match update {
+                Patch::Keep => {}
+                Patch::Reset => *input_default = Patch::Reset,
+                Patch::Set(SliderDefault::Number(number)) => {
+                    slider.default_value = Patch::Set(number);
+                }
+                Patch::Set(SliderDefault::Text(text)) => *input_default = Patch::Set(text),
+            }
+        }
+        Ok(())
+    }
+
+    fn image_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Option<Box<dekto_core::ImagePatch>>, DecodeError> {
+        let mut image = dekto_core::ImagePatch::default();
+        if present.has(props_patch::source) {
+            image.source = self
+                .patch(self.get(object, &self.keys.source)?, |decoder, value| {
+                    decoder.image_source(value)
+                })
+                .field("source")?;
+        }
+        if present.has(props_patch::resize_mode) {
+            image.resize_mode = self
+                .patch(self.get(object, &self.keys.resize_mode)?, |_, value| {
+                    Self::resize_mode(value)
+                })
+                .field("resize_mode")?;
+        }
+        if present.has(props_patch::load_start) {
+            image.load_start = self
+                .patch(self.get(object, &self.keys.load_start)?, |_, value| {
+                    boolean(value)
+                })
+                .field("load_start")?;
+        }
+        if present.has(props_patch::load) {
+            image.load = self
+                .patch(self.get(object, &self.keys.load)?, |_, value| {
+                    boolean(value)
+                })
+                .field("load")?;
+        }
+        if present.has(props_patch::error) {
+            image.error = self
+                .patch(self.get(object, &self.keys.error)?, |_, value| {
+                    boolean(value)
+                })
+                .field("error")?;
+        }
+        Ok((!image.is_keep()).then(|| Box::new(image)))
+    }
+
+    /// Decodes the flat input-only fields of a props patch into the boxed group, or
+    /// `None` when none of them changes anything. Allocates only when one is present.
+    fn input_patch(
+        &mut self,
+        object: &Object<'_>,
+        present: Presence,
+    ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
+        const INPUT_KEYS: Presence = props_patch::default_value
+            .union(props_patch::placeholder)
+            .union(props_patch::editable)
+            .union(props_patch::max_length_utf16)
+            .union(props_patch::value)
+            .union(props_patch::change_text)
+            .union(props_patch::submit)
+            .union(props_patch::multiline)
+            .union(props_patch::combobox);
+        if present.lacks(INPUT_KEYS) {
+            return Ok(None);
+        }
+        let mut result = TextInputPatch::default();
+        if present.has(props_patch::default_value) {
+            result.default_value = self
+                .patch(self.get(object, &self.keys.default_value)?, Decoder::raw)
+                .field("default_value")?;
+        }
+        if present.has(props_patch::placeholder) {
+            result.placeholder = self
+                .patch(self.get(object, &self.keys.placeholder)?, Decoder::raw)
+                .field("placeholder")?;
+        }
+        if present.has(props_patch::editable) {
+            result.editable = self
+                .patch(self.get(object, &self.keys.editable)?, |_, value| {
+                    boolean(value)
+                })
+                .field("editable")?;
+        }
+        if present.has(props_patch::max_length_utf16) {
+            result.max_length_utf16 = self
+                .patch(
+                    self.get(object, &self.keys.max_length_utf16)?,
+                    |_, value| usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer)),
+                )
+                .field("max_length_utf16")?;
+        }
+        if present.has(props_patch::value) {
+            result.value = self
+                .patch(self.get(object, &self.keys.value)?, Decoder::raw)
+                .field("value")?;
+        }
+        if present.has(props_patch::change_text) {
+            result.change_text = self
+                .patch(self.get(object, &self.keys.change_text)?, |_, value| {
+                    boolean(value)
+                })
+                .field("change_text")?;
+        }
+        if present.has(props_patch::submit) {
+            result.submit = self
+                .patch(self.get(object, &self.keys.submit)?, |_, value| {
+                    boolean(value)
+                })
+                .field("submit")?;
+        }
+        if present.has(props_patch::multiline) {
+            result.multiline = self
+                .patch(self.get(object, &self.keys.multiline)?, Decoder::multiline)
+                .field("multiline")?;
+        }
+        if present.has(props_patch::combobox) {
+            result.combobox = self
+                .patch(self.get(object, &self.keys.combobox)?, Decoder::combobox)
+                .field("combobox")?;
+        }
+        // Explicit "keep" fields mean no change; normalise as the serde wire does.
+        Ok((!result.is_keep()).then(|| Box::new(result)))
+    }
+
+    fn length(&self, value: Value<'_>) -> Result<Length, DecodeError> {
+        scan_list! { length { points, percent } }
+
+        if value.is_string() {
+            return if text(value, 32)? == "auto" {
+                Ok(Length::Auto)
+            } else {
+                Err(fail(Reason::UnknownVariant))
+            };
+        }
+        let (object, present) = self.scan(value, &length::keys(self.keys))?;
+        match present {
+            length::points => Ok(Length::Points(
+                nonnegative(self.get(&object, &self.keys.points)?).field("points")?,
+            )),
+            length::percent => Ok(Length::Percent(
+                nonnegative(self.get(&object, &self.keys.percent)?).field("percent")?,
+            )),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    fn signed_length(&self, value: Value<'_>) -> Result<SignedLength, DecodeError> {
+        scan_list! { signed_length { points, percent } }
+
+        if value.is_string() {
+            return if text(value, 32)? == "auto" {
+                Ok(SignedLength::Auto)
+            } else {
+                Err(fail(Reason::UnknownVariant))
+            };
+        }
+        let (object, present) = self.scan(value, &signed_length::keys(self.keys))?;
+        match present {
+            signed_length::points => Ok(SignedLength::Points(
+                finite(self.get(&object, &self.keys.points)?).field("points")?,
+            )),
+            signed_length::percent => Ok(SignedLength::Percent(
+                finite(self.get(&object, &self.keys.percent)?).field("percent")?,
+            )),
+            _ => Err(fail(Reason::VariantCount)),
+        }
+    }
+
+    fn tuple<T>(
+        &self,
+        value: Value<'_>,
+        decode: impl Fn(Value<'_>) -> Result<T, DecodeError>,
+    ) -> Result<[T; 4], DecodeError> {
+        let (object, length) = self.array(value, 4)?;
+        if length != 4 {
+            return Err(fail(Reason::TupleLength("four", length)));
+        }
+        let item = |index| decode(self.element(&object, index)?).index(index);
+        Ok([item(0)?, item(1)?, item(2)?, item(3)?])
+    }
+
+    fn color(&self, value: Value<'_>) -> Result<Color, DecodeError> {
+        self.tuple(value, |value| {
+            u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+        })
+        .map(Color::from)
+    }
+}
+
+fn split_thickness(value: Value<'_>) -> Result<dekto_core::SplitThickness, DecodeError> {
+    dekto_core::SplitThickness::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn split_priority(value: Value<'_>) -> Result<dekto_core::SplitPriority, DecodeError> {
+    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
+    dekto_core::SplitPriority::new(value).map_err(|error| fail(error.into()))
+}
+
+fn divider_drag(value: Value<'_>) -> Result<dekto_core::DividerDrag, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "adjacent" => Ok(dekto_core::DividerDrag::Adjacent),
+        "last" => Ok(dekto_core::DividerDrag::Last),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "none" => Ok(Scroll::None),
+        "vertical" => Ok(Scroll::Vertical),
+        "horizontal" => Ok(Scroll::Horizontal),
+        "both" => Ok(Scroll::Both),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn focus_group_orientation(value: Value<'_>) -> Result<FocusGroupOrientation, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "horizontal" => Ok(FocusGroupOrientation::Horizontal),
+        "vertical" => Ok(FocusGroupOrientation::Vertical),
+        "both" => Ok(FocusGroupOrientation::Both),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn focus_group_activation(value: Value<'_>) -> Result<FocusGroupActivation, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "manual" => Ok(FocusGroupActivation::Manual),
+        "automatic" => Ok(FocusGroupActivation::Automatic),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn focus_group_columns(group: FocusGroup, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
+    // Out-of-range integers share the range error with 0 and 1025.
+    let columns = u16::try_from(integer(value)?)
+        .map_err(|_| fail(dekto_core::FocusGroupError::ColumnsRange.into()))?;
+    group
+        .with_columns(columns)
+        .map_err(|error| fail(error.into()))
+}
+
+fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "none" => Ok(AccessibilityRole::None),
+        "button" => Ok(AccessibilityRole::Button),
+        "link" => Ok(AccessibilityRole::Link),
+        "text" => Ok(AccessibilityRole::Text),
+        "header" => Ok(AccessibilityRole::Header),
+        "image" => Ok(AccessibilityRole::Image),
+        "checkbox" => Ok(AccessibilityRole::CheckBox),
+        "switch" => Ok(AccessibilityRole::Switch),
+        "radio" => Ok(AccessibilityRole::Radio),
+        "radiogroup" => Ok(AccessibilityRole::RadioGroup),
+        "tab" => Ok(AccessibilityRole::Tab),
+        "tablist" => Ok(AccessibilityRole::TabList),
+        "tabpanel" => Ok(AccessibilityRole::TabPanel),
+        "list" => Ok(AccessibilityRole::List),
+        "menu" => Ok(AccessibilityRole::Menu),
+        "menuitem" => Ok(AccessibilityRole::MenuItem),
+        "menuitemcheckbox" => Ok(AccessibilityRole::MenuItemCheckBox),
+        "menuitemradio" => Ok(AccessibilityRole::MenuItemRadio),
+        "toolbar" => Ok(AccessibilityRole::Toolbar),
+        "alert" => Ok(AccessibilityRole::Alert),
+        "textbox" => Ok(AccessibilityRole::TextBox),
+        "searchbox" => Ok(AccessibilityRole::SearchBox),
+        "dialog" => Ok(AccessibilityRole::Dialog),
+        "alertdialog" => Ok(AccessibilityRole::AlertDialog),
+        "combobox" => Ok(AccessibilityRole::ComboBox),
+        "progressbar" => Ok(AccessibilityRole::ProgressBar),
+        "grid" => Ok(AccessibilityRole::Grid),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
+    if let Some(value) = value.as_bool() {
+        return Ok(if value { Checked::True } else { Checked::False });
+    }
+    if !value.is_string() {
+        return Err(fail(Reason::Type("boolean or \"mixed\"")));
+    }
+    match text(value, 32)?.as_str() {
+        "mixed" => Ok(Checked::Mixed),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn input_enter(value: Value<'_>) -> Result<dekto_core::InputEnter, DecodeError> {
+    match text(value, 16)?.as_str() {
+        "newline" => Ok(dekto_core::InputEnter::Newline),
+        "submit" => Ok(dekto_core::InputEnter::Submit),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(crate) fn acknowledgement(
+    value: Value<'_>,
+    keys: &Keys,
+) -> Result<Acknowledgement, DecodeError> {
+    let decoder = Decoder {
+        keys,
+        text_left: 0,
+        image_left: 0,
+        metadata_left: std::cell::Cell::new(0),
+    };
+    let object = decoder
+        .fields(value, &[&keys.version])
+        .field("acknowledge")?;
+    let stated = decoder.get(&object, &keys.version).field("acknowledge")?;
+    Ok(Acknowledgement {
+        version: version(stated).field("version").field("acknowledge")?,
+    })
+}
+
+pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
+    let mut decoder = Decoder {
+        keys,
+        text_left: MAX_BATCH_TEXT_BYTES,
+        image_left: dekto_core::MAX_BATCH_IMAGE_BYTES,
+        metadata_left: std::cell::Cell::new(dekto_core::MAX_BATCH_LIST_METADATA_ENTRIES),
+    };
+    let object = decoder.fields(value, &[&keys.version, &keys.ops])?;
+    let version = version(decoder.get(&object, &keys.version)?).field("version")?;
+    let (array, length) = decoder
+        .array(decoder.get(&object, &keys.ops)?, MAX_OPS)
+        .field("ops")?;
+    let mut ops = Vec::with_capacity(length);
+    for index in 0..length {
+        let value = decoder.element(&array, index).field("ops")?;
+        ops.push(decoder.op(value).index(index).field("ops")?);
+    }
+    Ok(Batch { version, ops })
+}
+
+enum SliderDefault {
+    Text(String),
+    Number(f64),
+}
+
+fn image_request_id(value: Value<'_>) -> Result<dekto_core::ImageRequestId, DecodeError> {
+    dekto_core::ImageRequestId::new(integer(value)?).map_err(|error| fail(error.into()))
+}
+
+fn dropped_file(value: Value<'_>) -> Result<dekto_core::DroppedFileHandle, DecodeError> {
+    u32::try_from(integer(value)?)
+        .ok()
+        .and_then(dekto_core::DroppedFileHandle::new)
+        .ok_or_else(|| fail(Reason::Integer))
+}
+
+fn slider_number(value: Value<'_>) -> Result<f64, DecodeError> {
+    dekto_core::slider::validate_number(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn slider_step(value: Value<'_>) -> Result<f64, DecodeError> {
+    let value = slider_number(value)?;
+    if value < 0.0 {
+        return Err(fail(
+            dekto_core::ValueError::BelowMinimum {
+                value,
+                minimum: 0.0,
+            }
+            .into(),
+        ));
+    }
+    Ok(value)
+}
+
+fn selection_mode(value: Value<'_>) -> Result<dekto_core::SelectionMode, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "single" => Ok(dekto_core::SelectionMode::Single),
+        "multiple" => Ok(dekto_core::SelectionMode::Multiple),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn selection_highlight(value: Value<'_>) -> Result<dekto_core::SelectionHighlight, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "native" => Ok(dekto_core::SelectionHighlight::Native),
+        "none" => Ok(dekto_core::SelectionHighlight::None),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn list_axis(value: Value<'_>) -> Result<ListAxis, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "vertical" => Ok(ListAxis::Vertical),
+        "horizontal" => Ok(ListAxis::Horizontal),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn item_extent(value: Value<'_>) -> Result<ItemExtent, DecodeError> {
+    ItemExtent::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn estimated_item_extent(value: Value<'_>) -> Result<dekto_core::EstimatedItemExtent, DecodeError> {
+    dekto_core::EstimatedItemExtent::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn overscan(value: Value<'_>) -> Result<Overscan, DecodeError> {
+    Overscan::new(number(value)?).map_err(|error| fail(error.into()))
+}
+
+fn list_row_kind(value: Value<'_>) -> Result<dekto_core::ListRowKind, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "item" => Ok(dekto_core::ListRowKind::Item),
+        "header" => Ok(dekto_core::ListRowKind::Header),
+        "decoration" => Ok(dekto_core::ListRowKind::Decoration),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn list_integer(value: Value<'_>) -> Result<u32, DecodeError> {
+    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+}
+
+// Retain engine strings during preflight: every length is bounded before any
+// display payload is copied into Rust-owned strings.
+fn alert_string<'js>(
+    value: Value<'js>,
+    limit: usize,
+    total: &mut usize,
+) -> Result<rquickjs::String<'js>, DecodeError> {
+    let string = value
+        .into_string()
+        .ok_or_else(|| fail(Reason::Type("string")))?;
+    let length = string.clone().to_cstring().map_err(engine)?.len();
+    if length > limit || length > dekto_core::MAX_ALERT_PAYLOAD_BYTES - *total {
+        return Err(fail(Reason::Budget(Budget::StringBytes)));
+    }
+    *total += length;
+    Ok(string)
+}
+
+fn alert_copy(string: &rquickjs::String<'_>, label: bool) -> Result<String, DecodeError> {
+    // Checked UTF-8 conversion rejects QuickJS's encoded lone surrogates.
+    let text = string.to_string().map_err(engine)?;
+    if text.contains('\0') {
+        return Err(fail(Reason::Alert(dekto_core::AlertValidationError::Nul)));
+    }
+    if label && (text.is_empty() || text.contains(['\r', '\n'])) {
+        return Err(fail(Reason::Alert(dekto_core::AlertValidationError::Label)));
+    }
+    Ok(text)
+}
+
+fn alert_level(value: Value<'_>) -> Result<dekto_core::AlertLevel, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "info" => Ok(dekto_core::AlertLevel::Info),
+        "warning" => Ok(dekto_core::AlertLevel::Warning),
+        "critical" => Ok(dekto_core::AlertLevel::Critical),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn alert_button_style(
+    value: Value<'_>,
+    cancel: &mut bool,
+) -> Result<dekto_core::AlertButtonStyle, DecodeError> {
+    use dekto_core::AlertValidationError::{CancelCount, Destructive};
+    match text(value, 32)?.as_str() {
+        "default" => Ok(dekto_core::AlertButtonStyle::Default),
+        "cancel" if *cancel => Err(fail(Reason::Alert(CancelCount))),
+        "cancel" => {
+            *cancel = true;
+            Ok(dekto_core::AlertButtonStyle::Cancel)
+        }
+        "destructive" => Err(fail(Reason::Alert(Destructive))),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+struct AlertButtonInput<'js> {
+    text: rquickjs::String<'js>,
+    style: dekto_core::AlertButtonStyle,
+}
+
+/// Decodes only bounded owned data; never emits a request or mutates the tree.
+pub(crate) fn alert(
+    value: Value<'_>,
+    keys: &Keys,
+    request_id: dekto_core::AlertRequestId,
+) -> Result<dekto_core::AlertRequest, DecodeError> {
+    scan_list! { alert { root, title, buttons, level, message } }
+
+    const REQUIRED: [(Presence, &str); 4] = [
+        (alert::root, "root"),
+        (alert::title, "title"),
+        (alert::buttons, "buttons"),
+        (alert::level, "level"),
+    ];
+    let decoder = Decoder {
+        keys,
+        text_left: 0,
+        image_left: 0,
+        metadata_left: std::cell::Cell::new(0),
+    };
+    let (object, present) = decoder.alert_object(value, &alert::keys(keys))?;
+    for (key, name) in REQUIRED {
+        if present.lacks(key) {
+            return Err(fail(Reason::MissingField)).field(name);
+        }
+    }
+    let root = id(decoder.get(&object, &keys.root)?).field("root")?;
+    let level = alert_level(decoder.get(&object, &keys.level)?).field("level")?;
+    let mut total = 0;
+    let title = alert_string(
+        decoder.get(&object, &keys.title)?,
+        dekto_core::MAX_ALERT_TITLE_BYTES,
+        &mut total,
+    )
+    .field("title")?;
+    let message = if present.has(alert::message) {
+        Some(
+            alert_string(
+                decoder.get(&object, &keys.message)?,
+                dekto_core::MAX_ALERT_MESSAGE_BYTES,
+                &mut total,
+            )
+            .field("message")?,
+        )
+    } else {
+        None
+    };
+    let inputs = decoder
+        .alert_buttons(decoder.get(&object, &keys.buttons)?, &mut total)
+        .field("buttons")?;
+    // All input reads and aggregate bounds precede native display-string copying.
+    let title = alert_copy(&title, false).field("title")?;
+    let message = message
+        .as_ref()
+        .map(|message| alert_copy(message, false))
+        .transpose()
+        .field("message")?
+        .filter(|message| !message.is_empty());
+    if title.is_empty() && message.is_none() {
+        return Err(fail(Reason::Alert(
+            dekto_core::AlertValidationError::EmptyContent,
+        )));
+    }
+    let buttons = inputs
+        .iter()
+        .enumerate()
+        .map(|(index, input)| {
+            Ok(dekto_core::AlertButton {
+                text: alert_copy(&input.text, true).field("text").index(index)?,
+                style: input.style,
+            })
+        })
+        .collect::<Result<_, DecodeError>>()
+        .field("buttons")?;
+    Ok(dekto_core::AlertRequest {
+        id: request_id,
+        root,
+        title,
+        message,
+        buttons,
+        level,
+    })
+}
+
+impl Decoder<'_> {
+    fn alert_buttons<'js>(
+        &self,
+        buttons_value: Value<'js>,
+        total: &mut usize,
+    ) -> Result<Vec<AlertButtonInput<'js>>, DecodeError> {
+        let is_array: bool = self
+            .keys
+            .array_is_array
+            .clone()
+            .restore(buttons_value.ctx())
+            .map_err(engine)?
+            .call((buttons_value.clone(),))
+            .map_err(engine)?;
+        if !is_array {
+            return Err(fail(Reason::Type("array")));
+        }
+        let buttons = buttons_value
+            .into_object()
+            .ok_or_else(|| fail(Reason::Type("array")))?;
+        let length = self.array_length(&buttons)?;
+        if length == 0 || length > dekto_core::MAX_ALERT_BUTTONS {
+            return Err(fail(Reason::Alert(
+                dekto_core::AlertValidationError::ButtonCount,
+            )));
+        }
+        let mut inputs = Vec::with_capacity(length);
+        let mut cancel = false;
+        for index in 0..length {
+            let value = self.element(&buttons, index)?;
+            inputs.push(self.alert_button(value, &mut cancel, total).index(index)?);
+        }
+
+        Ok(inputs)
+    }
+
+    /// Decodes a button; `cancel` is whether an earlier one took the only cancel style.
+    fn alert_button<'js>(
+        &self,
+        value: Value<'js>,
+        cancel: &mut bool,
+        total: &mut usize,
+    ) -> Result<AlertButtonInput<'js>, DecodeError> {
+        scan_list! { alert_button { text, style } }
+
+        let keys = self.keys;
+        let (button, fields) = self.alert_object(value, &alert_button::keys(keys))?;
+        if fields.lacks(alert_button::text) {
+            return Err(fail(Reason::MissingField)).field("text");
+        }
+        let style = if fields.lacks(alert_button::style) {
+            dekto_core::AlertButtonStyle::Default
+        } else {
+            alert_button_style(self.get(&button, &keys.style)?, cancel).field("style")?
+        };
+        Ok(AlertButtonInput {
+            text: alert_string(
+                self.get(&button, &keys.text)?,
+                dekto_core::MAX_ALERT_LABEL_BYTES,
+                total,
+            )
+            .field("text")?,
+            style,
+        })
+    }
+
+    fn alert_object<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<(Object<'js>, Presence), DecodeError> {
+        let is_array: bool = self
+            .keys
+            .array_is_array
+            .clone()
+            .restore(value.ctx())
+            .map_err(engine)?
+            .call((value.clone(),))
+            .map_err(engine)?;
+        if is_array {
+            return Err(fail(Reason::Type("object")));
+        }
+        self.scan(value, allowed)
+    }
+}
+
+fn standard_menu(value: Value<'_>) -> Result<dekto_core::StandardMenu, DecodeError> {
+    match text(value, 16)?.as_str() {
+        "edit" => Ok(dekto_core::StandardMenu::Edit),
+        "window" => Ok(dekto_core::StandardMenu::Window),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn menu_role(value: Value<'_>) -> Result<dekto_core::MenuRole, DecodeError> {
+    use dekto_core::MenuRole;
+    match text(value, 16)?.as_str() {
+        "about" => Ok(MenuRole::About),
+        "hide" => Ok(MenuRole::Hide),
+        "hideOthers" => Ok(MenuRole::HideOthers),
+        "showAll" => Ok(MenuRole::ShowAll),
+        "quit" => Ok(MenuRole::Quit),
+        "undo" => Ok(MenuRole::Undo),
+        "redo" => Ok(MenuRole::Redo),
+        "cut" => Ok(MenuRole::Cut),
+        "copy" => Ok(MenuRole::Copy),
+        "paste" => Ok(MenuRole::Paste),
+        "selectAll" => Ok(MenuRole::SelectAll),
+        "minimize" => Ok(MenuRole::Minimize),
+        "zoom" => Ok(MenuRole::Zoom),
+        "close" => Ok(MenuRole::Close),
+        "services" => Ok(MenuRole::Services),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn menu_item_token(value: Value<'_>) -> Result<dekto_core::MenuItemToken, DecodeError> {
+    dekto_core::MenuItemToken::new(integer(value)?).map_err(|error| fail(error.into()))
+}
+
+fn menu_modifier(value: Value<'_>) -> Result<dekto_core::MenuModifier, DecodeError> {
+    match text(value, 8)?.as_str() {
+        "cmd" => Ok(dekto_core::MenuModifier::Cmd),
+        "ctrl" => Ok(dekto_core::MenuModifier::Ctrl),
+        "alt" => Ok(dekto_core::MenuModifier::Alt),
+        "shift" => Ok(dekto_core::MenuModifier::Shift),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError> {
+    let label = text(value, 256usize.min(65_536usize.saturating_sub(*bytes)))?;
+    *bytes += label.len();
+    Ok(label)
+}
+
+fn number_of_lines(value: Value<'_>) -> Result<std::num::NonZeroU16, DecodeError> {
+    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
+    std::num::NonZeroU16::new(value).ok_or_else(|| fail(Reason::Integer))
+}
+
+fn ellipsize_mode(value: Value<'_>) -> Result<dekto_core::EllipsizeMode, DecodeError> {
+    use dekto_core::EllipsizeMode;
+    match text(value, 32)?.as_str() {
+        "tail" => Ok(EllipsizeMode::Tail),
+        "middle" => Ok(EllipsizeMode::Middle),
+        "head" => Ok(EllipsizeMode::Head),
+        "clip" => Ok(EllipsizeMode::Clip),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+fn true_only(value: Value<'_>) -> Result<bool, DecodeError> {
+    if boolean(value)? {
+        Ok(true)
+    } else {
+        Err(fail(Reason::UnknownVariant))
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    #[test]
+    fn scroll_numbers_preserve_bounds_and_error_paths() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Keys, batch};
+        use dekto_core::Op;
+        let runtime = rquickjs::Runtime::new()?;
+        let context = rquickjs::Context::full(&runtime)?;
+        context.with(|ctx| -> Result<(), Box<dyn std::error::Error>> {
+            let keys = Keys::new(&ctx)?;
+            for target in [
+                "index:-0,view_position:-0,view_offset:-0",
+                "offset:-0",
+                "offset:2**50",
+                "index:2**24-1,view_position:1,view_offset:-(2**24)",
+                "end:true",
+            ] {
+                let source = format!(
+                    "({{version:{},ops:[{{op:'scroll_list',id:65536,{target}}}]}})",
+                    dekto_core::PROTOCOL_VERSION
+                );
+                let decoded = batch(ctx.eval(source)?, &keys)?;
+                assert!(matches!(decoded.ops.first(), Some(Op::ScrollList(_))));
+            }
+            for value in ["NaN", "Infinity", "-Infinity", "undefined", "null"] {
+                for (target, field) in [
+                    (format!("index:{value}"), "index"),
+                    (format!("index:0,view_position:{value}"), "view_position"),
+                    (format!("index:0,view_offset:{value}"), "view_offset"),
+                    (format!("offset:{value}"), "offset"),
+                ] {
+                    let source = format!(
+                        "({{version:{},ops:[{{op:'scroll_list',id:65536,{target}}}]}})",
+                        dekto_core::PROTOCOL_VERSION
+                    );
+                    let decoded = batch(ctx.eval(source)?, &keys);
+                    assert!(decoded.is_err(), "{target}");
+                    if let Err(error) = decoded {
+                        assert!(
+                            error.to_string().contains(&format!("ops[0].{field}")),
+                            "{error}"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "decode/menu_tests.rs"]
+mod menu_tests;

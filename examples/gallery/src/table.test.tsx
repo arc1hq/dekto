@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Props } from "../../../packages/tansy/src/protocol.js";
+import type { Props } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });

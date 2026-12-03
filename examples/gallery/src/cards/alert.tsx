@@ -1,5 +1,5 @@
+import { Alert, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Alert, Text } from "tansy";
 import { accents, Button, Card } from "../kit.js";
 
 export function AlertSection(): ReactNode {

@@ -1,5 +1,5 @@
+import { DateCalendar, DatePicker, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { DateCalendar, DatePicker, Text, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function DatePickerSection(): ReactNode {

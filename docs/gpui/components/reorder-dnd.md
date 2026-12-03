@@ -2,7 +2,7 @@
 
 A `List` that declares `onReorder` lets the user move a row by pointer or keyboard.
 Native runs the whole gesture; JS sees one ordered `reorder` event and updates its
-data. JS is `packages/tansy/src/list.ts`. Native: `tansy_gpui::retained::drag`
+data. JS is `packages/dekto/src/list.ts`. Native: `dekto_gpui::retained::drag`
 (`ReorderSession`, `reorder_frame`, `reorder_to`), the gap in `retained::list`
 (`ReorderGap`, `REORDER_LINE`), keys in `retained::focus::keyboard_reorder`, and
 `retained::autoscroll`. File drags from other apps share the drag module: see

@@ -1,11 +1,11 @@
 {
-  "name": "@tansy/native",
+  "name": "@dekto/native",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "tansy": {
+  "dekto": {
     "title": "Native modules",
-    "app": "dev.tansy.example.native",
+    "app": "dev.dekto.example.native",
     "native": {
       "crate": "native",
       "modules": {
@@ -16,15 +16,15 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "tansy dev",
-    "package": "tansy package"
+    "dev": "dekto dev",
+    "package": "dekto package"
   },
   "dependencies": {
-    "tansy": "workspace:*",
+    "dekto": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {
     "@types/react": "19.2.7",
-    "tansy-cli": "workspace:*"
+    "dekto-cli": "workspace:*"
   }
 }

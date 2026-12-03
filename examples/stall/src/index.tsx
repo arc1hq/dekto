@@ -1,5 +1,5 @@
+import { render, StyleSheet, Text, View } from "dekto";
 import { useState } from "react";
-import { render, StyleSheet, Text, View } from "tansy";
 
 const styles = StyleSheet.create({
   container: { padding: 24, gap: 16, alignItems: "center" },

@@ -1,5 +1,5 @@
+import { ScrollView, StyleSheet, Text, View } from "dekto";
 import { type ReactNode, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "tansy";
 import { accents, Button, Card, counted, useStyles } from "../kit.js";
 
 // Every row stays mounted (about 8 KB of heap each), so the count is only as large

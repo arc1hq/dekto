@@ -1,5 +1,5 @@
+import { Button as NativeButton, Popover, Text, TextInput, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Button as NativeButton, Popover, Text, TextInput, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function PopoverSection(): ReactNode {

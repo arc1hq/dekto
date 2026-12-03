@@ -1,5 +1,5 @@
+import { Text, TextInput, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Text, TextInput, View } from "tansy";
 import {
   accents,
   Card,

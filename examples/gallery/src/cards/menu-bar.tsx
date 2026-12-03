@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   Button as NativeButton,
   Switch,
@@ -6,7 +5,8 @@ import {
   useMenuBar,
   useWindowTitle,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, Chips, useStyles } from "../kit.js";
 
 export function MenuBarSection(): ReactNode {
@@ -66,7 +66,7 @@ export function MenuBarSection(): ReactNode {
       "window",
     ],
   });
-  useWindowTitle(edited ? "Tansy gallery — Edited" : "Tansy gallery", {
+  useWindowTitle(edited ? "Dekto gallery — Edited" : "Dekto gallery", {
     edited,
   });
   return (

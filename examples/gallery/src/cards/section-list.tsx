@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   Pressable,
   type Section,
@@ -7,7 +6,8 @@ import {
   Text,
   TextInput,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 import { sectionKey } from "../rows.js";
 import { blockJs } from "../stall.js";

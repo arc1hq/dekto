@@ -2,8 +2,8 @@ import { expect, test } from "vitest";
 import type {
   AlertRequest,
   AlertResult,
-} from "../../../packages/tansy/src/host.js";
-import type { Batch, Op } from "../../../packages/tansy/src/protocol.js";
+} from "../../../packages/dekto/src/host.js";
+import type { Batch, Op } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery();

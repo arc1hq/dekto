@@ -1,5 +1,5 @@
+import { Text, View, type ViewStyle } from "dekto";
 import type { ReactNode } from "react";
-import { Text, View, type ViewStyle } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 /** A ratio box: no padding and a short label, so its content never widens it. */

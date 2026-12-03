@@ -21,12 +21,12 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const EXAMPLE = fileURLToPath(new URL(".", import.meta.url));
 const DEMO = join(EXAMPLE, "demo.mjs");
-const APP = "dev.tansy.example.updates";
-const COMMAND = "  cargo run --release -p tansy-runner -- ";
+const APP = "dev.dekto.example.updates";
+const COMMAND = "  cargo run --release -p dekto-runner -- ";
 
 // `pnpm check` builds the CLI first, so it must be there; a vitest run alone may have none.
 const missing =
-  !existsSync(join(EXAMPLE, "node_modules/tansy-cli/dist/main.js")) &&
+  !existsSync(join(EXAMPLE, "node_modules/dekto-cli/dist/main.js")) &&
   process.env.npm_lifecycle_event !== "check";
 
 /** Every output of the demo in this file, to look for the private key in. */
@@ -88,7 +88,7 @@ describe.skipIf(missing)("the updates demo", () => {
   let setup;
 
   beforeAll(() => {
-    temporary = mkdtempSync(join(tmpdir(), "tansy-demo-"));
+    temporary = mkdtempSync(join(tmpdir(), "dekto-demo-"));
     dir = join(temporary, "demo");
     setup = demo("setup", "--dir", dir);
   });
@@ -159,7 +159,7 @@ describe.skipIf(missing)("the updates demo", () => {
     const failed = demo("publish", "src/missing.tsx", "--dir", dir);
     expect(failed.status).toBe(1);
     expect(failed.stderr).toMatch(
-      /^demo: tansy build failed: tansy: the entry .*src\/missing\.tsx is not a file;[^\n]*\n$/,
+      /^demo: dekto build failed: dekto: the entry .*src\/missing\.tsx is not a file;[^\n]*\n$/,
     );
   });
 
@@ -222,10 +222,10 @@ describe.skipIf(missing)("the updates demo", () => {
   });
 
   test.each([
-    ["is not installed", "the tansy CLI is not installed; run pnpm install"],
+    ["is not installed", "the dekto CLI is not installed; run pnpm install"],
     [
       "is not built",
-      "the tansy CLI is not built; run pnpm build at the repo root first",
+      "the dekto CLI is not built; run pnpm build at the repo root first",
     ],
   ])("a CLI that %s is one line, before anything is made", (state, line) => {
     // A copy of the script resolves the CLI beside itself, where there is none.
@@ -234,7 +234,7 @@ describe.skipIf(missing)("the updates demo", () => {
     writeFileSync(join(copy, "demo.mjs"), read(DEMO));
     if (state === "is not built") {
       mkdirSync(join(copy, "node_modules/.bin"), { recursive: true });
-      writeFileSync(join(copy, "node_modules/.bin/tansy"), "");
+      writeFileSync(join(copy, "node_modules/.bin/dekto"), "");
     }
     const target = join(copy, "demo");
     const result = spawnSync(

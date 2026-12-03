@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Op } from "../../../packages/tansy/src/protocol.js";
+import type { Op } from "../../../packages/dekto/src/protocol.js";
 import {
   cardSubtree,
   compileGallery,

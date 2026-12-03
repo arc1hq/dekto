@@ -12,9 +12,9 @@ assert the complete Tree is unchanged and continue with the next step.
 
 Batches are stored without `version`, and the loaders add the current one, so a protocol
 bump rewrites no ordinary fixture. Rust tests load fixtures with `fixture::parse`
-(`crates/tansy-core/tests/integration/support/fixture.rs`, which tansy-core's unit tests
-and tansy-js's tests also compile), TypeScript tests with `readFixture`
-(`packages/tansy/src/fixture.test-helper.ts`). Both fill in `steps[].batch` and
+(`crates/dekto-core/tests/integration/support/fixture.rs`, which dekto-core's unit tests
+and dekto-js's tests also compile), TypeScript tests with `readFixture`
+(`packages/dekto/src/fixture.test-helper.ts`). Both fill in `steps[].batch` and
 `batches[]` where the batch is an object without a `version`, and touch nothing else. A
 test that decodes a batch must load it this way: a missing `version` is itself a decode
 error, so a raw batch that expects a decode error passes for the wrong reason.
@@ -59,7 +59,7 @@ Startup and Acknowledgement messages. Native state semantics are tested in Rust,
 `image.json` also declares compact `source_boundaries` cases. TypeScript schema and
 live-engine tests expand them to limit and limit+1 strings, avoiding checked-in
 eleven-megabyte data strings. Image transaction and batch/retained budget edges
-are covered by `crates/tansy-core/tests/integration/image.rs`.
+are covered by `crates/dekto-core/tests/integration/image.rs`.
 
 `text-input-controlled.json` covers v13 controlled inputs: creation with `value`,
 `set_input_state` acknowledgements (text only, selection only and backward, both),
@@ -79,7 +79,7 @@ of `{id, text, revision, selection, composing}` live edit states in the `change_
 payload shape, and `replies`, the commit's `[{id, reply}]` with `reply` `"ack"` or
 `"resync"` in ascending ID order. Native editing between steps is not representable
 here, so composition and native-typing interleavings are covered by
-`crates/tansy-core/tests/integration/controlled_input.rs`.
+`crates/dekto-core/tests/integration/controlled_input.rs`.
 
 `accessibility.json` covers the v12 `accessibility` prop on View, Text, inline spans,
 TextInput and Image: every role and state field, canonical storage (empty strings,
@@ -88,7 +88,7 @@ the 4096-byte label and hint bounds at exactly the limit and one byte over (ASCI
 two-, three- and four-byte characters), `kind` errors with rollback of an earlier
 accepted op, and decode errors for unknown or miscased roles, `null`, arrays, extra
 keys and wrong `checked` values. Budget accounting and rollback edges are covered by
-`crates/tansy-core/tests/integration/accessibility.rs`. Its `{"value":"x"}` case predates v25; it
+`crates/dekto-core/tests/integration/accessibility.rs`. Its `{"value":"x"}` case predates v25; it
 now fails as a non-object `value` rather than as an unknown key.
 
 `tooltip.json` covers the v25 `tooltip` field of the `accessibility` declaration on View,
@@ -98,7 +98,7 @@ add, replace and remove it, exactly 4096 bytes (ASCII and four-byte characters) 
 accepted, a `kind` error rolls back an earlier tooltip Set, and decode errors cover
 `null`, numbers, arrays, objects, booleans, 4097 bytes in one-, two- and four-byte
 characters, on create and on patch, and miscased or misspelled keys. Budgets and the
-`NodeChange::tooltip` flag are covered by `crates/tansy-core/tests/integration/tooltip.rs`.
+`NodeChange::tooltip` flag are covered by `crates/dekto-core/tests/integration/tooltip.rs`.
 
 `accessibility-value.json` covers the v25 Picker additions to the `accessibility`
 declaration on View, Text, an inline span, TextInput and Image: the `combobox` role, a
@@ -109,7 +109,7 @@ characters), a `kind` error that rolls back an earlier value Set, and decode err
 a `null`, string, number, boolean or array `value`, a `null`, non-string, over-cap
 (one-, two- and four-byte) or object `text`, unknown and miscased keys, on create and on
 patch, and miscased or unknown role names. Budgets, rollback and change flags are
-covered by `crates/tansy-core/tests/integration/accessibility_value.rs`.
+covered by `crates/dekto-core/tests/integration/accessibility_value.rs`.
 
 `popover-initial-focus.json` covers the v25 popover `initial_focus` field: `checked` on
 menu and tab navigation, explicit `first` equal to absence (serde output omits the
@@ -153,7 +153,7 @@ op rather than at batch end, a pane created in the same batch, and `missing`, `k
 `events` covers `split_change`: 1, 2 and 256 panes, `active` both ways, size bounds, and
 rejection of 0 or 257 panes, missing, extra or `null` fields, an array pane, out-of-range
 sizes, an unsafe node and a contradictory priority. Flags, Rust-built kinds and size
-budgets are covered by `crates/tansy-core/tests/integration/split.rs`.
+budgets are covered by `crates/dekto-core/tests/integration/split.rs`.
 
 `split-drag.json` covers the v42 split fields `drag` and `divider_inset`. Decode errors:
 miscased, unknown, empty, numeric, boolean, `null`, array and object `drag` values;
@@ -162,7 +162,7 @@ negative, above 2^24, string, `null`, boolean and array insets; unknown `inset`,
 full form with each field defaulted and set (`last`, inset 6 and 2^24), a set that
 replaces one field and so resets the other, a keep and a reset. NaN cannot be written
 in JSON and is tested in each language's unit tests. Change flags are covered by
-`crates/tansy-core/tests/integration/split.rs`.
+`crates/dekto-core/tests/integration/split.rs`.
 
 `outline-apply.json` covers the v36 outline apply rules on a root holding an outline
 list with three declared rows, an empty outline list and a plain View. `conflict` for an
@@ -176,8 +176,8 @@ after that. Accepted steps move a row to the other outline list, remove and dest
 reset and remove one, and remove the flag after resetting the last row. TypeScript only
 checks that every batch is wire-valid: final parents are tree state, so Rust is the only
 authority for these errors. Change flags, rollback and visit counts are covered by
-`crates/tansy-core/tests/integration/outline.rs` and
-`crates/tansy-core/src/tree/outline_validation_tests.rs`.
+`crates/dekto-core/tests/integration/outline.rs` and
+`crates/dekto-core/src/tree/outline_validation_tests.rs`.
 
 `sheet.json` covers v37 sheet declarations: default-open and closed panels, equal
 patches and modal/sheet variant changes, strict create/patch decoding, View-only
@@ -206,7 +206,7 @@ serialization. The TS, core and QuickJS suites all consume it.
 `keys.other`, which do not), the bindings native reserves (`reserved`) and shortcuts
 outside the key set (`refused`), each in the wire shape `{key, mods}`. `useMenuBar`
 mirrors the key set and the reserved bindings so that it refuses a shortcut at render
-instead of sending one native refuses. tansy-core's `menu_bar` integration test checks
+instead of sending one native refuses. dekto-core's `menu_bar` integration test checks
 native's side (every key under every modifier set, each reserved binding a
 `duplicate_shortcut`, each refused entry a `shortcut`, and no other single ASCII
 character a key); `menu-bar.test.ts` checks the hook's side the same way.

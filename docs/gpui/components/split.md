@@ -2,9 +2,9 @@
 
 `SplitView` lays out panes along a row or column with draggable dividers. Native owns
 every live pane size; JS declares ranges and initial state, sends commands and
-observes snapshots. JS is `packages/tansy/src/split-view.ts`. Pane state is in
-`tansy_core` (`PaneState`, `SplitPane`, `SplitChange`); layout, dividers, drags and
-snapshots are `tansy_gpui::retained::split` (`layout_splits`, `SplitLayout`,
+observes snapshots. JS is `packages/dekto/src/split-view.ts`. Pane state is in
+`dekto_core` (`PaneState`, `SplitPane`, `SplitChange`); layout, dividers, drags and
+snapshots are `dekto_gpui::retained::split` (`layout_splits`, `SplitLayout`,
 `dividers`, `press_divider`); divider accessibility is `retained::a11y::dividers`. The
 wire is in [protocol](../../protocol.md#split-views). A [table](table.md) header is a split.
 

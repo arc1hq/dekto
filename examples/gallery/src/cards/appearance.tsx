@@ -1,5 +1,5 @@
+import { Appearance, SegmentedControl, Text, useColorScheme } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Appearance, SegmentedControl, Text, useColorScheme } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 const choices = ["System", "Light", "Dark"] as const;

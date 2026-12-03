@@ -21,12 +21,12 @@ unicode-segmentation = "=1.13.3"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.149", features = ["float_roundtrip"] }
 proptest = "=1.12.0"
-# Update packages are Ed25519-signed; tansy-updates verifies with `verify_strict` (it rejects
+# Update packages are Ed25519-signed; dekto-updates verifies with `verify_strict` (it rejects
 # small-order keys and R, and non-canonical S). Default features off: verify needs no tables.
 ed25519-dalek = { version = "=2.2.0", default-features = false }
 # Update file hashes; the exact sha2 GPUI and ed25519-dalek already lock.
 sha2 = "=0.10.9"
-# HTTPS update sources. Only tansy-updates may depend on these: no other crate names an HTTP
+# HTTPS update sources. Only dekto-updates may depend on these: no other crate names an HTTP
 # or TLS crate. ureq 3 without its defaults (no gzip or brotli, no cookies, no charset) over
 # rustls with the ring provider (C and assembly through cc, no cmake), verifying certificates
 # against Mozilla's roots from webpki-roots in-process, so every wait is under the check's own
@@ -34,21 +34,21 @@ sha2 = "=0.10.9"
 # options; the root set is fixed at this pin until the runner is rebuilt.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-# Dev-only: tansy-gpui's memory test counts live heap bytes through this global allocator,
+# Dev-only: dekto-gpui's memory test counts live heap bytes through this global allocator,
 # which declares the allocator without unsafe code (the workspace denies unsafe_code).
 stats_alloc = "=0.1.10"
 # Dev-only: validate synthetic trees with the consumer paired with GPUI accesskit 0.24.1.
 accesskit_consumer = "=0.38.0"
-# QuickJS-NG bindings; only tansy-js may depend on them (AGENTS.md invariant 5). Check engine
+# QuickJS-NG bindings; only dekto-js may depend on them (AGENTS.md invariant 5). Check engine
 # APIs against this exact version's source before use.
 rquickjs = "=0.14.0"
-# Only tansy-gpui may depend on these (invariant 4). gpui's defaults include font-kit, wayland,
+# Only dekto-gpui may depend on these (invariant 4). gpui's defaults include font-kit, wayland,
 # x11 and windows-manifest; gpui_platform defaults to multithreaded and forwards font-kit through
-# gpui_macos to gpui_apple (Linux forwards wayland/x11), so tansy-gpui selects platform features
+# gpui_macos to gpui_apple (Linux forwards wayland/x11), so dekto-gpui selects platform features
 # explicitly. See docs/gpui/README.md for the pin and its upgrade checklist.
 gpui = { git = "https://github.com/zed-industries/zed", rev = "58e29b637c8670770817245e05e08bd9bd19b408" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "58e29b637c8670770817245e05e08bd9bd19b408" }
-# macOS only: tansy-gpui ends the input-method session with
+# macOS only: dekto-gpui ends the input-method session with
 # `[[view inputContext] discardMarkedText]`, which GPUI does not expose. Exact versions
 # already locked through gpui_macos; raw-window-handle reaches GPUI's AppKit view.
 objc2 = "=0.6.5"
@@ -56,21 +56,21 @@ objc2 = "=0.6.5"
 # Locale capture: NSLocale, NSCalendar, NSDateFormatter (an NSFormatter), NSNumberFormatter and
 # NSArray symbol lists, plus the NSTimeZone system zone name; NSDate because the short standalone
 # weekday names ("Su") exist only as formatted `cccccc` output, never as a symbol list.
-# NSAppleEventManager registers tansy-gpui's quit Apple Event handler; NSAppleEventDescriptor and
+# NSAppleEventManager registers dekto-gpui's quit Apple Event handler; NSAppleEventDescriptor and
 # NSError let its test send that event to its own process.
 # NSUserDefaults reads the caret blink periods; NSNotification observes the non-blinking
 # accessibility setting's change.
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSUserDefaults", "NSNotification"] }
-# NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: tansy-gpui resolves
+# NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: dekto-gpui resolves
 # the system text selection colours under the window's effective appearance.
-# NSButton and NSControl: tansy-gpui greys the close button for in-window sheets.
-# NSScroller: tansy-gpui reads the preferred scroller style, so overlay indicators hide at rest.
+# NSButton and NSControl: dekto-gpui greys the close button for in-window sheets.
+# NSScroller: dekto-gpui reads the preferred scroller style, so overlay indicators hide at rest.
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSScroller", "NSControl", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "objc2-core-foundation", "block2"] }
 # macOS only: `NSAppearance::performAsCurrentDrawingAppearance` takes a block; exact version
 # already locked through objc2-app-kit.
 block2 = "=0.6.2"
 raw-window-handle = "=0.6.2"
-# tansy-gpui keeps a persistent layout tree; this is the exact Taffy GPUI 58e29b6 already builds.
+# dekto-gpui keeps a persistent layout tree; this is the exact Taffy GPUI 58e29b6 already builds.
 taffy = { version = "=0.15.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "block_layout"] }
 
 [workspace.lints.rust]
@@ -89,7 +89,7 @@ allow_attributes_without_reason = "deny"
 
 # The model-based property test walks wide trees thousands of times; unoptimised it
 # takes 40 s. Optimise only the crates on that path so other test builds stay fast.
-[profile.test.package.tansy-core]
+[profile.test.package.dekto-core]
 opt-level = 2
 
 [profile.test.package.proptest]
@@ -98,10 +98,10 @@ opt-level = 2
 [profile.test.package.serde_json]
 opt-level = 2
 
-# One codegen unit per tansy-gpui module (PF-4). At the default 16, rustc merges units by
+# One codegen unit per dekto-gpui module (PF-4). At the default 16, rustc merges units by
 # size, so an edit anywhere in the crate could move GPUI's generic geometry instances into
 # paint::drain's unit, where they inline early and flip drain to a slower register
 # allocation. With more units allowed than the crate has modules (~250), nothing merges.
-# crates/tansy-gpui/scripts/paint-codegen.sh prints the unit count and drain's codegen.
-[profile.release.package.tansy-gpui]
+# crates/dekto-gpui/scripts/paint-codegen.sh prints the unit count and drain's codegen.
+[profile.release.package.dekto-gpui]
 codegen-units = 4096

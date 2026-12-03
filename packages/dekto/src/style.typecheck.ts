@@ -1,0 +1,311 @@
+import type { TextInputProps, TextProps, ViewProps } from "./renderer.js";
+import {
+  StyleSheet,
+  type TextStyle,
+  type UnsupportedStyle,
+  type ViewStyle,
+} from "./style.js";
+
+// `pnpm -r typecheck` fails if any rejected shape below starts to type-check, or if a
+// supported shape stops type-checking.
+
+declare const raised: boolean;
+
+// Every React Native key Dekto supports, on the component that accepts it.
+const viewKeys: ViewStyle = {
+  flexDirection: "row",
+  justifyContent: "space-between",
+  alignItems: "stretch",
+  flexWrap: "wrap",
+  alignContent: "space-between",
+  alignSelf: "center",
+  aspectRatio: 1.5,
+  gap: 2,
+  rowGap: 3,
+  columnGap: 4,
+  padding: 1,
+  paddingHorizontal: 1,
+  paddingVertical: 1,
+  paddingTop: 1,
+  paddingRight: 1,
+  paddingBottom: 1,
+  paddingLeft: 1,
+  margin: -1,
+  marginHorizontal: 1,
+  marginVertical: 1,
+  marginTop: 1,
+  marginRight: 1,
+  marginBottom: 1,
+  marginLeft: 1,
+  position: "absolute",
+  inset: 0,
+  top: "10%",
+  right: -2,
+  bottom: "auto",
+  left: 3,
+  width: 4,
+  height: "50%",
+  minWidth: "auto",
+  minHeight: 0,
+  maxWidth: "150%",
+  maxHeight: 99,
+  flex: 1,
+  flexGrow: 2,
+  flexShrink: 3,
+  flexBasis: "25%",
+  backgroundColor: "#abc",
+  borderWidth: 1,
+  borderColor: "#1234",
+  borderRadius: 3,
+  opacity: 0.5,
+  overflow: "hidden",
+  cursor: "pointer",
+};
+const textKeys: TextStyle = {
+  color: "#fff",
+  fontSize: 12,
+  fontWeight: "semibold",
+  fontFamily: "monospace",
+  fontStyle: "italic",
+  lineHeight: 14,
+  textAlign: "center",
+  textDecorationLine: "underline line-through",
+  textDecorationColor: "#00f",
+  textDecorationStyle: "solid",
+};
+// Supported keys still pass through a spread conditional and `StyleSheet.create`.
+const supportedSpread: ViewProps = {
+  style: { ...(raised ? { borderWidth: 2 } : {}), height: 30 },
+};
+const supportedTextSpread: TextProps = {
+  style: { ...(raised ? { fontSize: 2 } : {}), color: "#000" },
+};
+const supportedSheet = StyleSheet.create({
+  card: { ...viewKeys, ...(raised ? { borderRadius: 4 } : {}) },
+  label: textKeys,
+});
+
+// The SEC-14a report: the excess-property check does not look inside a spread.
+const reported: ViewProps = {
+  // @ts-expect-error: borderTopWidth is unsupported, even inside a spread conditional.
+  style: { ...(raised ? { borderTopWidth: 2 } : {}), height: 30 },
+};
+
+// One key per group of the list, in each place a style is written.
+const inlineView: ViewProps = {
+  // @ts-expect-error: per-side border colours are unsupported in an inline object.
+  style: { height: 30, borderTopColor: "#000" },
+};
+const inlineText: TextProps = {
+  // @ts-expect-error: fontVariant is unsupported in an inline object.
+  style: { color: "#000", fontVariant: ["tabular-nums"] },
+};
+// fontStyle and the decoration keys (v61) take React Native's values, Text only.
+const obliqueFace: TextProps = {
+  // @ts-expect-error: fontStyle has no "oblique".
+  style: { color: "#000", fontStyle: "oblique" },
+};
+const wireLine: TextProps = {
+  // @ts-expect-error: textDecorationLine takes React Native's spelling, not the wire's.
+  style: { color: "#000", textDecorationLine: "line_through" },
+};
+const dashedLine: TextProps = {
+  // @ts-expect-error: "solid" is the only decoration style.
+  style: { color: "#000", textDecorationStyle: "dashed" },
+};
+const viewFace: ViewProps = {
+  // @ts-expect-error: fontStyle is a text key, so View rejects it.
+  style: { height: 30, fontStyle: "italic" },
+};
+const viewLine: ViewProps = {
+  // @ts-expect-error: textDecorationLine is a text key, so View rejects it.
+  style: { height: 30, textDecorationLine: "underline" },
+};
+const hoverLine: TextProps = {
+  hoverStyle: { textDecorationLine: "underline", textDecorationColor: "#00f" },
+};
+const fontName: TextProps = {
+  // @ts-expect-error: fontFamily takes a generic family, never a font name.
+  style: { color: "#000", fontFamily: "Inter" },
+};
+const viewFamily: ViewProps = {
+  // @ts-expect-error: fontFamily is a text key, so View rejects it.
+  style: { height: 30, fontFamily: "monospace" },
+};
+const inlineHover: ViewProps = {
+  // @ts-expect-error: overlays share the style type, so shadowColor fails there too.
+  hoverStyle: { opacity: 0.5, shadowColor: "#000" },
+};
+// Every margin key takes "auto" (v60); padding never does, and margins take no percentage.
+const autoMargins: ViewStyle = {
+  margin: "auto",
+  marginHorizontal: "auto",
+  marginVertical: "auto",
+  marginTop: "auto",
+  marginRight: "auto",
+  marginBottom: "auto",
+  marginLeft: "auto",
+};
+const autoMarginOverlay: TextProps = { hoverStyle: { marginLeft: "auto" } };
+const percentMargin: ViewProps = {
+  // @ts-expect-error: margins take points or "auto", never a percentage.
+  style: { marginLeft: "50%" },
+};
+const autoPadding: ViewProps = {
+  // @ts-expect-error: padding takes points only.
+  style: { padding: "auto" },
+};
+const spreadView: ViewProps = {
+  // @ts-expect-error: marginStart is unsupported inside a spread conditional.
+  style: { ...(raised ? { marginStart: 4 } : {}), height: 30 },
+};
+const spreadText: TextProps = {
+  // @ts-expect-error: letterSpacing is unsupported inside a spread conditional.
+  style: { ...(raised ? { letterSpacing: 1 } : {}), fontSize: 12 },
+};
+const spreadArray: ViewProps = {
+  // @ts-expect-error: zIndex is unsupported inside a spread in a style array.
+  style: [viewKeys, { ...(raised ? { zIndex: 1 } : {}), height: 30 }],
+};
+const sheetView = StyleSheet.create({
+  // @ts-expect-error: transform is unsupported inside StyleSheet.create.
+  card: { height: 30, transform: [{ rotate: "45deg" }] },
+});
+const sheetText = StyleSheet.create({
+  // @ts-expect-error: textTransform is unsupported inside StyleSheet.create.
+  label: { color: "#000", textTransform: "uppercase" },
+});
+const sheetSpread = StyleSheet.create({
+  // @ts-expect-error: elevation is unsupported inside a spread in StyleSheet.create.
+  row: { ...(raised ? { elevation: 4 } : {}), height: 30 },
+});
+const textWrap: TextProps = {
+  // @ts-expect-error: flexWrap is unsupported on Text, whose text breaks its own lines.
+  style: { color: "#000", flexWrap: "wrap" },
+};
+const inputWrap: TextInputProps = {
+  // @ts-expect-error: flexWrap is unsupported on TextInput, as on Text.
+  style: { height: 30, flexWrap: "nowrap" },
+};
+// The same shapes without flexWrap type-check, so each error above is flexWrap's.
+const textSelf: TextProps = { style: { color: "#000", alignSelf: "flex-end" } };
+const inputSelf: TextInputProps = { style: { height: 30, alignSelf: "auto" } };
+const reverseWrap: ViewProps = {
+  // @ts-expect-error: flexWrap takes "nowrap" or "wrap"; there is no "wrap-reverse".
+  style: { height: 30, flexWrap: "wrap-reverse" },
+};
+const baselineSelf: ViewProps = {
+  // @ts-expect-error: alignSelf has no "baseline".
+  style: { height: 30, alignSelf: "baseline" },
+};
+const declared = { height: 30, elevation: 1 };
+const variableView: ViewProps = {
+  // @ts-expect-error: elevation is unsupported on a previously declared object.
+  style: declared,
+};
+const ratioView: ViewProps = { style: { width: "100%", aspectRatio: 16 / 9 } };
+const ratioText: TextProps = { style: { color: "#000", aspectRatio: 2 } };
+const ratioString: ViewProps = {
+  // @ts-expect-error: aspectRatio is a number; React Native's "16 / 9" string is not.
+  style: { width: "100%", aspectRatio: "16 / 9" },
+};
+// Text and TextInput take the line keys as they take `gap`.
+const linesText: TextProps = {
+  style: { color: "#000", rowGap: 1, columnGap: 2, alignContent: "center" },
+};
+const linesInput: TextInputProps = {
+  style: { height: 30, rowGap: 1, columnGap: 2, alignContent: "stretch" },
+};
+const normalContent: ViewProps = {
+  // @ts-expect-error: alignContent has no "normal", "start" or "baseline".
+  style: { height: 30, alignContent: "normal" },
+};
+const stringGap: ViewProps = {
+  // @ts-expect-error: rowGap is a number of points, not a string.
+  style: { height: 30, rowGap: "4" },
+};
+
+export const styleTypeChecks = [
+  viewKeys,
+  textKeys,
+  supportedSpread,
+  supportedTextSpread,
+  supportedSheet,
+  reported,
+  inlineView,
+  inlineText,
+  obliqueFace,
+  wireLine,
+  dashedLine,
+  viewFace,
+  viewLine,
+  hoverLine,
+  fontName,
+  viewFamily,
+  inlineHover,
+  autoMargins,
+  autoMarginOverlay,
+  percentMargin,
+  autoPadding,
+  spreadView,
+  spreadText,
+  spreadArray,
+  sheetView,
+  sheetText,
+  sheetSpread,
+  textWrap,
+  inputWrap,
+  textSelf,
+  inputSelf,
+  reverseWrap,
+  baselineSelf,
+  variableView,
+  ratioView,
+  ratioText,
+  ratioString,
+  linesText,
+  linesInput,
+  normalContent,
+  stringGap,
+];
+
+// Every unsupported key, not only one per group, in the shapes above. `Accepted`
+// names the shapes built from one key that type-check; for every unsupported key it
+// must be empty. A value of any type is rejected because the declared type is `never`.
+type Inline<Name extends string> = { height: number } & Record<Name, number>;
+type Spread<Name extends string> = { height: number } & Partial<
+  Record<Name, number>
+>;
+// `StyleSheet.create` checks each entry against its constraint's value type. A generic
+// `{ card: ... }` compared with the whole parameter type passed for every key in
+// TypeScript 5.9, so these checks compare the entry.
+type SheetEntry = Parameters<typeof StyleSheet.create>[0][string];
+type Shape = "inline" | "spread" | "sheet" | "sheet spread";
+type Accepted<Name extends string, Target> =
+  | (Inline<Name> extends Target ? "inline" : never)
+  | (Spread<Name> extends Target ? "spread" : never)
+  | (Inline<Name> extends SheetEntry ? "sheet" : never)
+  | (Spread<Name> extends SheetEntry ? "sheet spread" : never);
+// `-?`: the mapping is homomorphic, so optional members would add `undefined`.
+type AcceptedForAnyKey<Target> = {
+  [Name in keyof UnsupportedStyle]-?: Accepted<Name, Target>;
+}[keyof UnsupportedStyle];
+type Empty<Union> = [Union] extends [never] ? true : false;
+// Each key admits no value at all on either component, whatever the value's type.
+type Admitted<Style> = {
+  [Name in keyof UnsupportedStyle]-?: Exclude<
+    Style[Name & keyof Style],
+    undefined
+  >;
+}[keyof UnsupportedStyle];
+export const viewAdmitsNothing: Empty<Admitted<ViewStyle>> = true;
+export const textAdmitsNothing: Empty<Admitted<TextStyle>> = true;
+export const noUnsupportedViewKey: Empty<AcceptedForAnyKey<ViewStyle>> = true;
+export const noUnsupportedTextKey: Empty<AcceptedForAnyKey<TextStyle>> = true;
+// Guards the predicate itself: every shape built from a supported key passes.
+export const viewControl: Empty<
+  Exclude<Shape, Accepted<"borderWidth", ViewStyle>>
+> = true;
+export const textControl: Empty<
+  Exclude<Shape, Accepted<"fontSize", TextStyle>>
+> = true;

@@ -1,5 +1,5 @@
+import { ActivityIndicator, Pressable, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function ActivitySection(): ReactNode {

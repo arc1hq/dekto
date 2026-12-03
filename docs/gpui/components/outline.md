@@ -1,10 +1,10 @@
 # Outline
 
 An outline is a `List` with `outline: true` whose rows declare level, expandability
-and expansion (`tansy_core::OutlineRow`). JS owns rows and expansion. Native draws the
+and expansion (`dekto_core::OutlineRow`). JS owns rows and expansion. Native draws the
 indent and disclosure triangles, turns keys, presses and accessibility actions into
 ordered `disclosure` intents, and never changes rows or expansion itself. Declarations
-are cached in `tansy_gpui::retained::outline` (`OutlineRows`, `press_disclosure`);
+are cached in `dekto_gpui::retained::outline` (`OutlineRows`, `press_disclosure`);
 chrome is `retained::paint::record_disclosure` and
 `retained::layout::outline_gutter_style`; accessibility is in `retained::a11y::lists`
 and `retained::a11y::actions`. Selection is the List's
@@ -39,7 +39,7 @@ Every mounted row gets a native leading gutter of `(level − 1) × INDENT + MAR
 to the row island's style from props it already reads, so drawn indent and hits never
 disagree. Leaves reserve the 20-point marker column so their content aligns with
 branches. The gutter is device-rounded and saturates at the row width. A level patch
-restyles only that row. Placeholders get none. These are Tansy's dimensions, not
+restyles only that row. Placeholders get none. These are Dekto's dimensions, not
 measured AppKit ones; RTL is unsupported.
 
 ## Disclosure triangle

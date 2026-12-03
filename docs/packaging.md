@@ -1,8 +1,8 @@
 # Packaged apps
 
 A packaged app is a macOS `<Name>.app` bundle that holds the runner, the app's JS bundle and
-its launch settings. Finder, the Dock and `open` start it like any other app. `tansy package`
-writes it ([Packaging an app](#packaging-an-app)), and `tansy notarize` has Apple notarize a
+its launch settings. Finder, the Dock and `open` start it like any other app. `dekto package`
+writes it ([Packaging an app](#packaging-an-app)), and `dekto notarize` has Apple notarize a
 Developer ID signed one ([Notarizing](#notarizing)); [How a packaged app starts](#how-a-packaged-app-starts)
 describes what the runner reads.
 
@@ -11,20 +11,20 @@ describes what the runner reads.
 Run this in the app's directory:
 
 ```sh
-tansy package                         # dist/<Name>.app
-tansy package --out dist/release      # dist/release/<Name>.app
-tansy package --runner <path>         # a runner binary of your own (also TANSY_RUNNER)
-tansy package --build 42              # CFBundleVersion 42 instead of the version
-tansy package --embed ../updates/12   # an app that updates: embed a package tansy publish signed
-tansy package --sign "Developer ID Application: Jane Doe (ABCDE12345)"   # Developer ID
-tansy package --sign -                # ad hoc, even when "tansy".signing names an identity
-tansy package --zip                   # also dist/<Name>.zip of the signed app
+dekto package                         # dist/<Name>.app
+dekto package --out dist/release      # dist/release/<Name>.app
+dekto package --runner <path>         # a runner binary of your own (also DEKTO_RUNNER)
+dekto package --build 42              # CFBundleVersion 42 instead of the version
+dekto package --embed ../updates/12   # an app that updates: embed a package dekto publish signed
+dekto package --sign "Developer ID Application: Jane Doe (ABCDE12345)"   # Developer ID
+dekto package --sign -                # ad hoc, even when "dekto".signing names an identity
+dekto package --zip                   # also dist/<Name>.zip of the signed app
 ```
 
-The command bundles the app for production, the same build `tansy build` makes. It writes
+The command bundles the app for production, the same build `dekto build` makes. It writes
 `<Name>.app`, signs it (ad hoc unless an identity is given, see [Signing](#signing)), and
 has `codesign` verify the signature. With `--zip` it also writes `<Name>.zip`. It runs on
-macOS only, because it signs with macOS's `codesign`. An app with `"tansy".updates` is not
+macOS only, because it signs with macOS's `codesign`. An app with `"dekto".updates` is not
 bundled: it embeds the package `--embed` names instead
 ([Updates over the air](#updates-over-the-air)).
 
@@ -32,12 +32,12 @@ bundled: it embeds the package `--embed` names instead
 
 | Where                  | Key                                                             | Becomes                                                                                        |
 | ---------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| package.json `"tansy"` | `app`                                                           | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md)      |
-| package.json `"tansy"` | `name`                                                          | the `.app`, executable (NFD), `CFBundleName` and launch.json `name`. Defaults to `title`       |
-| package.json `"tansy"` | `icon`                                                          | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                             |
-| package.json `"tansy"` | `updates`                                                       | launch.json `updates`; optional, and then `--embed` is required                                |
-| package.json `"tansy"` | `signing`                                                       | the identity the app is signed with, unless `--sign` is given; optional                        |
-| package.json `"tansy"` | `title`, `width`, `height`, `minWidth`, `minHeight`, `titlebar` | launch.json `window`, each only when it is set; a minimum at most the size (below)             |
+| package.json `"dekto"` | `app`                                                           | `CFBundleIdentifier` and launch.json `app`. Required: the app id rule of [ota.md](ota.md)      |
+| package.json `"dekto"` | `name`                                                          | the `.app`, executable (NFD), `CFBundleName` and launch.json `name`. Defaults to `title`       |
+| package.json `"dekto"` | `icon`                                                          | `Contents/Resources/AppIcon.icns` and `CFBundleIconFile`; optional                             |
+| package.json `"dekto"` | `updates`                                                       | launch.json `updates`; optional, and then `--embed` is required                                |
+| package.json `"dekto"` | `signing`                                                       | the identity the app is signed with, unless `--sign` is given; optional                        |
+| package.json `"dekto"` | `title`, `width`, `height`, `minWidth`, `minHeight`, `titlebar` | launch.json `window`, each only when it is set; a minimum at most the size (below)             |
 | package.json           | `version`                                                       | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given                  |
 | the runner binary      | LC_BUILD_VERSION `minos`                                        | `LSMinimumSystemVersion` (11.0 today)                                                          |
 | the runner binary      | `--version --json`                                              | nothing; its protocol, host interface, native modules and launch.json keys are checked (below) |
@@ -47,7 +47,7 @@ Rules:
 - **Name:** 1 to 128 UTF-8 bytes. It may not hold `/`, `:` or control characters, start
   with `.`, or start or end with whitespace. It must also be well-formed Unicode without
   U+FFFE or U+FFFF, because Info.plist is XML. A title that breaks this rule cannot name the
-  app; set `"tansy".name` as well.
+  app; set `"dekto".name` as well.
 - **Name, decomposed:** the executable, `Contents/MacOS/<Name>`, and `CFBundleExecutable`
   take the name decomposed (Unicode NFD): `Héllo` with `é` as one code point (U+00E9)
   gives an executable named `He` + U+0301 + `llo`. `codesign --verify --strict` refuses an
@@ -57,14 +57,14 @@ Rules:
   launch.json `name` keep the name as written. Both forms go to disk, so the decomposed name must be at most
   128 UTF-8 bytes too: `é` is 2 bytes as one code point and 3 decomposed, so 64 of them
   (128 bytes) are refused as 192 bytes decomposed. An app packaged before this rule, whose
-  executable is named as written, is replaced as a whole like any app `tansy package`
+  executable is named as written, is replaced as a whole like any app `dekto package`
   wrote.
 - **Version:** one to three dot-separated whole numbers without leading zeros, such as
   `1.2.0`. `1.0.0-beta.1` is refused. `--build` follows the same rule; breaking it is a
   usage error with exit status 2.
 - **Icon:** a path relative to the app that ends in `.png` or `.icns`, in any case. An
-  absolute path or another extension is a config error for every command; `tansy dev` and
-  `tansy build` accept the key and do not read the file. `tansy package` checks the file
+  absolute path or another extension is a config error for every command; `dekto dev` and
+  `dekto build` accept the key and do not read the file. `dekto package` checks the file
   before any work and refuses it by name if it breaks a rule:
   - It must exist and resolve, through any symlinks, to a regular file inside the app
     directory. A path or symlink that leads out of the app is refused, and so is a
@@ -77,42 +77,42 @@ Rules:
     scaled up from it, and the command prints a warning.
   - An `.icns` file is at most 16 MiB (`MAX_ICNS_BYTES`). It starts with `icns` and a
     big-endian length equal to the file's size, and its entries are whole.
-- **Runner:** found as `tansy dev` finds it: `--runner`, `TANSY_RUNNER`, with
-  `"tansy".native` the app's own runner crate built by cargo
-  ([dev.md](dev.md#the-apps-own-runner)), the `tansy-runner-darwin-arm64` package (its hash
-  checked), or in this repository `cargo build --release -p tansy-runner`. It must be an arm64 Mach-O executable that states
+- **Runner:** found as `dekto dev` finds it: `--runner`, `DEKTO_RUNNER`, with
+  `"dekto".native` the app's own runner crate built by cargo
+  ([dev.md](dev.md#the-apps-own-runner)), the `dekto-runner-darwin-arm64` package (its hash
+  checked), or in this repository `cargo build --release -p dekto-runner`. It must be an arm64 Mach-O executable that states
   macOS in one LC_BUILD_VERSION. A universal binary, another CPU type, or a file that is not
   a Mach-O is refused by name. Only then is it run, as `<runner> --version --json`. The
-  protocol and host interface it states must equal those of the app's `tansy` (its
-  package.json `tansyRunner`) or, with `--embed`, those of the embedded package's
+  protocol and host interface it states must equal those of the app's `dekto` (its
+  package.json `dektoRunner`) or, with `--embed`, those of the embedded package's
   manifest; otherwise the app would stop at its first batch or refuse its package at
   launch, so the command refuses before it writes anything. An app that resolves no
-  `tansy` is not checked, as under `tansy dev`. With `--embed`, a format 2 package's
+  `dekto` is not checked, as under `dekto dev`. With `--embed`, a format 2 package's
   native modules ([ota.md](ota.md#the-manifest)) must each be among the `modules` the
   runner states, at the package's minimum version or newer; a module the runner lacks or
   has older is refused by name (`--embed <dir>: the package needs native module echo 2 or
   newer, but the runner … has echo 1, so the app would not start; …`), as is a runner
   whose `modules` is not an object of names and versions. A runner that states no
-  `modules` has none. With `"tansy".native`, with or without `--embed`, the runner must
+  `modules` has none. With `"dekto".native`, with or without `--embed`, the runner must
   also have every module its `modules` names, at that version or newer, because the bundle
   calls them; a module it lacks or has older is refused by name (`the runner … has
-  greeting 1, but package.json "tansy".native needs greeting 2 or newer; …`).
+  greeting 1, but package.json "dekto".native needs greeting 2 or newer; …`).
   The `launch` member of `--version --json` lists the `launch.json` keys the runner reads,
   by object (`"launch": {"window": ["title", "width", "height", "titlebar", "minWidth",
   "minHeight"]}`); a runner that states no `launch` reads the original four window keys,
   `title`, `width`, `height` and `titlebar`. A window key the app sets that the runner
-  does not list is refused by name (`package.json "tansy".minWidth is written to launch.json
+  does not list is refused by name (`package.json "dekto".minWidth is written to launch.json
   as window.minWidth, which the runner … does not read, so the app would not start; …`),
   and so is any key beyond the original four when the runner states `launch` in a shape
   this CLI does not read.
 - **Window:** `minWidth` and `minHeight` follow the rule of `width` and `height` (finite
   positive points), each on its own axis, and must be at most the window's size on that
   axis: the `width` or `height` the app sets, else the runner's default, 640 × 480 points
-  (`DEFAULT_WINDOW_WIDTH` and `DEFAULT_WINDOW_HEIGHT` in tansy-gpui). A larger one is a
+  (`DEFAULT_WINDOW_WIDTH` and `DEFAULT_WINDOW_HEIGHT` in dekto-gpui). A larger one is a
   config error for every command, naming both values, since the runner would refuse it at
   launch.
-- **Updates:** `"tansy".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
-  other member. `key` is the public key `tansy keygen` printed: 44 characters of standard
+- **Updates:** `"dekto".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
+  other member. `key` is the public key `dekto keygen` printed: 44 characters of standard
   base64 with padding, canonical, as the runner's `--update-key` takes it, and like the
   runner the CLI refuses a key that is not a curve point or has small order (a weak key,
   under which signatures verify for many messages). `source` is
@@ -121,13 +121,13 @@ Rules:
   (no user, query or fragment; a host name, IPv4 or bracketed IPv6 address; a port from 1
   to 65535; RFC 3986 path characters only). A relative directory is refused, because a
   packaged app's working directory is wherever it was started from (`/` from Finder).
-  These are config errors for every command; only `tansy package` uses the key.
+  These are config errors for every command; only `dekto package` uses the key.
   `fixtures/updates/ed25519.json` and `fixtures/updates/sources.json` hold keys and
   sources with the runner's verdict on each, and both suites check theirs against them.
-- **Signing:** `"tansy".signing` is `{ "identity": <identity> }`, with no other member.
+- **Signing:** `"dekto".signing` is `{ "identity": <identity> }`, with no other member.
   `identity` is a non-empty string without NUL: a Developer ID Application identity's full
   name or its SHA-1, as for `--sign`. `"-"` is refused, because ad hoc is what an app without
-  `"tansy".signing` gets. These are config errors for every command; only `tansy package`
+  `"dekto".signing` gets. These are config errors for every command; only `dekto package`
   uses the identity, and `--sign` overrides it.
 
 ### What it writes
@@ -138,8 +138,8 @@ Rules:
     Info.plist
     MacOS/<Name>                 the runner binary, written as new bytes, mode 0755; its
                                  name decomposed (NFD), see the name rules
-    Resources/AppIcon.icns       only with "tansy".icon
-    Resources/tansy/
+    Resources/AppIcon.icns       only with "dekto".icon
+    Resources/dekto/
       launch.json                format 1: format, app, name, window, updates
       package/
         bundle.js                the production bundle, or the embedded package's
@@ -160,7 +160,7 @@ them out: the signature is in the executable and `Contents/_CodeSignature`, whic
 so the app unpacked by `ditto -x -k` or by `unzip` verifies with
 `codesign --verify --deep --strict`. A zip ditto made with an entry outside `<Name>.app/`
 (such as the `__MACOSX/` of `--sequesterRsrc`) is refused, and the old app and zip stay.
-A zip an older `tansy package` wrote with `._` entries is still recognised and replaced.
+A zip an older `dekto package` wrote with `._` entries is still recognised and replaced.
 
 The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
 asset's size, the file count, the total size and the path rule. An asset that breaks a cap
@@ -203,12 +203,12 @@ as it was.
 - The app is made in `<out>/.package-<random>/`, then signed and verified there, and with
   `--zip` zipped there. Only after that is it moved to `<out>/<Name>.app`.
 - If `<out>/<Name>.app` already exists, it must hold
-  `Contents/Resources/tansy/launch.json`, the file that marks an app `tansy package` wrote.
+  `Contents/Resources/dekto/launch.json`, the file that marks an app `dekto package` wrote.
   Otherwise the command refuses with "remove it yourself or pass another --out". A marked
   app is replaced as a whole: the old one is moved into the staging directory, the new one
   into place, and then the staging directory is deleted.
 - With `--zip`, an existing `<out>/<Name>.zip` must be a regular file and a zip with the
-  entry `<Name>.app/Contents/Resources/tansy/launch.json`, compared byte for byte.
+  entry `<Name>.app/Contents/Resources/dekto/launch.json`, compared byte for byte.
   Otherwise the command refuses with "remove it yourself or pass another --out", before any
   work. To tell, it reads only the zip's end record (the last 22 bytes plus at most a 64 KiB
   comment) and its central directory, up to `MAX_ZIP_DIRECTORY_BYTES` (about 7.5 MiB,
@@ -227,7 +227,7 @@ as it was.
 
 ### Signing
 
-The identity comes from `--sign <identity>`, else from `"tansy".signing.identity`. With
+The identity comes from `--sign <identity>`, else from `"dekto".signing.identity`. With
 neither, or with `--sign -`, the app is signed ad hoc. `--sign -` lets a developer sign ad
 hoc on their own Mac when the app's package.json names an identity.
 
@@ -248,7 +248,7 @@ Developer account, installed in your keychain:
 
 ```sh
 security find-identity -v -p codesigning     # lists your valid identities: SHA-1 and name
-tansy package --sign "Developer ID Application: Jane Doe (ABCDE12345)"
+dekto package --sign "Developer ID Application: Jane Doe (ABCDE12345)"
 ```
 
 Before it bundles or writes anything, the command runs
@@ -296,13 +296,13 @@ Zipped it as dist/Notes.zip.
 ```
 
 Signed with a Developer ID, the first line ends `signed by Developer ID Application: Jane
-Doe (ABCDE12345) with the hardened runtime: notarize it with tansy notarize before you hand
+Doe (ABCDE12345) with the hardened runtime: notarize it with dekto notarize before you hand
 it out, or Gatekeeper blocks a downloaded copy.` Warnings and errors go to standard error.
 
 ### Notarizing
 
 Gatekeeper lets a downloaded copy of a Developer ID signed app run only once Apple has
-notarized it. `tansy notarize` uploads the app to Apple's notary service, waits for the
+notarized it. `dekto notarize` uploads the app to Apple's notary service, waits for the
 answer and staples the ticket Apple issues to the app. Nothing else runs it, and it needs
 the network.
 
@@ -314,24 +314,24 @@ Connect API key):
 xcrun notarytool store-credentials notes-notary
 ```
 
-Then, after `tansy package --sign`:
+Then, after `dekto package --sign`:
 
 ```sh
-tansy notarize dist/Notes.app --keychain-profile notes-notary
-tansy notarize dist/Notes.app --keychain-profile notes-notary --zip   # also dist/Notes.zip
+dekto notarize dist/Notes.app --keychain-profile notes-notary
+dekto notarize dist/Notes.app --keychain-profile notes-notary --zip   # also dist/Notes.zip
 ```
 
-tansy passes only the profile's name to `notarytool`. It never reads, asks for or stores an
+dekto passes only the profile's name to `notarytool`. It never reads, asks for or stores an
 Apple ID, password, team id or API key, and has no option for them. `notarytool` and
 `stapler` come with the Command Line Tools or Xcode. The command runs on macOS only.
 
 Before anything is uploaded, the command refuses, by name:
 
-- a path that is not a `<Name>.app` directory holding `Contents/Resources/tansy/launch.json`,
-  the marker of an app `tansy package` wrote. A symlink to one is followed.
-- with `--zip`, an existing `<Name>.zip` beside the app that tansy did not write, by the
-  rule `tansy package --zip` uses (a regular file and a zip with the entry
-  `<Name>.app/Contents/Resources/tansy/launch.json`).
+- a path that is not a `<Name>.app` directory holding `Contents/Resources/dekto/launch.json`,
+  the marker of an app `dekto package` wrote. A symlink to one is followed.
+- with `--zip`, an existing `<Name>.zip` beside the app that dekto did not write, by the
+  rule `dekto package --zip` uses (a regular file and a zip with the entry
+  `<Name>.app/Contents/Resources/dekto/launch.json`).
 - a signature `codesign --verify --strict` refuses, as for an app that is not signed.
 - from `codesign -dvv`, which describes the signature on standard error: an ad-hoc
   signature (a `CodeDirectory` line with the `adhoc` flag, `0x2`); a signature whose
@@ -339,7 +339,7 @@ Before anything is uploaded, the command refuses, by name:
   as `Apple Development: …`; and a signature without the hardened runtime (`0x10000`). Plain
   `codesign -dv` prints no `Authority=` lines, which is why this check asks for `-dvv`.
 
-Each refusal says how to sign the app: `tansy package --sign "Developer ID Application: …"`.
+Each refusal says how to sign the app: `dekto package --sign "Developer ID Application: …"`.
 Then these run, in this order:
 
 ```sh
@@ -370,15 +370,15 @@ reported the same way.
 
 The JSON shapes (`id` and `status` from `submit`, and the log's `issues` with `path` and
 `message`) are from Apple's documentation and memory, not from a run: the tests use fakes
-built from them, and Tansy has not yet notarized a real app.
+built from them, and Dekto has not yet notarized a real app.
 
 The ticket becomes part of the app, so a zip made before stapling lacks it. `--zip` zips the
 stapled app again with `ditto -c -k --norsrc --keepParent` and moves the zip over
 `<Name>.zip` beside the app. The upload uses the same command: Apple's notarization guide
 gives `ditto -c -k --keepParent` (from memory), and `--norsrc` only leaves out the
-AppleDouble `._` entries of extended attributes, as for `tansy package --zip`; the code
+AppleDouble `._` entries of extended attributes, as for `dekto package --zip`; the code
 signature the notary service checks is in the app's files. No upload with `--norsrc` has
-been made: Tansy has not yet notarized a real app.
+been made: Dekto has not yet notarized a real app.
 
 On success it prints:
 
@@ -390,20 +390,20 @@ Zipped it as dist/Notes.zip.
 
 ### Updates over the air
 
-An app with `"tansy".updates` checks every update against the key the app itself carries,
+An app with `"dekto".updates` checks every update against the key the app itself carries,
 and starts from an embedded package that must verify under that key too. Publish first,
 then package that exact signed package:
 
 ```sh
-tansy keygen --out update.pem          # once; prints the public key for "tansy".updates.key
-tansy build --sequence 12
-tansy publish dist/update --key update.pem --to ../updates
-tansy package --embed ../updates/12
+dekto keygen --out update.pem          # once; prints the public key for "dekto".updates.key
+dekto build --sequence 12
+dekto publish dist/update --key update.pem --to ../updates
+dekto package --embed ../updates/12
 ```
 
-Packaging never needs the private key: `--embed` takes a package `tansy publish` already
+Packaging never needs the private key: `--embed` takes a package `dekto publish` already
 signed, usually `<source>/<sequence>/`, and copies it byte for byte into
-`Resources/tansy/package/` (`manifest.json`, `manifest.sig`, `bundle.js`, `assets/`). The
+`Resources/dekto/package/` (`manifest.json`, `manifest.sig`, `bundle.js`, `assets/`). The
 app is not bundled again, so its own entry need not build. The embedded package is the
 same bytes as on the update source, so an app with sequence 12 embedded finds nothing
 newer at 12, and its sequence is the floor no stored package may be at or below
@@ -413,18 +413,18 @@ users forward.
 
 Before it writes anything, the command checks the package as the runner will when it
 starts, and refuses it by name: the directory holds only `manifest.json`, `manifest.sig`,
-`bundle.js` and `assets/`; `manifest.sig` is there (the package `tansy build` wrote has
+`bundle.js` and `assets/`; `manifest.sig` is there (the package `dekto build` wrote has
 none) and is one base64 line of 88 characters with at most one newline; the signature
-verifies the exact manifest bytes with `"tansy".updates.key` (Node's Ed25519, plus the
+verifies the exact manifest bytes with `"dekto".updates.key` (Node's Ed25519, plus the
 checks the runner's `verify_strict` makes and Node does not: neither the key nor the
-signature's `R` may have small order), before the manifest is read; the manifest is exactly in the form `tansy build` writes (the check
-`tansy publish` makes); its `app` is `"tansy".app`; it lists exactly the files under
+signature's `R` may have small order), before the manifest is read; the manifest is exactly in the form `dekto build` writes (the check
+`dekto publish` makes); its `app` is `"dekto".app`; it lists exactly the files under
 `assets/`, and every listed file has the size and sha256 it states; and its `protocol` and
 `hostInterface` are those the runner states. launch.json then gets `updates` with the key
 and, if set, the source, exactly as the runner decodes it.
 
-`"tansy".updates` without `--embed` is refused: the app would have no package that
-verifies. `--embed` without `"tansy".updates` is refused too: nothing would say which key
+`"dekto".updates` without `--embed` is refused: the app would have no package that
+verifies. `--embed` without `"dekto".updates` is refused too: nothing would say which key
 the package is checked with.
 
 ## How a packaged app starts
@@ -440,7 +440,7 @@ All three must hold:
 2. Its executable is `<Name>.app/Contents/MacOS/<file>`. `<Name>` must be UTF-8 and not
    blank. This is the same rule that names the app in the default menu bar when
    launch.json states no `name`.
-3. `<Name>.app/Contents/Resources/tansy/launch.json` exists. The runner does not follow
+3. `<Name>.app/Contents/Resources/dekto/launch.json` exists. The runner does not follow
    it if it is a symlink: a symlink, a directory or anything else that is not a regular
    file is refused with `launch.json is not a regular file`.
 
@@ -456,7 +456,7 @@ arguments, the runner prints its usage.
 
 ### What it runs
 
-Without `updates`, the runner runs `<Name>.app/Contents/Resources/tansy/package/bundle.js`.
+Without `updates`, the runner runs `<Name>.app/Contents/Resources/dekto/package/bundle.js`.
 Its images come from `package/assets/`, as for any bundle. The window takes its title, size
 and titlebar from `launch.json`, and the default menu bar's About, Hide and Quit items name
 the app by launch.json `name`. Everything else is as a run with no flags: no
@@ -464,7 +464,7 @@ the app by launch.json `name`. Everything else is as a run with no flags: no
 
 With `updates`, the run is the one the `--update-*` flags make
 ([ota.md](ota.md#running-with-updates)): the bundle argument is the embedded package's
-directory, `<Name>.app/Contents/Resources/tansy/package`; the app id is launch.json `app`;
+directory, `<Name>.app/Contents/Resources/dekto/package`; the app id is launch.json `app`;
 the key and the source are `updates.key` and `updates.source`; and the update store is
 
 ```
@@ -528,7 +528,7 @@ edit the binary too, which is the threat the store already accepts.
 | `window.minWidth`  | number           | no       | as `--min-width`: finite, positive points, at most the window's width            |
 | `window.minHeight` | number           | no       | as `--min-height`: finite, positive points, at most the window's height          |
 | `updates`          | object           | no       | the app has update settings; its members below                                   |
-| `updates.key`      | string           | yes      | as `--update-key`: the public key `tansy keygen` printed                         |
+| `updates.key`      | string           | yes      | as `--update-key`: the public key `dekto keygen` printed                         |
 | `updates.source`   | string           | no       | as `--update-source`, and a directory must be absolute; absent installs nothing  |
 
 The file is decoded as strictly as an update source's `latest.json`:
@@ -548,18 +548,18 @@ The file is decoded as strictly as an update source's `latest.json`:
   disk: started with `open`, `Café Counter.app` with `é` as one code point (U+00E9) is
   reported with the directory decomposed, `e` + U+0301 (seen on macOS 26), while the menu
   bar's bold title, `CFBundleName`, keeps `é`. The two look alike, but text matching, as
-  automation and accessibility searches do, finds only one of them. `tansy package` writes
+  automation and accessibility searches do, finds only one of them. `dekto package` writes
   `name` as `CFBundleName`, so every item matches the title.
-- `name` follows `tansy package`'s name rule: 1 to `MAX_APP_NAME_BYTES` (128) UTF-8 bytes,
+- `name` follows `dekto package`'s name rule: 1 to `MAX_APP_NAME_BYTES` (128) UTF-8 bytes,
   without `/`, `:`, control characters, U+FFFE or U+FFFF, not starting with `.`, and not
   starting or ending with whitespace. The rule's bound on the decomposed form is not
   checked, since that needs Unicode normalisation and the runner only shows the name.
 - `name` is an optional member of format 1, added as `updates` was: a runner from before
   it refuses a file with `name` as having an unknown key, so it never runs without it, and
-  the format stayed 1. `tansy package` writes `name` for every app but checks only the
+  the format stayed 1. `dekto package` writes `name` for every app but checks only the
   runner's protocol, host interface, native modules and window keys (`--version --json`),
   not whether it reads `name`. An app packaged with a runner built before `name` (an old
-  `--runner`, `TANSY_RUNNER` or own runner crate) therefore packages, and then quits at
+  `--runner`, `DEKTO_RUNNER` or own runner crate) therefore packages, and then quits at
   launch with `[fatal] launch.json: the object has an unknown key; …`.
 - A width or height is checked by the same function as the `--width` and `--height`
   flags, on the number's JSON text. A value too large for the window's 32-bit points
@@ -571,17 +571,17 @@ The file is decoded as strictly as an update source's `latest.json`:
   be made smaller than a minimum; an axis without one keeps the system's own.
 - `window.minWidth` and `window.minHeight` are optional members of format 1, added as
   `updates` and `name` were: a runner from before them refuses a file with either as having
-  an unknown key, so the format stayed 1. Unlike `name`, `tansy package` checks for them:
+  an unknown key, so the format stayed 1. Unlike `name`, `dekto package` checks for them:
   it writes them only for a runner whose `--version --json` lists them under
   `launch.window`, and refuses otherwise (see [What it reads](#what-it-reads)).
 
 ### Limits
 
-| Constant (`tansy_runner`)   | Value  | Meaning                                                           |
+| Constant (`dekto_runner`)   | Value  | Meaning                                                           |
 | --------------------------- | ------ | ----------------------------------------------------------------- |
 | `LAUNCH_SETTINGS_FORMAT`    | 1      | the only format this runner reads                                 |
 | `MAX_LAUNCH_SETTINGS_BYTES` | 16 KiB | the largest `launch.json`; the runner reads at most one byte more |
-| `MAX_APP_NAME_BYTES`        | 128    | the longest `name`, in UTF-8 bytes, as `tansy package` bounds it  |
+| `MAX_APP_NAME_BYTES`        | 128    | the longest `name`, in UTF-8 bytes, as `dekto package` bounds it  |
 
 ### Errors
 
@@ -607,7 +607,7 @@ text:
 [fatal] launch.json: window.title must be a string
 [fatal] launch.json: app is missing
 [fatal] launch.json: the object has a duplicate key
-[fatal] launch.json format 2 was written by a newer tansy; this runner reads format 1
+[fatal] launch.json format 2 was written by a newer dekto; this runner reads format 1
 [fatal] launch.json format 0 is not supported; this runner reads format 1
 [fatal] launch.json exceeds 16384 bytes
 [fatal] launch.json is not UTF-8

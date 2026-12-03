@@ -2,7 +2,7 @@
 
 Core owns a Slider's live value (`Tree::slider_state`, changed only through
 `Tree::set_slider_value`, which clamps, snaps and refuses a disabled slider).
-`tansy_gpui::retained::slider` holds the geometry, pointer drag, keys and adjustments
+`dekto_gpui::retained::slider` holds the geometry, pointer drag, keys and adjustments
 (its module doc states the geometry and focus ring); `retained::paint::record_slider`
 draws it. JS declares it once and never runs per frame.
 

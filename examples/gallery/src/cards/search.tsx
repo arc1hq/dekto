@@ -1,5 +1,5 @@
+import { SearchField, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { SearchField, Text } from "tansy";
 import { accents, Card, counted } from "../kit.js";
 
 const searchNames = [

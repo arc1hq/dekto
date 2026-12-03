@@ -1,6 +1,6 @@
 # ProgressBar
 
-`ProgressBar` (`packages/tansy/src/controls.ts`) is JS composition over two Views with no
+`ProgressBar` (`packages/dekto/src/controls.ts`) is JS composition over two Views with no
 native state: a track declaring one read-only `progressbar` semantic with the numeric
 value `{now, min: 0, max: 1}`, and an accessibility-hidden fill.
 
@@ -38,8 +38,8 @@ drawn offscreen under darkAqua, solved over black and white as for the
 at 20/255 (`AppKitColor.CONTROL_FILL_DARK`, the Dark face Picker and SegmentedControl also
 draw), and its fill is the nominal accent (0,122,255) in both appearances. AppKit also
 strokes the track with a 0.5 pt edge (white at 29/255 in Dark, black at 32/255 in Light),
-which Tansy does not draw. Its Light interior is black at 15/255, 240 on white, where Tansy
-keeps #d9dce1. In a non-key window the fill turns grey 170, and Tansy keeps the accent.
+which Dekto does not draw. Its Light interior is black at 15/255, 240 on white, where Dekto
+keeps #d9dce1. In a non-key window the fill turns grey 170, and Dekto keeps the accent.
 NSProgressIndicator has no disabled look. None of this has been checked on screen.
 
 Stage IDs: PB-1, PB-2, STYLE-EXP, DARK-3

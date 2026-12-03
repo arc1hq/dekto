@@ -5,7 +5,7 @@ pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it
 v58 it also draws `double_right`, two right chevrons for a toolbar's overflow button,
 which `Toolbar`'s » declares ([toolbar](toolbar.md#js-side)), and since v59 it may
 declare an `inactive_color` drawn while the window is not key.
-`tansy_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
+`dekto_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
 arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
 all from one stroke builder (`chevron::Stroke`);
 `retained::paint::record_chevron` records them.
@@ -64,7 +64,7 @@ centred nor floored, so the mark keeps rounding: floor would lift a Picker whose
 lands on a whole pixel by one device pixel. At 2x the ComboBox and gallery Picker centre
 on half pixels, where both rules agree. The numeric Stepper's mitred ST-7 shape stays
 unchanged: no translation fits both its chevrons, so its Up/Down spacing, not its
-alignment, is the mismatch ([stepper](stepper.md#chevrons)). The evidence is Tansy's
+alignment, is the mismatch ([stepper](stepper.md#chevrons)). The evidence is Dekto's
 triangles through DP-FIX-7's 4x MSAA emulator against AppKit's coverage maps.
 
 ## Paint and accessibility

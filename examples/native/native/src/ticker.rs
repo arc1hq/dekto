@@ -1,10 +1,10 @@
 //! `ticker`: a module that sends events on its own, from a thread it starts, after the call
 //! that started it has returned.
 
+use dekto_module::{Arguments, Context, EmitError, Emitter, Finite, Module, ModuleError, Value};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use tansy_module::{Arguments, Context, EmitError, Emitter, Finite, Module, ModuleError, Value};
 
 /// The event the ticker's thread emits, with the number of ticks since `start` as its value.
 const TICK: &str = "tick";
@@ -49,7 +49,7 @@ impl Ticker {
                     count = count.saturating_add(1);
                     match emitter.emit(TICK, Value::Number(Finite::from(count))) {
                         // JS has not taken the ticks before this one yet, or no session
-                        // takes events now (`tansy dev` is reloading): this tick is lost
+                        // takes events now (`dekto dev` is reloading): this tick is lost
                         // and the count goes on.
                         Ok(()) | Err(EmitError::Full | EmitError::NoSession) => {}
                         Err(error @ (EmitError::InvalidName(_) | EmitError::TooLarge(_))) => {

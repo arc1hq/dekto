@@ -1,5 +1,5 @@
-# The app's own runner: Tansy's runner with the app's native modules. tansy dev and
-# tansy package build it with cargo build --release, as package.json "tansy".native says.
+# The app's own runner: Dekto's runner with the app's native modules. dekto dev and
+# dekto package build it with cargo build --release, as package.json "dekto".native says.
 [package]
 name = "native-runner"
 version = "0.1.0"
@@ -14,15 +14,15 @@ name = "native-runner"
 path = "src/main.rs"
 
 [dependencies]
-tansy-module = { path = "../../../crates/tansy-module" }
-tansy-runner = { path = "../../../crates/tansy-runner" }
+dekto-module = { path = "../../../crates/dekto-module" }
+dekto-runner = { path = "../../../crates/dekto-runner" }
 
-# Tansy's release settings for tansy-gpui, copied from Tansy's Cargo.toml. Without them the
-# runner still works, but its paint path may be slower than Tansy's prebuilt runner's.
-# One codegen unit per tansy-gpui module (PF-4). At the default 16, rustc merges units by
+# Dekto's release settings for dekto-gpui, copied from Dekto's Cargo.toml. Without them the
+# runner still works, but its paint path may be slower than Dekto's prebuilt runner's.
+# One codegen unit per dekto-gpui module (PF-4). At the default 16, rustc merges units by
 # size, so an edit anywhere in the crate could move GPUI's generic geometry instances into
 # paint::drain's unit, where they inline early and flip drain to a slower register
 # allocation. With more units allowed than the crate has modules (~250), nothing merges.
-# crates/tansy-gpui/scripts/paint-codegen.sh prints the unit count and drain's codegen.
-[profile.release.package.tansy-gpui]
+# crates/dekto-gpui/scripts/paint-codegen.sh prints the unit count and drain's codegen.
+[profile.release.package.dekto-gpui]
 codegen-units = 4096

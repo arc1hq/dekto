@@ -1,6 +1,6 @@
-# `tansy dev`
+# `dekto dev`
 
-`tansy dev` runs an app from its sources and loads it again after every save, in the same
+`dekto dev` runs an app from its sources and loads it again after every save, in the same
 window. It is for macOS on Apple silicon. This file is what it does for a developer and the
 contract between the command and the runner it starts.
 
@@ -9,8 +9,8 @@ contract between the command and the runner it starts.
 In an app's directory, or anywhere below it:
 
 ```sh
-tansy dev            # the entry comes from package.json, else src/index.tsx
-tansy dev app.tsx    # another entry, relative to the working directory
+dekto dev            # the entry comes from package.json, else src/index.tsx
+dekto dev app.tsx    # another entry, relative to the working directory
 ```
 
 The app is the directory of the nearest package.json at or above the working directory.
@@ -32,16 +32,16 @@ In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `example
 command first; in an example's directory it has to be built once, with `pnpm build` at the
 root. `pnpm counter`, `pnpm stall` and `pnpm gallery` still build and run the production
 bundle; `pnpm updates` builds and runs the update demo
-([ota.md](ota.md#try-it)). Under `tansy dev` the updates example has no update settings, so
+([ota.md](ota.md#try-it)). Under `dekto dev` the updates example has no update settings, so
 it shows embedded package 0 and its button stays disabled.
 
 ## Configuration
 
-package.json holds it under `"tansy"`; every key is optional:
+package.json holds it under `"dekto"`; every key is optional:
 
 ```json
 {
-  "tansy": {
+  "dekto": {
     "entry": "src/index.tsx",
     "title": "App",
     "width": 1280,
@@ -52,13 +52,13 @@ package.json holds it under `"tansy"`; every key is optional:
 
 | Key                     | Value                                                                                                                                                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app`                   | The app id updates name, such as `com.example.notes`; `tansy build` needs it                                                                                                                                                                                                    |
+| `app`                   | The app id updates name, such as `com.example.notes`; `dekto build` needs it                                                                                                                                                                                                    |
 | `entry`                 | The module to start from, relative to the app                                                                                                                                                                                                                                   |
 | `name`                  | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                                                                                                     |
 | `icon`                  | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                                                                                                    |
 | `updates`               | A packaged app's update settings ([packaging.md](packaging.md#updates-over-the-air))                                                                                                                                                                                            |
 | `signing`               | `{ "identity": … }`: the packaged app's Developer ID ([packaging.md](packaging.md#developer-id))                                                                                                                                                                                |
-| `native`                | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> } }`: the app's own runner ([The app's own runner](#the-apps-own-runner)) and the native modules the bundle needs; `tansy build` states them in every update ([ota.md](ota.md#the-manifest)) |
+| `native`                | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> } }`: the app's own runner ([The app's own runner](#the-apps-own-runner)) and the native modules the bundle needs; `dekto build` states them in every update ([ota.md](ota.md#the-manifest)) |
 | `title`                 | A string                                                                                                                                                                                                                                                                        |
 | `width`, `height`       | Points, above 0                                                                                                                                                                                                                                                                 |
 | `minWidth`, `minHeight` | Points, above 0: the smallest the window can be made, at most `width` and `height` (the runner opens 640 × 480 when they are not set). Packaging one needs a runner that reads it ([packaging.md](packaging.md#launchjson-format-1))                                            |
@@ -161,7 +161,7 @@ In the terminal:
   component stack. Places are relative to the app; lines and columns count from 1, columns in
   UTF-16 units. A source line that is cut has "…" where it was.
 - The source shown is the one the running bundle was built from, not the file as it is now.
-- Frames of `react`, `react-reconciler`, `scheduler`, `tansy`, the host and what the bundler
+- Frames of `react`, `react-reconciler`, `scheduler`, `dekto`, the host and what the bundler
   put into the bundle are one line, `… n framework frames`, unless there are no others. A package is known by the nearest
   package.json that has a name, so linked packages count too. Positions in React's files are
   those of the files on disk.
@@ -179,8 +179,8 @@ screen:
 - a failure of a session that a newer load is already replacing;
 - a failure of the screen itself, which is one sentence in the terminal.
 
-The screen is a React app of the command's own, built on the `tansy` and the `react` that the
-app's entry resolves. If it cannot be built, because the app has no `tansy`, that is said once
+The screen is a React app of the command's own, built on the `dekto` and the `react` that the
+app's entry resolves. If it cannot be built, because the app has no `dekto`, that is said once
 and errors are in the terminal only. It shows less than the terminal, which has everything;
 control characters and lone surrogates are shown as U+FFFD and tabs as four blanks. Its code
 and line numbers are monospaced (`fontFamily: "monospace"`, SF Mono on macOS), so columns line
@@ -192,24 +192,24 @@ own line is cut at the start, with "…". The cut assumes 7.5 points for each AS
 ## Processes and threads
 
 ```
-tansy dev (Node)                          tansy-runner --dev (Rust)
+dekto dev (Node)                          dekto-runner --dev (Rust)
   esbuild, in its own process               main thread      GPUI, the window, the node tree
   watches, builds, maps errors              one JS thread    per session; each has its engine
-  decides what is loaded                    tansy-input      reads and checks stdin's lines
-        |  stdin: load, quit                tansy-load       reads bundles, the newest load only
-        +---------------------------->      tansy-output     writes stdout's lines
+  decides what is loaded                    dekto-input      reads and checks stdin's lines
+        |  stdin: load, quit                dekto-load       reads bundles, the newest load only
+        +---------------------------->      dekto-output     writes stdout's lines
         <----------------------------+      one helper       per replaced session: joins its JS
            stdout: what sessions did                         thread, so the main thread never waits
            stderr: free text
 ```
 
-There is no server, no port and no network. `packages/tansy-cli/src/session.ts` holds every
+There is no server, no port and no network. `packages/dekto-cli/src/session.ts` holds every
 decision of the command as a pure function. The runner is started in a process group of its
 own, so a Ctrl-C the terminal sends as a signal reaches only the command. The runner's side of
 sessions is in [host.md](host.md#sessions-in-the-runner), the window's in
 [window.md](gpui/components/window.md#session-replacement).
 
-Bundles are `<app>/node_modules/.cache/tansy/dev/run-<pid>/app.<build>.js` and
+Bundles are `<app>/node_modules/.cache/dekto/dev/run-<pid>/app.<build>.js` and
 `error.<screen>.js`. Their source maps stay in memory. A file is removed when the runner will
 not read it again, the directory at the end, and the directories of processes that are gone at
 the next start. Two runs of one app do not disturb each other.
@@ -219,13 +219,13 @@ the next start. Two runs of one app do not disturb each other.
 The command takes the first of these:
 
 1. `--runner <path>`;
-2. `TANSY_RUNNER`, if it is not empty;
-3. with `"tansy".native`, the app's own runner, which cargo builds
+2. `DEKTO_RUNNER`, if it is not empty;
+3. with `"dekto".native`, the app's own runner, which cargo builds
    ([The app's own runner](#the-apps-own-runner));
-4. the package `tansy-runner-<platform>-<arch>` installed for the command itself, found by
+4. the package `dekto-runner-<platform>-<arch>` installed for the command itself, found by
    Node's import algorithm and never through `NODE_PATH`. Only `darwin-arm64` exists;
 5. in this repository only, and only if that package has no `bin/`: what
-   `cargo build --release -p tansy-runner` builds.
+   `cargo build --release -p dekto-runner` builds.
 
 `pnpm build:runner` fills the package's `bin/` in this repository; it then wins over cargo and
 can be older than the sources, which the command says in one line. Remove the directory to
@@ -244,21 +244,21 @@ such variable. `CARGO_BUILD_RUSTFLAGS` adds to the config's flags, so it is not 
 build goes on with those flags. `pnpm build:runner` removes them all before it builds, so it
 says nothing.
 
-The runner's `hello` is compared with the `tansyRunner` versions in the package.json of the
-`tansy` the app resolves, before the first load. esbuild says which one that is, as it does for
+The runner's `hello` is compared with the `dektoRunner` versions in the package.json of the
+`dekto` the app resolves, before the first load. esbuild says which one that is, as it does for
 the bundle: from the entry's real path, with tsconfig paths, symbolic links, `NODE_PATH` and
-conditions. The versions have to be equal. An app that resolves no `tansy` is not checked.
+conditions. The versions have to be equal. An app that resolves no `dekto` is not checked.
 This happens once, at the start.
 
-`tansy-runner --dev` takes the window options of `tansy-runner <bundle.js>`. `--timings` with
-it is a usage error (exit code 2). `tansy-runner --version [--json]` prints its versions, as
+`dekto-runner --dev` takes the window options of `dekto-runner <bundle.js>`. `--timings` with
+it is a usage error (exit code 2). `dekto-runner --version [--json]` prints its versions, as
 JSON with the names that `hello` has. Both also state the runner's native modules as
 `modules`, an object `{ "<name>": <version> }` in registration order (`{}` for the stock
-runner; [host.md](host.md#native-modules-host-interface-5)). With `"tansy".native`, the
+runner; [host.md](host.md#native-modules-host-interface-5)). With `"dekto".native`, the
 command compares its `modules` with the `hello` line's before the first load: a module the
-runner lacks or has older than `"tansy".native` needs stops the command with 1 and a line
+runner lacks or has older than `"dekto".native` needs stops the command with 1 and a line
 that names it, as a version mismatch does. A runner that states no `modules` has none.
-Without `"tansy".native` nothing is checked. Once the `hello` is accepted, the command
+Without `"dekto".native` nothing is checked. Once the `hello` is accepted, the command
 prints the runner's modules in one line, by name in byte order, such as
 `Runner modules: greeting 1, ticker 1.`; a reload does not print it again. A runner with no
 module, or with `modules` in a shape the command does not read, gets no such line, so a plain
@@ -267,26 +267,26 @@ app's output is unchanged. The names follow the module name rule
 
 ## The app's own runner
 
-An app with native modules runs its own runner: Tansy's runner with the app's modules
-registered, built from a Rust crate in the app. `"tansy".native.crate` names its directory,
+An app with native modules runs its own runner: Dekto's runner with the app's modules
+registered, built from a Rust crate in the app. `"dekto".native.crate` names its directory,
 which must resolve inside the app, symbolic links resolved, and hold a Cargo.toml. The
 command builds it with
 `cargo build --release --manifest-path <crate>/Cargo.toml --message-format=json-render-diagnostics`
 in the crate's directory, where cargo finds the crate's `.cargo/config.toml` and rustup its
 `rust-toolchain.toml`, and runs the one binary of that crate cargo names; a crate with none
-or several is refused by name. `tansy package` builds it the same way.
+or several is refused by name. `dekto package` builds it the same way.
 
-`tansy native init` writes such a crate, by default into `native/` (`--crate <dir>`, relative
+`dekto native init` writes such a crate, by default into `native/` (`--crate <dir>`, relative
 to the app): Cargo.toml, a workspace of its own whose one binary registers the module
-`greeting` 1 in `src/main.rs`; copies of Tansy's `rust-toolchain.toml`, `.cargo/config.toml`
-and the `[profile.release.package.tansy-gpui]` table of its Cargo.toml, without which the
+`greeting` 1 in `src/main.rs`; copies of Dekto's `rust-toolchain.toml`, `.cargo/config.toml`
+and the `[profile.release.package.dekto-gpui]` table of its Cargo.toml, without which the
 runner works but may paint slower; and a `.gitignore` of `target/`. It never replaces a
-file: if any of them exists, nothing is written. The crate depends on `tansy-runner` and
-`tansy-module` either by path into a checkout of Tansy (`--tansy-path <dir>`), whose
-Cargo.lock it starts from so that it builds with the versions Tansy is tested with, or by git
-(`--tansy-git <url> --tansy-rev <rev>`). Then it adds `"native": { "crate": <dir>,
-"modules": { "greeting": 1 } }` to package.json's `"tansy"`, keeping the order of its keys,
-unless package.json has a `"tansy".native`, which it leaves as it is and prints what it
+file: if any of them exists, nothing is written. The crate depends on `dekto-runner` and
+`dekto-module` either by path into a checkout of Dekto (`--dekto-path <dir>`), whose
+Cargo.lock it starts from so that it builds with the versions Dekto is tested with, or by git
+(`--dekto-git <url> --dekto-rev <rev>`). Then it adds `"native": { "crate": <dir>,
+"modules": { "greeting": 1 } }` to package.json's `"dekto"`, keeping the order of its keys,
+unless package.json has a `"dekto".native`, which it leaves as it is and prints what it
 would be. A CLI installed outside a checkout copies the build settings its build took from
 the checkout it was built in. [native-modules.md](native-modules.md) covers writing the
 modules, their limits and their errors.
@@ -342,27 +342,27 @@ prints it.
 
 ## Limits
 
-Each is a named value in the code, and `packages/tansy-cli/src/dev-doc.test.ts` compares this
+Each is a named value in the code, and `packages/dekto-cli/src/dev-doc.test.ts` compares this
 table with it.
 
 | Limit                                                       | Value                       | Where                                                                  |
 | ----------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
-| Wait for a runner that was asked to quit, then it is killed | 3,000 ms                    | `GRACE_MILLISECONDS` in `packages/tansy-cli/src/dev.ts`                |
-| Old frame without a commit of the new session               | 2 s                         | `HOLD` in `crates/tansy-gpui/src/session.rs`                           |
-| Bundle                                                      | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/tansy-runner/src/lib.rs`                 |
-| JavaScript heap of a development session                    | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/tansy-js/src/lib.rs`                  |
-| Line to the runner; a longer one is ignored                 | 65,536 bytes                | `MAX_LINE_BYTES` in `crates/tansy-runner/src/dev/input.rs`             |
-| Each text in a line to the command; a longer one is cut     | 65,536 bytes                | `MAX_TEXT_BYTES` in `crates/tansy-runner/src/dev/message.rs`           |
-| Exceptions of a session that are never dropped              | 16                          | `KEPT_EXCEPTIONS` in `crates/tansy-runner/src/dev/report.rs`           |
-| Lines waiting that may be dropped; dropping ends at half    | 4,096                       | `MAX_OFFERED_LINES` in `crates/tansy-runner/src/dev/output.rs`         |
-| Their bytes; dropping ends at half                          | 4,194,304 bytes (4 MiB)     | `MAX_OFFERED_BYTES` in `crates/tansy-runner/src/dev/output.rs`         |
-| Bytes of other lines waiting, above which no load is served | 1,048,576 bytes (1 MiB)     | `MAX_BACKLOG_BYTES` in `crates/tansy-runner/src/dev/output.rs`         |
-| Wait at the end for a command that reads nothing            | 1 s                         | `PATIENCE` in `crates/tansy-runner/src/dev/output.rs`                  |
-| Build errors on the error screen                            | 10                          | `SCREEN_LIMITS.problems` in `packages/tansy-cli/src/screen-data.ts`    |
-| Message on it, in UTF-16 units                              | 8,192                       | `SCREEN_LIMITS.message` in `packages/tansy-cli/src/screen-data.ts`     |
-| Title, place, frame or source line on it, in UTF-16 units   | 500                         | `SCREEN_LIMITS.line` in `packages/tansy-cli/src/screen-data.ts`        |
-| Frames of one stack on it                                   | 100                         | `SCREEN_LIMITS.frames` in `packages/tansy-cli/src/screen-data.ts`      |
-| Source lines on it                                          | 9                           | `SCREEN_LIMITS.sourceLines` in `packages/tansy-cli/src/screen-data.ts` |
+| Wait for a runner that was asked to quit, then it is killed | 3,000 ms                    | `GRACE_MILLISECONDS` in `packages/dekto-cli/src/dev.ts`                |
+| Old frame without a commit of the new session               | 2 s                         | `HOLD` in `crates/dekto-gpui/src/session.rs`                           |
+| Bundle                                                      | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/dekto-runner/src/lib.rs`                 |
+| JavaScript heap of a development session                    | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/dekto-js/src/lib.rs`                  |
+| Line to the runner; a longer one is ignored                 | 65,536 bytes                | `MAX_LINE_BYTES` in `crates/dekto-runner/src/dev/input.rs`             |
+| Each text in a line to the command; a longer one is cut     | 65,536 bytes                | `MAX_TEXT_BYTES` in `crates/dekto-runner/src/dev/message.rs`           |
+| Exceptions of a session that are never dropped              | 16                          | `KEPT_EXCEPTIONS` in `crates/dekto-runner/src/dev/report.rs`           |
+| Lines waiting that may be dropped; dropping ends at half    | 4,096                       | `MAX_OFFERED_LINES` in `crates/dekto-runner/src/dev/output.rs`         |
+| Their bytes; dropping ends at half                          | 4,194,304 bytes (4 MiB)     | `MAX_OFFERED_BYTES` in `crates/dekto-runner/src/dev/output.rs`         |
+| Bytes of other lines waiting, above which no load is served | 1,048,576 bytes (1 MiB)     | `MAX_BACKLOG_BYTES` in `crates/dekto-runner/src/dev/output.rs`         |
+| Wait at the end for a command that reads nothing            | 1 s                         | `PATIENCE` in `crates/dekto-runner/src/dev/output.rs`                  |
+| Build errors on the error screen                            | 10                          | `SCREEN_LIMITS.problems` in `packages/dekto-cli/src/screen-data.ts`    |
+| Message on it, in UTF-16 units                              | 8,192                       | `SCREEN_LIMITS.message` in `packages/dekto-cli/src/screen-data.ts`     |
+| Title, place, frame or source line on it, in UTF-16 units   | 500                         | `SCREEN_LIMITS.line` in `packages/dekto-cli/src/screen-data.ts`        |
+| Frames of one stack on it                                   | 100                         | `SCREEN_LIMITS.frames` in `packages/dekto-cli/src/screen-data.ts`      |
+| Source lines on it                                          | 9                           | `SCREEN_LIMITS.sourceLines` in `packages/dekto-cli/src/screen-data.ts` |
 
 The other bounds of a session are the host's ([host.md](host.md#runtime-rules-and-budgets)) and
 the protocol's ([protocol.md](protocol.md)).
@@ -371,11 +371,11 @@ the protocol's ([protocol.md](protocol.md)).
 
 Neither opens a window or is part of `pnpm check`.
 
-- `node scripts/accept-dev.mjs` packs `tansy`, `tansy-cli` and the runner, installs them in a
+- `node scripts/accept-dev.mjs` packs `dekto`, `dekto-cli` and the runner, installs them in a
   folder outside the repository, and there loads, edits, breaks and fixes an app without cargo.
-  It needs `pnpm build:runner` and a debug build of `tansy-runner-headless`.
+  It needs `pnpm build:runner` and a debug build of `dekto-runner-headless`.
 - `node scripts/measure-dev.mjs saves` and `… reloads` measure what follows. They need
-  `pnpm build` and a release build of `tansy-runner-headless`.
+  `pnpm build` and a release build of `dekto-runner-headless`.
 
 ## Measurements
 
@@ -419,5 +419,5 @@ Checking the packaged runner's hash costs about 7 ms at the start.
 - esbuild plugins or options of the app's own.
 - Other platforms than macOS on Apple silicon, and remote devices.
 - A command that creates an app, and published npm packages. Update packages are
-  `tansy build`, `tansy keygen` and `tansy publish`, in
+  `dekto build`, `dekto keygen` and `dekto publish`, in
   [ota.md](ota.md#building-and-publishing).

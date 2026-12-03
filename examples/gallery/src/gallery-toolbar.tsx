@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   Text,
   Toolbar,
@@ -6,7 +5,8 @@ import {
   ToolbarSpacer,
   useColorScheme,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 
 /**
  * The window toolbar: first in the root column, so with `--titlebar transparent` it

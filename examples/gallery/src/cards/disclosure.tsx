@@ -1,5 +1,5 @@
+import { DisclosureGroup, Text, TextInput } from "dekto";
 import type { ReactNode } from "react";
-import { DisclosureGroup, Text, TextInput } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function DisclosureSection(): ReactNode {

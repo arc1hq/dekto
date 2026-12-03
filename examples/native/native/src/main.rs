@@ -1,9 +1,9 @@
-//! The app's own runner: Tansy's runner with the app's native modules, which the app's
-//! JavaScript calls through `NativeModules` from `tansy`.
+//! The app's own runner: Dekto's runner with the app's native modules, which the app's
+//! JavaScript calls through `NativeModules` from `dekto`.
+use dekto_module::{Arguments, Context, Module, ModuleError, Value};
+use dekto_runner::Modules;
 use std::process::ExitCode;
 use std::time::Duration;
-use tansy_module::{Arguments, Context, Module, ModuleError, Value};
-use tansy_runner::Modules;
 
 mod ticker;
 
@@ -49,7 +49,7 @@ impl Module for Greeting {
 }
 
 fn main() -> ExitCode {
-    tansy_runner::main(
+    dekto_runner::main(
         Modules::new()
             .with(Greeting)
             .with(ticker::Ticker::every(Duration::from_secs(1))),
@@ -59,8 +59,8 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::Greeting;
+    use dekto_module::{Arguments, Context, Emitter, Event, EventSink, Module, PostError, Value};
     use std::sync::Arc;
-    use tansy_module::{Arguments, Context, Emitter, Event, EventSink, Module, PostError, Value};
 
     struct NoEvents;
 
@@ -70,7 +70,7 @@ mod tests {
         }
     }
 
-    fn call(function: &str, arguments: Vec<Value>) -> Result<Value, tansy_module::ModuleError> {
+    fn call(function: &str, arguments: Vec<Value>) -> Result<Value, dekto_module::ModuleError> {
         let context = Context::new(Emitter::new("greeting", Arc::new(NoEvents)));
         Greeting.call(function, Arguments::new(arguments), &context)
     }

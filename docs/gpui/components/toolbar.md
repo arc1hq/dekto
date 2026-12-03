@@ -1,6 +1,6 @@
 # Toolbar
 
-`Toolbar`, `ToolbarItem` and `ToolbarSpacer` (`packages/tansy/src/toolbar.ts`) build a
+`Toolbar`, `ToolbarItem` and `ToolbarSpacer` (`packages/dekto/src/toolbar.ts`) build a
 window toolbar from ordinary View, Pressable, Text and Image nodes, in the style of a
 macOS 26 unified `NSToolbar`. There is no native toolbar object. Native code adds window
 dragging from the bar ([window](window.md#window-drag)), a disabled item that takes its
@@ -49,12 +49,12 @@ width (26 points of a 30 point item, centred): "Pin" stays whole and "Count" cut
 "C…" (system font, inferred from its measured widths), where item padding would leave a
 10 point content box that cuts every label to nothing. Beside an icon the label has no
 minimum and no room at the minimum (icon and gap take 24 of the 26 points), so it shows
-nothing there. `squeezed_labels` in tansy-gpui pins the layout and `toolbar.test.ts` the
+nothing there. `squeezed_labels` in dekto-gpui pins the layout and `toolbar.test.ts` the
 declared values.
 
 Bundle cost is a test bound: `toolbar.test.ts` fails if forcing the toolbar into a
 bundle adds more gzip bytes than the `toolbar` entry of
-`packages/tansy/src/bundle-budgets.json` (the barrel, which already carries Menu), if an
+`packages/dekto/src/bundle-budgets.json` (the barrel, which already carries Menu), if an
 app of `View`, `render`, `Toolbar`, `ToolbarItem` and `ToolbarSpacer` costs more over
 the minimal app than the `toolbarApp` entry (that one prices the Menu and popover code
 the » menu pulls in), or if an unused toolbar leaves any bytes.
@@ -332,7 +332,7 @@ layer and the snapshot then holds only the topmost blocking layer and the layers
 it, not the page or the bar (desk-16 read both on screen). AppKit's » publishes no
 `AXExpanded` either; its open menu is the »'s `AXMenu` child. It is an
 `AXPopUpButton` with `AXShowMenu` and
-`AXPress` (desk-15). Tansy's `combobox` role already publishes as accesskit's
+`AXPress` (desk-15). Dekto's `combobox` role already publishes as accesskit's
 `ComboBox`, which the pinned macOS adapter (accesskit_macos 0.26.3) maps to
 `AXPopUpButton`; but that adapter implements no `accessibilityPerformShowMenu`, so no
 role can expose `AXShowMenu`, and `combobox` also implies a value (the chosen row) that
@@ -358,7 +358,7 @@ golden `toolbar-overflow-menu`).
 
 ## Inactive dimming
 
-AppKit dims toolbar content and the title when the window is not key. Tansy's items
+AppKit dims toolbar content and the title when the window is not key. Dekto's items
 declare the measured dimming once, through `inactiveStyle`, and native applies it on
 every key change with no commit and no JS, so it follows activation while JS is
 blocked.
@@ -389,7 +389,7 @@ bordered symbol dims like text.
 follows the bordered symbol. A disabled item keeps its 0.2917 opacity, which composes to
 about 232 Light and 53 Dark against AppKit's 218 and 66: the shared disabled opacity
 matches AppKit's active disabled label and is lighter than its inactive one. The item box and the bar declare
-nothing; the bezel change belongs to AppKit's glass bezel, which Tansy's items do not
+nothing; the bezel change belongs to AppKit's glass bezel, which Dekto's items do not
 draw. Title text is app-owned and dims only when the app declares it, for example
 `inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }` (AppKit's 86 and 183).
 

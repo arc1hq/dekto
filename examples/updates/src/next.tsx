@@ -1,4 +1,4 @@
-import { render } from "tansy";
+import { render } from "dekto";
 import { App } from "./app.js";
 
 // The next release: the demo publishes it as package 2, which the update source offers.

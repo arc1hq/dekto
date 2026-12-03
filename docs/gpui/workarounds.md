@@ -1,17 +1,17 @@
 # GPUI workarounds and private behavior
 
-Each numbered item is a place where Tansy depends on GPUI (or the AccessKit adapter GPUI
+Each numbered item is a place where Dekto depends on GPUI (or the AccessKit adapter GPUI
 embeds) beyond its documented public API: a private behaviour, a missing API worked
-around, or an ordering Tansy relies on. Code and other docs cite items by number ("§13"),
+around, or an ordering Dekto relies on. Code and other docs cite items by number ("§13"),
 so the numbers are stable. Zed citations are `path:line` at the pinned revision (see
-[README](README.md)); registry citations name the pinned crate version. Tansy code is
+[README](README.md)); registry citations name the pinned crate version. Dekto code is
 cited by symbol. Each item says what breaks if GPUI changes, which tests catch it, what a
 headless test cannot prove, and the upstream API that would remove the workaround.
 
-### 1. End platform composition when Tansy focus moves
+### 1. End platform composition when Dekto focus moves
 
 GPUI's macOS raw handle names `native_view`, installed directly below the content view
-(crates/gpui_macos/src/window.rs:2461; crates/gpui_macos/src/window.rs:1223). Tansy uses
+(crates/gpui_macos/src/window.rs:2461; crates/gpui_macos/src/window.rs:1223). Dekto uses
 one GPUI focus handle for every TextInput, so a move between fields does not replace
 platform focus, and the platform input context keeps the old field's composition. GPUI
 has no call that ends the session.
@@ -99,7 +99,7 @@ documented EOF, ligature and tie behaviour.
 
 GPUI's builder namespaces synthetic IDs and appends pushed children to the current
 parent; it exposes mutable parent data (crates/gpui/src/window/a11y.rs:335;
-crates/gpui/src/window/a11y.rs:346). Tansy builds the snapshot in the surface element's
+crates/gpui/src/window/a11y.rs:346). Dekto builds the snapshot in the surface element's
 prepaint (`retained::a11y::SharedSnapshot::build`) and publishes it through the host
 callback (`SharedSnapshot::emit`). After every push it overwrites the host's flat child
 list with the real roots and sets the host's active descendant (`Publication::attach`);
@@ -119,7 +119,7 @@ TextInputs publish `read_only` when `editable` is false, including multiline fie
 (`retained::a11y::input_semantics`). The pinned macOS adapter allows the
 `setAccessibilityValue:` selector when text ranges are supported and the node is not
 read-only, or when SetValue is advertised (accesskit_macos-0.26.3/src/node.rs:1238), and
-sends a string value as `SetValue` with `ActionData::Value` (:555). Tansy publishes the
+sends a string value as `SetValue` with `ActionData::Value` (:555). Dekto publishes the
 input value directly, without TextRun children, so the consumer reports
 `supports_text_ranges() == false` and SetValue alone decides the gate. A TextInput that
 is `editable` and whose accessibility state does not declare `disabled` advertises and
@@ -145,7 +145,7 @@ unconditionally and inherits no `accessibilityIsAttributeSettable:` implementati
 fields too. `AXUIElementSetAttributeValue` on such a field also returns success, but the
 false selector gate stops the setter from running, and the value stays unchanged; were
 a request to arrive anyway, `text_settable` refuses it. An upstream adapter fix must make
-the settable query honour the same eligibility policy; no Tansy publication change that
+the settable query honour the same eligibility policy; no Dekto publication change that
 keeps input semantics is known to do so. Hiding the input from accessibility would
 remove the query target at the cost of all assistive access, so it is not an acceptable
 workaround. Probed live in desk-14 (61986c26): AppKit runs the setter on an editable field,
@@ -160,7 +160,7 @@ with its `fieldDisabled` style: the text only, `#bebebe` in Light and `#565656` 
 the 190 and 86 desk-16 read from a disabled NSTextField, which keeps its enabled border
 and fill). A set on either should leave
 the value unchanged while `AXUIElementIsAttributeSettable(AXValue)` still reports true.
-Tansy inputs expose their accessibility label as `AXTitle` (desk-14), and a card enters
+Dekto inputs expose their accessibility label as `AXTitle` (desk-14), and a card enters
 the AX tree only once it has been scrolled into view.
 
 ### 5. Accessibility action lifecycle and Blur fallback
@@ -171,7 +171,7 @@ an unmatched Blur falls back to window blur (crates/gpui/src/window.rs:7377).
 (`SharedSnapshot::take_targets` returns nothing otherwise), so an inactive window never
 accumulates them. The host and every published node handle Blur. Published nodes listen
 for it but never advertise it (`Actions::listened`), so GPUI's fallback never blurs the
-window and ends keyboard input. Blur clears Tansy focus when its target is the focus
+window and ends keyboard input. Blur clears Dekto focus when its target is the focus
 target or the surface root (the host node's request), and never touches GPUI focus. A
 delayed request revalidates the node's eligibility inside the surface lease when it runs
 (`application::accessibility_action`, `Renderer::accessibility_action`).
@@ -180,7 +180,7 @@ New listener retention, delivery or fallback rules could accumulate listeners or
 keyboard focus. Upgrade check:
 `retained::a11y::actions::tests::listeners_are_handed_to_paint_only_while_the_adapter_is_active`,
 `tests::accessibility::stale_and_ineligible_targets_are_inert` and
-`tests::accessibility::blur_clears_tansy_focus_and_keeps_gpui_focus_on_the_host`. Headless
+`tests::accessibility::blur_clears_dekto_focus_and_keeps_gpui_focus_on_the_host`. Headless
 action tests invoke the registered body, not a live adapter. Upstream ask: documented
 replacement semantics for synthetic-node listeners and an explicit handled Blur result.
 
@@ -240,7 +240,7 @@ after internal or ancestor scrolling, resize and focus changes.
 GPUI exposes next-frame invalidation through `request_animation_frame`
 (crates/gpui/src/window.rs:2942): it queues `on_next_frame`, which notifies the current
 view (window.rs:2922). Every call pushes its own callback; GPUI does not coalesce them.
-Tansy coalesces per source: each site below requests at most once per drawn frame,
+Dekto coalesces per source: each site below requests at most once per drawn frame,
 whatever the number of rows, spinners or rehover recordings.
 
 - **Native animation demand**, at the end of `Renderer::paint`
@@ -272,7 +272,7 @@ Only a positive visible arc sets the frame's painted flag; each recording resets
 clipped, scrolled-out, unrealized, detached and destroyed indicators request no further
 frames. `App::reduce_motion()` (app.rs:1405) freezes loops at angle zero and suppresses
 requests; `set_reduce_motion` refreshes windows (app.rs:1411). GPUI does not connect that
-flag to a platform preference at this pin; Tansy sets it from the macOS setting
+flag to a platform preference at this pin; Dekto sets it from the macOS setting
 (`motion::Preference`, see [appearance](components/appearance.md)).
 
 Paint-field transitions (`background`, `border_color`, `opacity`) share this clock and
@@ -336,7 +336,7 @@ identity, independent of the Rust Arc lifetime (crates/gpui/src/window.rs:5329),
 dropping our Arc alone never frees GPU data. When the decoded-image cache evicts an entry,
 `Surface::clear_evicted_images` clears the node references at once and calls `drop_image`
 in a `cx.defer` effect that runs after the enclosing GPUI update, so no sprite of the frame
-being assembled is removed. Tansy relies on deferred effects running after that update's
+being assembled is removed. Dekto relies on deferred effects running after that update's
 paint, and on `drop_image` removing the atlas entry immediately.
 
 Upgrade check: `tests::image_loading::eviction_defers_actual_atlas_drop_until_after_current_update`
@@ -348,7 +348,7 @@ image lifetime, or a documented explicit retirement contract.
 
 Scene layers share an order; primitives are sorted and batched by kind and order
 (crates/gpui/src/scene.rs:98; crates/gpui/src/scene.rs:151). Quads that share an order
-draw in insertion order, but sprites and paths are other primitive kinds. Tansy groups
+draw in insertion order, but sprites and paths are other primitive kinds. Dekto groups
 each maximal run of consecutive quads into one `Window::paint_layer` over the run's
 visible union (`retained::paint::paint_quad_run`), never combining sprites or paths with
 that run; a lone quad paints without a layer and keeps its own scene order. Any non-quad
@@ -399,7 +399,7 @@ order; a line layer over the line's ink, not its box.
 
 ### 10. Layout rounding and rectangular clipping are mirrored
 
-Tansy duplicates GPUI's crate-private half-toward-zero, device and stroke rounding and its
+Dekto duplicates GPUI's crate-private half-toward-zero, device and stroke rounding and its
 absolute edge snapping (`retained::layout::round_half_toward_zero`, `device`, `stroke`,
 `snapped`; crates/gpui/src/util.rs:130; crates/gpui/src/taffy.rs:356). The persistent
 Taffy tree runs in device pixels with Taffy rounding disabled
@@ -447,7 +447,7 @@ ordered, is possible and not built.
 ### 11. Retained shaping, alignment hit tests and headless probes
 
 GPUI rotates and clears two layout-cache generations each frame
-(crates/gpui/src/text_system/line_layout.rs:584). Tansy keeps the WrappedLines it painted
+(crates/gpui/src/text_system/line_layout.rs:584). Dekto keeps the WrappedLines it painted
 and caches unwrapped and last wrapped widths (`retained::text::Shaped`, held by
 `ParagraphState`); an unchanged paragraph is never shaped again. It adjusts hit-test x for
 each aligned wrapped row (`retained::text::row_shift`; crates/gpui/src/text_system/line.rs:530).
@@ -470,7 +470,7 @@ Upstream ask: key `TextLayout`'s measurement cache by wrap width, so an intrinsi
 never reads a wrapped size.
 
 Upgrade check: `tests::paragraphs`, the incremental and oracle suites, and the memory
-tests in `crates/tansy-gpui/tests/memory.rs`. Re-diff `src/tests/legacy/text.rs` against
+tests in `crates/dekto-gpui/tests/memory.rs`. Re-diff `src/tests/legacy/text.rs` against
 the new crates/gpui/src/elements/text.rs (`StyledText` and `TextLayout`: measure, paint
 and hit test) and carry every upstream change except the cache into the copy; no test
 fails when the copy goes stale. Headless glyphs rasterize nothing; tests
@@ -483,7 +483,7 @@ alignment-aware hit testing and inspectable headless glyph paint data.
 
 GPUI RenderImage stores BGRA despite image::Frame's RGBA-named container
 (crates/gpui/src/assets.rs:42); paint_image expects a valid frame index and can panic on
-invalid caller-supplied data (crates/gpui/src/window.rs:5335). Tansy independently bounds
+invalid caller-supplied data (crates/gpui/src/window.rs:5335). Dekto independently bounds
 dimensions, area and byte length and constructs exactly one frame
 (`retained::image::ReadyImage::from_bgra`), and always paints frame zero
 (`retained::image::paint`). A format, channel-order or frame contract change can swap
@@ -495,9 +495,9 @@ constructor and fallible frame validation at the public paint boundary.
 
 ### 13. macOS adapter focus state, platform filter and AXFocused=false
 
-Tansy's update is correct at the source: the focus-host div is GPUI's focus
+Dekto's update is correct at the source: the focus-host div is GPUI's focus
 (crates/gpui/src/elements/div.rs:2427; crates/gpui/src/window/a11y.rs:564), its active
-descendant is the Tansy node (`Publication::attach`), and the consumer resolves that to
+descendant is the Dekto node (`Publication::attach`), and the consumer resolves that to
 the focus (accesskit_consumer-0.38.0/src/tree.rs:544). The macOS adapter still reports
 nothing focused. GPUI makes the window key inside `open_window`
 (crates/gpui_macos/src/window.rs:1314; crates/gpui/src/window.rs:1677) and only then calls
@@ -509,12 +509,12 @@ false, the view's focused element is null (accesskit_macos-0.26.3/src/adapter.rs
 and no AXFocusedUIElementChanged is raised.
 
 Measured on 2026-11-11 with a packaged app at the same pin: AXFocused=true on a field moved
-Tansy focus but kept reading false; after another app was made frontmost and the window
+Dekto focus but kept reading false; after another app was made frontmost and the window
 back, it read true and the notification arrived. The application's AXFocusedUIElement was
 the AXWindow throughout, even after that cycle. The adapter subclasses the content view
 (accesskit_macos-0.26.3/src/subclass.rs:229), while GPUI's first responder is a subview
 (crates/gpui_macos/src/window.rs:1224). That probably explains it, but it is not
-verified. Tansy cannot reach the adapter: it is private to gpui_macos and the workspace
+verified. Dekto cannot reach the adapter: it is private to gpui_macos and the workspace
 forbids unsafe code. Upstream ask: seed the adapter with `isKeyWindow` right after it is
 created, and expose focus from the first responder.
 
@@ -538,17 +538,17 @@ Group either way, so its rows never move.
 AXFocused=false sends Focus to the root only when the root is focusable
 (accesskit_macos-0.26.3/src/node.rs:639). GPUI's root Window has no Focus action and is
 never the tree focus, so nothing reaches GPUI. AppKit documents that false cannot
-unfocus, so Tansy keeps Blur for platforms that send it. These are adapter mappings, not
-gaps in what Tansy publishes (`retained::a11y::describe` publishes busy, selected,
+unfocus, so Dekto keeps Blur for platforms that send it. These are adapter mappings, not
+gaps in what Dekto publishes (`retained::a11y::describe` publishes busy, selected,
 expanded and toggled):
 
 - A checkbox maps to `toggled != False`, so mixed reads true
   (accesskit_macos-0.26.3/src/node.rs:325): an AX client reads AXValue 1 where AppKit's mixed NSButton
-  reads 2 (desk-3, on screen). Tansy publishes `Toggled::Mixed` (`a11y::semantics_tests`). Publishing a
+  reads 2 (desk-3, on screen). Dekto publishes `Toggled::Mixed` (`a11y::semantics_tests`). Publishing a
   numeric value of 2 without `toggled` would make the adapter return 2 (node.rs:335), but its value-change
   event for a number is queued after the others (event.rs:268), and accesskit_consumer-0.38.0 visits
   updated nodes in `HashSet` order (tree.rs:65, tree.rs:653). A select-all box that turns mixed when its
-  focused child toggles could then be announced in place of the child, so Tansy does not do it.
+  focused child toggles could then be announced in place of the child, so Dekto does not do it.
 - A Tab without a selection reads false (accesskit_macos-0.26.3/src/node.rs:330).
 - 0.26.3 has no expanded or busy accessor.
 - The adapter raises focus, value, title, selection, destroyed and announcement
@@ -565,7 +565,7 @@ back.
 Native `list_range` requests are computed once per drawn frame from final geometry
 (`Renderer::list_requests`), at the end of `SurfaceElement::paint`, after a possible
 rehover layout (`Surface::deliver_frame_output`). The event callback may re-enter the
-surface, so it must not run while the surface entity is leased. Tansy hands the events to
+surface, so it must not run while the surface entity is leased. Dekto hands the events to
 `cx.defer` (crates/gpui/src/app.rs:2480). GPUI draws inside an app update whose final
 `finish_update` flushes effects, and a defer effect runs its callback there
 (crates/gpui/src/app.rs:1437; crates/gpui/src/app.rs:2299), after the lease and the frame
@@ -575,7 +575,7 @@ callback could re-enter the leased surface.
 
 Upgrade check: the headless request tests `tests::list::windowed_requests_*`, which record
 events through the production callback (`headless::Headless::with_events`), and the
-runner's end-to-end windowed tests in `crates/tansy-runner/src/tests/windowed.rs`.
+runner's end-to-end windowed tests in `crates/dekto-runner/src/tests/windowed.rs`.
 Upstream ask: a documented end-of-frame hook that runs outside entity leases.
 
 #### Reservoir trimming ignores singleton pins
@@ -598,7 +598,7 @@ GPUI's `ScrollHandle` is state of one `div` (crates/gpui/src/elements/div.rs:434
 div's own wheel listener adds the whole delta to its offset and passes no remainder
 outward (crates/gpui/src/elements/div.rs:3444). The div clamps the offset against its
 laid-out children. `uniform_list` keeps a separate handle with its own item-height model
-(crates/gpui/src/elements/uniform_list.rs:80). Tansy draws one custom element with no GPUI
+(crates/gpui/src/elements/uniform_list.rs:80). Dekto draws one custom element with no GPUI
 divs inside. Neither handle gives innermost-first routing with an outward remainder
 ([protocol](../protocol.md), Events), and neither can take an extent from a text model.
 
@@ -655,7 +655,7 @@ Pinned GPUI has no text view or line-navigation API to reuse. Its only per-row h
 primitives are `LineLayout::x_for_index` and `closest_index_for_x`
 (crates/gpui/src/text_system/line_layout.rs:109, :79), which act on one shaped line. Keys
 reach the surface as raw `Keystroke`s in its key-down listener (`Surface::render`, then
-`dispatch_key` and `Surface::input_key`). Tansy maps them itself
+`dispatch_key` and `Surface::input_key`). Dekto maps them itself
 (`retained::input::multiline_key_action`) before platform text input sees them. A handled
 key stops propagation, as on a single line.
 
@@ -707,10 +707,10 @@ A controlled or `change_text` input posts a snapshot on every selection change, 
 cost is on every key above. These rules keep it bounded (MTI-11); nothing JS receives
 depends on them:
 
-- The renderer builds the snapshot with `TextChange::from_edit_state` (`tansy-core`
+- The renderer builds the snapshot with `TextChange::from_edit_state` (`dekto-core`
   protocol). It converts anchor and head in one scan and skips the re-validation that
   `EditState` already guarantees. `TextChange::new` still validates every untrusted value.
-- The UTF-16 conversions in `tansy_core::editing` count 64-byte blocks in vector
+- The UTF-16 conversions in `dekto_core::editing` count 64-byte blocks in vector
   registers: a lead byte weighs its scalar's UTF-16 units and a continuation byte weighs
   nothing. They are still linear in the text before the offset.
 - The history derives its fallback affixes by widening the replaced range's outside
@@ -718,6 +718,6 @@ depends on them:
 - The snapshot still copies the whole text, because the wire carries the whole text.
 
 Property tests prove each one equal to the code it replaced
-(`crates/tansy-core/src/editing/offset_tests.rs`).
+(`crates/dekto-core/src/editing/offset_tests.rs`).
 
 Stage IDs: TextInput 2b2, MTI-5, MTI-6, MTI-9, MTI-9a, MTI-11, MTI-WRAP, SEC-5b, SEC-11

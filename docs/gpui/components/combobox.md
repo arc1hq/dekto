@@ -3,10 +3,10 @@
 A combobox is a single-line TextInput linked natively to a popup list, like NSComboBox.
 The input declares `combobox: { list, button? }`; Rust resolves the link and owns the
 popup's keys, pointer highlight, commit and dismissal. Native code:
-`crates/tansy-gpui/src/retained/combobox.rs` (resolution, keys, button registry),
+`crates/dekto-gpui/src/retained/combobox.rs` (resolution, keys, button registry),
 `retained/list_selection.rs` (pointer press, release and hover) and `retained/a11y.rs`
 (`EditableComboBox`, `controls`). The JS component is `ComboBox`
-(`packages/tansy/src/combo-box.ts`); its popup is a [passive
+(`packages/dekto/src/combo-box.ts`); its popup is a [passive
 popover](popover.md#passive-popovers).
 
 ## Link resolution
@@ -72,7 +72,7 @@ double-click activation.
 
 A single-line TextInput with a `combobox` link publishes `EditableComboBox` (macOS
 AXComboBox, still a text input) unless it declares a role, and keeps a plain input's
-value, placeholder, read-only state and actions. Tansy publishes no text runs for any
+value, placeholder, read-only state and actions. Dekto publishes no text runs for any
 input, so neither kind serves AccessKit text ranges.
 
 The link, not the role, adds `has_popup = Listbox` and a native `expanded` that
@@ -199,7 +199,7 @@ natively).
   `the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it`.
 - Bezel radius 6.375 (AppKit's text-field corner), padding-left 6, 13 pt text. The input
   is 20 pt tall, centred and moved 0.5 pt down by a `top` inset, because captures put
-  AppKit's cap-height centre 0.25 pt below the bezel's centre and Tansy's 0.25 pt above;
+  AppKit's cap-height centre 0.25 pt below the bezel's centre and Dekto's 0.25 pt above;
   the headless layout test checks it lands 3.5 pt below the drawn top.
 - The chevron button is 23.5 × 17.5 pt, radius 5, its right edge 5 pt inside the drawn
   bezel (1 pt line + 4 pt margin), 4 pt below its top and 4.5 pt above its bottom (a
@@ -229,11 +229,11 @@ ComboBox reads `useColorScheme()`; `null` counts as Light.
 
 The bezel pair is the date field's. The Dark button fill 47 is AppKit's lift of 17 over
 the field. The Dark popup border is the ≈1 pt rim (101–113) of a captured native popup;
-Tansy omits the ≈0.5 pt near-black line AppKit draws outside it.
+Dekto omits the ≈0.5 pt near-black line AppKit draws outside it.
 
 ### Bundle size
 
-ComboBox adds at most the `comboBox` entry of `packages/tansy/src/bundle-budgets.json`
+ComboBox adds at most the `comboBox` entry of `packages/dekto/src/bundle-budgets.json`
 (gzip bytes) over the components it is built from, and nothing to a bundle that does not
 use it (test `ComboBox stays within its gzip budget and leaves nothing when unused` in
 `combo-box.test.ts`).

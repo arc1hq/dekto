@@ -1,5 +1,5 @@
 # .cargo/config.toml aligns every function to 64 bytes with an LLVM option (PF-5). After
-# changing the channel, check that crates/tansy-gpui/scripts/paint-codegen.sh still prints
+# changing the channel, check that crates/dekto-gpui/scripts/paint-codegen.sh still prints
 # start-mod-64 0 for drain and emit.
 [toolchain]
 channel = "1.98.1"

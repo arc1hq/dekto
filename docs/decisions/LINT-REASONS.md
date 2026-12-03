@@ -36,7 +36,7 @@ Every suppression in the workspace follows this record. The workspace lint table
 `allow_attributes_without_reason`, so clippy rejects a suppression without `reason =`.
 Clippy sees only the attributes compiled on the host it runs on: the
 `cfg_attr(not(target_os = "macos"), allow(dead_code, reason = …))` attributes in
-tansy-gpui's `selection_colors` are inactive on macOS, so neither the deny nor
+dekto-gpui's `selection_colors` are inactive on macOS, so neither the deny nor
 `unfulfilled_lint_expectations` checks them there. They stay `#[allow]`.
 
 ## Consequences
@@ -48,15 +48,15 @@ tansy-gpui's `selection_colors` are inactive on macOS, so neither the deny nor
 - rustfmt puts an attribute's arguments on separate lines once they pass 70 columns
   (`attr_fn_like_width`; the repository has no `rustfmt.toml`). In a file at its
   `check-repo` size ceiling a reason must stay short enough to keep one line.
-- `cargo clippy -p <crate>` also lints the workspace crates it depends on (tansy-runner
-  pulls in tansy-gpui). Add `--no-deps` to lint one crate alone.
-- tansy-gpui's lib tests compile without its `test-support` feature, so
-  `cargo clippy -p tansy-gpui --all-targets` and `cargo test -p tansy-gpui` work without
+- `cargo clippy -p <crate>` also lints the workspace crates it depends on (dekto-runner
+  pulls in dekto-gpui). Add `--no-deps` to lint one crate alone.
+- dekto-gpui's lib tests compile without its `test-support` feature, so
+  `cargo clippy -p dekto-gpui --all-targets` and `cargo test -p dekto-gpui` work without
   `--all-features` (the targets with `required-features` are skipped). A test that needs a
   feature-only `Headless` method carries `#[cfg(feature = "test-support")]`, or its whole
   file does as an inner attribute, and drops out of the featureless build. Its
   expectations are checked by the `--all-features` build (every target), the featureless
-  test build and the plain lib build, the three tansy-gpui clippy runs in `pnpm check`.
+  test build and the plain lib build, the three dekto-gpui clippy runs in `pnpm check`.
 - Where a reason in a file at its `check-repo` ceiling cannot fit one line, a two-lint cast
   suppression (`cast_possible_truncation` with `cast_sign_loss`) is split into one
   attribute per lint, each with its own short reason, instead of growing the file.

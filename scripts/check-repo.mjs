@@ -6,10 +6,10 @@ import ts from "typescript";
 
 // Repository rules that no compiler or linter enforces: docs agree with the code,
 // the two engine crates stay the only ones naming their engine (AGENTS.md
-// invariants 4 and 5) and tansy-gpui's list math names neither, tansy-updates
-// stays the only crate naming an HTTP or TLS crate and tansy-module depends on no
-// engine, GPUI or tansy-core crate (AGENTS.md Layout), large files may
-// only shrink, tansy-gpui's production files gain no test hooks (`#[cfg(test)]`
+// invariants 4 and 5) and dekto-gpui's list math names neither, dekto-updates
+// stays the only crate naming an HTTP or TLS crate and dekto-module depends on no
+// engine, GPUI or dekto-core crate (AGENTS.md Layout), large files may
+// only shrink, dekto-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
 // version, and copied test helpers stay visible. Every check is a pure function over
@@ -38,7 +38,7 @@ export const DUPLICATE_FILE_COUNT = 3;
 // finds today; flipping this makes every unlisted duplicate group a failure.
 export const DUPLICATES_FAIL = false;
 
-const PROTOCOL_CONSTANT_FILE = "crates/tansy-core/src/lib.rs";
+const PROTOCOL_CONSTANT_FILE = "crates/dekto-core/src/lib.rs";
 const PROTOCOL_DOC = "docs/protocol.md";
 const AGENTS_FILE = "AGENTS.md";
 
@@ -49,10 +49,10 @@ const AGENTS_FILE = "AGENTS.md";
 const STAGE_ID =
   /(?<![\p{L}\p{N}_-])(\p{Lu}[\p{Lu}\p{N}]*(?:-[\p{Lu}\p{N}]+\p{Ll}?)+)(?![\p{L}\p{N}_-])/gu;
 
-// Line numbers into Tansy's own sources rot on every edit; the pinned Zed checkout
+// Line numbers into Dekto's own sources rot on every edit; the pinned Zed checkout
 // and registry crates never change, so citations into them stay allowed.
-const TANSY_LINE_CITATION =
-  /(?<![\w./-])((?:crates\/)?tansy-[\w-]+\/[\w./-]*\.(?:rs|toml)|(?:packages|examples)\/[\w-]+\/[\w./-]*\.(?:ts|tsx|mts|mjs|js)|scripts\/[\w./-]*\.(?:mjs|mts|js|ts)):(\d+)/g;
+const DEKTO_LINE_CITATION =
+  /(?<![\w./-])((?:crates\/)?dekto-[\w-]+\/[\w./-]*\.(?:rs|toml)|(?:packages|examples)\/[\w-]+\/[\w./-]*\.(?:ts|tsx|mts|mjs|js)|scripts\/[\w./-]*\.(?:mjs|mts|js|ts)):(\d+)/g;
 
 const SIZE_CHECKED = /\.(?:rs|ts|tsx)$/;
 const CODE_FILE = /\.(?:rs|ts|tsx|mts|cts|mjs|cjs|js|toml)$/;
@@ -442,12 +442,12 @@ export function checkProtocolVersion(repo) {
   }
   const version = Number(constant[1]);
   const doc = repo.read(PROTOCOL_DOC);
-  const title = /^# Tansy protocol version (\d+)\s*$/.exec(
+  const title = /^# Dekto protocol version (\d+)\s*$/.exec(
     doc.split("\n", 1)[0] ?? "",
   );
   if (Number(title?.[1]) !== version) {
     result.errors.push(
-      `${PROTOCOL_DOC}:1: the title must be "# Tansy protocol version ${version}" (PROTOCOL_VERSION in ${PROTOCOL_CONSTANT_FILE})`,
+      `${PROTOCOL_DOC}:1: the title must be "# Dekto protocol version ${version}" (PROTOCOL_VERSION in ${PROTOCOL_CONSTANT_FILE})`,
     );
   }
   const rows = [];
@@ -484,7 +484,7 @@ export function checkProtocolVersion(repo) {
   return result;
 }
 
-/** No Markdown file cites a Tansy source file by line number. */
+/** No Markdown file cites a Dekto source file by line number. */
 export function checkLineCitations(repo) {
   const result = {
     name: "line citations",
@@ -498,9 +498,9 @@ export function checkLineCitations(repo) {
       .read(path)
       .split("\n")
       .map((text, index) => ({ text, number: index + 1 }))) {
-      for (const match of line.text.matchAll(TANSY_LINE_CITATION)) {
+      for (const match of line.text.matchAll(DEKTO_LINE_CITATION)) {
         result.errors.push(
-          `${path}:${line.number}: ${match[0]} cites Tansy code by line number; cite the symbol (\`crate::module::Item\`) instead`,
+          `${path}:${line.number}: ${match[0]} cites Dekto code by line number; cite the symbol (\`crate::module::Item\`) instead`,
         );
       }
     }
@@ -741,10 +741,10 @@ export function checkAgentsLayout(repo, allow) {
 }
 
 // ---------------------------------------------------------------------------
-// E4: only tansy-gpui names GPUI, only tansy-js names rquickjs and only
-// tansy-updates names an HTTP or TLS crate.
+// E4: only dekto-gpui names GPUI, only dekto-js names rquickjs and only
+// dekto-updates names an HTTP or TLS crate.
 
-// The HTTP and TLS crates tansy-updates' HTTPS stack added to Cargo.lock (unit h1),
+// The HTTP and TLS crates dekto-updates' HTTPS stack added to Cargo.lock (unit h1),
 // each with its family (`rustls-…`): ureq, ureq-proto, rustls, rustls-pki-types,
 // rustls-webpki, webpki-roots, httparse and ring. Its other entries are left out:
 // base64, untrusted, utf8-zero and windows-sys are general-purpose, and GPUI locks
@@ -752,22 +752,22 @@ export function checkAgentsLayout(repo, allow) {
 const HTTP_FAMILIES = "(?:ureq|rustls|webpki|httparse)";
 
 // Manifests match the bare crate name, so a rename (`package = "gpui"`) or a feature
-// forward (`gpui/test-support`) is caught too; `tansy-gpui` is not a match.
+// forward (`gpui/test-support`) is caught too; `dekto-gpui` is not a match.
 const BOUNDARIES = [
   {
-    crate: "tansy-gpui",
+    crate: "dekto-gpui",
     what: "GPUI",
     name: "gpui(?:_[a-z0-9_]+)?",
     rule: "AGENTS.md invariant 4",
   },
   {
-    crate: "tansy-js",
+    crate: "dekto-js",
     what: "the JS engine",
     name: "rquickjs(?:_[a-z0-9_]+)?",
     rule: "AGENTS.md invariant 5",
   },
   {
-    crate: "tansy-updates",
+    crate: "dekto-updates",
     what: "an HTTP or TLS crate",
     name: `${HTTP_FAMILIES}(?:_[a-z0-9]+)*`,
     // Manifests take either spelling. ring, rustls' crypto provider, is matched in
@@ -825,7 +825,7 @@ export function checkCrateBoundaries(repo) {
   return result;
 }
 
-// tansy-gpui's list math is engine-free, so it stays testable without a window and
+// dekto-gpui's list math is engine-free, so it stays testable without a window and
 // could move to its own crate. That crate was priced and declined (R-GPUI-10): its
 // cfg(test) counters would need a feature and cross-crate inlining would change the
 // list hot paths. These modules, with their directories, name no GPUI item instead.
@@ -835,7 +835,7 @@ export const GPUI_FREE_MODULES = [
   "list_index",
   "list_logical",
   "list_sticky",
-].map((name) => `crates/tansy-gpui/src/retained/${name}`);
+].map((name) => `crates/dekto-gpui/src/retained/${name}`);
 
 // E4's own matcher, so both checks agree on what naming GPUI means.
 const GPUI_IN_SOURCE = BOUNDARIES[0].inSource;
@@ -872,21 +872,21 @@ export function checkGpuiFreeModules(repo) {
   return result;
 }
 
-// AGENTS.md Layout: tansy-module has no engine, GPUI or tansy-core dependency, so an
+// AGENTS.md Layout: dekto-module has no engine, GPUI or dekto-core dependency, so an
 // app's own runner crate builds its native modules against it alone. Its manifest is read
 // whole, as E4 reads manifests: a dev- or build-dependency counts too, since it would still
-// build that crate for tansy-module's tests and let them lean on its types, and nothing in
-// tansy-module needs one. A path, a `package =` rename and a feature forward are caught;
+// build that crate for dekto-module's tests and let them lean on its types, and nothing in
+// dekto-module needs one. A path, a `package =` rename and a feature forward are caught;
 // gpui and rquickjs are E4's as well, and are named here so this rule stands alone.
-const MODULE_MANIFEST = "crates/tansy-module/Cargo.toml";
+const MODULE_MANIFEST = "crates/dekto-module/Cargo.toml";
 
 const MODULE_FORBIDDEN =
-  /(?<![\w-])(?:tansy[-_](?:core|gpui|js)|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?)(?![\w-])/g;
+  /(?<![\w-])(?:dekto[-_](?:core|gpui|js)|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?)(?![\w-])/g;
 
-/** crates/tansy-module/Cargo.toml names no engine, GPUI or tansy-core crate outside comments. */
+/** crates/dekto-module/Cargo.toml names no engine, GPUI or dekto-core crate outside comments. */
 export function checkModuleDependencies(repo) {
   const result = {
-    name: "tansy-module dependencies",
+    name: "dekto-module dependencies",
     errors: [],
     notices: [],
     summary: "",
@@ -900,7 +900,7 @@ export function checkModuleDependencies(repo) {
   const manifest = stripTomlComments(repo.read(MODULE_MANIFEST));
   for (const match of manifest.matchAll(MODULE_FORBIDDEN)) {
     result.errors.push(
-      `${MODULE_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} is a dependency tansy-module must not have (AGENTS.md Layout: no engine, GPUI or tansy-core dependency); an app's runner crate builds its modules against tansy-module alone`,
+      `${MODULE_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} is a dependency dekto-module must not have (AGENTS.md Layout: no engine, GPUI or dekto-core dependency); an app's runner crate builds its modules against dekto-module alone`,
     );
   }
   result.summary = "1 manifest";
@@ -958,12 +958,12 @@ export function checkFileSizes(repo, allow) {
 }
 
 // ---------------------------------------------------------------------------
-// Test-hook ratchet: tansy-gpui production files reach their tests through one-line
+// Test-hook ratchet: dekto-gpui production files reach their tests through one-line
 // hooks (docs/gpui/README.md "Test hooks in production files"); both counts may only
 // fall. `#[cfg(test)]` is the exact attribute, so `any(test, ..)` gates, shared with
 // the benchmarks, are not counted.
 
-const GPUI_SOURCE = /^crates\/tansy-gpui\/src\/.*\.rs$/;
+const GPUI_SOURCE = /^crates\/dekto-gpui\/src\/.*\.rs$/;
 const CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
 const TEST_COUNT_CALL = /(?<![\w$])test_count\s*!/g;
 const MACRO_RULES = /\bmacro_rules\s*!\s*\w+\s*[({[]/g;
@@ -1005,7 +1005,7 @@ const HOOKS = [
 
 export function checkTestHooks(repo, allow) {
   const result = {
-    name: "tansy-gpui test hooks",
+    name: "dekto-gpui test hooks",
     errors: [],
     notices: [],
     summary: "",
@@ -1017,7 +1017,7 @@ export function checkTestHooks(repo, allow) {
   );
   if (files.length === 0) {
     result.errors.push(
-      "no tansy-gpui production files found; is --root the repository?",
+      "no dekto-gpui production files found; is --root the repository?",
     );
     return result;
   }
@@ -1035,7 +1035,7 @@ export function checkTestHooks(repo, allow) {
     const ceiling = ceilings?.[hook.key];
     if (typeof ceiling !== "number") {
       result.errors.push(
-        `scripts/check-repo.allow.json: gpuiTestHooks.${hook.key} must be the ceiling for ${hook.what} in tansy-gpui production files (${total} today)`,
+        `scripts/check-repo.allow.json: gpuiTestHooks.${hook.key} must be the ceiling for ${hook.what} in dekto-gpui production files (${total} today)`,
       );
     } else if (total > ceiling) {
       const largest = perFile
@@ -1049,11 +1049,11 @@ export function checkTestHooks(repo, allow) {
         .map((file) => `${file.path} ${file.counts[index]}`)
         .join(", ");
       result.errors.push(
-        `crates/tansy-gpui/src: ${total} ${hook.what} in production files, over the ceiling of ${ceiling} in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: ${largest}`,
+        `crates/dekto-gpui/src: ${total} ${hook.what} in production files, over the ceiling of ${ceiling} in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: ${largest}`,
       );
     } else if (total < ceiling) {
       result.notices.push(
-        `crates/tansy-gpui/src: ${total} ${hook.what} in production files; lower gpuiTestHooks.${hook.key} in scripts/check-repo.allow.json from ${ceiling}`,
+        `crates/dekto-gpui/src: ${total} ${hook.what} in production files; lower gpuiTestHooks.${hook.key} in scripts/check-repo.allow.json from ${ceiling}`,
       );
     }
   });

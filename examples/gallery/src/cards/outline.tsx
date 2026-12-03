@@ -1,11 +1,11 @@
-import { type ReactNode, useState } from "react";
 import {
   Button as NativeButton,
   OutlineList,
   type OutlineListProps,
   Text,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 
 type FileTree = OutlineListProps<string>["items"];

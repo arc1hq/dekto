@@ -1,12 +1,12 @@
 # Picker
 
-`Picker` (`packages/tansy/src/picker.ts`) is a controlled single-choice pop-up button,
+`Picker` (`packages/dekto/src/picker.ts`) is a controlled single-choice pop-up button,
 like NSPopUpButton. The closed control is a `Pressable` trigger declared
 `accessibilityRole: "combobox"`. The open list is a [Menu](menu.md) (`AnchoredMenu`)
 anchored to the trigger itself, so placement, initial focus, navigation, type-ahead and
 dismissal are the native menu's. Picker adds closed type-select in JS. No native, wire
 or protocol code is specific to Picker; the trigger's accessibility uses the general
-value publication in `crates/tansy-gpui/src/retained/a11y.rs` `describe`.
+value publication in `crates/dekto-gpui/src/retained/a11y.rs` `describe`.
 
 ## Items and selection
 
@@ -75,7 +75,7 @@ limit instead of failing the batch; the visible text is never cut.
 label. Label-role nodes keep their text or label as value; TextInput and Slider keep
 their live values even when a declaration changes their role. Realized nodes and list
 nodes without layout share this policy in `describe`. A combobox's children follow the
-ordinary hidden-subtree rules; Tansy hides nothing on the app's behalf. Nested
+ordinary hidden-subtree rules; Dekto hides nothing on the app's behalf. Nested
 comboboxes count as controls for content-only summaries, so their labels and text do not
 enter an outer heading's name. A value-only patch rebuilds only the cached snapshot,
 with no derived work, dirty layout or generation change
@@ -117,7 +117,7 @@ white and 47.6 on the 30 window, where desk-5 read 236 and 47 on screen
 ([appearance](appearance.md#enabled-controls)). A translucent face keeps AppKit's relation to whatever is
 under it; an opaque 47 would nearly vanish on a 40 card (it reads 57 there). For text
 and chevron ink the coverage peak reads 219, but the on-screen inks (36 on 236, 223
-on 47) are exactly `labelColor` at 216/255, so Tansy uses that. The colours are explicit
+on 47) are exactly `labelColor` at 216/255, so Dekto uses that. The colours are explicit
 rather than the native unset ink, so face, text and chevron change in the same JS batch;
 the chevron colour must be explicit on the wire anyway.
 
@@ -128,27 +128,27 @@ border, so focusing moves nothing. The trigger is 24 pt tall, as NSPopUpButton i
 desk-5 read). Light's `#808080` placeholder is `secondaryLabelColor` composited on white.
 The value and chevrons take `labelColor` in both appearances (look-6): look-6's headless
 probe resolves it under aqua to black at exactly 216/255, 36 on the 235 face, where
-desk-6 read NSPopUpButton's ink at 36 and Tansy's opaque black at 0. App colours win while enabled: `style` merges over the face, and `itemStyle`
+desk-6 read NSPopUpButton's ink at 36 and Dekto's opaque black at 0. App colours win while enabled: `style` merges over the face, and `itemStyle`
 styles both the trigger's value and the item titles, its colour also drawing the chevron,
 so a Picker on an app's own surface reads in either appearance.
 
 **Chevron position (look-6).** NSPopUpButton right-aligns its chevrons: look-6's headless
 probe, at `sizeToFit` for "A", "Medium" and "A much longer title" (57, 97 and 163 pt
-wide), ends their ink 10 pt from the face's right edge every time. Tansy's ended 23.5 pt
+wide), ends their ink 10 pt from the face's right edge every time. Dekto's ended 23.5 pt
 from the edge of a 100 pt "Medium" trigger (desk-6): the trigger's one child, the content
 View, was content sized, so the trigger's `space-between` had nothing to spread and the
 minimum width left its slack after the chevrons. The content View now grows and spreads
 the value and chevrons apart, and the chevron View's 1 pt margin (on the chevron, so an
 app `style` padding still replaces the trigger's) ends them 10 pt from the edge at any
-width. The tansy-gpui test `picker_layout` lays out both trees.
+width. The dekto-gpui test `picker_layout` lays out both trees.
 
 **Width.** NSPopUpButton has no minimum width: every probed width is the title's plus
-48.3 to 48.7 pt. Tansy keeps its 100 pt minimum, because its content alone is narrower
+48.3 to 48.7 pt. Dekto keeps its 100 pt minimum, because its content alone is narrower
 than AppKit's: its value starts 9 pt in and sits at least 8 pt from the chevrons, where
 AppKit's ink starts 12 to 13 pt in and sits 19 to 20 pt from them, so a "Medium" trigger
 without the minimum is 86.5 pt against AppKit's 97 (desk-6's on-screen value box is 52 pt:
 2 + 16 + 52 + 8 + 7.5 + 1) (its 13 pt title is also narrower than
-Tansy's 14 pt one). Dropping the minimum alone would move it further from AppKit.
+Dekto's 14 pt one). Dropping the minimum alone would move it further from AppKit.
 
 **Disabled (look-4).** The trigger keeps full opacity and draws a disabled NSPopUpButton's
 face. look-4's headless probe (`cacheDisplay` over black and over white, solved for
@@ -160,7 +160,7 @@ border, and 35 with a 41 border) and a transparent border, which the face fills.
 replaces an app `style`'s colours while disabled, as Button ignores its `color`. Only the
 content View (value or placeholder, and the chevron) fades: by 67/255 in Light, over an opaque black value and chevrons (the enabled ones are
 `labelColor`), so the value lands on 181 over the face, the 181 desk-2 read on AppKit's disabled
-title and Tansy's faded one alike; by the shared 0.2917 in Dark, where `labelColor` at
+title and Dekto's faded one alike; by the shared 0.2917 in Dark, where `labelColor` at
 that opacity is `disabledControlTextColor`, 92 over the face (AppKit 92; the faded
 trigger read 89). The face is the same in both appearances, so a flip of a disabled
 Picker patches only the content's opacity and inks. No node or prop is added. `highlightColor` sets the open list's

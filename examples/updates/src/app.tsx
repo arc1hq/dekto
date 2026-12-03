@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   Button,
   StyleSheet,
@@ -7,7 +6,8 @@ import {
   Updates,
   useUpdateStatus,
   View,
-} from "tansy";
+} from "dekto";
+import { useState } from "react";
 
 /** What makes one release of the app look different from another. */
 export interface Release {

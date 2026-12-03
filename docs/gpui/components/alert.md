@@ -1,9 +1,9 @@
 # Alert
 
 `Alert` shows a native AppKit alert as a window-modal sheet on the app's one window,
-through GPUI's `Window::prompt`. The JS facade is `packages/tansy/src/alert.ts`
-(`Alert`), the command queue `tansy_gpui::transport` (`Handle::alert_blocking`,
-`Command`), the per-window controller `tansy_gpui::prompt::Controller`, and quit and
+through GPUI's `Window::prompt`. The JS facade is `packages/dekto/src/alert.ts`
+(`Alert`), the command queue `dekto_gpui::transport` (`Handle::alert_blocking`,
+`Command`), the per-window controller `dekto_gpui::prompt::Controller`, and quit and
 close teardown `application::Exit`. The host-side token and reply slot are in
 [host.md](../../host.md). The in-window `Sheet` is a different component
 ([sheet](sheet.md)).
@@ -46,7 +46,7 @@ and receives no completion. A failed session submits no alerts. A
 [replaced session](window.md#session-replacement) receives no completion for a queued,
 pending or deferred alert, and its native sheet ends.
 
-Completion returns through `tansy_js::Handle::alert_result`; its reliable slot and its
+Completion returns through `dekto_js::Handle::alert_result`; its reliable slot and its
 lack of ordering against node events (no text sealing) are in [host.md](../../host.md).
 
 ## Presentation
@@ -84,7 +84,7 @@ keeps draining, so an alert queued behind a failed commit still resolves
 
 ## About sheet and a waiting alert
 
-The app menu's About item presents the app name, "Built with Tansy" and OK through the
+The app menu's About item presents the app name, "Built with Dekto" and OK through the
 same controller (`Controller::about`), with no JS token and no completion, and only
 when no alert is up. While About is up, one JS alert request waits behind it and
 presents normally once About is answered; a further request is refused with
@@ -144,7 +144,7 @@ frame, so the alert and deactivation paths may both run.
 GPUI's test platform keeps only button labels, so the level, cancel mapping,
 cancellation and out-of-range indices are tested through the crate's presenter seam
 (`prompt::Presenter`); title, detail, single invocation and label answers run against
-the real `Window::prompt`. `packages/tansy/src/alert.test.ts` uses a native test double.
+the real `Window::prompt`. `packages/dekto/src/alert.test.ts` uses a native test double.
 
 ## Invariants
 

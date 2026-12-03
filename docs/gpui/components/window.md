@@ -1,10 +1,10 @@
 # Window
 
-A Tansy app has exactly one native window, opened by
-`tansy_gpui::application::run_with_environment` or `tansy_gpui::session::run_sessions`,
+A Dekto app has exactly one native window, opened by
+`dekto_gpui::application::run_with_environment` or `dekto_gpui::session::run_sessions`,
 which can also replace the JS session in it
 ([session replacement](#session-replacement)). Sheets, modals, popovers, tooltips and menus are layers inside its one `Surface`; native alerts are AppKit sheets on it
-([alert](alert.md)) and open no surface. Modules: `tansy_gpui::application` (`Surface`, `Exit`, `receive_system_quit`),
+([alert](alert.md)) and open no surface. Modules: `dekto_gpui::application` (`Surface`, `Exit`, `receive_system_quit`),
 `session` (`Process`, `run_process`, `run_sessions`), `stopped` (the
 [stop notice](#stop-notice)), `retained::window_drag`, `retained::hit`
 (`HitIndex::drag_hit`), `quit_event`, and the
@@ -96,7 +96,7 @@ it: the limit is AppKit's.
 The runner accepts `--titlebar standard` (the default), `--titlebar transparent` (a 52
 point bar) or `--titlebar transparent:<points>` with a finite height in 28..=96.
 Repeated flags and invalid values are usage errors (exit 2), parsed before the bundle
-is read, so no window opens. Native embedders set `tansy_gpui::Options::titlebar` to
+is read, so no window opens. Native embedders set `dekto_gpui::Options::titlebar` to
 `Titlebar::Standard` or `Titlebar::Transparent { height }`; an invalid height is
 `RunError::Titlebar`.
 
@@ -225,12 +225,12 @@ Dock Quit and Activity Monitor's Quit are expected to send it too (not measured)
 AppKit's own handler checks the attached sheet before it calls `terminate:`: on macOS
 26 a plain `NSAlert` sheet with two or more buttons makes it reply `userCanceledErr`
 (-128) and keep running, one button is pressed and the app quits, and with none it
-terminates at once. Tansy therefore replaces the handler; why a delegate method cannot
+terminates at once. Dekto therefore replaces the handler; why a delegate method cannot
 help is in the [QUIT-1 decision](../../decisions/QUIT-1.md).
 
-`quit_event::install` registers a `TansyQuitEventHandler` (an `NSObject` subclass whose
+`quit_event::install` registers a `DektoQuitEventHandler` (an `NSObject` subclass whose
 one ivar is an `async_channel::Sender<()>`). `quit_event.rs` is one of the two
-`tansy-gpui` modules allowed `unsafe_code` (the other is `non_blinking.rs`, the caret
+`dekto-gpui` modules allowed `unsafe_code` (the other is `non_blinking.rs`, the caret
 blink setting lookup), and each of its `unsafe` sites carries a `// SAFETY:` proof.
 `setEventHandler:…` and `removeEventHandlerForEventClass:…` are sent with `msg_send!`,
 because objc2-foundation 0.3.2 gates their typed bindings behind
@@ -248,7 +248,7 @@ never re-enters the handler; a second event while a request is pending finds the
 full, and one after the route ran is received and ignored. The task owns the hook for
 the app's life, so a later event still meets a live handler. It is installed in the run
 callback (`application::install_system_quit`), which GPUI calls from
-`applicationDidFinishLaunching:` after AppKit registered its own handler, so Tansy's
+`applicationDidFinishLaunching:` after AppKit registered its own handler, so Dekto's
 replaces it (the upgrade risk is in the QUIT-1 decision). The route never touches JS or the command channel, and the
 `on_app_quit` teardown interrupts JS as for menu Quit, so a hung JS thread does not
 delay the exit.
@@ -368,7 +368,7 @@ window keeps the app's last frame and says over it "This app stopped because of 
 error no boundary caught, a stop of its JavaScript (a batch it cannot decode, a protocol
 version mismatch, heap exhaustion, an engine failure), a batch the window rejects, or an
 engine that could not start. Before, the frame froze and nothing told the person using the
-app. The runner asks for it once per session; `tansy-runner --dev` never does, as the
+app. The runner asks for it once per session; `dekto-runner --dev` never does, as the
 command's error screen replaces the session, and nor does an unhandled rejection, which
 does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
 
@@ -398,7 +398,7 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
   behaves as it did after the failure: native hover and press styles still show, and
   what would reach JS is dropped by the runner's failure latch. The window's own buttons,
   menus and Quit work.
-- **Accessibility.** Tansy publishes the notice in its own AccessKit tree, not through the
+- **Accessibility.** Dekto publishes the notice in its own AccessKit tree, not through the
   GPUI `div`, which carries no role. Once the app stopped, `Surface::stop_announcement`
   hands `stopped::announcement` to `SharedSnapshot::emit`, which publishes it under the
   surface's host after the retained tree's roots. It is an `Alert` whose label and value
@@ -413,7 +413,7 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
     its node as a child of the nearest node on the stack, here the host
     (`crates/gpui/src/element.rs:437-450`, `crates/gpui/src/window/a11y.rs:429`). The host's
     synthetic-children callback runs after its children's prepaint (`element.rs:483-507`).
-    The `div` had a role, and the callback replaced the host's children with Tansy's roots,
+    The `div` had a role, and the callback replaced the host's children with Dekto's roots,
     so the `div`'s node had no parent. AccessKit's consumer then panicked on the update
     (`accesskit_consumer-0.38.0/src/tree.rs:307`): the runner exited with code 101 as soon
     as any client had read the window. GPUI's `div` also has no live setter, so its node
@@ -429,7 +429,7 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
 
 `tests/stopped.rs` covers the drawn notice, its inks, an appearance change after the stop
 and the node handed to the publication; `retained/a11y/tests.rs` covers the published
-notice and element children through AccessKit's consumer. tansy-runner's
+notice and element children through AccessKit's consumer. dekto-runner's
 `tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
 
 ## Root layer order

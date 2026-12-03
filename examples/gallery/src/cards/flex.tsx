@@ -1,5 +1,5 @@
+import { Text, View } from "dekto";
 import type { ReactNode } from "react";
-import { Text, View } from "tansy";
 import { accents, Card, Chips, lightStyles, useStyles } from "../kit.js";
 
 const justifications = [

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Drives the real tansy CLI through one update: a key, release 1 (the package the runner
+// Drives the real dekto CLI through one update: a key, release 1 (the package the runner
 // embeds) and release 2 (the one its update source offers), all in one scratch directory.
 // Local directory source only; nothing here touches the network.
 import { spawnSync } from "node:child_process";
@@ -18,12 +18,12 @@ import { parseArgs } from "node:util";
 
 const EXAMPLE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = resolve(EXAMPLE, "../..");
-const TANSY = join(EXAMPLE, "node_modules/.bin/tansy");
-const CLI_BUILT = join(EXAMPLE, "node_modules/tansy-cli/dist/main.js");
-const PREBUILT = join(ROOT, "packages/runner-darwin-arm64/bin/tansy-runner");
+const DEKTO = join(EXAMPLE, "node_modules/.bin/dekto");
+const CLI_BUILT = join(EXAMPLE, "node_modules/dekto-cli/dist/main.js");
+const PREBUILT = join(ROOT, "packages/runner-darwin-arm64/bin/dekto-runner");
 const DEFAULT_DIR = join(EXAMPLE, "dist/demo");
 /** The file that says this script made the scratch directory, and holds its public key. */
-const MARKER = ".tansy-updates-demo.json";
+const MARKER = ".dekto-updates-demo.json";
 const MADE_BY = "examples/updates/demo.mjs";
 const RELEASES = ["src/index.tsx", "src/next.tsx"];
 
@@ -40,7 +40,7 @@ Commands:
 Options:
   --dir <path>       the scratch directory (default: examples/updates/dist/demo)
   --fresh            setup: replace a scratch directory this script made
-  --runner <path>    run: this runner instead of cargo run --release -p tansy-runner
+  --runner <path>    run: this runner instead of cargo run --release -p dekto-runner
   --help             print this
 
 The runner's --update-source also takes an https:// URL; this demo uses a directory.`;
@@ -67,22 +67,22 @@ const quote = (text) =>
 
 /** Refuses before anything is made when the CLI cannot run. */
 function checkCli() {
-  if (!existsSync(TANSY))
-    throw new DemoError("the tansy CLI is not installed; run pnpm install");
+  if (!existsSync(DEKTO))
+    throw new DemoError("the dekto CLI is not installed; run pnpm install");
   if (!existsSync(CLI_BUILT))
     throw new DemoError(
-      "the tansy CLI is not built; run pnpm build at the repo root first",
+      "the dekto CLI is not built; run pnpm build at the repo root first",
     );
 }
 
-/** Runs the tansy CLI in the example and returns what it printed, so it finds the example's package.json. */
-function tansy(args) {
-  const result = spawnSync(TANSY, args, { cwd: EXAMPLE, encoding: "utf8" });
+/** Runs the dekto CLI in the example and returns what it printed, so it finds the example's package.json. */
+function dekto(args) {
+  const result = spawnSync(DEKTO, args, { cwd: EXAMPLE, encoding: "utf8" });
   if (result.error)
-    throw new DemoError(`cannot run tansy: ${result.error.message}`);
+    throw new DemoError(`cannot run dekto: ${result.error.message}`);
   if (result.status !== 0)
     throw new DemoError(
-      `tansy ${args[0]} failed: ${result.stderr.trim() || `exit status ${result.status}`}`,
+      `dekto ${args[0]} failed: ${result.stderr.trim() || `exit status ${result.status}`}`,
     );
   // Its lines name paths from the example; the demo says what happened in its own words.
   return result.stdout;
@@ -155,8 +155,8 @@ function publicKey(paths) {
 /** Builds `entry` as package `sequence` and publishes it into the source. */
 function release(paths, entry, sequence) {
   const out = join(paths.builds, String(sequence));
-  tansy(["build", entry, "--sequence", String(sequence), "--out", out]);
-  tansy(["publish", out, "--key", paths.key, "--to", paths.source]);
+  dekto(["build", entry, "--sequence", String(sequence), "--out", out]);
+  dekto(["publish", out, "--key", paths.key, "--to", paths.source]);
   console.log(
     `Built ${shown(entry)} as package ${sequence} and published it to ${shown(join(paths.source, String(sequence)))}.`,
   );
@@ -180,17 +180,17 @@ function runnerArguments(paths, key) {
 }
 
 function readApp() {
-  return readJson(join(EXAMPLE, "package.json")).tansy.app;
+  return readJson(join(EXAMPLE, "package.json")).dekto.app;
 }
 
 function setup(paths, fresh) {
   claim(paths, fresh);
-  const printed = tansy(["keygen", "--out", paths.key]);
+  const printed = dekto(["keygen", "--out", paths.key]);
   const key = /^Public key \(the runner's update key\): (\S+)$/m.exec(
     printed,
   )?.[1];
   if (key === undefined)
-    throw new DemoError("tansy keygen printed no public key");
+    throw new DemoError("dekto keygen printed no public key");
   writeFileSync(
     paths.marker,
     `${JSON.stringify({ madeBy: MADE_BY, publicKey: key })}\n`,
@@ -206,7 +206,7 @@ function setup(paths, fresh) {
 Public key: ${key}
 
 Run the app with its update settings, from anywhere in the repository:
-  cargo run --release -p tansy-runner -- ${args}`);
+  cargo run --release -p dekto-runner -- ${args}`);
   if (existsSync(PREBUILT))
     console.log(`Or with the prebuilt runner:
   ${quote(PREBUILT)} ${args}`);
@@ -233,7 +233,7 @@ function run(paths, runner) {
   const args = runnerArguments(paths, publicKey(paths));
   const [program, programArgs] =
     runner === undefined
-      ? ["cargo", ["run", "--release", "-p", "tansy-runner", "--", ...args]]
+      ? ["cargo", ["run", "--release", "-p", "dekto-runner", "--", ...args]]
       : [resolve(runner), args];
   const result = spawnSync(program, programArgs, {
     cwd: ROOT,

@@ -2,7 +2,7 @@
 
 ## Context
 
-AppKit dims toolbar text, symbols and the title while a window is not key; Tansy
+AppKit dims toolbar text, symbols and the title while a window is not key; Dekto
 greyed only the traffic lights. The dimming must follow key changes while JS is
 blocked (invariant 7: such styles run in Rust from data JS declares once), and it must
 fit the overlay merge, where each set field overrides the one before.
@@ -13,8 +13,8 @@ Protocol v53 adds `inactive_style`, a partial Style overlay on View, Text (inlin
 spans included), TextInput and Image, with `hover_style`'s rules. It applies while the
 node's window is not key (GPUI's `is_window_active`). Merge order:
 `style`, `inactive_style`, `focus_style`, `hover_style`, `pressed_style`, then
-`selected_style` and `drop_style` (`tansy_gpui::overlay::effective`, `overlay::field`;
-documented on `tansy_core::Props`). `ToolbarItem` declares the measured inks with it.
+`selected_style` and `drop_style` (`dekto_gpui::overlay::effective`, `overlay::field`;
+documented on `dekto_core::Props`). `ToolbarItem` declares the measured inks with it.
 
 ## Why
 

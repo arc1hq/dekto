@@ -20,20 +20,20 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 // The acceptance of the prebuilt runner, run by hand: `node scripts/accept-dev.mjs`. Packs
-// tansy, tansy-cli and the runner, installs the tarballs offline outside the repository, and
-// drives `tansy dev` there without cargo. No window opens: the sessions run in
-// `tansy-runner-headless`, and of the packed runner only `--version --json`, its manifest
+// dekto, dekto-cli and the runner, installs the tarballs offline outside the repository, and
+// drives `dekto dev` there without cargo. No window opens: the sessions run in
+// `dekto-runner-headless`, and of the packed runner only `--version --json`, its manifest
 // and its signature are used.
 //
-// Needs `pnpm build:runner` and a debug build of tansy-runner-headless (`cargo test
+// Needs `pnpm build:runner` and a debug build of dekto-runner-headless (`cargo test
 // --workspace --all-features` makes one); builds nothing in Rust itself.
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const RUNNER_PACKAGE = "tansy-runner-darwin-arm64";
+const RUNNER_PACKAGE = "dekto-runner-darwin-arm64";
 const HEADLESS = resolve(
   ROOT,
   process.env.CARGO_TARGET_DIR ?? "target",
-  "debug/tansy-runner-headless",
+  "debug/dekto-runner-headless",
 );
 /** The message of the failure that the app is given. */
 const REFUSED = "refused on purpose";
@@ -76,8 +76,8 @@ function installApp(folder) {
   const tarballs = join(folder, "tarballs");
   mkdirSync(tarballs);
   const tarball = {
-    tansy: pack("tansy", tarballs),
-    cli: pack("tansy-cli", tarballs),
+    dekto: pack("dekto", tarballs),
+    cli: pack("dekto-cli", tarballs),
     runner: pack("runner-darwin-arm64", tarballs),
   };
   for (const [name, path] of Object.entries(tarball))
@@ -85,7 +85,7 @@ function installApp(folder) {
   const app = join(folder, "app");
   const counter = join(ROOT, "examples/counter");
   cpSync(join(counter, "src"), join(app, "src"), { recursive: true });
-  const { dependencies, tansy } = readJson(join(counter, "package.json"));
+  const { dependencies, dekto } = readJson(join(counter, "package.json"));
   writeFileSync(
     join(app, "package.json"),
     JSON.stringify(
@@ -93,9 +93,9 @@ function installApp(folder) {
         name: "accept-dev",
         private: true,
         type: "module",
-        tansy,
-        dependencies: { ...dependencies, tansy: `file:${tarball.tansy}` },
-        devDependencies: { "tansy-cli": `file:${tarball.cli}` },
+        dekto,
+        dependencies: { ...dependencies, dekto: `file:${tarball.dekto}` },
+        devDependencies: { "dekto-cli": `file:${tarball.cli}` },
         // The runner is on no registry, so its version has to lead to the tarball.
         pnpm: { overrides: { [RUNNER_PACKAGE]: `file:${tarball.runner}` } },
       },
@@ -148,7 +148,7 @@ function recordingRunner(folder) {
   };
 }
 
-/** `tansy dev` in a pseudo-terminal, so that it listens to keys. */
+/** `dekto dev` in a pseudo-terminal, so that it listens to keys. */
 class Terminal {
   output = "";
   #child;
@@ -162,7 +162,7 @@ class Terminal {
         "-c",
         'cat | /usr/bin/script -q /dev/null "$@"',
         "sh",
-        "node_modules/.bin/tansy",
+        "node_modules/.bin/dekto",
         "dev",
         ...args,
       ],
@@ -189,7 +189,7 @@ class Terminal {
       if (found !== undefined) return found;
       if (this.#child.exitCode !== null || Date.now() > deadline)
         throw new AcceptanceError(
-          `no ${what}; tansy dev printed:\n${this.output}`,
+          `no ${what}; dekto dev printed:\n${this.output}`,
         );
       await sleep(20);
     }
@@ -204,7 +204,7 @@ class Terminal {
       sleep(PATIENCE_MILLISECONDS, "late", { ref: false }),
     ]);
     if (code === "late")
-      throw new AcceptanceError(`no end; tansy dev printed:\n${this.output}`);
+      throw new AcceptanceError(`no end; dekto dev printed:\n${this.output}`);
     return code;
   }
 
@@ -229,9 +229,9 @@ class Terminal {
   }
 }
 
-/** Runs `use` on a `tansy dev` that has ended when this returns. */
+/** Runs `use` on a `dekto dev` that has ended when this returns. */
 async function inTerminal(app, env, args, use) {
-  console.log(`run   tansy dev ${args.join(" ")}`);
+  console.log(`run   dekto dev ${args.join(" ")}`);
   const terminal = new Terminal(app, env, args);
   try {
     await use(terminal);
@@ -243,7 +243,7 @@ async function inTerminal(app, env, args, use) {
 
 /** The packed runner as it was installed: its manifest, its signature and its versions. */
 function checkInstalledRunner(directory) {
-  const binary = join(directory, "bin/tansy-runner");
+  const binary = join(directory, "bin/dekto-runner");
   const manifest = readJson(join(directory, "bin/runner.json"));
   console.log(`      ${JSON.stringify(manifest)}`);
   const bytes = readFileSync(binary);
@@ -279,7 +279,7 @@ async function checkSession(app, env, runner, args) {
   const entry = join(app, "src/index.tsx");
   const source = readFileSync(entry, "utf8");
   const bundles = () =>
-    globSync(join(app, "node_modules/.cache/tansy/dev/*/*.js")).map((path) => ({
+    globSync(join(app, "node_modules/.cache/dekto/dev/*/*.js")).map((path) => ({
       name: basename(path),
       text: readFileSync(path, "utf8"),
     }));
@@ -314,7 +314,7 @@ async function checkSession(app, env, runner, args) {
       "session 5 applied its first batch after the fix",
     );
     terminal.press("q");
-    check((await terminal.exitCode()) === 0, "q ends tansy dev with 0");
+    check((await terminal.exitCode()) === 0, "q ends dekto dev with 0");
   });
   replace(entry, source);
   const lines = runner.written();
@@ -336,24 +336,24 @@ async function checkSession(app, env, runner, args) {
     "app, edited app, broken app, error screen, fixed app: only the broken one failed",
   );
   check(
-    globSync(join(app, "node_modules/.cache/tansy/dev/*")).length === 0,
+    globSync(join(app, "node_modules/.cache/dekto/dev/*")).length === 0,
     "no bundle is left",
   );
 }
 
-/** A tansy of another protocol stops the command before any load. */
+/** A dekto of another protocol stops the command before any load. */
 async function checkMismatch(app, env, runner) {
   runner.forget();
-  const path = join(app, "node_modules/tansy/package.json");
+  const path = join(app, "node_modules/dekto/package.json");
   const original = readFileSync(path, "utf8");
   const manifest = JSON.parse(original);
-  manifest.tansyRunner.protocol += 1;
+  manifest.dektoRunner.protocol += 1;
   replace(path, JSON.stringify(manifest));
   await inTerminal(app, env, ["--runner", runner.path], async (terminal) => {
-    check((await terminal.exitCode()) === 1, "another tansy ends with 1");
+    check((await terminal.exitCode()) === 1, "another dekto ends with 1");
     check(
       terminal.output.includes(
-        `needs protocol ${manifest.tansyRunner.protocol} with host interface`,
+        `needs protocol ${manifest.dektoRunner.protocol} with host interface`,
       ),
       "and is named",
     );
@@ -372,7 +372,7 @@ async function checkMismatch(app, env, runner) {
 async function checkResolution(app, env, runner, directory, manifest) {
   const bin = join(directory, "bin");
   const standIn = readFileSync(runner.path);
-  replace(join(bin, "tansy-runner"), standIn, 0o755);
+  replace(join(bin, "dekto-runner"), standIn, 0o755);
   await inTerminal(app, env, [], async (terminal) => {
     check((await terminal.exitCode()) === 1, "another binary ends with 1");
     check(
@@ -393,7 +393,7 @@ async function accept(folder) {
   const env = bareEnvironment(folder);
   const directory = realpathSync(
     join(
-      realpathSync(join(app, "node_modules/tansy-cli")),
+      realpathSync(join(app, "node_modules/dekto-cli")),
       "..",
       RUNNER_PACKAGE,
     ),
@@ -411,17 +411,17 @@ function prepare() {
       join(ROOT, "packages/runner-darwin-arm64/bin/runner.json"),
       "pnpm build:runner",
     ],
-    [HEADLESS, "cargo build -p tansy-runner --features test-support"],
+    [HEADLESS, "cargo build -p dekto-runner --features test-support"],
   ])
     if (!existsSync(path))
       throw new AcceptanceError(`${path} is missing; run ${command}`);
-  execFileSync("pnpm", ["--filter", "tansy-cli", "build"], {
+  execFileSync("pnpm", ["--filter", "dekto-cli", "build"], {
     cwd: ROOT,
     stdio: "pipe",
   });
 }
 
-const folder = realpathSync(mkdtempSync("/tmp/tansy-accept-dev-"));
+const folder = realpathSync(mkdtempSync("/tmp/dekto-accept-dev-"));
 try {
   prepare();
   await accept(folder);

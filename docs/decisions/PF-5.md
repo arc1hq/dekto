@@ -61,7 +61,7 @@ every function, `drain` included, starts at an address ≡ 0 (mod 64).
   `CARGO_BUILD_RUSTFLAGS` adds to it. The CLI names each such variable before it builds a
   runner; plain cargo commands say nothing.
 - `-align-all-functions` is an LLVM option, not a stable rustc flag. After a toolchain
-  upgrade, check that `crates/tansy-gpui/scripts/paint-codegen.sh` still prints
+  upgrade, check that `crates/dekto-gpui/scripts/paint-codegen.sh` still prints
   `start-mod-64 0` for both functions.
 - An edit to `drain` itself, or to anything it inlines, still changes where its hot
   branches fall inside its lines, and must be timed as before.

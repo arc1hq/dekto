@@ -1,5 +1,5 @@
+import { Text, View } from "dekto";
 import type { ReactNode } from "react";
-import { Text, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function PaintSection(): ReactNode {

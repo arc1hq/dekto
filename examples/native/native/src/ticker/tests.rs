@@ -1,10 +1,10 @@
 use super::Ticker;
+use dekto_module::{
+    Arguments, Context, Emitter, Event, EventSink, Finite, Module, PostError, Value,
+};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tansy_module::{
-    Arguments, Context, Emitter, Event, EventSink, Finite, Module, PostError, Value,
-};
 
 /// Hands every event to the test, which waits for them on a channel: the tests wait for
 /// events, never for time.

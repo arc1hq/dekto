@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   Clipboard,
   Linking,
@@ -7,7 +6,8 @@ import {
   useColorScheme,
   useWindowDimensions,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function HostApisSection(): ReactNode {
@@ -47,7 +47,7 @@ export function HostApisSection(): ReactNode {
           title="Copy sample text"
           onPress={() => {
             setCopy("Copy: pending");
-            Clipboard.setString("Hello from Tansy Host APIs").then(
+            Clipboard.setString("Hello from Dekto Host APIs").then(
               () => setCopy("Copy: submitted (best effort)"),
               (error: unknown) => setCopy(`Copy: ${errorCode(error)}`),
             );

@@ -4,7 +4,7 @@
 
 AppKit's insertion point (macOS 26, `NSTextInsertionIndicator`) blinks with a repeating
 Core Animation group: each segment ramps opacity in four 37.5 ms steps and then holds. In
-Tansy every visible caret change is a window repaint driven from Rust by a timer, and
+Dekto every visible caret change is a window repaint driven from Rust by a timer, and
 invariant 7 forbids per-frame JS.
 
 ## Decision
@@ -38,5 +38,5 @@ quiet frame.
   `AXSettings.h` (macOS 15+), and a static link would fail to launch before macOS 15. So
   `non_blinking` loads `Accessibility.framework` with `dlopen` and resolves the function
   and its notification name with `dlsym`. A missing symbol reads as "blink". It is
-  `tansy-gpui`'s second allowlisted unsafe module, after `quit_event`.
+  `dekto-gpui`'s second allowlisted unsafe module, after `quit_event`.
 - The rules live in [text input](../gpui/components/text-input.md#blink).

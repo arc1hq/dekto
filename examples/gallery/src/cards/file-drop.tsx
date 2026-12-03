@@ -1,5 +1,5 @@
+import { type FileDropEvent, Image, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { type FileDropEvent, Image, Text, View } from "tansy";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 
 export function FileDropSection(): ReactNode {

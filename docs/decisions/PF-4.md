@@ -1,4 +1,4 @@
-# PF-4: One codegen unit per module for tansy-gpui release builds
+# PF-4: One codegen unit per module for dekto-gpui release builds
 
 ## Context
 
@@ -28,8 +28,8 @@ re-examined.
 
 ## Decision
 
-- Release builds split tansy-gpui into one codegen unit per module
-  (`[profile.release.package.tansy-gpui] codegen-units = 4096`, above the 249 units the
+- Release builds split dekto-gpui into one codegen unit per module
+  (`[profile.release.package.dekto-gpui] codegen-units = 4096`, above the 249 units the
   crate has today). With more units allowed than modules, rustc merges none, so the unit
   that holds `paint` holds only `paint`'s items and the local copies they use. Every
   generic instance from another module is in another unit and is inlined, if at all, after
@@ -56,10 +56,10 @@ differed between the units, left `drain` at 178.
 - Every function in the crate loses pre-link inlining of other modules' code. It still
   gets ThinLTO's cross-module inlining. The binary grows by about 1.5%
   (render_timing 16.77 → 17.02 MB) because each unit carries its own copies of the
-  `#[inline]` functions it uses. tansy-gpui's release compile was not slower in these
+  `#[inline]` functions it uses. dekto-gpui's release compile was not slower in these
   builds (about 20 s for the lib).
 - A crate with one unit (PLACE-1, and an accidental `--emit=llvm-ir` build here: frame
   0x410, 219 reloads) inlines everything early, the other extreme.
-- `crates/tansy-gpui/scripts/paint-codegen.sh TARGET [REFERENCE]` prints `drain`'s and
+- `crates/dekto-gpui/scripts/paint-codegen.sh TARGET [REFERENCE]` prints `drain`'s and
   `emit`'s frame, stack reloads and size, plus the unit count, and says whether each
   function matches a reference build.

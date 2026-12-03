@@ -1,5 +1,5 @@
+import { Button as NativeButton, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Button as NativeButton, Text } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function ButtonSection(): ReactNode {

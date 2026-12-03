@@ -1,0 +1,27 @@
+{
+  "name": "dekto-cli",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "dekto": "bin/dekto.mjs"
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node build.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.screen.json"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2"
+  },
+  "optionalDependencies": {
+    "dekto-runner-darwin-arm64": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

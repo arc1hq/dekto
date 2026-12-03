@@ -2,7 +2,7 @@
 
 A List that declares `selection` (single or multiple) is selected natively: pointer,
 keys and assistive Click change it on the GPUI thread with no JS round trip, and native
-paints the highlight. Core owns the live selection (`tansy_core::Tree::select_rows`,
+paints the highlight. Core owns the live selection (`dekto_core::Tree::select_rows`,
 `Tree::list_selection`). The renderer side is `retained/list_selection.rs`
 (`Renderer::replace_selection`, `Renderer::list_emphasized`,
 `Renderer::sync_selection_styles`), with pointer targeting in `retained/hit.rs`
@@ -63,7 +63,7 @@ children. Unrelated nodes do no selection work.
 ## Highlight paint
 
 With `highlight: "native"` (the default, `SelectionHighlight::Native`;
-`selectionHighlight` in `packages/tansy/src/list.ts`), each selected item row gets a
+`selectionHighlight` in `packages/dekto/src/list.ts`), each selected item row gets a
 radius-6 rounded fill at its border box (`ROW_FILL_RADIUS`, shared with table stripes,
 whose corners TB-0 measured identical to the selection's), under the row subtrees and
 inside the content mask.

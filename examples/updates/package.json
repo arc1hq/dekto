@@ -1,22 +1,22 @@
 {
-  "name": "@tansy/updates",
+  "name": "@dekto/updates",
   "private": true,
   "type": "module",
-  "tansy": {
+  "dekto": {
     "title": "Updates",
-    "app": "dev.tansy.example.updates"
+    "app": "dev.dekto.example.updates"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "dev": "tansy dev",
+    "dev": "dekto dev",
     "demo": "node demo.mjs"
   },
   "dependencies": {
-    "tansy": "workspace:*",
+    "dekto": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {
     "@types/react": "19.2.7",
-    "tansy-cli": "workspace:*"
+    "dekto-cli": "workspace:*"
   }
 }

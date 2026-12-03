@@ -1,4 +1,4 @@
-import { StyleSheet } from "tansy";
+import { StyleSheet } from "dekto";
 
 /**
  * Since protocol v51, Text without a colour follows the system label colour, near-white

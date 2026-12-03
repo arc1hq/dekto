@@ -2,17 +2,17 @@
 
 An app's UI and logic ship as a JS bundle, so a new bundle can reach installed apps without
 a new runner binary. This file is the format of an update package, how the
-`tansy-updates` crate verifies one, how its store installs packages and records which one
+`dekto-updates` crate verifies one, how its store installs packages and records which one
 to run, how a launch chooses a package and judges a trial, the layout of an update source,
 the commands that build and publish packages, and how the runner launches with update
 settings and installs from a source. A source is a local directory or an `https://` URL
-that serves the same layout. Only `tansy-updates` has network code; the runner's
+that serves the same layout. Only `dekto-updates` has network code; the runner's
 `--update-source` takes either.
 
 ## Where trust comes from
 
 What a package must match (the app id, the Ed25519 public key, the protocol version, the
-host interface version and the runner's native modules) is a `tansy_updates::Trust` built
+host interface version and the runner's native modules) is a `dekto_updates::Trust` built
 from the native launch settings and the runner's own module registry, never from a bundle. A bundle that could choose its own key or source could pin itself
 forever or grant itself authority. Everything read from a package is untrusted: every
 failure is a typed error, never a panic or a hang.
@@ -71,8 +71,8 @@ Format 2 is format 1 with `"format": 2` and one more required key, last:
 ```
 
 `modules` names the native modules the package needs: an object of 1 to
-`tansy_module::MAX_MODULES` (64) members. Each name follows the module name rule
-(`tansy_module::validate_name`: an ASCII letter, then ASCII letters, digits and `_`, at most
+`dekto_module::MAX_MODULES` (64) members. Each name follows the module name rule
+(`dekto_module::validate_name`: an ASCII letter, then ASCII letters, digits and `_`, at most
 64 bytes) and appears once, compared byte for byte; each value is the oldest version of the
 module that serves the package, an integer from 1 to `u32::MAX`. A format 1 manifest needs no module and may not have `modules`; a format 2 manifest with an
 empty `modules` is refused (a package that needs none is format 1). Members may come in
@@ -91,17 +91,17 @@ out of its range is rejected with an error that names the field (`files[3].sha25
 error never echoes manifest text. Duplicate keys are found by parsing into a tree that
 keeps every object entry; `serde_json::Value` would silently keep only the last.
 
-A JSON number above 2^53 loses precision in JavaScript. `tansy build` and `tansy publish`
+A JSON number above 2^53 loses precision in JavaScript. `dekto build` and `dekto publish`
 keep `sequence` from 1 to 2^53 - 1 even though the verifier reads the full `u64` range.
 
 ## Paths
 
 Every path, in the manifest and in an update source's `latest.json`, obeys one rule
-(`tansy_updates::validate_relative_path`): one or more `/`-separated segments of ASCII
+(`dekto_updates::validate_relative_path`): one or more `/`-separated segments of ASCII
 letters, digits, `.`, `_`, `-`, `@` and `+` (so `logo@2x.png` works), none empty, `.` or
 `..`. So there is no absolute path, no traversal, no backslash, no drive prefix and no
 character a filesystem might normalise. An asset whose name has any other character (a
-space, a non-ASCII letter) cannot ship in an update; `tansy build` reports it.
+space, a non-ASCII letter) cannot ship in an update; `dekto build` reports it.
 
 On top of that rule the manifest requires:
 
@@ -118,14 +118,14 @@ On top of that rule the manifest requires:
 | -------------------- | ------- | --------------------------------------------------------------- |
 | `MAX_MANIFEST_BYTES` | 1 MiB   | The manifest is read at most this far, even when metadata lies. |
 | `MAX_FILES`          | 4096    | Entries in `files`, the bundle not counted.                     |
-| `MAX_BUNDLE_BYTES`   | 32 MiB  | Equals `tansy_runner::MAX_BUNDLE_BYTES`.                        |
-| `MAX_ASSET_BYTES`    | 8 MiB   | Equals `tansy_assets::MAX_ENCODED_BYTES`, pinned by a test.     |
+| `MAX_BUNDLE_BYTES`   | 32 MiB  | Equals `dekto_runner::MAX_BUNDLE_BYTES`.                        |
+| `MAX_ASSET_BYTES`    | 8 MiB   | Equals `dekto_assets::MAX_ENCODED_BYTES`, pinned by a test.     |
 | `MAX_TOTAL_BYTES`    | 256 MiB | The bundle and every file together, from the declared sizes.    |
 
-In the two-space form `tansy build` writes, an entry costs about 130 bytes plus its path,
+In the two-space form `dekto build` writes, an entry costs about 130 bytes plus its path,
 so the manifest cap leaves room for `MAX_FILES` entries with paths of up to about 120
-characters (a test checks 4096 entries of ordinary names). `tansy-updates` does not depend on
-`tansy-runner`, so the bundle cap is a second constant; the runner asserts that the two are
+characters (a test checks 4096 entries of ordinary names). `dekto-updates` does not depend on
+`dekto-runner`, so the bundle cap is a second constant; the runner asserts that the two are
 equal when it starts using this crate.
 
 ## Verification order
@@ -188,7 +188,7 @@ latest.json      {"format":1,"sequence":12,"path":"12"}
 ```
 
 `latest.json` is one UTF-8 JSON object of at most `MAX_LATEST_BYTES` (1 KiB) with exactly
-these keys, each once (`tansy_updates::Latest::decode`; format `SOURCE_FORMAT`, file name
+these keys, each once (`dekto_updates::Latest::decode`; format `SOURCE_FORMAT`, file name
 `LATEST_FILE`):
 
 | Key        | Rule                                                                                           |
@@ -199,14 +199,14 @@ these keys, each once (`tansy_updates::Latest::decode`; format `SOURCE_FORMAT`, 
 
 Decoding is strict like the manifest's: an unknown, missing or duplicate key, a value of
 the wrong type, and a number with a sign, fraction or exponent are refused. The runner
-allows JSON whitespace, as in the manifest, within the size cap. `tansy publish` writes
+allows JSON whitespace, as in the manifest, within the size cap. `dekto publish` writes
 the file compact, in the key order above, with one final `\n`, and reads back only a file
 in exactly that form.
 
 `latest.json` is not signed. A runner reads it only as a hint of where to look: it trusts
 the signed `sequence` in the package's manifest, never this one, refuses the package by
 the rules above whatever `latest.json` says, and ignores a package whose signed sequence
-is not above the newest it has accepted. `tansy publish` writes `latest.json` in exactly
+is not above the newest it has accepted. `dekto publish` writes `latest.json` in exactly
 the form above with a final newline, through a temporary file and a rename, so a reader
 sees the old or the new file whole.
 
@@ -275,7 +275,7 @@ environment or a file.
 
 Every request:
 
-- is a GET with `Accept-Encoding: identity` and `User-Agent: tansy-updates/<version>`
+- is a GET with `Accept-Encoding: identity` and `User-Agent: dekto-updates/<version>`
   (`USER_AGENT`), and nothing about the app, the user or the machine: no query string, no
   cookie, no credentials;
 - goes straight to the host: no proxy from the environment (`HTTPS_PROXY` and the like are
@@ -324,16 +324,16 @@ TLS work.
 ## Building and publishing
 
 ```sh
-tansy keygen --out update.pem          # once; prints the public key for the runner
-tansy build --sequence 12              # writes dist/update, the map to dist/update.map/
-tansy publish dist/update --key update.pem --to ../updates
+dekto keygen --out update.pem          # once; prints the public key for the runner
+dekto build --sequence 12              # writes dist/update, the map to dist/update.map/
+dekto publish dist/update --key update.pem --to ../updates
 ```
 
-`tansy build [entry] --sequence <n> [--out <dir>]` bundles the app for production
+`dekto build [entry] --sequence <n> [--out <dir>]` bundles the app for production
 (minified, `NODE_ENV` production, the same esbuild options as every other bundle) and
 writes an unsigned package: `bundle.js`, the files of the app's `assets` directory under
-`assets/`, and `manifest.json` with the app id from package.json `"tansy".app` and the
-protocol and host interface versions from the `tansyRunner` field of the `tansy` the app
+`assets/`, and `manifest.json` with the app id from package.json `"dekto".app` and the
+protocol and host interface versions from the `dektoRunner` field of the `dekto` the app
 resolves. `--out` defaults to `dist/update` in the app and must not exist or be an empty
 directory: the build never deletes files, so remove an old package first. The package is
 written beside `--out` under another name and renamed into place, so `--out` holds a whole
@@ -343,9 +343,9 @@ so it is never shipped; it is replaced on every build.
 The app id is a reverse-DNS name such as `com.example.notes`: two or more `.`-separated
 labels of lowercase ASCII letters, digits and inner hyphens, each at most 63 characters
 and 253 in all (a DNS name's limits). Lowercase keeps one spelling per app, since the
-verifier compares the id byte for byte. `tansy dev` does not need it.
+verifier compares the id byte for byte. `dekto dev` does not need it.
 
-`tansy build` refuses every asset a package cannot carry, by name: a name outside the path
+`dekto build` refuses every asset a package cannot carry, by name: a name outside the path
 rule, two names one case-insensitive disk stores as one file, a file that is also another's
 directory, a symlink (file or directory, `assets` itself included), anything but a regular
 file or directory, an asset over `MAX_ASSET_BYTES`, more than `MAX_FILES` assets, and a
@@ -353,19 +353,19 @@ bundle, total or manifest over its cap. Every file of `assets` ships, `.DS_Store
 the build adds nothing it does not find and skips nothing it finds. Assets are listed in
 byte order of their paths, so a build of the same files writes the same manifest.
 
-An app that declares native modules in package.json `"tansy".native` (`{ "crate": <the
+An app that declares native modules in package.json `"dekto".native` (`{ "crate": <the
 runner crate's directory, relative to the app>, "modules": { <name>: <minimum version> } }`,
 each name by the module name rule, each version an integer from 1 to `u32::MAX`, at most
 `MAX_MODULES` of them, which the CLI checks when it reads package.json) gets a format 2
 manifest whose `modules` are those, so every update states what it needs. With no
-`"tansy".native`, or an empty `modules`, the build writes format 1, byte for byte what it
+`"dekto".native`, or an empty `modules`, the build writes format 1, byte for byte what it
 wrote before format 2 existed.
 
 `manifest.json` is two-space-indented JSON with its keys in the order of the example above
 (`modules` last, its members sorted by name in byte order) and a final newline. That form
 is part of the contract between the two commands:
 
-`tansy publish <package> --key <file> --to <dir>` signs only what `tansy build` wrote, in
+`dekto publish <package> --key <file> --to <dir>` signs only what `dekto build` wrote, in
 either format. It refuses a manifest that is not exactly in that form (which also refuses duplicate keys and
 other number spellings that a JSON parser would hide), a manifest that breaks any rule
 above, a package with a file its manifest does not list or without one it lists, a package
@@ -378,7 +378,7 @@ written as `manifest.sig`. Then the directory is renamed to `<sequence>/` and
 `latest.json` is replaced. The source changes only by those two renames. One publisher
 at a time: two publishes into one source at once are not guarded against.
 
-`tansy keygen --out <file>` writes a new Ed25519 private key as PKCS#8 PEM with mode
+`dekto keygen --out <file>` writes a new Ed25519 private key as PKCS#8 PEM with mode
 0600, refusing any existing file, and prints the public key as the runner takes it
 (`PublicKey::from_base64`): the 32 raw bytes in standard base64 with padding, 44
 characters. It never prints the private key. Keep the private key out of the app's
@@ -400,7 +400,7 @@ pnpm updates
 builds the CLI, then `node examples/updates/demo.mjs run`: the first time, it makes a key
 and publishes release 1 (`src/index.tsx`) and release 2 (`src/next.tsx`) into the local
 update source `examples/updates/dist/demo/source`, then starts
-`cargo run --release -p tansy-runner --` with package 1 embedded and the four update flags
+`cargo run --release -p dekto-runner --` with package 1 embedded and the four update flags
 (`node examples/updates/demo.mjs setup` prints the same command without running it). The
 window shows the first release while the runner checks the source and installs package 2;
 it then says package 2 is pending and enables the button. With a local source the check
@@ -422,7 +422,7 @@ directory. The private key stays in
 
 ## The store
 
-`tansy_updates::Store` keeps verified copies of installed packages for one app. Its root
+`dekto_updates::Store` keeps verified copies of installed packages for one app. Its root
 comes from the native launch settings, like the trust; everything inside the root is
 untrusted (another local process, a crash or a disk fault can leave anything there), so
 every entry is opened relative to a directory handle without following a symlink, and
@@ -445,7 +445,7 @@ the open file, which a child process spawned while the store is open shares unti
 exec closes the copy, so a close alone could leave the lock held for a moment after the
 drop, and a store opened in that moment would be `Busy`. A second store on the same root, in any process including the same one, gets
 `StoreError::Busy` and removes nothing, so two app instances never change one store at once.
-The lock is advisory: it orders Tansy runners, not arbitrary processes.
+The lock is advisory: it orders Dekto runners, not arbitrary processes.
 
 ### state.json
 
@@ -582,7 +582,7 @@ hash the assets. The reason is the threat model:
 
 A launch runs one of four things: the package on trial, `current`, `previous`, or the
 bundle embedded in the runner binary, which is the floor and never changes. The store
-chooses (`Store::choose_launch(embedded_sequence, trust)`); `tansy_updates::TrialMonitor`
+chooses (`Store::choose_launch(embedded_sequence, trust)`); `dekto_updates::TrialMonitor`
 judges a trial while it runs; the store records the verdict. All of it is library code:
 it reads no clock and starts no thread.
 
@@ -699,11 +699,11 @@ A crash during any of these writes leaves the old state or the new one, like an 
 ## Running with updates
 
 ```sh
-tansy-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>]
+dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>]
 ```
 
-The three flags are the native update settings: the app id (the `tansy build` rule above,
-`tansy_updates::AppId`), the public key `tansy keygen` printed, and the store's directory
+The three flags are the native update settings: the app id (the `dekto build` rule above,
+`dekto_updates::AppId`), the public key `dekto keygen` printed, and the store's directory
 (created when missing). They are given together or not at all, each once, and never under
 `--dev`, whose reloads are not updates; each misuse is its own usage error (exit status 2).
 `--update-source` names the update source and needs the three. A value that starts like a
@@ -722,17 +722,17 @@ flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, lik
 
 A packaged macOS app takes the same settings from its `launch.json` instead of flags: the
 app id from `app`, the key and source from `updates`, the embedded package from
-`Contents/Resources/tansy/package`, and the store at
+`Contents/Resources/dekto/package`, and the store at
 `$HOME/Library/Application Support/<app id>/updates`, which is unavailable (and the
-embedded package runs) when `HOME` cannot name it. `tansy package --embed` puts a package
-`tansy publish` signed into the app. See [packaging.md](packaging.md#updates-over-the-air).
+embedded package runs) when `HOME` cannot name it. `dekto package --embed` puts a package
+`dekto publish` signed into the app. See [packaging.md](packaging.md#updates-over-the-air).
 
 With them, the bundle argument names the **embedded package**: a package directory as
-`tansy build` and `tansy publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,
+`dekto build` and `dekto publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,
 `assets/`), signed for the same app, key, protocol and host interface. Its signed sequence
 is the floor no stored package may be at or below. The trust of the launch also holds the
 runner's native modules, each name with its version from the registry the runner was
-built with (`tansy_runner::main(Modules)`; the stock runner has none). That one trust
+built with (`dekto_runner::main(Modules)`; the stock runner has none). That one trust
 checks the embedded package, the store's choice, the install from the update source and
 applying the pending package now, so a package that needs a module this runner lacks, or
 has at an older version, never runs: as the embedded package it is a `[fatal]` startup
@@ -782,7 +782,7 @@ package's and it passes the launch check again (`Store::package_for_launch`, or
 `LaunchPackage::open_for_launch` for the embedded package), and the bytes that check hashed
 are what runs. One that fails is reported, `[update] package 4 cannot replace the rejected
 trial: …`, and the next is tried; nothing is written, and the next launch's choice drops it.
-The judge then asks for the session through the same replacement `tansy dev` uses, from its
+The judge then asks for the session through the same replacement `dekto dev` uses, from its
 own thread, and reports `[update] package 5 rejected (it stopped); running package 4` (or
 `running the previous package 3`, `running the embedded package 1`). Neither the main thread
 nor the JS thread waits for it. The window shows the trial's last frame, inert, until the
@@ -818,7 +818,7 @@ if recording the rejection failed, it tries the trial again, as before.
 ### Installing from the update source
 
 With `--update-source`, a launch that is not a trial checks the source once, after the
-launch choice: one thread, `tansy-updates`, takes the store and calls `install_latest` (a
+launch choice: one thread, `dekto-updates`, takes the store and calls `install_latest` (a
 directory) or `install_latest_https` (an `https://` URL) with the embedded package's
 sequence. It never runs during a trial, whose judge owns the store
 and whose files an install's garbage collection would remove; nor when the store is
@@ -838,7 +838,7 @@ a sequence above the floor the package's `manifest.json` and `manifest.sig`, and
 those verify each listed file (see "Installing from an HTTPS source"). Nothing is fetched
 during a trial, with a busy store, or by `--dev`, and nothing is fetched again while the app
 runs: there is no periodic check. All of it, the TLS handshake included, runs on the
-`tansy-updates` thread: the main thread and the JS thread do no network or TLS work, and
+`dekto-updates` thread: the main thread and the JS thread do no network or TLS work, and
 none is done before that thread starts (parsing the URL is the only HTTPS step before it).
 It runs with `HttpsConfig::default()`: each name lookup and connection (with its handshake)
 within `CONNECT_TIMEOUT` (15 s), each wait for data within `READ_TIMEOUT` (30 s), and the
@@ -872,9 +872,9 @@ staging directory is removed when the store next opens).
 
 A launch that is not a trial and holds the store lets its first session ask to try the
 pending package now, through `Updates.applyPending()` ([host-apis.md](host-apis.md#updates);
-`__tansy.applyUpdate()` in [host.md](host.md#update-status-host-interface-4)). The engine
+`__dekto.applyUpdate()` in [host.md](host.md#update-status-host-interface-4)). The engine
 refuses without asking the runner when the session's newest status has no `pending`, runs a
-trial or still says `checking`, and under a runner without update settings or `tansy dev`,
+trial or still says `checking`, and under a runner without update settings or `dekto dev`,
 whose sessions have nowhere to send it. The runner refuses a second request in the process,
 and one that comes as the app quits. Each refusal is `false` to JS, which the facade throws
 as `unavailable`, and changes nothing.
@@ -882,7 +882,7 @@ as `unavailable`, and changes nothing.
 The store has one owner at a time. The launch holds it, or the check of the update source
 does until it hands it back; the check posts its result to the status only after that, so
 a status that no longer says `checking` means the store is back. A taken request moves it
-to a thread started for it, `tansy-apply`, and from then on that thread owns it until the
+to a thread started for it, `dekto-apply`, and from then on that thread owns it until the
 process exits. The JS thread only starts that thread: it never waits for the store, the
 disk, the check or the window, and neither does the main thread. If the thread cannot
 start, that is reported (`package 5 is not applied now: no thread could apply it: …`), the
@@ -898,7 +898,7 @@ The thread, in order:
    fails its check stays counted, as a launch that died would, and the next launch drops it.
    A bundle that is not UTF-8 is reported the same way and rejected, as at a launch.
 2. Asks for the package's session (session 2) through the same replacement the judge's
-   fallback and `tansy dev` use, and once the window has taken the request reports
+   fallback and `dekto dev` use, and once the window has taken the request reports
    `[update] trying package 5`; a window that is closing takes none, and nothing is
    reported. The window keeps the first session's last frame, inert, until the new
    session's first commit.
@@ -958,7 +958,7 @@ sequence, trial: true }`, `pending: null` and the launch's `check`. A session re
 rejected trial starts with the status of what it runs, with `trial: false`, `pending: null`
 and the trial session's `check` (`"none"` after a trial launch). The first session's status
 does not change when an apply is refused, or when the window refuses the applied session.
-Nothing waits for JS to take a status. A status with a sequence above 2^53 − 1, which `tansy build` never writes, is
+Nothing waits for JS to take a status. A status with a sequence above 2^53 − 1, which `dekto build` never writes, is
 not given to JS (reported as `the app is not told its update status: …`): a session then
 keeps the status it has, or starts with that of a runner without update settings.
 
@@ -967,5 +967,5 @@ Everything a launch does is reported on standard error, one `[update]` line each
 `LaunchEvent`, an unavailable store, an unreadable package, every verdict, each replacement
 of a rejected trial, each apply that is refused, and the check of
 the update source. An observer
-sees them as `Observation::Update`. `tansy dev` never sees one, so its line protocol is
+sees them as `Observation::Update`. `dekto dev` never sees one, so its line protocol is
 unchanged.

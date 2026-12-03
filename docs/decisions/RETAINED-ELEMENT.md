@@ -8,11 +8,11 @@ about 8.5 ms at 5,000 nodes and 40 ms at 20,000, far above a one-node update bud
 
 ## Decision
 
-`tansy-gpui` draws the whole Tansy tree through one custom GPUI `Element`
-(`tansy_gpui::retained::element`) that keeps a persistent Taffy tree with dirty tracking,
+`dekto-gpui` draws the whole Dekto tree through one custom GPUI `Element`
+(`dekto_gpui::retained::element`) that keeps a persistent Taffy tree with dirty tracking,
 paints quads, text and images directly (`Window::paint_layer` where geometry does not
-overlap), and does its own hit testing, clipping and culling. `tansy-core` reports what
-each batch changed: `tansy_core::Tree::apply` returns a `ChangeSet` (live node changes
+overlap), and does its own hit testing, clipping and culling. `dekto-core` reports what
+each batch changed: `dekto_core::Tree::apply` returns a `ChangeSet` (live node changes
 plus destroyed ids), with no GPUI or Taffy type in it. GPUI is still used below the
 element level: focus handles, the input handler and IME, AccessKit synthetic children,
 the image atlas, cursor and hitbox APIs.
@@ -26,12 +26,12 @@ renderer was accepted only after differential tests and byte-identical screensho
 
 ## Consequences
 
-- The recursive div renderer lives on only in `tansy_gpui::tests::legacy`, as the oracle
+- The recursive div renderer lives on only in `dekto_gpui::tests::legacy`, as the oracle
   for differential tests.
-- Tansy reimplements what GPUI's div gives for free (scrolling, lists, hover styles), all
+- Dekto reimplements what GPUI's div gives for free (scrolling, lists, hover styles), all
   in Rust and driven by data JS declares once (AGENTS.md invariant 7).
 - The paint loop is performance-critical and codegen-sensitive: see
   [paint-loop](../gpui/components/paint-loop.md).
-- GPUI behaviour Tansy mirrors or depends on is listed in
+- GPUI behaviour Dekto mirrors or depends on is listed in
   [workarounds](../gpui/workarounds.md) (for example §9 scene ordering, §10 rounding and
   clipping).

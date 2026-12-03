@@ -3,7 +3,7 @@ import {
   bundle,
   hostDefines,
   hostPlugins,
-} from "../packages/tansy-cli/src/bundler.ts";
+} from "../packages/dekto-cli/src/bundler.ts";
 
 export { bundle, hostDefines, hostPlugins };
 

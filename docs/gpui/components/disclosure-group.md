@@ -1,6 +1,6 @@
 # DisclosureGroup
 
-`DisclosureGroup` (`packages/tansy/src/disclosure.ts`) is JS-only: a Pressable header
+`DisclosureGroup` (`packages/dekto/src/disclosure.ts`) is JS-only: a Pressable header
 over retained `hidden` content, with no wire type of its own.
 
 `title` takes text or a React node (give a node an `accessibilityLabel`). `expanded`

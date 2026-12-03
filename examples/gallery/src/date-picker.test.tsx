@@ -1,10 +1,10 @@
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
-import { isoToDays } from "../../../packages/tansy/src/date-iso.js";
+import { isoToDays } from "../../../packages/dekto/src/date-iso.js";
 import type {
   Op,
   StepperNodeProps,
-} from "../../../packages/tansy/src/protocol.js";
+} from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });

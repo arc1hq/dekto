@@ -1,4 +1,3 @@
-import { type ReactNode, useRef, useState } from "react";
 import {
   Button as NativeButton,
   type SortDescriptor,
@@ -7,7 +6,8 @@ import {
   type TableHandle,
   TableText,
   Text,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { hundredThousandRows } from "../rows.js";
 

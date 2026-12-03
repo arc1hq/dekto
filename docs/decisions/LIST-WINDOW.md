@@ -11,7 +11,7 @@ its memory.
 ## Decision
 
 The List may ask JS to mount rows ahead of the viewport through coarse, coalesced native
-range requests (`tansy_core::list::ListRange`), never one per frame. Scrolling, the
+range requests (`dekto_core::list::ListRange`), never one per frame. Scrolling, the
 layout window and placeholder space for unmounted rows stay in Rust and never wait on JS.
 While JS is blocked, rows it has not mounted paint as native placeholders. This is the
 one bounded exception in AGENTS.md invariant 7.
@@ -28,7 +28,7 @@ request race rules.
 - Range requests leave the frame through `App::defer`
   ([workarounds §14](../gpui/workarounds.md)).
 - The request threshold is coarse (stage LC-6) and the JS heap while scrolling a 100,000
-  row list is bounded by a test (stage LC-12, `tansy-js` `windowed_heap` tests).
+  row list is bounded by a test (stage LC-12, `dekto-js` `windowed_heap` tests).
 - List behaviour, budgets and placeholders: [list](../gpui/components/list.md).
 
 Stage IDs: LC-6, LC-12

@@ -4,13 +4,13 @@ A popover is a root child that declares `layer.popover`: an anchor (a node or a 
 point), a side, an alignment, an offset, `match_width`, a `navigation` mode (`"menu"`,
 `"tab"` or `"none"`) and an optional `initial_focus`. Rust places it, blocks or passes
 input around it, scopes focus and Escape to it, and publishes it to accessibility.
-Native code lives in `crates/tansy-gpui/src/retained/popover.rs` (validity, placement,
+Native code lives in `crates/dekto-gpui/src/retained/popover.rs` (validity, placement,
 passive dismissal), `retained/paint.rs` `place_popover`, `retained/hit.rs` (dismiss, box
 and passive regions), `retained/focus.rs` (scope and initial focus) and
 `retained/a11y/popovers.rs`. The JS components are `Popover`
-(`packages/tansy/src/popover.ts`), [Menu](menu.md), [Picker](picker.md) and
+(`packages/dekto/src/popover.ts`), [Menu](menu.md), [Picker](picker.md) and
 [ComboBox](combobox.md). All of them share `usePopoverLayer` and `withAnchor` in
-`packages/tansy/src/menu.ts`.
+`packages/dekto/src/menu.ts`.
 
 ## Layout
 
@@ -213,7 +213,7 @@ has no marker, so stale records never request frames.
 
 ## Popover component
 
-`Popover` (`packages/tansy/src/popover.ts`) is a JS-only wrapper over the layer. It
+`Popover` (`packages/dekto/src/popover.ts`) is a JS-only wrapper over the layer. It
 takes Menu's layer props (`anchor`, `visible`, `placement`, `offset`,
 `matchAnchorWidth`, `onRequestClose`, `style`, `accessibilityLabel`; see
 [menu](menu.md#menu-component)) and arbitrary children. It declares `navigation: "tab"`,
@@ -232,7 +232,7 @@ window (desk-1, macOS 26.5, 2x) is 25, with a field's opaque 30 bezel fill insid
 text field differs from the panel (checked by `examples/gallery/src/text-ink.test.tsx`).
 The border is `#c6c6c8` in Light, as Menu's and Picker's, and `#575757` (87) in Dark, the
 same as Dark Menu's: the NSPopover's rim is a 1 px outer line of 4 inside which 1 pt
-reads 91 and 83 on every side, and Tansy draws that inner 1 pt, opaque. Unset text takes
+reads 91 and 83 on every side, and Dekto draws that inner 1 pt, opaque. Unset text takes
 the native label ink, about 13:1 on the Dark panel. A `backgroundColor` or `borderColor`
 in `style` applies in both appearances.
 

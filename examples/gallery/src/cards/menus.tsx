@@ -1,5 +1,5 @@
+import { Menu, Modal, Picker, ScrollView, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Menu, Modal, Picker, ScrollView, Text, View } from "tansy";
 import { pinnedInk } from "../ink.js";
 import { accents, Card, lightStyles, MenuTrigger, useStyles } from "../kit.js";
 

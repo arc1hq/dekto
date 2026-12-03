@@ -1,15 +1,15 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, test } from "vitest";
-import type { ServiceHost } from "../../../packages/tansy/src/host.js";
+import type { ServiceHost } from "../../../packages/dekto/src/host.js";
 import type {
   NativeModuleInfo,
   NativeValue,
-} from "../../../packages/tansy/src/native-modules.js";
-import type { Batch } from "../../../packages/tansy/src/protocol.js";
+} from "../../../packages/dekto/src/native-modules.js";
+import type { Batch } from "../../../packages/dekto/src/protocol.js";
 import {
   compile,
   createRealm,
-} from "../../../packages/tansy/src/realm.test-helper.js";
+} from "../../../packages/dekto/src/realm.test-helper.js";
 
 // The example in a realm whose host serves `greeting` and `ticker` as the example's own
 // runner does (native/src), under host interface 5.
@@ -247,7 +247,7 @@ test("on the stock runner, which has no modules, each part says so and nothing i
   const runtime = app(Object.freeze([]));
   await runtime.settled();
   const missing = (name: string) =>
-    `This runner has no ${name} module: run the example with tansy dev in examples/native, which builds the app's own runner.`;
+    `This runner has no ${name} module: run the example with dekto dev in examples/native, which builds the app's own runner.`;
   expect(runtime.texts()).toContain(missing("ticker"));
   await runtime.press("Greet");
   await runtime.press("Start ticker");

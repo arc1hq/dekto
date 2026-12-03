@@ -22,14 +22,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-// What `tansy dev` costs, measured by hand and asserted nowhere:
+// What `dekto dev` costs, measured by hand and asserted nowhere:
 //
 //   node scripts/measure-dev.mjs saves --runner <runner> [--count 60]
 //   node scripts/measure-dev.mjs reloads --runner <runner> [--count 200]
 //
 // Both drive the built CLI (`pnpm build`) on copies of examples in a temporary directory, so
 // no source of the repository changes. Use the release profile of the window-less runner,
-// `cargo build --release -p tansy-runner --features test-support`; it lays out and paints no
+// `cargo build --release -p dekto-runner --features test-support`; it lays out and paints no
 // frame, so `applied` is the batch in the tree and not light on a screen. A real runner works
 // too and opens its window.
 //
@@ -97,7 +97,7 @@ function copyExample(name, folder) {
     filter: (path) => !/\/(?:node_modules|dist)$/.test(path),
   });
   mkdirSync(join(app, "node_modules"));
-  for (const dependency of ["tansy", "react"])
+  for (const dependency of ["dekto", "react"])
     symlinkSync(
       realpathSync(join(example, "node_modules", dependency)),
       join(app, "node_modules", dependency),
@@ -105,14 +105,14 @@ function copyExample(name, folder) {
   return app;
 }
 
-/** `tansy dev` on a copy of an example, and what it and its runner did. */
+/** `dekto dev` on a copy of an example, and what it and its runner did. */
 class Run {
   output = "";
   runnerPid = 0;
   /** By build: the bundle file's and the load line's times, then those of the answers. */
   #loads = new Map();
   #changed = Promise.withResolvers();
-  #folder = realpathSync(mkdtempSync(join(tmpdir(), "tansy-measure-")));
+  #folder = realpathSync(mkdtempSync(join(tmpdir(), "dekto-measure-")));
   #server = createServer();
   #ended;
   app;
@@ -226,7 +226,7 @@ class Run {
       const found = find();
       if (found !== undefined) return found;
       if (late.aborted || this.child.exitCode !== null)
-        throw new Error(`no ${what}; tansy dev printed:\n${this.output}`);
+        throw new Error(`no ${what}; dekto dev printed:\n${this.output}`);
       await Promise.race([changed, expired]);
     }
   }
@@ -369,7 +369,7 @@ function look(pid) {
 
 /** The files in the app's run directory and their bytes. */
 function lookAtRunDirectory(app) {
-  const cache = join(app, "node_modules/.cache/tansy/dev");
+  const cache = join(app, "node_modules/.cache/dekto/dev");
   const files = readdirSync(cache, { recursive: true })
     .map((name) => join(cache, name))
     .filter((path) => statSync(path).isFile());
@@ -449,7 +449,7 @@ async function main(argv) {
       runner: { type: "string" },
       cli: {
         type: "string",
-        default: join(ROOT, "packages/tansy-cli/bin/tansy.mjs"),
+        default: join(ROOT, "packages/dekto-cli/bin/dekto.mjs"),
       },
       count: { type: "string" },
       example: { type: "string", default: "gallery" },

@@ -50,37 +50,37 @@ const GOOD = {
     "## Layout",
     "",
     "```",
-    "crates/tansy-core     core",
-    "crates/tansy-gpui     the only crate that names gpui",
-    "crates/tansy-js       the only crate that names rquickjs",
-    "crates/tansy-module   no engine, GPUI or tansy-core dependency",
+    "crates/dekto-core     core",
+    "crates/dekto-gpui     the only crate that names gpui",
+    "crates/dekto-js       the only crate that names rquickjs",
+    "crates/dekto-module   no engine, GPUI or dekto-core dependency",
     "docs/decisions/       decision records",
     "docs/protocol.md      the contract",
     "```",
     "",
   ].join("\n"),
-  "crates/tansy-core/Cargo.toml":
-    '[package]\nname = "tansy-core"\n\n[dependencies]\nserde.workspace = true\n',
-  "crates/tansy-core/src/lib.rs":
+  "crates/dekto-core/Cargo.toml":
+    '[package]\nname = "dekto-core"\n\n[dependencies]\nserde.workspace = true\n',
+  "crates/dekto-core/src/lib.rs":
     "//! The core (CUA-4).\npub const PROTOCOL_VERSION: u32 = 3;\n",
-  "crates/tansy-core/tests/tree.rs": "#![cfg(test)]\n#[test]\nfn builds() {}\n",
-  "crates/tansy-gpui/Cargo.toml":
-    '[package]\nname = "tansy-gpui"\n\n[dependencies]\ngpui.workspace = true\n',
-  "crates/tansy-gpui/src/lib.rs": "use gpui::Window;\n",
+  "crates/dekto-core/tests/tree.rs": "#![cfg(test)]\n#[test]\nfn builds() {}\n",
+  "crates/dekto-gpui/Cargo.toml":
+    '[package]\nname = "dekto-gpui"\n\n[dependencies]\ngpui.workspace = true\n',
+  "crates/dekto-gpui/src/lib.rs": "use gpui::Window;\n",
   ...Object.fromEntries(
     GPUI_FREE_MODULES.map((module) => [
       `${module}.rs`,
-      "use tansy_core::NodeId;\n",
+      "use dekto_core::NodeId;\n",
     ]),
   ),
-  "crates/tansy-js/Cargo.toml":
-    '[package]\nname = "tansy-js"\n\n[dependencies]\nrquickjs.workspace = true\n',
-  "crates/tansy-js/src/lib.rs": "use rquickjs::Runtime;\n",
-  "crates/tansy-module/Cargo.toml":
-    '[package]\nname = "tansy-module"\n\n[dependencies]\nthiserror.workspace = true\n',
+  "crates/dekto-js/Cargo.toml":
+    '[package]\nname = "dekto-js"\n\n[dependencies]\nrquickjs.workspace = true\n',
+  "crates/dekto-js/src/lib.rs": "use rquickjs::Runtime;\n",
+  "crates/dekto-module/Cargo.toml":
+    '[package]\nname = "dekto-module"\n\n[dependencies]\nthiserror.workspace = true\n',
   "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
   "docs/protocol.md": [
-    "# Tansy protocol version 3",
+    "# Dekto protocol version 3",
     "",
     "See [Versions](#versions) and [the ADR](decisions/CUA-4.md#context).",
     "",
@@ -147,9 +147,9 @@ describe("the good tree", () => {
       "AGENTS.md layout",
       "crate boundaries",
       "GPUI-free list modules",
-      "tansy-module dependencies",
+      "dekto-module dependencies",
       "file sizes",
-      "tansy-gpui test hooks",
+      "dekto-gpui test hooks",
       "test crate roots",
       "fixture versions",
       "duplicate test helpers",
@@ -163,7 +163,7 @@ describe("protocol version", () => {
     expect(
       checkProtocolVersion(withFiles({ "docs/protocol.md": doc })).errors,
     ).toEqual([
-      'docs/protocol.md:1: the title must be "# Tansy protocol version 3" (PROTOCOL_VERSION in crates/tansy-core/src/lib.rs)',
+      'docs/protocol.md:1: the title must be "# Dekto protocol version 3" (PROTOCOL_VERSION in crates/dekto-core/src/lib.rs)',
     ]);
   });
 
@@ -187,13 +187,13 @@ describe("protocol version", () => {
 
   it("fails when the constant or the table cannot be found", () => {
     const noConstant = withFiles({
-      "crates/tansy-core/src/lib.rs": "//! The core (CUA-4).\n",
+      "crates/dekto-core/src/lib.rs": "//! The core (CUA-4).\n",
     });
     expect(checkProtocolVersion(noConstant).errors[0]).toMatch(
-      /^crates\/tansy-core\/src\/lib\.rs: no `pub const PROTOCOL_VERSION/,
+      /^crates\/dekto-core\/src\/lib\.rs: no `pub const PROTOCOL_VERSION/,
     );
     const noTable = withFiles({
-      "docs/protocol.md": "# Tansy protocol version 3\n",
+      "docs/protocol.md": "# Dekto protocol version 3\n",
     });
     expect(checkProtocolVersion(noTable).errors).toEqual([
       'docs/protocol.md: no "## Versions" table with one "| N | ..." row per version',
@@ -202,28 +202,28 @@ describe("protocol version", () => {
 });
 
 describe("line citations", () => {
-  it("fails on a Tansy file cited by line, with or without crates/", () => {
+  it("fails on a Dekto file cited by line, with or without crates/", () => {
     const repo = withFiles({
       "docs/notes.md":
-        "See crates/tansy-gpui/src/retained/paint.rs:120.\nAnd `tansy-core/src/tree.rs:9`.\n",
+        "See crates/dekto-gpui/src/retained/paint.rs:120.\nAnd `dekto-core/src/tree.rs:9`.\n",
     });
     expect(checkLineCitations(repo).errors).toEqual([
-      "docs/notes.md:1: crates/tansy-gpui/src/retained/paint.rs:120 cites Tansy code by line number; cite the symbol (`crate::module::Item`) instead",
-      "docs/notes.md:2: tansy-core/src/tree.rs:9 cites Tansy code by line number; cite the symbol (`crate::module::Item`) instead",
+      "docs/notes.md:1: crates/dekto-gpui/src/retained/paint.rs:120 cites Dekto code by line number; cite the symbol (`crate::module::Item`) instead",
+      "docs/notes.md:2: dekto-core/src/tree.rs:9 cites Dekto code by line number; cite the symbol (`crate::module::Item`) instead",
     ]);
   });
 
-  it("allows pinned Zed and registry citations and Tansy files without a line", () => {
+  it("allows pinned Zed and registry citations and Dekto files without a line", () => {
     const repo = withFiles({
       "docs/notes.md":
-        "crates/gpui/src/window.rs:4461, accesskit-0.24.1/src/lib.rs:10, crates/tansy-core/src/tree.rs\n",
+        "crates/gpui/src/window.rs:4461, accesskit-0.24.1/src/lib.rs:10, crates/dekto-core/src/tree.rs\n",
     });
     expect(checkLineCitations(repo).errors).toEqual([]);
   });
 
   it("fails on TypeScript sources cited by line", () => {
     const repo = withFiles({
-      "README.md": "packages/tansy/src/op-emitter.ts:300\n",
+      "README.md": "packages/dekto/src/op-emitter.ts:300\n",
     });
     expect(checkLineCitations(repo).errors).toHaveLength(1);
   });
@@ -278,10 +278,10 @@ describe("links", () => {
   it("fails on an anchor into a non-Markdown file and on a link out of the repo", () => {
     const repo = withFiles({
       "docs/notes.md":
-        "[a](../crates/tansy-core/src/lib.rs#L2) [b](../../outside.md)\n",
+        "[a](../crates/dekto-core/src/lib.rs#L2) [b](../../outside.md)\n",
     });
     expect(checkLinks(repo).errors).toEqual([
-      "docs/notes.md:1: link ../crates/tansy-core/src/lib.rs#L2 has an anchor into a non-Markdown file; cite a symbol instead",
+      "docs/notes.md:1: link ../crates/dekto-core/src/lib.rs#L2 has an anchor into a non-Markdown file; cite a symbol instead",
       "docs/notes.md:1: link ../../outside.md points at ../outside.md, which does not exist",
     ]);
   });
@@ -313,23 +313,23 @@ describe("links", () => {
 describe("stage IDs resolve", () => {
   it("fails on an ID cited in code and explained nowhere under docs/", () => {
     const repo = withFiles({
-      "crates/tansy-core/src/tree.rs": `fn a() {}\n// See ${UNKNOWN}.\n`,
+      "crates/dekto-core/src/tree.rs": `fn a() {}\n// See ${UNKNOWN}.\n`,
     });
     expect(checkStageIdsResolve(repo, ALLOW).errors).toEqual([
-      `crates/tansy-core/src/tree.rs:2: stage ID ${UNKNOWN} is cited in code but explained nowhere under docs/; add it to its component doc or the glossary in docs/decisions/README.md, or drop the citation`,
+      `crates/dekto-core/src/tree.rs:2: stage ID ${UNKNOWN} is cited in code but explained nowhere under docs/; add it to its component doc or the glossary in docs/decisions/README.md, or drop the citation`,
     ]);
   });
 
   it("searches TOML comments and string literals too", () => {
     const repo = withFiles({
       "Cargo.toml": `[workspace]\nmembers = ["a"] # ${OTHER} note\n`,
-      "packages/tansy/src/a.test.ts": `import { test } from "vitest";\n\ntest("bezel (${UNKNOWN})", () => {});\n`,
+      "packages/dekto/src/a.test.ts": `import { test } from "vitest";\n\ntest("bezel (${UNKNOWN})", () => {});\n`,
     });
     expect(
       checkStageIdsResolve(repo, ALLOW).errors.map(
         (error) => error.split(": ", 1)[0],
       ),
-    ).toEqual(["Cargo.toml:2", "packages/tansy/src/a.test.ts:3"]);
+    ).toEqual(["Cargo.toml:2", "packages/dekto/src/a.test.ts:3"]);
   });
 
   it("notes look-alike entries that no longer occur", () => {
@@ -346,24 +346,24 @@ describe("stage IDs resolve", () => {
 describe("AGENTS.md layout", () => {
   it("fails on a crate or docs entry the layout does not name", () => {
     const repo = withFiles({
-      "crates/tansy-list/Cargo.toml": "[package]\n",
+      "crates/dekto-list/Cargo.toml": "[package]\n",
       "docs/host.md": "# Host\n",
     });
     expect(checkAgentsLayout(repo, ALLOW).errors).toEqual([
-      "AGENTS.md: the Layout block must name crates/tansy-list; add a line for it",
+      "AGENTS.md: the Layout block must name crates/dekto-list; add a line for it",
       "AGENTS.md: the Layout block must name docs/host.md; add a line for it",
     ]);
   });
 
   it("only notes pending entries, and notes stale ones", () => {
-    const repo = withFiles({ "crates/tansy-list/Cargo.toml": "[package]\n" });
+    const repo = withFiles({ "crates/dekto-list/Cargo.toml": "[package]\n" });
     const result = checkAgentsLayout(repo, {
       ...ALLOW,
-      layoutPending: ["crates/tansy-list", "docs/decisions/"],
+      layoutPending: ["crates/dekto-list", "docs/decisions/"],
     });
     expect(result.errors).toEqual([]);
     expect(result.notices).toEqual([
-      "AGENTS.md: Layout does not name crates/tansy-list yet (pending in scripts/check-repo.allow.json)",
+      "AGENTS.md: Layout does not name crates/dekto-list yet (pending in scripts/check-repo.allow.json)",
       "scripts/check-repo.allow.json: layoutPending entry docs/decisions is now in AGENTS.md; remove it",
     ]);
   });
@@ -379,20 +379,20 @@ describe("AGENTS.md layout", () => {
 describe("crate boundaries", () => {
   it("fails when another manifest names gpui, even renamed or as a feature", () => {
     const repo = withFiles({
-      "crates/tansy-core/Cargo.toml":
+      "crates/dekto-core/Cargo.toml":
         '[dependencies]\nui = { package = "gpui", version = "1" }\n\n[features]\nx = ["gpui_platform/test-support"]\n',
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([
-      "crates/tansy-core/Cargo.toml:2: gpui names GPUI outside crates/tansy-gpui (AGENTS.md invariant 4); route it through crates/tansy-gpui",
-      "crates/tansy-core/Cargo.toml:5: gpui_platform names GPUI outside crates/tansy-gpui (AGENTS.md invariant 4); route it through crates/tansy-gpui",
+      "crates/dekto-core/Cargo.toml:2: gpui names GPUI outside crates/dekto-gpui (AGENTS.md invariant 4); route it through crates/dekto-gpui",
+      "crates/dekto-core/Cargo.toml:5: gpui_platform names GPUI outside crates/dekto-gpui (AGENTS.md invariant 4); route it through crates/dekto-gpui",
     ]);
   });
 
-  it("fails on rquickjs paths outside tansy-js and gpui paths outside tansy-gpui", () => {
+  it("fails on rquickjs paths outside dekto-js and gpui paths outside dekto-gpui", () => {
     const repo = withFiles({
-      "crates/tansy-gpui/src/js.rs": "fn f(_: rquickjs::Value) {}\n",
-      "crates/tansy-runner/Cargo.toml": '[dependencies]\nrquickjs = "0.14"\n',
-      "crates/tansy-runner/src/main.rs":
+      "crates/dekto-gpui/src/js.rs": "fn f(_: rquickjs::Value) {}\n",
+      "crates/dekto-runner/Cargo.toml": '[dependencies]\nrquickjs = "0.14"\n',
+      "crates/dekto-runner/src/main.rs":
         "extern crate gpui;\nfn main() { gpui::run(); }\n",
     });
     expect(
@@ -400,34 +400,34 @@ describe("crate boundaries", () => {
         error.slice(0, error.indexOf(" names ")),
       ),
     ).toEqual([
-      "crates/tansy-gpui/src/js.rs:1: rquickjs::",
-      "crates/tansy-runner/Cargo.toml:2: rquickjs",
-      "crates/tansy-runner/src/main.rs:1: extern crate gpui",
-      "crates/tansy-runner/src/main.rs:2: gpui::",
+      "crates/dekto-gpui/src/js.rs:1: rquickjs::",
+      "crates/dekto-runner/Cargo.toml:2: rquickjs",
+      "crates/dekto-runner/src/main.rs:1: extern crate gpui",
+      "crates/dekto-runner/src/main.rs:2: gpui::",
     ]);
   });
 
-  it("allows tansy-gpui by name, tansy_gpui paths and manifest comments", () => {
+  it("allows dekto-gpui by name, dekto_gpui paths and manifest comments", () => {
     const repo = withFiles({
-      "crates/tansy-runner/Cargo.toml":
-        '[dependencies]\ntansy-gpui = { path = "../tansy-gpui" } # wraps gpui\n',
-      "crates/tansy-runner/src/main.rs": "fn main() { tansy_gpui::run(); }\n",
+      "crates/dekto-runner/Cargo.toml":
+        '[dependencies]\ndekto-gpui = { path = "../dekto-gpui" } # wraps gpui\n',
+      "crates/dekto-runner/src/main.rs": "fn main() { dekto_gpui::run(); }\n",
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([]);
   });
 
   it("keeps the rquickjs message", () => {
     const repo = withFiles({
-      "crates/tansy-core/src/lib.rs": "use rquickjs::Value;\n",
+      "crates/dekto-core/src/lib.rs": "use rquickjs::Value;\n",
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([
-      "crates/tansy-core/src/lib.rs:1: use rquickjs names the JS engine outside crates/tansy-js (AGENTS.md invariant 5); route it through crates/tansy-js",
+      "crates/dekto-core/src/lib.rs:1: use rquickjs names the JS engine outside crates/dekto-js (AGENTS.md invariant 5); route it through crates/dekto-js",
     ]);
   });
 
   it("fails when another manifest names an HTTP or TLS crate, even renamed or as a feature", () => {
     const repo = withFiles({
-      "crates/tansy-core/Cargo.toml": [
+      "crates/dekto-core/Cargo.toml": [
         "[dependencies]",
         'rustls = "0.23"',
         'tls = { package = "rustls" }',
@@ -440,12 +440,12 @@ describe("crate boundaries", () => {
       ].join("\n"),
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([
-      "crates/tansy-core/Cargo.toml:2: rustls names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
-      "crates/tansy-core/Cargo.toml:3: rustls names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
-      "crates/tansy-core/Cargo.toml:4: rustls_pki_types names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
-      "crates/tansy-core/Cargo.toml:5: ring names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
-      "crates/tansy-core/Cargo.toml:8: ureq names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
-      "crates/tansy-core/Cargo.toml:8: webpki-roots names an HTTP or TLS crate outside crates/tansy-updates (AGENTS.md Layout); route it through crates/tansy-updates",
+      "crates/dekto-core/Cargo.toml:2: rustls names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
+      "crates/dekto-core/Cargo.toml:3: rustls names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
+      "crates/dekto-core/Cargo.toml:4: rustls_pki_types names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
+      "crates/dekto-core/Cargo.toml:5: ring names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
+      "crates/dekto-core/Cargo.toml:8: ureq names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
+      "crates/dekto-core/Cargo.toml:8: webpki-roots names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
     ]);
   });
 
@@ -461,7 +461,7 @@ describe("crate boundaries", () => {
       "ring",
     ];
     const repo = withFiles({
-      "crates/tansy-runner/Cargo.toml": `[dependencies]\n${names.map((name) => `${name} = "1"`).join("\n")}\n`,
+      "crates/dekto-runner/Cargo.toml": `[dependencies]\n${names.map((name) => `${name} = "1"`).join("\n")}\n`,
     });
     expect(
       checkCrateBoundaries(repo).errors.map((error) =>
@@ -469,19 +469,19 @@ describe("crate boundaries", () => {
       ),
     ).toEqual(
       names.map(
-        (name, index) => `crates/tansy-runner/Cargo.toml:${index + 2}: ${name}`,
+        (name, index) => `crates/dekto-runner/Cargo.toml:${index + 2}: ${name}`,
       ),
     );
   });
 
-  it("fails on HTTP or TLS crate paths outside tansy-updates", () => {
+  it("fails on HTTP or TLS crate paths outside dekto-updates", () => {
     const repo = withFiles({
-      "crates/tansy-runner/src/main.rs": [
+      "crates/dekto-runner/src/main.rs": [
         "use webpki_roots::TLS_SERVER_ROOTS;",
         "fn main() { let _ = rustls::ClientConfig::builder(); }",
         "fn get() { ureq_proto::Request::new(); }",
         "extern crate httparse;",
-        "fn roots() { tansy_updates::rustls_pki_types::Der::new(); }",
+        "fn roots() { dekto_updates::rustls_pki_types::Der::new(); }",
         "",
       ].join("\n"),
     });
@@ -490,31 +490,31 @@ describe("crate boundaries", () => {
         error.slice(0, error.indexOf(" names ")),
       ),
     ).toEqual([
-      "crates/tansy-runner/src/main.rs:1: use webpki_roots",
-      "crates/tansy-runner/src/main.rs:2: rustls::",
-      "crates/tansy-runner/src/main.rs:3: ureq_proto::",
-      "crates/tansy-runner/src/main.rs:4: extern crate httparse",
-      "crates/tansy-runner/src/main.rs:5: rustls_pki_types::",
+      "crates/dekto-runner/src/main.rs:1: use webpki_roots",
+      "crates/dekto-runner/src/main.rs:2: rustls::",
+      "crates/dekto-runner/src/main.rs:3: ureq_proto::",
+      "crates/dekto-runner/src/main.rs:4: extern crate httparse",
+      "crates/dekto-runner/src/main.rs:5: rustls_pki_types::",
     ]);
   });
 
-  it("allows HTTP and TLS crates inside tansy-updates and feature forwards to it", () => {
+  it("allows HTTP and TLS crates inside dekto-updates and feature forwards to it", () => {
     const repo = withFiles({
-      "crates/tansy-updates/Cargo.toml":
+      "crates/dekto-updates/Cargo.toml":
         '[dependencies]\nureq = "3"\nrustls = { version = "0.23", features = ["ring"] }\nwebpki-roots = "1"\n',
-      "crates/tansy-updates/src/https.rs":
+      "crates/dekto-updates/src/https.rs":
         'use webpki_roots::TLS_SERVER_ROOTS;\nfn f() { rustls::crypto::ring::default_provider(); ureq::get(""); }\n',
-      "crates/tansy-runner/Cargo.toml":
-        '[dependencies]\ntansy-updates = { path = "../tansy-updates" } # wraps ureq\n\n[features]\nx = ["tansy-updates/test-support"]\n',
+      "crates/dekto-runner/Cargo.toml":
+        '[dependencies]\ndekto-updates = { path = "../dekto-updates" } # wraps ureq\n\n[features]\nx = ["dekto-updates/test-support"]\n',
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([]);
   });
 
   it("allows names that only contain an HTTP or TLS crate and the word ring in Rust", () => {
     const repo = withFiles({
-      "crates/tansy-runner/Cargo.toml":
+      "crates/dekto-runner/Cargo.toml":
         '[dependencies]\nnot-rustls-x = "1"\nmyureq = "1"\nfocus_ring = "1"\nringbuf = "1"\n',
-      "crates/tansy-gpui/src/focus.rs": [
+      "crates/dekto-gpui/src/focus.rs": [
         "mod ring;",
         "use my_rustls::Config;",
         "fn f(ring: Hsla) { ring::paint(ring); notureq::get(); String::new(); }",
@@ -525,23 +525,23 @@ describe("crate boundaries", () => {
   });
 });
 
-describe("tansy-module dependencies", () => {
-  const manifest = "crates/tansy-module/Cargo.toml";
-  const head = '[package]\nname = "tansy-module"\n\n';
+describe("dekto-module dependencies", () => {
+  const manifest = "crates/dekto-module/Cargo.toml";
+  const head = '[package]\nname = "dekto-module"\n\n';
 
-  it("fails on tansy-core, tansy-gpui or tansy-js in any dependency table, however named", () => {
+  it("fails on dekto-core, dekto-gpui or dekto-js in any dependency table, however named", () => {
     const repo = withFiles({
       [manifest]: [
         head,
         "[dependencies]",
-        "tansy-core.workspace = true",
-        'core = { package = "tansy-core", version = "0.1" }',
+        "dekto-core.workspace = true",
+        'core = { package = "dekto-core", version = "0.1" }',
         "[dev-dependencies]",
-        'tansy-gpui = { path = "../tansy-gpui", features = ["test-support"] }',
+        'dekto-gpui = { path = "../dekto-gpui", features = ["test-support"] }',
         "[build-dependencies]",
-        'engine = { path = "../tansy-js" }',
+        'engine = { path = "../dekto-js" }',
         "[features]",
-        'serde = ["tansy_core/serde"]',
+        'serde = ["dekto_core/serde"]',
         "",
       ].join("\n"),
     });
@@ -550,12 +550,12 @@ describe("tansy-module dependencies", () => {
         error.slice(0, error.indexOf(" is a ")),
       ),
     ).toEqual([
-      `${manifest}:6: tansy-core`,
-      `${manifest}:7: tansy-core`,
-      `${manifest}:9: tansy-gpui`,
-      `${manifest}:9: tansy-gpui`,
-      `${manifest}:11: tansy-js`,
-      `${manifest}:13: tansy_core`,
+      `${manifest}:6: dekto-core`,
+      `${manifest}:7: dekto-core`,
+      `${manifest}:9: dekto-gpui`,
+      `${manifest}:9: dekto-gpui`,
+      `${manifest}:11: dekto-js`,
+      `${manifest}:13: dekto_core`,
     ]);
   });
 
@@ -564,16 +564,16 @@ describe("tansy-module dependencies", () => {
       [manifest]: `${head}[dev-dependencies]\ngpui_platform.workspace = true\nrquickjs = "0.11"\n`,
     });
     expect(checkModuleDependencies(repo).errors).toEqual([
-      `${manifest}:5: gpui_platform is a dependency tansy-module must not have (AGENTS.md Layout: no engine, GPUI or tansy-core dependency); an app's runner crate builds its modules against tansy-module alone`,
-      `${manifest}:6: rquickjs is a dependency tansy-module must not have (AGENTS.md Layout: no engine, GPUI or tansy-core dependency); an app's runner crate builds its modules against tansy-module alone`,
+      `${manifest}:5: gpui_platform is a dependency dekto-module must not have (AGENTS.md Layout: no engine, GPUI or dekto-core dependency); an app's runner crate builds its modules against dekto-module alone`,
+      `${manifest}:6: rquickjs is a dependency dekto-module must not have (AGENTS.md Layout: no engine, GPUI or dekto-core dependency); an app's runner crate builds its modules against dekto-module alone`,
     ]);
   });
 
   it("allows other crates, comments and the crate's own name", () => {
     const repo = withFiles({
-      [manifest]: `${head}[dependencies]\nthiserror.workspace = true # unlike tansy-core\ntansy-modules-extra = "1"\nmy-tansy-js = "1"\n`,
-      "crates/tansy-runner/Cargo.toml":
-        '[dependencies]\ntansy-core = { path = "../tansy-core" }\n',
+      [manifest]: `${head}[dependencies]\nthiserror.workspace = true # unlike dekto-core\ndekto-modules-extra = "1"\nmy-dekto-js = "1"\n`,
+      "crates/dekto-runner/Cargo.toml":
+        '[dependencies]\ndekto-core = { path = "../dekto-core" }\n',
     });
     expect(checkModuleDependencies(repo).errors).toEqual([]);
   });
@@ -588,16 +588,16 @@ describe("tansy-module dependencies", () => {
 });
 
 describe("GPUI-free list modules", () => {
-  const index = "crates/tansy-gpui/src/retained/list_index.rs";
+  const index = "crates/dekto-gpui/src/retained/list_index.rs";
 
   it("fails when a list module or a file in its directory names GPUI", () => {
     const repo = withFiles({
-      [index]: "use tansy_core::NodeId;\nuse gpui::Pixels;\n",
-      "crates/tansy-gpui/src/retained/list_anchor/tests.rs":
+      [index]: "use dekto_core::NodeId;\nuse gpui::Pixels;\n",
+      "crates/dekto-gpui/src/retained/list_anchor/tests.rs":
         "fn edge(_: gpui::Bounds<f32>) {}\n",
     });
     expect(checkGpuiFreeModules(repo).errors).toEqual([
-      "crates/tansy-gpui/src/retained/list_anchor/tests.rs:1: gpui:: names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs",
+      "crates/dekto-gpui/src/retained/list_anchor/tests.rs:1: gpui:: names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs",
       `${index}:2: use gpui names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs`,
     ]);
   });
@@ -606,8 +606,8 @@ describe("GPUI-free list modules", () => {
     const repo = withFiles({
       [index]:
         '// Unlike gpui::Pixels, rows are plain numbers.\nconst NOTE: &str = "use gpui::px";\n',
-      "crates/tansy-gpui/src/retained/list.rs": "use gpui::Pixels;\n",
-      "crates/tansy-gpui/src/retained/list_indexes.rs": "use gpui::Pixels;\n",
+      "crates/dekto-gpui/src/retained/list.rs": "use gpui::Pixels;\n",
+      "crates/dekto-gpui/src/retained/list_indexes.rs": "use gpui::Pixels;\n",
     });
     expect(checkGpuiFreeModules(repo).errors).toEqual([]);
   });
@@ -626,11 +626,11 @@ describe("file sizes", () => {
 
   it("fails on an unlisted file over the limit and allows one at it", () => {
     const repo = withFiles({
-      "crates/tansy-core/src/big.rs": lines(limit + 1),
-      "packages/tansy/src/edge.ts": lines(limit),
+      "crates/dekto-core/src/big.rs": lines(limit + 1),
+      "packages/dekto/src/edge.ts": lines(limit),
     });
     expect(checkFileSizes(repo, ALLOW).errors).toEqual([
-      `crates/tansy-core/src/big.rs: ${limit + 1} lines, over the ${limit}-line limit; split it (the allowlist in scripts/check-repo.allow.json is only for files that were already over)`,
+      `crates/dekto-core/src/big.rs: ${limit + 1} lines, over the ${limit}-line limit; split it (the allowlist in scripts/check-repo.allow.json is only for files that were already over)`,
     ]);
   });
 
@@ -649,23 +649,23 @@ describe("file sizes", () => {
 
   it("only notes a listed file that shrank, fell under the limit or went away", () => {
     const repo = withFiles({
-      "crates/tansy-core/src/a.rs": lines(limit + 5),
-      "crates/tansy-core/src/b.rs": lines(10),
+      "crates/dekto-core/src/a.rs": lines(limit + 5),
+      "crates/dekto-core/src/b.rs": lines(10),
     });
     const allow = {
       ...ALLOW,
       fileSize: {
-        "crates/tansy-core/src/a.rs": limit + 8,
-        "crates/tansy-core/src/b.rs": limit + 8,
-        "crates/tansy-core/src/c.rs": limit + 8,
+        "crates/dekto-core/src/a.rs": limit + 8,
+        "crates/dekto-core/src/b.rs": limit + 8,
+        "crates/dekto-core/src/c.rs": limit + 8,
       },
     };
     const result = checkFileSizes(repo, allow);
     expect(result.errors).toEqual([]);
     expect(result.notices).toEqual([
-      `crates/tansy-core/src/a.rs: shrank to ${limit + 5} lines; lower its entry in scripts/check-repo.allow.json from ${limit + 8}`,
-      "crates/tansy-core/src/b.rs: 10 lines, under the limit now; remove it from scripts/check-repo.allow.json",
-      "crates/tansy-core/src/c.rs: listed in scripts/check-repo.allow.json but gone; remove it",
+      `crates/dekto-core/src/a.rs: shrank to ${limit + 5} lines; lower its entry in scripts/check-repo.allow.json from ${limit + 8}`,
+      "crates/dekto-core/src/b.rs: 10 lines, under the limit now; remove it from scripts/check-repo.allow.json",
+      "crates/dekto-core/src/c.rs: listed in scripts/check-repo.allow.json but gone; remove it",
     ]);
   });
 
@@ -679,7 +679,7 @@ describe("file sizes", () => {
   });
 });
 
-describe("tansy-gpui test hooks", () => {
+describe("dekto-gpui test hooks", () => {
   const hooks = (cfgTest, testCount) => ({
     ...ALLOW,
     gpuiTestHooks: { cfgTest, testCount },
@@ -687,20 +687,20 @@ describe("tansy-gpui test hooks", () => {
 
   it("fails over a ceiling and names the files with the most hooks", () => {
     const repo = withFiles({
-      "crates/tansy-gpui/src/a.rs":
+      "crates/dekto-gpui/src/a.rs":
         "#[cfg(test)]\nmod x;\n#[cfg(\n    test\n)]\nfn y() { test_count!(self.y); }\n",
-      "crates/tansy-gpui/src/b.rs": "#[cfg(test)]\nuse z;\n",
+      "crates/dekto-gpui/src/b.rs": "#[cfg(test)]\nuse z;\n",
     });
     expect(checkTestHooks(repo, hooks(2, 0)).errors).toEqual([
-      'crates/tansy-gpui/src: 3 #[cfg(test)] attributes in production files, over the ceiling of 2 in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: crates/tansy-gpui/src/a.rs 2, crates/tansy-gpui/src/b.rs 1',
-      'crates/tansy-gpui/src: 1 test_count! call sites in production files, over the ceiling of 0 in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: crates/tansy-gpui/src/a.rs 1',
+      'crates/dekto-gpui/src: 3 #[cfg(test)] attributes in production files, over the ceiling of 2 in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: crates/dekto-gpui/src/a.rs 2, crates/dekto-gpui/src/b.rs 1',
+      'crates/dekto-gpui/src: 1 test_count! call sites in production files, over the ceiling of 0 in scripts/check-repo.allow.json; move the test code into a test file (docs/gpui/README.md "Test hooks in production files"). Most: crates/dekto-gpui/src/a.rs 1',
     ]);
   });
 
   it("skips comments, strings, macro bodies, any(test) gates and test files", () => {
     const hooked = "#[cfg(test)]\nfn f() { test_count!(self.f); }\n";
     const repo = withFiles({
-      "crates/tansy-gpui/src/lib.rs": [
+      "crates/dekto-gpui/src/lib.rs": [
         "// #[cfg(test)] and test_count!(x) in a comment",
         'const A: &str = "#[cfg(test)] test_count!(x)";',
         '#[cfg(any(test, feature = "test-support"))]',
@@ -709,11 +709,11 @@ describe("tansy-gpui test hooks", () => {
         "}",
         "",
       ].join("\n"),
-      "crates/tansy-gpui/src/tests/a.rs": hooked,
-      "crates/tansy-gpui/src/retained/tests.rs": hooked,
-      "crates/tansy-gpui/src/retained/list/oracle_tests.rs": hooked,
-      "crates/tansy-gpui/src/test_support/headless.rs": hooked,
-      "crates/tansy-core/src/tree.rs": hooked,
+      "crates/dekto-gpui/src/tests/a.rs": hooked,
+      "crates/dekto-gpui/src/retained/tests.rs": hooked,
+      "crates/dekto-gpui/src/retained/list/oracle_tests.rs": hooked,
+      "crates/dekto-gpui/src/test_support/headless.rs": hooked,
+      "crates/dekto-core/src/tree.rs": hooked,
     });
     const result = checkTestHooks(repo, ALLOW);
     expect(result.errors).toEqual([]);
@@ -726,12 +726,12 @@ describe("tansy-gpui test hooks", () => {
     const result = checkTestHooks(repoOf(GOOD), hooks(4, 0));
     expect(result.errors).toEqual([]);
     expect(result.notices).toEqual([
-      "crates/tansy-gpui/src: 0 #[cfg(test)] attributes in production files; lower gpuiTestHooks.cfgTest in scripts/check-repo.allow.json from 4",
+      "crates/dekto-gpui/src: 0 #[cfg(test)] attributes in production files; lower gpuiTestHooks.cfgTest in scripts/check-repo.allow.json from 4",
     ]);
     const { gpuiTestHooks: _, ...unlisted } = ALLOW;
     expect(checkTestHooks(repoOf(GOOD), unlisted).errors).toEqual([
-      "scripts/check-repo.allow.json: gpuiTestHooks.cfgTest must be the ceiling for #[cfg(test)] attributes in tansy-gpui production files (0 today)",
-      "scripts/check-repo.allow.json: gpuiTestHooks.testCount must be the ceiling for test_count! call sites in tansy-gpui production files (0 today)",
+      "scripts/check-repo.allow.json: gpuiTestHooks.cfgTest must be the ceiling for #[cfg(test)] attributes in dekto-gpui production files (0 today)",
+      "scripts/check-repo.allow.json: gpuiTestHooks.testCount must be the ceiling for test_count! call sites in dekto-gpui production files (0 today)",
     ]);
   });
 });
@@ -739,25 +739,25 @@ describe("tansy-gpui test hooks", () => {
 describe("test crate roots", () => {
   it("fails on a crate root whose inner attributes lack #![cfg(test)]", () => {
     const repo = withFiles({
-      "crates/tansy-core/tests/tree.rs":
-        '//! Tree tests.\n#![cfg(feature = "serde")]\nuse tansy_core::Tree;\n',
-      "crates/tansy-gpui/tests/memory/main.rs":
+      "crates/dekto-core/tests/tree.rs":
+        '//! Tree tests.\n#![cfg(feature = "serde")]\nuse dekto_core::Tree;\n',
+      "crates/dekto-gpui/tests/memory/main.rs":
         "/* #![cfg(test)] */\n#[test]\nfn bounded() {}\n",
     });
     expect(checkTestCrateRoots(repo).errors).toEqual([
-      "crates/tansy-core/tests/tree.rs: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code",
-      "crates/tansy-gpui/tests/memory/main.rs: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code",
+      "crates/dekto-core/tests/tree.rs: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code",
+      "crates/dekto-gpui/tests/memory/main.rs: an integration test crate root must open with #![cfg(test)] (after comments and other inner attributes), so clippy reads it as test code",
     ]);
   });
 
   it("reads past comments and a feature gate, and skips files that are not roots", () => {
     const repo = withFiles({
-      "crates/tansy-core/tests/tree.rs":
-        '// Licence.\n//! Tree tests.\n\n#![cfg(feature = "serde")]\n// Clippy reads the crate as test code.\n#! [ cfg( test ) ]\nuse tansy_core::Tree;\n',
-      "crates/tansy-core/tests/integration/main.rs":
+      "crates/dekto-core/tests/tree.rs":
+        '// Licence.\n//! Tree tests.\n\n#![cfg(feature = "serde")]\n// Clippy reads the crate as test code.\n#! [ cfg( test ) ]\nuse dekto_core::Tree;\n',
+      "crates/dekto-core/tests/integration/main.rs":
         "#![cfg(test)]\nmod support;\n",
-      "crates/tansy-core/tests/integration/support.rs": "pub fn id() {}\n",
-      "crates/tansy-gpui/src/tests/list.rs": "#[test]\nfn rows() {}\n",
+      "crates/dekto-core/tests/integration/support.rs": "pub fn id() {}\n",
+      "crates/dekto-gpui/src/tests/list.rs": "#[test]\nfn rows() {}\n",
     });
     const result = checkTestCrateRoots(repo);
     expect(result.errors).toEqual([]);
@@ -815,7 +815,7 @@ describe("fixture versions", () => {
         ],
       }),
       "fixtures/protocol/README.md": '`{ "batch": { "version": 3 } }`\n',
-      "packages/tansy/package.json": '{ "version": "0.0.0" }\n',
+      "packages/dekto/package.json": '{ "version": "0.0.0" }\n',
     });
     const result = checkFixtureVersions(repo);
     expect(result.errors).toEqual([]);
@@ -836,29 +836,29 @@ describe("duplicate test helpers", () => {
 
   it(`reports a helper copied into three test files${DUPLICATES_FAIL ? "" : " (report-only)"}`, () => {
     const repo = withFiles({
-      "crates/tansy-core/tests/a.rs": rustHelper("one"),
-      "crates/tansy-core/tests/b.rs": rustHelper("two"),
-      "crates/tansy-gpui/src/tests/c.rs": `${rustHelper("three").replace("    NodeId", "NodeId")}`,
-      "crates/tansy-core/src/not_a_test.rs": rustHelper("four"),
+      "crates/dekto-core/tests/a.rs": rustHelper("one"),
+      "crates/dekto-core/tests/b.rs": rustHelper("two"),
+      "crates/dekto-gpui/src/tests/c.rs": `${rustHelper("three").replace("    NodeId", "NodeId")}`,
+      "crates/dekto-core/src/not_a_test.rs": rustHelper("four"),
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
     const reported = DUPLICATES_FAIL ? result.errors : result.notices;
     expect(reported).toEqual([
-      "crates/tansy-core/tests/a.rs: fn id has the same body in 3 test files (crates/tansy-core/tests/a.rs, crates/tansy-core/tests/b.rs, crates/tansy-gpui/src/tests/c.rs); move it into a shared test-support module",
+      "crates/dekto-core/tests/a.rs: fn id has the same body in 3 test files (crates/dekto-core/tests/a.rs, crates/dekto-core/tests/b.rs, crates/dekto-gpui/src/tests/c.rs); move it into a shared test-support module",
     ]);
   });
 
   it("counts `<topic>_tests.rs` files as test files", () => {
     const repo = withFiles({
-      "crates/tansy-core/tests/a.rs": rustHelper("one"),
-      "crates/tansy-core/tests/b.rs": rustHelper("two"),
-      "crates/tansy-gpui/src/retained/list/sticky_tests.rs":
+      "crates/dekto-core/tests/a.rs": rustHelper("one"),
+      "crates/dekto-core/tests/b.rs": rustHelper("two"),
+      "crates/dekto-gpui/src/retained/list/sticky_tests.rs":
         rustHelper("three"),
-      "crates/tansy-core/src/contests.rs": rustHelper("not a test file"),
+      "crates/dekto-core/src/contests.rs": rustHelper("not a test file"),
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
     expect([...result.errors, ...result.notices]).toEqual([
-      "crates/tansy-core/tests/a.rs: fn id has the same body in 3 test files (crates/tansy-core/tests/a.rs, crates/tansy-core/tests/b.rs, crates/tansy-gpui/src/retained/list/sticky_tests.rs); move it into a shared test-support module",
+      "crates/dekto-core/tests/a.rs: fn id has the same body in 3 test files (crates/dekto-core/tests/a.rs, crates/dekto-core/tests/b.rs, crates/dekto-gpui/src/retained/list/sticky_tests.rs); move it into a shared test-support module",
     ]);
     // The good tree adds one test file; the look-alike is not counted.
     expect(result.summary).toMatch(/^1 copied groups in 4 test files/);
@@ -866,15 +866,15 @@ describe("duplicate test helpers", () => {
 
   it("counts files under `test_support/` as test files", () => {
     const repo = withFiles({
-      "crates/tansy-core/tests/a.rs": rustHelper("one"),
-      "crates/tansy-core/tests/b.rs": rustHelper("two"),
-      "crates/tansy-gpui/src/test_support/headless.rs": rustHelper("three"),
-      "crates/tansy-gpui/src/my_test_support/shapes.rs":
+      "crates/dekto-core/tests/a.rs": rustHelper("one"),
+      "crates/dekto-core/tests/b.rs": rustHelper("two"),
+      "crates/dekto-gpui/src/test_support/headless.rs": rustHelper("three"),
+      "crates/dekto-gpui/src/my_test_support/shapes.rs":
         rustHelper("not a test file"),
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
     expect([...result.errors, ...result.notices]).toEqual([
-      "crates/tansy-core/tests/a.rs: fn id has the same body in 3 test files (crates/tansy-core/tests/a.rs, crates/tansy-core/tests/b.rs, crates/tansy-gpui/src/test_support/headless.rs); move it into a shared test-support module",
+      "crates/dekto-core/tests/a.rs: fn id has the same body in 3 test files (crates/dekto-core/tests/a.rs, crates/dekto-core/tests/b.rs, crates/dekto-gpui/src/test_support/headless.rs); move it into a shared test-support module",
     ]);
     // The good tree adds one test file; the look-alike is not counted.
     expect(result.summary).toMatch(/^1 copied groups in 4 test files/);
@@ -885,8 +885,8 @@ describe("duplicate test helpers", () => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is TypeScript source holding a template literal
       "function realm(options: { a: number }): Promise<{ b: string }> {\n  return `${options.a}}`;\n}\n";
     const repo = withFiles({
-      "packages/tansy/src/a.test.ts": helper,
-      "packages/tansy/src/b.test.ts": `// copy\n${helper}`,
+      "packages/dekto/src/a.test.ts": helper,
+      "packages/dekto/src/b.test.ts": `// copy\n${helper}`,
       "examples/gallery/src/c.test.tsx": helper.replace("  return", "return"),
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
@@ -898,12 +898,12 @@ describe("duplicate test helpers", () => {
 
   it("does not report two copies, different bodies or allowlisted names", () => {
     const repo = withFiles({
-      "crates/tansy-core/tests/a.rs": rustHelper("one"),
-      "crates/tansy-core/tests/b.rs": rustHelper("two"),
-      "crates/tansy-core/tests/c.rs": rustHelper("three").replace('"{"', '"["'),
-      "packages/tansy/src/a.test.ts": "function batch() { return 1; }\n",
-      "packages/tansy/src/b.test.ts": "function batch() { return 1; }\n",
-      "packages/tansy/src/c.test.ts": "function batch() { return 1; }\n",
+      "crates/dekto-core/tests/a.rs": rustHelper("one"),
+      "crates/dekto-core/tests/b.rs": rustHelper("two"),
+      "crates/dekto-core/tests/c.rs": rustHelper("three").replace('"{"', '"["'),
+      "packages/dekto/src/a.test.ts": "function batch() { return 1; }\n",
+      "packages/dekto/src/b.test.ts": "function batch() { return 1; }\n",
+      "packages/dekto/src/c.test.ts": "function batch() { return 1; }\n",
     });
     const result = checkDuplicateHelpers(repo, {
       ...ALLOW,
@@ -916,12 +916,12 @@ describe("duplicate test helpers", () => {
     const observer =
       "impl Observer for Recorder {\n    fn focus_moved(&mut self, _: NodeId) {}\n}\n";
     const repo = withFiles({
-      "crates/tansy-gpui/src/retained/a11y/tests.rs": observer,
-      "crates/tansy-gpui/src/retained/a11y/semantics_tests.rs": observer,
-      "crates/tansy-gpui/src/tests/outline_a11y.rs": observer,
-      "packages/tansy/src/a.test.ts": "function noop() {}\n",
-      "packages/tansy/src/b.test.ts": "function noop() {\n}\n",
-      "packages/tansy/src/c.test.ts": "function noop() { }\n",
+      "crates/dekto-gpui/src/retained/a11y/tests.rs": observer,
+      "crates/dekto-gpui/src/retained/a11y/semantics_tests.rs": observer,
+      "crates/dekto-gpui/src/tests/outline_a11y.rs": observer,
+      "packages/dekto/src/a.test.ts": "function noop() {}\n",
+      "packages/dekto/src/b.test.ts": "function noop() {\n}\n",
+      "packages/dekto/src/c.test.ts": "function noop() { }\n",
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
     expect([...result.errors, ...result.notices]).toEqual([]);
@@ -931,49 +931,49 @@ describe("duplicate test helpers", () => {
     const method = (header) =>
       `${header} {\n    fn take_events(&mut self) -> Vec<Event> {\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n`;
     const different = withFiles({
-      "crates/tansy-gpui/src/test_support/headless.rs": method("impl Headless"),
-      "crates/tansy-gpui/src/tests/layer_motion.rs": method("impl View"),
-      "crates/tansy-gpui/src/tests/typing.rs": method("impl Harness"),
+      "crates/dekto-gpui/src/test_support/headless.rs": method("impl Headless"),
+      "crates/dekto-gpui/src/tests/layer_motion.rs": method("impl View"),
+      "crates/dekto-gpui/src/tests/typing.rs": method("impl Harness"),
     });
     const kept = checkDuplicateHelpers(different, ALLOW);
     expect([...kept.errors, ...kept.notices]).toEqual([]);
     // The same `impl` type, under other generics or a `where` clause, still counts as
     // one copied helper.
     const same = withFiles({
-      "crates/tansy-gpui/src/tests/a.rs": method("impl Harness"),
-      "crates/tansy-gpui/src/tests/b.rs": method(
+      "crates/dekto-gpui/src/tests/a.rs": method("impl Harness"),
+      "crates/dekto-gpui/src/tests/b.rs": method(
         "#[cfg(test)]\nimpl<'a> Harness where Self: 'a",
       ),
-      "crates/tansy-gpui/src/tests/c.rs": `fn other() -> impl Fn() { || {} }\n${method("impl Harness")}`,
+      "crates/dekto-gpui/src/tests/c.rs": `fn other() -> impl Fn() { || {} }\n${method("impl Harness")}`,
     });
     const copied = checkDuplicateHelpers(same, ALLOW);
     expect([...copied.errors, ...copied.notices]).toEqual([
-      "crates/tansy-gpui/src/tests/a.rs: fn take_events has the same body in 3 test files (crates/tansy-gpui/src/tests/a.rs, crates/tansy-gpui/src/tests/b.rs, crates/tansy-gpui/src/tests/c.rs); move it into a shared test-support module",
+      "crates/dekto-gpui/src/tests/a.rs: fn take_events has the same body in 3 test files (crates/dekto-gpui/src/tests/a.rs, crates/dekto-gpui/src/tests/b.rs, crates/dekto-gpui/src/tests/c.rs); move it into a shared test-support module",
     ]);
   });
   it("groups a trait-impl method with the same trait's, whatever the type", () => {
     const guard = (header) =>
       `${header} {\n    fn drop(&mut self) {\n        let _ = std::fs::remove_dir_all(&self.0);\n    }\n}\n`;
     const repo = withFiles({
-      "crates/tansy-gpui/tests/image_loading.rs": guard(
+      "crates/dekto-gpui/tests/image_loading.rs": guard(
         "impl Drop for TestRoot",
       ),
-      "crates/tansy-runner/src/tests.rs": guard(
+      "crates/dekto-runner/src/tests.rs": guard(
         "impl Drop for ImageTestDirectory",
       ),
-      "crates/tansy-runner/tests/dev.rs": guard(
+      "crates/dekto-runner/tests/dev.rs": guard(
         "#[cfg(test)]\nimpl<'a> Drop for Directory<'a> where Self: 'a",
       ),
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
     expect([...result.errors, ...result.notices]).toEqual([
-      "crates/tansy-gpui/tests/image_loading.rs: fn drop has the same body in 3 test files (crates/tansy-gpui/tests/image_loading.rs, crates/tansy-runner/src/tests.rs, crates/tansy-runner/tests/dev.rs); move it into a shared test-support module",
+      "crates/dekto-gpui/tests/image_loading.rs: fn drop has the same body in 3 test files (crates/dekto-gpui/tests/image_loading.rs, crates/dekto-runner/src/tests.rs, crates/dekto-runner/tests/dev.rs); move it into a shared test-support module",
     ]);
     // Another trait's method of the same name and body is a different helper.
     const other = withFiles({
-      "crates/tansy-gpui/tests/a.rs": guard("impl Drop for TestRoot"),
-      "crates/tansy-gpui/tests/b.rs": guard("impl Drop for Directory"),
-      "crates/tansy-gpui/tests/c.rs": guard("impl Cleanup for TestRoot"),
+      "crates/dekto-gpui/tests/a.rs": guard("impl Drop for TestRoot"),
+      "crates/dekto-gpui/tests/b.rs": guard("impl Drop for Directory"),
+      "crates/dekto-gpui/tests/c.rs": guard("impl Cleanup for TestRoot"),
     });
     const kept = checkDuplicateHelpers(other, ALLOW);
     expect([...kept.errors, ...kept.notices]).toEqual([]);
@@ -983,21 +983,21 @@ describe("duplicate test helpers", () => {
     const method = (header) =>
       `${header} {\n    fn handler<R>(&mut self, call: impl FnOnce(&mut Surface) -> R) -> R {\n        let entity = self.entity.clone();\n        self.cx\n            .update(|_, cx| entity.update(cx, |surface, _| call(surface)))\n    }\n}\n`;
     const repo = withFiles({
-      "crates/tansy-gpui/src/tests/composition.rs": method("impl Pair"),
-      "crates/tansy-gpui/src/tests/multiline_scroll.rs": method("impl Harness"),
-      "crates/tansy-gpui/src/tests/typing.rs": method("impl Field"),
+      "crates/dekto-gpui/src/tests/composition.rs": method("impl Pair"),
+      "crates/dekto-gpui/src/tests/multiline_scroll.rs": method("impl Harness"),
+      "crates/dekto-gpui/src/tests/typing.rs": method("impl Field"),
     });
     const result = checkDuplicateHelpers(repo, ALLOW);
     expect([...result.errors, ...result.notices]).toEqual([
-      "crates/tansy-gpui/src/tests/composition.rs: fn handler has the same body in 3 test files (crates/tansy-gpui/src/tests/composition.rs, crates/tansy-gpui/src/tests/multiline_scroll.rs, crates/tansy-gpui/src/tests/typing.rs); move it into a shared test-support module",
+      "crates/dekto-gpui/src/tests/composition.rs: fn handler has the same body in 3 test files (crates/dekto-gpui/src/tests/composition.rs, crates/dekto-gpui/src/tests/multiline_scroll.rs, crates/dekto-gpui/src/tests/typing.rs); move it into a shared test-support module",
     ]);
     // A comment line in the body does not make a one-line body several lines long.
     const commented = withFiles({
-      "crates/tansy-gpui/src/test_support/headless.rs":
+      "crates/dekto-gpui/src/test_support/headless.rs":
         "impl Headless {\n    fn take_events(&mut self) -> Vec<Event> {\n        // Oldest first.\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n",
-      "crates/tansy-gpui/src/tests/layer_motion.rs":
+      "crates/dekto-gpui/src/tests/layer_motion.rs":
         "impl View {\n    fn take_events(&mut self) -> Vec<Event> {\n        std::mem::take(&mut *self.events.borrow_mut())\n    }\n}\n",
-      "crates/tansy-gpui/src/tests/typing.rs":
+      "crates/dekto-gpui/src/tests/typing.rs":
         "impl Field {\n    fn take_events(&mut self) -> Vec<Event> { std::mem::take(&mut *self.events.borrow_mut()) }\n}\n",
     });
     const kept = checkDuplicateHelpers(commented, ALLOW);
@@ -1008,24 +1008,24 @@ describe("duplicate test helpers", () => {
 describe("stage tags in comments", () => {
   it("does not count IDs inside strings, raw strings, templates or regexes", () => {
     const repo = withFiles({
-      "crates/tansy-core/src/tree.rs": `const A: &str = "// ${UNKNOWN}";\nconst B: &str = r#"/* ${UNKNOWN} */"#;\nfn c<'a>(x: &'a u8) -> char { '"' }\n// ${OTHER}\n`,
-      "packages/tansy/src/a.ts": `const a = \`x \${'}'} // ${UNKNOWN} \${\`/* ${UNKNOWN} */\`}\`;\nconst b = /\\/\\/ ${UNKNOWN}/;\n`,
+      "crates/dekto-core/src/tree.rs": `const A: &str = "// ${UNKNOWN}";\nconst B: &str = r#"/* ${UNKNOWN} */"#;\nfn c<'a>(x: &'a u8) -> char { '"' }\n// ${OTHER}\n`,
+      "packages/dekto/src/a.ts": `const a = \`x \${'}'} // ${UNKNOWN} \${\`/* ${UNKNOWN} */\`}\`;\nconst b = /\\/\\/ ${UNKNOWN}/;\n`,
     });
     expect(countStageTags(repo, ALLOW).summary).toBe(
-      "2 (report-only): crates/tansy-core 2",
+      "2 (report-only): crates/dekto-core 2",
     );
   });
 
   it("counts IDs in comments by crate or package and never fails", () => {
     const repo = withFiles({
-      "crates/tansy-gpui/src/a.rs":
+      "crates/dekto-gpui/src/a.rs":
         '// CUA-4 and CUA-4, UTF-8 too\nconst A: &str = "CUA-4";\n',
-      "packages/tansy/src/a.ts": "// CUA-4\n",
+      "packages/dekto/src/a.ts": "// CUA-4\n",
     });
     const result = countStageTags(repo, ALLOW);
     expect(result.errors).toEqual([]);
     expect(result.summary).toBe(
-      "4 (report-only): crates/tansy-gpui 2, crates/tansy-core 1, packages/tansy 1",
+      "4 (report-only): crates/dekto-gpui 2, crates/dekto-core 1, packages/dekto 1",
     );
   });
 });

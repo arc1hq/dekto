@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   List,
   Modal,
@@ -7,7 +6,8 @@ import {
   StyleSheet,
   Text,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 
 const toolbarTools = [

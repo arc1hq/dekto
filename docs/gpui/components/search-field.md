@@ -1,6 +1,6 @@
 # SearchField
 
-`SearchField` (`packages/tansy/src/search-field.ts`) is a single-line search input like
+`SearchField` (`packages/dekto/src/search-field.ts`) is a single-line search input like
 NSSearchField: a TextInput with `accessibilityRole: "searchbox"`, a decorative magnifier
 and a clear button, inside a rounded bezel. It is JS only; editing, caret, focus ring
 and inks are the native [text input](text-input.md)'s.
@@ -29,18 +29,18 @@ The bezel stays the TextInput's parent, so the native text-field ring surrounds 
 AppKit measurements come from an offscreen NSSearchField drawn at 4× in Light and Dark
 (macOS 26.5.1; both give the same geometry). At regular size, `fittingSize` and
 `sizeToFit` height is 24, the same as NSComboBox's and NSTextField's; at small size with
-the small system font it is 22, but Tansy exposes no control size. The bezel line draws
+the small system font it is 22, but Dekto exposes no control size. The bezel line draws
 from 1 pt outside the frame, so it is 26 pt tall; forced to a 22 pt frame, AppKit draws
 a 24 pt bezel. From the drawn left edge, at regular size:
 
-| Part                             | AppKit                                                | Tansy                                                                             |
+| Part                             | AppKit                                                | Dekto                                                                             |
 | -------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Magnifier ink                    | 12.5 × 12.5 pt from x 8.5                             | emoji `🔍︎` at 10 pt: 12.5 pt ink from 1 + 6.75 + 0.75                              |
 | Text pen (value and placeholder) | x 25 (`searchTextRect` 22 + 2 in the frame)           | 1 + 6.75 + 14 advance + 3.25 gap                                                  |
 | Cap-height centre                | 0.25 to 0.375 pt below the bezel centre               | input centred, `top: 0.5` (as ComboBox)                                           |
 | Cancel ink                       | 13 × 13 pt, ending 6.5 pt inside the drawn right edge | `⊗` at 16 pt: 12.75 pt ink, ending 1.5 pt inside a 16 pt button, `paddingRight` 4 |
 
-The Tansy glyph numbers are CoreText's, which matched an on-screen capture. Other bezel
+The Dekto glyph numbers are CoreText's, which matched an on-screen capture. Other bezel
 values: radius 6.375 (AppKit's text-field bezel corner, as ComboBox's), padding-left
 6.75, padding-right 4, children 3.25 pt apart. The input is 24 pt tall with a 0.5 pt
 `top` inset and 13 pt text. The clear button is 16 × 20 pt.
@@ -63,7 +63,7 @@ emoji's colour and the rendered layout.
 
 ## Bundle size
 
-SearchField adds at most the `searchField` entry of `packages/tansy/src/bundle-budgets.json`
+SearchField adds at most the `searchField` entry of `packages/dekto/src/bundle-budgets.json`
 (gzip bytes) to the public entry and nothing to a bundle that does not use it
 (`search-field.test.ts`).
 

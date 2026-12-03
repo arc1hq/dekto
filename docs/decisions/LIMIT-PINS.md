@@ -2,13 +2,13 @@
 
 ## Context
 
-TypeScript repeats many tansy-core limits and wire defaults: for render-time errors, for
+TypeScript repeats many dekto-core limits and wire defaults: for render-time errors, for
 the dev-only validator in `protocol.schema.ts`, and for component defaults. A copy that
 drifts from Rust passes every TS test and fails only when native rejects a batch.
 
 ## Decision
 
-`packages/tansy/src/rust-constants.test.ts` pins every TypeScript limit or wire default
+`packages/dekto/src/rust-constants.test.ts` pins every TypeScript limit or wire default
 that mirrors a Rust constant. It reads the Rust declaration's source with
 `rust-constants.test-helper.ts`, which evaluates a small whitelisted literal grammar and
 never uses `eval`.
@@ -26,9 +26,9 @@ never uses `eval`.
   its capture must evaluate to a number, so a rewritten site fails. Pinned this way:
   `menu-bar.ts` `useMenuBar` depth, item count and menu count; `list.ts`
   `scrollToOffset` offset; `list-diff.ts` splice cap.
-- `RUNNER_PINS` pins package.json `tansyRunner` (wire version, host interface) and the CLI's
-  `LINE_PROTOCOL`, read as text so that `tansy` imports nothing of the CLI.
-- `packages/tansy-cli/src/dev-doc.test.ts` pins the limits, protocol tables, options and
+- `RUNNER_PINS` pins package.json `dektoRunner` (wire version, host interface) and the CLI's
+  `LINE_PROTOCOL`, read as text so that `dekto` imports nothing of the CLI.
+- `packages/dekto-cli/src/dev-doc.test.ts` pins the limits, protocol tables, options and
   configuration keys of docs/dev.md to the code of both languages, read as text.
 - A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no
   declaration to read.
@@ -57,7 +57,7 @@ bundle, and the pin keeps that literal equal to Rust.
   numeric constant it never reads") fails when one comes back.
 - Editing a module that is in the bundle can change esbuild's minified-name assignment.
   That has moved gzip by up to about 20 B either way with no change in raw size.
-- `crates/tansy-js/src/decode.rs` decodes the window title, menus, menu depth and menu
-  items with the tansy-core names. The two menu label limits
+- `crates/dekto-js/src/decode.rs` decodes the window title, menus, menu depth and menu
+  items with the dekto-core names. The two menu label limits
   (`MAX_MENU_LABEL_BYTES`, `MAX_TOTAL_MENU_LABEL_BYTES`) are still literals in its
   `fn menu_label`, pinned by the tests in `tests::menu_limits`.

@@ -1,5 +1,5 @@
+import { List, Modal, Picker, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { List, Modal, Picker, Text, View } from "tansy";
 import { accents, Card, MenuTrigger, useStyles } from "../kit.js";
 import { sizeChoices } from "../size-choices.js";
 

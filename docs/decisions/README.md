@@ -16,7 +16,7 @@ records explain why it is that way.
 | [PF-1](PF-1.md)                         | Pin the paint loop's inlining by attribute, not by codegen-unit luck          |
 | [PF-2](PF-2.md)                         | Borrow the scroll state in `record_input`                                     |
 | [PF-3](PF-3.md)                         | Spawn the caret-settings task from its own module                             |
-| [PF-4](PF-4.md)                         | One codegen unit per module for tansy-gpui release builds                     |
+| [PF-4](PF-4.md)                         | One codegen unit per module for dekto-gpui release builds                     |
 | [PF-5](PF-5.md)                         | Every function starts on a 64-byte boundary                                   |
 | [TL-5](TL-5.md)                         | Inactive-window style is a declared overlay, merged just above `style`        |
 | [QUIT-1](QUIT-1.md)                     | Replace AppKit's quit Apple Event handler                                     |
@@ -127,14 +127,14 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | PICK-P3a      | [picker](../gpui/components/picker.md)                                                                                                                                                                          |
 | PICK-P3b      | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |
 | PICKER-DARK   | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |
-| PL-1          | Not a GPUI topic: the gallery retained-heap gate in the `tansy-js` memory tests (card 42's inline calendar mounted)                                                                                             |
+| PL-1          | Not a GPUI topic: the gallery retained-heap gate in the `dekto-js` memory tests (card 42's inline calendar mounted)                                                                                             |
 | QUIT-1        | [ADR QUIT-1](QUIT-1.md), [alert](../gpui/components/alert.md), [window](../gpui/components/window.md)                                                                                                           |
-| R-GPUI-10     | [list](../gpui/components/list.md) (declined: the list math stays in tansy-gpui)                                                                                                                                |
+| R-GPUI-10     | [list](../gpui/components/list.md) (declined: the list math stays in dekto-gpui)                                                                                                                                |
 | SC-1          | [scroll-indicator](../gpui/components/scroll-indicator.md)                                                                                                                                                      |
 | SC-2          | [scroll-indicator](../gpui/components/scroll-indicator.md)                                                                                                                                                      |
 | SCROLL-DESIGN | [list](../gpui/components/list.md)                                                                                                                                                                              |
-| SEC-14a       | Not a GPUI topic: a hardening review whose findings are cited in `packages/tansy/src/style.typecheck.ts` (excess-property checks do not look inside a spread) and in the `tansy-js` memory tests (heap history) |
-| SEC-2         | Not a GPUI topic: the reserved retained-tree metadata budget (`packages/tansy/src/protocol.ts`; limits in [protocol](../protocol.md))                                                                           |
+| SEC-14a       | Not a GPUI topic: a hardening review whose findings are cited in `packages/dekto/src/style.typecheck.ts` (excess-property checks do not look inside a spread) and in the `dekto-js` memory tests (heap history) |
+| SEC-2         | Not a GPUI topic: the reserved retained-tree metadata budget (`packages/dekto/src/protocol.ts`; limits in [protocol](../protocol.md))                                                                           |
 | SEC-5b        | [sticky](../gpui/components/sticky.md), [workarounds](../gpui/workarounds.md)                                                                                                                                   |
 | SEC-7M        | [sticky](../gpui/components/sticky.md)                                                                                                                                                                          |
 | SEL-COLOR     | [appearance](../gpui/components/appearance.md), [list-selection](../gpui/components/list-selection.md)                                                                                                          |

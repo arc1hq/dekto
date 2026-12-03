@@ -29,84 +29,84 @@ importers:
       react:
         specifier: 19.3.1
         version: 19.3.1
-      tansy:
+      dekto:
         specifier: workspace:*
-        version: link:../../packages/tansy
+        version: link:../../packages/dekto
     devDependencies:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
-      tansy-cli:
+      dekto-cli:
         specifier: workspace:*
-        version: link:../../packages/tansy-cli
+        version: link:../../packages/dekto-cli
 
   examples/gallery:
     dependencies:
       react:
         specifier: 19.3.1
         version: 19.3.1
-      tansy:
+      dekto:
         specifier: workspace:*
-        version: link:../../packages/tansy
+        version: link:../../packages/dekto
     devDependencies:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
-      tansy-cli:
+      dekto-cli:
         specifier: workspace:*
-        version: link:../../packages/tansy-cli
+        version: link:../../packages/dekto-cli
 
   examples/native:
     dependencies:
       react:
         specifier: 19.3.1
         version: 19.3.1
-      tansy:
+      dekto:
         specifier: workspace:*
-        version: link:../../packages/tansy
+        version: link:../../packages/dekto
     devDependencies:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
-      tansy-cli:
+      dekto-cli:
         specifier: workspace:*
-        version: link:../../packages/tansy-cli
+        version: link:../../packages/dekto-cli
 
   examples/stall:
     dependencies:
       react:
         specifier: 19.3.1
         version: 19.3.1
-      tansy:
+      dekto:
         specifier: workspace:*
-        version: link:../../packages/tansy
+        version: link:../../packages/dekto
     devDependencies:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
-      tansy-cli:
+      dekto-cli:
         specifier: workspace:*
-        version: link:../../packages/tansy-cli
+        version: link:../../packages/dekto-cli
 
   examples/updates:
     dependencies:
       react:
         specifier: 19.3.1
         version: 19.3.1
-      tansy:
+      dekto:
         specifier: workspace:*
-        version: link:../../packages/tansy
+        version: link:../../packages/dekto
     devDependencies:
       '@types/react':
         specifier: 19.2.7
         version: 19.2.7
-      tansy-cli:
+      dekto-cli:
         specifier: workspace:*
-        version: link:../../packages/tansy-cli
+        version: link:../../packages/dekto-cli
 
   packages/runner-darwin-arm64: {}
 
-  packages/tansy:
+  packages/dekto:
     dependencies:
       react:
         specifier: 19.3.1
@@ -122,13 +122,13 @@ importers:
         specifier: 4.1.12
         version: 4.1.12
 
-  packages/tansy-cli:
+  packages/dekto-cli:
     dependencies:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
     optionalDependencies:
-      tansy-runner-darwin-arm64:
+      dekto-runner-darwin-arm64:
         specifier: workspace:*
         version: link:../runner-darwin-arm64
 

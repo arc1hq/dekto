@@ -1,5 +1,5 @@
+import { Pressable, ScrollView, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function FocusSection(): ReactNode {

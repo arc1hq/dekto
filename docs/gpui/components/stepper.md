@@ -2,7 +2,7 @@
 
 The numeric Stepper: an arrows-only control drawn like `NSStepper`, with native press,
 repeat, keys and accessibility actions. Core holds its props and value
-(`tansy_core::StepperProps`, `Tree::adjust_stepper`). The renderer side is
+(`dekto_core::StepperProps`, `Tree::adjust_stepper`). The renderer side is
 `retained/stepper.rs` (hold, geometry, chrome; chevron shapes in `retained/chevron.rs`), `layout::stepper_intrinsic`,
 `paint::record_stepper` and `selection_colors::StepperColors`. A Stepper with `date`
 set is a date field ([date picker](date-picker.md)); it shares the hold, chrome and
@@ -85,7 +85,7 @@ it does on a Slider. Pointer focus alone draws no ring.
 ## Unavailable arrows
 
 At a bound of a non-wrapping Stepper AppKit dims the arrow that cannot act, and so does
-Tansy (`stepper::Unavailable::of`): an arrow is unavailable while one step would not
+Dekto (`stepper::Unavailable::of`): an arrow is unavailable while one step would not
 change the live value (core's `repeatable` is false for it). At the minimum the Down
 half, and at the maximum the Up half, takes the disabled face and ink, and the divider
 takes the disabled colour on that half's side of the split. The face is then drawn as
@@ -133,7 +133,7 @@ measured.
 
 The Stepper publishes one `SpinButton`, which the macOS adapter maps to
 `AXIncrementor`, with no accessible children: native `NSStepper` exposes two arrow
-children, and Tansy deliberately publishes one node. The name comes from
+children, and Dekto deliberately publishes one node. The name comes from
 `accessibilityLabel`. Explicit role and `none` overrides still work, and overriding the
 role can remove the incrementor semantics. The node publishes the native numeric value,
 minimum, maximum and step, the disabled state and the ordinary focus metadata, with no

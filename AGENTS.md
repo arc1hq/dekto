@@ -1,6 +1,6 @@
-# Tansy: rules for every agent working in this repo
+# Dekto: rules for every agent working in this repo
 
-Tansy is an Expo-like framework for native desktop apps. Developers write React and
+Dekto is an Expo-like framework for native desktop apps. Developers write React and
 TypeScript; a JS engine embedded in a Rust binary runs React; GPUI (Zed's UI framework)
 draws the result on the GPU. UI and app logic ship as a JS bundle that can update over
 the air without a new binary.
@@ -18,11 +18,11 @@ working around it.
    applies atomically: either the whole batch applies or none of it does. A commit that
    changes no host node or window-level declaration and requests no native effect (such
    as a list scroll) sends nothing.
-3. **Rust owns the node tree.** `tansy-core` holds it and knows nothing about GPUI or any
+3. **Rust owns the node tree.** `dekto-core` holds it and knows nothing about GPUI or any
    JS engine.
-4. **GPUI is named in exactly one crate, `tansy-gpui`.** No GPUI type appears in another
+4. **GPUI is named in exactly one crate, `dekto-gpui`.** No GPUI type appears in another
    crate's public or private API.
-5. **The JS engine is named in exactly one crate, `tansy-js`.** No `rquickjs` type appears
+5. **The JS engine is named in exactly one crate, `dekto-js`.** No `rquickjs` type appears
    anywhere else.
 6. **Input from JS is untrusted.** A malformed or hostile bundle must produce a reported
    error, never a panic, a hang or memory unsafety.
@@ -36,33 +36,33 @@ working around it.
 ## Layout
 
 ```
-crates/tansy-core     node arena, style and prop schema, op protocol, events
-crates/tansy-gpui     the only crate that depends on gpui
-crates/tansy-js       the only crate that depends on rquickjs; owns the JS thread
-crates/tansy-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app; `tansy_runner::main(Modules)` is that binary's whole entry, which an app's own runner calls with its native modules (one worker thread per module)
-crates/tansy-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
-crates/tansy-updates  signed update packages (app id, manifest formats 1 and 2, the native modules a format 2 manifest needs, checked against the runner's by the module name rule and MAX_MODULES of tansy-module, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
-crates/tansy-module   engine-neutral values, the Module trait, the Context and Emitter a call gets (events go through an EventSink the host supplies) and the limits native modules are held to; no engine, GPUI or tansy-core dependency
-packages/tansy        npm package: components, React reconciler host config
-packages/tansy-cli    the `tansy` command: bundler, `tansy dev`, `tansy build`/`keygen`/`publish` for updates, `tansy package` for macOS apps, `tansy notarize` to have Apple notarize one, and `tansy native init`, which writes an app's own runner crate (with `"tansy".native`, `tansy dev` and `tansy package` build that crate with cargo and check its modules); `pnpm build` writes its dist/, with byte copies of the root rust-toolchain.toml, .cargo/config.toml and Cargo.toml in dist/build-settings/ for `tansy native init` outside a checkout
+crates/dekto-core     node arena, style and prop schema, op protocol, events
+crates/dekto-gpui     the only crate that depends on gpui
+crates/dekto-js       the only crate that depends on rquickjs; owns the JS thread
+crates/dekto-runner   the binary that wires the crates together, and launches update packages with --update-* (the source a directory or an https:// URL); started with no arguments inside <X>.app it runs the packaged app; `dekto_runner::main(Modules)` is that binary's whole entry, which an app's own runner calls with its native modules (one worker thread per module)
+crates/dekto-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
+crates/dekto-updates  signed update packages (app id, manifest formats 1 and 2, the native modules a format 2 manifest needs, checked against the runner's by the module name rule and MAX_MODULES of dekto-module, path rules, signature and file checks), the update store, launch choice, trying the trial while the app runs (apply_trial), trial verdicts and installs from a local or HTTPS update source; the only crate that names an HTTP or TLS crate (ureq, rustls); its test-support feature signs test packages, lets tests trust a test-only TLS root, and runs a loopback HTTPS test server (`testing::tls`)
+crates/dekto-module   engine-neutral values, the Module trait, the Context and Emitter a call gets (events go through an EventSink the host supplies) and the limits native modules are held to; no engine, GPUI or dekto-core dependency
+packages/dekto        npm package: components, React reconciler host config
+packages/dekto-cli    the `dekto` command: bundler, `dekto dev`, `dekto build`/`keygen`/`publish` for updates, `dekto package` for macOS apps, `dekto notarize` to have Apple notarize one, and `dekto native init`, which writes an app's own runner crate (with `"dekto".native`, `dekto dev` and `dekto package` build that crate with cargo and check its modules); `pnpm build` writes its dist/, with byte copies of the root rust-toolchain.toml, .cargo/config.toml and Cargo.toml in dist/build-settings/ for `dekto native init` outside a checkout
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/
 examples/             runnable example apps; examples/native has its own runner crate (native/, a Cargo workspace of its own, committed Cargo.lock)
 docs/host.md          embedded JS host functions and scheduling contract
-docs/host-apis.md     the host APIs apps import from `tansy`
-docs/dev.md           `tansy dev`: what it does, and its line protocol with the runner
+docs/host-apis.md     the host APIs apps import from `dekto`
+docs/dev.md           `dekto dev`: what it does, and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
 docs/packaging.md     packaged macOS apps: the .app layout, the launch.json the runner reads, --embed for apps that update, signing and notarizing
-docs/native-modules.md  native modules: the tansy-module crate, calls, events, errors, updates and the app's own runner's build times
+docs/native-modules.md  native modules: the dekto-module crate, calls, events, errors, updates and the app's own runner's build times
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite or a short name
 scripts/              example bundler, benchmark, and the repository checks `pnpm check` runs
 fixtures/reconciler/  golden batches emitted by the real React reconciler
 docs/protocol.md      the JS <-> Rust contract; code and this file change together
 fixtures/protocol/    op batches used by both the TypeScript and Rust test suites
-fixtures/updates/     update packages tansy build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them; ed25519.json (keys and signatures with the runner's verdict on each) and sources.json (update sources the runner takes or refuses, by LaunchError), against which both suites check the CLI and the runner
-fixtures/packaging/   the launch.json files tansy package writes for fixed configs: without and with updates, and with a minimum window size; both suites check them
-packages/tansy-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
-packages/tansy-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
+fixtures/updates/     update packages dekto build + publish wrote, signed with a test-only key (hello, and hello-modules, which needs the native module echo); both suites check them; ed25519.json (keys and signatures with the runner's verdict on each) and sources.json (update sources the runner takes or refuses, by LaunchError), against which both suites check the CLI and the runner
+fixtures/packaging/   the launch.json files dekto package writes for fixed configs: without and with updates, and with a minimum window size; both suites check them
+packages/dekto-cli/fixtures/stacks/  engine stacks both suites pin; README.md has the capture command
+packages/dekto-cli/fixtures/macho/   a release runner's Mach-O header; README.md has the capture command
 ```
 
 ## Quality bar
@@ -79,13 +79,13 @@ The bar is strict. Work that does not meet it is sent back.
   commit the lock with the change. Paste its real final output in your report. Never report
   a check you did not run.
 - `pnpm check:repo` (`scripts/check-repo.mjs`, the first step of `pnpm check`) enforces
-  docs/code consistency, invariants 4 and 5 by name (and that tansy-gpui's list math,
+  docs/code consistency, invariants 4 and 5 by name (and that dekto-gpui's list math,
   `retained::list_{anchor,binding,index,logical,sticky}`, names no GPUI), that only
-  tansy-updates names an HTTP or TLS crate (the ureq, rustls, webpki and httparse
-  families, and ring in manifests), that crates/tansy-module/Cargo.toml names no engine,
-  GPUI or tansy-core crate in any dependency table (gpui*, rquickjs*, tansy-core,
-  tansy-gpui, tansy-js), a 2,000-line file-size ratchet, a ratchet on
-  tansy-gpui's production test hooks (`#[cfg(test)]` attributes and `test_count!` call
+  dekto-updates names an HTTP or TLS crate (the ureq, rustls, webpki and httparse
+  families, and ring in manifests), that crates/dekto-module/Cargo.toml names no engine,
+  GPUI or dekto-core crate in any dependency table (gpui*, rquickjs*, dekto-core,
+  dekto-gpui, dekto-js), a 2,000-line file-size ratchet, a ratchet on
+  dekto-gpui's production test hooks (`#[cfg(test)]` attributes and `test_count!` call
   sites, each under its own ceiling), `#![cfg(test)]` on
   every `tests/*.rs` crate root, and that fixtures state no protocol version except the
   counted version-test files (`FIXTURE_VERSIONS`). Its allowlist,
@@ -99,7 +99,7 @@ The bar is strict. Work that does not meet it is sent back.
   no `todo!` or `unimplemented!` anywhere. Errors are
   typed enums (`thiserror`), not strings. `unsafe` is forbidden unless a crate needs it,
   and then every block carries a `// SAFETY:` comment that proves the claim. Every public
-  item has a doc comment that says what it guarantees. tansy-core's `serde` feature is
+  item has a doc comment that says what it guarantees. dekto-core's `serde` feature is
   test-only (dev-dependencies and the integration test's `required-features`); a serde
   shim goes in `<module>/wire.rs`, never in the production file.
 - **Panics versus invariants:** the no-panic rule is about input. Nothing a JS bundle,
@@ -129,9 +129,9 @@ The bar is strict. Work that does not meet it is sent back.
 - **TypeScript:** `strict` plus `noUncheckedIndexedAccess` and
   `exactOptionalPropertyTypes`. No `any`, no non-null `!`, no `@ts-ignore`. Lint and
   format with `biome check` (format, lints and assists such as import order); `pnpm fix`
-  applies them. The `tansy` entry exports components, hooks, host APIs and the types in
+  applies them. The `dekto` entry exports components, hooks, host APIs and the types in
   their public signatures, never the wire protocol or a limit; `public-api.test.ts` pins
-  the list ([docs/host-apis.md](docs/host-apis.md#what-the-tansy-entry-exports)).
+  the list ([docs/host-apis.md](docs/host-apis.md#what-the-dekto-entry-exports)).
 - **Lint suppressions** (`#[allow]`, `#[expect]`, `// biome-ignore` and the like) need a
   one-line reason and must be as narrow as possible. In Rust the reason goes in the
   attribute (`reason = "…"`), and `#[expect]` replaces `#[allow]` where the lint fires in
@@ -142,16 +142,16 @@ The bar is strict. Work that does not meet it is sent back.
   and error paths, not only the happy path. Tests must be deterministic: no sleeps as
   synchronisation, no reliance on wall-clock timing.
   - Reuse the shared harnesses instead of copying helpers: `TestWindow`
-    (`crates/tansy-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
-    session, `headless::Sessions` for replacing one, tansy-runner's `tests/stage.rs` for whole
+    (`crates/dekto-gpui/src/tests/support.rs`), `headless::Headless` for a whole app
+    session, `headless::Sessions` for replacing one, dekto-runner's `tests/stage.rs` for whole
     processes and its `tests/dev.rs` (`Runner`) for `--dev` over real pipes,
-    `crates/tansy-core/tests/integration/support.rs`, `createRealm`
-    (`packages/tansy/src/realm.test-helper.ts`), and for fixtures, whose batches state no
-    version, `fixture::parse` (`crates/tansy-core/tests/integration/support/fixture.rs`)
-    and `readFixture` / `expectGolden` (`packages/tansy/src/fixture.test-helper.ts`).
+    `crates/dekto-core/tests/integration/support.rs`, `createRealm`
+    (`packages/dekto/src/realm.test-helper.ts`), and for fixtures, whose batches state no
+    version, `fixture::parse` (`crates/dekto-core/tests/integration/support/fixture.rs`)
+    and `readFixture` / `expectGolden` (`packages/dekto/src/fixture.test-helper.ts`).
     For the op emitter, `wire-prop-cases.test-helper.ts` (one case per kind and wire key)
     and `native-node.test-helper.ts` (what core retains for one element).
-  - tansy-gpui production code reaches its tests through one-line hooks: work counters
+  - dekto-gpui production code reaches its tests through one-line hooks: work counters
     through `test_count!`, oracle bodies in `<module>/oracle_tests.rs`, and test-only
     accessors in `debug_tests.rs` that return named-field structs
     ([Test hooks](docs/gpui/README.md#test-hooks-in-production-files)).
@@ -162,26 +162,26 @@ The bar is strict. Work that does not meet it is sent back.
     inline test module over about 150 lines. Every `tests/*.rs` crate root has
     `#![cfg(test)]` among its leading inner attributes (a feature gate may come first).
     Layout: [docs/gpui/README.md](docs/gpui/README.md#test-layout).
-    tansy-core has one integration test binary, `tests/integration/main.rs`; a new core
+    dekto-core has one integration test binary, `tests/integration/main.rs`; a new core
     integration test is a module there, not a new file in `tests/`.
   - A TS limit or wire default that mirrors a Rust constant gets a row in
-    `packages/tansy/src/rust-constants.test.ts` in the same change, and the Rust side is a
+    `packages/dekto/src/rust-constants.test.ts` in the same change, and the Rust side is a
     named `pub const` ([LIMIT-PINS](docs/decisions/LIMIT-PINS.md)).
 - **Comments** explain why, not what. No commented-out code, no placeholder
   implementations, no speculative abstractions for features nobody asked for.
 - **Dependencies:** add one only when it earns its place, pin it in the workspace table,
-  and say why in your report. Everything the `tansy` npm package imports at runtime ends
+  and say why in your report. Everything the `dekto` npm package imports at runtime ends
   up in every app's JS bundle, is downloaded over the air and is parsed by an
   interpreter at cold start, so its runtime dependencies are React and the reconciler
-  only (`tansy-cli` runs in Node on a developer's machine and depends on esbuild only, and
+  only (`dekto-cli` runs in Node on a developer's machine and depends on esbuild only, and
   optionally on its platform's runner package). Validation libraries, test helpers and
   tooling are dev-only and must not be reachable from the package entry point. Every
   bundle-size ceiling is in
-  `packages/tansy/src/bundle-budgets.json`: the measured gzip bytes plus max(5 %, 128 B),
+  `packages/dekto/src/bundle-budgets.json`: the measured gzip bytes plus max(5 %, 128 B),
   rounded up to 10 B; outgrowing one means editing that file in the same change. Shared
   code is priced by the `minimalApp` budget, a component by the gzip delta it adds, and
   "unused leaves nothing" by the esbuild metafile. Measure with
-  `packages/tansy/src/bundle.test-helper.ts`.
+  `packages/dekto/src/bundle.test-helper.ts`.
 - **Complexity:** no operation on the tree may be quadratic in the number of children
   of one parent. Lists with tens of thousands of siblings are a normal workload.
 - Keep changes inside the scope you were given. If you find a problem elsewhere, report

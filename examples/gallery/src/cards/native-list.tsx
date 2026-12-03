@@ -1,5 +1,5 @@
+import { List, Pressable, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { List, Pressable, Text } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 import { hundredThousandRows } from "../rows.js";
 

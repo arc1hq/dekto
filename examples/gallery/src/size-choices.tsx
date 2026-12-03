@@ -1,4 +1,4 @@
-import { Picker } from "tansy";
+import { Picker } from "dekto";
 
 // Module-level items keep every Picker's children stable across renders, so a
 // selection does not rebuild them (250 for the country picker) and each Picker

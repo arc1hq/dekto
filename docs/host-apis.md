@@ -1,12 +1,12 @@
 # Host APIs for apps
 
-Import these APIs from `tansy`. They describe the sole native startup window and
+Import these APIs from `dekto`. They describe the sole native startup window and
 require a protocol-v31 binary. Their familiar names do not imply full React Native
 compatibility. There is no browser `window` or `navigator`.
 
-## What the `tansy` entry exports
+## What the `dekto` entry exports
 
-The `tansy` entry (`packages/tansy/src/index.ts`) exports components, hooks, the host
+The `dekto` entry (`packages/dekto/src/index.ts`) exports components, hooks, the host
 APIs below, and the types an app meets in their props, event payloads and hook results.
 Of the wire protocol it exports only the 20 types that appear in such a signature:
 `AccessibilityRole`, `AccessibilityState`, `AccessibilityValue`, `ChangeTextEvent`,
@@ -15,9 +15,9 @@ Of the wire protocol it exports only the 20 types that appear in such a signatur
 `ResizeMode`, `TextRange`, `TextSelection`, `Titlebar` and `TransitionEasing`.
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
-internal and change with the protocol. There is no `tansy/protocol` subpath; package
-tests, gallery tests and scripts import them from `packages/tansy/src/protocol.ts` by
-relative path. `packages/tansy/src/public-api.test.ts` pins the exact export list, so
+internal and change with the protocol. There is no `dekto/protocol` subpath; package
+tests, gallery tests and scripts import them from `packages/dekto/src/protocol.ts` by
+relative path. `packages/dekto/src/public-api.test.ts` pins the exact export list, so
 adding or removing a public name edits that list in the same change.
 
 No limit is part of the app contract. Text that is app data is repaired in JS: a lone
@@ -83,7 +83,7 @@ or Dark: `"light"` or `"dark"` overrides the system, and `"unspecified"`, `null`
 system colours switch at once; `getColorScheme()`, `useColorScheme()` and change
 listeners report the new effective scheme with the next sample, not synchronously, so
 read the scheme from them rather than from what you asked for. While a scheme is forced,
-a system switch changes nothing. The choice lasts for the session: a `tansy dev` reload
+a system switch changes nothing. The choice lasts for the session: a `dekto dev` reload
 or an update starts following the system, and the new bundle's first render sees the
 system's scheme, until it calls `setColorScheme` again. So a bundle that applies a
 stored choice at startup renders first in the system's scheme and then, one sample
@@ -112,7 +112,7 @@ Keep subscriptions outside large lists. A stable boundary looks like this (with
 
 ```tsx
 import { memo } from "react";
-import { List, useWindowDimensions, View } from "tansy";
+import { List, useWindowDimensions, View } from "dekto";
 
 const StableRows = memo(function StableRows() {
   return (
@@ -147,7 +147,7 @@ the same boundary considerations.
 ## Updates
 
 ```ts
-import { Updates, useUpdateStatus } from "tansy";
+import { Updates, useUpdateStatus } from "dekto";
 
 const { running, pending, check } = Updates.getStatus();
 ```
@@ -163,8 +163,8 @@ change what runs.
 - `check` is this launch's check of its update source: `"none"` (no source, a trial launch,
   a busy store), `"checking"`, then `"installed"`, `"nothing_newer"` or `"failed"`.
 
-A runner without update settings (`tansy-runner bundle.js`, `tansy dev`) runs its bundle as
-embedded package 0, below every sequence `tansy build` writes:
+A runner without update settings (`dekto-runner bundle.js`, `dekto dev`) runs its bundle as
+embedded package 0, below every sequence `dekto build` writes:
 `{ running: { kind: "embedded", sequence: 0, trial: false }, pending: null, check: "none" }`.
 So a sequence can be compared without a null check, and `check: "none"` claims no check.
 
@@ -184,7 +184,7 @@ next launch. It returns nothing and never waits: it only asks, and native decide
 of its own. It throws `code: "unavailable"` (an `Error`) when nothing can be applied: `pending`
 is `null`, this session runs a trial, `check` is still `"checking"`, an apply was already
 asked for in this process (whatever came of it), or the runner has no update settings
-(`tansy dev` included). A taken request goes on exactly as a launch of that trial would
+(`dekto dev` included). A taken request goes on exactly as a launch of that trial would
 ([ota.md](ota.md#applying-the-pending-package-now)):
 
 - The window shows the package in a new session, whose status is `running: { kind: "stored",
@@ -203,7 +203,7 @@ asked for in this process (whatever came of it), or the runner has no update set
 ## Clipboard
 
 ```ts
-await Clipboard.setString("Hello from Tansy");
+await Clipboard.setString("Hello from Dekto");
 ```
 
 `setString(text): Promise<void>` submits plain text, including empty text, NUL,
@@ -216,7 +216,7 @@ text, image or synthesized file-path API.
 Even with a native read grant it rejects `unavailable`: no bounded native clipboard
 reader has been established. These rejections never call the platform reader.
 A `getString()` or `setString()` whose rejection nobody catches is reported (in the
-terminal, and on the error screen under `tansy dev`) and the app goes on.
+terminal, and on the error screen under `dekto dev`) and the app goes on.
 
 Native Edit Copy/Paste and keyboard shortcuts are separate. They follow native focus
 and selection, work while JS is blocked, and do not route through these Promises or
@@ -234,7 +234,7 @@ it does not promise page loading, network success or a safe navigation destinati
 OS refusal rejects `open_failed`. The adapter is implemented on macOS; unsupported
 platforms reject `unavailable`.
 A rejection nobody catches is reported (in the terminal, and on the error screen under
-`tansy dev`) and the app goes on.
+`dekto dev`) and the app goes on.
 
 HTTPS is allowed by default. HTTP and address-only mailto require native grants;
 file, javascript, data and custom schemes are always denied. Denied opens reject
@@ -254,7 +254,7 @@ There are no incoming-link subscriptions, initial-URL, settings or intent method
 ## Native modules
 
 ```ts
-import { NativeModules } from "tansy";
+import { NativeModules } from "dekto";
 
 const files = NativeModules.get("files"); // NativeModule | null
 if (files !== null && files.version >= 1) {
@@ -264,8 +264,8 @@ if (files !== null && files.version >= 1) {
 ```
 
 A native module is Rust code compiled into the app's own runner, which registers it with
-`tansy_runner::main(Modules::new().with(module))`
-([host.md](host.md#native-modules-host-interface-5)); package.json `"tansy".native`
+`dekto_runner::main(Modules::new().with(module))`
+([host.md](host.md#native-modules-host-interface-5)); package.json `"dekto".native`
 names that runner's crate and the modules the bundle needs ([dev.md](dev.md)), and
 [native-modules.md](native-modules.md) is the guide to writing them. The stock
 runner has none, so there `get` is `null` for every name and `list()` is empty, as they are
@@ -369,12 +369,12 @@ itself, for example by `Alert.alert` with invalid input or while another alert i
 (`busy`) in a `setTimeout`. So does an error a component throws while it renders that no
 error boundary catches, in production as in development: React has unmounted the app's
 tree, so the window is empty. Its window then keeps its last frame and says that the app
-stopped because of an error; under `tansy dev` the error screen shows it instead. Every
+stopped because of an error; under `dekto dev` the error screen shows it instead. Every
 other stop of the app's JavaScript says so the same way.
 
 ## Native packager policy
 
-The native launcher controls `tansy_gpui::Options::host_api_policy`, a
+The native launcher controls `dekto_gpui::Options::host_api_policy`, a
 `HostApiPolicy` with `read_clipboard`, `write_clipboard`, `allow_https`, `allow_http`
 and `allow_mailto` booleans. Defaults are false, true, true, false and false,
 respectively. A packager can deny writes and HTTPS too. A read grant does not enable

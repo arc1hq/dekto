@@ -1,6 +1,6 @@
 # Paint loop
 
-`tansy_gpui::retained::paint` records a frame by popping `Visit`s off one stack in
+`dekto_gpui::retained::paint` records a frame by popping `Visit`s off one stack in
 `drain`, which calls `record_node` per visited node, then replays the ops in `emit`.
 `drain` runs for every node of every painted frame, and its speed depends on how LLVM
 inlines into it and allocates its registers. These are the rules for code in and around
@@ -57,8 +57,8 @@ copy is slower, not a fix.
 
 ## Codegen-unit sensitivity
 
-Release builds split tansy-gpui into one codegen unit per module
-(`[profile.release.package.tansy-gpui] codegen-units` in the root `Cargo.toml`, set above
+Release builds split dekto-gpui into one codegen unit per module
+(`[profile.release.package.dekto-gpui] codegen-units` in the root `Cargo.toml`, set above
 the crate's module count), so rustc merges no units ([PF-4](../../decisions/PF-4.md)). At
 the default 16 units, code added anywhere regrouped them and moved GPUI's generic
 instances, which have no `#[inline]`, into or out of `drain`'s unit. That decided whether
@@ -67,10 +67,10 @@ reloads with no change to its source. With no merging, only `paint.rs`, its call
 bodies and the toolchain can change `drain`'s and `emit`'s code.
 
 To show a change left them alone, build release before and after and run
-`crates/tansy-gpui/scripts/paint-codegen.sh AFTER_TARGET BEFORE_TARGET`. It prints frame
+`crates/dekto-gpui/scripts/paint-codegen.sh AFTER_TARGET BEFORE_TARGET`. It prints frame
 size, stack reloads (`ldr`/`ldur` from `[sp]`) and instruction count for both functions,
 and whether each is identical. If they moved, time the focus, held-Stepper, siblings and
-`views_1000` rows of `crates/tansy-gpui/examples/render_timing/` interleaved against the
+`views_1000` rows of `crates/dekto-gpui/examples/render_timing/` interleaved against the
 base. Keep the unit setting above the module count, which the script also prints. Once
 modules outnumber it, rustc merges again and the draw returns.
 

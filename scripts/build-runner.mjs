@@ -16,7 +16,7 @@ import {
   buildRunner,
   RunnerError,
   runCargo,
-} from "../packages/tansy-cli/src/runner.ts";
+} from "../packages/dekto-cli/src/runner.ts";
 
 // Fills packages/runner-darwin-arm64/bin from a release build: the binary, and the manifest
 // the CLI checks it against before every start.
@@ -47,7 +47,7 @@ export function packageRunner(executable, directory, runProgram = run) {
   // A fresh file every time: macOS kills a process whose signed file is rewritten in place.
   const staging = mkdtempSync(join(directory, ".bin-"));
   try {
-    const binary = join(staging, "tansy-runner");
+    const binary = join(staging, "dekto-runner");
     const copy = () => {
       rmSync(binary, { force: true });
       copyFileSync(executable, binary);

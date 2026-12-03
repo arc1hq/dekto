@@ -1,5 +1,5 @@
 {
-  "message": "tansy ed25519 vectors\n",
+  "message": "dekto ed25519 vectors\n",
   "keys": [
     {
       "about": "the test key, a point of large order",
@@ -61,21 +61,21 @@
     {
       "about": "the test key's signature",
       "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
-      "signature": "uhP0cDvJqHQZTW0O2z47sHrzIviFhEK7ZUpRX38VqP/MDHPSOdJgpXXG6aKHxGCbZZqWn6EhG9Ovu3eoNM0IAA==",
+      "signature": "nyiNhTQkjEfuqMQBc9Njjdl6oJHMOFKeetbtaU0n1Oom7o7reQi3vu6QNWKGtEn9kjonYMbOOZA6ptERQSNaBg==",
       "lax": true,
       "runner": true
     },
     {
       "about": "the test key's signature with S + L in place of S",
       "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
-      "signature": "uhP0cDvJqHQZTW0O2z47sHrzIviFhEK7ZUpRX38VqP+54GgvVDVz/Utj4UVmvj+wZZqWn6EhG9Ovu3eoNM0IEA==",
+      "signature": "nyiNhTQkjEfuqMQBc9Njjdl6oJHMOFKeetbtaU0n1OoTwoRIlGvJFsUtLQVlrigSkzonYMbOOZA6ptERQSNaFg==",
       "lax": false,
       "runner": false
     },
     {
       "about": "R = the identity point and S = h·a, by the test key's private key",
       "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
-      "signature": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACPUzZtMlXWN/KDF6YnE0KYFKXWmDfhIWa8Y/FZnvG+Bg==",
+      "signature": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACSseFFd9rqfDT1hJVDTLsgGz3kpxUzKnHPCYJQuLFpAA==",
       "lax": true,
       "runner": false
     },

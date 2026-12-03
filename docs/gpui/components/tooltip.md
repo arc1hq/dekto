@@ -3,7 +3,7 @@
 A node declares a tooltip with `accessibility.tooltip` (at most 4096 bytes). Rust owns
 everything else: ownership under the pointer, the show delay and warmth, the box's
 shaping, placement and paint, and its accessibility. The code is
-`crates/tansy-gpui/src/retained/interaction.rs` (`Tooltip`, `move_tooltip`,
+`crates/dekto-gpui/src/retained/interaction.rs` (`Tooltip`, `move_tooltip`,
 `hide_tooltip`, `tooltip_due`, `retarget_tooltip`), `retained/tooltip.rs` (shaping,
 `layout_box`, `paint_tooltip`) and the accessibility rules in `retained/a11y.rs`
 `describe`.
@@ -81,30 +81,30 @@ black). The probe draws no border, so the border is `NSColor.separatorColor` in 
 white at 25/255, the package's Dark separator.
 
 The Dark ink is what a real Dark NSToolTip draws on screen (desk-4, macOS 26.5, 2x): its
-glyph stems are flat at exactly 233, on 1,067 pixels. Tansy draws an opaque grey 233
+glyph stems are flat at exactly 233, on 1,067 pixels. Dekto draws an opaque grey 233
 (contrast 12.3:1 on the 39 fill). `toolTipTextColor` under `darkAqua` is white at
-216/255, the Dark `labelColor`, which gave Tansy 222 on the fill and an ink mass 0.94
+216/255, the Dark `labelColor`, which gave Dekto 222 on the fill and an ink mass 0.94
 times AppKit's. As in Light, the opaque value is exact where a white at alpha would
 carry rounding.
 
 The Light ink is what a real NSToolTip draws on screen (desk-3, macOS 26.5, 2x): its
 glyph stems are flat at exactly 70 on the 233 fill, on 682 pixels, so that is the ink
-itself, not the anti-aliased edge of a thin glyph. Tansy draws an opaque grey 70, which
+itself, not the anti-aliased edge of a thin glyph. Dekto draws an opaque grey 70, which
 lands on the same 70 (contrast 7.8:1). `toolTipTextColor` under `aqua` is black at
 216/255 (look-2's headless NSColor probe), but NSToolTip does not draw with it: that
-colour gave Tansy 36 on the fill and visibly heavier text. Black at about 178/255 would
+colour gave Dekto 36 on the fill and visibly heavier text. Black at about 178/255 would
 composite to the same 70 over the opaque fill; the opaque grey is exact without alpha
 rounding.
 
 The Light fill, the font and the size come from a real NSToolTip captured on screen
-beside Tansy's (desk-1, macOS 26.5, 2x). Its Light fill is an opaque 233, also in a
+beside Dekto's (desk-1, macOS 26.5, 2x). Its Light fill is an opaque 233, also in a
 capture of the tooltip window alone (the offscreen probe drew the same 233), and its rim
-is 191, as Tansy's. Its font is `NSFont.toolTipsFont(ofSize: 0)`, 11 pt (a headless
+is 191, as Dekto's. Its font is `NSFont.toolTipsFont(ofSize: 0)`, 11 pt (a headless
 probe), and its box for "Tooltip text Hamburgefonstiv" is 165×19 pt, rim included, where
-Tansy's 12 pt box was 180×23. At 11 pt with 3 pt vertical padding a one-line box is
+Dekto's 12 pt box was 180×23. At 11 pt with 3 pt vertical padding a one-line box is
 19 pt tall (a 13 pt line on whole device pixels at 1x and 2x). Not changed, and
 recorded: the Light rim's outer 217 pixel, and the Dark rim (AppKit: a 15 outer line and a 71 inner
-highlight, against Tansy's 60 over 39), since one 1 pt line cannot draw two tones. The
+highlight, against Dekto's 60 over 39), since one 1 pt line cannot draw two tones. The
 Dark fill matches within one level (AppKit 38 over the 30 window). Size is the shaped
 text plus padding, rounded up
 to device pixels and clamped to the window; text that still overflows is clipped to the

@@ -45,10 +45,10 @@ async function loadModule(path) {
   });
   return module.exports;
 }
-const after = await loadModule("packages/tansy/src/style.ts");
-const { PROTOCOL_VERSION } = await loadModule("packages/tansy/src/protocol.ts");
-const before = process.env.TANSY_STYLE_BASELINE
-  ? await loadModule(process.env.TANSY_STYLE_BASELINE)
+const after = await loadModule("packages/dekto/src/style.ts");
+const { PROTOCOL_VERSION } = await loadModule("packages/dekto/src/protocol.ts");
+const before = process.env.DEKTO_STYLE_BASELINE
+  ? await loadModule(process.env.DEKTO_STYLE_BASELINE)
   : undefined;
 for (const [version, api] of [
   ["before", before],
@@ -78,7 +78,7 @@ const result = await build({
 const root=createRoot(0); const h=React.createElement;
 globalThis.show=(values,hidden=false)=>root.render(h(View,{hidden},values.map(value=>h(View,{key:value},h(Text,null,String(value))))));
 globalThis.visibility=(count,hidden)=>root.render(h(View,{hidden},Array.from({length:count-1},(_,index)=>h(View,{key:index}))));`,
-    resolveDir: `${process.cwd()}/packages/tansy`,
+    resolveDir: `${process.cwd()}/packages/dekto`,
   },
   bundle: true,
   write: false,
@@ -95,7 +95,7 @@ for (const count of [1000, 10000]) {
     return tasks.length;
   };
   const globals = {
-    __tansy: {
+    __dekto: {
       startup: { version: PROTOCOL_VERSION, roots: [0] },
       acknowledge() {},
       listen() {},
@@ -161,7 +161,7 @@ import {enUSLocale} from './src/locale.test-helper.ts';
 const root=createRoot(0);
 globalThis.locale=enUSLocale;
 globalThis.page=(value)=>root.render(React.createElement(DateCalendar,{value}));`,
-    resolveDir: `${process.cwd()}/packages/tansy`,
+    resolveDir: `${process.cwd()}/packages/dekto`,
   },
   bundle: true,
   write: false,
@@ -183,7 +183,7 @@ globalThis.page=(value)=>root.render(React.createElement(DateCalendar,{value}));
     return timer;
   };
   const globals = {
-    __tansy: {
+    __dekto: {
       startup: { version: PROTOCOL_VERSION, roots: [0] },
       acknowledge() {},
       caught() {},

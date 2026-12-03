@@ -1,5 +1,5 @@
+import { Pressable, ScrollView, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "tansy";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 import { blockJs } from "../stall.js";
 

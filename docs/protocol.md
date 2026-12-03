@@ -1,14 +1,14 @@
-# Tansy protocol version 61
+# Dekto protocol version 61
 
 This is the wire contract between the JS bundle and the native host at protocol version 61
-(`PROTOCOL_VERSION` in `tansy_core` and `packages/tansy/src/protocol.ts`). Sections are by
+(`PROTOCOL_VERSION` in `dekto_core` and `packages/dekto/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
 [host-apis.md](host-apis.md).
 
 ## Ownership and transport
 
-- `tansy-core` owns the retained tree and imports no UI or JS-engine types.
+- `dekto-core` owns the retained tree and imports no UI or JS-engine types.
 - GPUI owns the main thread; JS executes on a dedicated thread.
 - Render, layout and paint never call JS or wait for its thread.
 - Channels carry owned data; no engine handles, closures or borrowed values.
@@ -196,11 +196,11 @@ outside quotes; an unclosed quote is invalid.
 
 Any other letter (an era `G`, an hour `h`) or width (`MMM`, `ddd`, `EEE`) is invalid.
 `date_pattern` must contain exactly one each of `y`, `M` and `d`; `long_date_pattern`
-has no field-count rule. `tansy-core` parses patterns (`parse_pattern`) into typed
+has no field-count rule. `dekto-core` parses patterns (`parse_pattern`) into typed
 tokens; a snapshot that validates always parses. JS checks the grammar only in tests;
 the package entry point never imports the checker.
 
-**Native capture (macOS).** At startup, `tansy-gpui` reads the user's
+**Native capture (macOS).** At startup, `dekto-gpui` reads the user's
 `autoupdatingCurrentLocale` through a Gregorian `NSCalendar` and an `NSDateFormatter`
 whose locale has its `calendar` keyword replaced by `gregorian`:
 `dateFormatFromTemplate` of `yMd` and `yMMMMEEEEd`, `firstWeekday`, `monthSymbols`,
@@ -369,7 +369,7 @@ A Text's min-content and max-content widths are its unwrapped line, as GPUI's te
 holds whatever width the paragraph was measured at earlier in the same layout: GPUI's own `StyledText` can
 answer an intrinsic probe from an earlier, narrower measurement
 ([workarounds §11](gpui/workarounds.md#11-retained-shaping-alignment-hit-tests-and-headless-probes)), and
-Tansy does not. A flex item's automatic minimum width is its min-content width. So a Text in a row wraps only when it, and every View
+Dekto does not. A flex item's automatic minimum width is its min-content width. So a Text in a row wraps only when it, and every View
 between it and the row, declares `minWidth: 0`. Checkbox and Switch put the app's label in a View that
 declares it, and RadioGroup's own label Text declares it before `labelStyle`. An app's label Text still
 needs `style={{ minWidth: 0 }}` to wrap inside a narrow Checkbox or Switch row (look-3).
@@ -783,7 +783,7 @@ other overlay. Its target rules and the `drop` declaration are in
   shown layers after it, so neither the trigger nor a dialog under the menu is
   published until it closes. A change of the topmost layer or of a popover's placed box
   invalidates the accessibility cache.
-- JS (`packages/tansy`) takes React Native-shaped props on View, Text, Pressable,
+- JS (`packages/dekto`) takes React Native-shaped props on View, Text, Pressable,
   TextInput, Image and the ScrollView container (not its inner content View):
   `accessibilityRole`, `accessibilityLabel` or `aria-label`,
   `accessibilityHint`, `accessibilityState`, `accessibilityValue`,
@@ -881,10 +881,10 @@ is `undefined`, as an update resets it.
 - Duration rejects negative, fractional, nonfinite and greater-than-10000 values; unknown easing strings fail decode. The easing names map respectively to GPUI's `linear`, `quadratic`, `ease_out_quint()` and `ease_in_out` curves (`crates/gpui/src/elements/animation.rs` at the pinned Zed revision `58e29b6`). These are **not CSS cubic-bezier curves**.
 - Animatable fields are `background`, `border_color` and `opacity` (paint-only), and `margin`; all other fields change instantly. The renderer animates the paint fields natively, starting from the displayed value at the first frame that shows the change; a node not drawn in the previous frame (created, revealed, newly realized in a list window, re-attached or culled) takes the new value at once. Margin edges interpolate linearly in points with the same timing, interruption, visibility and reduce-motion rules; each frame restyles only the animating node before layout, so siblings, hit regions and accessibility bounds follow its layout. Margin changes inside measured (estimated-mode) list rows snap to avoid per-frame remeasurement; inside fixed-extent rows they animate without changing the row extent. Each edge animates on its own, and only when it is points both before and after the change: an edge that becomes `"auto"` or stops being `"auto"` changes at once, in the same frame, while the node's other point edges keep animating (so a node with a permanent `"auto"` edge still animates its other edges). An edge in flight that becomes `"auto"` and then points again changes at once rather than animating from where it was.
 - Text-only fields on Views are stored without effect, and so are `overflow` on Text and `flex_wrap` on Text and TextInput.
-- A style key whose value is `undefined` is the key absent, as in React Native: `{ width: wide ? 10 : undefined }` declares no width, and in a style array a later `undefined` unsets the key an earlier entry set (React Native flattens arrays key by key). This holds for every key and every style prop, overlays included. JS rejects a style key it does not map, at commit and whatever its value other than `undefined`: `View style.borderTopWidth: unsupported style key`, or `unsupported on View` for a text key on a View, `unsupported on Text` for `overflow` on Text, and `unsupported on Text` or `unsupported on TextInput` for `flexWrap` on Text or TextInput, and `unsupported on TextInput` for a decoration key on TextInput. The public `ViewStyle` and `TextStyle` types declare the React Native style keys Tansy does not map (`borderTopWidth`, `marginStart`, `shadowColor` and the rest of React Native 0.79's list) as `never`, so one carried by a spread conditional, a variable or a `StyleSheet.create` entry is a type error as well.
+- A style key whose value is `undefined` is the key absent, as in React Native: `{ width: wide ? 10 : undefined }` declares no width, and in a style array a later `undefined` unsets the key an earlier entry set (React Native flattens arrays key by key). This holds for every key and every style prop, overlays included. JS rejects a style key it does not map, at commit and whatever its value other than `undefined`: `View style.borderTopWidth: unsupported style key`, or `unsupported on View` for a text key on a View, `unsupported on Text` for `overflow` on Text, and `unsupported on Text` or `unsupported on TextInput` for `flexWrap` on Text or TextInput, and `unsupported on TextInput` for a decoration key on TextInput. The public `ViewStyle` and `TextStyle` types declare the React Native style keys Dekto does not map (`borderTopWidth`, `marginStart`, `shadowColor` and the rest of React Native 0.79's list) as `never`, so one carried by a spread conditional, a variable or a `StyleSheet.create` entry is a type error as well.
 - `position` and `inset` (v22) are layout fields on View and Text, including in overlays. A change of either sets `NodeChange::layout_style`; the renderer maps both to Taffy. JS maps `position`, `top`, `right`, `bottom`, `left` and the `inset` shorthand and sends complete four-edge tuples. `relative` keeps the box in flow and `inset` offsets it after flow layout without moving siblings; `absolute` takes it out of flow and places it by `inset` against its parent's padding box. Paint and hit order stay tree order; there is no `zIndex`. One exception, from GPUI's text painter: a paragraph's glyphs that lie outside its line boxes (a `line_height` below the font's ascent plus descent) are ordered by those boxes, so a box that overlaps only that ink, not the line box, can paint on the wrong side of it. Anything that overlaps the line box keeps tree order. A list's direct children (rows) store both without effect, like their main-axis sizes. They are not animatable: a declared transition never animates them and they change instantly like every non-animatable field (there is no per-field transition list, so there is nothing to reject). Every node that is not absolute is the containing block of its absolute children, so an absolute box is always placed against its own parent. Absolute descendants of a list row take no part in the row's measured extent. A modal layer keeps its window-filling layout whatever `position` and `inset` it declares.
 - An `"auto"` margin edge (v60) takes, as CSS and Taffy do, an equal share of the positive free space its axis leaves, and never grows a box. On the main axis the free space is a line's after flexible lengths resolve, so a growing sibling on the same line takes it all first and auto margins get zero; with no positive free space (an overflowing line) they are zero and `justify` applies as without them. `marginLeft: "auto"` on the last child of a row pushes it to the end; `"auto"` on both main edges centres an item. On the cross axis an item with an `"auto"` cross margin is never stretched, whatever `align` or `align_self` say: it keeps its content cross size, and its auto cross margins take the line's remaining cross space, so both centre it. An item thicker than its line with both cross margins `"auto"` is centred and overflows both sides (Taffy at the pin; the CSS specification would put its start margin at zero instead). An absolute box with both insets of an axis set shares the free space between its auto margins of that axis (both centre it); with an `"auto"` inset its auto margins are zero. Auto margins count as zero in an item's hypothetical size and wherever native places the box itself: a list row, a table cell, and modal, popover and sheet layers. A split pane's cross-axis auto margin applies (it stops the pane stretching across the split); its main-axis margins are the split's. Auto margins are layout fields in every overlay, as point margins are. JS accepts `"auto"` on `margin`, `marginHorizontal`, `marginVertical` and the four sides, resolved by the same specificity as numbers; it refuses `"auto"` on padding keys and a percentage margin with `invalid value` (`View style.marginLeft: invalid value 50%`). Decode rejects any other string with `unknown variant`.
-- `flex_wrap` and `align_self` (v55) are layout fields, including in every overlay (hover, pressed, focus, drop, selected, inactive); a change of either sets `NodeChange::layout_style`, and an overlay that sets one lays out again in the frame it draws, without JS. Neither animates: a declared transition changes them at once, as it does `position`. Decode rejects any other string with `unknown variant` and `null` or a non-string with `expected string`. JS maps `flexWrap` (`"nowrap"` to `"no_wrap"`, `"wrap"`) and `alignSelf` (`"auto"`, `"flex-start"` to `"start"`, `"center"`, `"flex-end"` to `"end"`, `"stretch"`). React Native also takes `flexWrap: "wrap-reverse"` and `alignSelf: "baseline"`; Tansy has neither, and JS throws `View style.flexWrap: invalid value wrap-reverse` or `View style.alignSelf: invalid value baseline`, as it does for any other value.
+- `flex_wrap` and `align_self` (v55) are layout fields, including in every overlay (hover, pressed, focus, drop, selected, inactive); a change of either sets `NodeChange::layout_style`, and an overlay that sets one lays out again in the frame it draws, without JS. Neither animates: a declared transition changes them at once, as it does `position`. Decode rejects any other string with `unknown variant` and `null` or a non-string with `expected string`. JS maps `flexWrap` (`"nowrap"` to `"no_wrap"`, `"wrap"`) and `alignSelf` (`"auto"`, `"flex-start"` to `"start"`, `"center"`, `"flex-end"` to `"end"`, `"stretch"`). React Native also takes `flexWrap: "wrap-reverse"` and `alignSelf: "baseline"`; Dekto has neither, and JS throws `View style.flexWrap: invalid value wrap-reverse` or `View style.alignSelf: invalid value baseline`, as it does for any other value.
 - `flex_wrap: "wrap"` starts a new line wherever the next child would overflow the container's main axis. `gap` spaces the lines as it spaces the children (one `gap` sets both axes; `row_gap` and `column_gap` override one each, v57). Lines pack as `align_content` says; absent it, they pack at the container's cross start, as in React Native (Yoga's default `alignContent`, `flex-start`), and are never stretched: extra cross space stays after the last line. So in a wrapping container without `align_content` each line is as thick as its thickest child, and `align: "stretch"` stretches a child to its line, not to the container: a wrapping column with a definite width stretches each child only to the widest child of its line, not to the column's width, and a wrapping row whose children have no height of their own lays them out zero tall. A container that does not wrap keeps its single line across its whole cross size, as before v55.
 - `flex_wrap` takes effect only on a View (or an Image, Slider, Stepper or ActivityIndicator, which have no flow children) that does not scroll. JS refuses it on Text and TextInput; native keeps a paragraph's and an input's one line whatever the wire says. A scroll container (`scroll` other than `"none"`) keeps one line so its content still stretches across the viewport: a ScrollView's `contentContainerStyle` reaches its content View, which wraps normally. A split owns its line of panes ([Split views](#split-views)), and a list View stores it without effect, since its rows are not laid out as its flex children ([Lists](#lists)).
 - `align_self` aligns one flex item on its parent's cross axis, overriding the parent's `align` for that item; `"auto"` and an absent field both follow the parent's `align`. It moves and, with `"stretch"`, sizes only that item, along its parent's cross axis. An absolute box is the exception, aligned as CSS aligns absolute boxes (Taffy): `align_self` acts on its vertical axis whatever its parent's direction, and with both `top` and `bottom` set and an auto height, `"start"`, `"center"` and `"end"` give it its content height at that edge or the middle, where an unset field, `"auto"` or `"stretch"` fill the room between the insets. A list's rows, a table's cells and modal, popover and sheet layers store it without effect: rows stretch across the list, a cell fills its row, and a layer's geometry is native.
@@ -1426,7 +1426,7 @@ updates; each commit still sends at most one batch.
 #### Memory
 
 The target is the live JS heap above the app's own data: at most 12 MiB for a
-windowed List, whatever its item count. The tansy-js test
+windowed List, whatever its item count. The dekto-js test
 `windowed_lists_stay_within_the_live_heap_target_above_app_data` gates it with
 the production bundle at 10k and 100k items. It posts native-shaped requests for
 full 512-row windows, which the List answers: a mount, then scrolls over the first
@@ -2044,8 +2044,8 @@ A View may declare `toolbar` (v58), its role in a toolbar that overflows as
 `NSToolbar` does: when the bar is too narrow, native layout hides whole children rather
 than squeezing them, an overflow (») button lists the hidden ones, and they return when
 there is room. Native decides which children fit after layout, with no commit and no
-JS. Version 58 carries the declaration, the concealed set in `tansy-core`, the event
-and the `double_right` [chevron](#chevron). tansy-gpui's native pass writes the set
+JS. Version 58 carries the declaration, the concealed set in `dekto-core`, the event
+and the `double_right` [chevron](#chevron). dekto-gpui's native pass writes the set
 ([toolbar](gpui/components/toolbar.md#overflow)). JS's `Toolbar` declares the roles by
 default: the bar, each `ToolbarItem` as an `item` (its `visibilityPriority` as
 `priority`), a flexible `ToolbarSpacer` as a `space`, and a last `overflow` child, the »
@@ -2095,7 +2095,7 @@ none of them and emits what the bar emitted before version 58's roles were used.
   `overflow` child or that child is hidden or absolutely positioned, or while it sits
   inside a list; a hidden or absolutely positioned `item` or `space` is never concealed.
   These follow the bar's base style, not its overlays.
-- **Native concealment.** `tansy-core` keeps the concealed set beside split pane state,
+- **Native concealment.** `dekto-core` keeps the concealed set beside split pane state,
   outside the tree revision, and `NodeRef::natively_concealed` answers it for every
   visibility walk: an `item` or `space` child of a bar that native concealed, and the
   bar's `overflow` child while no `item` child is concealed, from its creation on, so a
@@ -2215,7 +2215,7 @@ window. It is retained and patchable with `"keep"`, `"reset"` (removes it) or
 - Accessibility: while a topmost blocking layer exists, the accessibility root
   publishes only that layer and shown layers after it in paint order. Nothing below it
   is published. Closing (`open: false`) removes the layer immediately; scope changes
-  invalidate the accessibility cache. AccessKit focus remains the Tansy focus target
+  invalidate the accessibility cache. AccessKit focus remains the Dekto focus target
   (the macOS adapter caveat in `docs/gpui/workarounds.md` §13 still applies). Popover
   roles and bounds are under [Accessibility](#accessibility).
 
@@ -2940,7 +2940,7 @@ as a typed native error and also paints only the box; that bitmap is not retried
 later frames. Source or bitmap replacement clears the failure, while resize-mode
 changes preserve it. Paint does not log; test support can inspect the retained error.
 
-Successful creation or a new committed source/request schedules `tansy-assets` loading
+Successful creation or a new committed source/request schedules `dekto-assets` loading
 on the GPUI background executor. At most two loads execute and 64 wait in FIFO order;
 a newest request beyond that pending bound receives `resource_limit`. A superseded
 or destroyed queued request is removed; an executing obsolete request keeps its slot
@@ -3274,7 +3274,7 @@ adjusts once on down and schedules nothing. Any release ends the hold. The clipp
 leaf bounds split at the device-rounded vertical midpoint; the divider belongs to
 Down. Focused Up/Down adjust on key-down including OS repeats, with no timer;
 Shift adds nothing and Command/Control/Option/Function chords retain routing.
-Disabled controls refuse native input and focus. Tansy deliberately makes every
+Disabled controls refuse native input and focus. Dekto deliberately makes every
 focusable Stepper a Tab stop regardless of macOS Keyboard navigation, as it does
 for other controls.
 
@@ -3360,7 +3360,7 @@ Timers and separators are renderer concerns; core contains neither.
 - **Multiline native editing:** a multiline input keeps every single-line key above except these, which follow the wrapped rows the user sees. Up/Down move one visual row and keep the horizontal goal position across short rows until the next edit, click or JS acknowledgement; Up on the first row goes to the text start and Down on the last row to the text end. Page Up/Down move the caret by the visible height less one row and scroll the input by the same amount. Home/End and Cmd+Left/Right go to the visual row's edges (End at a soft wrap leaves the caret at the end of the upper row); Cmd+Up/Down go to the text ends; Option+Up/Down go to paragraph starts/ends; Shift extends each. Cmd+Backspace deletes the selection, else back to the visual row start, and does nothing at a row start (including immediately after LF). Enter follows `enter`: `newline` inserts LF on Enter, Shift+Enter and Option+Enter; `submit` posts `submit` on Enter and inserts LF on Shift+Enter and Option+Enter; Cmd+Enter posts `submit` in both modes. LF goes through the validated replacement path, so a read-only input inserts nothing. A click past a wrapped row's end puts the caret on that row; a drag above or below the field selects into the scrolled-away rows at that distance and reveals the selection end on each pointer move; there is no timed autoscroll while the pointer stays still.
 - **Undo/redo:** Cmd+Z and Shift+Cmd+Z restore native text and the transaction's before/after selection through the normal validated edit path, advancing the edit revision and posting `change_text` when state changes. Both shortcuts stop propagation even with empty history. Read-only inputs refuse them. A redo that inserts text beyond a since-lowered length limit is refused whole and remains available. New native text edits clear redo; copy, refused edits and selection-only commands add no history.
 - **History grouping and bounds:** adjacent typing at an advancing caret, backward deletions and forward deletions group separately, without clocks. Selection changes, caret commands, direction changes, focus changes, paste, cut, word/line deletion and composition boundaries close groups. Composition preedit through commit/unmark is one undo unit; an empty implicit marked replacement or explicit native cancellation restores the original text and selection. History stores replacement deltas, at most 256 entries across undo/redo and 1 MiB of string payload, dropping oldest undo units first (an oversized unit is not retained). A separate reserved 1 MiB composition baseline makes the total history string budget 2 MiB per field; entry metadata is bounded by the entry count. Accepted differing JS text is a history barrier; exact echoes preserve history. Accepted JS selection changes close grouping; batch rollback restores history too.
-- **Clipboard limits:** only string entries are pasted, concatenated in clipboard order. Their total raw UTF-8 size must fit `MAX_TEXT_BYTES` before Tansy allocates a concatenated/normalized insertion (platform clipboard acquisition itself is outside that bound). In single-line mode CRLF becomes one space; CR, LF, U+2028 and U+2029 each become one space. In multiline mode CRLF becomes one LF; CR, U+2028 and U+2029 each become LF, and LF stays LF. Typing and IME insertions use the same normalization. The entire paste is refused when the resulting text exceeds the byte, tree or UTF-16 limits, matching typed text; no partial grapheme or surrogate truncation occurs.
+- **Clipboard limits:** only string entries are pasted, concatenated in clipboard order. Their total raw UTF-8 size must fit `MAX_TEXT_BYTES` before Dekto allocates a concatenated/normalized insertion (platform clipboard acquisition itself is outside that bound). In single-line mode CRLF becomes one space; CR, LF, U+2028 and U+2029 each become one space. In multiline mode CRLF becomes one LF; CR, U+2028 and U+2029 each become LF, and LF stays LF. Typing and IME insertions use the same normalization. The entire paste is refused when the resulting text exceeds the byte, tree or UTF-16 limits, matching typed text; no partial grapheme or surrogate truncation occurs.
 - **Commands during composition:** AppKit/IME retains its existing first refusal. Only commands forwarded into GPUI reach the dispatcher. Forwarded movement/selection/copy retains the mark; paste replaces the marked range before the selection and clears the mark; deletion uses the selection or requested movement range and clears the mark, exactly like existing native editing. A forwarded Cmd+Z or Shift+Cmd+Z while marked text exists cancels the current preedit and preserves earlier undo units; AppKit may consume the key first. Headless command tests exercise this forwarded path, not AppKit candidate handling.
 - **Rules held on every native route:** `editable: false` refuses every text change (selection and unmarking still work); `MAX_TEXT_BYTES` refuses an over-limit result atomically, and `max_length_utf16` refuses atomically any edit that inserts text (typing, paste, composition) and leaves the text over the limit, while an edit that inserts nothing (Backspace, Delete, an empty replacement or mark) is never refused by it; growth never exceeds the tree's combined text budget.
 - **`change_text`** is posted after every native change of the text, selection or mark, and only when it changed and the input subscribes or is controlled.
@@ -3453,7 +3453,7 @@ functions, admission, slots, Promise scheduling and ordering against node events
 
 ### Alert
 
-The Alert service is `__tansy.alert`, present since host interface 2. The exact request is
+The Alert service is `__dekto.alert`, present since host interface 2. The exact request is
 `{root:ID,title:STRING,message?:STRING,buttons:[{text:STRING,style?:"default"|"cancel"}],level:"info"|"warning"|"critical"}`.
 It has 1–3 buttons (at most one cancel); destructive is rejected. Title/message/label
 limits are 4096/16384/256 UTF-8 bytes, and the combined payload is bounded at 21248
@@ -3655,7 +3655,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 ### Event delivery
 
-`EventKind::delivery()` in `tansy-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
+`EventKind::delivery()` in `dekto-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
 
 | Kind                                         | Delivery             | Priority   |
 | -------------------------------------------- | -------------------- | ---------- |
@@ -3713,7 +3713,7 @@ Every `limit` resource (`Resource`):
 | ops                         | `MAX_OPS`                                      | 100000                    | All operations in one batch                                                                                                                                                                |
 | text_bytes                  | `MAX_TEXT_BYTES`                               | 1048576                   | UTF-8 bytes in one raw string, input initial text or placeholder                                                                                                                           |
 | total_text_bytes            | `MAX_TOTAL_TEXT_BYTES`                         | 16777216                  | All retained raw strings, live input text, placeholders and accessibility labels, hints, tooltips and value texts                                                                          |
-| image_bytes                 | `MAX_IMAGE_PATH_BYTES`, `MAX_IMAGE_DATA_BYTES` | 4096 paths; 11184835 data | UTF-8 bytes per source, matching tansy-assets path/data URI caps                                                                                                                           |
+| image_bytes                 | `MAX_IMAGE_PATH_BYTES`, `MAX_IMAGE_DATA_BYTES` | 4096 paths; 11184835 data | UTF-8 bytes per source, matching dekto-assets path/data URI caps                                                                                                                           |
 | batch_image_bytes           | `MAX_BATCH_IMAGE_BYTES`                        | 33554432                  | Every source in creates and source Set patches, even repeated/equal values                                                                                                                 |
 | total_image_bytes           | `MAX_TOTAL_IMAGE_BYTES`                        | 67108864                  | Source bytes on all retained Images, including detached and hidden nodes                                                                                                                   |
 | batch_text_bytes            | `MAX_BATCH_TEXT_BYTES`                         | 16777216                  | Each raw create/text string, input default_value, placeholder or value string, set_input_state text, and accessibility label, hint, tooltip and value text in creates/patches, once per op |
@@ -3760,11 +3760,11 @@ The other bounds are not `limit` resources. Each is specified in the section nam
 | `HOST_API_QUERY_RATE`, `HOST_API_QUERY_BURST`, `HOST_API_OPEN_RATE`, `HOST_API_OPEN_BURST`, `MAX_SESSION_URL_OPENS`            | 10, 2, 1, 1, 60                            | [Policy, rates and errors](#policy-rates-and-errors)                    |
 | `MAX_LOCALE_TAG_BYTES`, `MAX_LOCALE_PATTERN_BYTES`, `MAX_LOCALE_DIGIT_BYTES`, `MAX_LOCALE_NAME_BYTES`, `MAX_LOCALE_WIRE_BYTES` | 64, 64, 8, 128, 8192                       | [Environment](#environment)                                             |
 
-The names are `tansy_core::` constants. Where TypeScript mirrors a limit or wire
-default, `packages/tansy/src/rust-constants.test.ts` pins the TS constant (or the
+The names are `dekto_core::` constants. Where TypeScript mirrors a limit or wire
+default, `packages/dekto/src/rust-constants.test.ts` pins the TS constant (or the
 literal at a shipped comparison) to the Rust declaration, so a Rust limit that
 TypeScript mirrors is a named `pub const`, never an inline literal. The TS mirrors are
-package-internal: the `tansy` entry exports no limit.
+package-internal: the `dekto` entry exports no limit.
 Event transport budgets (`Limits::message_capacity` and the latest-value budgets) are in
 [host.md](host.md).
 

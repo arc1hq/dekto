@@ -2,7 +2,7 @@
 
 ## Context
 
-Every quit Tansy starts goes through `application::Exit`, which resolves a pending
+Every quit Dekto starts goes through `application::Exit`, which resolves a pending
 alert and ends its sheet before the platform quits. Quits that AppKit starts itself
 (a scripted quit, logout, restart, shutdown, and Dock Quit as expected) arrive as the
 quit Apple Event. AppKit's default handler checks the attached sheet first: with a
@@ -15,7 +15,7 @@ dependencies.
 
 ## Decision
 
-`tansy_gpui::quit_event` registers its own handler for `kCoreEventClass` /
+`dekto_gpui::quit_event` registers its own handler for `kCoreEventClass` /
 `kAEQuitApplication` in the run callback, after AppKit's, replacing it. The handler
 only posts on a one-slot channel and replies success; `application::receive_system_quit`
 runs `Exit::quit` once. By the user's decision (2026-11-18), `quit_event.rs` may use
@@ -35,7 +35,7 @@ and exited 0; the one-button case delivered `window_closed`.
   never re-enters the handler.
 - The hook lives for the app's life; its `Drop` removes the registration first.
 - A later GPUI that registers its own handler after the run callback would silently
-  replace Tansy's.
+  replace Dekto's.
 - Dropped from AppKit's handler: consulting `NSDocumentController`, passing the reason.
-- `tansy-js`'s `tests::unsafe_scope` allow-list names `quit_event.rs`.
+- `dekto-js`'s `tests::unsafe_scope` allow-list names `quit_event.rs`.
 - Rule: [window](../gpui/components/window.md#quit).

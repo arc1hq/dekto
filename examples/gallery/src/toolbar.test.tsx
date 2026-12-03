@@ -3,7 +3,7 @@ import type {
   EnvironmentSnapshot,
   Op,
   Props,
-} from "../../../packages/tansy/src/protocol.js";
+} from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });
@@ -154,7 +154,7 @@ test("the toolbar is the root's first child, above the card scroller", () => {
   });
   expect(bar.nodes.get(page ?? -1)?.style).toMatchObject({ grow: 1 });
   expect(rest).toEqual([]);
-  expect(raw(runtime, "Tansy gallery")).toBeGreaterThan(0);
+  expect(raw(runtime, "Dekto gallery")).toBeGreaterThan(0);
   expect(runtime.errors).toEqual([]);
 });
 

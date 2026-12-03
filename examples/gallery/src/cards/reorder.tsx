@@ -1,5 +1,5 @@
+import { List, Button as NativeButton, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { List, Button as NativeButton, Text, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function ReorderSection(): ReactNode {

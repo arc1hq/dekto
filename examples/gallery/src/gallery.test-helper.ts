@@ -1,10 +1,10 @@
 import { build } from "esbuild";
-import type { Batch, Event } from "../../../packages/tansy/src/protocol.js";
+import type { Batch, Event } from "../../../packages/dekto/src/protocol.js";
 import {
   createRealm,
   type Realm,
   type RealmOptions,
-} from "../../../packages/tansy/src/realm.test-helper.js";
+} from "../../../packages/dekto/src/realm.test-helper.js";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 
 /**

@@ -4,7 +4,6 @@
  * Only helpers two or more cards (or the page and a card) share live here; a card's
  * own constants stay in its file under `cards/`.
  */
-import { type ReactNode, useSyncExternalStore } from "react";
 import {
   Dimensions,
   Pressable,
@@ -12,7 +11,8 @@ import {
   Text,
   useColorScheme,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useSyncExternalStore } from "react";
 
 /** Line height, padding and border of every multiline field. */
 export const FIELD_LINE = 18;
@@ -37,7 +37,7 @@ const DARK_SECONDARY = "#a8a59c";
 /**
  * A Dark field, as NSTextField draws its bezel (DARK-POLISH offscreen probe): an opaque
  * NSColor.textBackgroundColor fill, 30 on every surface, inside the material of a
- * popover too, and a line of grey 127 at 22/255, which is 47 on the 40 card. Tansy
+ * popover too, and a line of grey 127 at 22/255, which is 47 on the 40 card. Dekto
  * draws the border over the field's own fill, so it takes the on-card value.
  */
 const DARK_FIELD = "#1e1e1e";

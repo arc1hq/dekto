@@ -1,20 +1,20 @@
 # Native modules
 
 A native module is Rust code compiled into the app's own runner. The app's JavaScript calls
-its functions and listens to its events through `NativeModules` from `tansy`. Use one when
-JavaScript cannot do the job: a system API Tansy does not wrap, a Rust library, or work that
+its functions and listens to its events through `NativeModules` from `dekto`. Use one when
+JavaScript cannot do the job: a system API Dekto does not wrap, a Rust library, or work that
 would block the JS thread for long.
 
 A module function is native authority. Every bundle the app runs can call it: today's
 bundle, every update package the app installs later, and every npm dependency inside
-them. So a module treats its arguments as untrusted. Tansy checks their shape and size
+them. So a module treats its arguments as untrusted. Dekto checks their shape and size
 before the module sees them; what they mean (a path, a URL, an id) is the module's to
 check. A module that reads files, for example, checks each path against a root it chose.
 
 [`examples/native`](../examples/native) is a whole app built this way: a call with its
 result, events from a thread the module owns, a module error, and a panic. Its crate
-depends on Tansy's crates by path and commits its own Cargo.lock, which `pnpm check` builds
-and tests with `--locked`: when a change to Tansy's crates (a version or a dependency) no
+depends on Dekto's crates by path and commits its own Cargo.lock, which `pnpm check` builds
+and tests with `--locked`: when a change to Dekto's crates (a version or a dependency) no
 longer matches that lock, the check fails instead of rewriting it. Then run
 `cargo update --offline --workspace --manifest-path examples/native/native/Cargo.toml`,
 which changes only the entries that no longer match, and commit the lock with the change.
@@ -24,39 +24,39 @@ which changes only the entries that no longer match, and commit the lock with th
 From the app's directory:
 
 ```sh
-tansy native init --tansy-path <checkout of Tansy>   # or --tansy-git <url> --tansy-rev <rev>
-tansy dev
+dekto native init --dekto-path <checkout of Dekto>   # or --dekto-git <url> --dekto-rev <rev>
+dekto dev
 ```
 
-`tansy native init` writes the runner crate into `native/` and adds `"tansy".native` to
+`dekto native init` writes the runner crate into `native/` and adds `"dekto".native` to
 package.json; its files, flags and what each copied setting is for are in
 [dev.md](dev.md#the-apps-own-runner). The crate's `src/main.rs` registers one module,
 `greeting` 1, with one function, `hello(name)`:
 
 ```rust
 fn main() -> ExitCode {
-    tansy_runner::main(Modules::new().with(Greeting))
+    dekto_runner::main(Modules::new().with(Greeting))
 }
 ```
 
 ```json
-"tansy": { "native": { "crate": "native", "modules": { "greeting": 1 } } }
+"dekto": { "native": { "crate": "native", "modules": { "greeting": 1 } } }
 ```
 
 `crate` is the crate's directory, relative to the app. `modules` names each module the
 bundle needs with the oldest version that serves it. When you add a module to the crate,
-add it here too: `tansy dev`, `tansy package` and `tansy build` all read this list, and
+add it here too: `dekto dev`, `dekto package` and `dekto build` all read this list, and
 none of them reads the Rust code.
 
-`tansy dev` and `tansy package` then build the crate with `cargo build --release`
-(`buildAppRunner` in `packages/tansy-cli/src/runner.ts`) and use its binary instead of
-the stock runner: `tansy dev` runs it, `tansy package` packages it. Before the first load,
-`tansy dev` compares `modules` with the runner's `hello` line and refuses a module that is
+`dekto dev` and `dekto package` then build the crate with `cargo build --release`
+(`buildAppRunner` in `packages/dekto-cli/src/runner.ts`) and use its binary instead of
+the stock runner: `dekto dev` runs it, `dekto package` packages it. Before the first load,
+`dekto dev` compares `modules` with the runner's `hello` line and refuses a module that is
 missing or older, by name. Then it prints the modules the runner has, such as
-`Runner modules: greeting 1.` `--runner <path>` and `TANSY_RUNNER` still win over the crate.
-Rust changes need a restart of `tansy dev`; a reload only replaces the bundle.
+`Runner modules: greeting 1.` `--runner <path>` and `DEKTO_RUNNER` still win over the crate.
+Rust changes need a restart of `dekto dev`; a reload only replaces the bundle.
 
-The crate has its own Cargo workspace, so the lints of Tansy's workspace do not reach it.
+The crate has its own Cargo workspace, so the lints of Dekto's workspace do not reach it.
 It has no `[lints]` table: it gets rustc's and clippy's default lints. Add a table if you
 want more.
 
@@ -71,10 +71,10 @@ so the CLI says nothing of it. The CLI names a target variable whatever its trip
 only the one for the triple cargo builds for (the host's, `aarch64-apple-darwin` on an
 Apple silicon Mac) applies.
 
-## The `tansy-module` crate
+## The `dekto-module` crate
 
-`tansy-module` is the one crate a module's author codes against. It depends on
-`thiserror` only: no JavaScript engine, no GPUI, no tansy-core.
+`dekto-module` is the one crate a module's author codes against. It depends on
+`thiserror` only: no JavaScript engine, no GPUI, no dekto-core.
 
 ### Values
 
@@ -151,7 +151,7 @@ Module, function and event names are an ASCII letter, then ASCII letters, digits
 `Files` are two names. `check_registry` refuses more than `MAX_MODULES` modules, a module
 that lists more than `MAX_FUNCTIONS` functions, a name that breaks the rule, a module name
 used twice and a function listed twice in one module. Two modules may share a function
-name. `tansy_runner::main` runs the check before it reads the command line; an invalid
+name. `dekto_runner::main` runs the check before it reads the command line; an invalid
 registry prints `[fatal]` and the `RegistryError` and exits 1 before any window opens.
 
 ### `ModuleError`
@@ -165,7 +165,7 @@ fixed codes. JavaScript sees the code as `error.reason` and the message as `erro
 
 ### Limits
 
-Each is a `pub const` in `crates/tansy-module/src/limits.rs`.
+Each is a `pub const` in `crates/dekto-module/src/limits.rs`.
 
 | Constant                  | Value  | Bounds                                                                  |
 | ------------------------- | ------ | ----------------------------------------------------------------------- |
@@ -190,19 +190,19 @@ Each is a `pub const` in `crates/tansy-module/src/limits.rs`.
 Calls are asynchronous only: `call` returns a Promise and never blocks the JS thread.
 There are no synchronous calls, and no module runs on the main thread or the JS thread.
 
-- Each module has one worker thread, `tansy-module-<name>`, with an 8 MiB stack
-  (`tansy_runner::modules::Registered::start`). It owns the module and runs its calls one
+- Each module has one worker thread, `dekto-module-<name>`, with an 8 MiB stack
+  (`dekto_runner::modules::Registered::start`). It owns the module and runs its calls one
   at a time, in the order JavaScript made them. A module that wants parallel work starts its
   own threads.
 - A module's queue holds `MAX_QUEUED_CALLS` waiting calls besides the one running; one more
-  rejects `busy` at once (`tansy_runner::modules::Queue::offer`). One session has at
+  rejects `busy` at once (`dekto_runner::modules::Queue::offer`). One session has at
   most `MAX_PENDING_CALLS` calls in flight across all modules; one more is `busy` too
-  (`Session::module` in `crates/tansy-js/src/session/module_calls.rs`). A call is in
+  (`Session::module` in `crates/dekto-js/src/session/module_calls.rs`). A call is in
   flight until JavaScript takes its reply.
 - The runner checks the result against `Budget::result()` on the worker; one over a cap
   rejects `too_large`.
 - Modules live for the whole process. Every session calls the same workers: after a
-  `tansy dev` reload, after an update replaces the bundle. A reply for a session that has
+  `dekto dev` reload, after an update replaces the bundle. A reply for a session that has
   ended is dropped. So a module's state outlives the bundle: the example's ticker keeps
   ticking across a reload, and the new bundle asks it whether it runs.
 
@@ -211,10 +211,10 @@ How JavaScript decodes arguments (proxies, getters, `undefined`, typed arrays) i
 
 ## Events
 
-`tansy_module::Context::emitter()` gives the module an `Emitter`. It is `Clone + Send + Sync`: a module may keep it after the call returns and
+`dekto_module::Context::emitter()` gives the module an `Emitter`. It is `Clone + Send + Sync`: a module may keep it after the call returns and
 use it from any thread, which is how a module sends events on its own.
 `emitter.emit(name, value)` never blocks. It returns `Result<(), EmitError>`
-(`tansy_module::EmitError`), checked in this order:
+(`dekto_module::EmitError`), checked in this order:
 
 - `InvalidName`: the event name breaks the name rule.
 - `TooLarge`: the value breaks `Budget::event()`.
@@ -249,7 +249,7 @@ A call can also reject with a code every host service shares: `invalid_argument`
 
 The worker runs each call inside `catch_unwind`. A panic rejects that call
 `module_crashed`, and every later call to that module rejects `module_crashed` without
-running, because its state is unknown (`tansy_runner::modules::work`). The rest
+running, because its state is unknown (`dekto_runner::modules::work`). The rest
 of the app goes on, other modules included. This needs panics to unwind. A crate that sets
 `panic = "abort"` in its release profile loses it: a panic in a module then ends the whole
 process. The scaffold sets no `panic` key, so it unwinds.
@@ -268,13 +268,13 @@ name, so a bundle can check for a module before it calls one.
 ## Updates
 
 An update package whose bundle needs native modules states them in its signed manifest:
-`tansy build` writes manifest format 2, with `"modules"` copied from
-`"tansy".native.modules`, when that list is not empty, and format 1 otherwise
+`dekto build` writes manifest format 2, with `"modules"` copied from
+`"dekto".native.modules`, when that list is not empty, and format 1 otherwise
 ([ota.md](ota.md#the-manifest)). An update cannot add, remove or configure a module; it
 can only state what it needs.
 
 A runner refuses a package whose modules it lacks or has older
-(`tansy_updates::verify_manifest`):
+(`dekto_updates::verify_manifest`):
 
 - an embedded package is a `[fatal]` startup error;
 - a stored package is dropped, and the runner falls back as for any package it cannot open;
@@ -286,8 +286,8 @@ new binary first: ship the runner with the module, then the update that uses it.
 
 ## Packaging
 
-`tansy package` packages the app's own runner: with `"tansy".native` it builds the crate
-as `tansy dev` does and copies that binary into the `.app`. It runs
+`dekto package` packages the app's own runner: with `"dekto".native` it builds the crate
+as `dekto dev` does and copies that binary into the `.app`. It runs
 `<runner> --version --json` first and refuses, by name, a runner that lacks a module
 package.json needs or has it older; with `--embed`, the embedded package's modules are
 checked the same way ([packaging.md](packaging.md#what-it-reads)). The modules are part of
@@ -296,7 +296,7 @@ the one signed executable, so they need no extra entitlement.
 ## Build times
 
 Measured on 2026-11-30 on an Apple M4 Pro (12 cores: 8 performance, 4 efficiency) with
-24 GiB of RAM, macOS 26.5.1 and Rust 1.98.1. The app is `examples/native`: Tansy's runner
+24 GiB of RAM, macOS 26.5.1 and Rust 1.98.1. The app is `examples/native`: Dekto's runner
 and two small modules. Every build ran `--offline` and without a compiler cache
 (`RUSTC_WRAPPER` empty).
 
@@ -304,29 +304,29 @@ and two small modules. Every build ran `--offline` and without a compiler cache
 | ---------------------------------------------------------------------------------- | ---------------- |
 | (a) First release build into an empty target directory (350 crates)                | 1 min 39 s       |
 | (b) Rebuild after a change to `src/main.rs` only                                   | 0.9 s to 1.3 s   |
-| (c) `tansy dev` start with nothing to rebuild, up to the runner's `hello`          | 0.83 s to 1.08 s |
-| (d) First build into a copy of Tansy's release target directory, app outside Tansy | 65 s             |
-| (d) The same for `examples/native`, inside the Tansy checkout                      | no reuse         |
+| (c) `dekto dev` start with nothing to rebuild, up to the runner's `hello`          | 0.83 s to 1.08 s |
+| (d) First build into a copy of Dekto's release target directory, app outside Dekto | 65 s             |
+| (d) The same for `examples/native`, inside the Dekto checkout                      | no reuse         |
 
 (a) is paid once per target directory and set of dependencies: GPUI and the JS engine
-built in release. For comparison, `cargo build --release -p tansy-runner` in Tansy's own
+built in release. For comparison, `cargo build --release -p dekto-runner` in Dekto's own
 workspace took 1 min 43 s for 349 crates (another build overlapped its last 30 s). The binary is 22.9 MB and the target directory
 1.0 GB.
 
-(b) recompiles the app's crate and links the binary. `tansy dev` pays it on each start
+(b) recompiles the app's crate and links the binary. `dekto dev` pays it on each start
 after a change to the Rust code. Another build was running during (b) and (d).
 
 (c) ran without a window: from the CLI's `Building the app's runner` line, cargo found
 nothing to do in about 0.3 s, and the runner then started and wrote `hello` in 0.5 s to
-0.8 s. After that `tansy dev` loads the bundle and opens the window, as it does with the
+0.8 s. After that `dekto dev` loads the bundle and opens the window, as it does with the
 stock runner.
 
-(d) copied Tansy's release target directory with an APFS clone (`cp -cR`, 1.6 s) and built
-the app into the copy. For an app outside the Tansy checkout, 342 of the 350 crates were
-fresh, every third-party crate among them. Cargo still recompiled Tansy's 7 crates and the
+(d) copied Dekto's release target directory with an APFS clone (`cp -cR`, 1.6 s) and built
+the app into the copy. For an app outside the Dekto checkout, 342 of the 350 crates were
+fresh, every third-party crate among them. Cargo still recompiled Dekto's 7 crates and the
 app's own, because it hashes a path dependency by where it sits relative to the workspace
-root, and Tansy's crates sit in a different place relative to the app's workspace. Most of
-the 65 s is `tansy-js` in release. Another build was running at the same
-time, so the number is high. Inside the Tansy checkout, nothing was reused: cargo merges the
+root, and Dekto's crates sit in a different place relative to the app's workspace. Most of
+the 65 s is `dekto-js` in release. Another build was running at the same
+time, so the number is high. Inside the Dekto checkout, nothing was reused: cargo merges the
 crate's `.cargo/config.toml` with the checkout's, so it passes the alignment flag twice. That
 changes every crate's hash, and all 350 crates were rebuilt.

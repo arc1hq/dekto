@@ -1234,6 +1234,98 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "dekto-assets"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "rustix",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dekto-core"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "dekto-gpui"
+version = "0.0.0"
+dependencies = [
+ "accesskit_consumer",
+ "async-channel",
+ "block2 0.6.2",
+ "dekto-assets",
+ "dekto-core",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "proptest",
+ "raw-window-handle",
+ "stats_alloc",
+ "taffy",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dekto-js"
+version = "0.0.0"
+dependencies = [
+ "dekto-core",
+ "dekto-module",
+ "rquickjs",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dekto-module"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dekto-runner"
+version = "0.0.0"
+dependencies = [
+ "dekto-assets",
+ "dekto-core",
+ "dekto-gpui",
+ "dekto-js",
+ "dekto-module",
+ "dekto-updates",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dekto-updates"
+version = "0.0.0"
+dependencies = [
+ "dekto-assets",
+ "dekto-module",
+ "ed25519-dalek",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5333,98 +5425,6 @@ dependencies = [
  "serde",
  "slotmap",
  "smallvec",
-]
-
-[[package]]
-name = "tansy-assets"
-version = "0.0.0"
-dependencies = [
- "image",
- "rustix",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "tansy-core"
-version = "0.0.0"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "tansy-gpui"
-version = "0.0.0"
-dependencies = [
- "accesskit_consumer",
- "async-channel",
- "block2 0.6.2",
- "gpui",
- "gpui_platform",
- "image",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "proptest",
- "raw-window-handle",
- "stats_alloc",
- "taffy",
- "tansy-assets",
- "tansy-core",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "tansy-js"
-version = "0.0.0"
-dependencies = [
- "rquickjs",
- "serde_json",
- "tansy-core",
- "tansy-module",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "tansy-module"
-version = "0.0.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "tansy-runner"
-version = "0.0.0"
-dependencies = [
- "rustix",
- "serde",
- "serde_json",
- "tansy-assets",
- "tansy-core",
- "tansy-gpui",
- "tansy-js",
- "tansy-module",
- "tansy-updates",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "tansy-updates"
-version = "0.0.0"
-dependencies = [
- "ed25519-dalek",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tansy-assets",
- "tansy-module",
- "thiserror 2.0.21",
- "ureq",
 ]
 
 [[package]]

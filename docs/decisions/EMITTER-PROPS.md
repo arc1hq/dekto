@@ -2,7 +2,7 @@
 
 ## Context
 
-`packages/tansy/src/op-emitter.ts` turns each React create and update into wire ops. A
+`packages/dekto/src/op-emitter.ts` turns each React create and update into wire ops. A
 prop could be described once in a table that drives create, comparison and patch, but
 the emitter runs inside QuickJS-NG for every changed host node of every commit.
 
@@ -28,7 +28,7 @@ workload. The repetition is cheap to keep correct because a test checks every pr
 
 ## Consequences
 
-- `packages/tansy/src/op-emitter.test.ts` is the guard. It reads every kind's create
+- `packages/dekto/src/op-emitter.test.ts` is the guard. It reads every kind's create
   schema in `protocol.schema.ts` (`kind.options`) and renders each (kind, key) pair
   alone through the real reconciler, in a development and a minified production bundle.
   The create must carry the key, an equal render must send nothing, and a change, a

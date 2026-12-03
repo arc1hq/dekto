@@ -3,11 +3,11 @@
 A menu is a [popover layer](popover.md) with `navigation: "menu"`. Rust owns its initial
 focus, arrow and Home/End navigation, type-ahead, pointer highlight and dismissal; JS
 mounts it and reacts to `press` and `request_close`. The native side is in
-`crates/tansy-gpui/src/retained/focus.rs` (`settle_modal_focus`, `menu_destination`,
+`crates/dekto-gpui/src/retained/focus.rs` (`settle_modal_focus`, `menu_destination`,
 `menu_type_ahead`, `checked_item`, `menu_pointer_focus`, `route_key`) and
 `retained/popover.rs` (`TypeAhead`). Context-menu input is in `retained/context_menu.rs`
 and `HitIndex::context_target`. The JS components are `Menu`, `Menu.Item` and
-`Menu.Separator` in `packages/tansy/src/menu.ts`; [Picker](picker.md) opens its list
+`Menu.Separator` in `packages/dekto/src/menu.ts`; [Picker](picker.md) opens its list
 through the same `AnchoredMenu`.
 
 ## Menu component
@@ -218,7 +218,7 @@ separators 57, and a rim of a 1 px outer line of 4 inside which 1 pt reads 91 an
 the capture's display profile; a capture read without that profile, as desk-1's was,
 shows blues in display space, which gave look-1's (49,94,195). AppKit draws (28,94,201)
 on the item highlighted as the menu opens. The Light highlight `#d5e3fb` is MENU-S8's
-design value, not a reading of any capture, so it has nothing to convert. Tansy draws the 1 pt inner rim only, opaque, so it and the
+design value, not a reading of any capture, so it has nothing to convert. Dekto draws the 1 pt inner rim only, opaque, so it and the
 separators read the same over the darker panel. The panel is darker than the 30 window,
 a 40 card and the Picker face. Text cannot change colour with native focus, so the
 highlight must be a fill the resting ink reads on; the Dark label ink composites to
@@ -234,7 +234,7 @@ highlight fill; a menu with its own surface and ink must set one its ink reads o
 no item style can follow native focus. The gallery test
 `examples/gallery/src/text-ink.test.tsx` checks the panels (255 Light, 25 Dark) and that
 each menu row's ink reads at least 3:1 on its highlight. Not yet checked on screen: the
-(20,85,185) highlight in a Tansy menu beside the NSMenu, and a live System Settings flip
+(20,85,185) highlight in a Dekto menu beside the NSMenu, and a live System Settings flip
 with a menu open.
 
 ## Invariants

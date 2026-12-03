@@ -3,9 +3,9 @@
 A table is a View declaring `table` whose only split child is its column header and
 whose only list child is its vertical, fixed-extent body. Column widths are the
 header's pane sizes, so drags, priorities, `split_change` and `set_split_pane` are the
-[SplitView](split.md)'s. JS is `packages/tansy/src/table.ts` (`Table`, `TableText`,
+[SplitView](split.md)'s. JS is `packages/dekto/src/table.ts` (`Table`, `TableText`,
 `TABLE_COLORS`). Native, the body follows the header in the same frame with no JS:
-`tansy_gpui::retained::table` (`mirror_tables`, `prepare_table_stripes`), the cell
+`dekto_gpui::retained::table` (`mirror_tables`, `prepare_table_stripes`), the cell
 override `retained::layout::table_cell_style`, stripe colours
 `selection_colors::StripeColors`, and row naming
 `retained::a11y::lists::table_row_semantics`.
@@ -76,11 +76,11 @@ The JS Table draws only the macOS inset style, measured on `NSTableView` (macOS 
   width, ran into the cell's padding and, in a narrow column, past its pane, which
   clipped it. A column narrower
   than its 16 points of padding plus the indicator (the default minimum is 10) still
-  clips the indicator at the pane. `squeezed_labels` in tansy-gpui pins the layout.
+  clips the indicator at the pane. `squeezed_labels` in dekto-gpui pins the layout.
 
 Bundle budget: the test "Table stays within its gzip budget, leaves nothing when unused
-and reaches only React" in `packages/tansy/src/table.test.ts` holds the Table to the
-`table` entry of `packages/tansy/src/bundle-budgets.json`. Apps that do not import Table pay nothing, and its
+and reaches only React" in `packages/dekto/src/table.test.ts` holds the Table to the
+`table` entry of `packages/dekto/src/bundle-budgets.json`. Apps that do not import Table pay nothing, and its
 runtime graph is React plus package files.
 
 ## Stripes

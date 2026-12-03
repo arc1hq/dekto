@@ -1,0 +1,31 @@
+[package]
+name = "dekto-updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Adds `testing`, signed test packages under a public key; only test builds enable it.
+test-support = []
+
+[dependencies]
+ed25519-dalek.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# The module name rule and MAX_MODULES, which a format 2 manifest's requirements follow.
+dekto-module = { path = "../dekto-module" }
+thiserror.workspace = true
+ureq.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+# Pins MAX_ASSET_BYTES to the image loader's own cap.
+dekto-assets = { path = "../dekto-assets" }

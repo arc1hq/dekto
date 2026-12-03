@@ -1,4 +1,3 @@
-import { type ReactNode, useRef, useState } from "react";
 import {
   List,
   type ListHandle,
@@ -8,7 +7,8 @@ import {
   type SectionListHandle,
   Text,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, lightStyles, useStyles } from "../kit.js";
 import { hundredThousandRows, sectionKey } from "../rows.js";
 import { blockJs } from "../stall.js";

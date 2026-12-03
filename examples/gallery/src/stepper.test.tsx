@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type {
   Op,
   StepperNodeProps,
-} from "../../../packages/tansy/src/protocol.js";
+} from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });

@@ -1,5 +1,5 @@
+import { Pressable, ProgressBar, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Pressable, ProgressBar, Text } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 /** Fractions the ProgressBar card steps through; 1.0000001 shows the clamp at full. */

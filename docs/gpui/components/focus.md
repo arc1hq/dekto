@@ -129,7 +129,7 @@ for a radio's checked state (324–326) and `selected` for a tab (327–331). Or
 maps to AXOrientation (610–619); `accesskit_consumer-0.38.0/src/node.rs:570–578`
 supplies horizontal for a TabList with no orientation, so a TabList under `both` reads
 horizontal and other roles read unknown. The adapter reads neither `position_in_set`,
-`size_of_set` nor the `radio_group` relation, and Tansy publishes none of them.
+`size_of_set` nor the `radio_group` relation, and Dekto publishes none of them.
 
 Radio and tab items must declare their accessible labels: the consumer does not derive
 them from contents. `retained::a11y::semantics_tests` test

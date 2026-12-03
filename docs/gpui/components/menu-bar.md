@@ -1,16 +1,16 @@
 # Menu bar
 
-Every Tansy app has a native macOS menu bar: the default bar without a JS declaration,
+Every Dekto app has a native macOS menu bar: the default bar without a JS declaration,
 the declared menus mapped onto native menus with one. The default bar, actions and
-platform effects are `tansy_gpui::app_menu` (`menus`, `PlatformEffects`,
+platform effects are `dekto_gpui::app_menu` (`menus`, `PlatformEffects`,
 `MenuCommand`, `MenuDisabled`, `RebuildBudget`). The declaration grammar and its
-validation are `tansy_core::menu_bar` (`MenuShortcut`), the JS API
-`packages/tansy/src/menu-bar.ts`. Item availability is decided on the Surface
+validation are `dekto_core::menu_bar` (`MenuShortcut`), the JS API
+`packages/dekto/src/menu-bar.ts`. Item availability is decided on the Surface
 (`application::Surface::window_items` and the Edit item listeners).
 
 ## Default bar
 
-`tansy-gpui` installs the bar at startup, before any JS runs:
+`dekto-gpui` installs the bar at startup, before any JS runs:
 
 - App menu: About _Name_, a separator, Services, Hide _Name_, Hide Others, Show All,
   Quit _Name_.
@@ -19,10 +19,10 @@ validation are `tansy_core::menu_bar` (`MenuShortcut`), the JS API
   "Window" the window list.
 
 _Name_ is `Options::app_name`. The runner sets it from a packaged app's launch.json
-`name`, which `tansy package` writes as `CFBundleName` (see
+`name`, which `dekto package` writes as `CFBundleName` (see
 [packaging.md](../../packaging.md#launchjson-format-1)); without one, from `<Name>` of an
 executable at `<Name>.app/Contents/MacOS/<file>`, as the path spells it, else the window
-title, else "Tansy". The bold first title in the bar is AppKit's (the bundle or process
+title, else "Dekto". The bold first title in the bar is AppKit's (the bundle or process
 name), not this name. The path is not used when launch.json states a name because
 `open` can report it in another Unicode form: "Café Counter.app" with "é" as one code
 point is reported decomposed (seen on macOS 26), which made the items differ from the
@@ -31,7 +31,7 @@ title in text matching.
 ## Label-only shortcuts
 
 Menu shortcuts (⌘H, ⌥⌘H, ⌘Q, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘M, ⌘W and every declared
-shortcut) are labels only. Every binding requires the `tansy_menu_label` key context
+shortcut) are labels only. Every binding requires the `dekto_menu_label` key context
 (`app_menu::LABEL_CONTEXT`), which no element declares, so GPUI never matches one at
 key time and keys keep their route: JS `key_down`, then the focused TextInput's own
 clipboard and undo keys. The macOS backend still shows each binding as its item's key
@@ -96,7 +96,7 @@ input has since been destroyed changes nothing.
 Minimize and Zoom use window listeners and `PlatformEffects`, so tests never call
 GPUI's unimplemented test-platform methods. Close Window removes the window; the
 last-window observer then quits through `application::Exit`, including the alert
-sheet teardown. Close Window is withdrawn while a Tansy sheet is presented
+sheet teardown. Close Window is withdrawn while a Dekto sheet is presented
 ([sheet](sheet.md#close-window-gate)).
 
 ## Native-sheet gate

@@ -2,10 +2,10 @@
 
 A Text with `selectable` set lets the user select and copy its flattened content, as an
 `NSTextField` label with `selectable` does. Word and paragraph units are
-`tansy_core::editing` (`word_at`, `paragraph_at`). Hit geometry and fragments are
+`dekto_core::editing` (`word_at`, `paragraph_at`). Hit geometry and fragments are
 `retained::text` (`TextHit`, `selection_rects_into`). The window's one selection, its
 gestures and paint are `retained::selection` (`TextSelection`); drag autoscroll is
-`retained::autoscroll`. Keys and the Edit menu run in `tansy_gpui::application`
+`retained::autoscroll`. Keys and the Edit menu run in `dekto_gpui::application`
 (`dispatch_key`, `menu_edit`, `Surface::run_selection_action`). Colours come from the
 shared palette ([appearance](appearance.md#system-selection-colours)).
 
@@ -138,11 +138,11 @@ it.
 
 - A selectable Text costs the core tree what a plain one does; core's `Props`,
   `PropsPatch`, `Op` and `NodeChange` stay 64, 120, 128 and 32 bytes
-  (`tansy-core/tests/integration/selectable.rs` `storage_caps_remain_unchanged`).
+  (`dekto-core/tests/integration/selectable.rs` `storage_caps_remain_unchanged`).
 - `NodeState` stays 200 bytes (test assertions); `ParagraphState` is 184 and
   `TextSelection` 176 in production (compile-time assertions).
 - A frame without an autoscrolling drag pays two branches and reads no clock.
-- A shown, unchanged selection allocates nothing in Tansy. Each draw adds GPUI's costs
+- A shown, unchanged selection allocates nothing in Dekto. Each draw adds GPUI's costs
   only: the Copy and Select All items each register an action listener per frame in
   `Surface::edit_items`, which GPUI boxes (Zed `crates/gpui/src/elements/div.rs:485`) and
   wraps in an `Rc` (`crates/gpui/src/window.rs:7192`), 4 allocations; and more than 20

@@ -1,5 +1,5 @@
 {
-  "name": "tansy-runner-darwin-arm64",
+  "name": "dekto-runner-darwin-arm64",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
@@ -14,7 +14,7 @@
   ],
   "publishConfig": {
     "executableFiles": [
-      "./bin/tansy-runner"
+      "./bin/dekto-runner"
     ]
   }
 }

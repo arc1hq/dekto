@@ -1,7 +1,7 @@
-# Tansy host interface version 6
+# Dekto host interface version 6
 
-This is the contract between the JS engine crate (`tansy-js`) and the JavaScript that
-runs inside it (`packages/tansy` and app bundles). `docs/protocol.md` defines the data
+This is the contract between the JS engine crate (`dekto-js`) and the JavaScript that
+runs inside it (`packages/dekto` and app bundles). `docs/protocol.md` defines the data
 that crosses; this file defines the functions it crosses through and the environment a
 bundle can rely on. Both sides change together with this file.
 
@@ -18,7 +18,7 @@ inherited prototype setters cannot intercept their construction.
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
-## `globalThis.__tansy`
+## `globalThis.__dekto`
 
 A non-writable, non-configurable property. Its own members are non-writable.
 
@@ -45,7 +45,7 @@ then never delivered to either runtime (`docs/gpui/components/window.md`).
 
 ### Alert service (protocol v28)
 
-`__tansy.alert(request): Promise<AlertResult>` is an immutable host member.
+`__dekto.alert(request): Promise<AlertResult>` is an immutable host member.
 TypeScript exposes the full global as `ServiceHost`; `Host` remains the renderer's
 commit/event surface so renderer-only test doubles need no service implementation.
 It requires acknowledgement, exactly one native startup root, and an explicit matching
@@ -192,7 +192,7 @@ adapters may alternatively use `Handle::clipboard_result` / `Handle::linking_res
 Both surfaces validate request identity and operation kind before storing any result;
 invalid replies leave the pending request untouched. Clipboard results above 1 MiB
 are refused before storage. A full ordinary-event queue cannot prevent completion.
-In `tansy-js` each service keeps its one admitted request in a `ReplySlot`, and the
+In `dekto-js` each service keeps its one admitted request in a `ReplySlot`, and the
 `transport::Service` trait holds the two per-service rules. The first is who wakes JS:
 `Handle::alert_result` sends the alert wake, while the clipboard and linking slots wake
 JS themselves because their reply endpoints work without a `Handle`. The second is what
@@ -231,9 +231,9 @@ integer or `null`, and `check` one of `"none"`, `"checking"`, `"installed"`,
 means, and what the runner puts in it, is the public `Updates` API
 ([host-apis.md](host-apis.md#updates)); `startup` is unchanged, so this needs no wire change.
 
-The status reaches the engine through `Options::updates`, a `tansy_js::UpdateFeed` the
+The status reaches the engine through `Options::updates`, a `dekto_js::UpdateFeed` the
 native launcher creates with the session's first status and keeps to post later ones
-(`UpdateFeed::post`). Each sequence in a `tansy_js::UpdateStatus` is at most
+(`UpdateFeed::post`). Each sequence in a `dekto_js::UpdateStatus` is at most
 `MAX_STATUS_SEQUENCE` (2^53 − 1), which `UpdateStatus::new` checks, so JS sees it exactly.
 getUpdates reads a frozen JS-thread cache synchronously. The engine fills it from the feed
 before the bundle runs, so a status posted before then is the initial one, not a change.
@@ -251,8 +251,8 @@ applyUpdate asks native to try the pending package now and returns whether nativ
 the request; it never throws and takes no arguments. It reads the feed's newest status,
 which may be newer than the cache, and returns `false` without asking native unless that
 status names a pending package, runs no trial and has no check running, and the feed was
-made with somewhere to send it (`UpdateFeed::applying`, a `tansy_js::Apply`). A feed made
-with `UpdateFeed::new`, every feed under `tansy dev` and without update settings, and a
+made with somewhere to send it (`UpdateFeed::applying`, a `dekto_js::Apply`). A feed made
+with `UpdateFeed::new`, every feed under `dekto dev` and without update settings, and a
 closed feed refuse. Otherwise `Apply::request(pending, check)` decides, on the JS thread:
 it must not wait, and the runner's only starts a thread and moves the update store to it
 (at most once per process; a second request returns `false`). The feed's lock is not held
@@ -273,11 +273,11 @@ listenModules(listener: (event: { module: string; event: string; value: NativeVa
 { [key: string]: NativeValue }`. The members call Rust modules compiled into the runner;
 `startup` and the wire are unchanged.
 
-**Registry.** `Options::modules` is a `tansy_js::NativeModules`: empty by default, or built
+**Registry.** `Options::modules` is a `dekto_js::NativeModules`: empty by default, or built
 by `NativeModules::new` from the runner's modules (anything implementing
-`tansy_module::Module`), each paired with the `ModuleHost` its calls go to, so a host
+`dekto_module::Module`), each paired with the `ModuleHost` its calls go to, so a host
 receives only its own module's calls and never looks a module up. `new` runs
-`tansy_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a module
+`dekto_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a module
 listing more than `MAX_FUNCTIONS` (64) functions, a name that breaks the name rule, a
 module or function listed twice) is the embedder's typed
 `RegistryError` before any session exists. `modules` lists them in registration order as
@@ -296,8 +296,8 @@ must be strings; a pair the registry lacks is `no_module`, found on the JS threa
 UTF-16 length is within `MAX_NAME_BYTES`.
 
 **Arguments.** `arguments` must be an array whose prototype is `Array.prototype`, not a
-proxy. It decodes under `tansy_module::Budget::call()`, every cap checked before
-anything is allocated, into `tansy_module::Arguments`:
+proxy. It decodes under `dekto_module::Budget::call()`, every cap checked before
+anything is allocated, into `dekto_module::Arguments`:
 
 - `null`, booleans, finite numbers (`-0` kept) and strings pass as they are. A string is
   refused `too_large` when its UTF-16 length is over what the call's byte budget has left,
@@ -326,7 +326,7 @@ A decode failure restores admission; memory exhaustion and interrupts keep the f
 heap policy.
 
 **Submission.** The Promise resolvers are stored on the JS thread under the call's token,
-which never wraps, and the owned `tansy_js::ModuleCall` (registered module and function
+which never wraps, and the owned `dekto_js::ModuleCall` (registered module and function
 names, the `Arguments`, and a `ModuleReply`) goes to `ModuleHost::submit` of the host
 registered with that module. It is called on
 the JS thread and must not wait. A host that cannot take the call returns
@@ -357,7 +357,7 @@ enumerable `reason`, the module's own error code, and the module's message, whic
 `module_crashed`, and the shared `invalid_argument`, `too_large`, `busy`, `not_ready`,
 `reentrant`, `stopped` and `token_exhausted`.
 
-**Events.** A module's `call` gets a `tansy_module::Context`, and `Context::emitter()` its
+**Events.** A module's `call` gets a `dekto_module::Context`, and `Context::emitter()` its
 `Emitter`: `Clone + Send + Sync`, bound to the module's name, usable during the call or
 kept and used later from any thread. `Emitter::emit(event, value)` never blocks: it holds
 a lock only to queue the event and never waits for the JS or the main thread. It checks,
@@ -371,9 +371,9 @@ costing `Event::bytes`: its value's string, byte and key bytes plus its name's b
 module's name is not counted); and `EmitError::NoSession` when no session receives events
 (see the runner below) or the receiving session's runtime has stopped. A fatal or a
 shutdown refuses later events at once, before its JS has ended. A refused event is
-dropped; what to do then is the module's choice. The `tansy_module::EventSink` behind an
-emitter is the host's (`tansy_js::Handle::module_events` gives a runtime's,
-`tansy_js::ModuleEvents`); `Context::new` and `Emitter::new` let a module's own unit tests
+dropped; what to do then is the module's choice. The `dekto_module::EventSink` behind an
+emitter is the host's (`dekto_js::Handle::module_events` gives a runtime's,
+`dekto_js::ModuleEvents`); `Context::new` and `Emitter::new` let a module's own unit tests
 supply one.
 
 Events share the session's module queue with call completions, in the order they were
@@ -387,14 +387,14 @@ listener is set is dropped, so an app that never listens cannot fill the queue. 
 throwing listener follows the ordinary task exception policy. A fatal, a shutdown or the
 end of the runtime drops the events still queued, with the completions.
 
-**In the runner.** `tansy_runner::main(modules)` is the runner's whole command line: the
-stock binary is `tansy_runner::main(Modules::new())`, and an app's own runner registers its
+**In the runner.** `dekto_runner::main(modules)` is the runner's whole command line: the
+stock binary is `dekto_runner::main(Modules::new())`, and an app's own runner registers its
 modules with `Modules::new().with(module)`. The registry is checked first, before the
 command line is read: an invalid one is the embedder's error, so the runner prints
 `[fatal]` and the `RegistryError` on stderr and exits 1 before any window opens or any JS
 runs.
 
-- Each module gets one worker thread, `tansy-module-<name>`, with an 8 MiB stack. The
+- Each module gets one worker thread, `dekto-module-<name>`, with an 8 MiB stack. The
   worker owns the module and runs its calls one at a time, in the order they were
   submitted. A module that wants parallelism starts its own threads.
 - `submit` puts a call in the module's own queue, which holds at most `MAX_QUEUED_CALLS`
@@ -408,7 +408,7 @@ runs.
   easily for a value at `MAX_VALUE_DEPTH`. A module that builds a value nested far deeper
   (tens of thousands of levels) can overflow it, which aborts the process: that is the
   module's bug.
-- Modules live for the whole process. Every session, across `tansy dev` reloads and
+- Modules live for the whole process. Every session, across `dekto dev` reloads and
   update replacements, calls the same workers, and a reply for a session that has ended
   is dropped.
 - Every module's emitter sends to one target: the session that has the window while its
@@ -454,11 +454,11 @@ throws. It needs no acknowledgement, so a bundle may call it before its first co
 It sends nothing once the session has stopped, and nothing when the scheme equals the
 one this session sent last; a session starts as `"unspecified"`, so its first
 `"unspecified"` sends nothing either. Calls are not rate limited: each one that sends
-emits one owned `Output::ColorScheme(Option<tansy_core::ColorScheme>)` (`None` for
+emits one owned `Output::ColorScheme(Option<dekto_core::ColorScheme>)` (`None` for
 `"unspecified"`) through the output sink, synchronously on the JS thread, and no reply
 comes back.
 
-The runner passes it on to `tansy_gpui::Handle::set_color_scheme` unless the session
+The runner passes it on to `dekto_gpui::Handle::set_color_scheme` unless the session
 failed (a failed session's frozen frame keeps its appearance). That never waits: each
 session has a lane of its own, one atomic newest request and a one-slot wake, so requests
 the main thread has not taken yet coalesce to the newest, a full commit queue cannot
@@ -473,7 +473,7 @@ effective appearance, so JS sees a forced scheme like a system switch: in a late
 environment snapshot, after the usual 100 ms sample interval, never synchronously from
 `setColorScheme`. While a scheme is forced, system switches change nothing.
 
-The override is the session's. Starting a session in the window (a `tansy dev` reload,
+The override is the session's. Starting a session in the window (a `dekto dev` reload,
 an update replacement) first ends what the running session forced, in the same
 main-thread turn that samples the new session's startup environment, so the new bundle
 starts following the system and its first render sees the system's scheme, until it
@@ -491,9 +491,9 @@ Without `--development`, the report also suggests that flag for development bund
 When `caught` receives one of the engine's out-of-memory values and that stops the
 session, native logs the failure itself, at error level, before any JS runs again:
 
-- `null` as `Tansy React error: out of memory (JS heap exhausted; engine threw null)`,
+- `null` as `Dekto React error: out of memory (JS heap exhausted; engine threw null)`,
   rather than an unexplained `error null`;
-- `InternalError: out of memory` as `Tansy React error ` followed by the error's name,
+- `InternalError: out of memory` as `Dekto React error ` followed by the error's name,
   message and stack (no React component stack).
 
 The line is logged once: a later `caught` of the same failure logs nothing. A
@@ -534,7 +534,7 @@ fatal line reports the stop.
   `fatal` handler logs the error. Errors a boundary catches or React recovers from, `null`
   and stopped sessions are not thrown again.
 - In production bundles the renderer hands an uncaught React error to `caught` and logs it
-  (`Tansy React error`, the value and React's component stack) at once, then throws the
+  (`Dekto React error`, the value and React's component stack) at once, then throws the
   value itself again, as it is, from an immediate, so native reports it as an ordinary
   exception and the session fails as for any other: React has already unmounted the root,
   and a session that went on would show an empty window. The error is printed twice (the
@@ -614,12 +614,12 @@ fatal line reports the stop.
 
 ## Development heap
 
-`tansy-runner <bundle.js> --development` explicitly selects a **256 MiB** heap through
+`dekto-runner <bundle.js> --development` explicitly selects a **256 MiB** heap through
 `Limits::development()`. Without the flag the heap stays **128 MiB**, regardless of
 the bundle's filename or contents. Stack and event budgets are identical in both modes.
 This flag does not change the bundle: build with development React separately, for
 example `pnpm build` then
-`cargo run --release -p tansy-runner -- examples/gallery/dist/gallery.development.js --development`.
+`cargo run --release -p dekto-runner -- examples/gallery/dist/gallery.development.js --development`.
 
 The gallery's 100,000-row windowed List mounts ten rows initially. The gallery
 retains about **29.61 MB at mount and 29.70 MB after a press** in development,
@@ -654,14 +654,14 @@ latch of the session that made them, and nothing of a replaced session reaches a
   too an uncaught React render error is one, see Heap exhaustion), when its JS stops
   (decode, version, apply, heap exhaustion, engine failure) or when its engine cannot
   start. An unhandled promise rejection is reported and does not fail it. When the session
-  of a process that runs one bundle (`tansy-runner <bundle.js>`) fails, for any of these
+  of a process that runs one bundle (`dekto-runner <bundle.js>`) fails, for any of these
   reasons, the window keeps its last frame and says over it "This app stopped because of
   an error." (in the window's own inks;
   [window.md](gpui/components/window.md#stop-notice)). Why is printed to standard error
   only. A batch the window rejects is announced in the main-thread turn that rejected it,
   without waiting for JS, which may never return to take the rejection in; every other
   stop is announced by the JS thread behind the batches it queued before. A shutdown is no
-  failure and shows nothing. `tansy-runner --dev` never shows the notice: the command's
+  failure and shows nothing. `dekto-runner --dev` never shows the notice: the command's
   error screen replaces the session.
 - A session that fails, or whose engine cannot start, keeps its queue open, so the window
   goes on holding the last frame of the session before (the renderer's 2 s bound starts
@@ -673,10 +673,10 @@ latch of the session that made them, and nothing of a replaced session reaches a
   still inside a call, end with the process.
 - `Observer::observe` is called on the main thread and on JS threads and must return
   promptly.
-- `tansy-runner <bundle.js>` exits 1 if its session failed, so not for an unhandled
+- `dekto-runner <bundle.js>` exits 1 if its session failed, so not for an unhandled
   rejection alone. A `Host` process exits 1 only if the process itself could not run.
 
-`tansy-runner --dev` is such a `Host`; its lines are in
+`dekto-runner --dev` is such a `Host`; its lines are in
 [dev.md](dev.md#line-protocol-1). Threads of their own read and validate its stdin,
 read bundles (the newest load only) and write its stdout, so a CLI that stops reading
 delays neither the main nor a JS thread, and a bundle that never ends delays neither `quit`
@@ -741,7 +741,7 @@ that bypasses the types with number keys gets correct results at the slower
 number-key cost.
 
 Reproduce the observational measurements with
-`cargo test --release -p tansy-js integer_key_ -- --ignored --nocapture`.
+`cargo test --release -p dekto-js integer_key_ -- --ignored --nocapture`.
 The collection probe checks insert/get/delete (Set uses has) at 1k, 10k, 100k and
 1M keys, with a five-second cutoff per phase. It prebuilds keys outside timing;
 production lookups also pay number-to-string conversion. The emitter probe uses

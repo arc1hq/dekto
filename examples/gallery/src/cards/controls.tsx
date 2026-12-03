@@ -1,5 +1,5 @@
+import { Checkbox, Slider, Switch, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { Checkbox, Slider, Switch, Text } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function ControlsSection(): ReactNode {

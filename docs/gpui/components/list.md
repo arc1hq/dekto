@@ -98,10 +98,10 @@ exact 10,000,000-point offset.
 
 ## Node-keyed hashing
 
-The list commit path keys its tables with `tansy_core::NodeMap` / `NodeSet`
+The list commit path keys its tables with `dekto_core::NodeMap` / `NodeSet`
 (`NodeIdState`): `RowIndex` positions, the renderer's `list_indices`, `lists.windowed`,
 `lists.restores` and `lists.estimated`, a windowed list's `identities`, and the arena maps
-(`tansy_core::tree::Tree` and `retained::nodes::Nodes` field `ids`). Keys stay random per
+(`dekto_core::tree::Tree` and `retained::nodes::Nodes` field `ids`). Keys stay random per
 table because bundles choose node ids. std's SipHash is fast only when LLVM inlines it
 into each lookup, which unrelated code can flip; `NodeIdState` hashes the one word with
 straight-line code, so an O(n) rebuild costs the same either way. `rebuild_list_index`
@@ -192,7 +192,7 @@ estimate patch and splices.
 - Nothing waits on JS; range requests are coarse and leave the frame through `App::defer`
   ([workarounds §14](../workarounds.md#14-windowed-list-range-requests-leave-the-frame-through-appdefer)).
 - Per surface frame at most 32 intrinsic computations; per list at most 512 admissions.
-- Range requests use a coarse travel threshold, and a `tansy-js` test (`windowed_heap`)
+- Range requests use a coarse travel threshold, and a `dekto-js` test (`windowed_heap`)
   bounds the JS heap while a 100,000-row list scrolls; see
   [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
 - The list math (`retained::list_anchor`, `list_binding`, `list_index`, `list_logical`,

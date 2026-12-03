@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   Alert,
   Checkbox,
@@ -10,7 +9,8 @@ import {
   TextInput,
   useColorScheme,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { sizeChoices } from "../size-choices.js";
 
@@ -114,7 +114,7 @@ export function SheetSection(): ReactNode {
   return (
     <Card number={38} title="Sheet" accent={accents.controls}>
       <Text style={styles.caption}>
-        A Tansy sheet beside card 21's native alert sheet. Tab wraps inside it;
+        A Dekto sheet beside card 21's native alert sheet. Tab wraps inside it;
         the Picker and the alert open over it, and Cmd+W stays withdrawn.
       </Text>
       <Checkbox value={tall} onValueChange={setTall}>

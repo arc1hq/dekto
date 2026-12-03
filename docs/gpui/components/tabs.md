@@ -1,6 +1,6 @@
 # Tabs
 
-`Tabs` (`packages/tansy/src/tabs.ts`) is JS composition of a SegmentedControl bar and
+`Tabs` (`packages/dekto/src/tabs.ts`) is JS composition of a SegmentedControl bar and
 labelled `tabpanel` Views.
 
 The nonempty `items` array holds a unique string `key`, a string `title` and optional
@@ -37,7 +37,7 @@ wherever its box is narrower than its titles and gives the bar that width
 label and the 8 pt of margins beside it, so a short title is cut too: in the 220 pt box, "General" shows 34 of its 59 pt
 and the long title 135 of its 194, each on one line at the control's 24 pt height, and
 "Draft", "Preview" and "Settings", 9 pt too wide together, show 34, 51 and 59 of their 42,
-59 and 68 pt. The tansy-gpui test `segmented_layout` lays the tree out (a zero minimum
+59 and 68 pt. The dekto-gpui test `segmented_layout` lays the tree out (a zero minimum
 without the line cap would wrap the long title onto three lines and grow the bar to
 58 pt).
 
@@ -109,7 +109,7 @@ minimum, which still fits a row but not those columns.
 
 ## SegmentedControl colours
 
-SegmentedControl (`packages/tansy/src/segmented-control.ts`) takes its inks from
+SegmentedControl (`packages/dekto/src/segmented-control.ts`) takes its inks from
 `useColorScheme()`, so a live appearance change repaints it in one patch batch.
 `backgroundColor` and a `style` background set the track, and `fontStyle` and
 `activeFontStyle` colours the labels, in both appearances.
@@ -122,7 +122,7 @@ Wherever its parent does not stretch it (a row, a column whose `alignItems` is `
 or `flex-start`, or a parent as wide as its content) and is wider than its labels, it is
 as wide as its labels: 62, 79 and 88 pt segments, 229 pt in all, every label whole. In a
 stretching column wider than its labels each segment is its label plus an equal share of
-the rest (185.5, 203 and 211.5 pt in 600 pt), not an equal third: no Tansy style keeps
+the rest (185.5, 203 and 211.5 pt in 600 pt), not an equal third: no Dekto style keeps
 equal segments and sizes an unstretched track from its labels under Taffy 0.15, whose
 definite-space sizing sums zero flex bases (a 60 pt track for three segments before
 tz-2). A parent narrower than its labels, of any kind, holds it: the track takes the
@@ -161,23 +161,23 @@ put on screen. look-5 ran the same probe under `aqua` for the Light track and se
   `#e5e5ea` (229).
 - Separator: 43/255 over the backdrop, which is `separatorColor` (black or white at
   25/255) over the 20/255 track: 212 on white (desk-5: 213) and 67.9 on the 30 window
-  (desk-5: 67). Tansy draws its separator over the track the same way; before look-5 the
+  (desk-5: 67). Dekto draws its separator over the track the same way; before look-5 the
   Light one was an opaque `#c6c6c8` (198).
 - Unselected label: the interior of a 40 pt label reads 219/255 with edges at 216, which
-  is `labelColor` (216/255) plus glyph rendering. Tansy takes 216.
+  is `labelColor` (216/255) plus glyph rendering. Dekto takes 216.
 - Geometry (look-5): NSSegmentedControl is 24 pt tall at `sizeToFit` (its accessibility
   frame adds 1 pt on each side, the 26 pt desk-5 read), its selected fill covers the
   whole face, and each separator is 1 pt wide and 14 pt long, 5 pt from the top and the
-  bottom, its end device rows at 78 % of the line. Tansy's control was 31 pt: 2 pt of
+  bottom, its end device rows at 78 % of the line. Dekto's control was 31 pt: 2 pt of
   track padding, the 2 pt ring border and 3 pt of segment padding on each side of the
-  17 pt default line, with 17 pt separators (the tansy-gpui test `segmented_layout`
+  17 pt default line, with 17 pt separators (the dekto-gpui test `segmented_layout`
   measures both trees). The track now has no padding and a segment pads its label by
   1.5 pt, so the default control is 24 pt and its separators 14 pt, at AppKit's rows;
   a separator's half-point radius rounds its ends over one device pixel. No height is
   fixed, so an app `fontStyle` still sizes the control (a 20 pt label makes it 31 pt).
-  Labels stay at Tansy's 14 pt where AppKit draws 13 pt.
+  Labels stay at Dekto's 14 pt where AppKit draws 13 pt.
 - Selected segment: the fill is (6, 125, 255) in Dark and (0, 119, 249) in Light,
-  AppKit's shading of `controlAccentColor`, which is (0, 122, 255) in both. Tansy keeps
+  AppKit's shading of `controlAccentColor`, which is (0, 122, 255) in both. Dekto keeps
   the nominal accent in both, as Light already did, so the fill and the focus ring are
   one colour. The selected label is white in both.
 
@@ -188,13 +188,13 @@ and disabled), and fades only its label Text. An unselected label fades by the s
 and 99 over the Dark one (AppKit 175 and 98). The selected fill needs a key window, which the probe cannot
 draw (it draws the grey inactive look), so it is desk-2's on-screen reading of AppKit's
 over the track, converted from the capture's display profile to sRGB: (145,184,241) in
-Light and (43,83,139) in Dark (the same transform returns Tansy's on-screen accent as
+Light and (43,83,139) in Dark (the same transform returns Dekto's on-screen accent as
 exactly (0,122,255)). The selected label is white at 128/255 over it, as desk-2's
 capture solves AppKit's in both appearances ((200,220,249) and (151,169,198)). An app
 `tintColor` draws at 111/255 of its alpha while disabled, as a disabled toggle draws an
 app colour ([appearance](appearance.md#disabled-controls)). In a window that is not
 key, AppKit draws the selected segment as label ink at 50/255 with a label-ink label;
-Tansy draws the key look. Not checked on screen: the Dark control beside a real
+Dekto draws the key look. Not checked on screen: the Dark control beside a real
 NSSegmentedControl.
 
 Stage IDs: LS-8, DARK-2

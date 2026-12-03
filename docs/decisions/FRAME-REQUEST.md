@@ -4,7 +4,7 @@
 
 GPUI's only next-frame hook is `Window::request_animation_frame`
 (crates/gpui/src/window.rs:2942). Each call pushes one `on_next_frame` callback that
-notifies the view (crates/gpui/src/window.rs:2922); GPUI does not coalesce. Tansy draws one custom element
+notifies the view (crates/gpui/src/window.rs:2922); GPUI does not coalesce. Dekto draws one custom element
 over tens of thousands of nodes, so asking per node (per spinner, per transition, per
 measured row) would queue thousands of callbacks a frame.
 

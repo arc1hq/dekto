@@ -1,9 +1,9 @@
 {
-  "name": "@tansy/gallery",
+  "name": "@dekto/gallery",
   "private": true,
   "type": "module",
-  "tansy": {
-    "title": "Tansy gallery",
+  "dekto": {
+    "title": "Dekto gallery",
     "width": 1280,
     "height": 860,
     "minWidth": 300,
@@ -12,14 +12,14 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node ../../scripts/bundle.mjs",
-    "dev": "tansy dev"
+    "dev": "dekto dev"
   },
   "dependencies": {
-    "tansy": "workspace:*",
+    "dekto": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {
     "@types/react": "19.2.7",
-    "tansy-cli": "workspace:*"
+    "dekto-cli": "workspace:*"
   }
 }

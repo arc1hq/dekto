@@ -1,21 +1,21 @@
 {
-  "name": "@tansy/counter",
+  "name": "@dekto/counter",
   "private": true,
   "type": "module",
-  "tansy": {
+  "dekto": {
     "title": "Counter"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node ../../scripts/bundle.mjs",
-    "dev": "tansy dev"
+    "dev": "dekto dev"
   },
   "dependencies": {
-    "tansy": "workspace:*",
+    "dekto": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {
     "@types/react": "19.2.7",
-    "tansy-cli": "workspace:*"
+    "dekto-cli": "workspace:*"
   }
 }

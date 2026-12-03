@@ -3,11 +3,11 @@
 Native services that JS reaches without touching the node tree: the window environment
 (appearance, viewport, scale, titlebar and locale, read by hooks such as
 `useWindowDimensions` and `useTitlebar`), and the explicit `Clipboard` and `Linking`
-APIs. Native sampling is `tansy_gpui::environment` (`capture`, `Controller`), Clipboard
-`tansy_gpui::clipboard`, Linking `tansy_gpui::linking` (`Admission`, `execute`,
-`native`). Policy, limits and error codes are `tansy_core::host_api` (`HostApiPolicy`,
+APIs. Native sampling is `dekto_gpui::environment` (`capture`, `Controller`), Clipboard
+`dekto_gpui::clipboard`, Linking `dekto_gpui::linking` (`Admission`, `execute`,
+`native`). Policy, limits and error codes are `dekto_core::host_api` (`HostApiPolicy`,
 `HostApiError`, the rate constants). The JS facades are
-`packages/tansy/src/environment.ts`, `clipboard.ts` and `linking.ts`. The app-facing
+`packages/dekto/src/environment.ts`, `clipboard.ts` and `linking.ts`. The app-facing
 contract (methods, results, error codes, URL grammar, busy slots, policy defaults) is
 [host-apis.md](../../host-apis.md); this doc holds the native side.
 
@@ -25,7 +25,7 @@ apply cancel the observers and timers. The titlebar fields (height and leading s
 are in [window](window.md#titlebar).
 
 `RunHooks::environment` receives owned later snapshots outside rendering, and the
-runner forwards them to `tansy_js::Handle::environment`. A single retained value
+runner forwards them to `dekto_js::Handle::environment`. A single retained value
 bridges the initial capture and engine attachment: after spawn the runner flushes it
 without overwriting a newer pre-attachment sample with the startup one. Later
 publications replace the engine's independent latest slot. Legacy `run` keeps its ready
@@ -37,7 +37,7 @@ callback signature and discards the initial snapshot.
 (`host_api::MAX_CLIPBOARD_BYTES`); lone surrogates and oversized strings reject before
 the native payload copy, and success means best-effort GPUI submission. There is no
 bounded clipboard reader yet, so `getString` never calls the platform reader, with or
-without a read grant. Packagers set grants in `tansy_gpui::Options::host_api_policy`;
+without a read grant. Packagers set grants in `dekto_gpui::Options::host_api_policy`;
 bundles cannot change them. Clipboard calls share one native-clock bucket of 10
 admissions per second with a burst of 2 (`HOST_API_QUERY_RATE`,
 `HOST_API_QUERY_BURST`). Native Edit menu Copy and Paste and text selection are

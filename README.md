@@ -1,4 +1,4 @@
-# Tansy
+# Dekto
 
 Native desktop apps in React and TypeScript, drawn on the GPU by
 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Pre-alpha.
@@ -18,7 +18,7 @@ Requires Node 24, pnpm 10 and rustup.
 pnpm install
 pnpm gallery      # also: pnpm counter, pnpm stall
 pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")
-pnpm dev:gallery  # the same with `tansy dev`: reloads on every save
+pnpm dev:gallery  # the same with `dekto dev`: reloads on every save
 pnpm dev:native   # an app with its own Rust modules (docs/native-modules.md)
 pnpm check        # formatting, lints, type checks and all tests
 ```
@@ -29,22 +29,22 @@ The runner takes `--title`, `--width`, `--height`, `--min-width`, `--min-height`
 
 | Path                           | Role                                                       |
 | ------------------------------ | ---------------------------------------------------------- |
-| `crates/tansy-core`            | Node tree, op protocol, atomic apply                       |
-| `crates/tansy-gpui`            | The only crate that depends on GPUI                        |
-| `crates/tansy-js`              | The only crate that depends on QuickJS; owns the JS thread |
-| `crates/tansy-runner`          | The binary that wires them together                        |
-| `crates/tansy-assets`          | Bounded PNG and JPEG loading for images                    |
-| `crates/tansy-updates`         | Signed update packages, the update store, rollback         |
-| `crates/tansy-module`          | Values, the Module trait and limits for native modules     |
-| `packages/tansy`               | React reconciler and components                            |
-| `packages/tansy-cli`           | The `tansy` command: [`tansy dev`](docs/dev.md), updates   |
+| `crates/dekto-core`            | Node tree, op protocol, atomic apply                       |
+| `crates/dekto-gpui`            | The only crate that depends on GPUI                        |
+| `crates/dekto-js`              | The only crate that depends on QuickJS; owns the JS thread |
+| `crates/dekto-runner`          | The binary that wires them together                        |
+| `crates/dekto-assets`          | Bounded PNG and JPEG loading for images                    |
+| `crates/dekto-updates`         | Signed update packages, the update store, rollback         |
+| `crates/dekto-module`          | Values, the Module trait and limits for native modules     |
+| `packages/dekto`               | React reconciler and components                            |
+| `packages/dekto-cli`           | The `dekto` command: [`dekto dev`](docs/dev.md), updates   |
 | `packages/runner-darwin-arm64` | The prebuilt runner, private; `pnpm build:runner` fills it |
 
 Contracts: [protocol](docs/protocol.md), [host](docs/host.md),
 [host APIs](docs/host-apis.md), [updates](docs/ota.md),
 [native modules](docs/native-modules.md), [packaged apps](docs/packaging.md)
-(`tansy package` makes `dist/<Name>.app`, signed ad hoc or with a Developer ID, and with
-`--zip` `dist/<Name>.zip`; `tansy notarize` has Apple notarize a Developer ID signed one).
+(`dekto package` makes `dist/<Name>.app`, signed ad hoc or with a Developer ID, and with
+`--zip` `dist/<Name>.zip`; `dekto notarize` has Apple notarize a Developer ID signed one).
 
 ## License
 

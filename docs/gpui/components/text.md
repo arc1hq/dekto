@@ -4,7 +4,7 @@ This file covers three parts of Text's native rendering: line limits (`number_of
 `ellipsize_mode`, protocol v41), the default ink of text that declares no colour
 (protocol v51), the monospace family (`font_family`, protocol v54) and italic, underline
 and strikethrough (`font_style`, `text_decoration_line`, `text_decoration_color`, protocol
-v61). Paragraph building is `tansy_gpui::paragraph` (`styled`). Shaping, the
+v61). Paragraph building is `dekto_gpui::paragraph` (`styled`). Shaping, the
 wrapped memo and truncation are `retained::text` (`ParagraphState`, `Truncation`, `Cap`).
 Selection over a Text is in [selectable text](selectable-text.md). The wire rules are in
 [protocol](../../protocol.md#text-props).

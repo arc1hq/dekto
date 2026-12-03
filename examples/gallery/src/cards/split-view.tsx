@@ -1,11 +1,11 @@
-import { type ReactNode, useRef, useState } from "react";
 import {
   Button as NativeButton,
   type SplitPaneState,
   SplitView,
   type SplitViewHandle,
   Text,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useRef, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 
 export function SplitViewSection(): ReactNode {

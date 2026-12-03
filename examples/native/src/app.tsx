@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   Button,
   NativeModules,
@@ -7,7 +6,8 @@ import {
   Text,
   TextInput,
   View,
-} from "tansy";
+} from "dekto";
+import { useEffect, useState } from "react";
 
 // The app's own runner (native/) registers `greeting` and `ticker`. The stock runner has
 // neither, so every part of the window says what is missing instead of calling.
@@ -65,7 +65,7 @@ function OutcomeLine({ outcome }: { readonly outcome: Outcome | null }) {
 }
 
 const missing = (name: string): Outcome => ({
-  text: `This runner has no ${name} module: run the example with tansy dev in examples/native, which builds the app's own runner.`,
+  text: `This runner has no ${name} module: run the example with dekto dev in examples/native, which builds the app's own runner.`,
   failed: true,
 });
 

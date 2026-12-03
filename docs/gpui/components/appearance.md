@@ -2,8 +2,8 @@
 
 The shared mechanism by which native follows the system appearance, or the app's own
 ([below](#the-apps-own-appearance)): the per-window palette of system colours
-(`tansy_gpui::selection_colors`, `SelectionColors`), the window background, the Reduce
-motion preference (`tansy_gpui::motion`), and the AppKit Light and Dark measurements that
+(`dekto_gpui::selection_colors`, `SelectionColors`), the window background, the Reduce
+motion preference (`dekto_gpui::motion`), and the AppKit Light and Dark measurements that
 JS components take their fills from. Each component's own inks are in its doc. JS reads
 the appearance through `useColorScheme` ([services](services.md)); the native palette has
 its own subscription and never waits for JS.
@@ -11,8 +11,8 @@ its own subscription and never waits for JS.
 ## The app's own appearance
 
 `Appearance.setColorScheme` ([host.md](../../host.md#app-appearance-host-interface-6))
-reaches `tansy_gpui::Handle::set_color_scheme`, which stores the newest request in the
-session's lane (`tansy_gpui::appearance`: one atomic byte and a one-slot wake) and never
+reaches `dekto_gpui::Handle::set_color_scheme`, which stores the newest request in the
+session's lane (`dekto_gpui::appearance`: one atomic byte and a one-slot wake) and never
 waits. A task of the running session, beside its command and quit tasks, applies it on
 the main thread (`appearance::apply`): GPUI's `App::set_window_appearance` sets
 `NSApplication.appearance` (nil to follow the system again), which every window,
@@ -36,7 +36,7 @@ system; a replacement the window refuses forces the old one again. While a repla
 session's last frame is held, nothing re-resolves: the new surface reads the effective
 appearance when it is shown. Tests: `tests/session_appearance.rs` (lane, coalescing,
 reset, refusal, first sample), `tests/text_ink.rs` and `tooltip_paint.rs` (forced inks),
-and tansy-runner's `tests/appearance.rs` (a bundle end to end). That AppKit carries
+and dekto-runner's `tests/appearance.rs` (a bundle end to end). That AppKit carries
 `NSApplication.appearance` to the window's `effectiveAppearance` and its dynamic colours
 in the same turn needs a real display.
 
@@ -109,7 +109,7 @@ high-contrast appearances was not measured.
 
 ## Window background
 
-A window whose `tansy_gpui::Options::background` is `None` (the default, used by the
+A window whose `dekto_gpui::Options::background` is `None` (the default, used by the
 runner and every example) fills with the palette's `window_background`,
 `windowBackgroundColor`. Unset text is near-white in Dark, so the fill must follow the
 appearance too.
@@ -126,7 +126,7 @@ appearance too.
 - An explicit `Some(colour)`, white included, never reads the palette.
 
 Modal's opaque fill follows the same values in JS: `#ffffff` in Light or an unknown
-appearance, `#1e1e1e` (30) in Dark (`packages/tansy/src/modal.ts`), which NSPanel's
+appearance, `#1e1e1e` (30) in Dark (`packages/dekto/src/modal.ts`), which NSPanel's
 offscreen frame matches.
 
 ## Reduce motion
@@ -149,8 +149,8 @@ At objc2-app-kit 0.3.2 `NSWorkspace::sharedWorkspace`
 (`objc2-app-kit-0.3.2/src/generated/NSWorkspace.rs:50`) and the setting's getter
 (`generated/NSAccessibility.rs:166`) are safe bindings. Registering for the change
 notification in objc2-foundation 0.3.2 needs unsafe calls
-(`objc2-foundation-0.3.2/src/generated/NSNotification.rs:145`, `:212`), so Tansy reads at
-activation and layer boundaries instead; a change made while Tansy stays active and opens
+(`objc2-foundation-0.3.2/src/generated/NSNotification.rs:145`, `:212`), so Dekto reads at
+activation and layer boundaries instead; a change made while Dekto stays active and opens
 no animated layer is seen at the next activation.
 
 ## AppKit Light and Dark measurements
@@ -200,10 +200,10 @@ Full ink tables are in each component's doc; this is the reasoning from the tabl
   ([Tabs](tabs.md#segmentedcontrol-colours)), Checkbox, Switch and RadioGroup
   ([Button](button.md#checkbox-switch-and-radiogroup-colours)) and
   [ProgressBar](progress-bar.md#appearance) state their own choices.
-- **[Sheet](sheet.md).** The Dark panel is `#1e1e1e` (30) in `packages/tansy/src/sheet.ts`:
+- **[Sheet](sheet.md).** The Dark panel is `#1e1e1e` (30) in `packages/dekto/src/sheet.ts`:
   an AppKit sheet captured on screen in Dark over a 30 window is 30 (desk-1), as the
   offscreen `.sheet` material read, with a 1 pt rim at 75 inside its edge (desk-2), which
-  Tansy draws as a `#4b4b4b` border. Unset text draws at 221 on it, about 12:1.
+  Dekto draws as a `#4b4b4b` border. Unset text draws at 221 on it, about 12:1.
 
 ## Gallery
 
@@ -211,7 +211,7 @@ In Dark, `examples/gallery/src/kit.tsx` uses NSBox's 40 for cards (`DARK_CARD`),
 fields and dialogs, and 47 for field borders (`DARK_FIELD_BORDER`, NSTextField's line on
 the 40 card); `text-ink.test.tsx` checks these fills and a 3:1 contrast floor in Dark.
 
-Unprobed on screen: Tansy's new Dark Popover, Menu and Sheet beside the AppKit captures;
+Unprobed on screen: Dekto's new Dark Popover, Menu and Sheet beside the AppKit captures;
 the SearchField's lines (243 and 49 expected); NSAlert's glass panel against the 30
 dialogs; the 47 border against an `NSTextField` on an `NSBox`; a System Settings flip
 repainting fill and text together.
@@ -226,7 +226,7 @@ pixel for colour and alpha (look-2's method; macOS 26.5, no window on screen). G
 convert 1:1 between the probe and desk-5's on-screen readings within about one level;
 desk-5's chromatic values went to sRGB through each capture's ICC profile.
 
-| Control (enabled)        | AppKit, probed                                         | Tansy                                             | AppKit on screen (desk-5, desk-6) |
+| Control (enabled)        | AppKit, probed                                         | Dekto                                             | AppKit on screen (desk-5, desk-6) |
 | ------------------------ | ------------------------------------------------------ | ------------------------------------------------- | --------------------------------- |
 | Picker trigger face      | black / white at 20/255, no stroke, 24 pt tall         | `CONTROL_FILL_LIGHT` / `_DARK`, clear 1 pt border | 236 / 47, 26 pt AX frame          |
 | SegmentedControl track   | black / white at 20/255, 24 pt tall                    | the same; no track padding                        | 236 / 47                          |
@@ -247,14 +247,14 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
   inside the thumb's shadow and 227 to 229 away from it, over a 249 to 254 window.
 - **look-6.** `NSColor.labelColor` resolves under aqua to black at exactly 216/255
   (darkAqua: white at 216/255), so the enabled Light Picker value and chevrons take it:
-  36 on the 235 face, AppKit's ink (desk-6: Tansy's black read 0). The chevrons end
+  36 on the 235 face, AppKit's ink (desk-6: Dekto's black read 0). The chevrons end
   10 pt from the face's right edge, where NSPopUpButton ends them at every width; the
   trigger's 100 pt minimum stays, because without it a "Medium" trigger is 86.5 pt
   (AppKit 97: it has no minimum, but spaces its value and chevrons 19 to 20 pt apart and
-  starts its value 12 to 13 pt in, Tansy 8 and 9) ([picker](picker.md#appearance)). The
+  starts its value 12 to 13 pt in, Dekto 8 and 9) ([picker](picker.md#appearance)). The
   enabled off Light thumb's edge is black at 39/255, 216, 14 below its 230 track
   ([button](button.md#disabled-faces)).
-- **Kept from Tansy's design:** 14 pt segment labels (AppKit 13 pt), the Picker's 100 pt
+- **Kept from Dekto's design:** 14 pt segment labels (AppKit 13 pt), the Picker's 100 pt
   minimum width, its 8 pt value-to-chevron gap and 9 pt value inset, the nominal accent
   for selected fills, a round 20 pt thumb on a 40 pt track (NSSwitch is 54 × 24), and no
   drop shadow under the thumb ([button](button.md#disabled-faces)).
@@ -266,13 +266,13 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
 ## Disabled controls
 
 Disabled text fades by one shared opacity, `AppKitOpacity.DISABLED` in
-`packages/tansy/src/appkit-palette.ts`: 0.2917, which is
+`packages/dekto/src/appkit-palette.ts`: 0.2917, which is
 `NSColor.disabledControlTextColor` (black at 63/255 under `aqua`, white at 63/255 under
 `darkAqua`, a headless NSColor probe on macOS 26.5) over `labelColor` (216/255). Text in
 the unset label ink then draws exactly in AppKit's disabled control ink: 192 on white
 (desk-1 measured AppKit's disabled field text at 191, the named colour at 192 and a
 disabled button title at 182 on its 245 face) and 86 on the 30 Dark window. Before,
-Tansy's disabled text read 147 on white and 131 on a 40 card.
+Dekto's disabled text read 147 on white and 131 on a 40 card.
 
 - **Checkbox, Switch and RadioGroup** fade only their label: a Checkbox's or Switch's
   children sit in one row View (gap 8, centred, the row's own layout) that takes the
@@ -296,7 +296,7 @@ Tansy's disabled text read 147 on white and 131 on a 40 card.
   track before look-5) and 99 on the Dark one (AppKit 175 and 98), and the selected label, white, by 128/255, as
   desk-2's capture solves AppKit's in both appearances. A selected disabled segment
   fills with AppKit's dimmed accent as desk-2 read it over the track, converted to sRGB:
-  `#91b8f1` (145,184,241) in Light and `#2b538b` (43,83,139) in Dark (Tansy's faded
+  `#91b8f1` (145,184,241) in Light and `#2b538b` (43,83,139) in Dark (Dekto's faded
   accent read (162,198,240) and (34,70,108)); an app `tintColor` draws at 111/255 of its
   alpha instead.
 - A **DisclosureGroup header, Menu item and Toolbar item** fades its whole row by this

@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from "react";
 import {
   Pressable,
   RadioGroup,
@@ -6,7 +5,8 @@ import {
   StyleSheet,
   Text,
   View,
-} from "tansy";
+} from "dekto";
+import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 
 const densitySegments = [

@@ -1,6 +1,6 @@
 # Button
 
-`Button` (`packages/tansy/src/controls.ts`) composes one Pressable and one Text. Hover,
+`Button` (`packages/dekto/src/controls.ts`) composes one Pressable and one Text. Hover,
 press and focus are native overlays declared once, so no JS interaction state or
 per-frame callback is involved and interaction stays live while JS is busy.
 
@@ -44,8 +44,8 @@ These hold for every focused pressable (`Renderer::route_key` in `retained::focu
 
 ## Checkbox, Switch and RadioGroup colours
 
-Checkbox and Switch (`packages/tansy/src/controls.ts`) and RadioGroup
-(`packages/tansy/src/radio-group.ts`) are Views on a pressable row, like Button. Each reads
+Checkbox and Switch (`packages/dekto/src/controls.ts`) and RadioGroup
+(`packages/dekto/src/radio-group.ts`) are Views on a pressable row, like Button. Each reads
 `useColorScheme()`, so a live appearance change repaints them in one patch-only batch.
 Light is unchanged by DARK-3, except the off Switch track and the on thumb (look-5).
 
@@ -73,22 +73,22 @@ each in sRGB. Readings on macOS 26:
 - An off checkbox or radio is one flat ink with no stroke: black at 25/255 in Light, white
   at 25/255 in Dark. An off NSSwitch track is the same ink.
 - On and mixed fill with AppKit's own shade of the accent, (0,119,249) in Light and
-  (6,125,255) in Dark, with white marks. Tansy keeps the nominal accent in both, so the
+  (6,125,255) in Dark, with white marks. Dekto keeps the nominal accent in both, so the
   fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
 - The NSSwitch thumb is white in Light and white at 221/255 in Dark, in both states; over
-  the Dark on track it composites to (218,236,255). Tansy draws it over its track too, so
+  the Dark on track it composites to (218,236,255). Dekto draws it over its track too, so
   over the Dark off track the thumb reads about 3 levels above AppKit's.
-- A selected NSButton radio is an accent disc with a white dot. Tansy keeps its own design
+- A selected NSButton radio is an accent disc with a white dot. Dekto keeps its own design
   in both appearances: an accent ring and an 8 pt accent dot.
 - Disabled: off faces drop to 13/255, filled states to about 111/255 with marks at 183/255,
   and the NSSwitch thumb stays at 219 to 233/255 (see [Disabled faces](#disabled-faces)).
 - In an offscreen NSWindow that was never ordered in (not key), filled states turn grey
   (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change.
-  Tansy draws the key look.
+  Dekto draws the key look.
 
 Shapes differ on macOS 26 and are not followed: NSSwitch is 54 × 24 pt with a capsule
-thumb (Tansy 40 × 24 with a round thumb). The Light literals predate macOS 26, which draws
-an off box as black at 25/255 (230 on white) where Tansy draws white with a #8c9096 ring.
+thumb (Dekto 40 × 24 with a round thumb). The Light literals predate macOS 26, which draws
+an off box as black at 25/255 (230 on white) where Dekto draws white with a #8c9096 ring.
 The enabled off Switch track follows AppKit since look-5: black at 25/255, 230 on white
 (it was an opaque #c9ccd1, 201), as look-5's headless probe reads it again and desk-5 read
 227 to 229 on screen away from the thumb ([appearance](appearance.md#enabled-controls)).
@@ -109,9 +109,9 @@ AppKit's disabled ones:
 
 - **Off faces and thumbs** come from look-2's offscreen probe (`cacheDisplay` over black and
   over white, solved for alpha; macOS 26.5). An off face composites to 242 on white and 41
-  on the 30 window, as desk-2 read AppKit's on screen (Tansy's faded faces read 255 with a
+  on the 30 window, as desk-2 read AppKit's on screen (Dekto's faded faces read 255 with a
   221 ring, and 36). The Dark thumb reads about 225 over its track (desk-2: AppKit 223,
-  Tansy's faded thumb 86 to 91).
+  Dekto's faded thumb 86 to 91).
 - **Filled states** need a key window, which the offscreen probe cannot draw (it draws the
   grey inactive look). They are desk-2's on-screen readings of AppKit's dimmed accent
   over the window colour, converted from the capture's display profile to sRGB (the
@@ -120,13 +120,13 @@ AppKit's disabled ones:
 - **App colours:** a disabled control draws an app's `color` or `trackColor` at 111/255 of
   its alpha (DARK-3's probe of AppKit's disabled filled states); an app `thumbColor` is
   drawn as declared.
-- **Kept from Tansy's design:** a selected radio is a ring and dot over the off face, not
+- **Kept from Dekto's design:** a selected radio is a ring and dot over the off face, not
   AppKit's filled disc.
 - **Light thumb edge (look-4, look-5, look-6):** NSSwitch separates its thumb from the off track
   with a soft shadow, enabled and disabled alike: look-4's headless probe solves the
   pixels next to the thumb to black at 9/255 more than the track, and on screen desk-3
   read a 2 pt ring about 12 levels below the track at the sides (226 to 234 beside a
-  disabled 240 track) and about 21 at the bottom. Tansy maps no shadow style key, so an
+  disabled 240 track) and about 21 at the bottom. Dekto maps no shadow style key, so an
   off Light thumb, whatever its `thumbColor`, takes a 1 pt border; the quad shader draws
   it over the thumb's own fill, inside its 20 pt box, so the layout does not move.
   Disabled, the border is black at 26/255 (`#0000001a`), 229 over the white face: the
@@ -135,7 +135,7 @@ AppKit's disabled ones:
   track, where desk-6 read AppKit's shadow at 216 to 218 at the sides (13 to 23 below
   its track) and the 229 edge one level below the track, invisible (look-6). The border is not a drop shadow: AppKit's is darker below the thumb. On the
   blue AppKit draws no grey ring (desk-5: the blue darkens towards the thumb instead,
-  which Tansy does not imitate), so an on thumb's border is clear (look-5). Dark and the
+  which Dekto does not imitate), so an on thumb's border is clear (look-5). Dark and the
   on state keep the 1 pt width with a transparent colour, so a flip, a toggle or a
   disable patches only the colour.
 - **Label View:** a Checkbox's or Switch's `children` sit in one View with the row's
@@ -158,7 +158,7 @@ AppKit's disabled ones:
   `flexShrink: 0`: before look-3 a long label took their width (in the headless test a
   16 pt box with no content shrank to 0 beside an overflowing label, and to 9 pt beside a
   wrapping one; on screen desk-3's long label started at 80 px against 85 px beside a
-  short one). tansy-gpui
+  short one). dekto-gpui
   `tests/toggle_label.rs` pins each case.
 
 Stage IDs: BUTTON, ENTER-REPEAT, DARK-3

@@ -1,9 +1,9 @@
 # Sheet
 
-A `Sheet` is an in-window, window-modal panel: a root layer that Tansy draws itself,
+A `Sheet` is an in-window, window-modal panel: a root layer that Dekto draws itself,
 centred over a grey wash, as macOS 26 draws an alert sheet. It is not an AppKit sheet.
-The JS component is `packages/tansy/src/sheet.ts`. Native placement and the backdrop
-are `tansy_gpui::retained::sheet` (`place`, `clip`, `backdrop`, `SHEET_MARGIN`), the
+The JS component is `packages/dekto/src/sheet.ts`. Native placement and the backdrop
+are `dekto_gpui::retained::sheet` (`place`, `clip`, `backdrop`, `SHEET_MARGIN`), the
 size cap `retained::layout::sheet_style`, the cold paint path
 `retained::paint::place_sheet`, and motion `retained::animation`. Native AppKit alerts
 are a separate component ([alert](alert.md)).
@@ -38,12 +38,12 @@ point for style transitions and ActivityIndicator ([appearance](appearance.md)).
 
 ## Layout and placement
 
-The sheet layer View is the panel. Its default fill (`packages/tansy/src/sheet.ts`) is
+The sheet layer View is the panel. Its default fill (`packages/dekto/src/sheet.ts`) is
 white in Light and `#1e1e1e` (30) in Dark: desk-1 captured an AppKit sheet on screen in
-Dark over a 30 window (macOS 26.5, 2x) at 30, where Tansy's had been 43. Unset text draws
+Dark over a 30 window (macOS 26.5, 2x) at 30, where Dekto's had been 43. Unset text draws
 in the label ink, 221 on it, about 12:1. In Dark the panel has a 1 pt border of
 `#4b4b4b` (75), AppKit's rim as desk-2 read it inside the sheet's edge (2 device pixels
-of 75 inside a 1 px line of 2, which Tansy does not draw), and padding 19 instead of 20,
+of 75 inside a 1 px line of 2, which Dekto does not draw), and padding 19 instead of 20,
 so content sits 20 pt in from the edge in both appearances. No Light capture of an AppKit
 sheet exists, so Light has no rim. An app `style` wins: its `padding` adds to the Dark
 border, and `borderWidth: 0` removes the rim. `layout::sheet_style` takes it out of the root's
@@ -167,9 +167,9 @@ does nothing for GPUI test windows, changes only
 `standardWindowButton(CloseButton).setEnabled` (never the yellow or green control) and
 never runs from layout, prepaint or paint.
 
-While `alert_open` holds, AppKit owns the button through its real NSAlert sheet: Tansy
+While `alert_open` holds, AppKit owns the button through its real NSAlert sheet: Dekto
 makes no chrome call and forgets its remembered value. The first render after the alert
-ends reconciles again, because AppKit may have re-enabled it: disabled if a Tansy sheet
+ends reconciles again, because AppKit may have re-enabled it: disabled if a Dekto sheet
 remains, enabled if none does, so a sheet that opens or finishes dismissing under the
 alert cannot override AppKit's control. Window removal and Quit follow
 [alert](alert.md#window-close-and-quit) and need no enabled write: the Surface and its

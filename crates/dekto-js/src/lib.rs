@@ -1,0 +1,293 @@
+//! Dedicated JavaScript thread with engine-independent, owned native transport.
+mod decode;
+mod encode;
+mod properties;
+mod scheduler;
+use scheduler::{Scheduler, Source};
+
+mod diagnostics;
+mod heap_probe;
+mod host;
+mod log;
+mod module;
+mod reserve;
+mod runtime;
+mod session;
+mod transport;
+mod updates;
+mod watchdog;
+use dekto_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
+use diagnostics::{RejectionGuard, Rejections, checked, drain};
+use host::{deliver, install};
+pub use log::{
+    ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
+    SEALED_STATE_BYTES,
+};
+pub use module::{
+    Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, ModuleReply, NativeModules,
+};
+use reserve::{Reserve, ReserveGuard};
+use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
+use runtime::run;
+use session::Session;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+pub use transport::{ClipboardReply, Handle, LinkReply, spawn};
+use transport::{Clock, Message};
+pub use updates::{
+    Apply, MAX_STATUS_SEQUENCE, PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus,
+    UpdateStatusError,
+};
+use watchdog::Watchdog;
+
+/// The version of the host interface this engine provides, which `docs/host.md` defines.
+pub const HOST_INTERFACE_VERSION: u32 = 6;
+
+/// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
+///
+/// Latest-value events (`change_text`, image lifecycle and `value_change`) are not counted
+/// against `message_capacity`. They are bounded by fixed budgets: at most
+/// [`SEALED_STATE_BYTES`] of values waiting in front of ordered events, and at most
+/// [`MAX_TAIL_KEYS`] keys and [`MAX_TAIL_BYTES`] bytes after the newest one. Each value is
+/// charged its payload plus [`ENTRY_OVERHEAD_BYTES`].
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// `QuickJS` heap ceiling; host-side batches are governed by protocol budgets.
+    /// Up to 64 KiB of it (at most a sixteenth) is held back from the bundle so that
+    /// the engine can always stop JS, however full the bundle leaves the rest.
+    pub memory_bytes: usize,
+    /// Maximum engine stack usage (at most 1 MiB), below the 4 MiB OS thread stack.
+    pub stack_bytes: usize,
+    /// Maximum queued ordered events. Delivery never waits for JS.
+    pub message_capacity: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            memory_bytes: 128 * 1024 * 1024,
+            // Unoptimised QuickJS interpreter frames need about 630 KiB for the
+            // gallery's React commit traversal; release needs less than 90 KiB.
+            stack_bytes: if cfg!(debug_assertions) {
+                1024 * 1024
+            } else {
+                512 * 1024
+            },
+            message_capacity: 1024,
+        }
+    }
+}
+
+impl Limits {
+    /// Development budgets with a 256 MiB heap for React's debug data and transient
+    /// work. Stack and event budgets match the production defaults.
+    #[must_use]
+    pub fn development() -> Self {
+        Self {
+            memory_bytes: 256 * 1024 * 1024,
+            ..Self::default()
+        }
+    }
+}
+
+/// One classic script and the already-registered native roots it receives.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Classic-script source evaluated exactly once.
+    pub source: String,
+    /// Source filename included in stack traces.
+    pub name: String,
+    /// Frozen startup data installed before evaluation.
+    pub startup: Startup,
+    /// Configurable resource budgets.
+    pub limits: Limits,
+    /// The session's update status, read before evaluation and delivered on each change.
+    pub updates: UpdateFeed,
+    /// The native modules JS lists as `__dekto.modules` and calls with `__dekto.module`.
+    pub modules: NativeModules,
+}
+
+/// Console methods preserve their declared level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleLevel {
+    /// console.log.
+    Log,
+    /// console.info.
+    Info,
+    /// console.warn.
+    Warn,
+    /// console.error.
+    Error,
+    /// console.debug.
+    Debug,
+}
+
+/// Why a runtime ceased delivering events and accepting commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopReason {
+    /// Explicit shutdown or last handle dropped.
+    Shutdown,
+    /// Invalid batch input.
+    Decode {
+        /// Where in the batch it is and what is wrong there.
+        message: String,
+    },
+    /// Unsupported acknowledgement version.
+    Version {
+        /// The version the runtime speaks.
+        expected: u32,
+        /// The version the bundle acknowledged.
+        actual: u32,
+    },
+    /// Renderer rejected an owned batch.
+    Apply,
+    /// Engine or host installation failed.
+    Engine {
+        /// What failed.
+        message: String,
+    },
+    /// The engine heap reached its limit. `QuickJS` could not allocate, or could not
+    /// even allocate the error describing the failure, so the bundle's state is
+    /// unknown and no further JS runs. The last applied native tree stays on screen.
+    /// Also reported when a native stop interrupts running JS whose heap had no
+    /// headroom left, which is how a bundle that swallowed every failure ends.
+    OutOfMemory {
+        /// The configured [`Limits::memory_bytes`] that was reached.
+        limit_bytes: usize,
+    },
+}
+
+/// Owned output delivered synchronously on the JS thread. The sink must return promptly.
+#[derive(Debug)]
+pub enum Output {
+    /// Successful protocol acknowledgement.
+    Acknowledged(Acknowledgement),
+    /// Complete decoded commit; no partial batch is emitted.
+    Batch(Batch),
+    /// Owned service request; emits no commit or tree mutation.
+    AlertRequest(dekto_core::AlertRequest),
+    /// Owned clipboard command and its reliable completion endpoint; emits no batch.
+    /// `Debug` shows the text's byte length only, never its contents.
+    ClipboardRequest {
+        /// Validated native-owned command.
+        command: dekto_core::ClipboardCommand,
+        /// Complete with submission on queue refusal, or with the backend result.
+        reply: ClipboardReply,
+    },
+    /// Owned linking command and its reliable completion endpoint; emits no batch.
+    /// `Debug` shows the URL's byte length only, never its contents.
+    LinkRequest {
+        /// Validated native-owned command.
+        command: dekto_core::LinkCommand,
+        /// Complete with submission on queue refusal, or with the backend result.
+        reply: LinkReply,
+    },
+    /// The app's own appearance, from `__dekto.setColorScheme`: `Some` forces light or
+    /// dark, `None` follows the system again. Sent only when it differs from the
+    /// session's previous request, and never acknowledged: the effective appearance
+    /// reaches JS later in an environment snapshot.
+    ColorScheme(Option<dekto_core::ColorScheme>),
+    /// Console text, with its original method.
+    Console {
+        /// Original console method.
+        level: ConsoleLevel,
+        /// Inspected argument text.
+        text: String,
+    },
+    /// Uncaught task/job exception or unhandled rejection.
+    Exception {
+        /// The name of a thrown `Error`, such as `TypeError`; `None` for any other value
+        /// and for an `Error` whose name is not a string.
+        name: Option<String>,
+        /// Exception message or inspected thrown value.
+        message: String,
+        /// Engine stack when available.
+        stack: String,
+        /// Whether this originated from a rejected promise.
+        rejection: bool,
+    },
+    /// Initial script and its microtasks have completed.
+    Ready,
+    /// Final runtime notification, emitted once.
+    Stopped(StopReason),
+}
+
+/// Typed thread creation, transport and joining failures.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// OS thread creation failed.
+    #[error("could not spawn JS thread: {0}")]
+    Spawn(#[from] std::io::Error),
+    /// An ordered event was refused and dropped; see the reason.
+    #[error("native event queue is full: {reason}")]
+    QueueFull {
+        /// Which bound refused the event.
+        reason: QueueFullReason,
+    },
+    /// A latest-value event was refused and dropped because a backstop cap was reached.
+    /// Only a producer that posts for nodes it never retires can reach it.
+    #[error("latest-value state is full: {resource}")]
+    StateFull {
+        /// Which cap was reached.
+        resource: StateResource,
+    },
+    /// Runtime no longer receives messages.
+    #[error("runtime is stopped")]
+    Stopped,
+    /// A stale or duplicate service completion.
+    #[error(transparent)]
+    AlertReply(#[from] dekto_core::AlertReplyError),
+    /// Stale, duplicate, oversized or wrong-kind host service completion.
+    #[error(transparent)]
+    HostApiReply(#[from] dekto_core::HostApiReplyError),
+    /// Unexpected Rust thread failure.
+    #[error("JS thread failed")]
+    Thread,
+    /// Invalid resource configuration.
+    #[error("resource limits must be positive and stack must not exceed 1 MiB")]
+    Limits,
+    /// Native startup must use the supported wire version.
+    #[error("unsupported native startup version {0}")]
+    StartupVersion(u32),
+    /// Initial snapshot is invalid; app code has not run.
+    #[error("invalid startup environment: {0}")]
+    StartupEnvironment(#[from] dekto_core::EnvironmentError),
+    /// A later native environment sample is invalid; the previous snapshot stays.
+    #[error("invalid environment sample: {0}")]
+    Environment(dekto_core::EnvironmentError),
+}
+
+/// Why an ordered event was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum QueueFullReason {
+    /// `Limits::message_capacity` ordered events are already queued.
+    #[error("ordered capacity reached")]
+    Capacity,
+    /// Admitting the event would hold more than [`SEALED_STATE_BYTES`] of latest values in
+    /// front of ordered events. Latest values keep coalescing, so no state is lost.
+    #[error("sealed latest-value budget reached")]
+    StateBudget,
+}
+
+/// Which latest-value backstop cap refused an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum StateResource {
+    /// [`MAX_TAIL_KEYS`] keys already hold a value after the newest ordered event.
+    #[error("tail keys")]
+    TailKeys,
+    /// The value would hold more than [`MAX_TAIL_BYTES`] after the newest ordered event.
+    #[error("tail bytes")]
+    TailBytes,
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,16 +3,16 @@
 `View` and `Pressable` accept `onFileDrop` and `dropStyle`; declaring the callback
 accepts files dragged in from other apps. Native resolves the target, applies the
 overlay and builds the payload; JS gets one `drop_files` event per drop and no move
-events. Session: `tansy_gpui::retained::drag` (`FileDrag`, `file_drag_moved`,
-`end_file_drag`). Payload and handles: `tansy_gpui::dropped_files` (`Table`,
-`payload`, `finish_file_drop`). Caps: `tansy_core::protocol` (`MAX_DROP_*`).
+events. Session: `dekto_gpui::retained::drag` (`FileDrag`, `file_drag_moved`,
+`end_file_drag`). Payload and handles: `dekto_gpui::dropped_files` (`Table`,
+`payload`, `finish_file_drop`). Caps: `dekto_core::protocol` (`MAX_DROP_*`).
 
 ## Session
 
 GPUI turns an AppKit file drag into pointer input (`crates/gpui/src/window.rs:5933-5976`
 at the pin): `Entered` stores a GPUI drag holding the `ExternalPaths` and,
 like `Pending`, becomes a primary-held `MouseMoveEvent`; `Submit` becomes a primary
-`MouseUpEvent`; `Exited` and `Ended` stay `FileDropEvent`. Tansy never starts a GPUI
+`MouseUpEvent`; `Exited` and `Ended` stay `FileDropEvent`. Dekto never starts a GPUI
 drag, so `cx.has_active_drag()` means a file drag is over the window.
 
 The first such move starts the session. Hover, the cursor and tooltips turn off, and
@@ -68,7 +68,7 @@ keeps already decoded pixels. There is no JS file reader or host function.
 
 - With no drag every hook is one `Option` check; recovery stays out of line.
 - A move that keeps the target converts no style, writes no layout, rebuilds no
-  paragraph and shapes nothing. GPUI draws a frame per move; Tansy paints it from
+  paragraph and shapes nothing. GPUI draws a frame per move; Dekto paints it from
   caches. After the session the window draws no further frames.
 - `render_timing -- --drag-only` drags over 5,000 sibling drop targets and fails unless
   each move draws one frame, resolves the expected target and restyles two nodes on a

@@ -1,7 +1,7 @@
 # TextInput
 
 TextInput is the native editable field, single-line or multiline. Editing state and
-commands live in `tansy_core::editing`. Shaping, look and paint are `retained::input`
+commands live in `dekto_core::editing`. Shaping, look and paint are `retained::input`
 (multiline rows in `retained::input_lines`), the insertion point's ink and blink are
 `retained::input_caret`, and the focus ring is drawn by `retained::paint` (`field_ring`,
 `record_field_ring`) from the rule in `retained::focus` (`is_text_field`). Input methods,
@@ -81,7 +81,7 @@ for the focused field, whose offset is unchanged.
 
 AppKit rings an editable `NSTextField`, `NSSearchField` or `NSComboBox` while it is first
 responder of the key window, after a click as well as after Tab, and an inactive window
-hides it. Tansy matches that.
+hides it. Dekto matches that.
 
 - `focus::is_text_field` is an editable single-line TextInput whose accessibility state
   does not declare it disabled. `Focus::text_field` caches the answer for the focus
@@ -112,7 +112,7 @@ and Stepper.
   so no wire field names the box.
 - **Geometry.** One border-only quad from `FIELD_RING_OUTSET` (2 pt) outside the box's
   border box to `FIELD_RING_INSET` (1.5 pt) inside it, 3.5 pt wide. AppKit's bezel line
-  runs from 1 pt outside the control frame to the frame (a Tansy field box's border box
+  runs from 1 pt outside the control frame to the frame (a Dekto field box's border box
   is its outer edge) and its ring from 3 pt outside the frame to 0.5 pt inside. The outer
   corner radius is the box's plus `FIELD_RING_RADIUS_OUTSET` (2.75), clamped to half the
   ring's shorter side, because `Window::paint_quad` passes radii to the shader unclamped.
@@ -223,7 +223,7 @@ defaults, so no test reads the user's settings.
 
 Assistive technology and UI automation set a field's value with `AXValue`, which the
 pinned AccessKit adapter sends as SetValue with a string. `NSTextField` applies it as an
-edit, and so does Tansy (`application::accessibility_request::set_text`):
+edit, and so does Dekto (`application::accessibility_request::set_text`):
 
 - Only on a TextInput that is `editable` and whose accessibility state does not declare
   `disabled`, single-line or multiline, focused or not. Only such an input advertises
@@ -258,7 +258,7 @@ edit, and so does Tansy (`application::accessibility_request::set_text`):
   selection (native does not); AppKit's caret with "Prefer non-blinking" on; which center
   the system posts that change to (the default one is documented, and activation re-reads
   anyway); a selection inside marked text.
-- Not captured on screen beside `NSTextField`: Tansy's blink, accent caret, ring, value
+- Not captured on screen beside `NSTextField`: Dekto's blink, accent caret, ring, value
   ink and Dark placeholder.
 
 ## Invariants

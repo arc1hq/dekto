@@ -1,5 +1,5 @@
+import { Text, View, type ViewStyle } from "dekto";
 import type { ReactNode } from "react";
-import { Text, View, type ViewStyle } from "tansy";
 import { accents, Card } from "../kit.js";
 
 export function SizingSection(): ReactNode {

@@ -16,14 +16,14 @@ With the overlay style (`NSScroller.preferredScrollerStyle == .overlay`: Show sc
 "When scrolling", or "Automatically" without a mouse) bars hide at rest. With "Always",
 or where no style is reported (headless tests, other platforms), every overflowing bar is
 drawn. `Preference` reads the style at startup and on every window activation, never per
-frame. Tansy does not observe `NSPreferredScrollerStyleDidChangeNotification`, so a
-change made while Tansy stays active applies at the next activation.
+frame. Dekto does not observe `NSPreferredScrollerStyleDidChangeNotification`, so a
+change made while Dekto stays active applies at the next activation.
 
 ## Show, hold and fade
 
 An offscreen probe of `NSScrollerImpPair` measured AppKit: a scroll shows the knob at
 once; 0.5 s after the last scroll (or gesture end) it fades out over 0.25 s on an
-S-shaped curve. Tansy matches it:
+S-shaped curve. Dekto matches it:
 
 - An offset-moving scroll shows the bar and restarts a 500 ms hold (`HOLD`), then a
   250 ms fade (`FADE_OUT`, GPUI `ease_in_out`). Sources: wheel and trackpad (only
@@ -34,7 +34,7 @@ S-shaped curve. Tansy matches it:
   change shows no AppKit knob.
 - An area that first appears (at launch, in a new window, or remounted) stays hidden
   until it scrolls. On screen AppKit showed no knob for a new scroll view or window in
-  any of 7 tries (CUA-5), so Tansy has no flash or fade-in.
+  any of 7 tries (CUA-5), so Dekto has no flash or fade-in.
 - The pointer over the 17 pt strip (`HOVER_STRIP`, AppKit's overlay scroller width on
   macOS 26) beside a shown or fading bar holds it; leaving restarts the hold. Hover is
   re-resolved on pointer moves and after each recording at a still pointer. A hidden bar
@@ -60,7 +60,7 @@ are dropped at `end_frame`. How paint passes scroll state here is codegen-sensit
 ## Known differences from AppKit
 
 AppKit expands the knob and shows a track on hover, holds the knob while fingers rest
-mid-gesture, and lets the knob be dragged; Tansy does none of these. Not checked on
+mid-gesture, and lets the knob be dragged; Dekto does none of these. Not checked on
 screen: a knob on content-size change, hover reveal of a hidden knob, and AppKit's
 Reduce Motion behaviour.
 

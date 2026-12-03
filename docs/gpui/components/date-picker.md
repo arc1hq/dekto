@@ -5,11 +5,11 @@ natively, plus an optional calendar overlay. `DateCalendar` is the inline month
 calendar. The field lives in `retained/date_field.rs` (`DateFields`, `DateRow`, the
 date keys and commit rules) and in the date branch of `paint::record_stepper`; it
 shares the hold, chrome and colours of the [stepper](stepper.md). Core owns the value
-and the edit buffer's digit rules (`tansy_core::civil`: `PendingDigits`, `date_step`;
+and the edit buffer's digit rules (`dekto_core::civil`: `PendingDigits`, `date_step`;
 `Tree::step_stepper_date`, `Tree::set_stepper_date`); the renderer holds each leaf's
 pending buffer and segment cursor (`DateFields`), and the surface the buffer's commit
 timer (`Surface::date_timer`). The calendar and the overlay are JS compositions in
-`packages/tansy/src/date-calendar.ts` and `packages/tansy/src/date-picker.ts`. Grid
+`packages/dekto/src/date-calendar.ts` and `packages/dekto/src/date-picker.ts`. Grid
 navigation and declared entry are the shared [focus](focus.md) mechanism.
 
 Nothing changes for a numeric Stepper or any other node. Style conversion reaches the
@@ -107,7 +107,7 @@ bezel inset at top and bottom: 1 pt at the regular size, 24 pt of the 26 pt fram
 at the small size, the whole 22 pt frame, 3 pt above and below the 13 × 16 face (CUA-4
 C4-3: AppKit's small border rows span its 22 pt frame). The outer radius is 6.5 pt at
 both sizes (`BEZEL_RADIUS`; C4-2: one fit of the 2x corner read AppKit's 6.25 regular
-and 6.5 small, and Tansy's known corners 0.25 low).
+and 6.5 small, and Dekto's known corners 0.25 low).
 
 Without arrows it is drawn 1 pt outside the leaf on every side (`FIELD_OUTSET`), as
 AppKit draws an 81 × 23 bezel for its 79 × 21 frame (C3-2; [text input](text-input.md)
@@ -261,7 +261,7 @@ event. A separator at the last segment commits and stays, as Tab does not wrap t
 selected segment and edit buffer, and a generation that moves on every buffer edit and
 clear. The buffer is one private `Buffer` (the `PendingDigits`, the value revision it
 started against, and whether the timer runs for it, `armed`), so clearing it clears all
-three. `Renderer::settle_date` keeps the cursor in line with Tansy focus: a blurred leaf
+three. `Renderer::settle_date` keeps the cursor in line with Dekto focus: a blurred leaf
 commits its buffer and loses its cursor, so its next focus starts fresh; a newly focused
 leaf enters at the pattern's first segment, or at its last after Shift-Tab; on window
 deactivation the focused leaf commits. `Surface::arm_date_timer` runs the settle and `arm_stepper_timer` calls it first,
@@ -405,7 +405,7 @@ frame's edge. The frame is 138.5 × 148.
   header (C4-5); every row and column stays where Light has it.
 - Bottom edge: AppKit draws it heavier, about 1 pt (CUA-2: 193 then 224 in Light, 58
   then 88 in Dark, against one 0.5 pt pixel of about 232 / 56 on the other sides).
-  Tansy has one border width, so the box's last child is a 0.5 pt line absolutely
+  Dekto has one border width, so the box's last child is a 0.5 pt line absolutely
   placed inside the bottom border (which paints over children), in the dim ink 189 / 94.
 - Rows: a 21 pt header row, a 14.5 pt weekday row, the hairline (0.5 pt margins above
   and below, at y 37), and a 108 pt grid inside 2 pt side padding, from y 38.5 to
@@ -463,10 +463,10 @@ whose parent declares `focus_group`. Protocol v49 applies that natively only whi
 grid holds focus in the active window, so the overlay calendar, which focus never
 enters, always shows the grey form. Only the selected cell declares the overlay.
 Today's number is at the regular weight, as AppKit draws it. AppKit draws out-of-range
-days fainter than grey days (about 62 in Dark); Tansy uses the grey-day ink for both.
+days fainter than grey days (about 62 in Dark); Dekto uses the grey-day ink for both.
 The ring is a reserved transparent 1 pt cell border that becomes #99caff through
 `focusStyle`, so the inline calendar shows a native ring on the focused day with no JS;
-it goes around the day, not the whole calendar as AppKit draws it, because Tansy focus
+it goes around the day, not the whole calendar as AppKit draws it, because Dekto focus
 sits on the cell. Not reproduced from CUA-4's Dark captures: the bottom pixels' 58 then
 88, the side border's 52 against 56, and a 1 pt darker line (38, 39) under the top
 border.
@@ -529,7 +529,7 @@ example Dec 31 as the maximum, Previous, Right) shows the value's month in one b
 asks the app nothing, and puts the node on the value (C4-6). The next arrow is an
 ordinary native move. Space still picks the stand-in day. Deviation: AppKit keeps
 showing the paged month after that first arrow, with the new value off the grid, and
-after a refused move shows the paged month with nothing marked; Tansy shows the value's
+after a refused move shows the paged month with nothing marked; Dekto shows the value's
 month (C3-8).
 
 ### Focus never rests on a grey day
@@ -554,7 +554,7 @@ value the app sets while the grid holds focus takes the focused node (one swappe
 in the commit that shows the value), so the ring follows the value; a pick's pending
 swap overrides it, and a native arrow's pick, already on the focused node, moves no
 node. Deviation: AppKit's Tab into a mouse-paged calendar rings the whole calendar and
-marks no cell (CUA-5); Tansy rings that first day.
+marks no cell (CUA-5); Dekto rings that first day.
 
 Known gaps: an app that accepts a pick only asynchronously first shows the value's
 month for at least a frame; a second arrow pressed before JS's batch for the first one
@@ -594,9 +594,9 @@ outside press or window deactivation; AppKit's overlay also closes when the app
 deactivates and stays closed after reactivation (CUA-2). Each close counts a serial
 that keys the layer, because native never shows a dismissed popover again.
 
-Deviations from AppKit: Tansy closes the overlay on blur (Tab), where AppKit keeps it
+Deviations from AppKit: Dekto closes the overlay on blur (Tab), where AppKit keeps it
 open, as ComboBox does. After a day click AppKit's overlay day turns accent and the
-field's segment fill disappears (its panel appears to become key); in Tansy keys stay
+field's segment fill disappears (its panel appears to become key); in Dekto keys stay
 in the field, so the overlay's day stays grey and the field keeps its segment (C3-7,
 deferred). Escape inside a modal also reaches the modal's `request_close`, because no
 native link ties the field to its overlay.
@@ -616,10 +616,10 @@ These are enforced by tests or run gates; timings are not.
   enforced, and Node's JIT runs it, so the timing is a lower bound for the device. A
   page replaces only the cells whose dates change (28 for Nov ↔ Dec 2026, under §7's
   42), but each is three nodes; no test asserts the op counts.
-- Bundle size: the gzip test in `packages/tansy/src/date-picker.test.ts` caps the field,
+- Bundle size: the gzip test in `packages/dekto/src/date-picker.test.ts` caps the field,
   the overlay path, `DateCalendar` and both together at the `datePickerField`,
   `datePickerOverlay`, `dateCalendar` and `datePickerAndCalendar` entries of
-  `packages/tansy/src/bundle-budgets.json`, and requires zero bytes from either module
+  `packages/dekto/src/bundle-budgets.json`, and requires zero bytes from either module
   when unused.
 
 ## Invariants

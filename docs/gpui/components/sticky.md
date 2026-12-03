@@ -1,6 +1,6 @@
 # Sticky section headers
 
-A List with row metadata (`stickyHeaderIndices` in `packages/tansy/src/list.ts`, core
+A List with row metadata (`stickyHeaderIndices` in `packages/dekto/src/list.ts`, core
 `ListMetadata`) pins the governing section header at the leading edge and pushes it up
 when the next section arrives. The interval index is `retained/list_sticky.rs`
 (`StickyIndex`, `StickyState`, `StickyPlacement`, `sticky_origin`); selection and reveal

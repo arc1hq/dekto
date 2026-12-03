@@ -1,5 +1,5 @@
+import { render, ScrollView, Text, View } from "dekto";
 import type { ReactNode } from "react";
-import { render, ScrollView, Text, View } from "tansy";
 import { ActivitySection } from "./cards/activity.js";
 import { AlertSection } from "./cards/alert.js";
 import { AppearanceSection } from "./cards/appearance.js";
@@ -84,7 +84,7 @@ function GalleryPage(): ReactNode {
   return (
     <ScrollView style={{ flexGrow: 1 }} contentContainerStyle={styles.page}>
       <View style={styles.header}>
-        <Text style={styles.title}>Tansy gallery</Text>
+        <Text style={styles.title}>Dekto gallery</Text>
         <Text style={styles.subtitle}>
           Every style field, nested text, press targets, hidden toggling, a
           large scrolling list, nested scroll views and native hover, press and

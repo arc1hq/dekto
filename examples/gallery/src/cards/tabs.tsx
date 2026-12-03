@@ -1,5 +1,5 @@
+import { SegmentedControl, Tabs, Text, TextInput, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { SegmentedControl, Tabs, Text, TextInput, View } from "tansy";
 import { accents, Card, useStyles } from "../kit.js";
 
 /**

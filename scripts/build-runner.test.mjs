@@ -20,7 +20,7 @@ const VERSIONS = '{"runner":"0.4.0","protocol":54,"host_interface":4}\n';
  * its new text, or to `null` if the tool fails.
  */
 function packaged(tools) {
-  const directory = mkdtempSync(join(tmpdir(), "tansy-test-"));
+  const directory = mkdtempSync(join(tmpdir(), "dekto-test-"));
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const executable = join(directory, "built");
   writeFileSync(executable, "symbols");
@@ -109,10 +109,10 @@ test.each([
   expect(run.package()).toEqual({ manifest, treatment });
   expect(run.calls).toEqual(calls);
   const bin = join(run.directory, "bin");
-  expect(readdirSync(bin).sort()).toEqual(["runner.json", "tansy-runner"]);
-  expect(readFileSync(join(bin, "tansy-runner"), "utf8")).toBe(text);
+  expect(readdirSync(bin).sort()).toEqual(["dekto-runner", "runner.json"]);
+  expect(readFileSync(join(bin, "dekto-runner"), "utf8")).toBe(text);
   expect(statSync(bin).mode & 0o777).toBe(0o755);
-  expect(statSync(join(bin, "tansy-runner")).mode & 0o777).toBe(0o755);
+  expect(statSync(join(bin, "dekto-runner")).mode & 0o777).toBe(0o755);
   expect(JSON.parse(readFileSync(join(bin, "runner.json"), "utf8"))).toEqual(
     manifest,
   );

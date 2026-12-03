@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
-import type { Props } from "../../../packages/tansy/src/protocol.js";
+import type { Props } from "../../../packages/dekto/src/protocol.js";
 import {
   compile,
   createRealm,
-} from "../../../packages/tansy/src/realm.test-helper.js";
-import type { UpdateStatus } from "../../../packages/tansy/src/updates.js";
+} from "../../../packages/dekto/src/realm.test-helper.js";
+import type { UpdateStatus } from "../../../packages/dekto/src/updates.js";
 
 // The example's entries in a realm whose host serves an update status and answers
 // applyUpdate, as host.js does under host interface 4.

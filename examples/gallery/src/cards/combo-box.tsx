@@ -1,5 +1,5 @@
+import { ComboBox, Text } from "dekto";
 import { type ReactNode, useState } from "react";
-import { ComboBox, Text } from "tansy";
 import { accents, Card, counted, useStyles } from "../kit.js";
 
 const comboFruits = [
