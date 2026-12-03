@@ -98,6 +98,19 @@ attribute: `background`, `border`, `strokes`, `radii`, `image_radii`, `indicator
 (`record_slider`, `record_chrome`, `place_sheet`, `place_popover`) are called only from
 an `#[inline(never)]` function in their own module.
 
+The decoration quad builders stay in `paint/decoration.rs` with `#[inline]`. pf-6 timed
+the alternatives in release against 563ea224 (before the split) and 2454b054: moving them
+back into `paint.rs` with `background` out of line cost the 5,000-node reflow paint-only
+and no-change rows 3.6–4.1 % without lowering the focus rows' median; with `background`
+keeping its hint the moved builders gave a `drain` instruction-identical to the one in
+place; taking `background`, `radii` or `record_decoration` out of line was no better or
+slower (`record_decoration` out of line: focus 1.15, with the smallest frame and the
+fewest stack reloads of any arm, so reload counts do not predict these rows). At 2454b054
+the focus rows are 1.01–1.03 of 563ea224, the `siblings` paint-only, no-change and
+first-mount rows 1.02–1.04, and the 20,000-node list middle insert and remove about 1.02;
+`drain`'s layouts trade focus against siblings, and per-side borders and shadows add real
+per-node work.
+
 To show a change left them alone, build release before and after and run
 `crates/dekto-gpui/scripts/paint-codegen.sh AFTER_TARGET BEFORE_TARGET`. It prints frame
 size, stack reloads (`ldr`/`ldur` from `[sp]`) and instruction count for both functions,
