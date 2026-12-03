@@ -106,10 +106,13 @@ keeping its hint the moved builders gave a `drain` instruction-identical to the 
 place; taking `background`, `radii` or `record_decoration` out of line was no better or
 slower (`record_decoration` out of line: focus 1.15, with the smallest frame and the
 fewest stack reloads of any arm, so reload counts do not predict these rows). At 2454b054
-the focus rows are 1.01–1.03 of 563ea224, the `siblings` paint-only, no-change and
-first-mount rows 1.02–1.04, and the 20,000-node list middle insert and remove about 1.02;
-`drain`'s layouts trade focus against siblings, and per-side borders and shadows add real
-per-node work.
+the focus rows are 1.01–1.03 of 563ea224 in default mode, but 1.02–1.06 over
+`--focus-only` processes: the build is a per-process mixture, with about 11 of 30
+processes in a slow state (0.089 against 0.085 ms at 5,000 nodes) where 563ea224 had 1 of
+30; moving the builders back removed the slow processes but raised the median. The
+`siblings` paint-only, no-change and first-mount rows are 1.02–1.04, and the 20,000-node
+list middle insert and remove about 1.02. `drain`'s layouts trade focus against siblings,
+and per-side borders and shadows add real per-node work; these costs are accepted.
 
 To show a change left them alone, build release before and after and run
 `crates/dekto-gpui/scripts/paint-codegen.sh AFTER_TARGET BEFORE_TARGET`. It prints frame
