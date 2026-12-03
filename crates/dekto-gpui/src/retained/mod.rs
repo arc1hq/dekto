@@ -329,22 +329,6 @@ fn view_clips(style: &Style, scroll: Scroll) -> bool {
     style.overflow == Some(Overflow::Hidden) || scroll != Scroll::None
 }
 
-fn decoration(style: &Style) -> Decoration {
-    Decoration {
-        background: style.background.map(crate::style::color),
-        border_color: style.border_color.map(crate::style::color),
-        border_width: gpui::px(crate::style::number(
-            style.border_width.map_or(0.0, dekto_core::NonNegative::get),
-        )),
-        corner_radius: gpui::px(crate::style::number(
-            style
-                .border_radius
-                .map_or(0.0, dekto_core::NonNegative::get),
-        )),
-        opacity: crate::style::number(style.opacity.map_or(1.0, dekto_core::Opacity::get)),
-    }
-}
-
 /// Work collected while one change set is processed.
 #[derive(Default)]
 struct Pending {
@@ -1303,7 +1287,7 @@ impl Renderer {
         );
         let state = self.nodes.get_mut(slot);
         let previous = state.decoration;
-        state.decoration = decoration(&style);
+        state.decoration = Decoration::of(&style);
         let next = state.decoration;
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
             let image = state

@@ -91,7 +91,7 @@ fn margin(left: f64, top: f64) -> Edges<dekto_core::MarginEdge> {
 fn parent() -> Style {
     Style {
         margin: Some(margin(30.0, 40.0)),
-        border_width: Some(NonNegative::new(2.0).expect("2")),
+        border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0).expect("2"))),
         padding: Some(Edges::from([NonNegative::new(6.0).expect("6"); 4])),
         ..sized(204.0, 104.0)
     }

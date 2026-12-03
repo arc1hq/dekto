@@ -3527,6 +3527,114 @@
         ]
       },
       "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "border_width": [1, 2, 3]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "border_width": [0, 0, 0, -1]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "border_radius": [1, 1, 1, 1, 1]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "border_radius": [0, "0", 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "border_style": "dotted"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "border_style": "none"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
     }
   ]
 }

@@ -328,6 +328,18 @@ pub struct Edges<T> {
     pub left: T,
 }
 
+impl<T: Copy> Edges<T> {
+    /// The same value on every edge.
+    pub const fn all(value: T) -> Self {
+        Self {
+            top: value,
+            right: value,
+            bottom: value,
+            left: value,
+        }
+    }
+}
+
 impl<T> From<[T; 4]> for Edges<T> {
     fn from([top, right, bottom, left]: [T; 4]) -> Self {
         Self {
@@ -345,8 +357,80 @@ impl<T> From<Edges<T>> for [T; 4] {
     }
 }
 
+/// Clockwise per-corner values from the top left: top left, top right, bottom right,
+/// bottom left.
+#[derive(Debug, Clone, PartialEq, Copy)]
+pub struct Corners<T> {
+    /// Top-left corner.
+    pub top_left: T,
+    /// Top-right corner.
+    pub top_right: T,
+    /// Bottom-right corner.
+    pub bottom_right: T,
+    /// Bottom-left corner.
+    pub bottom_left: T,
+}
+
+impl<T: Copy> Corners<T> {
+    /// The same value at every corner.
+    pub const fn all(value: T) -> Self {
+        Self {
+            top_left: value,
+            top_right: value,
+            bottom_right: value,
+            bottom_left: value,
+        }
+    }
+}
+
+impl<T> From<[T; 4]> for Corners<T> {
+    fn from([top_left, top_right, bottom_right, bottom_left]: [T; 4]) -> Self {
+        Self {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        }
+    }
+}
+
+impl<T> From<Corners<T>> for [T; 4] {
+    fn from(corners: Corners<T>) -> Self {
+        [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_right,
+            corners.bottom_left,
+        ]
+    }
+}
+
+/// How a border's sides are stroked.
+#[derive(Debug, Clone, PartialEq, Eq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum BorderStyle {
+    /// A continuous stroke, the default.
+    Solid,
+    /// A stroke broken into dashes.
+    Dashed,
+}
+
+// A field whose wire form is not its type's own (a number or a four-value tuple) names
+// its serde reader and writer after its decoder; every other field reads through
+// `wire::non_null` and writes through its type.
+#[cfg(feature = "serde")]
+macro_rules! style_read {
+    () => {
+        wire::non_null
+    };
+    ($read:path) => {
+        $read
+    };
+}
+
 macro_rules! style {
-    ($(#[doc = $doc:literal] pub $name:ident: Option<$ty:ty> => $decode:ident => $path:literal,)*) => {
+    ($(#[doc = $doc:literal] pub $name:ident: Option<$ty:ty> => $decode:ident => $path:literal $(| $read:path, $write:literal)?,)*) => {
         /// Complete validated style overrides. Absence selects protocol defaults.
         #[derive(Debug, Clone, PartialEq, Default)]
         #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -354,7 +438,7 @@ macro_rules! style {
         pub struct Style {
             $(
                 #[doc = $doc]
-                #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none", deserialize_with = $path))]
+                #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none", deserialize_with = $path $(, serialize_with = $write)?))]
                 pub $name: Option<$ty>,
             )*
         }
@@ -383,7 +467,7 @@ macro_rules! style {
             where
                 D: serde::Deserializer<'de>,
             {
-                wire::non_null(deserializer).map_err(|source| {
+                style_read!($($read)?)(deserializer).map_err(|source| {
                     serde::de::Error::custom(wire::FieldDiagnostic {
                         field: stringify!($name),
                         source,
@@ -447,12 +531,14 @@ style! {
     pub basis: Option<Length> => decode_style_basis => "decode_style_basis",
     /// Straight RGBA fill; defaults to transparent.
     pub background: Option<Color> => decode_style_background => "decode_style_background",
-    /// Nonnegative border width in logical points; defaults to zero.
-    pub border_width: Option<NonNegative> => decode_style_border_width => "decode_style_border_width",
+    /// Clockwise nonnegative border widths in logical points; defaults to zero.
+    pub border_width: Option<Edges<NonNegative>> => decode_style_border_width => "decode_style_border_width" | wire::uniform, "wire::write_uniform",
     /// Straight RGBA border paint; defaults to transparent.
     pub border_color: Option<Color> => decode_style_border_color => "decode_style_border_color",
-    /// Nonnegative corner radius in logical points; defaults to zero.
-    pub border_radius: Option<NonNegative> => decode_style_border_radius => "decode_style_border_radius",
+    /// Nonnegative corner radii in logical points from the top left, clockwise; defaults to zero.
+    pub border_radius: Option<Corners<NonNegative>> => decode_style_border_radius => "decode_style_border_radius" | wire::uniform, "wire::write_uniform",
+    /// Solid or dashed border strokes; defaults to solid.
+    pub border_style: Option<BorderStyle> => decode_style_border_style => "decode_style_border_style",
     /// Ancestor-multiplied alpha factor in 0..=1; defaults to one.
     pub opacity: Option<Opacity> => decode_style_opacity => "decode_style_opacity",
     /// Straight RGBA text paint; inherits through Text, otherwise opaque black.
@@ -565,6 +651,8 @@ impl Style {
             border_color: _,
             // Paint only: GPUI corner radii change neither boxes nor clips.
             border_radius: _,
+            // Paint only: how the stroke is drawn.
+            border_style: _,
             // Paint only: alpha.
             opacity: _,
             // Paint only: text colour, which never changes glyph advances.

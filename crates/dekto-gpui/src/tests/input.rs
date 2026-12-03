@@ -36,7 +36,7 @@ fn padded(width: f64, height: f64, padding: f64, border: f64) -> Result<Style, B
             bottom: edge,
             left: edge,
         }),
-        border_width: Some(NonNegative::new(border)?),
+        border_width: Some(dekto_core::Edges::all(NonNegative::new(border)?)),
         border_color: Some(Color::from([0, 0, 0, 255])),
         ..sized(width, height)
     })

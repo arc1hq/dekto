@@ -117,7 +117,9 @@ fn track_style(chrome: Chrome, app: &Style) -> Style {
     let app = app.clone();
     Style {
         direction: app.direction.or(Some(Direction::Row)),
-        border_radius: app.border_radius.or(Some(number(6.0))),
+        border_radius: app
+            .border_radius
+            .or(Some(dekto_core::Corners::all(number(6.0)))),
         padding: app
             .padding
             .or(Some([number(chrome.track_padding); 4].into())),
@@ -167,7 +169,7 @@ fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) ->
             min_width: chrome.shrinks.then(|| points(0.0)),
             align: Some(Align::Center),
             justify: Some(Justify::Center),
-            border_width: Some(number(2.0)),
+            border_width: Some(dekto_core::Edges::all(number(2.0))),
             padding: Some(
                 [
                     number(chrome.segment_padding),

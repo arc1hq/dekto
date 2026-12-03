@@ -148,7 +148,7 @@ fn toolbar_item(item: Item, label: &str, width: f64, unified: bool) -> Laid {
             min_width: Some(points(if unified { 36.0 } else { 30.0 })),
             height: Some(points(if unified { 36.0 } else { 24.0 })),
             padding: Some(horizontal(if item == Item::Text { 0.0 } else { 8.0 })),
-            border_width: Some(number(2.0)),
+            border_width: Some(dekto_core::Edges::all(number(2.0))),
             ..Style::default()
         }),
     )];

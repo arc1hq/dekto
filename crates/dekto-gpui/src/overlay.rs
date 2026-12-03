@@ -249,6 +249,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
         border_width,
         border_color,
         border_radius,
+        border_style,
         opacity,
         color,
         font_size,
@@ -310,6 +311,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
             || border_color.is_some()
             || border_width.is_some()
             || border_radius.is_some()
+            || border_style.is_some()
             || opacity.is_some(),
         cursor: cursor.is_some(),
     }

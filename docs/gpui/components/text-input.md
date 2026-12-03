@@ -106,7 +106,9 @@ While a focused text field shows its focus style and declares no `focus_style` o
 paint rings one box. A declared overlay is the field's indicator instead, as for Slider
 and Stepper.
 
-- **Box.** The input's own box when it paints a border or a fill. Otherwise its parent's
+- **Box.** The input's own box when it paints a border or a fill. A box paints a border
+  when any side is wider than zero (v63) and its colour is visible, so an input with only
+  a bottom line is its own box. Otherwise its parent's
   box when the parent paints a border: the bezel View that a
   [SearchField](search-field.md) and a [ComboBox](combobox.md) draw around their
   borderless input. Otherwise the input's own box. The rule reads retained `Decoration`,
@@ -114,9 +116,10 @@ and Stepper.
 - **Geometry.** One border-only quad from `FIELD_RING_OUTSET` (2 pt) outside the box's
   border box to `FIELD_RING_INSET` (1.5 pt) inside it, 3.5 pt wide. AppKit's bezel line
   runs from 1 pt outside the control frame to the frame (a Dekto field box's border box
-  is its outer edge) and its ring from 3 pt outside the frame to 0.5 pt inside. The outer
-  corner radius is the box's plus `FIELD_RING_RADIUS_OUTSET` (2.75), clamped to half the
-  ring's shorter side, because `Window::paint_quad` passes radii to the shader unclamped.
+  is its outer edge) and its ring from 3 pt outside the frame to 0.5 pt inside. Each outer
+  corner radius is the box's at that corner plus `FIELD_RING_RADIUS_OUTSET` (2.75), clamped
+  to half the ring's shorter side, because `Window::paint_quad` passes radii to the shader
+  unclamped.
 - **Colour.** `keyboardFocusIndicatorColor` at its own alpha (`SelectionColors::stepper.ring`),
   multiplied by the box's inherited opacity.
 - **Order.** `record_node` defers the ring before the box's border, so it pops after the

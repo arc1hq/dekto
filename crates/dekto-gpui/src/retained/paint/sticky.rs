@@ -56,7 +56,7 @@ fn record_stripes(
     let template = |color| {
         let decoration = Decoration {
             background: Some(color),
-            corner_radius: ROW_FILL_RADIUS,
+            corner_radii: gpui::Corners::all(ROW_FILL_RADIUS),
             ..Decoration::NONE
         };
         background(&decoration, Bounds::default(), context.opacity)

@@ -199,7 +199,7 @@ fn measured_config(horizontal: bool, windowed: bool) -> ListConfig {
 #[test]
 fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
     assert_eq!(size_of::<dekto_core::ListScroll>(), 32);
-    assert_eq!(size_of::<super::super::NodeState>(), 200);
+    assert_eq!(size_of::<super::super::NodeState>(), 232);
     for windowed in [false, true] {
         let mut declaration = measured_config(false, windowed);
         declaration.row_metadata = ListMetadata::default();

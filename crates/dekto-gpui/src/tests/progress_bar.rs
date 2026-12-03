@@ -24,8 +24,8 @@ fn percent(value: f64) -> Length {
     Length::Percent(NonNegative::new(value).expect("test percent"))
 }
 
-fn radius() -> Option<NonNegative> {
-    NonNegative::new(2.0).ok()
+fn radius() -> Option<dekto_core::Corners<NonNegative>> {
+    NonNegative::new(2.0).ok().map(dekto_core::Corners::all)
 }
 
 /// The track's props for `fraction` at `width` by `height` points, as JS emits them.

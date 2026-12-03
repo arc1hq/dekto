@@ -1974,7 +1974,7 @@ fn precision_rows(axis: ListAxis) -> Result<Vec<Op>, Box<dyn Error>> {
                 props.style.gap = Some(NonNegative::new(5_000_000.25)?);
             } else {
                 props.focus_style = Style {
-                    border_width: Some(NonNegative::new(1.0)?),
+                    border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
                     border_color: Some(dekto_core::Color::from([255, 0, 0, 255])),
                     ..Style::default()
                 }
@@ -3330,7 +3330,7 @@ fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
                         min_height: Some(points(40.0)),
                         background: red,
                         border_color: red,
-                        border_radius: Some(NonNegative::new(4.0)?),
+                        border_radius: Some(dekto_core::Corners::all(NonNegative::new(4.0)?)),
                         opacity: half,
                         ..Style::default()
                     })

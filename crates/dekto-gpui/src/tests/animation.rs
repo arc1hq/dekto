@@ -514,7 +514,7 @@ fn default_gray_is_not_inherited_and_arc_uses_content_box() -> TestResult {
     let props = styled(Style {
         width: Some(points(40.0)),
         height: Some(points(40.0)),
-        border_width: Some(NonNegative::new(2.0)?),
+        border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0)?)),
         padding: Some([NonNegative::new(8.0)?; 4].into()),
         ..Default::default()
     });
@@ -683,7 +683,7 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let style = |border: [u8; 4], opacity: f64| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
-            border_width: Some(NonNegative::new(4.0)?),
+            border_width: Some(dekto_core::Edges::all(NonNegative::new(4.0)?)),
             border_color: Some(Color::from(border)),
             opacity: Some(Opacity::new(opacity)?),
             ..fading([255, 255, 255, 255], 150.0, TransitionEasing::EaseIn)

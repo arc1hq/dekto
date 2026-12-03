@@ -1311,7 +1311,8 @@ test("the trigger's content fills it, so its chevrons end 10 pt from the face's 
   const [, right, , left] = trigger?.padding ?? [];
   expect(left).toBe(8);
   expect(
-    (trigger?.border_width ?? 0) + (right ?? 0) + Number(margin[1] ?? 0),
+    // The trigger's border is uniform, so it is a bare number (a tuple would be NaN).
+    Number(trigger?.border_width ?? 0) + (right ?? 0) + Number(margin[1] ?? 0),
   ).toBe(10);
   expect(trigger?.min_width).toEqual({ points: 100 });
 });

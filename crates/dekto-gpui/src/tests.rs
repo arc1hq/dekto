@@ -337,6 +337,8 @@ mod text_emphasis;
 
 mod tabular_numbers;
 
+mod borders;
+
 mod kerned_truncation;
 
 mod session;

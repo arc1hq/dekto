@@ -68,8 +68,8 @@ bodies and the toolchain can change `drain`'s and `emit`'s code. Paint's child m
 (`paint/decoration.rs`, `layers.rs`, `native.rs`, `preview.rs`, `sticky.rs`) are units of
 their own, so every function there that `drain`, `record_node`, `emit` or
 `visit_clipping` calls directly, or through an `#[inline]` function, carries an explicit
-attribute: `background`, `border`, `radii`, `indicator` and `record_decoration` are
-`#[inline]`, the others `#[inline(never)]`. Functions with no attribute there
+attribute: `background`, `border`, `strokes`, `radii`, `image_radii`, `indicator` and
+`record_decoration` are `#[inline]`, the others `#[inline(never)]`. Functions with no attribute there
 (`record_slider`, `record_chrome`, `place_sheet`, `place_popover`) are called only from
 an `#[inline(never)]` function in their own module.
 

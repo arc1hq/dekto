@@ -467,7 +467,7 @@ fn initial_sheet_text_field_draws_focus_style_without_keyboard_input() -> TestRe
     let mut native = Headless::new()?;
     let mut input = dekto_core::TextInputProps::default();
     input.props.style = Style {
-        border_width: Some(NonNegative::new(2.0)?),
+        border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0)?)),
         border_color: Some(dekto_core::Color::from([0, 0, 0, 255])),
         ..sized(100.0, 30.0)
     }

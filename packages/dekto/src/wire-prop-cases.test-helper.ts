@@ -148,7 +148,8 @@ const fieldVariants = (
 /**
  * A style overlay: declared, changed and reset like any other style. A margin edge going
  * between points and `"auto"` (v60) patches the overlay alone, as any field change does,
- * and so does each of `extra`.
+ * and so does each of `extra`. So does one border side or corner (v63), equal sides
+ * becoming unequal, and the border style.
  */
 const overlay = (prop: string, extra: readonly Variant[] = []): WireCase => ({
   declared: { [prop]: translucent },
@@ -158,6 +159,11 @@ const overlay = (prop: string, extra: readonly Variant[] = []): WireCase => ({
     ...fieldVariants(prop, [
       [{ marginLeft: 8 }, { marginLeft: "auto" }],
       [{ margin: "auto" }, { marginTop: 0, margin: "auto" }],
+      [{ borderBottomWidth: 1 }, { borderBottomWidth: 2 }],
+      [{ borderWidth: 1 }, { borderWidth: 1, borderEndWidth: 2 }],
+      [{ borderTopLeftRadius: 4 }, { borderTopStartRadius: 6 }],
+      [{ borderRadius: 4 }, { borderRadius: 4, borderBottomRightRadius: 0 }],
+      [{ borderStyle: "dashed" }, { borderStyle: "solid" }],
     ]),
     ...extra,
   ],

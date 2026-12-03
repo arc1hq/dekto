@@ -104,7 +104,7 @@ fn tree(declared: Declared, value: &str) -> Vec<Op> {
                 align: Some(Align::Center),
                 justify: Some(Justify::SpaceBetween),
                 height: Some(points(24.0)),
-                border_width: Some(number(1.0)),
+                border_width: Some(dekto_core::Edges::all(number(1.0))),
                 min_width: Some(points(100.0)),
                 padding: Some([number(0.0), number(8.0), number(0.0), number(8.0)].into()),
                 ..Style::default()

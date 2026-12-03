@@ -1157,3 +1157,128 @@ fn style_takes_font_numeric_spacing_and_refuses_null() {
         Some(FontNumericSpacing::Proportional)
     );
 }
+
+#[test]
+fn border_widths_and_radii_are_one_number_or_four() {
+    let one = NonNegative::new(1.0).unwrap();
+    let two = NonNegative::new(2.0).unwrap();
+    let zero = NonNegative::ZERO;
+    let style: Style = serde_json::from_value(json!({
+        "border_width": [0, 0, 2, 0],
+        "border_radius": [8, 8.5, 0, 0],
+        "border_style": "dashed",
+    }))
+    .unwrap();
+    assert_eq!(
+        style.border_width,
+        Some(Edges {
+            top: zero,
+            right: zero,
+            bottom: two,
+            left: zero,
+        })
+    );
+    assert_eq!(
+        style.border_radius,
+        Some(dekto_core::Corners {
+            top_left: NonNegative::new(8.0).unwrap(),
+            top_right: NonNegative::new(8.5).unwrap(),
+            bottom_right: zero,
+            bottom_left: zero,
+        })
+    );
+    assert_eq!(style.border_style, Some(dekto_core::BorderStyle::Dashed));
+    // Unequal values write back as the tuple they came from.
+    assert_eq!(
+        serde_json::to_value(&style).unwrap(),
+        json!({
+            "border_width": [0.0, 0.0, 2.0, 0.0],
+            "border_radius": [8.0, 8.5, 0.0, 0.0],
+            "border_style": "dashed",
+        })
+    );
+    // A bare number is all four, and four that agree write back as that number, so every
+    // tree built before v63 keeps its bytes.
+    for wire in [json!(1), json!(1.0), json!([1, 1, 1, 1])] {
+        let style: Style =
+            serde_json::from_value(json!({ "border_width": wire, "border_radius": wire })).unwrap();
+        assert_eq!(style.border_width, Some(Edges::all(one)));
+        assert_eq!(style.border_radius, Some(dekto_core::Corners::all(one)));
+        assert_eq!(
+            serde_json::to_value(&style).unwrap(),
+            json!({ "border_width": 1.0, "border_radius": 1.0 })
+        );
+    }
+}
+
+#[test]
+fn border_widths_radii_and_styles_refuse_what_is_not_their_shape() {
+    for field in ["border_width", "border_radius"] {
+        for invalid in [
+            json!([1, 2, 3]),
+            json!([1, 2, 3, 4, 5]),
+            json!([]),
+            json!([0, -1, 0, 0]),
+            json!(-1),
+            json!([0, 0, 16_777_218.0, 0]),
+            json!(16_777_218.0),
+            json!([0, 0, 0, "1"]),
+            json!([null, 0, 0, 0]),
+            json!([[1], 0, 0, 0]),
+            json!({ "top": 1 }),
+            json!("1"),
+            json!(true),
+            json!(null),
+        ] {
+            let error = serde_json::from_value::<Style>(json!({ field: invalid.clone() }))
+                .expect_err(&format!("{field} {invalid}"));
+            assert!(error.to_string().contains(field), "{error}");
+        }
+    }
+    for invalid in [
+        json!("dotted"),
+        json!("double"),
+        json!("Dashed"),
+        json!("none"),
+        json!(1),
+        json!(null),
+    ] {
+        assert!(
+            serde_json::from_value::<Style>(json!({ "border_style": invalid })).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn border_fields_overlay_whole_and_style_is_paint_only() {
+    let one = NonNegative::new(1.0).unwrap();
+    let two = NonNegative::new(2.0).unwrap();
+    let mut merged = Style {
+        border_width: Some(Edges::all(one)),
+        border_style: Some(dekto_core::BorderStyle::Dashed),
+        ..Style::default()
+    };
+    // The overlay's tuple replaces the base's widths whole: JS completes it from the base.
+    merged.overlay(&Style {
+        border_width: Some(Edges::from([one, one, two, one])),
+        border_style: Some(dekto_core::BorderStyle::Solid),
+        ..Style::default()
+    });
+    assert_eq!(merged.border_width, Some(Edges::from([one, one, two, one])));
+    assert_eq!(merged.border_style, Some(dekto_core::BorderStyle::Solid));
+    let dashed = Style {
+        border_style: Some(dekto_core::BorderStyle::Dashed),
+        border_radius: Some(dekto_core::Corners::from([two, one, one, one])),
+        ..Style::default()
+    };
+    assert!(dashed.same_layout(&Style::default()));
+    let bottom = Style {
+        border_width: Some(Edges::from([one, one, two, one])),
+        ..Style::default()
+    };
+    assert!(!bottom.same_layout(&Style {
+        border_width: Some(Edges::all(one)),
+        ..Style::default()
+    }));
+}

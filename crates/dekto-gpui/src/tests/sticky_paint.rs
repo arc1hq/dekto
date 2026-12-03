@@ -614,7 +614,7 @@ fn header_text_and_image_use_the_translated_subtree_once() -> TestResult {
                     style: Style {
                         background: Some(Color::from([0, 0, 255, 255])),
                         border_color: Some(Color::from([0, 0, 255, 255])),
-                        border_width: Some(NonNegative::new(1.0)?),
+                        border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
                         ..absolute
                     }
                     .into(),

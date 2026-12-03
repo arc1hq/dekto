@@ -889,7 +889,25 @@ fn paint_only_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
-            border_radius: Some(NonNegative::new(4.0).unwrap()),
+            border_radius: Some(dekto_core::Corners::all(NonNegative::new(4.0).unwrap())),
+            ..Style::default()
+        },
+        // One corner's radius and the stroke style change paint only (v63).
+        Style {
+            border_radius: Some(dekto_core::Corners::from([
+                NonNegative::new(4.0).unwrap(),
+                NonNegative::ZERO,
+                NonNegative::ZERO,
+                NonNegative::ZERO,
+            ])),
+            ..Style::default()
+        },
+        Style {
+            border_style: Some(dekto_core::BorderStyle::Dashed),
+            ..Style::default()
+        },
+        Style {
+            border_style: Some(dekto_core::BorderStyle::Solid),
             ..Style::default()
         },
         Style {
@@ -962,7 +980,17 @@ fn layout_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
-            border_width: Some(four),
+            border_width: Some(dekto_core::Edges::all(four)),
+            ..Style::default()
+        },
+        // One side's width insets the content box on that side (v63).
+        Style {
+            border_width: Some(Edges::from([
+                NonNegative::ZERO,
+                NonNegative::ZERO,
+                four,
+                NonNegative::ZERO,
+            ])),
             ..Style::default()
         },
         Style {

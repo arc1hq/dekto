@@ -479,11 +479,22 @@ fn style() -> impl Strategy<Value = Style> {
         maybe(nonnegative(0..12)),
         maybe(length()),
     );
+    // Unequal sides, unequal corners and dashed strokes each about one time in eight.
     let paint = (
         maybe(color()),
-        maybe(nonnegative(0..24)),
+        maybe(prop_oneof![
+            7 => nonnegative(0..24).prop_map(Edges::all),
+            1 => prop::array::uniform4(nonnegative(0..24)).prop_map(Edges::from),
+        ]),
         maybe(color()),
-        maybe(nonnegative(0..80)),
+        maybe(prop_oneof![
+            7 => nonnegative(0..80).prop_map(dekto_core::Corners::all),
+            1 => prop::array::uniform4(nonnegative(0..80)).prop_map(dekto_core::Corners::from),
+        ]),
+        maybe(prop_oneof![
+            7 => Just(dekto_core::BorderStyle::Solid),
+            1 => Just(dekto_core::BorderStyle::Dashed),
+        ]),
         maybe((0..=4_i32).prop_map(|step| Opacity::new(f64::from(step) / 4.0).unwrap())),
     );
     let text = (
@@ -509,7 +520,7 @@ fn style() -> impl Strategy<Value = Style> {
             (flex_wrap, align_content, align_self, aspect_ratio),
             (row_gap, column_gap),
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
-            (background, border_width, border_color, border_radius, opacity),
+            (background, border_width, border_color, border_radius, border_style, opacity),
             (color, font_size, font_weight, font_family, line_height, text_align),
             (font_style, font_numeric_spacing, text_decoration_line, text_decoration_color),
         )| Style {
@@ -538,6 +549,7 @@ fn style() -> impl Strategy<Value = Style> {
             border_width,
             border_color,
             border_radius,
+            border_style,
             opacity,
             color,
             font_size,

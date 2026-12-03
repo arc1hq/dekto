@@ -106,7 +106,7 @@ impl Shape {
             // Keep the inner border viewport unchanged; use unequal axis padding
             // so accidentally reading the cross-axis inset cannot pass.
             style = self.size(self.viewport + 4.0, 204.0);
-            style.border_width = Some(dekto_core::NonNegative::new(2.0)?);
+            style.border_width = Some(dekto_core::Edges::all(dekto_core::NonNegative::new(2.0)?));
             style.padding = Some(
                 padding
                     .map(|value| {

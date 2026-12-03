@@ -70,9 +70,9 @@ fn number(value: f64) -> NonNegative {
 /// fill: the look of a native bezel.
 fn bezel(width: f64, height: f64, radius: f64) -> Style {
     Style {
-        border_width: Some(number(1.0)),
+        border_width: Some(dekto_core::Edges::all(number(1.0))),
         border_color: Some(GREY),
-        border_radius: Some(number(radius)),
+        border_radius: Some(dekto_core::Corners::all(number(radius))),
         background: Some(WHITE),
         ..sized(width, height)
     }
@@ -127,7 +127,7 @@ fn scene(plain: Style) -> Vec<Op> {
             Style {
                 grow: Some(number(1.0)),
                 height: Some(points(20.0)),
-                border_width: Some(number(0.0)),
+                border_width: Some(dekto_core::Edges::all(number(0.0))),
                 background: Some(TRANSPARENT),
                 ..Style::default()
             },
@@ -565,7 +565,7 @@ fn a_modal_opened_after_a_click_in_a_field_keeps_its_button_unringed() -> TestRe
                 press: true,
                 focus_style: Overlay::new(Style {
                     border_color: Some(RED),
-                    border_width: Some(number(2.0)),
+                    border_width: Some(dekto_core::Edges::all(number(2.0))),
                     ..Style::default()
                 }),
                 style: sized(80.0, 22.0).into(),
@@ -686,9 +686,9 @@ fn the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it() 
                 align: Some(Align::Center),
                 height: Some(points(26.0)),
                 margin: Some(margin(-2.0, -3.0, -2.0, 0.0)?),
-                border_width: Some(number(1.0)),
+                border_width: Some(dekto_core::Edges::all(number(1.0))),
                 border_color: Some(GREY),
-                border_radius: Some(number(6.375)),
+                border_radius: Some(dekto_core::Corners::all(number(6.375))),
                 background: Some(WHITE),
                 ..Style::default()
             }),
@@ -699,7 +699,7 @@ fn the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it() 
             Style {
                 grow: Some(number(1.0)),
                 height: Some(points(20.0)),
-                border_width: Some(number(0.0)),
+                border_width: Some(dekto_core::Edges::all(number(0.0))),
                 background: Some(TRANSPARENT),
                 ..Style::default()
             },
@@ -724,5 +724,98 @@ fn the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it() 
         window.rings(),
         [(bounds(7.0, 7.0, 206.0, 30.0), 3.5, 9.125)]
     );
+    Ok(())
+}
+
+#[test]
+fn an_input_with_only_a_bottom_border_is_its_own_ring_box() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
+    // The borderless input inside the field box draws a visible bottom line: any side
+    // wider than zero in a visible colour paints a border, so the ring leaves the field
+    // box for the input itself.
+    window.commit(vec![Op::Patch {
+        id: id(INPUT),
+        props: PropsPatch {
+            style: Patch::Set(
+                Style {
+                    grow: Some(number(1.0)),
+                    height: Some(points(20.0)),
+                    border_width: Some(Edges::from([
+                        number(0.0),
+                        number(0.0),
+                        number(1.0),
+                        number(0.0),
+                    ])),
+                    border_color: Some(RED),
+                    border_radius: Some(dekto_core::Corners::from([
+                        number(0.0),
+                        number(0.0),
+                        number(3.0),
+                        number(3.0),
+                    ])),
+                    background: Some(TRANSPARENT),
+                    ..Style::default()
+                }
+                .into(),
+            ),
+            ..PropsPatch::default()
+        },
+    }])?;
+    window.click(50.0, 21.0);
+    assert_eq!(window.focus_events(), ["focus:65538"]);
+    // Each outer corner is the input's own corner there plus 2.75.
+    let corners = window.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.border_color == RING)
+            .map(|quad| quad.corner_radii.map(|radius| radius.0 / scale))
+    });
+    assert_eq!(
+        corners,
+        Some(gpui::Corners {
+            top_left: 2.75,
+            top_right: 2.75,
+            bottom_right: 5.75,
+            bottom_left: 5.75,
+        })
+    );
+    let input = window.bounds(INPUT)?;
+    assert_eq!(
+        window.rings(),
+        [ring_around(
+            f32::from(input.origin.x),
+            f32::from(input.origin.y),
+            f32::from(input.size.width),
+            f32::from(input.size.height),
+            0.0,
+        )]
+    );
+    // A transparent bottom line paints nothing: the field box rings again.
+    window.commit(vec![Op::Patch {
+        id: id(INPUT),
+        props: PropsPatch {
+            style: Patch::Set(
+                Style {
+                    grow: Some(number(1.0)),
+                    height: Some(points(20.0)),
+                    border_width: Some(Edges::from([
+                        number(0.0),
+                        number(0.0),
+                        number(1.0),
+                        number(0.0),
+                    ])),
+                    border_color: Some(TRANSPARENT),
+                    background: Some(TRANSPARENT),
+                    ..Style::default()
+                }
+                .into(),
+            ),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert_eq!(window.rings(), [field_ring()]);
     Ok(())
 }

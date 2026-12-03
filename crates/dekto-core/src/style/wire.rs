@@ -1,8 +1,9 @@
 //! Serde-only `style` helpers, compiled only with the `serde` feature: the `MapOnly`
 //! conversions, the null check and field diagnostic the `style!` macro's per-field
-//! decoders use, and the margin edge's number-or-`"auto"` form.
-use super::{MarginEdge, Overlay, Style, StyleStorage};
-use crate::Finite;
+//! decoders use, the margin edge's number-or-`"auto"` form, and the number-or-tuple
+//! form of border widths and radii.
+use super::{Corners, Edges, MarginEdge, Overlay, Style, StyleStorage};
+use crate::{Finite, NonNegative};
 
 impl From<crate::protocol::wire::MapOnly<Style>> for Overlay {
     fn from(crate::protocol::wire::MapOnly(style): crate::protocol::wire::MapOnly<Style>) -> Self {
@@ -91,4 +92,86 @@ impl<'de> serde::Deserialize<'de> for MarginEdge {
 
         deserializer.deserialize_any(Visitor)
     }
+}
+
+/// Four nonnegative values whose wire form is one number when they agree and a
+/// four-value tuple otherwise: border widths and corner radii.
+pub(super) trait Uniform: Copy + From<[NonNegative; 4]> + Into<[NonNegative; 4]> {}
+
+impl Uniform for Edges<NonNegative> {}
+
+impl Uniform for Corners<NonNegative> {}
+
+// Four equal values are written as the bare number JS sends for them, so a tree read
+// back from a fixture compares equal to the wire bytes that built it.
+#[expect(
+    clippy::ref_option,
+    reason = "serde's serialize_with hands the field over by reference"
+)]
+pub(super) fn write_uniform<S: serde::Serializer, T: Uniform>(
+    value: &Option<T>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let Some(value) = value else {
+        return serializer.serialize_none();
+    };
+    let four: [NonNegative; 4] = (*value).into();
+    let [first, second, third, fourth] = four;
+    if second == first && third == first && fourth == first {
+        serde::Serialize::serialize(&first, serializer)
+    } else {
+        serde::Serialize::serialize(&four, serializer)
+    }
+}
+
+pub(super) fn uniform<'de, D: serde::Deserializer<'de>, T: Uniform>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    struct Visitor<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Uniform> serde::de::Visitor<'de> for Visitor<T> {
+        type Value = T;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a nonnegative number or four of them")
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<T, E> {
+            NonNegative::new(value)
+                .map(|one| T::from([one; 4]))
+                .map_err(E::custom)
+        }
+
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an integer that rounds is past 2^24 and refused either way"
+        )]
+        fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<T, E> {
+            self.visit_f64(value as f64)
+        }
+
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an integer that rounds is past 2^24 and refused either way"
+        )]
+        fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<T, E> {
+            self.visit_f64(value as f64)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<T, A::Error> {
+            let mut next = |index| {
+                seq.next_element::<NonNegative>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(index, &self))
+            };
+            let four = [next(0)?, next(1)?, next(2)?, next(3)?];
+            if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::invalid_length(5, &self));
+            }
+            Ok(T::from(four))
+        }
+    }
+
+    deserializer
+        .deserialize_any(Visitor(std::marker::PhantomData))
+        .map(Some)
 }

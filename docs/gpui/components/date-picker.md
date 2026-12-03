@@ -405,8 +405,9 @@ frame's edge. The frame is 138.5 × 148.
   header (C4-5); every row and column stays where Light has it.
 - Bottom edge: AppKit draws it heavier, about 1 pt (CUA-2: 193 then 224 in Light, 58
   then 88 in Dark, against one 0.5 pt pixel of about 232 / 56 on the other sides).
-  Dekto has one border width, so the box's last child is a 0.5 pt line absolutely
-  placed inside the bottom border (which paints over children), in the dim ink 189 / 94.
+  The box declares one border width on every side (it predates per-side widths, v63),
+  so its last child is a 0.5 pt line absolutely placed inside the bottom border (which
+  paints over children), in the dim ink 189 / 94.
 - Rows: a 21 pt header row, a 14.5 pt weekday row, the hairline (0.5 pt margins above
   and below, at y 37), and a 108 pt grid inside 2 pt side padding, from y 38.5 to
   146.5, ending inside the border.

@@ -95,8 +95,8 @@ const supportedSheet = StyleSheet.create({
 
 // The SEC-14a report: the excess-property check does not look inside a spread.
 const reported: ViewProps = {
-  // @ts-expect-error: borderTopWidth is unsupported, even inside a spread conditional.
-  style: { ...(raised ? { borderTopWidth: 2 } : {}), height: 30 },
+  // @ts-expect-error: borderTopColor is unsupported, even inside a spread conditional.
+  style: { ...(raised ? { borderTopColor: "#000" } : {}), height: 30 },
 };
 
 // One key per group of the list, in each place a style is written.
@@ -229,6 +229,31 @@ const variableView: ViewProps = {
   // @ts-expect-error: elevation is unsupported on a previously declared object.
   style: declared,
 };
+// Per-side widths, per-corner radii and borderStyle (v63) on every decorated kind and
+// in an overlay.
+const sidesView: ViewProps = {
+  style: {
+    borderBottomWidth: 1,
+    borderTopStartRadius: 6,
+    borderStyle: "dashed",
+  },
+  hoverStyle: { borderStartWidth: 2, borderBottomRightRadius: 0 },
+};
+const sidesText: TextProps = {
+  style: { color: "#000", borderEndWidth: 1, borderTopLeftRadius: 4 },
+};
+const sidesInput: TextInputProps = {
+  style: { borderBottomWidth: 1, borderStyle: "solid" },
+  focusStyle: { borderBottomEndRadius: 2 },
+};
+const dottedBorder: ViewProps = {
+  // @ts-expect-error: borderStyle takes "solid" or "dashed"; there is no "dotted".
+  style: { height: 30, borderStyle: "dotted" },
+};
+const logicalCorner: ViewProps = {
+  // @ts-expect-error: corners are physical; there is no start-start corner.
+  style: { height: 30, borderStartStartRadius: 4 },
+};
 const ratioView: ViewProps = { style: { width: "100%", aspectRatio: 16 / 9 } };
 const ratioText: TextProps = { style: { color: "#000", aspectRatio: 2 } };
 const ratioString: ViewProps = {
@@ -306,6 +331,11 @@ export const styleTypeChecks = [
   reverseWrap,
   baselineSelf,
   variableView,
+  sidesView,
+  sidesText,
+  sidesInput,
+  dottedBorder,
+  logicalCorner,
   ratioView,
   ratioText,
   ratioString,

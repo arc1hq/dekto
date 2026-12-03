@@ -558,7 +558,7 @@ mod tests {
     /// (`ParagraphState` 184 B, `TextSelection` 176 B) are compile-time assertions.
     #[test]
     fn selection_record_sizes() {
-        assert_eq!(size_of::<super::super::nodes::NodeState>(), 200);
+        assert_eq!(size_of::<super::super::nodes::NodeState>(), 232);
         assert_eq!(size_of::<super::super::text::ParagraphState>(), 272);
         assert_eq!(size_of::<super::TextSelection>(), 232);
     }

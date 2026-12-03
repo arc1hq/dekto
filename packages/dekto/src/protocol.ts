@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 62 as const;
+export const PROTOCOL_VERSION = 63 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -178,6 +178,15 @@ export type Edges = [number, number, number, number];
 export type MarginEdge = number | "auto";
 /** Clockwise top, right, bottom, left. */
 export type Margin = [MarginEdge, MarginEdge, MarginEdge, MarginEdge];
+/** Border widths (v63): one for every side, or clockwise top, right, bottom, left. */
+export type BorderWidth = number | Edges;
+/**
+ * Corner radii (v63): one for every corner, or clockwise from the top left: top left,
+ * top right, bottom right, bottom left.
+ */
+export type BorderRadius = number | [number, number, number, number];
+/** How border sides are stroked (v63); absent is solid. */
+export type BorderStyle = "solid" | "dashed";
 /** Clockwise top, right, bottom, left. */
 export type Inset = [SignedLength, SignedLength, SignedLength, SignedLength];
 export type Position = "relative" | "absolute";
@@ -211,9 +220,10 @@ export interface Style {
   shrink?: number;
   basis?: Length;
   background?: Color;
-  border_width?: number;
+  border_width?: BorderWidth;
   border_color?: Color;
-  border_radius?: number;
+  border_radius?: BorderRadius;
+  border_style?: BorderStyle;
   opacity?: number;
   transition_duration?: number;
   transition_easing?: TransitionEasing;

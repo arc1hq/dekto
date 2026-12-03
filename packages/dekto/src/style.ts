@@ -48,18 +48,6 @@ interface EdgesStyle {
  * `StyleSheet.create` entry) a type error instead of a commit-time throw.
  */
 export interface UnsupportedStyle {
-  /** Unsupported in Dekto: one `borderWidth` covers every side. */
-  borderTopWidth?: never;
-  /** Unsupported in Dekto: one `borderWidth` covers every side. */
-  borderRightWidth?: never;
-  /** Unsupported in Dekto: one `borderWidth` covers every side. */
-  borderBottomWidth?: never;
-  /** Unsupported in Dekto: one `borderWidth` covers every side. */
-  borderLeftWidth?: never;
-  /** Unsupported in Dekto: one `borderWidth` covers every side. */
-  borderStartWidth?: never;
-  /** Unsupported in Dekto: one `borderWidth` covers every side. */
-  borderEndWidth?: never;
   /** Unsupported in Dekto: one `borderColor` covers every side. */
   borderTopColor?: never;
   /** Unsupported in Dekto: one `borderColor` covers every side. */
@@ -78,33 +66,15 @@ export interface UnsupportedStyle {
   borderBlockStartColor?: never;
   /** Unsupported in Dekto: one `borderColor` covers every side. */
   borderBlockEndColor?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderTopLeftRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderTopRightRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderBottomLeftRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderBottomRightRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderTopStartRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderTopEndRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderBottomStartRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
-  borderBottomEndRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
+  /** Unsupported in Dekto: corners are physical; use the `Top` and `Bottom` corner keys. */
   borderStartStartRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
+  /** Unsupported in Dekto: corners are physical; use the `Top` and `Bottom` corner keys. */
   borderStartEndRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
+  /** Unsupported in Dekto: corners are physical; use the `Top` and `Bottom` corner keys. */
   borderEndStartRadius?: never;
-  /** Unsupported in Dekto: one `borderRadius` covers every corner. */
+  /** Unsupported in Dekto: corners are physical; use the `Top` and `Bottom` corner keys. */
   borderEndEndRadius?: never;
-  /** Unsupported in Dekto: borders are solid. */
-  borderStyle?: never;
-  /** Unsupported in Dekto: borders are solid. */
+  /** Unsupported in Dekto: corners are circular. */
   borderCurve?: never;
   /** Unsupported in Dekto: edges are physical; use the `Top`, `Bottom`, `Left` and `Right` keys. */
   marginBlock?: never;
@@ -295,9 +265,34 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   flexBasis?: Dimension;
   flex?: number;
   backgroundColor?: string;
+  /** Every side's width; a side key overrides it whatever the key order. */
   borderWidth?: number;
+  borderTopWidth?: number;
+  borderRightWidth?: number;
+  borderBottomWidth?: number;
+  borderLeftWidth?: number;
+  /** Left-to-right alias of `borderLeftWidth`, which it overrides whatever the key order. */
+  borderStartWidth?: number;
+  /** Left-to-right alias of `borderRightWidth`, which it overrides whatever the key order. */
+  borderEndWidth?: number;
+  /** One colour for every side. */
   borderColor?: string;
+  /** Every corner's radius; a corner key overrides it whatever the key order. */
   borderRadius?: number;
+  borderTopLeftRadius?: number;
+  borderTopRightRadius?: number;
+  borderBottomRightRadius?: number;
+  borderBottomLeftRadius?: number;
+  /** Left-to-right alias of `borderTopLeftRadius`, which it overrides whatever the key order. */
+  borderTopStartRadius?: number;
+  /** Left-to-right alias of `borderTopRightRadius`, which it overrides whatever the key order. */
+  borderTopEndRadius?: number;
+  /** Left-to-right alias of `borderBottomRightRadius`, which it overrides whatever the key order. */
+  borderBottomEndRadius?: number;
+  /** Left-to-right alias of `borderBottomLeftRadius`, which it overrides whatever the key order. */
+  borderBottomStartRadius?: number;
+  /** How every side is stroked; defaults to solid. */
+  borderStyle?: "solid" | "dashed";
   opacity?: number;
   /** Whole milliseconds in 0..=MAX_TRANSITION_DURATION_MS; defaults to zero. */
   transitionDuration?: number;
@@ -573,11 +568,10 @@ handlers.flexGrow = (output, value, component, key) => {
 handlers.flexShrink = (output, value, component, key) => {
   output.shrink = numeric(value, component, key);
 };
-handlers.borderWidth = (output, value, component, key) => {
-  output.border_width = numeric(value, component, key);
-};
-handlers.borderRadius = (output, value, component, key) => {
-  output.border_radius = numeric(value, component, key);
+handlers.borderStyle = (output, value, component, key) => {
+  if (value !== "solid" && value !== "dashed") invalid(component, key, value);
+  // A declared "solid" is sent: in an overlay it overrides a dashed base.
+  output.border_style = value;
 };
 handlers.fontSize = (output, value, component, key) => {
   output.font_size = numeric(value, component, key);
@@ -949,6 +943,19 @@ function normalizeUncached(
       flex = numeric(value, component, label);
       continue;
     }
+    // A width is an edge of the `border` family, a radius one of `radius`.
+    const border =
+      /^border(?:(Top|Right|Bottom|Left|Start|End)?Width|((?:Top|Bottom)(?:Left|Right|Start|End))?Radius)$/.exec(
+        key,
+      );
+    if (border) {
+      edges[
+        border[0].endsWith("Width")
+          ? `border${border[1] ?? ""}`
+          : `radius${border[2] ?? ""}`
+      ] = numeric(value, component, label);
+      continue;
+    }
     if (edgeKeys.has(key)) {
       const margin = key.startsWith("margin");
       edges[key] =
@@ -986,33 +993,37 @@ function normalizeUncached(
   }
   const declaredEdges = Object.keys(edges);
   if (declaredEdges.length) {
+    // The first declared key of `suffixes` in `family`, else the family key, else 0.
+    const pick = (family: string, ...suffixes: string[]) => {
+      for (const suffix of suffixes) {
+        const value = edges[family + suffix];
+        if (value !== undefined) return value;
+      }
+      return edges[family] ?? 0;
+    };
     for (const family of edgeFamilies) {
       // `edges` holds only declared keys, each named after its family.
       if (!declaredEdges.some((key) => key.startsWith(family))) continue;
       // A write through the family key takes only what both fields take. Only margin
       // keys parse "auto", so each tuple fits the field it is written to. Start and End
-      // are Left and Right (left to right), and win over them as in Yoga.
-      output[family] = [
-        edges[`${family}Top`] ??
-          edges[`${family}Vertical`] ??
-          edges[family] ??
-          0,
-        edges[`${family}End`] ??
-          edges[`${family}Right`] ??
-          edges[`${family}Horizontal`] ??
-          edges[family] ??
-          0,
-        edges[`${family}Bottom`] ??
-          edges[`${family}Vertical`] ??
-          edges[family] ??
-          0,
-        edges[`${family}Start`] ??
-          edges[`${family}Left`] ??
-          edges[`${family}Horizontal`] ??
-          edges[family] ??
-          0,
+      // are Left and Right (left to right), and win over them as in Yoga; a border has
+      // no Vertical or Horizontal key.
+      const sides = [
+        pick(family, "Top", "Vertical"),
+        pick(family, "End", "Right", "Horizontal"),
+        pick(family, "Bottom", "Vertical"),
+        pick(family, "Start", "Left", "Horizontal"),
       ] as Edges;
+      if (family === "border") output.border_width = uniform(sides);
+      else output[family] = sides;
     }
+    if (declaredEdges.some((key) => key.startsWith("radius")))
+      output.border_radius = uniform([
+        pick("radius", "TopStart", "TopLeft"),
+        pick("radius", "TopEnd", "TopRight"),
+        pick("radius", "BottomEnd", "BottomRight"),
+        pick("radius", "BottomStart", "BottomLeft"),
+      ] as Edges);
   }
   // Like the edge families, one side completes the whole wire tuple; `insets` holds
   // only declared keys.
@@ -1025,18 +1036,36 @@ function normalizeUncached(
     ];
   return output;
 }
-const edgeFamilies = ["padding", "margin"] as const;
+const edgeFamilies = ["padding", "margin", "border"] as const;
+
+/** Four equal border widths or radii are one number on the wire, as before v63. */
+function uniform(four: Edges): number | Edges {
+  return four.every((value) => value === four[0]) ? four[0] : four;
+}
 
 /** Whether `style`, a `normalizeStyle` result, declared `display: "none"`. */
 export function displayNone(style: Style): boolean {
   return displays.get(style) === true;
 }
 
+/** Wire fields an overlay sends resolved from the base style under it. */
+const completedFields = [
+  "padding",
+  "margin",
+  "inset",
+  "grow",
+  "shrink",
+  "basis",
+  "border_width",
+  "border_radius",
+] as const;
+
 /**
  * Normalizes a hover or pressed overlay that native applies over `base`, field by wire
- * field. Padding, margin and inset are one wire field each and `flex` sets three, so
- * an overlay that touches them sends those fields resolved from `[base, overlay]`: a
- * hover `paddingTop` keeps the base's other edges instead of zeroing them.
+ * field. Padding, margin, inset, border widths and radii are one wire field each and
+ * `flex` sets three, so an overlay that touches them sends those fields resolved from
+ * `[base, overlay]`: a hover `paddingTop` keeps the base's other edges instead of
+ * zeroing them.
  */
 export function normalizeOverlay(
   base: StyleInput<ViewStyle | TextStyle>,
@@ -1049,29 +1078,16 @@ export function normalizeOverlay(
   // and a registered overlay may come from a cache filled for a base style.
   if (displays.has(own))
     unsupported(component, `${prop}.display`, `in ${prop}`);
-  if (
-    own.padding === undefined &&
-    own.margin === undefined &&
-    own.inset === undefined &&
-    own.grow === undefined &&
-    own.shrink === undefined &&
-    own.basis === undefined
-  )
-    return own;
+  if (!completedFields.some((field) => own[field] !== undefined)) return own;
   const merged = normalizeStyle([base, overlay], component, prop);
   // `own` may be a cached result shared by every user of a registered style.
   const completed: Style = { ...own };
-  if (own.padding !== undefined && merged.padding !== undefined)
-    completed.padding = merged.padding;
-  if (own.margin !== undefined && merged.margin !== undefined)
-    completed.margin = merged.margin;
-  if (own.inset !== undefined && merged.inset !== undefined)
-    completed.inset = merged.inset;
-  if (own.grow !== undefined && merged.grow !== undefined)
-    completed.grow = merged.grow;
-  if (own.shrink !== undefined && merged.shrink !== undefined)
-    completed.shrink = merged.shrink;
-  if (own.basis !== undefined && merged.basis !== undefined)
-    completed.basis = merged.basis;
+  const complete = <Field extends (typeof completedFields)[number]>(
+    field: Field,
+  ) => {
+    if (own[field] !== undefined && merged[field] !== undefined)
+      completed[field] = merged[field];
+  };
+  for (const field of completedFields) complete(field);
   return completed;
 }

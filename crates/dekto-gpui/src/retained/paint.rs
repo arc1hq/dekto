@@ -52,10 +52,14 @@ use super::{
     selection::TextSelection,
 };
 use dekto_core::Tree;
-use gpui::{App, Bounds, ContentMask, Hsla, PaintQuad, Pixels, Window, WindowTextSystem, px};
+use gpui::{
+    App, Bounds, ContentMask, Corners, Hsla, PaintQuad, Pixels, Window, WindowTextSystem, px,
+};
 use std::{num::NonZeroU32, ops::Range};
 
-use decoration::{background, field_ring, indicator, record_decoration, record_field_ring};
+use decoration::{
+    background, field_ring, image_radii, indicator, record_decoration, record_field_ring,
+};
 pub(super) use layers::RootLayer;
 use layers::{place_layer, queue_layers, restore_layers};
 use native::{paint_date_row, record_disclosure, record_dividers, record_native};
@@ -181,7 +185,7 @@ enum PaintOp {
         content: Bounds<Pixels>,
         fitted: Bounds<Pixels>,
         opacity: f32,
-        radius: Pixels,
+        radii: Corners<Pixels>,
         clip: Option<ClipId>,
     },
 }
@@ -1202,8 +1206,7 @@ fn record_image(traversal: &Traversal<'_>, scratch: &mut Scratch, visited: &Visi
                 content,
                 fitted,
                 opacity: visited.opacity,
-                radius: (state.decoration.corner_radius - state.decoration.border_width)
-                    .max(Pixels::ZERO),
+                radii: image_radii(&state.decoration),
                 clip: visited.context.clip,
             });
         }
@@ -1657,7 +1660,7 @@ fn emit(
                 content,
                 fitted,
                 opacity,
-                radius,
+                radii,
                 clip,
             } => {
                 let image = nodes
@@ -1676,7 +1679,7 @@ fn emit(
                             &super::image::Paint {
                                 content: *content,
                                 fitted: *fitted,
-                                radius: *radius,
+                                radii: *radii,
                                 opacity: *opacity,
                             },
                             window,
@@ -1781,7 +1784,7 @@ mod sticky_paint;
 fn sticky_optimization_preserves_hot_record_sizes() {
     assert_eq!(size_of::<Context>(), 28);
     assert_eq!(size_of::<Visit>(), 40);
-    assert_eq!(size_of::<super::NodeState>(), 200);
+    assert_eq!(size_of::<super::NodeState>(), 232);
     assert_eq!(size_of::<dekto_core::Op>(), 128);
     assert_eq!(size_of::<dekto_core::Props>(), 64);
     assert_eq!(size_of::<dekto_core::PropsPatch>(), 120);

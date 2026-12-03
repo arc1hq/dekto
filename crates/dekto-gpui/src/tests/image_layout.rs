@@ -275,7 +275,7 @@ fn min_and_max_clamp_keep_the_ratio_where_they_can() -> TestResult {
         // The natural size is the content box; the border is added around it.
         (
             Style {
-                border_width: Some(NonNegative::new(2.0)?),
+                border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0)?)),
                 ..Style::default()
             },
             Some(logical(44.0, 24.0)),
@@ -284,7 +284,7 @@ fn min_and_max_clamp_keep_the_ratio_where_they_can() -> TestResult {
         (
             Style {
                 width: Some(points(40.0)),
-                border_width: Some(NonNegative::new(2.0)?),
+                border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0)?)),
                 ..Style::default()
             },
             Some(logical(40.0, 22.0)),
@@ -352,7 +352,7 @@ fn a_declared_ratio_replaces_the_natural_one_on_the_border_box() -> TestResult {
         // 40 by 15. On the content box it would be 40 by 20, and the box 50 by 30.
         (
             Style {
-                border_width: Some(NonNegative::new(5.0)?),
+                border_width: Some(dekto_core::Edges::all(NonNegative::new(5.0)?)),
                 aspect_ratio: Some(ratio(2.0)),
                 ..Style::default()
             },

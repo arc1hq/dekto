@@ -99,7 +99,7 @@ pub(super) fn geometry(
 pub(super) struct Paint {
     pub(super) content: Bounds<Pixels>,
     pub(super) fitted: Bounds<Pixels>,
-    pub(super) radius: Pixels,
+    pub(super) radii: Corners<Pixels>,
     pub(super) opacity: f32,
 }
 
@@ -125,7 +125,7 @@ pub(super) fn paint(
                 .paint_image(
                     frame.content,
                     frame.fitted,
-                    Corners::all(frame.radius),
+                    frame.radii,
                     ready.bitmap.clone(),
                     0,
                     false,
@@ -162,7 +162,7 @@ mod tests {
                                 &Paint {
                                     content: bounds,
                                     fitted: bounds,
-                                    radius: px(0.0),
+                                    radii: Corners::default(),
                                     opacity: 0.375
                                 },
                                 window,

@@ -43,8 +43,8 @@ fn decorated_image_style() -> Result<Style, Box<dyn Error>> {
     Ok(Style {
         background: Some(Color::from([255, 0, 0, 255])),
         border_color: Some(Color::from([0, 0, 255, 255])),
-        border_width: Some(NonNegative::new(2.0)?),
-        border_radius: Some(NonNegative::new(8.0)?),
+        border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0)?)),
+        border_radius: Some(dekto_core::Corners::all(NonNegative::new(8.0)?)),
         opacity: Some(Opacity::new(0.5)?),
         ..sized(104.0, 104.0)
     })
@@ -588,5 +588,62 @@ fn activity_indicator_retains_its_styled_leaf_box() -> TestResult {
         }],
     )?;
     cx.update(|window, _| assert_eq!(window.rendered_scene().quads.len(), 1));
+    Ok(())
+}
+
+#[test]
+fn each_image_corner_is_its_radius_less_the_wider_side_meeting_there() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    let number = |value: f64| NonNegative::new(value);
+    let style = Style {
+        border_color: Some(Color::from([0, 0, 255, 255])),
+        border_width: Some([number(1.0)?, number(2.0)?, number(3.0)?, number(4.0)?].into()),
+        border_radius: Some(dekto_core::Corners::from([
+            number(10.0)?,
+            number(10.0)?,
+            number(2.0)?,
+            number(0.0)?,
+        ])),
+        ..sized(104.0, 104.0)
+    };
+    mount(
+        cx,
+        &view,
+        vec![vec![
+            image(65536, style, ResizeMode::Stretch),
+            append(0, 65536),
+        ]],
+    )?;
+    ready(cx, &view, 65536);
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene();
+        let sprite = scene
+            .polychrome_sprites
+            .first()
+            .expect("ready visible image");
+        // Top left 10 - max(1, 4), top right 10 - max(1, 2), bottom right 2 - max(3, 2)
+        // and bottom left 0 - max(3, 4), each at least zero.
+        assert_eq!(
+            sprite.corner_radii,
+            gpui::Corners {
+                top_left: px(6.0),
+                top_right: px(8.0),
+                bottom_right: px(0.0),
+                bottom_left: px(0.0),
+            }
+            .scale(scale)
+        );
+        // The bitmap fills the content box inside each side's own width.
+        assert_eq!(
+            sprite.bounds,
+            Bounds {
+                origin: point(px(4.0), px(1.0)),
+                size: size(px(98.0), px(100.0)),
+            }
+            .scale(scale)
+        );
+    });
     Ok(())
 }

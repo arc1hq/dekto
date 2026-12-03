@@ -789,6 +789,22 @@ fn stroke(logical: f32, scale: f32) -> f32 {
     }
 }
 
+/// Each side's border width, snapped like a stroke on its own.
+fn border_sides(
+    widths: Option<core::Edges<core::NonNegative>>,
+    scale: f32,
+) -> taffy::Rect<LengthPercentage> {
+    let side = |width: core::NonNegative| {
+        LengthPercentage::length(stroke(style::number(width.get()), scale))
+    };
+    widths.map_or_else(taffy::Rect::zero, |edges| taffy::Rect {
+        top: side(edges.top),
+        right: side(edges.right),
+        bottom: side(edges.bottom),
+        left: side(edges.left),
+    })
+}
+
 /// GPUI `TaffyLayoutEngine::layout_bounds`: snap both absolute edges of the outer box.
 pub(super) fn snapped(
     origin_x: f32,
@@ -947,10 +963,7 @@ pub(super) fn container_style(
             .map_or(0.0, core::NonNegative::get),
         scale,
     );
-    let border = LengthPercentage::length(stroke(
-        style::number(style.border_width.map_or(0.0, core::NonNegative::get)),
-        scale,
-    ));
+    let border = border_sides(style.border_width, scale);
     let padding = style
         .padding
         .map_or_else(taffy::Rect::zero, |edges| taffy::Rect {
@@ -998,12 +1011,7 @@ pub(super) fn container_style(
         },
         margin,
         padding,
-        border: taffy::Rect {
-            top: border,
-            right: border,
-            bottom: border,
-            left: border,
-        },
+        border,
         align_items: match style.align {
             None | Some(core::Align::Stretch) => AlignItems::STRETCH,
             Some(core::Align::Start) => AlignItems::FLEX_START,

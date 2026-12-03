@@ -1,0 +1,110 @@
+{
+  "scenario": "per-side-borders",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "border_color": [192, 192, 192, 255],
+                "border_width": 1,
+                "border_radius": [8, 8, 0, 0]
+              },
+              "hover_style": {
+                "border_style": "dashed",
+                "border_width": [1, 1, 2, 1]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "border_color": [0, 0, 0, 255],
+                "border_width": [0, 0, 1, 0]
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "Title"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text_input": {
+              "style": {
+                "border_color": [136, 136, 136, 255],
+                "border_width": [0, 0, 1, 0]
+              },
+              "focusable": true,
+              "default_value": "a"
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "style": {
+              "set": {
+                "border_color": [0, 0, 0, 255],
+                "border_style": "dashed",
+                "border_width": [0, 0, 1, 0]
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "style": {
+              "set": {
+                "border_color": [192, 192, 192, 255],
+                "border_width": 1,
+                "border_radius": 8
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

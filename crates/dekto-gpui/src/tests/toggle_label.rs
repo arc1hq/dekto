@@ -57,7 +57,7 @@ fn toggle_row(floors: Floors) -> Vec<Op> {
         direction: Some(Direction::Row),
         align: Some(Align::Center),
         gap: Some(NonNegative::new(8.0).unwrap()),
-        border_width: Some(NonNegative::new(2.0).unwrap()),
+        border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0).unwrap())),
         ..Style::default()
     };
     let mut ops = vec![

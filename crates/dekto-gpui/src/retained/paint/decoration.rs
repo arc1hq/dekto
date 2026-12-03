@@ -39,13 +39,14 @@ pub(super) fn background(
         .filter(|color| !color.is_transparent())?;
     let mut clear = color;
     clear.a = 0.0;
+    // GPUI's div stamps its border style on the fill quad too; the oracle compares it.
     Some(quad(
         bounds,
         radii(decoration, bounds),
         color.opacity(opacity),
         Edges::default(),
         clear.opacity(opacity),
-        BorderStyle::default(),
+        decoration.border_style,
     ))
 }
 
@@ -54,7 +55,7 @@ fn border(decoration: &Decoration, bounds: Bounds<Pixels>, opacity: f32) -> Opti
     let color = decoration
         .border_color
         .filter(|color| !color.is_transparent())?;
-    if decoration.border_width <= Pixels::ZERO {
+    if !strokes(decoration) {
         return None;
     }
     let mut clear = color;
@@ -63,10 +64,16 @@ fn border(decoration: &Decoration, bounds: Bounds<Pixels>, opacity: f32) -> Opti
         bounds,
         radii(decoration, bounds),
         clear.opacity(opacity),
-        Edges::all(decoration.border_width),
+        decoration.border_widths,
         color.opacity(opacity),
-        BorderStyle::default(),
+        decoration.border_style,
     ))
+}
+
+/// Whether any side of the border is wider than zero.
+#[inline]
+fn strokes(decoration: &Decoration) -> bool {
+    decoration.border_widths.any(|width| *width > Pixels::ZERO)
 }
 
 #[inline]
@@ -86,13 +93,33 @@ pub(super) fn indicator(bounds: Bounds<Pixels>, opacity: f32) -> PaintQuad {
 
 #[inline]
 pub(super) fn radii(decoration: &Decoration, bounds: Bounds<Pixels>) -> Corners<Pixels> {
-    Corners::all(decoration.corner_radius).clamp_radii_for_quad_size(bounds.size)
+    decoration
+        .corner_radii
+        .clamp_radii_for_quad_size(bounds.size)
+}
+
+/// An image's corners inside its box's border: each corner's declared radius less the
+/// wider of the two sides that meet there, at least zero.
+#[inline]
+pub(super) fn image_radii(decoration: &Decoration) -> Corners<Pixels> {
+    let radii = decoration.corner_radii;
+    let widths = decoration.border_widths;
+    let inner = |radius: Pixels, first: Pixels, second: Pixels| {
+        (radius - first.max(second)).max(Pixels::ZERO)
+    };
+    Corners {
+        top_left: inner(radii.top_left, widths.top, widths.left),
+        top_right: inner(radii.top_right, widths.top, widths.right),
+        bottom_right: inner(radii.bottom_right, widths.bottom, widths.right),
+        bottom_left: inner(radii.bottom_left, widths.bottom, widths.left),
+    }
 }
 
 /// The box whose border box the text-field focus ring surrounds this frame: `None`
 /// unless the focus target is a text field (`focus::is_text_field`) showing its focus
 /// style, and declares no focus style of its own, which is then its indicator, as for
-/// Slider and Stepper. The box is the field's own when it paints a border or a fill;
+/// Slider and Stepper. The box is the field's own when it paints a border (any side
+/// wider than zero in a visible colour) or a fill;
 /// otherwise its parent's when that paints a border, the bezel a `SearchField` or a
 /// `ComboBox` draws around a borderless input and its glyphs or chevron; otherwise its
 /// own again. Two slot reads a frame, and nothing at all without a focused field.
@@ -115,7 +142,7 @@ pub(super) fn field_ring(
     let slot = nodes.slot(id)?;
     let field = nodes.get(slot);
     let paints_border = |decoration: &Decoration| {
-        decoration.border_width > Pixels::ZERO
+        strokes(decoration)
             && decoration
                 .border_color
                 .is_some_and(|color| !color.is_transparent())
@@ -138,8 +165,8 @@ pub(super) fn field_ring(
 
 /// Defers the text-field focus ring around a box painted at `bounds` with
 /// `decoration`, to pop after the box's content and border: from `FIELD_RING_OUTSET`
-/// outside its border box to `FIELD_RING_INSET` inside, its outer corners the box's
-/// radius plus `FIELD_RING_RADIUS_OUTSET`, clamped to half the ring's shorter side as
+/// outside its border box to `FIELD_RING_INSET` inside, each outer corner the box's
+/// radius there plus `FIELD_RING_RADIUS_OUTSET`, clamped to half the ring's shorter side as
 /// the box's own are, in the platform's keyboard focus colour. Out of line, as only
 /// the one ringed box per frame reaches it.
 #[cold]
@@ -159,10 +186,17 @@ pub(super) fn record_field_ring(
     let ring_bounds = bounds.dilate(px(FIELD_RING_OUTSET));
     // A pill-shaped box would otherwise ask for more than half the ring's height;
     // `Window::paint_quad` hands radii to the shader unclamped.
-    let radius = radii(decoration, bounds).top_left + px(FIELD_RING_RADIUS_OUTSET);
+    let outset = px(FIELD_RING_RADIUS_OUTSET);
+    let inner = radii(decoration, bounds);
+    let outer = Corners {
+        top_left: inner.top_left + outset,
+        top_right: inner.top_right + outset,
+        bottom_right: inner.bottom_right + outset,
+        bottom_left: inner.bottom_left + outset,
+    };
     let ring = quad(
         ring_bounds,
-        Corners::all(radius).clamp_radii_for_quad_size(ring_bounds.size),
+        outer.clamp_radii_for_quad_size(ring_bounds.size),
         clear,
         Edges::all(px(FIELD_RING_OUTSET + FIELD_RING_INSET)),
         color,

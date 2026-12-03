@@ -320,6 +320,80 @@ pub(super) fn tabular_numbers() -> Vec<Vec<Op>> {
     ]]
 }
 
+/// Per-side borders and per-corner radii (v63): a filled box with a bottom-only border,
+/// one rounded only at the top, unequal widths on a rounded box holding a child that
+/// fills its content box, a dashed one, and a paragraph box with a top-only border.
+pub(super) fn per_side_borders() -> Vec<Vec<Op>> {
+    let number = |value: f64| NonNegative::new(value).expect("test number");
+    let zero = NonNegative::ZERO;
+    let fill = Some(dekto_core::Color::from([200, 220, 255, 255]));
+    let ink = Some(dekto_core::Color::from([20, 40, 200, 255]));
+    let boxed = |widths: [f64; 4], radii: [f64; 4], style| {
+        styled(Style {
+            background: fill,
+            border_color: ink,
+            border_width: Some(widths.map(number).into()),
+            border_radius: Some(dekto_core::Corners::from(radii.map(number))),
+            border_style: style,
+            ..sized(60.0, 30.0)
+        })
+    };
+    let dashed = Some(dekto_core::BorderStyle::Dashed);
+    vec![vec![
+        view(
+            65536,
+            styled(Style {
+                direction: Some(dekto_core::Direction::Row),
+                flex_wrap: Some(dekto_core::FlexWrap::Wrap),
+                gap: Some(number(6.0)),
+                padding: Some(dekto_core::Edges::all(number(4.0))),
+                ..Style::default()
+            }),
+        ),
+        view(65537, boxed([0.0, 0.0, 2.0, 0.0], [0.0; 4], None)),
+        view(65538, boxed([1.0; 4], [10.0, 10.0, 0.0, 0.0], None)),
+        view(
+            65539,
+            boxed([1.0, 3.0, 5.0, 0.5], [12.0, 4.0, 20.0, 0.0], None),
+        ),
+        view(
+            65540,
+            styled(Style {
+                grow: Some(number(1.0)),
+                background: Some(dekto_core::Color::from([255, 0, 0, 128])),
+                ..Style::default()
+            }),
+        ),
+        view(
+            65541,
+            boxed([2.0, 2.0, 2.0, 2.0], [6.0, 0.0, 6.0, 0.0], dashed),
+        ),
+        text(
+            65542,
+            styled(Style {
+                border_color: ink,
+                border_width: Some(dekto_core::Edges::from([number(1.5), zero, zero, zero])),
+                border_radius: Some(dekto_core::Corners::from([
+                    number(3.0),
+                    number(3.0),
+                    zero,
+                    zero,
+                ])),
+                ..Style::default()
+            }),
+        ),
+        raw(65543, "Bordered paragraph"),
+        append(65539, 65540),
+        append(65542, 65543),
+        append(65536, 65537),
+        append(65536, 65538),
+        append(65536, 65539),
+        append(65536, 65541),
+        append(65536, 65542),
+        append(0, 65536),
+    ]]
+}
+
 /// Half opacity on a view, its paragraph and a nested span.
 pub(super) fn opacity_chain() -> Vec<Vec<Op>> {
     let half = || {
@@ -359,8 +433,8 @@ pub(super) fn extreme(font: f64, negative_margin: bool) -> Vec<Vec<Op>> {
         margin: Some(super::support::margins([margin; 4])),
         grow: Some(huge),
         shrink: Some(huge),
-        border_width: Some(huge),
-        border_radius: Some(huge),
+        border_width: Some(dekto_core::Edges::all(huge)),
+        border_radius: Some(dekto_core::Corners::all(huge)),
         font_size: Some(number(font)),
         line_height: Some(number(font)),
         ..Default::default()
@@ -768,7 +842,7 @@ pub(super) const LATER_BACKGROUND: [u8; 4] = [200, 0, 0, 255];
 pub(super) fn ink_below_line_box() -> Vec<Vec<Op>> {
     let tight = Style {
         line_height: Some(number(0.5)),
-        border_width: Some(number(0.25)),
+        border_width: Some(dekto_core::Edges::all(number(0.25))),
         border_color: Some(dekto_core::Color::from(TIGHT_BORDER)),
         color: Some(dekto_core::Color::from(TIGHT_INK)),
         ..Default::default()
@@ -868,7 +942,7 @@ pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
         ..style
     };
     let border = Style {
-        border_width: Some(number(0.5)),
+        border_width: Some(dekto_core::Edges::all(number(0.5))),
         border_color: Some(dekto_core::Color::from(CLIPPED_BORDER)),
         ..Default::default()
     };
@@ -1093,6 +1167,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("opacity_chain", opacity_chain()),
         ("emphasis", emphasis()),
         ("tabular_numbers", tabular_numbers()),
+        ("per_side_borders", per_side_borders()),
         ("extreme 0", extreme(0.0, false)),
         ("extreme max", extreme(dekto_core::MAX_MAGNITUDE, false)),
         ("extreme 0 negative", extreme(0.0, true)),

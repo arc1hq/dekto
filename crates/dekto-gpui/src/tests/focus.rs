@@ -862,8 +862,8 @@ fn image_lays_out_and_paints_its_styled_box() -> TestResult {
     let mut style = sized(180.0, 32.0);
     let background = dekto_core::Color::from([30, 80, 120, 255]);
     style.background = Some(background);
-    style.border_width = Some(dekto_core::NonNegative::new(2.0)?);
-    style.border_radius = Some(dekto_core::NonNegative::new(6.0)?);
+    style.border_width = Some(dekto_core::Edges::all(dekto_core::NonNegative::new(2.0)?));
+    style.border_radius = Some(dekto_core::Corners::all(dekto_core::NonNegative::new(6.0)?));
     let image = dekto_core::ImageProps {
         props: Props {
             style: style.into(),

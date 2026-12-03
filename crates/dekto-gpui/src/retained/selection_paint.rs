@@ -241,7 +241,7 @@ pub(super) fn record(
         // that paint once, then clamp the radius separately for each row's size.
         let decoration = Decoration {
             background: Some(first.color),
-            corner_radius: px(6.0),
+            corner_radii: gpui::Corners::all(px(6.0)),
             ..Decoration::NONE
         };
         if let Some(template) = background(&decoration, gpui::Bounds::default(), context.opacity) {

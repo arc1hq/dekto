@@ -270,6 +270,7 @@ mod fixture;
 
 mod appearance;
 mod aspect_ratio;
+mod borders;
 mod decode;
 mod decode_paths;
 mod delivery;

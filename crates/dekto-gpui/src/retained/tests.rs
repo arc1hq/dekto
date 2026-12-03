@@ -150,7 +150,7 @@ fn layout_style_maps_every_field_in_device_pixels() -> Result<(), Box<dyn std::e
         grow: Some(number(2.0)?),
         shrink: Some(number(0.5)?),
         basis: Some(Length::Points(number(12.0)?)),
-        border_width: Some(number(0.25)?),
+        border_width: Some(dekto_core::Edges::all(number(0.25)?)),
         ..Style::default()
     };
     let visible = layout::Flow::from_parts(&Content::View, false, dekto_core::Scroll::None);
@@ -463,7 +463,10 @@ fn reserve_leaves_other_trees_alone() {
 
 #[test]
 fn node_state_keeps_its_compact_size_with_list_placement() {
-    assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 200);
+    // v63's per-side widths, per-corner radii and border style grow each node's
+    // decoration from 52 to 80 bytes.
+    assert_eq!(std::mem::size_of::<super::nodes::Decoration>(), 80);
+    assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 232);
 }
 
 #[test]

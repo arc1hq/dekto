@@ -625,7 +625,7 @@ fn combo_box_layout(top: f64) -> Result<Vec<Op>, Box<dyn std::error::Error>> {
                 align: Some(Align::Center),
                 height: Some(points(26.0)?),
                 margin: Some(edges(-2.0, -3.0, -2.0, 0.0)?),
-                border_width: Some(NonNegative::new(1.0)?),
+                border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
                 ..Style::default()
             },
         ),

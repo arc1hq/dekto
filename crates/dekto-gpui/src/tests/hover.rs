@@ -661,7 +661,7 @@ fn overlays_merge_as_style_then_hover_then_pressed() -> TestResult {
                 interactive(
                     Style {
                         background: Some(BASE),
-                        border_width: Some(number(2.0)),
+                        border_width: Some(dekto_core::Edges::all(number(2.0))),
                         border_color: Some(outline),
                         ..sized(100.0, 40.0)
                     },

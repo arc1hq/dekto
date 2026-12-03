@@ -449,9 +449,9 @@ fn overflow_hidden_clips_paint_and_hits_to_the_padding_box() -> TestResult {
                 CLIPPER,
                 styled(Style {
                     overflow: Some(Overflow::Hidden),
-                    border_width: Some(number(4.0)),
+                    border_width: Some(dekto_core::Edges::all(number(4.0))),
                     border_color: Some([0, 0, 0, 255].into()),
-                    border_radius: Some(number(12.0)),
+                    border_radius: Some(dekto_core::Corners::all(number(12.0))),
                     ..sized(100.0, 100.0)
                 }),
             ),

@@ -133,6 +133,10 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
         flex_basis: Some(length(style.basis)),
         background: style.background.map(|value| style::color(value).into()),
         border_color: style.border_color.map(style::color),
+        border_style: Some(match style.border_style {
+            None | Some(core::BorderStyle::Solid) => gpui::BorderStyle::Solid,
+            Some(core::BorderStyle::Dashed) => gpui::BorderStyle::Dashed,
+        }),
         opacity: Some(style::number(style.opacity.map_or(1.0, core::Opacity::get))),
         ..Default::default()
     };
@@ -162,22 +166,18 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
         result.margin.bottom = Some(margin_edge(edges.bottom));
         result.margin.left = Some(margin_edge(edges.left));
     }
-    let border = px(style::number(
-        style.border_width.map_or(0.0, core::NonNegative::get),
-    ))
-    .into();
-    result.border_widths.top = Some(border);
-    result.border_widths.right = Some(border);
-    result.border_widths.bottom = Some(border);
-    result.border_widths.left = Some(border);
-    let radius = px(style::number(
-        style.border_radius.map_or(0.0, core::NonNegative::get),
-    ))
-    .into();
-    result.corner_radii.top_left = Some(radius);
-    result.corner_radii.top_right = Some(radius);
-    result.corner_radii.bottom_left = Some(radius);
-    result.corner_radii.bottom_right = Some(radius);
+    let points = |value: core::NonNegative| Some(px(style::number(value.get())).into());
+    let zero = core::NonNegative::ZERO;
+    let widths = style.border_width.unwrap_or(core::Edges::all(zero));
+    result.border_widths.top = points(widths.top);
+    result.border_widths.right = points(widths.right);
+    result.border_widths.bottom = points(widths.bottom);
+    result.border_widths.left = points(widths.left);
+    let radii = style.border_radius.unwrap_or(core::Corners::all(zero));
+    result.corner_radii.top_left = points(radii.top_left);
+    result.corner_radii.top_right = points(radii.top_right);
+    result.corner_radii.bottom_left = points(radii.bottom_left);
+    result.corner_radii.bottom_right = points(radii.bottom_right);
     result
 }
 

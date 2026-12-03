@@ -90,6 +90,7 @@ export const fontWeight = z.enum(["normal", "medium", "semibold", "bold"]);
 export const fontFamily = z.enum(["system", "monospace"]);
 export const fontStyle = z.enum(["normal", "italic"]);
 export const fontNumericSpacing = z.enum(["proportional", "tabular"]);
+export const borderStyle = z.enum(["solid", "dashed"]);
 export const textDecorationLine = z.enum([
   "none",
   "underline",
@@ -359,9 +360,10 @@ export const styleSchema = z
     shrink: nonnegative,
     basis: length,
     background: color,
-    border_width: nonnegative,
+    border_width: z.union([nonnegative, edges(nonnegative)]),
     border_color: color,
-    border_radius: nonnegative,
+    border_radius: z.union([nonnegative, edges(nonnegative)]),
+    border_style: borderStyle,
     opacity: nonnegative.max(1),
     transition_duration: z
       .number()

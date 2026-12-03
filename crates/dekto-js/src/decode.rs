@@ -22,6 +22,11 @@ use layer_values::{
     layer_animation, popover_align, popover_initial_focus, popover_navigation, popover_side,
 };
 
+#[path = "decode/split_values.rs"]
+mod split_values;
+
+use split_values::{divider_drag, split_priority, split_thickness};
+
 /// The keys of one scan list that an object carries, one bit per key in list order.
 /// By convention decoders take single-key values only from `scan_list!`, which derives
 /// each bit from the key's place in the list, so no presence test names a bit by
@@ -557,6 +562,7 @@ keys! {
     shrink,
     border_width,
     border_radius,
+    border_style,
     font_size,
     line_height,
     background,
@@ -3398,23 +3404,6 @@ impl Decoder<'_> {
             u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
         })
         .map(Color::from)
-    }
-}
-
-fn split_thickness(value: Value<'_>) -> Result<dekto_core::SplitThickness, DecodeError> {
-    dekto_core::SplitThickness::new(number(value)?).map_err(|error| fail(error.into()))
-}
-
-fn split_priority(value: Value<'_>) -> Result<dekto_core::SplitPriority, DecodeError> {
-    let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
-    dekto_core::SplitPriority::new(value).map_err(|error| fail(error.into()))
-}
-
-fn divider_drag(value: Value<'_>) -> Result<dekto_core::DividerDrag, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "adjacent" => Ok(dekto_core::DividerDrag::Adjacent),
-        "last" => Ok(dekto_core::DividerDrag::Last),
-        _ => Err(fail(Reason::UnknownVariant)),
     }
 }
 

@@ -2,8 +2,9 @@
 //! most 32 bytes and reports any other string as an unknown variant.
 use super::{DecodeError, Reason, fail, text};
 use dekto_core::{
-    Align, AlignContent, AlignSelf, Cursor, Direction, FlexWrap, FontFamily, FontNumericSpacing,
-    FontStyle, FontWeight, Justify, Overflow, Position, TextAlign, TextDecorationLine,
+    Align, AlignContent, AlignSelf, BorderStyle, Cursor, Direction, FlexWrap, FontFamily,
+    FontNumericSpacing, FontStyle, FontWeight, Justify, Overflow, Position, TextAlign,
+    TextDecorationLine,
 };
 use rquickjs::Value;
 
@@ -143,6 +144,14 @@ pub(super) fn text_align(value: Value<'_>) -> Result<TextAlign, DecodeError> {
         "start" => Ok(TextAlign::Start),
         "center" => Ok(TextAlign::Center),
         "end" => Ok(TextAlign::End),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
+}
+
+pub(super) fn border_style(value: Value<'_>) -> Result<BorderStyle, DecodeError> {
+    match text(value, 32)?.as_str() {
+        "solid" => Ok(BorderStyle::Solid),
+        "dashed" => Ok(BorderStyle::Dashed),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }

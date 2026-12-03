@@ -2,8 +2,8 @@
 //! window root, every `View`, and every `Text` whose parent is a `View` or the root (a
 //! paragraph). Nested spans and raw strings belong to their paragraph and own nothing.
 use super::{input::InputState, layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
-use dekto_core::{NodeId, NodeMap};
-use gpui::{Bounds, Hsla, Pixels};
+use dekto_core::{NodeId, NodeMap, Style};
+use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, Pixels};
 use std::collections::HashMap;
 
 /// Index of one node's derived state. Not a wire identity and not a Taffy node.
@@ -32,8 +32,10 @@ pub(super) enum Content {
 pub(super) struct Decoration {
     pub(super) background: Option<Hsla>,
     pub(super) border_color: Option<Hsla>,
-    pub(super) border_width: Pixels,
-    pub(super) corner_radius: Pixels,
+    pub(super) border_widths: Edges<Pixels>,
+    /// Declared radii, unclamped: paint clamps them to each box it draws.
+    pub(super) corner_radii: Corners<Pixels>,
+    pub(super) border_style: BorderStyle,
     /// This node's own factor; the painter multiplies it down the ancestor chain.
     pub(super) opacity: f32,
 }
@@ -42,10 +44,53 @@ impl Decoration {
     pub(super) const NONE: Self = Self {
         background: None,
         border_color: None,
-        border_width: Pixels::ZERO,
-        corner_radius: Pixels::ZERO,
+        border_widths: Edges {
+            top: Pixels::ZERO,
+            right: Pixels::ZERO,
+            bottom: Pixels::ZERO,
+            left: Pixels::ZERO,
+        },
+        corner_radii: Corners {
+            top_left: Pixels::ZERO,
+            top_right: Pixels::ZERO,
+            bottom_right: Pixels::ZERO,
+            bottom_left: Pixels::ZERO,
+        },
+        border_style: BorderStyle::Solid,
         opacity: 1.0,
     };
+
+    /// The decoration of an effective style: absent fields take the protocol defaults.
+    pub(super) fn of(style: &Style) -> Self {
+        let points = |value: dekto_core::NonNegative| gpui::px(crate::style::number(value.get()));
+        let widths = style
+            .border_width
+            .map_or(Self::NONE.border_widths, |edges| Edges {
+                top: points(edges.top),
+                right: points(edges.right),
+                bottom: points(edges.bottom),
+                left: points(edges.left),
+            });
+        let radii = style
+            .border_radius
+            .map_or(Self::NONE.corner_radii, |corners| Corners {
+                top_left: points(corners.top_left),
+                top_right: points(corners.top_right),
+                bottom_right: points(corners.bottom_right),
+                bottom_left: points(corners.bottom_left),
+            });
+        Self {
+            background: style.background.map(crate::style::color),
+            border_color: style.border_color.map(crate::style::color),
+            border_widths: widths,
+            corner_radii: radii,
+            border_style: match style.border_style {
+                None | Some(dekto_core::BorderStyle::Solid) => BorderStyle::Solid,
+                Some(dekto_core::BorderStyle::Dashed) => BorderStyle::Dashed,
+            },
+            opacity: crate::style::number(style.opacity.map_or(1.0, dekto_core::Opacity::get)),
+        }
+    }
 }
 
 /// Generation-stamped split and geometry check for binary-search paint culling.
@@ -538,7 +583,8 @@ mod size_tests {
 
     #[test]
     fn node_state_size_stays_compact() {
-        assert_eq!(size_of::<NodeState>(), 200);
+        // v63's per-side widths, per-corner radii and border style grew it from 200.
+        assert_eq!(size_of::<NodeState>(), 232);
     }
 }
 

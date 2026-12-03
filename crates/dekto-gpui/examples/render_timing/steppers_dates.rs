@@ -120,7 +120,7 @@ fn stepper_grid(root: dekto_core::NodeId, leaf: GridLeaf) -> Result<dekto_core::
                             b: 236,
                             a: 255,
                         }),
-                        border_radius: Some(NonNegative::new(5.0)?),
+                        border_radius: Some(dekto_core::Corners::all(NonNegative::new(5.0)?)),
                         ..fixed(None)?
                     }
                     .into(),
@@ -649,7 +649,7 @@ fn grid_window(cells: u16, columns: u16) -> Result<(Headless, Vec<dekto_core::No
                         }),
                         width: points(PITCH)?,
                         height: points(PITCH)?,
-                        border_width: Some(NonNegative::new(1.0)?),
+                        border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
                         border_color: Some(Color { a: 0, ..ring }),
                         ..Style::default()
                     }

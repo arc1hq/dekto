@@ -1,6 +1,6 @@
 //! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order.
 use super::style_values::{
-    align, align_content, align_self, cursor, direction, flex_wrap, font_family,
+    align, align_content, align_self, border_style, cursor, direction, flex_wrap, font_family,
     font_numeric_spacing, font_style, font_weight, justify, overflow, position, text_align,
     text_decoration_line,
 };
@@ -9,8 +9,8 @@ use super::{
     number, text,
 };
 use dekto_core::{
-    AspectRatio, Edges, MarginEdge, NonNegative, Opacity, SignedLength, Style, TransitionDuration,
-    TransitionEasing,
+    AspectRatio, Corners, Edges, MarginEdge, NonNegative, Opacity, SignedLength, Style,
+    TransitionDuration, TransitionEasing,
 };
 use rquickjs::Value;
 
@@ -61,6 +61,7 @@ impl Decoder<'_> {
                 text_decoration_line,
                 text_decoration_color,
                 font_numeric_spacing,
+                border_style,
             }
         }
 
@@ -143,12 +144,16 @@ impl Decoder<'_> {
         }
         if present.has(style::border_width) {
             result.border_width = Some(
-                nonnegative(self.get(&object, &self.keys.border_width)?).field("border_width")?,
+                self.sides(self.get(&object, &self.keys.border_width)?)
+                    .map(Edges::from)
+                    .field("border_width")?,
             );
         }
         if present.has(style::border_radius) {
             result.border_radius = Some(
-                nonnegative(self.get(&object, &self.keys.border_radius)?).field("border_radius")?,
+                self.sides(self.get(&object, &self.keys.border_radius)?)
+                    .map(Corners::from)
+                    .field("border_radius")?,
             );
         }
         if present.has(style::font_size) {
@@ -271,7 +276,23 @@ impl Decoder<'_> {
                     .field("font_numeric_spacing")?,
             );
         }
+        if present.has(style::border_style) {
+            result.border_style = Some(
+                border_style(self.get(&object, &self.keys.border_style)?).field("border_style")?,
+            );
+        }
         Ok(result)
+    }
+
+    /// Border widths or corner radii: one nonnegative number for all four, or a tuple of
+    /// four in wire order. Anything but an array keeps the number error a bare width has
+    /// always reported.
+    fn sides(&self, value: Value<'_>) -> Result<[NonNegative; 4], DecodeError> {
+        if value.is_array() {
+            self.tuple(value, nonnegative)
+        } else {
+            nonnegative(value).map(|all| [all; 4])
+        }
     }
 
     fn padding(&self, value: Value<'_>) -> Result<Edges<NonNegative>, DecodeError> {

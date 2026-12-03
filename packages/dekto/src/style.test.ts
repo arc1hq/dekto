@@ -520,31 +520,16 @@ const unsupportedKeys = [
   "borderBlockEndColor",
   "borderBlockStartColor",
   "borderBottomColor",
-  "borderBottomEndRadius",
-  "borderBottomLeftRadius",
-  "borderBottomRightRadius",
-  "borderBottomStartRadius",
-  "borderBottomWidth",
   "borderCurve",
   "borderEndColor",
   "borderEndEndRadius",
   "borderEndStartRadius",
-  "borderEndWidth",
   "borderLeftColor",
-  "borderLeftWidth",
   "borderRightColor",
-  "borderRightWidth",
   "borderStartColor",
   "borderStartEndRadius",
   "borderStartStartRadius",
-  "borderStartWidth",
-  "borderStyle",
   "borderTopColor",
-  "borderTopEndRadius",
-  "borderTopLeftRadius",
-  "borderTopRightRadius",
-  "borderTopStartRadius",
-  "borderTopWidth",
   "boxShadow",
   "boxSizing",
   "direction",
@@ -634,9 +619,9 @@ test.each(
 
 test("a React Native key inside a spread conditional names the key, not its value", () => {
   const raised = true;
-  const style = { ...(raised ? { borderTopWidth: 2 } : {}), height: 30 };
+  const style = { ...(raised ? { borderTopColor: "#000" } : {}), height: 30 };
   expect(() => normalizeStyle(style as never, "View")).toThrow(
-    new TypeError("View style.borderTopWidth: unsupported style key"),
+    new TypeError("View style.borderTopColor: unsupported style key"),
   );
   // A key outside React Native's list fails the same way.
   expect(() => normalizeStyle({ unknown: 2 } as never, "Text")).toThrow(
@@ -645,10 +630,10 @@ test("a React Native key inside a spread conditional names the key, not its valu
   // Registered and array styles take the same path.
   const sheet = StyleSheet.create({ card: style as never });
   expect(() => normalizeStyle(sheet.card, "View")).toThrow(
-    new TypeError("View style.borderTopWidth: unsupported style key"),
+    new TypeError("View style.borderTopColor: unsupported style key"),
   );
   expect(() => normalizeStyle([{ height: 1 }, style as never], "View")).toThrow(
-    new TypeError("View style.borderTopWidth: unsupported style key"),
+    new TypeError("View style.borderTopColor: unsupported style key"),
   );
 });
 
@@ -708,8 +693,23 @@ const supportedValues = {
   flexBasis: 1,
   backgroundColor: "#000",
   borderWidth: 1,
+  borderTopWidth: 1,
+  borderRightWidth: 1,
+  borderBottomWidth: 1,
+  borderLeftWidth: 1,
+  borderStartWidth: 1,
+  borderEndWidth: 1,
   borderColor: "#000",
   borderRadius: 1,
+  borderTopLeftRadius: 1,
+  borderTopRightRadius: 1,
+  borderBottomRightRadius: 1,
+  borderBottomLeftRadius: 1,
+  borderTopStartRadius: 1,
+  borderTopEndRadius: 1,
+  borderBottomEndRadius: 1,
+  borderBottomStartRadius: 1,
+  borderStyle: "dashed",
   opacity: 1,
   transitionDuration: 1,
   transitionEasing: "linear",

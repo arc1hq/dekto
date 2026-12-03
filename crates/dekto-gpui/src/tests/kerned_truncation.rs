@@ -263,7 +263,7 @@ fn a_label_cut_inside_a_shrunk_segment_paints_the_cut_layout_measured() {
         min_width: Some(points(0.0)),
         align: Some(Align::Center),
         justify: Some(dekto_core::Justify::Center),
-        border_width: Some(border),
+        border_width: Some(dekto_core::Edges::all(border)),
         padding: Some(
             [
                 NonNegative::new(1.5).unwrap(),
