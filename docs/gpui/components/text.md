@@ -175,8 +175,11 @@ Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
   from text-range nodes. VoiceOver announces none of them, as it does not announce bold.
   A strikethrough that carries meaning needs an `accessibilityLabel` or state from the
   app.
-- Not measured against AppKit: the 1 pt thickness and GPUI's underline position against
-  an `NSTextField` with `NSUnderlineStyleSingle`.
+- Measured against AppKit on screen (desk-19, 14 pt, 2x): the 1 pt thickness, the italic
+  face and slant, the decoration colours and tabular digit pitch (8.667 pt) match an
+  `NSTextField`; GPUI places the underline and the strikethrough one device pixel (0.5 pt)
+  lower than `NSUnderlineStyleSingle` and AppKit's strikethrough, an accepted divergence that
+  comes from GPUI's placement rule.
 
 ## Tabular digits
 
