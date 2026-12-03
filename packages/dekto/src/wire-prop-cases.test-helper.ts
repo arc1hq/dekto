@@ -170,6 +170,32 @@ const overlay = (prop: string, extra: readonly Variant[] = []): WireCase => ({
 });
 
 /**
+ * Each shadow key (v64) changing alone patches the style alone, the opacity going to
+ * zero included: a base style then sends no shadow, an overlay a transparent one.
+ */
+const shadowVariants: readonly (readonly [HostProps, HostProps])[] = [
+  [{ shadowOpacity: 0.3 }, { shadowOpacity: 0.5 }],
+  // Beside a field that stays, so a base style left without a shadow still sets one.
+  [
+    { opacity: 0.5, shadowOpacity: 0.3 },
+    { opacity: 0.5, shadowOpacity: 0 },
+  ],
+  [
+    { shadowOpacity: 0.3, shadowRadius: 3 },
+    { shadowOpacity: 0.3, shadowRadius: 6 },
+  ],
+  [{ shadowOpacity: 0.3 }, { shadowOpacity: 0.3, shadowColor: "#f00" }],
+  [
+    { shadowOpacity: 0.3 },
+    { shadowOpacity: 0.3, shadowOffset: { width: 1, height: 1 } },
+  ],
+];
+
+/** A View or Image style overlay, which takes shadows (v64). */
+const shadowOverlay = (prop: string): WireCase =>
+  overlay(prop, fieldVariants(prop, shadowVariants));
+
+/**
  * `fontVariant` (v62) changing alone patches a Text or TextInput overlay alone: from
  * `"proportional-nums"` to tabular, and back through an empty list, which is a
  * declaration too and sends proportional.
@@ -189,6 +215,7 @@ const textOverlay = (prop: string): WireCase =>
     prop,
     fieldVariants(prop, [
       ...variants,
+      ...shadowVariants,
       [{ fontStyle: "normal" }, { fontStyle: "italic" }],
       [{ textDecorationLine: "underline" }, { textDecorationLine: "none" }],
       [
@@ -428,12 +455,16 @@ export const CASES: {
 } = {
   view: {
     ...LEAF,
-    inactive_style: overlay("inactiveStyle"),
-    selected_style: overlay("selectedStyle"),
+    style: shadowOverlay("style"),
+    hover_style: shadowOverlay("hoverStyle"),
+    focus_style: shadowOverlay("focusStyle"),
+    pressed_style: shadowOverlay("pressedStyle"),
+    inactive_style: shadowOverlay("inactiveStyle"),
+    selected_style: shadowOverlay("selectedStyle"),
     context_menu: { declared: { onContextMenu: press }, sends: "patch" },
     window_drag: { declared: { windowDrag: true }, sends: "patch" },
     drop: { declared: { onFileDrop: press }, sends: "patch" },
-    drop_style: overlay("dropStyle"),
+    drop_style: shadowOverlay("dropStyle"),
     focus_group: compound<FocusGroup>(
       "focusGroup",
       {},
@@ -643,7 +674,11 @@ export const CASES: {
   },
   image: {
     ...LEAF,
-    inactive_style: overlay("inactiveStyle"),
+    style: shadowOverlay("style"),
+    hover_style: shadowOverlay("hoverStyle"),
+    focus_style: shadowOverlay("focusStyle"),
+    pressed_style: shadowOverlay("pressedStyle"),
+    inactive_style: shadowOverlay("inactiveStyle"),
     source: {
       declared: IMAGE_SOURCE,
       sends: "patch",

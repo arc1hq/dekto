@@ -17,8 +17,33 @@ carry explicit attributes, so no codegen-unit grouping decides their inlining: s
 node accessors (`Interest::slider`, …) are `#[inline]`; `slider::quads`,
 `Animations::path`, the `HitIndex` pushes and `InputState::record` are
 `#[inline(never)]`. Nothing the loop calls is `#[cold]` (13–17% slower per node), and the
-rare per-kind branches stay in `record_node`. `Context`, `Visit` and `NodeState` stay 28,
-40 and 200 bytes (test `paint::sticky_optimization_preserves_hot_record_sizes`).
+rare per-kind branches stay in `record_node`. `Context`, `Visit`, `NodeState` and
+`PaintOp` stay 28, 40, 232 and 200 bytes (test
+`paint::sticky_optimization_preserves_hot_record_sizes`).
+
+## Shadows
+
+A node's drop shadow (v64) costs the loop one test of `Decoration::shadow`, a flag in the
+decoration's padding: the shadow itself lives beside the node arena
+(`nodes::shadow::Shadows`), so the decoration `drain` copies per node grows from 80 to
+84 bytes, not by a whole shadow, and `NodeState` stays 232. A
+flagged node calls the out-of-line `record_shadow` before its background, which queues a
+`PaintOp::Shadow`; `emit` paints it through the out-of-line `paint_shadow`, inside the
+node's clip and outside any layer. As its own op it ends the quad run before it, as an
+image does, so it takes an order above every quad it overlaps that was drawn earlier;
+inside a run's layer it would share the run's order, and GPUI draws a shadow before
+every quad of its own order ([workarounds §9](../workarounds.md#9-quad-run-layers-depend-on-scene-ordering)).
+
+Culling grows every clip by the largest shadow offset in the window
+(`Nodes::shadow_reach`, read once per recording into `Traversal::shadow_reach`), so a
+node outside a clip whose moved shadow box meets it is visited. Growing the clip moves
+every child extent alike, so the binary search and `ChildOrder` are untouched; with no
+shadow the reach is zero and a frame visits and reads exactly what it did before. The
+reach is a counted multiset of each shadow's larger offset, updated where a node's
+decoration is written (`Nodes::decorate`) and where its state is removed, so it shrinks
+when the largest shadow goes. One shadow anywhere widens every clip by its offset, at
+most `MAX_SHADOW_OFFSET` (1,024 pt). Blur is not counted: GPUI culls a shadow whose moved
+box misses the content mask whatever its blur (`Scene::insert_primitive`).
 
 ## Native content
 
@@ -65,7 +90,7 @@ instances, which have no `#[inline]`, into or out of `drain`'s unit. That decide
 they were inlined before or after ThinLTO, and `drain` switched between 151 and 178 stack
 reloads with no change to its source. With no merging, only `paint.rs`, its callees'
 bodies and the toolchain can change `drain`'s and `emit`'s code. Paint's child modules
-(`paint/decoration.rs`, `layers.rs`, `native.rs`, `preview.rs`, `sticky.rs`) are units of
+(`paint/decoration.rs`, `layers.rs`, `native.rs`, `preview.rs`, `shadow.rs`, `sticky.rs`) are units of
 their own, so every function there that `drain`, `record_node`, `emit` or
 `visit_clipping` calls directly, or through an `#[inline]` function, carries an explicit
 attribute: `background`, `border`, `strokes`, `radii`, `image_radii`, `indicator` and

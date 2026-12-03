@@ -138,6 +138,7 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
             Some(core::BorderStyle::Dashed) => gpui::BorderStyle::Dashed,
         }),
         opacity: Some(style::number(style.opacity.map_or(1.0, core::Opacity::get))),
+        box_shadow: Some(style.shadow.iter().filter_map(style::shadow).collect()),
         ..Default::default()
     };
     result.size.width = Some(length(style.width));

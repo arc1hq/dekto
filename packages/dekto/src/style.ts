@@ -5,6 +5,8 @@ import {
   type Justify,
   type Length,
   MAX_ASPECT_RATIO,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
   MAX_TRANSITION_DURATION_MS,
   MIN_ASPECT_RATIO,
   type Style,
@@ -120,14 +122,6 @@ export interface UnsupportedStyle {
   boxSizing?: never;
   /** Unsupported in Dekto. */
   direction?: never;
-  /** Unsupported in Dekto. */
-  shadowColor?: never;
-  /** Unsupported in Dekto. */
-  shadowOffset?: never;
-  /** Unsupported in Dekto. */
-  shadowOpacity?: never;
-  /** Unsupported in Dekto. */
-  shadowRadius?: never;
   /** Unsupported in Dekto. */
   boxShadow?: never;
   /** Unsupported in Dekto. */
@@ -293,6 +287,22 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   borderBottomStartRadius?: number;
   /** How every side is stroked; defaults to solid. */
   borderStyle?: "solid" | "dashed";
+  /**
+   * The drop shadow's colour, black by default. The shadow follows the border box and
+   * its corner radii, under the fill; it is drawn only while `shadowOpacity` times the
+   * colour's alpha is above zero. Not on TextInput, ActivityIndicator, Slider or
+   * Stepper.
+   */
+  shadowColor?: string;
+  /**
+   * How far the shadow moves, in points, at most 1024 either way on each axis;
+   * `{ width: 0, height: -3 }` by default.
+   */
+  shadowOffset?: { width: number; height: number };
+  /** 0..=1, multiplied into `shadowColor`'s alpha; 0 by default, which draws no shadow. */
+  shadowOpacity?: number;
+  /** Blur radius in points, 0..=256; 3 by default. */
+  shadowRadius?: number;
   opacity?: number;
   /** Whole milliseconds in 0..=MAX_TRANSITION_DURATION_MS; defaults to zero. */
   transitionDuration?: number;
@@ -831,6 +841,44 @@ handlers.opacity = (output, value, component, key) => {
   if (opacity > 1) invalid(component, key, value);
   output.opacity = opacity;
 };
+// The shadow keys one normalization read, folded into one wire field after its loop.
+let shadow:
+  | { color?: Color; x?: number; y?: number; opacity?: number; blur?: number }
+  | undefined;
+// Normalized styles that declare a shadow key, which an overlay completes from its base.
+const shadows = new WeakSet<Style>();
+handlers.shadowColor = (_, value, component, key) => {
+  shadow ??= {};
+  shadow.color = parseColor(value, component, key);
+};
+handlers.shadowOffset = (_, value, component, key) => {
+  const axis = (points: unknown) =>
+    typeof points === "number" && Math.abs(points) <= MAX_SHADOW_OFFSET
+      ? points
+      : invalid(component, key, value);
+  shadow ??= {};
+  shadow.x = axis((value as { width?: unknown } | null)?.width);
+  shadow.y = axis((value as { height?: unknown } | null)?.height);
+};
+handlers.shadowOpacity = (_, value, component, key) => {
+  const opacity = numeric(value, component, key);
+  if (opacity > 1) invalid(component, key, value);
+  shadow ??= {};
+  shadow.opacity = opacity;
+};
+handlers.shadowRadius = (_, value, component, key) => {
+  const blur = numeric(value, component, key);
+  if (blur > MAX_SHADOW_BLUR) invalid(component, key, value);
+  shadow ??= {};
+  shadow.blur = blur;
+};
+// Kinds whose look native draws, and TextInput, take no shadow.
+const unshadowed = new Set([
+  "TextInput",
+  "ActivityIndicator",
+  "Slider",
+  "Stepper",
+]);
 const textKeys = new Set([
   "color",
   "fontSize",
@@ -933,6 +981,9 @@ function normalizeUncached(
   const edges: Record<string, number | "auto"> = Object.create(null);
   const insets: Record<string, Inset[number]> = Object.create(null);
   let flex: number | undefined;
+  // Cleared before the loop, as a handler that throws leaves its keys behind; cast to
+  // the declared type, so flow analysis sees the handlers' writes.
+  shadow = undefined as typeof shadow;
   for (const key of Object.keys(flat)) {
     const value: unknown = Reflect.get(flat, key);
     // An undefined value is the key absent, as in React Native, where
@@ -981,10 +1032,25 @@ function normalizeUncached(
       (component === "Text" && key === "overflow") ||
       ((component === "Text" || component === "TextInput") &&
         key === "flexWrap") ||
-      (component === "TextInput" && key.startsWith("textDecoration"))
+      (component === "TextInput" && key.startsWith("textDecoration")) ||
+      (unshadowed.has(component) && key.startsWith("shadow"))
     )
       unsupported(component, label, `on ${component}`);
     handler(output, value, component, label);
+  }
+  if (shadow) {
+    shadows.add(output);
+    const [red, green, blue, alpha] = shadow.color ?? [0, 0, 0, 255];
+    const shown = Math.round(alpha * (shadow.opacity ?? 0));
+    // Nothing is drawn below one alpha step, so nothing is sent; an overlay sends a
+    // transparent shadow instead (`normalizeOverlay`).
+    if (shown)
+      output.shadow = {
+        color: [red, green, blue, shown],
+        offset_x: shadow.x ?? 0,
+        offset_y: shadow.y ?? -3,
+        blur: shadow.blur ?? 3,
+      };
   }
   if (flex !== undefined) {
     output.grow ??= flex;
@@ -1062,10 +1128,11 @@ const completedFields = [
 
 /**
  * Normalizes a hover or pressed overlay that native applies over `base`, field by wire
- * field. Padding, margin, inset, border widths and radii are one wire field each and
- * `flex` sets three, so an overlay that touches them sends those fields resolved from
- * `[base, overlay]`: a hover `paddingTop` keeps the base's other edges instead of
- * zeroing them.
+ * field. Padding, margin, inset, border widths and radii are one wire field each,
+ * `flex` sets three and the four shadow keys make one, so an overlay that touches them
+ * sends those fields resolved from `[base, overlay]`: a hover `paddingTop` keeps the
+ * base's other edges instead of zeroing them, and a hover `shadowRadius` keeps the
+ * base's colour, offset and opacity.
  */
 export function normalizeOverlay(
   base: StyleInput<ViewStyle | TextStyle>,
@@ -1078,7 +1145,9 @@ export function normalizeOverlay(
   // and a registered overlay may come from a cache filled for a base style.
   if (displays.has(own))
     unsupported(component, `${prop}.display`, `in ${prop}`);
-  if (!completedFields.some((field) => own[field] !== undefined)) return own;
+  const shadowed = shadows.has(own);
+  if (!shadowed && !completedFields.some((field) => own[field] !== undefined))
+    return own;
   const merged = normalizeStyle([base, overlay], component, prop);
   // `own` may be a cached result shared by every user of a registered style.
   const completed: Style = { ...own };
@@ -1089,5 +1158,14 @@ export function normalizeOverlay(
       completed[field] = merged[field];
   };
   for (const field of completedFields) complete(field);
+  // Any shadow key sends the shadow `[base, overlay]` resolves to, and a transparent
+  // one when that draws nothing, so the overlay replaces the base's either way.
+  if (shadowed)
+    completed.shadow = merged.shadow ?? {
+      color: [0, 0, 0, 0],
+      offset_x: 0,
+      offset_y: 0,
+      blur: 0,
+    };
   return completed;
 }

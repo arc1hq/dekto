@@ -892,6 +892,25 @@ fn paint_only_styles() -> Vec<Style> {
             border_radius: Some(dekto_core::Corners::all(NonNegative::new(4.0).unwrap())),
             ..Style::default()
         },
+        // A shadow paints outside the box and changes neither boxes nor clips (v64).
+        Style {
+            shadow: Some(Shadow {
+                color: Color::from([0, 0, 0, 77]),
+                offset_x: ShadowOffset::new(0.0).unwrap(),
+                offset_y: ShadowOffset::new(-3.0).unwrap(),
+                blur: ShadowBlur::new(3.0).unwrap(),
+            }),
+            ..Style::default()
+        },
+        Style {
+            shadow: Some(Shadow {
+                color: Color::from([0, 0, 0, 0]),
+                offset_x: ShadowOffset::new(1024.0).unwrap(),
+                offset_y: ShadowOffset::new(-1024.0).unwrap(),
+                blur: ShadowBlur::new(256.0).unwrap(),
+            }),
+            ..Style::default()
+        },
         // One corner's radius and the stroke style change paint only (v63).
         Style {
             border_radius: Some(dekto_core::Corners::from([

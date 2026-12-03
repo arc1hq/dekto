@@ -261,6 +261,36 @@ scalar!(
     }
 );
 
+/// Largest accepted shadow blur in logical points. A blur paints three radii past the
+/// shadow's box, so this bounds how far one shadow's ink can spread.
+pub const MAX_SHADOW_BLUR: f64 = 256.0;
+
+/// Largest accepted shadow offset magnitude in logical points, per axis.
+pub const MAX_SHADOW_OFFSET: f64 = 1024.0;
+
+scalar!(
+    ShadowBlur,
+    "Finite shadow blur in logical points, in `0..=MAX_SHADOW_BLUR`.",
+    |value: f64| (0.0..=MAX_SHADOW_BLUR).contains(&value),
+    |value| ValueError::OutOfRange {
+        value,
+        minimum: 0.0,
+        maximum: MAX_SHADOW_BLUR
+    }
+);
+
+scalar!(
+    ShadowOffset,
+    "Finite signed shadow offset along one axis in logical points, in \
+     `-MAX_SHADOW_OFFSET..=MAX_SHADOW_OFFSET`.",
+    |value: f64| (-MAX_SHADOW_OFFSET..=MAX_SHADOW_OFFSET).contains(&value),
+    |value| ValueError::OutOfRange {
+        value,
+        minimum: -MAX_SHADOW_OFFSET,
+        maximum: MAX_SHADOW_OFFSET
+    }
+);
+
 /// JS-safe identity, never an arena index. Root/JS ranges are checked at allocation
 /// because references can legally name either class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

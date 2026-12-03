@@ -20,7 +20,11 @@
 //! are drawn after its children and before its border, inside its own clip.
 //!
 //! Culling. Under a clip, a child whose subtree extent (`LayoutTree::extent`) does not
-//! touch the clip is skipped with its whole subtree. For long child lists the visible
+//! touch the clip, grown by the largest shadow offset in the tree (`Nodes::shadow_reach`,
+//! zero without shadows), is skipped with its whole subtree: GPUI draws a shadow only
+//! where its moved box meets the content mask, and that box lies within its node's extent
+//! grown by its offset. Growing the clip moves every extent alike, so the order the
+//! search below relies on holds. For long child lists the visible
 //! range is found by binary search over a cached in-flow sequence. Absolute children
 //! and children declaring non-zero insets (including overlays) form a separate side
 //! list. Both sets are merged by tree index, preserving paint and hit order. The split
@@ -41,6 +45,7 @@ mod preview;
 pub(super) mod replay;
 #[path = "selection_paint.rs"]
 pub(super) mod selection_paint;
+mod shadow;
 mod sticky;
 mod translucent;
 
@@ -67,6 +72,7 @@ pub(super) use preview::PreviewBuffers;
 use preview::{
     dim_source, paint_preview_rows, queue_reorder_line, record_preview_input, undim_source,
 };
+use shadow::{paint_shadow, record_shadow};
 use sticky::{queue_sticky, record_sticky, unqueue_row};
 
 /// Child lists this short are tested child by child; ordering checks cost more.
@@ -168,6 +174,13 @@ enum PaintOp {
     },
     /// A text input's line, selection and caret, placed when it was recorded.
     Input { slot: Slot },
+    /// `slot`'s drop shadow around `bounds` (`shadow::paint_shadow`).
+    Shadow {
+        slot: Slot,
+        bounds: Bounds<Pixels>,
+        opacity: f32,
+        clip: Option<ClipId>,
+    },
     /// A text input's text in a reorder preview: `rows` of `Scratch::preview_rows`.
     PreviewInput {
         rows: Range<usize>,
@@ -231,6 +244,7 @@ impl Scratch {
             Some(
                 PaintOp::Text { .. }
                 | PaintOp::Input { .. }
+                | PaintOp::Shadow { .. }
                 | PaintOp::PreviewInput { .. }
                 | PaintOp::Image { .. }
                 | PaintOp::Path { .. }
@@ -584,6 +598,7 @@ impl Renderer {
             .and_then(|reorder| reorder.source)
             .map(|slot| dim_source(nodes, animation, slot));
         let field_ring = field_ring(nodes, tree, focus);
+        let shadow_reach = nodes.shadow_reach() * scale;
         record(
             &mut Traversal {
                 nodes,
@@ -619,6 +634,7 @@ impl Renderer {
                 scale,
                 reorder_line: reorder.and_then(|reorder| reorder.line),
                 preview: false,
+                shadow_reach,
             },
             paint,
             *root,
@@ -742,6 +758,8 @@ struct Traversal<'a> {
     /// This recording is a reorder preview: text inputs draw what they show in place
     /// and record nothing into their own state.
     preview: bool,
+    /// Device pixels every culling clip grows by: the largest shadow offset, scaled.
+    shadow_reach: f32,
 }
 
 /// A device-pixel rectangle in absolute coordinates.
@@ -755,13 +773,15 @@ struct Area {
 
 impl Area {
     /// `clip` in device pixels, grown by one device pixel so snapping never culls a node
-    /// that paints a sliver inside it.
-    fn of_clip(clip: Bounds<Pixels>, scale: f32) -> Self {
+    /// that paints a sliver inside it, and by `reach` device pixels so no node whose
+    /// shadow's moved box meets it is culled.
+    fn of_clip(clip: Bounds<Pixels>, scale: f32, reach: f32) -> Self {
+        let slack = 1.0 + reach;
         Self {
-            left: f32::from(clip.left()) * scale - 1.0,
-            top: f32::from(clip.top()) * scale - 1.0,
-            right: f32::from(clip.right()) * scale + 1.0,
-            bottom: f32::from(clip.bottom()) * scale + 1.0,
+            left: f32::from(clip.left()) * scale - slack,
+            top: f32::from(clip.top()) * scale - slack,
+            right: f32::from(clip.right()) * scale + slack,
+            bottom: f32::from(clip.bottom()) * scale + slack,
         }
     }
 
@@ -1088,6 +1108,9 @@ fn record_node(
             opacity,
             context.clip,
         );
+    }
+    if decoration.shadow {
+        record_shadow(scratch, slot, bounds, opacity, context.clip);
     }
     record_decoration(scratch, stack, &decoration, bounds, opacity, context.clip);
     let visited = Visited {
@@ -1482,7 +1505,7 @@ fn push_children(
     context: Context,
     clip: Bounds<Pixels>,
 ) {
-    let area = Area::of_clip(clip, traversal.scale);
+    let area = Area::of_clip(clip, traversal.scale, traversal.shadow_reach);
     if children.len() <= LINEAR_CHILDREN {
         for &slot in children.iter().rev() {
             push_visible(traversal, stack, slot, context, area);
@@ -1693,6 +1716,22 @@ fn emit(
                     window.paint_path(path.clone(), *color);
                 });
             }
+            PaintOp::Shadow {
+                slot,
+                bounds,
+                opacity,
+                clip,
+            } => {
+                paint_shadow(
+                    nodes,
+                    &scratch.clips,
+                    *slot,
+                    *bounds,
+                    *opacity,
+                    *clip,
+                    window,
+                );
+            }
             PaintOp::Input { slot } => {
                 let Some(input) = nodes.get_mut(*slot).input_mut() else {
                     unreachable!("input ops are recorded for inputs");
@@ -1784,6 +1823,9 @@ mod sticky_paint;
 fn sticky_optimization_preserves_hot_record_sizes() {
     assert_eq!(size_of::<Context>(), 28);
     assert_eq!(size_of::<Visit>(), 40);
+    // A shadow op (slot, bounds, opacity, clip) is smaller than an image's, so v64 left
+    // the op the size it was.
+    assert_eq!(size_of::<PaintOp>(), 200);
     assert_eq!(size_of::<super::NodeState>(), 232);
     assert_eq!(size_of::<dekto_core::Op>(), 128);
     assert_eq!(size_of::<dekto_core::Props>(), 64);

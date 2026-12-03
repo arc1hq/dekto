@@ -106,6 +106,7 @@ impl Renderer {
                 clip: None,
                 scroller: None,
             };
+            let shadow_reach = nodes.shadow_reach() * scale;
             record_preview(
                 &mut Traversal {
                     nodes,
@@ -138,6 +139,7 @@ impl Renderer {
                     scale,
                     reorder_line: None,
                     preview: true,
+                    shadow_reach,
                 },
                 scratch,
                 row,

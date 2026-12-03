@@ -1,7 +1,7 @@
 use dekto_core as core;
 use gpui::{
-    Font, FontFeatures, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle, TextAlign,
-    UnderlineStyle, px, rgba,
+    BoxShadow, Font, FontFeatures, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle,
+    TextAlign, UnderlineStyle, px, rgba,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -102,6 +102,23 @@ pub(crate) fn decorations(
             color,
         }),
     )
+}
+
+/// The drop shadow GPUI's `div` paints for `shadow`, or `None` when its colour is
+/// transparent and it draws nothing. `blur` is GPUI's `blur_radius` one to one: React
+/// Native's `shadowRadius` is Core Animation's, and whether the two blurs match has not
+/// been compared on screen.
+pub(crate) fn shadow(shadow: &core::Shadow) -> Option<BoxShadow> {
+    (shadow.color.a > 0).then(|| BoxShadow {
+        color: color(shadow.color),
+        offset: gpui::point(
+            px(number(shadow.offset_x.get())),
+            px(number(shadow.offset_y.get())),
+        ),
+        blur_radius: px(number(shadow.blur.get())),
+        spread_radius: Pixels::ZERO,
+        inset: false,
+    })
 }
 
 pub(crate) fn text_align(value: Option<core::TextAlign>) -> TextAlign {

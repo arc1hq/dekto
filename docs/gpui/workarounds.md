@@ -353,9 +353,21 @@ each maximal run of consecutive quads into one `Window::paint_layer` over the ru
 visible union (`retained::paint::paint_quad_run`), never combining sprites or paths with
 that run; a lone quad paints without a layer and keeps its own scene order. Any non-quad
 op ends a run (`retained::paint::Scratch::quad`): text, images, inputs, date rows and
-`PaintOp::Path`, so an activity arc stays between its background and border. Changing the
-overlap or order calculation, or primitive tie ordering, can move borders and backgrounds
-across text and images.
+`PaintOp::Path`, so an activity arc stays between its background and border. A drop
+shadow (`PaintOp::Shadow`, v64) ends a run too and paints outside any layer: shadows sort
+before quads of the same order (`PrimitiveKind` lists `Shadow` first), so a shadow inside
+a run's layer would draw under every quad of that run, an earlier card's fill included.
+Changing the overlap or order calculation, or primitive tie ordering, can move borders and
+backgrounds across text and images.
+
+GPUI orders and culls a shadow by its moved box, not by the blur it draws up to three
+radii around it (crates/gpui/src/window.rs:4825; the margin is added only in the shader).
+A shadow whose moved box misses its content mask is dropped though its blur would reach
+in, and a later primitive that meets only the blur has no order against the shadow, as a
+quad that meets only a text line's escaped ink has none against it (below). The
+element renderer's `div` draws shadows the same way without a layer, so the differential
+oracle orders shadows against quads and underlines by their moved boxes only
+(`tests::oracle::stacking`).
 
 The union keeps every order relation only between primitives that GPUI orders by their own
 bounds. GPUI paints each text line inside a layer over the line's box

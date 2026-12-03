@@ -25,6 +25,8 @@ import {
   MAX_REQUEST_ROWS,
   MAX_SCROLL_OFFSET,
   MAX_SELECTION_RANGES,
+  MAX_SHADOW_BLUR,
+  MAX_SHADOW_OFFSET,
   MAX_SLIDER_NUMBER,
   MAX_SPLIT_PANES,
   MAX_SPLIT_THICKNESS,
@@ -334,6 +336,13 @@ export const signedLength = z.union([
   z.strictObject({ percent: finite }),
 ]);
 export const position = z.enum(["relative", "absolute"]);
+const shadowOffset = z.number().min(-MAX_SHADOW_OFFSET).max(MAX_SHADOW_OFFSET);
+export const shadow = z.strictObject({
+  color,
+  offset_x: shadowOffset,
+  offset_y: shadowOffset,
+  blur: z.number().min(0).max(MAX_SHADOW_BLUR),
+});
 export const styleSchema = z
   .strictObject({
     direction,
@@ -383,6 +392,7 @@ export const styleSchema = z
     text_decoration_color: color,
     overflow,
     cursor,
+    shadow,
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));

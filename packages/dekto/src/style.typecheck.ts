@@ -159,8 +159,8 @@ const viewFamily: ViewProps = {
   style: { height: 30, fontFamily: "monospace" },
 };
 const inlineHover: ViewProps = {
-  // @ts-expect-error: overlays share the style type, so shadowColor fails there too.
-  hoverStyle: { opacity: 0.5, shadowColor: "#000" },
+  // @ts-expect-error: overlays share the style type, so boxShadow fails there too.
+  hoverStyle: { opacity: 0.5, boxShadow: "0 2px 4px #000" },
 };
 // Every margin key takes "auto" (v60); padding never does, and margins take no percentage.
 const autoMargins: ViewStyle = {
@@ -254,6 +254,31 @@ const logicalCorner: ViewProps = {
   // @ts-expect-error: corners are physical; there is no start-start corner.
   style: { height: 30, borderStartStartRadius: 4 },
 };
+// The four iOS shadow keys (v64) on View, Text and Image and in an overlay.
+const shadowView: ViewProps = {
+  style: {
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+  },
+  hoverStyle: { shadowRadius: 8 },
+};
+const shadowText: TextProps = {
+  style: { color: "#000", shadowOpacity: 0.2 },
+};
+const halfOffset: ViewProps = {
+  // @ts-expect-error: shadowOffset needs both a width and a height, as in React Native.
+  style: { shadowOffset: { width: 2 } },
+};
+const elevated: ViewProps = {
+  // @ts-expect-error: elevation stays unsupported; it is Android's.
+  style: { height: 30, elevation: 4 },
+};
+const textShadow: TextProps = {
+  // @ts-expect-error: text shadows stay unsupported.
+  style: { color: "#000", textShadowRadius: 2 },
+};
 const ratioView: ViewProps = { style: { width: "100%", aspectRatio: 16 / 9 } };
 const ratioText: TextProps = { style: { color: "#000", aspectRatio: 2 } };
 const ratioString: ViewProps = {
@@ -331,6 +356,11 @@ export const styleTypeChecks = [
   reverseWrap,
   baselineSelf,
   variableView,
+  shadowView,
+  shadowText,
+  halfOffset,
+  elevated,
+  textShadow,
   sidesView,
   sidesText,
   sidesInput,

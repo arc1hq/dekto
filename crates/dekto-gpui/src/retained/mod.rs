@@ -1285,10 +1285,8 @@ impl Renderer {
                 .color
                 .unwrap_or(dekto_core::ActivityIndicatorProps::DEFAULT_COLOR),
         );
+        let (previous, next) = self.nodes.decorate(slot, &style);
         let state = self.nodes.get_mut(slot);
-        let previous = state.decoration;
-        state.decoration = Decoration::of(&style);
-        let next = state.decoration;
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
             let image = state
                 .image_mut()

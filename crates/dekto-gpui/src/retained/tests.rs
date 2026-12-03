@@ -464,8 +464,9 @@ fn reserve_leaves_other_trees_alone() {
 #[test]
 fn node_state_keeps_its_compact_size_with_list_placement() {
     // v63's per-side widths, per-corner radii and border style grow each node's
-    // decoration from 52 to 80 bytes.
-    assert_eq!(std::mem::size_of::<super::nodes::Decoration>(), 80);
+    // decoration from 52 to 80 bytes; v64's shadow flag to 84 (GPUI's `BorderStyle` is
+    // four bytes, so no padding byte was left), which the node's own padding absorbs.
+    assert_eq!(std::mem::size_of::<super::nodes::Decoration>(), 84);
     assert_eq!(std::mem::size_of::<super::nodes::NodeState>(), 232);
 }
 

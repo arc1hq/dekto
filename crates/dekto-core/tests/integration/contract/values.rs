@@ -1282,3 +1282,165 @@ fn border_fields_overlay_whole_and_style_is_paint_only() {
         ..Style::default()
     }));
 }
+
+#[test]
+fn shadow_scalars_are_bounded_by_their_named_constants() {
+    use dekto_core::{MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET, ShadowBlur, ShadowOffset, ValueError};
+    assert_eq!(MAX_SHADOW_BLUR.to_bits(), 256.0_f64.to_bits());
+    assert_eq!(MAX_SHADOW_OFFSET.to_bits(), 1024.0_f64.to_bits());
+    for accepted in [0.0, 0.5, 3.0, MAX_SHADOW_BLUR] {
+        assert_eq!(
+            ShadowBlur::new(accepted).unwrap().get().to_bits(),
+            accepted.to_bits()
+        );
+    }
+    for accepted in [-MAX_SHADOW_OFFSET, -3.0, -0.0, 0.0, 2.5, MAX_SHADOW_OFFSET] {
+        assert_eq!(
+            ShadowOffset::new(accepted).unwrap().get().to_bits(),
+            accepted.to_bits()
+        );
+    }
+    for (blur, error) in [
+        (
+            -0.5,
+            ValueError::OutOfRange {
+                value: -0.5,
+                minimum: 0.0,
+                maximum: MAX_SHADOW_BLUR,
+            },
+        ),
+        (
+            MAX_SHADOW_BLUR + 0.5,
+            ValueError::OutOfRange {
+                value: 256.5,
+                minimum: 0.0,
+                maximum: MAX_SHADOW_BLUR,
+            },
+        ),
+        (
+            16_777_217.0,
+            ValueError::Magnitude {
+                value: 16_777_217.0,
+                bound: 16_777_216.0,
+            },
+        ),
+    ] {
+        assert_eq!(ShadowBlur::new(blur), Err(error));
+    }
+    for offset in [-MAX_SHADOW_OFFSET - 0.5, MAX_SHADOW_OFFSET + 0.5] {
+        assert_eq!(
+            ShadowOffset::new(offset),
+            Err(ValueError::OutOfRange {
+                value: offset,
+                minimum: -MAX_SHADOW_OFFSET,
+                maximum: MAX_SHADOW_OFFSET,
+            })
+        );
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(matches!(
+            ShadowBlur::new(value),
+            Err(ValueError::NonFinite { .. })
+        ));
+        assert!(matches!(
+            ShadowOffset::new(value),
+            Err(ValueError::NonFinite { .. })
+        ));
+    }
+}
+
+#[test]
+fn style_takes_one_named_field_shadow_and_writes_it_back() {
+    let wire = json!({
+        "shadow": { "color": [0, 0, 0, 77], "offset_x": -2.5, "offset_y": 3, "blur": 256 },
+    });
+    let style: Style = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        style.shadow,
+        Some(dekto_core::Shadow {
+            color: Color::from([0, 0, 0, 77]),
+            offset_x: dekto_core::ShadowOffset::new(-2.5).unwrap(),
+            offset_y: dekto_core::ShadowOffset::new(3.0).unwrap(),
+            blur: dekto_core::ShadowBlur::new(256.0).unwrap(),
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&style).unwrap(),
+        json!({
+            "shadow": { "color": [0, 0, 0, 77], "offset_x": -2.5, "offset_y": 3.0, "blur": 256.0 },
+        })
+    );
+    // Absent means no shadow, and a style without one keeps its bytes.
+    assert_eq!(Style::default().shadow, None);
+    assert_eq!(serde_json::to_value(Style::default()).unwrap(), json!({}));
+}
+
+#[test]
+fn shadows_refuse_what_is_not_their_shape() {
+    let valid = json!({ "color": [0, 0, 0, 255], "offset_x": 0, "offset_y": 0, "blur": 0 });
+    let with = |field: &str, value: serde_json::Value| {
+        let mut shadow = valid.clone();
+        shadow[field] = value;
+        shadow
+    };
+    let without = |field: &str| {
+        let mut shadow = valid.clone();
+        shadow.as_object_mut().unwrap().remove(field);
+        shadow
+    };
+    for invalid in [
+        with("offset_x", json!(1024.5)),
+        with("offset_y", json!(-1025)),
+        with("offset_x", json!(16_777_218.0)),
+        with("offset_x", json!("1")),
+        with("offset_y", json!(null)),
+        with("blur", json!(-0.5)),
+        with("blur", json!(256.5)),
+        with("blur", json!(true)),
+        with("color", json!([0, 0, 0])),
+        with("color", json!([0, 0, 0, 256])),
+        with("color", json!("#000")),
+        with("spread", json!(1)),
+        with("inset", json!(false)),
+        without("color"),
+        without("offset_x"),
+        without("offset_y"),
+        without("blur"),
+        json!([0, 0, 0, 0]),
+        json!("0 2px 4px black"),
+        json!(3),
+        json!(null),
+    ] {
+        let error = serde_json::from_value::<Style>(json!({ "shadow": invalid.clone() }))
+            .expect_err(&format!("{invalid}"));
+        assert!(error.to_string().contains("shadow"), "{error}");
+    }
+}
+
+#[test]
+fn shadows_overlay_whole_and_are_paint_only() {
+    let shadow = |alpha: u8, blur: f64| dekto_core::Shadow {
+        color: Color::from([0, 0, 0, alpha]),
+        offset_x: dekto_core::ShadowOffset::new(0.0).unwrap(),
+        offset_y: dekto_core::ShadowOffset::new(-3.0).unwrap(),
+        blur: dekto_core::ShadowBlur::new(blur).unwrap(),
+    };
+    let mut merged = Style {
+        shadow: Some(shadow(77, 3.0)),
+        ..Style::default()
+    };
+    // An overlay's transparent shadow replaces the base's: JS sends it to remove one.
+    merged.overlay(&Style {
+        shadow: Some(shadow(0, 0.0)),
+        ..Style::default()
+    });
+    assert_eq!(merged.shadow, Some(shadow(0, 0.0)));
+    let shadowed = Style {
+        shadow: Some(shadow(255, 256.0)),
+        ..Style::default()
+    };
+    assert!(shadowed.same_layout(&Style::default()));
+    assert!(
+        dekto_core::Overlay::new(shadowed.clone()).same_layout(&dekto_core::Overlay::default())
+    );
+}

@@ -226,8 +226,8 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
             "ops[0].kind.view.style.cursor: unknown variant",
         ),
         (
-            "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{hover_style:{set:{shadow:1}}}}]}",
-            "ops[0].props.hover_style.set.shadow: unknown field",
+            "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{hover_style:{set:{elevation:1}}}}]}",
+            "ops[0].props.hover_style.set.elevation: unknown field",
         ),
         (
             "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",
@@ -464,8 +464,8 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
             "ops[0].kind.view.style.cursor: unknown variant",
         ),
         (
-            "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{focus_style:{set:{shadow:1}}}}]}",
-            "ops[0].props.focus_style.set.shadow: unknown field",
+            "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{focus_style:{set:{elevation:1}}}}]}",
+            "ops[0].props.focus_style.set.elevation: unknown field",
         ),
         (
             "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{pressed_style:'clear'}}]}",

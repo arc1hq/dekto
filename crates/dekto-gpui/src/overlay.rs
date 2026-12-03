@@ -214,7 +214,7 @@ pub(crate) struct Reach {
     /// Text runs or metrics: a paragraph rebuild, which itself decides between a
     /// repaint and a remeasure.
     pub(crate) text: bool,
-    /// Backgrounds, borders, radii or opacity: a repaint.
+    /// Backgrounds, borders, radii, shadows or opacity: a repaint.
     pub(crate) paint: bool,
     /// The pointer cursor.
     pub(crate) cursor: bool,
@@ -263,6 +263,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
         text_decoration_color,
         overflow,
         cursor,
+        shadow,
         // Timing declarations alone change neither target geometry nor paint.
         transition_duration: _,
         transition_easing: _,
@@ -312,6 +313,7 @@ pub(crate) fn reach(style: &Style) -> Reach {
             || border_width.is_some()
             || border_radius.is_some()
             || border_style.is_some()
+            || shadow.is_some()
             || opacity.is_some(),
         cursor: cursor.is_some(),
     }

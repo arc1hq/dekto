@@ -394,6 +394,164 @@ pub(super) fn per_side_borders() -> Vec<Vec<Op>> {
     ]]
 }
 
+/// Drop shadows (v64): two overlapping cards, the second's shadow over the first's fill;
+/// a box with per-corner radii and a sharp shadow; one cut by the window's left edge;
+/// one whose box lies past the window's right edge while its moved box reaches in; a
+/// transparent one, which draws nothing; one under a half-opaque parent; a paragraph
+/// box's. Then a paint-only patch moves, recolours and removes some. The element renderer
+/// has no clipping containers, so clipped culling is `tests/shadows.rs`'s.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture: every node and its style declared together"
+)]
+pub(super) fn shadows() -> Vec<Vec<Op>> {
+    let number = |value: f64| NonNegative::new(value).expect("test number");
+    let shadow = |color: [u8; 4], x: f64, y: f64, blur: f64| {
+        Some(dekto_core::Shadow {
+            color: dekto_core::Color::from(color),
+            offset_x: dekto_core::ShadowOffset::new(x).expect("test offset"),
+            offset_y: dekto_core::ShadowOffset::new(y).expect("test offset"),
+            blur: dekto_core::ShadowBlur::new(blur).expect("test blur"),
+        })
+    };
+    let margins = |top: f64, left: f64| {
+        Some(super::support::margins([
+            finite(top),
+            finite(0.0),
+            finite(0.0),
+            finite(left),
+        ]))
+    };
+    let card = |fill: [u8; 4], top: f64, left: f64, cast| Style {
+        background: Some(dekto_core::Color::from(fill)),
+        border_radius: Some(dekto_core::Corners::all(number(8.0))),
+        margin: margins(top, left),
+        shadow: cast,
+        ..sized(120.0, 60.0)
+    };
+    let first = card(
+        [250, 250, 250, 255],
+        0.0,
+        0.0,
+        shadow([0, 0, 0, 128], 0.0, 4.0, 6.0),
+    );
+    let second = card(
+        [200, 220, 255, 255],
+        -30.0,
+        40.0,
+        shadow([0, 0, 64, 200], 4.0, 4.0, 10.0),
+    );
+    let rounded = Style {
+        background: Some(dekto_core::Color::from([255, 230, 200, 255])),
+        border_radius: Some(dekto_core::Corners::from(
+            [16.0, 0.0, 16.0, 4.0].map(number),
+        )),
+        shadow: shadow([40, 0, 0, 255], 3.0, 3.0, 0.0),
+        margin: margins(12.0, 0.0),
+        ..sized(80.0, 40.0)
+    };
+    let cut = Style {
+        background: Some(dekto_core::Color::from([220, 255, 220, 255])),
+        margin: margins(12.0, -50.0),
+        shadow: shadow([0, 80, 0, 160], -10.0, 2.0, 8.0),
+        ..sized(80.0, 30.0)
+    };
+    // Laid out in a row past the window's right edge; the moved box reaches 30 pt back.
+    let outside = Style {
+        background: Some(dekto_core::Color::from([255, 255, 0, 255])),
+        margin: margins(0.0, 650.0),
+        shrink: Some(NonNegative::ZERO),
+        shadow: shadow([90, 0, 90, 255], -40.0, 0.0, 4.0),
+        ..sized(60.0, 20.0)
+    };
+    let transparent = Style {
+        background: Some(dekto_core::Color::from([230, 230, 230, 255])),
+        shadow: shadow([0, 0, 0, 0], 5.0, 5.0, 5.0),
+        margin: margins(8.0, 0.0),
+        ..sized(40.0, 20.0)
+    };
+    let child = Style {
+        background: Some(dekto_core::Color::from([255, 255, 255, 255])),
+        shadow: shadow([0, 0, 0, 255], 2.0, 2.0, 3.0),
+        ..sized(30.0, 20.0)
+    };
+    let paragraph = Style {
+        background: Some(dekto_core::Color::from([255, 250, 240, 255])),
+        shadow: shadow([20, 20, 20, 100], 0.0, -3.0, 3.0),
+        margin: margins(8.0, 0.0),
+        ..Style::default()
+    };
+    let restyle = |node: u64, style: Style| Op::Patch {
+        id: id(node),
+        props: dekto_core::PropsPatch {
+            style: dekto_core::Patch::Set(style.into()),
+            ..dekto_core::PropsPatch::default()
+        },
+    };
+    let row = Style {
+        direction: Some(dekto_core::Direction::Row),
+        margin: margins(8.0, 0.0),
+        ..Style::default()
+    };
+    vec![
+        vec![
+            view(
+                65536,
+                styled(Style {
+                    padding: Some(dekto_core::Edges::all(number(12.0))),
+                    ..Style::default()
+                }),
+            ),
+            view(65537, styled(first.clone())),
+            view(65538, styled(second.clone())),
+            view(65539, styled(rounded)),
+            view(65540, styled(cut)),
+            view(65541, styled(row)),
+            view(65542, styled(outside)),
+            view(65543, styled(transparent)),
+            view(
+                65544,
+                styled(Style {
+                    opacity: Some(dekto_core::Opacity::new(0.5).expect("test opacity")),
+                    margin: margins(8.0, 0.0),
+                    ..Style::default()
+                }),
+            ),
+            view(65545, styled(child)),
+            text(65546, styled(paragraph)),
+            raw(65547, "A paragraph with a shadow"),
+            append(65541, 65542),
+            append(65544, 65545),
+            append(65546, 65547),
+            append(65536, 65537),
+            append(65536, 65538),
+            append(65536, 65539),
+            append(65536, 65540),
+            append(65536, 65541),
+            append(65536, 65543),
+            append(65536, 65544),
+            append(65536, 65546),
+            append(0, 65536),
+        ],
+        vec![
+            restyle(
+                65537,
+                Style {
+                    shadow: shadow([0, 0, 0, 255], -6.0, -6.0, 0.0),
+                    ..first
+                },
+            ),
+            restyle(
+                65538,
+                Style {
+                    shadow: None,
+                    ..second
+                },
+            ),
+        ],
+    ]
+}
+
 /// Half opacity on a view, its paragraph and a nested span.
 pub(super) fn opacity_chain() -> Vec<Vec<Op>> {
     let half = || {
@@ -1168,6 +1326,7 @@ pub(super) fn all() -> Vec<(&'static str, Vec<Vec<Op>>)> {
         ("emphasis", emphasis()),
         ("tabular_numbers", tabular_numbers()),
         ("per_side_borders", per_side_borders()),
+        ("shadows", shadows()),
         ("extreme 0", extreme(0.0, false)),
         ("extreme max", extreme(dekto_core::MAX_MAGNITUDE, false)),
         ("extreme 0 negative", extreme(0.0, true)),

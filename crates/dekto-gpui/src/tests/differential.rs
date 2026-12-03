@@ -357,6 +357,24 @@ fn color() -> impl Strategy<Value = dekto_core::Color> {
     any::<[u8; 4]>().prop_map(dekto_core::Color::from)
 }
 
+/// A drop shadow about one style in eight: any colour, transparent ones included,
+/// offsets of up to 20 points either way and blurs up to 24, in quarter points.
+fn shadow() -> impl Strategy<Value = Option<dekto_core::Shadow>> {
+    let offset =
+        || quarter(-80..81).prop_map(|value| dekto_core::ShadowOffset::new(value).unwrap());
+    prop::option::weighted(
+        0.125,
+        (color(), offset(), offset(), quarter(0..97)).prop_map(
+            |(color, offset_x, offset_y, blur)| dekto_core::Shadow {
+                color,
+                offset_x,
+                offset_y,
+                blur: dekto_core::ShadowBlur::new(blur).unwrap(),
+            },
+        ),
+    )
+}
+
 fn maybe<T: std::fmt::Debug>(
     strategy: impl Strategy<Value = T>,
 ) -> impl Strategy<Value = Option<T>> {
@@ -496,6 +514,7 @@ fn style() -> impl Strategy<Value = Style> {
             1 => Just(dekto_core::BorderStyle::Dashed),
         ]),
         maybe((0..=4_i32).prop_map(|step| Opacity::new(f64::from(step) / 4.0).unwrap())),
+        shadow(),
     );
     let text = (
         maybe(color()),
@@ -520,7 +539,7 @@ fn style() -> impl Strategy<Value = Style> {
             (flex_wrap, align_content, align_self, aspect_ratio),
             (row_gap, column_gap),
             (width, height, min_width, min_height, max_width, max_height, grow, shrink, basis),
-            (background, border_width, border_color, border_radius, border_style, opacity),
+            (background, border_width, border_color, border_radius, border_style, opacity, shadow),
             (color, font_size, font_weight, font_family, line_height, text_align),
             (font_style, font_numeric_spacing, text_decoration_line, text_decoration_color),
         )| Style {
@@ -565,6 +584,7 @@ fn style() -> impl Strategy<Value = Style> {
             // and it predates cursors.
             overflow: None,
             cursor: None,
+            shadow,
             transition_duration: None,
             transition_easing: None,
             // The element renderer predates position and inset, so it is no oracle for

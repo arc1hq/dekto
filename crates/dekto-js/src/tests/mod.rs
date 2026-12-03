@@ -290,6 +290,7 @@ mod module_events;
 mod modules;
 mod outline_heap;
 mod regression;
+mod shadows;
 mod slider;
 mod stacks;
 mod tabular_numbers;

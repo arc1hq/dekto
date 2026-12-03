@@ -65,8 +65,10 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     // each, and `text_decoration_color`, five, need seven bytes: the struct grows by 8.
     // v62's `font_numeric_spacing`, one byte, fits in the eighth. v63's per-side
     // `border_width` and per-corner `border_radius` hold four f64s each: each optional
-    // field grows from 16 to 40, and `border_style`, one byte, fits in padding.
-    assert_eq!(size_of::<Style>(), 544);
+    // field grows from 16 to 40, and `border_style`, one byte, fits in padding. v64's
+    // `shadow`, a colour and three f64s with no niche for its tag, adds 40, as padding
+    // does; it stays inline because Style itself is out of line (`StyleStorage`).
+    assert_eq!(size_of::<Style>(), 584);
     // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
     assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<PropsPatch>(), 120);

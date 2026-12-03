@@ -9,8 +9,8 @@ use super::{
     number, text,
 };
 use dekto_core::{
-    AspectRatio, Corners, Edges, MarginEdge, NonNegative, Opacity, SignedLength, Style,
-    TransitionDuration, TransitionEasing,
+    AspectRatio, Corners, Edges, MarginEdge, NonNegative, Opacity, Shadow, ShadowBlur,
+    ShadowOffset, SignedLength, Style, TransitionDuration, TransitionEasing,
 };
 use rquickjs::Value;
 
@@ -62,6 +62,7 @@ impl Decoder<'_> {
                 text_decoration_color,
                 font_numeric_spacing,
                 border_style,
+                shadow,
             }
         }
 
@@ -281,7 +282,31 @@ impl Decoder<'_> {
                 border_style(self.get(&object, &self.keys.border_style)?).field("border_style")?,
             );
         }
+        if present.has(style::shadow) {
+            result.shadow = Some(
+                self.shadow(self.get(&object, &self.keys.shadow)?)
+                    .field("shadow")?,
+            );
+        }
         Ok(result)
+    }
+
+    /// A drop shadow: an object with exactly a colour, two signed offsets and a blur,
+    /// each bounded by its `dekto_core` constant.
+    fn shadow(&self, value: Value<'_>) -> Result<Shadow, DecodeError> {
+        let keys = self.keys;
+        let object = self.fields(
+            value,
+            &[&keys.color, &keys.offset_x, &keys.offset_y, &keys.blur],
+        )?;
+        let offset = |value| ShadowOffset::new(number(value)?).map_err(|error| fail(error.into()));
+        let blur = |value| ShadowBlur::new(number(value)?).map_err(|error| fail(error.into()));
+        Ok(Shadow {
+            color: self.color(self.get(&object, &keys.color)?).field("color")?,
+            offset_x: offset(self.get(&object, &keys.offset_x)?).field("offset_x")?,
+            offset_y: offset(self.get(&object, &keys.offset_y)?).field("offset_y")?,
+            blur: blur(self.get(&object, &keys.blur)?).field("blur")?,
+        })
     }
 
     /// Border widths or corner radii: one nonnegative number for all four, or a tuple of

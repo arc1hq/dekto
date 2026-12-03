@@ -6,12 +6,13 @@
 //! detached or inline); every painted quad's bounds, clip, fill, border colour, border
 //! widths and corner radii, as a multiset because the retained renderer batches quads
 //! into layers and so assigns different draw-order numbers; every paragraph's text-leaf
-//! bounds, line height and wrapped line layouts; and, with the underline probe, every
-//! visible text run's painted origin, width and colour. Glyph sprites are not comparable:
-//! GPUI's headless text system rasterizes nothing, so the scene records no glyphs. Which
-//! of two primitives whose drawn areas overlap is on top is compared too, except for run
-//! ink that leaves its line's box against a quad that misses the box, which GPUI does not
-//! order (`escaped_ink`).
+//! bounds, line height and wrapped line layouts; every painted drop shadow's bounds,
+//! clip, colour, blur and corner radii, from the rendered scene; and, with the underline
+//! probe, every visible text run's painted origin, width and colour. Glyph sprites are
+//! not comparable: GPUI's headless text system rasterizes nothing, so the scene records
+//! no glyphs. Which of two primitives whose drawn areas overlap is on top is compared
+//! too, except for run ink that leaves its line's box against a quad that misses the box,
+//! which GPUI does not order (`escaped_ink`).
 use super::{legacy::LegacySurface, *};
 use dekto_core::ApplyError;
 use gpui::{Entity, VisualTestContext};
@@ -57,6 +58,20 @@ fn painted_quads(cx: &mut VisualTestContext) -> Vec<String> {
         .collect();
     quads.sort_unstable();
     quads
+}
+
+/// Every painted drop shadow as a sorted multiset, keyed as in `stacking`.
+fn painted_shadows(cx: &mut VisualTestContext) -> Vec<String> {
+    let mut shadows: Vec<String> = cx.update(|window, _| {
+        window
+            .rendered_scene()
+            .shadows
+            .iter()
+            .map(shadow_key)
+            .collect()
+    });
+    shadows.sort_unstable();
+    shadows
 }
 
 /// Every visible probe underline, one per painted text run segment, as a sorted multiset.
@@ -261,10 +276,17 @@ fn drawn(
 /// insertion order among equals, and draws an order's quads before its underlines (glyph
 /// sprites follow underlines). So a quad's position in the sorted list is its draw
 /// position among quads, and an underline covers a quad exactly when its order is not
-/// lower.
+/// lower. Shadows sort before quads of the same order, so a shadow covers a quad only
+/// when its order is higher, and are ordered by their moved box, without the blur GPUI
+/// draws around it (`Scene::insert_primitive`): only overlaps of those boxes are compared.
 fn stacking(cx: &mut VisualTestContext, escaped: &[EscapedRow]) -> Vec<(String, String, bool)> {
-    let (quads, underlines) =
-        cx.update(|window, _| (window.painted_quads(), window.painted_underlines()));
+    let (quads, underlines, shadows) = cx.update(|window, _| {
+        (
+            window.painted_quads(),
+            window.painted_underlines(),
+            window.rendered_scene().shadows.clone(),
+        )
+    });
     let quads: Vec<(String, gpui::Bounds<gpui::ScaledPixels>, u32)> = quads
         .iter()
         .map(|quad| {
@@ -278,7 +300,36 @@ fn stacking(cx: &mut VisualTestContext, escaped: &[EscapedRow]) -> Vec<(String, 
     let mut keys: Vec<&String> = quads.iter().map(|(key, ..)| key).collect();
     keys.sort_unstable();
     let unique = |key: &String| keys.iter().filter(|other| **other == key).count() == 1;
+    let shadows: Vec<(String, gpui::Bounds<gpui::ScaledPixels>, u32)> = shadows
+        .iter()
+        .map(|shadow| {
+            (
+                shadow_key(shadow),
+                drawn(&shadow.bounds, &shadow.content_mask),
+                shadow.order,
+            )
+        })
+        .collect();
+    let mut shadow_keys: Vec<&String> = shadows.iter().map(|(key, ..)| key).collect();
+    shadow_keys.sort_unstable();
+    let single_shadow =
+        |key: &String| shadow_keys.iter().filter(|other| **other == key).count() == 1;
     let mut relations = Vec::new();
+    for (index, (shadow, shadow_bounds, shadow_order)) in shadows.iter().enumerate() {
+        if !single_shadow(shadow) {
+            continue;
+        }
+        for (other, other_bounds, _) in shadows.iter().skip(index + 1) {
+            if single_shadow(other) && shadow_bounds.intersects(other_bounds) {
+                relations.push(ordered(shadow, other, true));
+            }
+        }
+        for (quad, bounds, order) in &quads {
+            if unique(quad) && bounds.intersects(shadow_bounds) {
+                relations.push(ordered(quad, shadow, shadow_order > order));
+            }
+        }
+    }
     for (index, (first, first_bounds, _)) in quads.iter().enumerate() {
         for (second, second_bounds, _) in quads.iter().skip(index + 1) {
             if unique(first) && unique(second) && first_bounds.intersects(second_bounds) {
@@ -307,6 +358,16 @@ fn stacking(cx: &mut VisualTestContext, escaped: &[EscapedRow]) -> Vec<(String, 
                 relations.push(ordered(quad, &line, underline.order >= *order));
             }
         }
+        for (shadow, bounds, order) in &shadows {
+            if single_shadow(shadow)
+                && bounds.intersects(&ink)
+                && rows
+                    .iter()
+                    .all(|row| row.orders(bounds, &underline.content_mask.bounds))
+            {
+                relations.push(ordered(shadow, &line, underline.order >= *order));
+            }
+        }
     }
     relations.sort_unstable();
     relations.dedup();
@@ -322,6 +383,18 @@ pub(super) fn quad_key(quad: &gpui::Quad) -> String {
         quad.background,
         quad.border_color,
         quad.border_widths,
+    ))
+}
+
+/// The stacking comparison's key of a drop shadow.
+fn shadow_key(shadow: &gpui::Shadow) -> String {
+    key(&(
+        "shadow",
+        shadow.bounds,
+        shadow.content_mask.bounds,
+        shadow.color,
+        shadow.blur_radius,
+        shadow.corner_radii,
     ))
 }
 
@@ -434,6 +507,11 @@ impl Oracle {
             painted_quads(&mut self.retained.0),
             painted_quads(&mut self.legacy.0),
             "{context}: painted quads"
+        );
+        assert_eq!(
+            painted_shadows(&mut self.retained.0),
+            painted_shadows(&mut self.legacy.0),
+            "{context}: painted shadows"
         );
         assert_eq!(
             painted_runs(&mut self.retained.0),

@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 63 as const;
+export const PROTOCOL_VERSION = 64 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -16,6 +16,10 @@ export const MAX_TRANSITION_DURATION_MS = 10_000;
 export const MIN_ASPECT_RATIO = 2 ** -24;
 /** Largest accepted `aspect_ratio` (2^24): at most 2^24 times wider than tall. */
 export const MAX_ASPECT_RATIO = 2 ** 24;
+/** Largest accepted shadow `blur`, in logical points (v64). */
+export const MAX_SHADOW_BLUR = 256;
+/** Largest accepted shadow offset magnitude per axis, in logical points (v64). */
+export const MAX_SHADOW_OFFSET = 1024;
 export type Justify =
   | "start"
   | "center"
@@ -187,6 +191,20 @@ export type BorderWidth = number | Edges;
 export type BorderRadius = number | [number, number, number, number];
 /** How border sides are stroked (v63); absent is solid. */
 export type BorderStyle = "solid" | "dashed";
+/**
+ * One drop shadow (v64) under the box, following its border box and corner radii.
+ * `color` carries React Native's `shadowOpacity` in its alpha; a zero alpha draws
+ * nothing, which an overlay sends to remove its base's shadow.
+ */
+export interface Shadow {
+  color: Color;
+  /** Signed points, at most MAX_SHADOW_OFFSET either way; positive is right. */
+  offset_x: number;
+  /** Signed points, at most MAX_SHADOW_OFFSET either way; positive is down. */
+  offset_y: number;
+  /** Points in 0..=MAX_SHADOW_BLUR. */
+  blur: number;
+}
 /** Clockwise top, right, bottom, left. */
 export type Inset = [SignedLength, SignedLength, SignedLength, SignedLength];
 export type Position = "relative" | "absolute";
@@ -239,6 +257,7 @@ export interface Style {
   text_decoration_color?: Color;
   overflow?: Overflow;
   cursor?: Cursor;
+  shadow?: Shadow;
 }
 /**
  * View-only native focus navigation declaration; omitted fields use native defaults.

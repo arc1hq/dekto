@@ -339,6 +339,8 @@ mod tabular_numbers;
 
 mod borders;
 
+mod shadows;
+
 mod kerned_truncation;
 
 mod session;

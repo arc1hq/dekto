@@ -1,0 +1,156 @@
+{
+  "scenario": "shadows",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255],
+                "shadow": {
+                  "color": [0, 0, 0, 64],
+                  "offset_x": 0,
+                  "offset_y": 2,
+                  "blur": 4
+                }
+              },
+              "hover_style": {
+                "shadow": {
+                  "color": [0, 0, 0, 64],
+                  "offset_x": 0,
+                  "offset_y": 2,
+                  "blur": 12
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "shadow": {
+                  "color": [0, 0, 0, 26],
+                  "offset_x": 0,
+                  "offset_y": -3,
+                  "blur": 3
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "Card"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "image": {
+              "style": {
+                "width": {
+                  "points": 40
+                },
+                "height": {
+                  "points": 40
+                },
+                "shadow": {
+                  "color": [0, 0, 0, 128],
+                  "offset_x": 0,
+                  "offset_y": -3,
+                  "blur": 2
+                }
+              },
+              "pressed_style": {
+                "shadow": {
+                  "color": [0, 0, 0, 0],
+                  "offset_x": 0,
+                  "offset_y": 0,
+                  "blur": 0
+                }
+              },
+              "press": true,
+              "source": {
+                "request": 1,
+                "value": {
+                  "bundle": "card.png"
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "style": {
+              "set": {
+                "shadow": {
+                  "color": [0, 0, 0, 26],
+                  "offset_x": 0,
+                  "offset_y": -3,
+                  "blur": 8
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "style": {
+              "set": {
+                "background": [255, 255, 255, 255]
+              }
+            },
+            "hover_style": {
+              "set": {
+                "shadow": {
+                  "color": [0, 0, 0, 0],
+                  "offset_x": 0,
+                  "offset_y": 0,
+                  "blur": 0
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

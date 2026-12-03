@@ -1,4 +1,7 @@
-use crate::{AspectRatio, Finite, ListAxis, NonNegative, Opacity, TransitionDuration};
+use crate::{
+    AspectRatio, Finite, ListAxis, NonNegative, Opacity, ShadowBlur, ShadowOffset,
+    TransitionDuration,
+};
 
 #[cfg(feature = "serde")]
 mod wire;
@@ -416,6 +419,23 @@ pub enum BorderStyle {
     Dashed,
 }
 
+/// One drop shadow under a box, following its border box and corner radii. JS folds
+/// React Native's `shadowOpacity` into the colour's alpha; a zero alpha draws nothing,
+/// which an overlay sends to remove its base's shadow.
+#[derive(Debug, Clone, PartialEq, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+pub struct Shadow {
+    /// Straight RGBA paint, opacity already applied to alpha.
+    pub color: Color,
+    /// Horizontal offset in logical points; positive moves the shadow right.
+    pub offset_x: ShadowOffset,
+    /// Vertical offset in logical points; positive moves the shadow down.
+    pub offset_y: ShadowOffset,
+    /// Blur radius in logical points; zero is a sharp edge.
+    pub blur: ShadowBlur,
+}
+
 // A field whose wire form is not its type's own (a number or a four-value tuple) names
 // its serde reader and writer after its decoder; every other field reads through
 // `wire::non_null` and writes through its type.
@@ -565,6 +585,8 @@ style! {
     pub overflow: Option<Overflow> => decode_style_overflow => "decode_style_overflow",
     /// Pointer cursor over this node and its descendants, innermost first; defaults to the arrow.
     pub cursor: Option<Cursor> => decode_style_cursor => "decode_style_cursor",
+    /// One drop shadow under the box; defaults to none.
+    pub shadow: Option<Shadow> => decode_style_shadow => "decode_style_shadow",
 }
 
 impl Style {
@@ -596,7 +618,7 @@ impl Style {
     /// Whether `self` and `other` set the same value, or both leave unset, every field
     /// that can change a box's size or position or a paragraph's shaping and line
     /// breaks. When this holds, the two styles differ at most in paint: fills, colours,
-    /// corner radii, opacity, alignment of already broken lines and the cursor.
+    /// corner radii, opacity, shadows, alignment of already broken lines and the cursor.
     ///
     /// Fields are compared as declared, so an unset field differs from one set to its
     /// default. Adding a `Style` field does not compile until it is classified here.
@@ -675,6 +697,9 @@ impl Style {
             overflow,
             // Paint only: the pointer image.
             cursor: _,
+            // Paint only: ink outside the box, which moves and sizes nothing and is no
+            // scrollable overflow.
+            shadow: _,
         } = self;
         *direction == other.direction
             && *justify == other.justify

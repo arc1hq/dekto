@@ -6,6 +6,8 @@ use dekto_core::{NodeId, NodeMap, Style};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, Pixels};
 use std::collections::HashMap;
 
+mod shadow;
+
 /// Index of one node's derived state. Not a wire identity and not a Taffy node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Slot(usize);
@@ -38,6 +40,9 @@ pub(super) struct Decoration {
     pub(super) border_style: BorderStyle,
     /// This node's own factor; the painter multiplies it down the ancestor chain.
     pub(super) opacity: f32,
+    /// The node draws a drop shadow, kept in `Nodes` beside it. A flag, so the
+    /// decoration the paint loop copies per node grows by 4 bytes, not by a shadow.
+    pub(super) shadow: bool,
 }
 
 impl Decoration {
@@ -58,6 +63,7 @@ impl Decoration {
         },
         border_style: BorderStyle::Solid,
         opacity: 1.0,
+        shadow: false,
     };
 
     /// The decoration of an effective style: absent fields take the protocol defaults.
@@ -89,6 +95,7 @@ impl Decoration {
                 Some(dekto_core::BorderStyle::Dashed) => BorderStyle::Dashed,
             },
             opacity: crate::style::number(style.opacity.map_or(1.0, dekto_core::Opacity::get)),
+            shadow: false,
         }
     }
 }
@@ -454,6 +461,8 @@ pub(super) struct Nodes {
     entries: Vec<Entry>,
     free: Vec<Slot>,
     ids: NodeMap<Slot>,
+    /// The shadow of every occupied slot whose decoration flags one, and no other.
+    shadows: shadow::Shadows,
 }
 
 impl Nodes {
@@ -501,7 +510,37 @@ impl Nodes {
         };
         self.ids.remove(&state.id);
         self.free.push(slot);
+        if state.decoration.shadow {
+            self.shadows.set(slot, None);
+        }
         state
+    }
+
+    /// Writes `slot`'s decoration and shadow from its effective `style`, and returns its
+    /// decoration before and after.
+    pub(super) fn decorate(&mut self, slot: Slot, style: &Style) -> (Decoration, Decoration) {
+        let shadow = style.shadow.as_ref().and_then(crate::style::shadow);
+        let next = Decoration {
+            shadow: shadow.is_some(),
+            ..Decoration::of(style)
+        };
+        let state = self.get_mut(slot);
+        let previous = std::mem::replace(&mut state.decoration, next);
+        if previous.shadow || next.shadow {
+            self.shadows.set(slot, shadow);
+        }
+        (previous, next)
+    }
+
+    /// `slot`'s drop shadow, present exactly while its decoration flags one.
+    pub(super) fn shadow(&self, slot: Slot) -> Option<&gpui::BoxShadow> {
+        self.shadows.get(slot)
+    }
+
+    /// How far past a clip a node can lie and still draw a shadow inside it, in logical
+    /// points (`Shadows::reach`).
+    pub(super) fn shadow_reach(&self) -> f32 {
+        self.shadows.reach()
     }
 
     pub(super) fn slot(&self, id: NodeId) -> Option<Slot> {
@@ -579,12 +618,14 @@ impl Nodes {
 
 #[cfg(test)]
 mod size_tests {
-    use super::NodeState;
+    use super::{Decoration, NodeState};
 
     #[test]
     fn node_state_size_stays_compact() {
         // v63's per-side widths, per-corner radii and border style grew it from 200.
         assert_eq!(size_of::<NodeState>(), 232);
+        // v64's shadow flag adds 4; the shadow itself lives in `Nodes`.
+        assert_eq!(size_of::<Decoration>(), 84);
     }
 }
 

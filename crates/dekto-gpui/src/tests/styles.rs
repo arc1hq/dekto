@@ -51,6 +51,7 @@ fn style_defaults_and_families() -> TestResult {
         text_decoration_color: Some([1, 2, 3, 255].into()),
         overflow: None,
         cursor: None,
+        shadow: None,
         transition_duration: None,
         transition_easing: None,
         position: None,
@@ -226,5 +227,46 @@ fn transition_only_style_patches_do_no_layout_work() -> TestResult {
             "patch {index}: {work:?}"
         );
     }
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn the_element_renderer_draws_a_shadow_as_a_box_shadow_unless_it_is_transparent() -> TestResult {
+    let shadow = dekto_core::Shadow {
+        color: [0, 0, 0, 77].into(),
+        offset_x: dekto_core::ShadowOffset::new(-2.0)?,
+        offset_y: dekto_core::ShadowOffset::new(3.0)?,
+        blur: dekto_core::ShadowBlur::new(6.0)?,
+    };
+    let shadowed = Style {
+        shadow: Some(shadow),
+        ..Style::default()
+    };
+    assert_eq!(
+        legacy::layout(&shadowed, true).box_shadow,
+        Some(vec![gpui::BoxShadow {
+            color: crate::style::color([0, 0, 0, 77].into()),
+            offset: gpui::point(px(-2.0), px(3.0)),
+            blur_radius: px(6.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+    );
+    // A transparent shadow draws nothing in either renderer.
+    let transparent = Style {
+        shadow: Some(dekto_core::Shadow {
+            color: [0, 0, 0, 0].into(),
+            ..shadow
+        }),
+        ..Style::default()
+    };
+    assert_eq!(
+        legacy::layout(&transparent, true).box_shadow,
+        Some(Vec::new())
+    );
+    assert_eq!(
+        legacy::layout(&Style::default(), true).box_shadow,
+        Some(Vec::new())
+    );
     Ok(())
 }

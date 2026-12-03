@@ -3635,6 +3635,377 @@
         ]
       },
       "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 1024.5,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": -1025,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 16777218.0,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": "1",
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": -0.5
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 256.5
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": null
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 256],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0,
+                    "spread": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 255],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0,
+                    "inset": false
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": null
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": "0 2px 4px #000"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": [0, 0, 0, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": 3
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
     }
   ]
 }

@@ -1861,6 +1861,124 @@
     },
     {
       "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 77],
+                    "offset_x": -1024,
+                    "offset_y": 1024,
+                    "blur": 256
+                  }
+                }
+              },
+              "hover_style": {
+                "set": {
+                  "shadow": {
+                    "color": [0, 0, 0, 0],
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "shadow": {
+                  "color": [0, 0, 0, 77],
+                  "offset_x": -1024.0,
+                  "offset_y": 1024.0,
+                  "blur": 256.0
+                }
+              },
+              "hover_style": {
+                "shadow": {
+                  "color": [0, 0, 0, 0],
+                  "offset_x": 0.0,
+                  "offset_y": 0.0,
+                  "blur": 0.0
+                }
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "shadow": {
+                    "color": [1, 2, 3, 255],
+                    "offset_x": 0.5,
+                    "offset_y": -0.25,
+                    "blur": 0
+                  },
+                  "border_radius": [8, 0, 8, 0]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "border_radius": [8.0, 0.0, 8.0, 0.0],
+                "shadow": {
+                  "color": [1, 2, 3, 255],
+                  "offset_x": 0.5,
+                  "offset_y": -0.25,
+                  "blur": 0.0
+                }
+              },
+              "hover_style": {
+                "shadow": {
+                  "color": [0, 0, 0, 0],
+                  "offset_x": 0.0,
+                  "offset_y": 0.0,
+                  "blur": 0.0
+                }
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
         "version": 39,
         "ops": []
       },
@@ -1869,7 +1987,7 @@
         "reason": {
           "code": "version",
           "actual": 39,
-          "expected": 63
+          "expected": 64
         }
       }
     }

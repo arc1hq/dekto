@@ -164,6 +164,8 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_MENU_SHORTCUTS", () => protocol.MAX_MENU_SHORTCUTS, "menu_bar.rs"),
   pin("MIN_ASPECT_RATIO", () => protocol.MIN_ASPECT_RATIO, "values.rs"),
   pin("MAX_ASPECT_RATIO", () => protocol.MAX_ASPECT_RATIO, "values.rs"),
+  pin("MAX_SHADOW_BLUR", () => protocol.MAX_SHADOW_BLUR, "values.rs"),
+  pin("MAX_SHADOW_OFFSET", () => protocol.MAX_SHADOW_OFFSET, "values.rs"),
 ];
 
 /**

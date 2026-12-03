@@ -27,6 +27,11 @@ mod split_values;
 
 use split_values::{divider_drag, split_priority, split_thickness};
 
+#[path = "decode/accessibility_values.rs"]
+mod accessibility_values;
+
+use accessibility_values::role;
+
 /// The keys of one scan list that an object carries, one bit per key in list order.
 /// By convention decoders take single-key values only from `scan_list!`, which derives
 /// each bit from the key's place in the list, so no presence test names a bit by
@@ -581,6 +586,10 @@ keys! {
     transition_duration,
     transition_easing,
     cursor,
+    shadow,
+    offset_x,
+    offset_y,
+    blur,
 }
 
 /// Whether a props shape includes the View-only `scroll` key.
@@ -3441,39 +3450,6 @@ fn focus_group_columns(group: FocusGroup, value: Value<'_>) -> Result<FocusGroup
     group
         .with_columns(columns)
         .map_err(|error| fail(error.into()))
-}
-
-fn role(value: Value<'_>) -> Result<AccessibilityRole, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "none" => Ok(AccessibilityRole::None),
-        "button" => Ok(AccessibilityRole::Button),
-        "link" => Ok(AccessibilityRole::Link),
-        "text" => Ok(AccessibilityRole::Text),
-        "header" => Ok(AccessibilityRole::Header),
-        "image" => Ok(AccessibilityRole::Image),
-        "checkbox" => Ok(AccessibilityRole::CheckBox),
-        "switch" => Ok(AccessibilityRole::Switch),
-        "radio" => Ok(AccessibilityRole::Radio),
-        "radiogroup" => Ok(AccessibilityRole::RadioGroup),
-        "tab" => Ok(AccessibilityRole::Tab),
-        "tablist" => Ok(AccessibilityRole::TabList),
-        "tabpanel" => Ok(AccessibilityRole::TabPanel),
-        "list" => Ok(AccessibilityRole::List),
-        "menu" => Ok(AccessibilityRole::Menu),
-        "menuitem" => Ok(AccessibilityRole::MenuItem),
-        "menuitemcheckbox" => Ok(AccessibilityRole::MenuItemCheckBox),
-        "menuitemradio" => Ok(AccessibilityRole::MenuItemRadio),
-        "toolbar" => Ok(AccessibilityRole::Toolbar),
-        "alert" => Ok(AccessibilityRole::Alert),
-        "textbox" => Ok(AccessibilityRole::TextBox),
-        "searchbox" => Ok(AccessibilityRole::SearchBox),
-        "dialog" => Ok(AccessibilityRole::Dialog),
-        "alertdialog" => Ok(AccessibilityRole::AlertDialog),
-        "combobox" => Ok(AccessibilityRole::ComboBox),
-        "progressbar" => Ok(AccessibilityRole::ProgressBar),
-        "grid" => Ok(AccessibilityRole::Grid),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
 }
 
 fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
