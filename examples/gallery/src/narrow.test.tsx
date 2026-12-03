@@ -15,11 +15,12 @@ const FIRST_CARDS = [
   "7 · Press targets",
 ] as const;
 
-/** The production gallery started in a window `width` pt wide. */
-function realm(width: number) {
+/** The production gallery started in a window `width` pt wide, in `scheme`. */
+function realm(width: number, scheme?: "light" | "dark") {
   const realm = createGalleryRealm(script, {
     environment: {
       window: { width, height: 860, scale: 1, font_scale: 1 },
+      ...(scheme === undefined ? {} : { color_scheme: scheme }),
     },
     caught: "errors",
   });
@@ -439,6 +440,8 @@ const EMPHASIS_CAPTION =
 const TABULAR_CAPTION =
   'fontVariant: ["tabular-nums"] gives every digit one width';
 const BORDERS_CAPTION = "bottom only · top corners · sides 1, 3, 6, 3 · dashed";
+const SHADOWS_CAPTION =
+  "overlapping shadows · radius 12, purple shadow · hover to lift, press to pin";
 
 test("6 · Text: one paragraph's spans declare italic, underline, strikethrough, a coloured underline and a link that underlines on hover", () => {
   const runtime = realm(1280);
@@ -526,6 +529,78 @@ test("4 · Paint: a row declares a bottom-only border, top-only corners, unequal
     expect(solid).not.toHaveProperty("border_style");
   expect(runtime.realm.errors).toEqual([]);
 });
+
+test.each([
+  ["light", { rest: 64, lift: 89, glow: 102 }],
+  ["dark", { rest: 140, lift: 191, glow: 153 }],
+] as const)(
+  "4 · Paint: in %s, a card overlapping another, a rounded card and a card that lifts on hover declare drop shadows",
+  (scheme, alpha) => {
+    const runtime = realm(1280, scheme);
+    const demo = captioned(runtime, FIRST_CARDS[1], SHADOWS_CAPTION, "below");
+    expect(demo.style).toMatchObject({ direction: "row", align: "start" });
+    const [pair, rounded, lifting, ...rest] = demo.ids;
+    expect(rest).toEqual([]);
+    // shadowOpacity is folded into the black's alpha; offset and radius pass through.
+    const soft = {
+      color: [0, 0, 0, alpha.rest],
+      offset_x: 0,
+      offset_y: 2,
+      blur: 6,
+    };
+
+    // The second card is drawn later and pulled back over the first, so its shadow
+    // falls on the first card's fill.
+    const [under, over, ...more] = demo.stylesBelow(pair ?? -1);
+    expect(more).toEqual([]);
+    expect(demo.children[0]).toMatchObject({ direction: "row" });
+    expect(under?.shadow).toEqual(soft);
+    expect(over?.shadow).toEqual(soft);
+    const [top, , , left] = over?.margin ?? [];
+    expect(top).toBeGreaterThan(0);
+    expect(-Number(left)).toBeGreaterThan(0);
+    expect(-Number(left)).toBeLessThan(points(under?.width));
+
+    const [, roundedStyle, liftingStyle] = demo.children;
+    expect(roundedStyle?.border_radius).toBe(12);
+    expect(roundedStyle?.shadow).toEqual({
+      color: [156, 54, 181, alpha.glow],
+      offset_x: 0,
+      offset_y: 3,
+      blur: 8,
+    });
+    expect(demo.hoverOf(rounded ?? -1)).toBeUndefined();
+
+    // The hover overlay declares opacity, offset and radius only; its shadow is
+    // completed with the base's black.
+    const raised = {
+      color: [0, 0, 0, alpha.lift],
+      offset_x: 0,
+      offset_y: 6,
+      blur: 12,
+    };
+    expect(liftingStyle).toMatchObject({ cursor: "pointer", shadow: soft });
+    expect(demo.hoverOf(lifting ?? -1)).toEqual({ shadow: raised });
+
+    // A press pins the raised shadow into the base style; the next one drops it.
+    const created = runtime.realm.batches
+      .flatMap((batch) => batch.ops)
+      .find((op) => op.op === "create" && op.id === lifting);
+    expect(created?.op === "create" && created.kind.view?.press).toBe(true);
+    const press = () =>
+      runtime.realm.event({
+        node: lifting ?? -1,
+        kind: "press",
+        priority: "discrete",
+      });
+    const shadowNow = () => nodes(runtime).style.get(lifting ?? -1)?.shadow;
+    press();
+    expect(shadowNow()).toEqual(raised);
+    press();
+    expect(shadowNow()).toEqual(soft);
+    expect(runtime.realm.errors).toEqual([]);
+  },
+);
 
 test("29 · File drop: the preview Image declares its width and a 16:10 ratio, no height", () => {
   const runtime = realm(1280);
