@@ -12,7 +12,7 @@ Three crates share the work:
   process-wide handle (`Storage`) that every session calls. It has no thread, clock, UI,
   engine or network dependency.
 - `dekto-js` gives each session's JS the handle as `__dekto.storage`, a synchronous host
-  member ([host.md](host.md#key-value-storage)).
+  member ([host.md](host.md#key-value-storage-host-interface-7)).
 - `dekto-runner` decides at launch where the store is, owns the writer thread that puts
   changes on disk, and flushes the store at quit.
 

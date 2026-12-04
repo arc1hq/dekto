@@ -53,7 +53,15 @@ pub use updates::{
 use watchdog::Watchdog;
 
 /// The version of the host interface this engine provides, which `docs/host.md` defines.
-pub const HOST_INTERFACE_VERSION: u32 = 6;
+///
+/// Version 7 is version 6 plus `__dekto.storage` (app key-value storage) and the web
+/// globals the prelude defines before the bundle runs: `Event`, `EventTarget`,
+/// `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`,
+/// `TextDecoder`, `fetch`, `Headers`, `Request` and `Response`. `dekto dev`, `dekto
+/// package` and update packages refuse a runner of another version, so a bundle that uses
+/// them reaches an older runner only through a bare run, where the `dekto` facade finds no
+/// `storage` and throws `unavailable`.
+pub const HOST_INTERFACE_VERSION: u32 = 7;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///

@@ -324,11 +324,11 @@ Storage.setItem("count", String(count + 1));
 const draft = await AsyncStorage.getItem("draft"); // string | null
 ```
 
-Each app has one key-value store that keeps strings, as React Native's AsyncStorage and
-the browser's `localStorage` do; store anything else with `JSON.stringify`. The runner
-keeps it for the whole process, so a `dekto dev` reload or an update that replaces the
-session sees every write made before it. An app that imports none of the three names
-pays nothing for them in its bundle.
+Each app has one key-value store (needs host interface 7) that keeps strings, as React
+Native's AsyncStorage and the browser's `localStorage` do; store anything else with
+`JSON.stringify`. The runner keeps it for the whole process, so a `dekto dev` reload or
+an update that replaces the session sees every write made before it. An app that
+imports none of the three names pays nothing for them in its bundle.
 
 `Storage` is synchronous. Each call has taken effect for every later call, in this
 session and the next, when it returns:
@@ -376,7 +376,7 @@ A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects wit
 - `storage_full`: the call would take the store past 8 MiB (each entry's key and value
   bytes plus 64) or 65,536 keys;
 - `reentrant` or `stopped`, host states a running app does not meet;
-- `unavailable`: the runner was built without storage.
+- `unavailable`: the runner is older than host interface 7, so it has no storage.
 
 ## Concurrency, rates and errors
 

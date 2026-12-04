@@ -3,7 +3,7 @@
   "app": "dev.dekto.test",
   "sequence": 1,
   "protocol": 64,
-  "hostInterface": 6,
+  "hostInterface": 7,
   "bundle": {
     "path": "bundle.js",
     "bytes": 30,

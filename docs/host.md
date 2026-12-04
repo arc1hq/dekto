@@ -1,4 +1,4 @@
-# Dekto host interface version 6
+# Dekto host interface version 7
 
 This is the contract between the JS engine crate (`dekto-js`) and the JavaScript that
 runs inside it (`packages/dekto` and app bundles). `docs/protocol.md` defines the data
@@ -14,7 +14,11 @@ inherited prototype setters cannot intercept their construction.
 - A bundle is one classic script (not an ES module), evaluated once as global code.
 - It must not assume Node or a browser. The only globals beyond the ECMAScript standard
   library are the ones listed here. There is no `window`, `document`, `process`,
-  `require`, `module`, `navigator` or `fetch`.
+  `require`, `module` or `navigator`.
+- Host interface 7 adds the web globals `Event`, `EventTarget`, `AbortController`,
+  `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `fetch`,
+  `Headers`, `Request` and `Response`, which `crates/dekto-js/src/web.js` defines before
+  the bundle runs.
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -480,12 +484,12 @@ starts following the system and its first render sees the system's scheme, until
 calls `setColorScheme` itself. A replacement the window refuses forces the old scheme
 again. Requests of a replaced session do nothing. The wire is unchanged.
 
-### Key-value storage
+### Key-value storage (host interface 7)
 
-One more immutable member, `storage`, reads and changes the app's key-value storage. It
-is not yet part of a numbered host interface: a runner built from this source has it,
-an older one does not, and the `dekto` facade (`Storage`, `AsyncStorage`) feature-detects
-it and throws `unavailable` when it is missing. A later host-interface bump names it.
+Host interface 7 is host interface 6 plus one immutable member, `storage`, which reads
+and changes the app's key-value storage, and the web globals ([Bundle](#bundle)). A
+runner older than 7 has no `storage` member: the `dekto` facade (`Storage`,
+`AsyncStorage`) feature-detects it and throws `unavailable` when it is missing.
 
 ```ts
 storage(request: StorageRequest): (string | null)[] | string[] | boolean | undefined;

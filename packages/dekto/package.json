@@ -8,7 +8,7 @@
   "exports": "./src/index.ts",
   "dektoRunner": {
     "protocol": 64,
-    "hostInterface": 6
+    "hostInterface": 7
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

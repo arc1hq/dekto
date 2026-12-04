@@ -142,7 +142,7 @@ export interface ServiceHost extends Host {
   ): void;
   /**
    * Reads and changes the app's key-value storage, kept by the runner for the whole
-   * process; absent on a runner built without it.
+   * process (host interface 7); absent on an older runner.
    */
   storage?: StorageMember;
 }

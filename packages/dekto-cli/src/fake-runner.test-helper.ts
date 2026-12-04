@@ -91,7 +91,7 @@ function run(socketPath: string, manual: boolean): void {
     line_protocol: 1,
     runner: "0.0.0",
     protocol: 64,
-    host_interface: 6,
+    host_interface: 7,
   });
   answer({ type: "window" });
 }
