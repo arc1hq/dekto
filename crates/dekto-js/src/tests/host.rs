@@ -288,7 +288,7 @@ fn console_inspects_value_classes_without_throwing() -> TestResult {
         console.log(Error('inspected'));
         console.log({get value(){throw Error('inspector')}});
         console.log(()=>1);
-        console.log(typeof window,typeof document,typeof process,typeof require,typeof module,typeof navigator,typeof fetch,typeof Intl);
+        console.log(typeof window,typeof document,typeof process,typeof require,typeof module,typeof navigator,typeof Intl);
     ",
     )?;
     for level in [
@@ -308,7 +308,7 @@ fn console_inspects_value_classes_without_throwing() -> TestResult {
             .iter()
             .any(|output| matches!(output,Output::Console {text,..} if text == "[Uninspectable]"))
     );
-    assert!(outputs.iter().any(|output| matches!(output,Output::Console {text,..} if text == "undefined undefined undefined undefined undefined undefined undefined undefined")));
+    assert!(outputs.iter().any(|output| matches!(output,Output::Console {text,..} if text == "undefined undefined undefined undefined undefined undefined undefined")));
     Ok(())
 }
 

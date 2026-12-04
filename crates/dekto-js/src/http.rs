@@ -23,8 +23,9 @@ use super::Message;
 #[derive(Clone, Default)]
 pub struct NativeHttp {
     host: Option<Arc<dyn HttpHost>>,
-    /// Test builds only: the session also exposes its request primitive to the bundle, as
-    /// `__dektoHttpTest`, so tests can reach it before the prelude that receives it exists.
+    /// Test builds only: the session also exposes the request primitive the prelude
+    /// receives to the bundle, as `__dektoHttpTest`, for the tests of what native refuses
+    /// that the prelude never sends.
     #[cfg(test)]
     pub(crate) exposed: bool,
 }

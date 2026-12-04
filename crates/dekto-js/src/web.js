@@ -1,5 +1,6 @@
-(web) => {
-  // The web globals. `web` holds the native helpers (web.rs); they stay in this closure.
+(web, send, cancel) => {
+  // The web globals. `web` holds the native helpers (web.rs), and `send` and `cancel` are
+  // fetch's request primitive (session/http_calls.rs); they all stay in this closure.
   // Everything this file calls later is captured here, before the bundle runs, so a
   // bundle that patches a prototype or replaces a global cannot change how these work.
   const { parseUrl, setUrl, formParse, formSerialize, utf8Encode, utf8Decode } =
@@ -14,6 +15,7 @@
     tag = Symbol.toStringTag;
   const TypeErrorType = TypeError,
     RangeErrorType = RangeError,
+    PromiseType = Promise,
     DOMExceptionType = DOMException,
     WeakRefType = WeakRef,
     Uint8ArrayType = Uint8Array;
@@ -30,13 +32,20 @@
     sliceString = String.prototype.slice,
     isView = ArrayBuffer.isView,
     notANumber = Number.isNaN,
-    max = Math.max;
+    max = Math.max,
+    then = Promise.prototype.then,
+    parseJson = JSON.parse,
+    stringifyJson = JSON.stringify,
+    lowerCase = String.prototype.toLowerCase,
+    upperCase = String.prototype.toUpperCase,
+    stringValue = String.prototype.valueOf;
   const getter = (object, key) => descriptor(object, key).get;
   const typedArray = prototypeOf(Uint8Array.prototype);
   const typedTag = getter(typedArray, tag),
     typedBuffer = getter(typedArray, "buffer"),
     typedOffset = getter(typedArray, "byteOffset"),
     typedLength = getter(typedArray, "byteLength"),
+    typedSet = typedArray.set,
     viewBuffer = getter(DataView.prototype, "buffer"),
     viewOffset = getter(DataView.prototype, "byteOffset"),
     viewLength = getter(DataView.prototype, "byteLength"),
@@ -272,7 +281,7 @@
     typeof options === "object" || typeof options === "function"
       ? options !== null && !!options.capture
       : !!options;
-  let follow, abortedOf;
+  let follow, unfollow, abortedOf, reasonOf, dependentOf;
 
   class EventTarget {
     #listeners = { __proto__: null };
@@ -419,23 +428,7 @@
           throw new TypeErrorType("AbortSignal.any accepts only AbortSignals");
         append(list, signal);
       }
-      const result = new AbortSignal(internal);
-      for (let index = 0; index < list.length; index++)
-        if (list[index].#aborted) {
-          result.#aborted = true;
-          result.#reason = list[index].#reason;
-          return result;
-        }
-      result.#dependent = true;
-      linkRound++;
-      for (let index = 0; index < list.length; index++) {
-        const signal = list[index];
-        if (!signal.#dependent) link(signal, result);
-        else
-          for (let source = 0; source < signal.#sources.length; source++)
-            link(signal.#sources[source], result);
-      }
-      return result;
+      return dependentOf(list);
     }
     get aborted() {
       return this.#aborted;
@@ -473,6 +466,27 @@
         value !== null && typeof value === "object" && #aborted in value
           ? value.#aborted
           : undefined;
+      reasonOf = (signal) => signal.#reason;
+      // The DOM standard's "create a dependent abort signal" from a list of signals.
+      dependentOf = (list) => {
+        const result = new AbortSignal(internal);
+        for (let index = 0; index < list.length; index++)
+          if (list[index].#aborted) {
+            result.#aborted = true;
+            result.#reason = list[index].#reason;
+            return result;
+          }
+        result.#dependent = true;
+        linkRound++;
+        for (let index = 0; index < list.length; index++) {
+          const signal = list[index];
+          if (!signal.#dependent) link(signal, result);
+          else
+            for (let source = 0; source < signal.#sources.length; source++)
+              link(signal.#sources[source], result);
+        }
+        return result;
+      };
       link = (source, dependent) => {
         if (source.#linkRound === linkRound) return;
         source.#linkRound = linkRound;
@@ -510,6 +524,20 @@
       follow = (signal, algorithm) => {
         append(signal.#algorithms, algorithm);
         hold(signal, 1);
+      };
+      // Undoes `follow` (fetch's, once its request has settled), so a signal that lives
+      // long and is passed to many requests neither keeps their steps nor, if it is an
+      // `any`, is kept by its sources for them.
+      unfollow = (signal, algorithm) => {
+        const algorithms = signal.#algorithms;
+        for (let index = 0; index < algorithms.length; index++)
+          if (algorithms[index] === algorithm) {
+            for (let next = index + 1; next < algorithms.length; next++)
+              algorithms[next - 1] = algorithms[next];
+            algorithms.length = algorithms.length - 1;
+            hold(signal, -1);
+            return;
+          }
       };
       // The DOM standard's "signal abort": every dependent is aborted, with the same
       // reason, before any of their algorithms or listeners run.
@@ -566,7 +594,7 @@
   // The query a URL's `search` holds, without its "?", as name-value pairs.
   const queryPairs = (search) =>
     search === "" ? [] : formParse(apply(sliceString, search, [1]));
-  let linkParams, pairsOf, setQuery;
+  let linkParams, pairsOf, isParams, setQuery;
 
   class URL {
     #parts;
@@ -872,6 +900,8 @@
         if (list !== undefined) params.#list = list;
         return params.#list;
       };
+      isParams = (value) =>
+        value !== null && typeof value === "object" && #list in value;
     }
   }
   define(URLSearchParams.prototype, iterator, {
@@ -1081,6 +1111,845 @@
     }
   }
 
+  // Fetch. Bodies are buffered: a body is a Uint8Array over a whole ArrayBuffer this
+  // closure owns (null for none), held in a record no bundle can reach.
+  const coded = (message, code) => {
+    const error = new TypeErrorType(message);
+    define(error, "code", {
+      value: code,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    return error;
+  };
+  // A refusal from `send` or the network, as fetch rejects with it. The native error's
+  // `message` and `code` are its own data properties; anything else (an engine error)
+  // passes unchanged.
+  const failure = (error) => {
+    const code =
+      error !== null && typeof error === "object"
+        ? descriptor(error, "code")
+        : undefined;
+    if (code === undefined || !("value" in code)) return error;
+    return coded(
+      `Network request failed: ${descriptor(error, "message").value}`,
+      code.value,
+    );
+  };
+  // A helper's RangeError (a URL or a body over its limit) is a TypeError with the
+  // code the native side gives the same refusal.
+  const limited = (convert) => {
+    try {
+      return convert();
+    } catch (error) {
+      if (isError(error, rangeErrorPrototype))
+        throw coded(`Network request failed: ${error.message}`, "too_large");
+      throw error;
+    }
+  };
+
+  // HTTP tokens: visible ASCII except the delimiters.
+  const delimiters = '"(),/:;<=>?@[\\]{}';
+  const tokenCode = [];
+  for (let code = 0; code < 128; code++)
+    append(tokenCode, code > 0x20 && code < 0x7f);
+  for (let index = 0; index < delimiters.length; index++)
+    tokenCode[apply(charCode, delimiters, [index])] = false;
+  const isToken = (text) => {
+    if (text.length === 0) return false;
+    for (let index = 0; index < text.length; index++) {
+      const code = apply(charCode, text, [index]);
+      if (code >= 128 || !tokenCode[code]) return false;
+    }
+    return true;
+  };
+  // WebIDL ByteString: each code unit is one byte.
+  const byteString = (value) => {
+    const text = domString(value);
+    for (let index = 0; index < text.length; index++)
+      if (apply(charCode, text, [index]) > 0xff)
+        throw new TypeErrorType(
+          `Cannot convert to a ByteString: the character at ${index} is above U+00FF`,
+        );
+    return text;
+  };
+  const headerName = (value) => {
+    const name = byteString(value);
+    if (!isToken(name))
+      throw new TypeErrorType(`Invalid header name: "${name}"`);
+    return apply(lowerCase, name, []);
+  };
+  const httpWhitespace = (code) =>
+    code === 9 || code === 10 || code === 13 || code === 32;
+  // Trimmed of HTTP whitespace, and holding no NUL, CR or LF.
+  const headerValue = (value) => {
+    const text = byteString(value);
+    let start = 0,
+      end = text.length;
+    while (start < end && httpWhitespace(apply(charCode, text, [start])))
+      start++;
+    while (end > start && httpWhitespace(apply(charCode, text, [end - 1])))
+      end--;
+    const trimmed = apply(sliceString, text, [start, end]);
+    for (let index = 0; index < trimmed.length; index++) {
+      const code = apply(charCode, trimmed, [index]);
+      if (code === 0 || code === 10 || code === 13)
+        throw new TypeErrorType("Invalid header value");
+    }
+    return trimmed;
+  };
+
+  let headerList, isHeaders, makeHeaders, sorted;
+  class Headers {
+    // [name, value] pairs, names lower-case, in the order they were added.
+    #list = [];
+    #immutable = false;
+    // The sorted and combined pairs iteration walks, until the list changes.
+    #sorted = null;
+    constructor(init = undefined) {
+      if (init !== undefined) fill(this, init);
+    }
+    #change() {
+      if (this.#immutable) throw new TypeErrorType("Headers are immutable");
+      this.#sorted = null;
+    }
+    append(name, value) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 2, "append");
+      const pair = [headerName(name), headerValue(value)];
+      this.#change();
+      append(this.#list, pair);
+    }
+    delete(name) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "delete");
+      name = headerName(name);
+      this.#change();
+      const list = this.#list;
+      let kept = 0;
+      for (let index = 0; index < list.length; index++)
+        if (list[index][0] !== name) list[kept++] = list[index];
+      list.length = kept;
+    }
+    get(name) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "get");
+      name = headerName(name);
+      const list = this.#list;
+      let value = null;
+      for (let index = 0; index < list.length; index++)
+        if (list[index][0] === name)
+          value =
+            value === null ? list[index][1] : `${value}, ${list[index][1]}`;
+      return value;
+    }
+    getSetCookie() {
+      const list = this.#list,
+        values = [];
+      for (let index = 0; index < list.length; index++)
+        if (list[index][0] === "set-cookie") append(values, list[index][1]);
+      return values;
+    }
+    has(name) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "has");
+      name = headerName(name);
+      const list = this.#list;
+      for (let index = 0; index < list.length; index++)
+        if (list[index][0] === name) return true;
+      return false;
+    }
+    set(name, value) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 2, "set");
+      const pair = [headerName(name), headerValue(value)];
+      this.#change();
+      const list = this.#list;
+      let kept = 0,
+        found = false;
+      for (let index = 0; index < list.length; index++) {
+        if (list[index][0] !== pair[0]) list[kept++] = list[index];
+        else if (!found) {
+          found = true;
+          list[kept++] = pair;
+        }
+      }
+      list.length = kept;
+      if (!found) append(list, pair);
+    }
+    forEach(callback, thisArg = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "forEach");
+      if (typeof callback !== "function")
+        throw new TypeErrorType("forEach requires a function");
+      for (let index = 0; index < sorted(this).length; index++) {
+        const pair = sorted(this)[index];
+        apply(callback, thisArg, [pair[1], pair[0], this]);
+      }
+    }
+    entries() {
+      return new HeadersIterator(this, 2);
+    }
+    keys() {
+      return new HeadersIterator(this, 0);
+    }
+    values() {
+      return new HeadersIterator(this, 1);
+    }
+    static {
+      headerList = (headers) => headers.#list;
+      makeHeaders = (list, immutable) => {
+        const headers = new Headers();
+        for (let index = 0; index < list.length; index++)
+          append(headers.#list, list[index]);
+        headers.#immutable = immutable;
+        return headers;
+      };
+      isHeaders = (value) =>
+        value !== null && typeof value === "object" && #list in value;
+      // The Fetch standard's "sort and combine": names in code-unit order, each name's
+      // values joined by ", ", except that every set-cookie value stays its own pair.
+      // Computed once per change, so iterating is linear.
+      sorted = (headers) => {
+        if (headers.#sorted !== null) return headers.#sorted;
+        const list = [];
+        for (let index = 0; index < headers.#list.length; index++)
+          append(list, headers.#list[index]);
+        apply(sort, list, [
+          (left, right) =>
+            left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0,
+        ]);
+        const result = [];
+        for (let index = 0; index < list.length; index++) {
+          const pair = list[index],
+            last = result.length === 0 ? null : result[result.length - 1];
+          if (last !== null && last[0] === pair[0] && pair[0] !== "set-cookie")
+            last[1] = `${last[1]}, ${pair[1]}`;
+          else append(result, [pair[0], pair[1]]);
+        }
+        headers.#sorted = result;
+        return result;
+      };
+    }
+  }
+  define(Headers.prototype, iterator, {
+    value: Headers.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
+  // `init` is a Headers, an iterable of [name, value] pairs or a record.
+  const fill = (headers, init) => {
+    if (
+      init === null ||
+      (typeof init !== "object" && typeof init !== "function")
+    )
+      throw new TypeErrorType("The headers must be an object");
+    if (isHeaders(init)) {
+      const list = headerList(init);
+      for (let index = 0; index < list.length; index++)
+        add(headers, list[index][0], list[index][1]);
+      return;
+    }
+    const method = init[iterator];
+    if (method !== undefined && method !== null) {
+      const pairs = [];
+      for (const pair of init) {
+        if (
+          pair === null ||
+          (typeof pair !== "object" && typeof pair !== "function")
+        )
+          throw new TypeErrorType("Each header must be an iterable");
+        const parts = [];
+        for (const part of pair) append(parts, byteString(part));
+        if (parts.length !== 2)
+          throw new TypeErrorType("Each header must have a name and a value");
+        append(pairs, parts);
+      }
+      for (let index = 0; index < pairs.length; index++)
+        add(headers, pairs[index][0], pairs[index][1]);
+      return;
+    }
+    const keys = ownKeys(init);
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
+      const property = descriptor(init, key);
+      if (property?.enumerable)
+        add(headers, byteString(key), byteString(init[key]));
+    }
+  };
+  // Adds to a Headers no bundle holds yet, so it needs no immutability check.
+  const add = (headers, name, value) =>
+    append(headerList(headers), [headerName(name), headerValue(value)]);
+  class HeadersIterator {
+    #headers;
+    #kind;
+    #index = 0;
+    constructor(headers, kind) {
+      headerList(headers);
+      this.#headers = headers;
+      this.#kind = kind;
+    }
+    next() {
+      const list = sorted(this.#headers);
+      if (this.#index >= list.length) return { value: undefined, done: true };
+      const pair = list[this.#index++];
+      return {
+        value: this.#kind === 2 ? [pair[0], pair[1]] : pair[this.#kind],
+        done: false,
+      };
+    }
+  }
+  delete HeadersIterator.prototype.constructor;
+  setPrototype(HeadersIterator.prototype, iteratorPrototype);
+  define(HeadersIterator.prototype, tag, {
+    value: "Headers Iterator",
+    configurable: true,
+  });
+
+  // A copy of the bytes of an ArrayBuffer or a view of one (none when detached), or null
+  // for a SharedArrayBuffer and views of one, which WebIDL's BufferSource excludes.
+  const copyOf = (source) => {
+    const view = isView(source),
+      typed = view && apply(typedTag, source, []) !== undefined;
+    const buffer = view
+      ? apply(typed ? typedBuffer : viewBuffer, source, [])
+      : source;
+    let size;
+    try {
+      size = apply(bufferLength, buffer, []);
+    } catch (_) {
+      return null;
+    }
+    let offset = 0,
+      length = size;
+    if (view && size !== 0) {
+      offset = apply(typed ? typedOffset : viewOffset, source, []);
+      length = apply(typed ? typedLength : viewLength, source, []);
+    }
+    const copy = new Uint8ArrayType(length);
+    if (length !== 0)
+      apply(typedSet, copy, [new Uint8ArrayType(buffer, offset, length)]);
+    return copy;
+  };
+  const isStringObject = (value) => {
+    try {
+      apply(stringValue, value, []);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+  const encoded = (text) => limited(() => utf8Encode(text));
+  // The Fetch standard's "extract": the body's bytes and its default Content-Type. An
+  // object that is not a string, URLSearchParams or buffer is refused, not stringified.
+  const extract = (body) => {
+    if (typeof body === "function")
+      throw new TypeErrorType("The body must not be a function");
+    if (typeof body === "object") {
+      if (isParams(body))
+        return [
+          encoded(formSerialize(pairsOf(body))),
+          "application/x-www-form-urlencoded;charset=UTF-8",
+        ];
+      if (isView(body) || sizeOf(body) >= 0) {
+        const bytes = copyOf(body);
+        if (bytes === null)
+          throw new TypeErrorType("A SharedArrayBuffer cannot be a body");
+        return [bytes, null];
+      }
+      if (!isStringObject(body))
+        throw new TypeErrorType(
+          "The body must be a string, an ArrayBuffer, an ArrayBufferView or URLSearchParams",
+        );
+      body = apply(stringValue, body, []);
+    }
+    return [encoded(usvString(body)), "text/plain;charset=UTF-8"];
+  };
+  const bodyRecord = (bytes) => ({ __proto__: null, bytes, used: false });
+  // Takes the body for one read: a second read of a body is refused, and a null body
+  // reads as empty every time.
+  const consume = (read, convert) =>
+    new PromiseType((resolve) => {
+      const record = read();
+      if (record.used)
+        throw new TypeErrorType("Body has already been consumed");
+      const bytes = record.bytes;
+      if (bytes !== null) {
+        record.used = true;
+        record.bytes = null;
+      }
+      resolve(convert(bytes === null ? new Uint8ArrayType(0) : bytes));
+    });
+  const text = (bytes) => utf8Decode(bytes, false, true);
+  const arrayBuffer = (bytes) => apply(typedBuffer, bytes, []);
+  const json = (bytes) => parseJson(text(bytes));
+  const bytesOfBody = (bytes) => bytes;
+  const unsupported = (read, name) =>
+    new PromiseType(() => {
+      read();
+      throw coded(`${name} bodies are not supported`, "unsupported");
+    });
+  const cloneRecord = (record) => {
+    if (record.used) throw new TypeErrorType("Body has already been consumed");
+    return bodyRecord(record.bytes === null ? null : copyOf(record.bytes));
+  };
+  const withType = (headers, type) => {
+    if (type === null) return;
+    const list = headerList(headers);
+    for (let index = 0; index < list.length; index++)
+      if (list[index][0] === "content-type") return;
+    append(list, ["content-type", type]);
+  };
+
+  const methods = {
+    __proto__: null,
+    DELETE: true,
+    GET: true,
+    HEAD: true,
+    OPTIONS: true,
+    POST: true,
+    PUT: true,
+  };
+  const forbiddenMethods = {
+    __proto__: null,
+    CONNECT: true,
+    TRACE: true,
+    TRACK: true,
+  };
+  const redirects = {
+    __proto__: null,
+    follow: true,
+    error: true,
+    manual: true,
+  };
+  let requestOf;
+
+  class Request {
+    #method = "GET";
+    #url;
+    #headers;
+    #body;
+    #signal;
+    #redirect = "follow";
+    constructor(input, init = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "Request");
+      // A clone's fields are set by `clone`.
+      if (input === internal) return;
+      const source =
+        input !== null && typeof input === "object" && #url in input
+          ? input
+          : null;
+      if (source === null) {
+        const href = usvString(input);
+        const parts = limited(() => parseUrl(href));
+        if (parts.username !== "" || parts.password !== "")
+          throw new TypeErrorType("A request URL must not include credentials");
+        this.#url = parts.href;
+      } else {
+        this.#url = source.#url;
+        this.#method = source.#method;
+        this.#redirect = source.#redirect;
+      }
+      const options = dictionary(init, "init");
+      // Read once each, in the dictionary's (lexicographic) order.
+      const body = options.body,
+        headers = options.headers,
+        method = options.method,
+        redirect = options.redirect,
+        signal = options.signal;
+      if (method !== undefined) {
+        const name = byteString(method);
+        if (!isToken(name))
+          throw new TypeErrorType(`Invalid method: "${name}"`);
+        const upper = apply(upperCase, name, []);
+        if (forbiddenMethods[upper])
+          throw new TypeErrorType(`The method "${name}" is not allowed`);
+        this.#method = methods[upper] ? upper : name;
+      }
+      if (
+        signal !== undefined &&
+        signal !== null &&
+        abortedOf(signal) === undefined
+      )
+        throw new TypeErrorType("signal must be an AbortSignal");
+      if (redirect !== undefined) {
+        const mode = domString(redirect);
+        if (!redirects[mode])
+          throw new TypeErrorType(`Invalid redirect mode: "${mode}"`);
+        this.#redirect = mode;
+      }
+      this.#headers = new Headers();
+      if (headers !== undefined) fill(this.#headers, headers);
+      else if (source !== null) {
+        const list = headerList(source.#headers);
+        for (let index = 0; index < list.length; index++)
+          append(headerList(this.#headers), list[index]);
+      }
+      // A used body is still a body; it has no bytes left to send.
+      const inputBody = source === null ? null : source.#body;
+      const inherits =
+        inputBody !== null && (inputBody.used || inputBody.bytes !== null);
+      const given = body !== undefined && body !== null;
+      if (
+        (given || inherits) &&
+        (this.#method === "GET" || this.#method === "HEAD")
+      )
+        throw new TypeErrorType("A GET or HEAD request cannot have a body");
+      if (given) {
+        const extracted = extract(body);
+        withType(this.#headers, extracted[1]);
+        this.#body = bodyRecord(extracted[0]);
+      } else if (inherits) {
+        // The new request takes the body, so the source's is used now.
+        if (inputBody.used)
+          throw new TypeErrorType("Body has already been consumed");
+        this.#body = bodyRecord(inputBody.bytes);
+        inputBody.used = true;
+        inputBody.bytes = null;
+      } else this.#body = bodyRecord(null);
+      const follows =
+        signal !== undefined ? signal : source === null ? null : source.#signal;
+      this.#signal =
+        follows === null ? new AbortSignal(internal) : dependentOf([follows]);
+    }
+    get method() {
+      return this.#method;
+    }
+    get url() {
+      return this.#url;
+    }
+    get headers() {
+      return this.#headers;
+    }
+    #check() {}
+    get destination() {
+      this.#check();
+      return "";
+    }
+    get referrer() {
+      this.#check();
+      return "about:client";
+    }
+    get referrerPolicy() {
+      this.#check();
+      return "";
+    }
+    get mode() {
+      this.#check();
+      return "cors";
+    }
+    get credentials() {
+      this.#check();
+      return "same-origin";
+    }
+    get cache() {
+      this.#check();
+      return "default";
+    }
+    get redirect() {
+      return this.#redirect;
+    }
+    get integrity() {
+      this.#check();
+      return "";
+    }
+    get keepalive() {
+      this.#check();
+      return false;
+    }
+    get isReloadNavigation() {
+      this.#check();
+      return false;
+    }
+    get isHistoryNavigation() {
+      this.#check();
+      return false;
+    }
+    get signal() {
+      return this.#signal;
+    }
+    get duplex() {
+      this.#check();
+      return "half";
+    }
+    get body() {
+      this.#check();
+      return null;
+    }
+    get bodyUsed() {
+      return this.#body.used;
+    }
+    clone() {
+      const body = cloneRecord(this.#body);
+      const copy = new Request(internal);
+      copy.#method = this.#method;
+      copy.#url = this.#url;
+      copy.#headers = makeHeaders(headerList(this.#headers), false);
+      copy.#body = body;
+      copy.#signal = dependentOf([this.#signal]);
+      copy.#redirect = this.#redirect;
+      return copy;
+    }
+    arrayBuffer() {
+      return consume(() => this.#body, arrayBuffer);
+    }
+    blob() {
+      return unsupported(() => this.#body, "Blob");
+    }
+    bytes() {
+      return consume(() => this.#body, bytesOfBody);
+    }
+    formData() {
+      return unsupported(() => this.#body, "FormData");
+    }
+    json() {
+      return consume(() => this.#body, json);
+    }
+    text() {
+      return consume(() => this.#body, text);
+    }
+    static {
+      requestOf = (request) => {
+        const body = request.#body;
+        return {
+          __proto__: null,
+          url: request.#url,
+          method: request.#method,
+          headers: headerList(request.#headers),
+          body,
+          signal: request.#signal,
+          redirect: request.#redirect,
+        };
+      };
+    }
+  }
+
+  // The status codes whose responses have no body.
+  const nullBody = (status) =>
+    status === 101 ||
+    status === 103 ||
+    status === 204 ||
+    status === 205 ||
+    status === 304;
+  // WebIDL unsigned short.
+  const unsignedShort = (value) => {
+    const number = +value;
+    if (notANumber(number) || number === Infinity || number === -Infinity)
+      return 0;
+    const whole = number - (number % 1);
+    return ((whole % 65536) + 65536) % 65536;
+  };
+  // A reason phrase: tab, space, visible ASCII and bytes from 0x80.
+  const reasonPhrase = (value) => {
+    const text = byteString(value);
+    for (let index = 0; index < text.length; index++) {
+      const code = apply(charCode, text, [index]);
+      if (code !== 9 && (code < 0x20 || code === 0x7f))
+        throw new TypeErrorType("Invalid statusText");
+    }
+    return text;
+  };
+  let networkResponse, initialize;
+
+  class Response {
+    #type = "default";
+    #url = "";
+    #redirected = false;
+    #status = 200;
+    #statusText = "";
+    #headers;
+    #body;
+    constructor(body = null, init = undefined) {
+      // The other fields of an error, a network response or a clone are set by them.
+      if (body === internal) return;
+      initialize(this, init, body === null ? null : extract(body));
+    }
+    #check() {}
+    static error() {
+      const response = new Response(internal);
+      response.#type = "error";
+      response.#status = 0;
+      response.#headers = makeHeaders([], true);
+      response.#body = bodyRecord(null);
+      return response;
+    }
+    static json(data, init = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "Response.json");
+      const text = stringifyJson(data);
+      if (text === undefined)
+        throw new TypeErrorType("The data cannot be serialised as JSON");
+      const response = new Response(internal);
+      initialize(response, init, [encoded(text), "application/json"]);
+      return response;
+    }
+    get type() {
+      return this.#type;
+    }
+    get url() {
+      return this.#url;
+    }
+    get redirected() {
+      return this.#redirected;
+    }
+    get status() {
+      return this.#status;
+    }
+    get ok() {
+      return this.#status >= 200 && this.#status <= 299;
+    }
+    get statusText() {
+      return this.#statusText;
+    }
+    get headers() {
+      return this.#headers;
+    }
+    get body() {
+      this.#check();
+      return null;
+    }
+    get bodyUsed() {
+      return this.#body.used;
+    }
+    clone() {
+      const record = cloneRecord(this.#body);
+      const copy = new Response(internal);
+      copy.#type = this.#type;
+      copy.#url = this.#url;
+      copy.#redirected = this.#redirected;
+      copy.#status = this.#status;
+      copy.#statusText = this.#statusText;
+      copy.#headers = makeHeaders(
+        headerList(this.#headers),
+        this.#type !== "default",
+      );
+      copy.#body = record;
+      return copy;
+    }
+    arrayBuffer() {
+      return consume(() => this.#body, arrayBuffer);
+    }
+    blob() {
+      return unsupported(() => this.#body, "Blob");
+    }
+    bytes() {
+      return consume(() => this.#body, bytesOfBody);
+    }
+    formData() {
+      return unsupported(() => this.#body, "FormData");
+    }
+    json() {
+      return consume(() => this.#body, json);
+    }
+    text() {
+      return consume(() => this.#body, text);
+    }
+    static {
+      // The Fetch standard's "initialize a response", with the extracted body or null.
+      initialize = (response, init, extracted) => {
+        const options = dictionary(init, "init");
+        const headers = options.headers,
+          status = options.status,
+          statusText = options.statusText;
+        const code = status === undefined ? 200 : unsignedShort(status);
+        if (code < 200 || code > 599)
+          throw new RangeErrorType(
+            "The status must be in the range 200 to 599",
+          );
+        response.#status = code;
+        response.#statusText =
+          statusText === undefined ? "" : reasonPhrase(statusText);
+        response.#headers = new Headers();
+        if (headers !== undefined) fill(response.#headers, headers);
+        if (extracted !== null) {
+          if (nullBody(code))
+            throw new TypeErrorType(
+              `A response with status ${code} cannot have a body`,
+            );
+          withType(response.#headers, extracted[1]);
+        }
+        response.#body = bodyRecord(extracted === null ? null : extracted[0]);
+      };
+      // A response from the network: `result` is the native one, own data throughout.
+      networkResponse = (result) => {
+        const response = new Response(internal);
+        response.#type = "basic";
+        response.#url = result.url;
+        response.#redirected = result.redirected;
+        response.#status = result.status;
+        const flat = result.headers,
+          list = [];
+        for (let index = 0; index < flat.length; index += 2)
+          append(list, [flat[index], flat[index + 1]]);
+        response.#headers = makeHeaders(list, true);
+        response.#body = bodyRecord(new Uint8ArrayType(result.body));
+        return response;
+      };
+    }
+  }
+
+  // Requests are rejected as the standard rejects them, settling exactly once: with the
+  // signal's reason as soon as it aborts, with the response, or with a TypeError that
+  // carries the native code.
+  const { fetch } = {
+    fetch(input, init = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      const count = arguments.length;
+      return new PromiseType((resolve, reject) => {
+        required(count, 1, "fetch");
+        const request = requestOf(new Request(input, init));
+        const signal = request.signal;
+        if (abortedOf(signal)) return reject(reasonOf(signal));
+        // The request is fetch's own, so nothing reads its body again; dropping the bytes
+        // lets a large body go while the request is in flight.
+        const record = request.body;
+        const body = record.bytes;
+        record.bytes = null;
+        const headers = [];
+        for (let index = 0; index < request.headers.length; index++) {
+          append(headers, request.headers[index][0]);
+          append(headers, request.headers[index][1]);
+        }
+        let sent;
+        try {
+          sent = send({
+            url: request.url,
+            method: request.method,
+            headers,
+            body,
+            redirect: request.redirect,
+          });
+        } catch (error) {
+          return reject(failure(error));
+        }
+        const token = sent[0];
+        let settled = false;
+        const abort = () => {
+          settled = true;
+          cancel(token);
+          reject(reasonOf(signal));
+        };
+        follow(signal, abort);
+        const settle = (convert, finish) => (value) => {
+          if (settled) return;
+          settled = true;
+          unfollow(signal, abort);
+          try {
+            finish(convert(value));
+          } catch (error) {
+            reject(error);
+          }
+        };
+        apply(then, sent[1], [
+          settle(networkResponse, resolve),
+          settle(failure, reject),
+        ]);
+      });
+    },
+  };
+
   finish(Event, "Event");
   finish(EventTarget, "EventTarget");
   finish(AbortSignal, "AbortSignal");
@@ -1089,4 +1958,12 @@
   finish(URLSearchParams, "URLSearchParams");
   finish(TextEncoder, "TextEncoder");
   finish(TextDecoder, "TextDecoder");
+  finish(Headers, "Headers");
+  finish(Request, "Request");
+  finish(Response, "Response");
+  define(globalThis, "fetch", {
+    value: fetch,
+    writable: true,
+    configurable: true,
+  });
 };

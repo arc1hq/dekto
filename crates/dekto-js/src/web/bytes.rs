@@ -51,13 +51,6 @@ pub(crate) enum BytesError {
 /// [`BytesError::NotBytes`] for any other value or a detached or out-of-bounds view,
 /// [`BytesError::TooLarge`] over `limit`, and [`BytesError::Engine`] when the engine
 /// failed while the value was inspected.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "fetch's request bodies are the first caller; until then only tests are"
-    )
-)]
 pub(crate) fn copy_bytes(
     keys: &Keys,
     value: &Value<'_>,

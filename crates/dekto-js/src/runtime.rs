@@ -188,9 +188,6 @@ pub(super) fn run(
         sink: sink.as_ref(),
         shutdown,
     };
-    // Test builds only: the request primitive as a global, until the prelude receives it.
-    #[cfg(test)]
-    let _http_keys = expose_http(&context, &state, &options.http)?;
     let installing = super::host::Installing {
         options,
         updates: &inbox.updates,
@@ -262,31 +259,6 @@ pub(super) fn run(
     }
     drop(control);
     Ok(state.reason())
-}
-
-/// Defines the session's request primitive as the global `__dektoHttpTest`, `{send,
-/// cancel}`, when `http` asks for it, and returns the keys its functions hold weakly. Test
-/// builds only: in production the primitive is reachable only through the prelude.
-#[cfg(test)]
-fn expose_http(
-    context: &Context,
-    state: &Rc<Session>,
-    http: &super::NativeHttp,
-) -> rquickjs::Result<Option<Rc<super::session::http_calls::HttpKeys>>> {
-    if !http.exposed {
-        return Ok(None);
-    }
-    context.with(|ctx| {
-        let functions = super::session::http_calls::functions(&ctx, state, http)?;
-        let primitive = rquickjs::Object::new(ctx.clone())?;
-        crate::properties::define_own(&primitive, "send", functions.send)?;
-        crate::properties::define_own(&primitive, "cancel", functions.cancel)?;
-        ctx.globals().prop(
-            "__dektoHttpTest",
-            rquickjs::object::Property::from(primitive).configurable(),
-        )?;
-        Ok(Some(functions.keys))
-    })
 }
 
 /// The run's session, whose service, module and HTTP replies arrive in `inbox`.

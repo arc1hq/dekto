@@ -305,6 +305,7 @@ mod uncaught;
 mod unsafe_scope;
 mod updates;
 mod watchdog;
+mod web_fetch;
 mod web_globals;
 mod web_text;
 mod web_url;

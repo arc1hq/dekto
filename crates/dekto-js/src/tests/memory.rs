@@ -479,19 +479,21 @@ fn mounting_rows_that_fill_the_heap_stops_the_session() -> TestResult {
 #[test]
 fn stopping_a_bundle_that_swallows_exhaustion_on_a_full_heap_returns() -> TestResult {
     // The heap is retained to its last object; the loop then retries an allocation and
-    // swallows every failure. Without headroom the engine's interrupt is a catchable
-    // `null`. QuickJS checks for interrupts on calls and backward jumps, once every
-    // 10,000 checks: here the inner back edge sits inside the outer `try`, and after
-    // any interrupt the count lands on the `grow()` call, inside the inner `try`, so
-    // no interrupt escapes and the drop below never returns. The watchdog may stop the
-    // loop before the drop does; either stop needs the reserve.
+    // swallows every failure. The first failure frees a 64 KiB spare so the commit that
+    // tells the test the heap filled always has room, whatever the prelude left in the
+    // heap's layout; the loop then fills that space too. Without headroom the engine's
+    // interrupt is a catchable `null`. QuickJS checks for interrupts on calls and
+    // backward jumps, once every 10,000 checks: here the inner back edge sits inside the
+    // outer `try`, and after any interrupt the count lands on the `grow()` call, inside
+    // the inner `try`, so no interrupt escapes and the drop below never returns. The
+    // watchdog may stop the loop before the drop does; either stop needs the reserve.
     let source = format!(
         "__dekto.acknowledge({{version:{version}}});\
          const full={{version:{version},ops:[]}};\
-         let head=null,told=false;\
+         let head=null,told=false,spare=new ArrayBuffer(65536);\
          const grow=()=>{{head={{next:head}}}};\
          for(;;){{try{{for(;;){{try{{grow()}}catch(_){{\
-           if(!told){{told=true;__dekto.commit(full)}}}}}}}}catch(_){{}}}}",
+           if(!told){{told=true;spare=null;__dekto.commit(full)}}}}}}}}catch(_){{}}}}",
         version = dekto_core::PROTOCOL_VERSION
     );
     let (sender, receiver) = mpsc::channel();

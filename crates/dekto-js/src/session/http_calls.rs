@@ -23,14 +23,16 @@ use std::sync::Arc;
 use dekto_core::HostApiError;
 use dekto_core::http::{
     Header, HeaderList, HeaderName, HeaderValue, HttpError, HttpRequest, HttpResponse, HttpUrl,
-    MAX_IN_FLIGHT, MAX_METHOD_BYTES, MAX_REQUEST_BYTES_IN_FLIGHT, MAX_REQUEST_HEADER_BYTES,
-    MAX_REQUEST_HEADERS, MAX_URL_BYTES, Method, RedirectMode, RequestBody,
+    MAX_IN_FLIGHT, MAX_METHOD_BYTES, MAX_REQUEST_BODY_BYTES, MAX_REQUEST_BYTES_IN_FLIGHT,
+    MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS, MAX_URL_BYTES, Method, RedirectMode,
+    RequestBody,
 };
 use rquickjs::{Atom, Ctx, Filter, Function, Object, Persistent, Value};
 
 use super::{AlertResolvers, Ordering, Phase, ServiceKeys, Session, out_of_memory};
 use crate::http::{Completion, HttpBusy, HttpHost, HttpLane, HttpReply, HttpTicket, HttpToken};
 use crate::properties::define_own;
+use crate::web::bytes::{BytesError, copy_bytes};
 
 /// The longest `redirect` value, `"follow"` and `"manual"`.
 const MAX_REDIRECT_MODE_BYTES: usize = 6;
@@ -39,6 +41,11 @@ const MAX_REDIRECT_MODE_BYTES: usize = 6;
 /// bundle that later replaces a global or patches a prototype cannot change them.
 pub(crate) struct HttpKeys {
     service: ServiceKeys,
+    /// What request bodies are copied with.
+    bytes: crate::web::Keys,
+    /// The `%TypedArray%.prototype.byteLength` getter as a plain function: a `Uint8Array`'s
+    /// current length, which tells a body over its own limit from one over the session's.
+    view_length: Persistent<Function<'static>>,
     url: Persistent<Atom<'static>>,
     method: Persistent<Atom<'static>>,
     headers: Persistent<Atom<'static>>,
@@ -51,8 +58,14 @@ impl HttpKeys {
         let atom = |name: &str| -> rquickjs::Result<Persistent<Atom<'static>>> {
             Ok(Persistent::save(ctx, Atom::from_str(ctx.clone(), name)?))
         };
+        let view_length = ctx.eval::<Function, _>(
+            "Function.prototype.call.bind(Object.getOwnPropertyDescriptor(
+                 Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get)",
+        )?;
         Ok(Self {
             service: ServiceKeys::new(ctx)?,
+            bytes: crate::web::Keys::new(ctx)?,
+            view_length: Persistent::save(ctx, view_length),
             url: atom("url")?,
             method: atom("method")?,
             headers: atom("headers")?,
@@ -84,10 +97,6 @@ fn throw_http(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {
 /// The request primitive for the prelude, and the keys its closures hold weakly: the
 /// caller keeps `keys` alive for the session, as the host keeps its service keys, so no
 /// reference cycle runs through the engine.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the web prelude (net-5b) is installed with these")
-)]
 pub(crate) struct HttpFunctions<'js> {
     /// `send(parts) -> [token, promise]`.
     pub(crate) send: Function<'js>,
@@ -98,10 +107,6 @@ pub(crate) struct HttpFunctions<'js> {
 }
 
 /// Builds the request primitive of `state`'s session, submitting to `http`'s host.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the web prelude (net-5b) is installed with these")
-)]
 pub(crate) fn functions<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<Session>,
@@ -366,7 +371,7 @@ fn decode(
         keys,
     )?)?;
     let headers = headers(read(&object, &keys.headers)?, keys)?;
-    let body = body(read(&object, &keys.body)?, calls)?;
+    let body = body(&read(&object, &keys.body)?, keys, calls)?;
     let body_bytes = body.as_ref().map_or(0, |body| body.as_bytes().len());
     // A mode name longer than every valid one is not one, however long it is.
     let redirect = string(
@@ -468,48 +473,53 @@ fn headers(value: Value<'_>, keys: &HttpKeys) -> Result<HeaderList, HttpError> {
     Ok(list)
 }
 
-/// The body: `null` for none, or the bytes of a `Uint8Array` view or an `ArrayBuffer`.
-fn body(value: Value<'_>, calls: &HttpCalls) -> Result<Option<RequestBody>, HttpError> {
-    let invalid = || HttpError::InvalidArgument;
+/// The body: `null` for none, or a copy of the bytes of an `ArrayBuffer` or of those a
+/// `Uint8Array` views now. A body over [`RequestBody::check_len`] is refused `too_large`,
+/// and one over what `calls` may still hold `busy`, both before anything is allocated.
+fn body(
+    value: &Value<'_>,
+    keys: &HttpKeys,
+    calls: &HttpCalls,
+) -> Result<Option<RequestBody>, HttpError> {
     if value.is_null() {
         return Ok(None);
     }
-    // Checked before any other object operation, so no trap of a proxy runs.
-    if value.is_proxy() {
-        return Err(invalid());
+    let held = MAX_REQUEST_BYTES_IN_FLIGHT.saturating_sub(calls.body_bytes.get());
+    let limit = MAX_REQUEST_BODY_BYTES.min(held);
+    match copy_bytes(&keys.bytes, value, limit) {
+        Ok(bytes) => RequestBody::new(bytes).map(Some),
+        Err(BytesError::TooLarge { .. }) if limit < MAX_REQUEST_BODY_BYTES => {
+            RequestBody::check_len(length(value, keys)?)?;
+            Err(HttpError::Busy)
+        }
+        Err(BytesError::TooLarge { .. }) => Err(HttpError::TooLarge),
+        // After an engine error its exception stays pending, so the caller's heap policy
+        // sees it.
+        Err(BytesError::NotBytes | BytesError::Engine(_)) => Err(HttpError::InvalidArgument),
     }
-    let object = value.into_object().ok_or_else(invalid)?;
-    let bytes = if let Some(view) = object.as_typed_array::<u8>() {
-        let length = probed(object.ctx(), view.as_raw())?.map(std::ptr::NonNull::len);
-        copy(view.as_object(), length, calls)?
-    } else if let Some(buffer) = object.as_array_buffer().cloned() {
-        let view = rquickjs::TypedArray::<u8>::from_arraybuffer(buffer).map_err(|_| invalid())?;
-        let length = probed(object.ctx(), view.as_raw())?.map(std::ptr::NonNull::len);
-        copy(view.as_object(), length, calls)?
-    } else {
-        return Err(invalid());
-    };
-    RequestBody::new(bytes).map(Some)
 }
 
-/// The bytes of a `Uint8Array` view of `length` bytes (`None` once detached), read one
-/// element at a time: an integer-indexed read runs no JS, and safe Rust has no other way
-/// to copy them. The length is held to [`RequestBody::check_len`], then to what the
-/// session may still hold, before anything is allocated.
-fn copy(view: &Object<'_>, length: Option<usize>, calls: &HttpCalls) -> Result<Vec<u8>, HttpError> {
-    let length = length.ok_or(HttpError::InvalidArgument)?;
-    RequestBody::check_len(length)?;
-    if length > MAX_REQUEST_BYTES_IN_FLIGHT.saturating_sub(calls.body_bytes.get()) {
-        return Err(HttpError::Busy);
+/// The byte length of `value`, a body [`copy_bytes`] has just found to be a buffer or a
+/// `Uint8Array` that is not detached: the captured builtin getter runs no bundle code.
+fn length(value: &Value<'_>, keys: &HttpKeys) -> Result<usize, HttpError> {
+    let invalid = || HttpError::InvalidArgument;
+    let object = value.as_object().ok_or_else(invalid)?;
+    if object.as_typed_array::<u8>().is_none() {
+        let buffer = rquickjs::ArrayBuffer::from_object(object.clone());
+        return probed(object.ctx(), buffer.and_then(|buffer| buffer.as_raw()))?
+            .map(std::ptr::NonNull::len)
+            .ok_or_else(invalid);
     }
-    let mut bytes = Vec::with_capacity(length);
-    for index in (0_u32..).take(length) {
-        bytes.push(
-            view.get::<_, u8>(index)
-                .map_err(|_| HttpError::InvalidArgument)?,
-        );
-    }
-    Ok(bytes)
+    let length: Value = keys
+        .view_length
+        .clone()
+        .restore(object.ctx())
+        .and_then(|function| function.call((value.clone(),)))
+        .map_err(|_| invalid())?;
+    length
+        .as_int()
+        .and_then(|length| usize::try_from(length).ok())
+        .ok_or_else(invalid)
 }
 
 /// What an rquickjs buffer probe found. A probe that finds nothing (a detached buffer)

@@ -15,6 +15,8 @@ pub(super) struct Control {
     _service_keys: Rc<crate::session::ServiceKeys>,
     // The web helpers' intrinsics, held the same way and dropped with the session.
     _web_keys: Rc<crate::web::Keys>,
+    // What fetch's request primitive was built with, held the same way.
+    _http_keys: Rc<crate::session::http_calls::HttpKeys>,
 }
 
 /// What the host is installed from, before the bundle runs.
@@ -115,7 +117,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "storage", storage)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
-        let web_keys = web_globals(&ctx)?;
+        let web = web_globals(&ctx, state, &options.http)?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
         eval.strict = false;
@@ -128,21 +130,60 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         Ok(Control {
             object: Persistent::save(&ctx, control),
             _service_keys: services.keys,
-            _web_keys: web_keys,
+            _web_keys: web.keys,
+            _http_keys: web.http_keys,
         })
     })
 }
 
-/// Evaluates `web.js` with the native web helpers, after `host.js` (its timers and
-/// `performance.now`) and before the bundle, and returns the keys the helpers hold weakly.
-/// The helpers stay in the prelude's closure: they are never on `globalThis` or `__dekto`.
-fn web_globals(ctx: &Ctx<'_>) -> rquickjs::Result<Rc<crate::web::Keys>> {
+/// What the web globals' native functions hold weakly, kept for the session.
+struct WebKeys {
+    keys: Rc<crate::web::Keys>,
+    http_keys: Rc<crate::session::http_calls::HttpKeys>,
+}
+
+/// Evaluates `web.js` with the native web helpers and fetch's request primitive, after
+/// `host.js` (its timers and `performance.now`) and before the bundle. The helpers, `send`
+/// and `cancel` stay in the prelude's closure: they are never on `globalThis` or `__dekto`.
+fn web_globals(
+    ctx: &Ctx<'_>,
+    state: &Rc<Session>,
+    http: &crate::NativeHttp,
+) -> rquickjs::Result<WebKeys> {
     let helpers = crate::web::install(ctx)?;
+    let request = crate::session::http_calls::functions(ctx, state, http)?;
+    #[cfg(test)]
+    expose_http(ctx, http, &request)?;
     let mut eval = rquickjs::context::EvalOptions::default();
     eval.filename = Some("dekto:web".into());
     let prelude: Function = ctx.eval_with_options(include_str!("web.js"), eval)?;
-    prelude.call::<_, ()>((helpers.object,))?;
-    Ok(helpers.keys)
+    prelude.call::<_, ()>((helpers.object, request.send, request.cancel))?;
+    Ok(WebKeys {
+        keys: helpers.keys,
+        http_keys: request.keys,
+    })
+}
+
+/// Test builds only, when `http` asks for it: the request primitive the prelude receives
+/// is also the global `__dektoHttpTest`, `{send, cancel}`, for the tests of what native
+/// refuses that the prelude never sends. In production it is reachable only through the
+/// prelude.
+#[cfg(test)]
+fn expose_http<'js>(
+    ctx: &Ctx<'js>,
+    http: &crate::NativeHttp,
+    request: &crate::session::http_calls::HttpFunctions<'js>,
+) -> rquickjs::Result<()> {
+    if !http.exposed {
+        return Ok(());
+    }
+    let primitive = Object::new(ctx.clone())?;
+    define_own(&primitive, "send", request.send.clone())?;
+    define_own(&primitive, "cancel", request.cancel.clone())?;
+    ctx.globals().prop(
+        "__dektoHttpTest",
+        rquickjs::object::Property::from(primitive).configurable(),
+    )
 }
 
 /// The `schedule` and `clear` functions `host.js` builds the timer globals from.
