@@ -2,7 +2,7 @@
 //! on, called through the object `web::install` returns, as the prelude will call them.
 
 use crate::web::{MAX_TEXT_BYTES, MAX_URL_BYTES};
-use rquickjs::{Context, Ctx, Function, Runtime};
+use rquickjs::{Context, Ctx, Function, Persistent, Runtime};
 use serde_json::{Value as Json, json};
 use std::error::Error as StdError;
 
@@ -25,16 +25,19 @@ pub(super) fn with_helpers<R>(
     Ok(result)
 }
 
+/// Declares `thrown(f)`, which returns `"<constructor>: <message>"` for what `f` throws, or
+/// `"returned"`.
+const THROWN: &str = "const thrown = (f) => {
+    try { f(); return 'returned'; }
+    catch (error) { return `${error.constructor.name}: ${error.message}`; }
+};";
+
 /// Runs `body` as the body of a function of `web`, the helper object, and returns what it
-/// returns, through JSON. `thrown(f)` in `body` returns `"<constructor>: <message>"` for
-/// what `f` throws, or `"returned"`.
+/// returns, through JSON. `body` can use `thrown(f)`.
 pub(super) fn run_in(memory_bytes: usize, body: &str) -> Result<Json, Box<dyn StdError>> {
     let source = format!(
         "(web) => {{
-            const thrown = (f) => {{
-                try {{ f(); return 'returned'; }}
-                catch (error) {{ return `${{error.constructor.name}}: ${{error.message}}`; }}
-            }};
+            {THROWN}
             return JSON.stringify((() => {{ {body} }})());
         }}"
     );
@@ -44,6 +47,49 @@ pub(super) fn run_in(memory_bytes: usize, body: &str) -> Result<Json, Box<dyn St
             .call((helpers.object.clone(),))
             .map_err(|error| format!("{error}: {:?}", ctx.catch()))
     })??;
+    Ok(serde_json::from_str(&json)?)
+}
+
+/// Like [`run_in`], but `setup` first runs with no heap limit, and `body` (which sees the
+/// constants `setup` declares) then runs with the limit set to the heap the engine accounts
+/// at that point plus `headroom` bytes.
+///
+/// A fixed limit cannot test what happens at the edge of the heap: `QuickJS` checks a
+/// request against the limit but then accounts the block's usable size (`js_malloc_rt`),
+/// and the macOS allocator may serve a large request from a larger cached block (an 8 MiB
+/// string has been charged 16 MiB), depending on what other threads freed. Measuring
+/// after `setup` absorbs that for every block `setup` made, so `body` must make no large
+/// allocation before the one it expects to fail.
+pub(super) fn run_with_headroom(
+    setup: &str,
+    headroom: usize,
+    body: &str,
+) -> Result<Json, Box<dyn StdError>> {
+    let source = format!(
+        "(web) => {{
+            {THROWN}
+            {setup}
+            return () => JSON.stringify((() => {{ {body} }})());
+        }}"
+    );
+    let runtime = Runtime::new()?;
+    let context = Context::full(&runtime)?;
+    let (keys, attempt) = context.with(|ctx| -> rquickjs::Result<_> {
+        let helpers = crate::web::install(&ctx)?;
+        let function: Function = ctx.eval(source)?;
+        let attempt: Function = function.call((helpers.object,))?;
+        Ok((helpers.keys, Persistent::save(&ctx, attempt)))
+    })?;
+    let accounted = usize::try_from(runtime.memory_usage().malloc_size)?;
+    runtime.set_memory_limit(accounted + headroom);
+    let json = context.with(|ctx| -> Result<String, String> {
+        let attempt = attempt.restore(&ctx).map_err(|error| error.to_string())?;
+        attempt
+            .call(())
+            .map_err(|error| format!("{error}: {:?}", ctx.catch()))
+    })?;
+    // The helpers' keys go before the runtime, as the session drops them.
+    drop(keys);
     Ok(serde_json::from_str(&json)?)
 }
 

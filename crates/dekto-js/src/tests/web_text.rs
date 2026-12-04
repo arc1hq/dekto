@@ -1,7 +1,7 @@
 //! UTF-8 encoding and decoding for `TextEncoder`, `TextDecoder` and `Response.text()`, and
 //! the native byte view behind them and request bodies.
 
-use super::web_url::{run, run_in, with_helpers};
+use super::web_url::{run, run_in, run_with_headroom, with_helpers};
 use crate::web::MAX_TEXT_BYTES;
 use crate::web::bytes::{BytesError, copy_bytes, decode_utf8};
 use crate::web::text::{Decode, Malformed};
@@ -230,15 +230,19 @@ fn an_oversized_wide_string_is_refused_before_it_is_converted() -> super::TestRe
 }
 
 /// Converting a string the engine has no heap left for throws the engine's own out-of-memory
-/// error, which the session recognises, not a catchable error of the helper's. Here the
-/// string and its well-formed copy (8 MiB each) fit a 24 MiB heap, and its 12 MiB UTF-8
-/// conversion does not.
+/// error, which the session recognises, not a catchable error of the helper's. The 8 MiB
+/// string is one byte per code unit, so `toWellFormed` returns it without a copy and the
+/// 16 MiB UTF-8 conversion is the call's first large request, which 4 MiB of headroom
+/// refuses while leaving the engine room for its error. A wide string would not do: its
+/// well-formed copy is made inside the call, after the heap is measured, and the allocator
+/// may charge it more than it asked for, leaving no room for the error (the engine then
+/// throws `null`).
 #[test]
 fn running_out_of_heap_while_converting_keeps_the_engine_error() -> super::TestResult {
-    let result = run_in(
-        24 * 1024 * 1024,
-        "const wide = '\\u0101'.repeat(4 * 1024 * 1024);
-         return thrown(() => web.utf8Encode(wide));",
+    let result = run_with_headroom(
+        "const narrow = '\\u00e9'.repeat(8 * 1024 * 1024);",
+        4 * 1024 * 1024,
+        "return thrown(() => web.utf8Encode(narrow));",
     )?;
     assert_eq!(result, json!("InternalError: out of memory"));
     Ok(())
