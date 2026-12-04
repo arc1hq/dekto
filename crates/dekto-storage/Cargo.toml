@@ -11,5 +11,10 @@ workspace = true
 [dependencies]
 thiserror.workspace = true
 
+# The store's advisory lock, descriptor-relative opens that never follow a symlink, and
+# the plain fsync an append pays (std's `sync_all` is the full flush on macOS).
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true

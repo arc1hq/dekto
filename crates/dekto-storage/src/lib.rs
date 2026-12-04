@@ -6,12 +6,18 @@
 //! (AGENTS.md invariant 6), so any bytes give a reported [`Ending`], never a panic, and a
 //! frame applies whole or not at all. Every store is held to the `MAX_*` limits, and a call
 //! that would break one is refused with a [`StorageError`] whose code JavaScript sees.
+//!
+//! On unix, a [`Store`] owns one app's store directory under an exclusive lock: it opens
+//! and repairs the file, appends each batch of changes and compacts the file when it grows
+//! past twice the store.
 
 mod codec;
 mod error;
 mod limits;
 mod mirror;
 mod storage;
+#[cfg(unix)]
+mod store;
 
 pub use codec::{
     Change, Damage, EncodeError, Ending, FrameError, HEADER, HEADER_BYTES, MAX_PAYLOAD_BYTES, Map,
@@ -24,6 +30,11 @@ pub use limits::{
 };
 pub use mirror::{Batch, Changes, Entry, MemoryReason};
 pub use storage::{CallError, Storage, Turn};
+#[cfg(unix)]
+pub use store::{FileOperation, Opened, Repair, RepairCause, Store, StoreError, Written};
+
+#[cfg(test)]
+mod test_support;
 
 #[cfg(test)]
 mod tests;

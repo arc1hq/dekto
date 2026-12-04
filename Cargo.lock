@@ -1327,6 +1327,7 @@ name = "dekto-storage"
 version = "0.0.0"
 dependencies = [
  "proptest",
+ "rustix",
  "thiserror 2.0.21",
 ]
 
