@@ -282,6 +282,12 @@ needs the network. `codesign -dv` describes the signature on standard error; its
 `runtime`), or the command refuses. The app gets no entitlements: QuickJS-NG, the JS
 engine, compiles nothing to machine code. GPUI compiles its Metal shaders when the app
 starts; if a Developer ID signed app fails to start under the hardened runtime, report it.
+The app is not sandboxed, so `fetch` needs no network entitlement
+(`com.apple.security.network.client` applies only under App Sandbox). On macOS 15 and later
+the system may ask the user to let the app reach devices on the local network the first
+time it connects to an address there, such as an `https://` URL of another machine on the
+LAN; requests to this machine (`localhost`, 127.0.0.0/8, `[::1]`), the only ones plain
+`http://` may reach ([host-apis.md](host-apis.md#where-requests-may-go)), do not ask.
 
 A Developer ID signature alone does not let a downloaded copy past Gatekeeper: Apple must
 also notarize the app ([Notarizing](#notarizing)).

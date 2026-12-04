@@ -18,10 +18,19 @@ redirects, no proxies, no decompression, Mozilla's roots only.
 - `fetch`, `URL`, `AbortController` and their companions are a prelude the runner
   evaluates before the bundle, so app bundles pay no bytes for them.
 - Defaults: HTTPS to any host; plain `http://` only to `localhost`, 127.0.0.0/8 and
-  `[::1]`; no proxy, cookie jar or streaming bodies; gzip inflated by dekto-net; 16 MiB
-  request and response bodies; 256 requests in flight per session.
+  `[::1]`; a redirect never moves a request onto this machine (loopback, `0.0.0.0` or
+  `localhost`, however spelled, over http or https and on any port) unless the URL that
+  redirected was on this machine too; no proxy, cookie jar or streaming bodies; gzip
+  inflated by dekto-net; 16 MiB request and response bodies; 256 requests in flight per
+  session.
 - ureq's own decompression features stay off workspace-wide: features unify, and
   dekto-updates must see `Content-Encoding`. A dekto-net test pins this.
+- App traffic verifies certificates against the macOS trust store, through ureq's
+  `platform-verifier` feature (rustls-platform-verifier, SecTrust). Roots an
+  administrator or the user installed, such as an enterprise CA or a TLS-inspecting
+  proxy's root, are trusted. dekto-updates keeps Mozilla's roots: it names
+  `RootCerts::WebPki` itself, and ureq builds the platform verifier only for
+  `RootCerts::PlatformVerifier`, so the unified feature does not change its roots.
 
 ## Why
 
@@ -29,7 +38,23 @@ A second crate keeps the update client's locked-down configuration untouched whi
 traffic gets redirects and compression. Keeping the types in dekto-core keeps ring's C
 build out of every dekto-js test build. A prelude keeps the minimal app's bundle budget.
 
+Desktop apps run on enterprise networks with admin-installed CAs and TLS inspection.
+With Mozilla's roots, every app request there fails `certificate`, and nothing in the
+app can fix that. NSURLSession apps, which include React Native and Expo apps, trust
+the keychain. Updates do not need this, because a package is trusted by its Ed25519
+signature, not by TLS. SecTrust may fetch OCSP, CRL or intermediate certificate data
+outside ureq's timeouts. That happens on a dekto-net worker thread, so neither JS nor
+GPUI waits on it. The redirect rule exists because an https server must not be able to
+steer an app's request at a local service.
+
 ## What the code must keep doing
 
 Only dekto-updates and dekto-net name HTTP or TLS crates. dekto-net never turns on a ureq
-decompression feature. Every limit is a Rust constant in `dekto_core::http`.
+decompression feature. dekto-updates names its roots (`RootCerts::WebPki`) and never
+relies on ureq's default. dekto-net's `root_certs()` is the one place app traffic's
+roots are chosen. A redirect onto this machine is checked against the URL that
+redirected. Every limit is a Rust constant in `dekto_core::http`.
+
+What apps get, and every default above in detail, is in
+[host-apis.md](../host-apis.md#networking) ("Networking") and
+[host.md](../host.md#web-globals-host-interface-7).

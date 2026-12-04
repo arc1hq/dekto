@@ -7,7 +7,7 @@ to run, how a launch chooses a package and judges a trial, the layout of an upda
 the commands that build and publish packages, and how the runner launches with update
 settings and installs from a source. A source is a local directory or an `https://` URL
 that serves the same layout. Of the update path, only `dekto-updates` has network code (app
-requests go through `dekto-net`); the runner's `--update-source` takes either.
+requests go through `dekto-net`, [host-apis.md](host-apis.md#networking)); the runner's `--update-source` takes either.
 
 ## Where trust comes from
 
@@ -736,7 +736,9 @@ embedded package runs) when `HOME` cannot name it. `dekto package --embed` puts 
 Updates and rollbacks do nothing to an app's stored data ([storage.md](storage.md)): it is
 kept by app id beside `updates/`, not inside it, so a rolled-back bundle can find data its
 newer successor wrote. Version stored formats (a `schemaVersion` key, say) and read unknown
-versions defensively.
+versions defensively. An update or rollback that replaces the running session cancels
+that session's `fetch` requests, as a reload does
+([host-apis.md](host-apis.md#reloads-updates-and-quit)).
 
 With them, the bundle argument names the **embedded package**: a package directory as
 `dekto build` and `dekto publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,

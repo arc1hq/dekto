@@ -3547,7 +3547,12 @@ permission_denied, submission, open_failed, token_exhausted and denied
 code as `reason`) and module_crashed
 ([host.md](host.md#native-modules-host-interface-5)). Key-value storage adds
 storage_full, defined in dekto-js beside the module codes
-([host.md](host.md#key-value-storage-host-interface-7)). Messages are bounded
+([host.md](host.md#key-value-storage-host-interface-7)). `fetch` (host interface 7)
+rejects with a TypeError whose code is one of `dekto_core::http::HttpError::code`'s:
+timeout, connect, tls, certificate, protocol, redirect, too_large, denied, busy,
+stopped, reentrant, token_exhausted, unavailable, invalid_argument and crashed;
+`blob()` and `formData()` reject with unsupported
+([host-apis.md](host-apis.md#errors)). Messages are bounded
 and generic and never include URL or clipboard contents. Native completion rejects
 stale/duplicate IDs, mismatched result kinds and oversize text with typed reply errors
 (`HostApiReplyError`).

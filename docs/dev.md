@@ -141,7 +141,9 @@ JavaScript engine.
 | The app's stored data (`Storage`, `AsyncStorage`)                   |                                                                       |
 |                                                                     | The menu bar, window title and close button state the bundle declared |
 
-An alert or a host request of the old session gets no answer in the new one.
+An alert or a host request of the old session gets no answer in the new one. Its `fetch`
+requests are cancelled: queued ones never start and running ones have their connections
+closed, even while its JavaScript is still running.
 
 The old session's last frame stays on screen until the new one's first commit, so a reload
 shows no blank window. A bundle that shows nothing keeps the old frame for a short time

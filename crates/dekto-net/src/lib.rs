@@ -11,7 +11,9 @@
 //! no wait is unbounded.
 //!
 //! The policy ([`policy`]) admits `https://` to any host and `http://` only to loopback,
-//! and is checked again on every redirect hop. No proxy, no cookies, HTTP/1.1 only.
+//! and is checked again on every redirect hop, where a target on this machine is admitted
+//! only from a URL on this machine. Certificates are verified by the platform (`SecTrust`).
+//! No proxy, no cookies, HTTP/1.1 only.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

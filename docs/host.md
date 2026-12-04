@@ -13,12 +13,12 @@ inherited prototype setters cannot intercept their construction.
 
 - A bundle is one classic script (not an ES module), evaluated once as global code.
 - It must not assume Node or a browser. The only globals beyond the ECMAScript standard
-  library are the ones listed here. There is no `window`, `document`, `process`,
-  `require`, `module` or `navigator`.
+  library are the ones listed here and in [Environment](#environment). There is no
+  `window`, `document`, `process`, `require`, `module` or `navigator`.
 - Host interface 7 adds the web globals `Event`, `EventTarget`, `AbortController`,
   `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `fetch`,
   `Headers`, `Request` and `Response`, which `crates/dekto-js/src/web.js` defines before
-  the bundle runs.
+  the bundle runs ([Web globals](#web-globals-host-interface-7)).
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -136,8 +136,8 @@ can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
 Native turns rotate through Alert, Clipboard, Linking, environment, update status, native
-module replies and events (one queue, in the order they were posted) and ordinary events,
-skipping sources with nothing pending. At most one source is delivered per native turn,
+module replies and events (one queue, in the order they were posted), HTTP completions
+(in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. A request whose session takes no more
@@ -487,7 +487,8 @@ again. Requests of a replaced session do nothing. The wire is unchanged.
 ### Key-value storage (host interface 7)
 
 Host interface 7 is host interface 6 plus one immutable member, `storage`, which reads
-and changes the app's key-value storage, and the web globals ([Bundle](#bundle)). A
+and changes the app's key-value storage, and the web globals
+([Web globals](#web-globals-host-interface-7)). A
 runner older than 7 has no `storage` member: the `dekto` facade (`Storage`,
 `AsyncStorage`) feature-detects it and throws `unavailable` when it is missing.
 
@@ -744,9 +745,10 @@ latch of the session that made them, and nothing of a replaced session reaches a
   again with each replacement). The failed engine's commits and alerts are dropped and its
   host requests rejected. A first batch that native rejects shows its empty tree at once.
 - A JS thread that never ends delays neither a replacement nor a quit. Quit waits only for
-  the running session's thread, and then at most 200 ms for native module workers
-  ([Native modules](#native-modules-host-interface-5)); an older JS thread, and a module
-  still inside a call, end with the process.
+  the running session's thread, then at most 200 ms for native module workers
+  ([Native modules](#native-modules-host-interface-5)), then at most 200 ms for the HTTP
+  workers ([Fetch in the runner](#fetch-in-the-runner)); an older JS thread, a module still inside a
+  call and an HTTP worker inside a name lookup or a TCP connect end with the process.
 - `Observer::observe` is called on the main thread and on JS threads and must return
   promptly.
 - `dekto-runner <bundle.js>` exits 1 if its session failed, so not for an unhandled
@@ -773,8 +775,240 @@ nor the end of stdin.
 | `setImmediate(fn, ...args)` / `clearImmediate(id)`    | Runs `fn` as a task, after the current task and its microtasks.                                                                                                                                 |
 | `queueMicrotask(fn)`                                  | Standard semantics.                                                                                                                                                                             |
 | `performance.now()`                                   | Monotonic milliseconds since the runtime started, with sub-millisecond resolution.                                                                                                              |
+| `atob(data)` / `btoa(data)`                           | From the engine. Standard semantics; invalid input throws a `DOMException` named `InvalidCharacterError`.                                                                                       |
+| `DOMException`                                        | From the engine. The standard constructor `(message?, name?)`, with `name`, `message` and the legacy `code`.                                                                                    |
+| `Event`, `EventTarget`                                | Installed by the web prelude. See [Web globals](#web-globals-host-interface-7).                                                                                                                 |
+| `AbortController`, `AbortSignal`                      | Installed by the web prelude, with `AbortSignal.abort`, `.timeout` and `.any`. See [Web globals](#web-globals-host-interface-7).                                                                |
+| `URL`, `URLSearchParams`                              | Installed by the web prelude; parsing and form-urlencoding are native. See [Web globals](#web-globals-host-interface-7).                                                                        |
+| `TextEncoder`, `TextDecoder`                          | Installed by the web prelude; UTF-8 only. See [Web globals](#web-globals-host-interface-7).                                                                                                     |
+| `fetch`, `Headers`, `Request`, `Response`             | Installed by the web prelude; bodies are buffered and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).      |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
+
+## Web globals (host interface 7)
+
+A prelude in the engine crate, `crates/dekto-js/src/web.js`, runs in every session after
+the host functions and before the bundle. It installs `Event`, `EventTarget`,
+`AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`,
+`TextDecoder`, `Headers`, `Request`, `Response` and `fetch` as the web platform does:
+writable, configurable, non-enumerable properties of `globalThis`. A bundle pays no bytes
+for them. The prelude ships with the runner, so its behaviour follows the host interface,
+not the bundle. What an app sees of the network (policy, limits, error codes, redirects,
+TLS) is in [host-apis.md](host-apis.md#networking).
+
+- **Shape.** Each is a class with the standard `name`, `length`, prototype chain
+  (`AbortSignal` extends `EventTarget`) and `Symbol.toStringTag`. Prototype methods and
+  accessors are non-enumerable, as JS classes make them (WebIDL makes them enumerable; no
+  code we know of depends on that). Missing required arguments, a wrong receiver and a
+  value of the wrong type throw a `TypeError`, as WebIDL does. Instances have no own
+  properties; their state is private.
+- **Private helpers.** URL parsing and setters, form-urlencoding, UTF-8 encoding and
+  decoding, and fetch's request primitive (`send` and `cancel`) are native functions
+  passed to the prelude as arguments of its closure. They are not on `globalThis`,
+  `__dekto` or any prototype, a bundle cannot reach them through any object or stack
+  frame, and they validate everything they receive.
+- **Replacing a global.** A bundle may replace or delete any of these globals (to install
+  a mock, say). The prelude captured every builtin it uses before the bundle ran, so a
+  replaced global or a patched prototype (`Array.prototype.push`, `Function.prototype.call`,
+  the typed-array getters, `setTimeout`, `DOMException`…) does not change how the others
+  behave. The change lasts until the session ends: a reload or a new session installs fresh
+  globals.
+- **`Event`, `EventTarget`.** A minimal DOM: there is no tree, so an event's path is its
+  target. `addEventListener(type, callback, options)` takes a function or an object with
+  `handleEvent`, and `capture`, `once`, `passive` and `signal`; a duplicate (same type,
+  callback and capture) is ignored. Capturing listeners run before the others, as at a DOM
+  target. `stopPropagation`, `stopImmediatePropagation`, `preventDefault` (ignored in a
+  passive listener or for a non-cancelable event), `composedPath`, `returnValue`,
+  `cancelBubble` and `timeStamp` (`performance.now()` at construction) behave as the DOM
+  standard says. Dispatching an event that is being dispatched throws a `DOMException`
+  named `InvalidStateError`. `isTrusted` is true only for the events the prelude fires.
+  An exception a listener throws does not stop the dispatch: it is reported from a
+  microtask, under the ordinary task exception policy ([Tasks and ordering](#tasks-and-ordering)).
+- **`AbortController`, `AbortSignal`.** `new AbortSignal()` throws. `abort(reason?)`
+  aborts once; the default reason is a `DOMException` named `AbortError` ("signal is
+  aborted without reason"). Aborting runs the signal's internal steps (such as removing a
+  listener added with that `signal`), then fires a trusted `abort` event; `onabort` keeps
+  the place in the listener order where it was first set. `AbortSignal.abort(reason?)`
+  returns an aborted signal. `AbortSignal.timeout(ms)` converts `ms` as WebIDL
+  `[EnforceRange] unsigned long long` (NaN, ±Infinity, a negative number or one above
+  2^53−1 throws a `TypeError`; fractions truncate) and aborts with a `DOMException` named
+  `TimeoutError` ("signal timed out") from an ordinary `setTimeout` task, so the delay is
+  clamped like any timer's. `AbortSignal.any(signals)` returns a signal that is already
+  aborted with the first aborted signal's reason, or that aborts with the reason of the
+  first of them to abort; an `any` signal follows the sources of an `any` signal it is
+  given. Every dependent signal is marked aborted before any listener of the source runs,
+  and the source's listeners run before the dependents'. A source holds a dependent weakly
+  unless the dependent has `abort` listeners or internal steps, so a long-lived signal
+  does not keep every `any` made from it, and a dependent with listeners still fires after
+  the bundle drops it.
+- **`URL`.** `new URL(url, base?)` parses with the WHATWG URL standard; failure throws a
+  `TypeError` ("Invalid URL"). It has every standard getter and setter, `origin`,
+  `searchParams` (one object per URL, live in both directions), `toString`, `toJSON`,
+  `URL.parse` and `URL.canParse`; no `createObjectURL`. A URL is at most 32,768 UTF-8 bytes
+  (fetch's URL limit): a longer input throws a `RangeError` (and `URL.parse` returns null,
+  `URL.canParse` false), and a setter whose result would be longer is ignored, as the
+  standard's setters ignore every value they cannot use. The `href` setter throws a
+  `TypeError` for a value that does not parse, and a `RangeError` for one over the limit.
+- **`URLSearchParams`.** The constructor takes a string (one leading `?` is stripped), a
+  record, a sequence of pairs (each exactly two items, else `TypeError`) or another
+  `URLSearchParams`. `append`, `delete(name, value?)`, `get`, `getAll`, `has(name, value?)`,
+  `set`, `sort` (stable, by UTF-16 code units), `forEach`, `size`, `toString`, `entries`,
+  `keys`, `values` and `[Symbol.iterator]`; iterators are live. Names and values are
+  USVStrings: lone surrogates become U+FFFD. When the params belong to a URL, a change that
+  would make the URL longer than 32,768 bytes throws a `RangeError` and changes neither.
+  A form string of more than 16 MiB is refused with a `RangeError`.
+- **`TextEncoder`.** `encoding` is `"utf-8"`; `encode(input = "")` returns a new
+  `Uint8Array` (lone surrogates become U+FFFD). No `encodeInto`.
+- **`TextDecoder`.** UTF-8 only: the labels `utf-8`, `utf8`, `unicode-1-1-utf-8`,
+  `unicode11utf8`, `unicode20utf8` and `x-unicode20utf8`, ASCII case-insensitive and
+  trimmed of ASCII whitespace; any other label is a `RangeError`. `fatal` turns malformed
+  input into a `TypeError` ("The encoded data was not valid utf-8"); otherwise each maximal
+  ill-formed subsequence becomes one U+FFFD. One leading BOM is stripped unless
+  `ignoreBOM`. `decode(input?, {stream})` takes an `ArrayBuffer`, a `SharedArrayBuffer` or
+  any view; a detached buffer decodes as empty. With `stream: true` an incomplete trailing
+  sequence (at most 3 bytes) is held for the next call; a call without `stream` decodes
+  what is held (one U+FFFD, or a `TypeError` when fatal) and starts over. At most 16 MiB is
+  decoded per call (`RangeError` above).
+- **`Headers`.** `new Headers(init?)` takes a `Headers`, an iterable of `[name, value]`
+  pairs (each exactly two items) or a record. Names and values are WebIDL ByteStrings: a
+  code unit above U+00FF throws a `TypeError`. A name must be an HTTP token and is
+  lower-cased; a value is trimmed of tab, space, CR and LF and must then hold no NUL, CR
+  or LF (`TypeError`). `append`, `delete`, `get` (the name's values joined by `", "`, or
+  null), `getSetCookie`, `has`, `set`, `forEach`, `entries`, `keys`, `values` and
+  `[Symbol.iterator]`. Iteration is sorted by name (UTF-16 code units) and combines each
+  name's values, except that every `set-cookie` value is its own pair; iterators are live.
+  A network response's headers are immutable: changing them throws a `TypeError`. There
+  are no forbidden header names in JS: the native client owns `accept-encoding`,
+  `connection`, `content-length`, `expect`, `host`, `keep-alive`, `proxy-connection`,
+  `te`, `trailer`, `transfer-encoding` and `upgrade`, and drops them if a request sets
+  them. Native also refuses a control byte other than tab in a value (the request rejects
+  with `code: "invalid_argument"`), which the standard allows.
+- **Bodies.** A request or constructed response body is a string (sent as UTF-8, lone
+  surrogates as U+FFFD; default `Content-Type: text/plain;charset=UTF-8`), a `String`
+  object (as its string), a `URLSearchParams` (its form serialisation;
+  `application/x-www-form-urlencoded;charset=UTF-8`), an `ArrayBuffer` or any
+  `ArrayBufferView` (its bytes; no default type; a detached buffer is an empty body),
+  `null` or `undefined` (none). A number, boolean or bigint is sent as its string, as
+  WebIDL converts it. Anything else, a `SharedArrayBuffer` and views of one included, is a
+  `TypeError`: Dekto refuses an unknown object rather than send `"[object Object]"`.
+  `FormData`, `Blob` and `ReadableStream` bodies are therefore refused. A `Content-Type`
+  the app sets is kept. The bytes are copied when the `Request` or `Response` is made,
+  so changing the source afterwards changes nothing. A string or form body over 16 MiB is
+  a `TypeError` with `code: "too_large"`.
+- **Reading a body.** `text()` (UTF-8, malformed sequences as U+FFFD, one leading BOM
+  stripped), `json()` (`JSON.parse` of `text()`: invalid JSON rejects with a
+  `SyntaxError`), `arrayBuffer()` and `bytes()` (a `Uint8Array`) each return a promise and
+  read the body once: a second read rejects with a `TypeError`, and `bodyUsed` is then
+  true. A null body reads as empty every time and is never used. `blob()` and `formData()`
+  reject with a `TypeError` whose `code` is `"unsupported"`. `body` is always `null`:
+  bodies are buffered and there is no `ReadableStream`, so `response.body.getReader()`
+  throws a `TypeError`.
+- **`Request`.** `new Request(input, init?)` takes a URL string, a `URL` (its string) or
+  a `Request`. A string is parsed without a base: a relative URL is a `TypeError`
+  ("Invalid URL"), and so is a URL with a user name or password. A URL over 32,768 bytes
+  is a `TypeError` with `code: "too_large"`. `init` members: `method` (an HTTP token;
+  `DELETE`, `GET`, `HEAD`, `OPTIONS`, `POST` and `PUT` are upper-cased in any case,
+  others are kept as written; `CONNECT`, `TRACE` and `TRACK` in any case are a
+  `TypeError`), `headers`, `body` (a `GET` or `HEAD` request with a body is a
+  `TypeError`), `redirect` (`"follow"`, the default, `"error"` or `"manual"`) and `signal`
+  (an `AbortSignal` or null). Other members (`mode`, `credentials`, `cache`, `referrer`,
+  `referrerPolicy`, `integrity`, `keepalive`, `priority`, `duplex`, `window`) are
+  ignored, and the getters read the standard's defaults (`"cors"`, `"same-origin"`,
+  `"default"`, `"about:client"`, `""`, `""`, `false`, `"half"`; `destination` is `""`).
+  The request's `signal` is its own signal, which follows the one given. Made from a
+  `Request` without a new `body`, it takes that request's body, which is then used (a
+  used one is a `TypeError`); `init.headers`, if given, replaces the headers. `clone()`
+  copies the body (a used one is a `TypeError`) and follows the same signal. `url` keeps
+  a fragment; the client never sends it.
+- **`Response`.** `new Response(body?, init?)`: `status` (WebIDL `unsigned short`, then
+  200–599, else a `RangeError`; default 200), `statusText` (a reason phrase: tab, space,
+  visible ASCII and bytes from 0x80, else a `TypeError`; default `""`) and `headers`. A
+  body with status 101, 103, 204, 205 or 304 is a `TypeError`. Its headers can be changed.
+  `Response.json(data, init?)` (a `TypeError` when `JSON.stringify` gives `undefined`;
+  default `Content-Type: application/json`) and `Response.error()` (`type` `"error"`,
+  status 0, immutable headers). No `Response.redirect`. Getters: `type` (`"basic"` from
+  the network, else `"default"` or `"error"`), `url` (`""` unless from the network),
+  `redirected`, `status`, `ok` (200–299), `statusText` and `headers`. `clone()` copies the
+  body (a used one is a `TypeError`) and keeps the type, URL, status and headers.
+- **`fetch(input, init?)`.** Builds a `Request` from its arguments and returns a promise.
+  It never throws: every argument error rejects. It needs no acknowledgement and no
+  window: a bundle may fetch at module top level. The promise resolves once the whole
+  response has arrived (the body is buffered), with a `Response` whose `type` is
+  `"basic"`, `url` the final URL after redirects, `redirected` whether a redirect was
+  followed, `status` the status code, `statusText` always `""` (the client does not report
+  the reason phrase) and immutable `headers`. Repeated names stay apart, each name's
+  values in the order received; names come in the order they first appeared, with all
+  of a name's values together (`getSetCookie` returns each `set-cookie` in order; there
+  is no cookie jar). Header values reach JS one byte per code unit. A status outside 200–299 resolves; only a failure
+  rejects. With `redirect: "manual"`, a 3xx response resolves as itself (with its
+  `location` header), as in Node and Deno: there are no opaque responses. `fetch(request)`
+  uses the request's body, which is then used.
+- **Failures.** A request the client refuses or that fails rejects with a `TypeError`
+  whose message is `"Network request failed: "` and the reason (never a URL, header or
+  body), and whose own enumerable `code` is one of the codes in
+  [host-apis.md](host-apis.md#networking). A refusal at admission (`reentrant`,
+  `stopped`, `unavailable`, `busy`, `token_exhausted`, `too_large`, `invalid_argument`)
+  rejects at once; the rest reject when the client reports them.
+- **Abort.** With an aborted `signal`, `fetch` rejects with `signal.reason` and sends
+  nothing. Aborting while the request is in flight rejects the promise with
+  `signal.reason` at once, inside `abort()` (so its reactions run as microtasks after
+  it), forgets the request and cancels it in the client; a response that arrives later is
+  dropped. The default reason is a `DOMException` named `AbortError`;
+  `AbortSignal.timeout(ms)` gives one named `TimeoutError`. Aborting after the promise has
+  resolved changes nothing, since the body has already arrived. A signal used by many
+  requests keeps nothing of a request once it has settled.
+
+### What native guarantees
+
+The request primitive the prelude calls checks everything again on the JS thread, at
+admission and before anything is allocated, as module calls are checked
+([Native modules](#native-modules-host-interface-5)): exact own keys, no proxies, each
+member read once with `[[Get]]` while no borrow is held, and every cap of
+`dekto_core::http` before the bytes it bounds are copied.
+
+- At most `MAX_IN_FLIGHT` (256) requests per session are in flight, from admission until
+  JS takes the reply or the request is aborted (`busy` past that). Tokens never wrap.
+- At most `MAX_REQUEST_BYTES_IN_FLIGHT` (32 MiB) of request bodies are held per session,
+  charged before the body is copied. A body over `MAX_REQUEST_BODY_BYTES` (16 MiB) is
+  `too_large`; one that fits that cap but not what the session has left is `busy`.
+- A request body is copied once into native memory, with a borrowed view of the buffer
+  (`crates/dekto-js/src/web/bytes.rs`, the second narrow `unsafe` in dekto-js after the
+  heap probe), so a view of a resizable buffer is copied at its length when sent.
+- A response body is copied once onto the engine heap as a new `ArrayBuffer`, so the
+  heap limit bounds what a bundle keeps. The native copy is released when JS takes it.
+- Completions reach JS in completion order, one per native turn, after module replies and
+  before node events in the rotation. A completion for an aborted request is dropped,
+  never queued.
+- A fatal, a shutdown or the end of the runtime cancels every request still in flight and
+  closes the session's lane: nothing completed later reaches JS.
+
+### Fetch in the runner
+
+The runner has one HTTP client per process, `dekto_net::Client`, and gives each session
+its own `dekto_net::Owner` of it, which the session's engine receives as
+`dekto_js::Options::http`. A runner that passes none (`NativeHttp::default()`) makes every
+request reject `unavailable`.
+
+- The client runs at most `MAX_WORKERS` (6) requests at once, over all sessions and
+  hosts, on threads named `dekto-net-1` to `dekto-net-6`. They start on demand: a process
+  whose bundle never calls `fetch` starts none. The other requests wait in one queue and
+  start in submission order, whichever session submitted them.
+- Each session holds at most `MAX_UNTAKEN_BYTES` (32 MiB) of response bodies that have
+  arrived but that JS has not taken. At that mark its next request is refused `busy` and
+  its queued requests wait; other sessions' requests are not held up.
+- Abort removes a queued request, which never reaches the server, and closes a running
+  one's connection at once, unless it is still resolving the host name or connecting:
+  then the worker gets out within the 15 s connect limit.
+- A session that ends or is replaced (a `dekto dev` reload, an update replacement or
+  rollback, a window close, a quit) has its owner closed in the main-thread turn that
+  ends it, after its engine is interrupted and whether or not its JS thread ever ends:
+  queued requests never start and running ones have their connections closed. The ending
+  session's code never sees them settle. A session that fails while its engine keeps
+  running keeps `fetch` until it is replaced or the app quits.
+- On quit, after the native modules, the client stops: queued requests are dropped,
+  running ones have their connections closed, later requests are refused `busy`, and the
+  quit waits for the workers at most `dekto_net::STOP_WAIT` (200 ms). A worker inside a
+  name lookup or TCP connect is left to end with the process.
 
 ## Tasks and ordering
 
@@ -782,10 +1016,11 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
   callback, an immediate callback, or the delivery of one native message.
 - After every task, all pending microtasks (promise jobs) run to completion before the
   next task starts.
-- Node events retain EventLog ordering. Service replies, environment snapshots and update
-  statuses have no ordering fence with node input or commits and may overtake queued events.
+- Node events retain EventLog ordering. Service replies, environment snapshots, update
+  statuses and HTTP completions have no ordering fence with node input or commits and may
+  overtake queued events.
 - Native turns rotate among ready service replies, environment, update status, native
-  module replies and events, and node events, delivering at most one before draining microtasks. Timers and immediates retain
+  module replies and events, HTTP completions, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

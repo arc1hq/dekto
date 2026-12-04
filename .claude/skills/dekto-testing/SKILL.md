@@ -29,6 +29,7 @@ test files.
 | What core keeps for one element                                              | `native-node.test-helper.ts`                                                                                                       |
 | Signed update packages, a test TLS root, a loopback HTTPS server             | `dekto-updates`'s `test-support` feature (`dekto_updates::testing`)                                                                |
 | A loopback plain-HTTP server for app fetch                                   | `dekto-net`'s `test-support` feature (`dekto_net::testing::Server`)                                                                |
+| An HTTPS round trip through app fetch's agent                                | `dekto_net::Agent::with_test_root` with `dekto_updates::testing::tls::TEST_ROOT`                                                   |
 
 ## Shared fixtures
 

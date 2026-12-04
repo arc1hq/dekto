@@ -2,7 +2,8 @@
 
 Import these APIs from `dekto`. They describe the sole native startup window and
 require a protocol-v31 binary. Their familiar names do not imply full React Native
-compatibility. There is no browser `window` or `navigator`.
+compatibility. There is no browser `window` or `navigator`. `fetch` and the web globals
+around it are globals, not imports ([Networking](#networking)).
 
 ## What the `dekto` entry exports
 
@@ -378,13 +379,201 @@ A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects wit
 - `reentrant` or `stopped`, host states a running app does not meet;
 - `unavailable`: the runner is older than host interface 7, so it has no storage.
 
+## Networking
+
+```ts
+const response = await fetch("https://api.example.com/items?page=1", {
+  headers: { accept: "application/json" },
+  signal: AbortSignal.timeout(10_000),
+});
+if (!response.ok) throw new Error(`HTTP ${response.status}`);
+const items: unknown = await response.json();
+```
+
+`fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `Event`,
+`EventTarget`, `URL`, `URLSearchParams`, `TextEncoder` and `TextDecoder` are globals
+(needs host interface 7), as in a browser, and `atob`, `btoa` and `DOMException` come
+with the engine. Nothing is imported and an app's bundle pays nothing for them, so a
+library that calls the global `fetch` works unchanged. Each class's exact behaviour is in
+[host.md](host.md#web-globals-host-interface-7). `fetch` needs no window and no first
+render: a bundle may start requests at module top level. A status outside 200–299
+resolves, as in a browser; only a failure rejects.
+
+### Where requests may go
+
+- `https://` to any host.
+- `http://` only to this machine, written as `localhost`, an IPv4 address in 127.0.0.0/8
+  (`127.1` reads as `127.0.0.1`) or `[::1]`, on any port. That covers a local dev server.
+  A name that merely resolves to loopback does not count, nor do `localhost.` with a
+  trailing dot, `[::ffff:127.0.0.1]` or `0.0.0.0`. Nothing goes over the network in
+  clear text.
+- Every other scheme (`file:`, `data:`, `blob:`, `ftp:`, `ws:`, custom ones) is
+  refused.
+
+A refused URL rejects with `code: "denied"` before anything connects. A URL with a user
+name or password is a `TypeError` when the `Request` is made; credentials go in headers.
+There is no allowlist and no setting that widens or narrows this. No port is refused.
+
+### Redirects
+
+With `redirect: "follow"`, the default, the runner follows 301, 302, 303, 307 and 308
+when the response has a `Location`, at most 20 times; the 21st redirect fails `redirect`
+and is never requested. 300, 304, 305, 306 and a redirect without `Location` resolve as
+the response itself. Every target is checked against the rules above before it is
+requested, so a `Location` with a user name or password is `denied`.
+
+- A redirect never moves a request onto this machine from elsewhere: a target on this
+  machine (`localhost` or a name under it, 127.0.0.0/8, `0.0.0.0` or `[::1]`, however
+  spelled, over http or https, on any port) is `denied` unless the URL that redirected
+  was on this machine too. A public name that resolves to loopback is not caught, since
+  no name is resolved before the request.
+- 301 and 302 after a POST, and 303 after anything but GET or HEAD, continue as a GET
+  without a body, and `content-encoding`, `content-language`, `content-location` and
+  `content-type` go with the body. 307 and 308 resend the method and body.
+- A hop to another origin (scheme, host or port) drops `authorization`, `cookie` and
+  `proxy-authorization` for the rest of the chain, even back on the first origin.
+- More than one `Location`, or one that does not parse, is `protocol`; a target over
+  32,768 bytes is `too_large`.
+- `redirect: "error"` fails `redirect` on any redirect status. `redirect: "manual"`
+  resolves with the redirect response itself (its status, `location` header,
+  `redirected: false`), as Node and Deno do.
+
+`response.url` is the final URL, without a fragment, and `response.redirected` says
+whether a redirect was followed. The fragment is never sent.
+
+### What differs from a browser
+
+- **Bodies are buffered.** `fetch` resolves once the whole body has arrived, and `body`
+  is always `null`: there is no `ReadableStream`, so `response.body.getReader()` throws a
+  `TypeError`. Read with `text()`, `json()`, `arrayBuffer()` or `bytes()`. Server-sent
+  events, token-by-token LLM output and long polls wait for the body to end, or fail
+  `timeout` at the 300 s deadline. Aborting after `fetch` resolved changes nothing.
+- **No `Blob` or `FormData`.** `blob()` and `formData()` reject with `code:
+  "unsupported"`, and such a body is a `TypeError`. Build a multipart body yourself as
+  bytes. An object that is not a string, `URLSearchParams`, `ArrayBuffer` or view is a
+  `TypeError`, never sent as `"[object Object]"`.
+- **No cookie jar.** `Set-Cookie` headers are visible through
+  `response.headers.getSetCookie()`; send a `Cookie` header yourself. `credentials`,
+  `mode`, `cache` and the other browser options are accepted and ignored.
+- **No origin.** There is no CORS, no preflight, no opaque response and no forbidden
+  request header. The runner owns `accept-encoding`, `connection`, `content-length`,
+  `expect`, `host`, `keep-alive`, `proxy-connection`, `te`, `trailer`,
+  `transfer-encoding` and `upgrade`, and drops them if a request sets them.
+- **`statusText` is always `""`.** The client does not keep the reason phrase.
+- **gzip only.** Every request sends `accept-encoding: gzip`, and a response whose one
+  `Content-Encoding` is `gzip` or `x-gzip` is inflated; `content-encoding` and
+  `content-length` stay in its headers, as in a browser. Any other encoding (`br`,
+  `deflate`, a list) arrives as the server sent it.
+- **Default headers.** `user-agent` is `dekto/<version>`, the Dekto release the runner
+  was built from (an app's own runner too), which says nothing about the app, the user or
+  the machine, and `accept` is `*/*`; a request may set
+  either. A POST or PUT without a body sends `content-length: 0`.
+- **Header values** may not hold a control character other than tab; native refuses one
+  (`invalid_argument`) where browsers refuse only NUL, CR and LF.
+- **No proxy** (system or environment) and **HTTP/1.1 only**.
+- **No `XMLHttpRequest`, `WebSocket` or `EventSource`**, so a library that needs one of
+  them does not work.
+
+If your TypeScript configuration includes the DOM library, it types members Dekto does
+not have (`body` as a stream, `blob()`, `FormData`); they fail at run time as above.
+
+### Limits
+
+| Limit                                          | Value                                                                                  | Past it                      |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------- |
+| URL                                            | 32,768 UTF-8 bytes                                                                     | `too_large`                  |
+| Method                                         | 64 bytes                                                                               | `too_large`                  |
+| Request headers                                | 128, and 65,536 bytes of names and values                                              | `too_large`                  |
+| Request body                                   | 16 MiB                                                                                 | `too_large`                  |
+| Response head                                  | 65,536 bytes and 128 headers                                                           | `protocol`                   |
+| Response body, on the wire and after inflation | 16 MiB                                                                                 | `too_large`                  |
+| Requests in flight per session                 | 256                                                                                    | `busy`                       |
+| Request bodies held per session                | 32 MiB                                                                                 | `busy`                       |
+| Arrived bodies JS has not taken, per session   | 32 MiB                                                                                 | `busy`; queued requests wait |
+| Requests running at once, per process          | 6, all hosts; the rest queue in order                                                  | they wait                    |
+| Redirects                                      | 20                                                                                     | `redirect`                   |
+| Connect                                        | 15 s per name lookup and per connect with its TLS handshake                            | `timeout`                    |
+| Idle                                           | 60 s between two reads or two writes                                                   | `timeout`                    |
+| Deadline                                       | 300 s from when a worker starts the request, redirects and the last body byte included | `timeout`                    |
+
+The limits are Rust constants in `dekto_core::http`, and the six workers are
+`dekto_net::MAX_WORKERS`. A `Content-Length` over 16 MiB fails before any body byte is
+read, and a gzip body fails once it inflates past 16 MiB, so a decompression bomb costs at most 16 MiB; a body whose compressed size is over
+16 MiB fails too. A body shorter than its `Content-Length` is `protocol`. Time spent
+waiting for one of the six workers does not count towards the deadline: for a bound on
+the whole call, pass `AbortSignal.timeout(ms)` as the `signal`.
+
+### Abort
+
+With an aborted `signal`, `fetch` rejects with `signal.reason` and sends nothing.
+Aborting a request in flight rejects its promise with `signal.reason` at once, inside
+`abort()`. A queued request then never reaches the server; a running one has its
+connection closed, unless it is still looking up the host name or connecting, which ends
+within the 15 s connect limit. A POST the server already received may have had its
+effect: the app cannot learn the outcome.
+
+### Certificates
+
+HTTPS certificates are verified by macOS against the system's trust settings, so a root
+the user or an administrator installed (an enterprise CA, a TLS-inspecting proxy's root)
+is trusted. On a network that inspects TLS, a `certificate` error can come
+from that inspection. Updates do not use these roots: an update source is checked against
+Mozilla's roots and every package by its signature ([ota.md](ota.md)). macOS may fetch
+revocation data while it verifies, outside the timeouts above; that holds up one of the
+six workers, never the app's JavaScript or the window.
+
+### Reloads, updates and quit
+
+A `dekto dev` reload, an update or rollback that replaces the session, a window close and
+a quit each cancel every request of the session that ends: queued ones never start and
+running ones have their connections closed, even while its JavaScript is still running.
+That session's code never sees them settle. The next session's requests start fresh. A
+quit waits at most 200 ms for requests to stop.
+
+### Errors
+
+A request that fails rejects with a `TypeError` whose message is `"Network request
+failed: "` and a reason (never a URL, header or body), as in React Native, and whose own
+enumerable `code` is one of these:
+
+| Code                                      | Meaning for `fetch`                                                                                                                                       |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`                                 | The connect, idle or deadline limit passed.                                                                                                               |
+| `connect`                                 | The host name did not resolve, the connection was refused, or the server closed it without answering.                                                     |
+| `tls`                                     | The TLS handshake failed for a reason other than the certificate, such as a server that does not speak TLS.                                               |
+| `certificate`                             | The server's certificate did not verify.                                                                                                                  |
+| `protocol`                                | A malformed response: a bad status line or header, a status outside 100–599, a 101, a head over its limit, a truncated or corrupt body, a bad `Location`. |
+| `redirect`                                | A redirect under `redirect: "error"`, or more than 20.                                                                                                    |
+| `too_large`                               | The URL, method, headers or a body is over its limit.                                                                                                     |
+| `denied`                                  | The URL, or a redirect target, is not allowed ([Where requests may go](#where-requests-may-go)).                                                          |
+| `busy`                                    | 256 requests in flight, 32 MiB of request bodies held, or 32 MiB of arrived bodies not taken, for the session; or the runner is quitting.                 |
+| `invalid_argument`                        | A request native refuses that the JS classes let through, such as a control character in a header value.                                                  |
+| `crashed`                                 | The runner's HTTP client lost the request.                                                                                                                |
+| `unavailable`                             | The runner gave the engine no HTTP client.                                                                                                                |
+| `stopped`, `reentrant`, `token_exhausted` | Host states a running app does not meet.                                                                                                                  |
+
+An argument the JS classes refuse rejects with a `TypeError` and no `code`, as in a
+browser: a URL that does not parse ("Invalid URL"), a relative URL, a URL with
+credentials, a GET or HEAD with a body, an unknown body type. Read the `code` only when it
+is there.
+
+### Libraries
+
+Libraries that call the global `fetch`, read bodies with `text()` or `json()` and cancel
+with `AbortController` (a REST client, a GraphQL client's plain queries) need nothing
+more. Features that read `response.body` as a stream (`@defer`, multipart subscriptions,
+upload or download progress) do not work. There is no `window`, so a library that tells
+a browser from a server with `typeof window` takes its server path. TanStack Query does,
+and then uses its server defaults for retries and for how long unused data is kept: set
+`retry` and `gcTime` in the `QueryClient`'s `defaultOptions`.
+
 ## Concurrency, rates and errors
 
 Call services from handlers or effects, never during render; a `Storage` read is the
 one exception ([Storage](#storage)). All four async facades turn ordinary synchronous
-host admission throws into Promise rejections, and so do a native module's `call` and
-every `AsyncStorage` function. Catch errors and use their stable own enumerable `code`, rather
-than matching message text:
+host admission throws into Promise rejections, and so do a native module's `call`,
+every `AsyncStorage` function and `fetch`. Catch errors and use their stable own
+enumerable `code`, rather than matching message text:
 
 ```ts
 try {
@@ -408,35 +597,38 @@ consume no rate tokens; admitted failures do. A granted clipboard read consumes 
 token even though the reader remains unavailable. Sequential awaits can still hit
 `rate_limited`; JS timers cannot refill native buckets.
 
-| Code                | Meaning                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_argument`  | Wrong type, malformed text/URL, or invalid facade argument.                                                                           |
-| `too_large`         | Text or URL exceeds its byte limit.                                                                                                   |
-| `invalid_utf8`      | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                                 |
-| `busy`              | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight.                |
-| `rate_limited`      | Native rate bucket or the session open cap is exhausted.                                                                              |
-| `not_ready`         | The runtime has not acknowledged the protocol.                                                                                        |
-| `invalid_root`      | There is no sole matching startup window.                                                                                             |
-| `reentrant`         | Admission was attempted during another decode/admission.                                                                              |
-| `stopped`           | The runtime session has stopped.                                                                                                      |
-| `window_closed`     | The owning window closed while JS was still active.                                                                                   |
-| `unavailable`       | Backend/feature is unsupported, including clipboard reads after a grant, screen dimensions, and Storage on a runner built without it. |
-| `permission_denied` | Native policy denies explicit clipboard access.                                                                                       |
-| `submission`        | The bounded native command queue refused submission.                                                                                  |
-| `open_failed`       | The OS refused URL opening.                                                                                                           |
-| `token_exhausted`   | Native request identities cannot advance safely in this session.                                                                      |
-| `denied`            | Native URL policy forbids the requested open.                                                                                         |
-| `no_module`         | The runner has no native module of that name, or the module no function of that name.                                                 |
-| `module_failed`     | The native module returned its own error; `error.reason` is the module's code.                                                        |
-| `module_crashed`    | The native module panicked in this call or an earlier one, or lost the call's reply.                                                  |
-| `storage_full`      | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                          |
+| Code                                                               | Meaning                                                                                                                                                               |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_argument`                                                 | Wrong type, malformed text/URL, or invalid facade argument.                                                                                                           |
+| `too_large`                                                        | Text, URL, a request or a response exceeds its limit.                                                                                                                 |
+| `invalid_utf8`                                                     | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                                                                 |
+| `busy`                                                             | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight; for `fetch`, see [Errors](#errors).            |
+| `rate_limited`                                                     | Native rate bucket or the session open cap is exhausted.                                                                                                              |
+| `not_ready`                                                        | The runtime has not acknowledged the protocol.                                                                                                                        |
+| `invalid_root`                                                     | There is no sole matching startup window.                                                                                                                             |
+| `reentrant`                                                        | Admission was attempted during another decode/admission.                                                                                                              |
+| `stopped`                                                          | The runtime session has stopped.                                                                                                                                      |
+| `window_closed`                                                    | The owning window closed while JS was still active.                                                                                                                   |
+| `unavailable`                                                      | Backend/feature is unsupported, including clipboard reads after a grant, screen dimensions, Storage on a runner built without it, and `fetch` without an HTTP client. |
+| `permission_denied`                                                | Native policy denies explicit clipboard access.                                                                                                                       |
+| `submission`                                                       | The bounded native command queue refused submission.                                                                                                                  |
+| `open_failed`                                                      | The OS refused URL opening.                                                                                                                                           |
+| `token_exhausted`                                                  | Native request identities cannot advance safely in this session.                                                                                                      |
+| `denied`                                                           | Native URL policy forbids the requested open, or the URL `fetch` asked for.                                                                                           |
+| `no_module`                                                        | The runner has no native module of that name, or the module no function of that name.                                                                                 |
+| `module_failed`                                                    | The native module returned its own error; `error.reason` is the module's code.                                                                                        |
+| `module_crashed`                                                   | The native module panicked in this call or an earlier one, or lost the call's reply.                                                                                  |
+| `storage_full`                                                     | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                                                          |
+| `timeout`, `connect`, `tls`, `certificate`, `protocol`, `redirect` | A `fetch` failed on the network ([Errors](#errors)).                                                                                                                  |
+| `crashed`                                                          | The runner's HTTP client lost a `fetch` request.                                                                                                                      |
+| `unsupported`                                                      | `blob()` or `formData()` on a `Request` or `Response`.                                                                                                                |
 
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
 results without running JS; a catch does not revive a stopped runtime.
 
-An uncaught rejection of Clipboard, Linking, `Alert.show` or a native module's `call` is
-reported with its message and stack and the app goes on. So is a throw inside a promise
+An uncaught rejection of Clipboard, Linking, `Alert.show`, a native module's `call` or
+`fetch` is reported with its message and stack and the app goes on. So is a throw inside a promise
 callback (`.then`, an `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
