@@ -3,6 +3,8 @@ pub mod civil;
 
 pub mod editing;
 
+pub mod http;
+
 /// Native slider declarations and live state.
 pub mod slider;
 
