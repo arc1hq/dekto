@@ -23,6 +23,7 @@ import {
   checkModuleDependencies,
   checkProtocolVersion,
   checkStageIdsResolve,
+  checkStorageDependencies,
   checkTestCrateRoots,
   checkTestHooks,
   countStageTags,
@@ -54,6 +55,7 @@ const GOOD = {
     "crates/dekto-gpui     the only crate that names gpui",
     "crates/dekto-js       the only crate that names rquickjs",
     "crates/dekto-module   no engine, GPUI or dekto-core dependency",
+    "crates/dekto-storage  no UI, JS or HTTP dependency",
     "docs/decisions/       decision records",
     "docs/protocol.md      the contract",
     "```",
@@ -78,6 +80,8 @@ const GOOD = {
   "crates/dekto-js/src/lib.rs": "use rquickjs::Runtime;\n",
   "crates/dekto-module/Cargo.toml":
     '[package]\nname = "dekto-module"\n\n[dependencies]\nthiserror.workspace = true\n',
+  "crates/dekto-storage/Cargo.toml":
+    '[package]\nname = "dekto-storage"\n\n[dependencies]\nthiserror.workspace = true\n',
   "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
   "docs/protocol.md": [
     "# Dekto protocol version 3",
@@ -148,6 +152,7 @@ describe("the good tree", () => {
       "crate boundaries",
       "GPUI-free list modules",
       "dekto-module dependencies",
+      "dekto-storage dependencies",
       "file sizes",
       "dekto-gpui test hooks",
       "test crate roots",
@@ -583,6 +588,88 @@ describe("dekto-module dependencies", () => {
     delete files[manifest];
     expect(checkModuleDependencies(repoOf(files)).errors).toEqual([
       `${manifest}: missing; update MODULE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    ]);
+  });
+});
+
+describe("dekto-storage dependencies", () => {
+  const manifest = "crates/dekto-storage/Cargo.toml";
+  const head = '[package]\nname = "dekto-storage"\n\n';
+  const errorsAt = (repo) =>
+    checkStorageDependencies(repo).errors.map((error) =>
+      error.slice(0, error.indexOf(" is a ")),
+    );
+
+  it("fails on a UI, engine or dekto-core crate in any dependency table, however named", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "dekto-core.workspace = true",
+        'tree = { package = "dekto-core", version = "0.1" }',
+        "[dev-dependencies]",
+        'dekto-gpui = { path = "../dekto-gpui", features = ["test-support"] }',
+        "gpui_platform.workspace = true",
+        "[build-dependencies]",
+        'engine = { path = "../dekto-js" }',
+        'rquickjs = "0.14"',
+        "[features]",
+        'serde = ["dekto_core/serde"]',
+        "",
+      ].join("\n"),
+    });
+    expect(errorsAt(repo)).toEqual([
+      `${manifest}:6: dekto-core`,
+      `${manifest}:7: dekto-core`,
+      `${manifest}:9: dekto-gpui`,
+      `${manifest}:9: dekto-gpui`,
+      `${manifest}:10: gpui_platform`,
+      `${manifest}:12: dekto-js`,
+      `${manifest}:13: rquickjs`,
+      `${manifest}:15: dekto_core`,
+    ]);
+  });
+
+  it("fails on an HTTP or TLS crate and on dekto-updates, and says why", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "ureq.workspace = true",
+        'tls = { package = "rustls", version = "0.23" }',
+        'ring = "0.17"',
+        'webpki-roots = "1"',
+        'dekto-updates = { path = "../dekto-updates", features = ["test-support"] }',
+        "",
+      ].join("\n"),
+    });
+    expect(errorsAt(repo)).toEqual([
+      `${manifest}:6: ureq`,
+      `${manifest}:7: rustls`,
+      `${manifest}:8: ring`,
+      `${manifest}:9: webpki-roots`,
+      `${manifest}:10: dekto-updates`,
+      `${manifest}:10: dekto-updates`,
+    ]);
+    expect(checkStorageDependencies(repo).errors[0]).toBe(
+      `${manifest}:6: ureq is a dependency dekto-storage must not have (AGENTS.md Layout: no UI, JS or HTTP dependency); the runner and dekto-js share it without building dekto-core, GPUI, the engine or an HTTP stack for it`,
+    );
+  });
+
+  it("allows other crates, comments and the crate's own name", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[dependencies]\nthiserror.workspace = true # unlike dekto-core or ureq\nrustix.workspace = true\nstring-ring = "1"\nmy-dekto-js = "1"\n[dev-dependencies]\nproptest.workspace = true\n`,
+      "crates/dekto-runner/Cargo.toml":
+        '[dependencies]\ndekto-core = { path = "../dekto-core" }\n',
+    });
+    expect(checkStorageDependencies(repo).errors).toEqual([]);
+  });
+
+  it("fails when the manifest is gone", () => {
+    const files = { ...GOOD };
+    delete files[manifest];
+    expect(checkStorageDependencies(repoOf(files)).errors).toEqual([
+      `${manifest}: missing; update STORAGE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
     ]);
   });
 });

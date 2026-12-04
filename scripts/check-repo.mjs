@@ -7,8 +7,9 @@ import ts from "typescript";
 // Repository rules that no compiler or linter enforces: docs agree with the code,
 // the two engine crates stay the only ones naming their engine (AGENTS.md
 // invariants 4 and 5) and dekto-gpui's list math names neither, dekto-updates
-// stays the only crate naming an HTTP or TLS crate and dekto-module depends on no
-// engine, GPUI or dekto-core crate (AGENTS.md Layout), large files may
+// stays the only crate naming an HTTP or TLS crate, dekto-module depends on no
+// engine, GPUI or dekto-core crate and dekto-storage on none of those nor an HTTP
+// crate (AGENTS.md Layout), large files may
 // only shrink, dekto-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
@@ -885,22 +886,58 @@ const MODULE_FORBIDDEN =
 
 /** crates/dekto-module/Cargo.toml names no engine, GPUI or dekto-core crate outside comments. */
 export function checkModuleDependencies(repo) {
-  const result = {
+  return checkForbiddenDependencies(repo, {
     name: "dekto-module dependencies",
-    errors: [],
-    notices: [],
-    summary: "",
-  };
-  if (!repo.paths.includes(MODULE_MANIFEST)) {
+    manifest: MODULE_MANIFEST,
+    constant: "MODULE_MANIFEST",
+    forbidden: MODULE_FORBIDDEN,
+    rule: "no engine, GPUI or dekto-core dependency",
+    reason:
+      "an app's runner crate builds its modules against dekto-module alone",
+  });
+}
+
+// AGENTS.md Layout: dekto-storage, an app's key-value store, has no UI, JS or HTTP
+// dependency, and dekto-core counts as UI (kv stream decision 7). The runner owns the store
+// for the whole process and dekto-js reaches it through this crate, so neither builds
+// anything for it beyond what it already has. The manifest is read whole, as above. The
+// HTTP and TLS crates are E4's names, plus dekto-updates, the crate that carries them.
+const STORAGE_MANIFEST = "crates/dekto-storage/Cargo.toml";
+
+const STORAGE_FORBIDDEN = new RegExp(
+  `(?<![\\w-])(?:dekto[-_](?:core|gpui|js|updates)|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?|${HTTP_FAMILIES}(?:[-_][a-z0-9]+)*|ring)(?![\\w-])`,
+  "g",
+);
+
+/** crates/dekto-storage/Cargo.toml names no engine, GPUI, dekto-core or HTTP crate outside comments. */
+export function checkStorageDependencies(repo) {
+  return checkForbiddenDependencies(repo, {
+    name: "dekto-storage dependencies",
+    manifest: STORAGE_MANIFEST,
+    constant: "STORAGE_MANIFEST",
+    forbidden: STORAGE_FORBIDDEN,
+    rule: "no UI, JS or HTTP dependency",
+    reason:
+      "the runner and dekto-js share it without building dekto-core, GPUI, the engine or an HTTP stack for it",
+  });
+}
+
+function checkForbiddenDependencies(
+  repo,
+  { name, manifest, constant, forbidden, rule, reason },
+) {
+  const result = { name, errors: [], notices: [], summary: "" };
+  const crate = manifest.split("/")[1];
+  if (!repo.paths.includes(manifest)) {
     result.errors.push(
-      `${MODULE_MANIFEST}: missing; update MODULE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+      `${manifest}: missing; update ${constant} in scripts/check-repo.mjs if the crate moved`,
     );
     return result;
   }
-  const manifest = stripTomlComments(repo.read(MODULE_MANIFEST));
-  for (const match of manifest.matchAll(MODULE_FORBIDDEN)) {
+  const text = stripTomlComments(repo.read(manifest));
+  for (const match of text.matchAll(forbidden)) {
     result.errors.push(
-      `${MODULE_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} is a dependency dekto-module must not have (AGENTS.md Layout: no engine, GPUI or dekto-core dependency); an app's runner crate builds its modules against dekto-module alone`,
+      `${manifest}:${lineAt(text, match.index)}: ${match[0]} is a dependency ${crate} must not have (AGENTS.md Layout: ${rule}); ${reason}`,
     );
   }
   result.summary = "1 manifest";
@@ -1502,6 +1539,7 @@ export const CHECKS = [
   checkCrateBoundaries,
   checkGpuiFreeModules,
   checkModuleDependencies,
+  checkStorageDependencies,
   checkFileSizes,
   checkTestHooks,
   checkTestCrateRoots,

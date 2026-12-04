@@ -1310,6 +1310,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dekto-storage"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dekto-updates"
 version = "0.0.0"
 dependencies = [
