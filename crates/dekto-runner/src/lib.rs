@@ -16,8 +16,8 @@ mod timings;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod updates;
 pub use args::{
-    Arguments, Command, Dimension, HomeError, StoreLocation, UpdateSettings, UpdateSource,
-    UsageError,
+    Arguments, Command, DevArguments, Dimension, HomeError, StorageLocation, StorageUnavailable,
+    StoreLocation, UpdateSettings, UpdateSource, UsageError,
 };
 pub use dev::LINE_PROTOCOL;
 #[cfg(feature = "test-support")]

@@ -70,7 +70,13 @@ test("updates runs with dekto dev, and its production script sets up the update 
   const settings = resolveSettings(app, app, readConfig(app), {});
   expect(existsSync(settings.entry)).toBe(true);
   expect(settings.appId).toBe("dev.dekto.example.updates");
-  expect(runnerArguments(settings)).toEqual(["--dev", "--title", "Updates"]);
+  expect(runnerArguments(settings)).toEqual([
+    "--dev",
+    "--app",
+    "dev.dekto.example.updates",
+    "--title",
+    "Updates",
+  ]);
   expect(scriptsOf(ROOT)).toMatchObject({
     "dev:updates":
       "pnpm --filter dekto-cli build && pnpm --dir examples/updates dev",
@@ -108,6 +114,8 @@ test("native runs with dekto dev, which builds its own runner crate, and declare
     );
   expect(runnerArguments(settings)).toEqual([
     "--dev",
+    "--app",
+    "dev.dekto.example.native",
     "--title",
     "Native modules",
   ]);

@@ -272,11 +272,16 @@ function refuseMinimumAboveSize(settings: DevSettings, flags: DevFlags): void {
   }
 }
 
-/** The arguments the runner is started with. */
+/**
+ * The arguments the runner is started with. The app id names where the runner keeps the
+ * app's stored data under `dekto dev`; an app without one keeps none past the run.
+ */
 export function runnerArguments(settings: DevSettings): string[] {
-  const { title, width, height, minWidth, minHeight, titlebar } = settings;
+  const { appId, title, width, height, minWidth, minHeight, titlebar } =
+    settings;
   return [
     "--dev",
+    ...(appId === undefined ? [] : ["--app", appId]),
     ...(title === undefined ? [] : ["--title", title]),
     ...(width === undefined ? [] : ["--width", `${width}`]),
     ...(height === undefined ? [] : ["--height", `${height}`]),

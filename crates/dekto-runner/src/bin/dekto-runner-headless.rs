@@ -21,7 +21,7 @@ fn main() -> ExitCode {
         arguments.drain(..2);
     }
     let window = match Command::parse(arguments) {
-        Ok(Command::Dev(window)) => window,
+        Ok(Command::Dev(arguments)) => arguments.window,
         Ok(Command::Run(_) | Command::Version { .. }) | Err(UsageError::Help) => {
             eprintln!("only --dev runs without a window");
             return ExitCode::from(2);

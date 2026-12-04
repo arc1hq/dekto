@@ -3,7 +3,9 @@
 //! reaches a window: each ends at a launch error, a usage error, `--version`, or a signed
 //! embedded package whose bundle is not UTF-8. That the bundle then runs is tested
 //! in-process (`packaged/tests.rs`). Every run with update settings has `HOME` set to a
-//! temporary directory or removed, so no test touches the real `~/Library`.
+//! temporary directory or removed, so no test touches the real `~/Library`. The app id a
+//! launch has, and the storage directory it names, are read through the public
+//! `Packaged::arguments` without starting the runner.
 #![cfg(unix)]
 #![cfg(test)]
 use dekto_updates::testing::{TEST_APP, TestPackage, base64, test_key};
@@ -331,4 +333,52 @@ fn an_embedded_package_that_does_not_verify_is_fatal_before_any_window() {
         stderr(&output)
     );
     assert!(!store(&unsigned.0).exists());
+}
+
+/// The run `launch` describes for a `Notes.app` in `directory`, with `home` as `HOME`.
+fn packaged_run(directory: &Directory, launch: &str, home: &Path) -> dekto_runner::Arguments {
+    let executable = app(directory, Some(launch));
+    dekto_runner::Packaged::find(&[], Some(&executable))
+        .unwrap()
+        .arguments(Some(home.as_os_str()))
+        .unwrap()
+}
+
+#[test]
+fn a_packaged_app_is_its_launch_settings_app_with_or_without_updates() {
+    let _one_at_a_time = one_at_a_time();
+    let home = Path::new("/Users/someone");
+    let storage = |app: &str| {
+        dekto_runner::StorageLocation::Directory(
+            home.join("Library/Application Support")
+                .join(app)
+                .join("storage"),
+        )
+    };
+    let plain = Directory::new().unwrap();
+    let arguments = packaged_run(&plain, LAUNCH, home);
+    assert!(arguments.updates.is_none());
+    assert_eq!(
+        arguments.app().map(dekto_updates::AppId::as_str),
+        Some("com.example.notes")
+    );
+    assert_eq!(
+        arguments.storage(Some(home.as_os_str())),
+        storage("com.example.notes")
+    );
+    let key = base64(&test_key().unwrap().to_bytes());
+    let updating = Directory::new().unwrap();
+    let arguments = packaged_run(
+        &updating,
+        &format!(r#"{{"format":1,"app":"{TEST_APP}","updates":{{"key":"{key}"}}}}"#),
+        home,
+    );
+    let updates = arguments.updates.as_ref().expect("update settings");
+    assert_eq!(arguments.app(), Some(&updates.app));
+    assert_eq!(
+        arguments.app().map(dekto_updates::AppId::as_str),
+        Some(TEST_APP)
+    );
+    // Beside the update store, not inside it.
+    assert_eq!(arguments.storage(Some(home.as_os_str())), storage(TEST_APP));
 }

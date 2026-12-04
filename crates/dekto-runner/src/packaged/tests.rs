@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::ImageTestDirectory;
-use crate::{Command, UsageError};
+use crate::{Command, HomeError, UsageError};
 
 const LAUNCH: &str = r#"{"format":1,"app":"com.example.notes","window":{"title":"Notes","width":640.5,"height":480,"titlebar":"transparent:40"}}"#;
 

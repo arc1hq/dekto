@@ -343,7 +343,9 @@ so it is never shipped; it is replaced on every build.
 The app id is a reverse-DNS name such as `com.example.notes`: two or more `.`-separated
 labels of lowercase ASCII letters, digits and inner hyphens, each at most 63 characters
 and 253 in all (a DNS name's limits). Lowercase keeps one spelling per app, since the
-verifier compares the id byte for byte. `dekto dev` does not need it.
+verifier compares the id byte for byte. `dekto dev` does not need it; when it is set,
+`dekto dev` passes it to the runner as `--app`, which names the directory of the app's stored
+data ([dev.md](dev.md#the-runner)).
 
 `dekto build` refuses every asset a package cannot carry, by name: a name outside the path
 rule, two names one case-insensitive disk stores as one file, a file that is also another's
@@ -717,7 +719,11 @@ in). Any other value is a local directory, including names that only contain `:/
 on, such as `./https://x`. An empty value is refused. The command line cannot name another
 trust root or other timeouts: a release runner checks only with Mozilla's roots and the
 named limits.
-The window flags, `--timings` and `--development` work as without them. Without the three
+The window flags, `--timings` and `--development` work as without them. `--app` is a
+usage error beside them (`--app cannot be used with --update-app, which names the app
+already`): the update settings' app id is the run's, so a run has one id, and it also names
+the app's stored data, `$HOME/Library/Application Support/<app id>/storage`
+([packaging.md](packaging.md#what-it-runs)). Without the three
 flags the runner runs `<bundle.js>` exactly as before. macOS and Linux only, like the store.
 
 A packaged macOS app takes the same settings from its `launch.json` instead of flags: the

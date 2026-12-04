@@ -1,4 +1,11 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+};
+
+mod location;
+pub(crate) use location::{AppDirectory, app_directory};
+pub use location::{StorageLocation, StorageUnavailable};
 
 /// What a command line asks for.
 #[derive(Debug)]
@@ -6,7 +13,7 @@ pub enum Command {
     /// Run one bundle.
     Run(Arguments),
     /// Run the bundles that `dekto dev` names on stdin, one after another in this window.
-    Dev(dekto_gpui::Options),
+    Dev(DevArguments),
     /// Print the runner's versions.
     Version {
         /// As one line of JSON.
@@ -24,7 +31,10 @@ impl Command {
         let first = arguments.peek().ok_or(UsageError::Syntax)?;
         if first == "--dev" {
             let flags = Flags::parse(arguments.skip(1), Mode::Dev)?;
-            return Ok(Self::Dev(flags.window));
+            return Ok(Self::Dev(DevArguments {
+                window: flags.window,
+                app: flags.app,
+            }));
         }
         if first == "--version" {
             let rest: Vec<_> = arguments.skip(1).collect();
@@ -58,6 +68,31 @@ pub struct Arguments {
     /// Where updates come from and what they must match; `None` runs the bundle as given.
     /// Boxed: most runs have none, and the key is large.
     pub updates: Option<Box<UpdateSettings>>,
+    /// The app id stated apart from the update settings: `--app`'s, or a packaged app's
+    /// `launch.json` `app` when it has no `updates`. With update settings it is `None` and
+    /// their `app` is the run's id, so a run has one id; [`Arguments::app()`] reads either.
+    pub(crate) app_without_updates: Option<dekto_updates::AppId>,
+}
+
+/// What `--dev` asks for: the window, and the app the bundles `dekto dev` loads belong to.
+#[derive(Debug)]
+pub struct DevArguments {
+    /// Native window configuration.
+    pub window: dekto_gpui::Options,
+    /// `--app`'s id, which `dekto dev` passes from package.json `"dekto".app`; `None` when
+    /// it is not given.
+    pub app: Option<dekto_updates::AppId>,
+}
+
+impl DevArguments {
+    /// Where the bundles `dekto dev` loads keep the app's stored data, given the process's
+    /// `HOME`: `<home>/Library/Application Support/<app id>/storage-dev`, apart from the
+    /// packaged app's `storage`. Without `--app` there is none, whatever `home` is; with
+    /// it, a `home` that is missing, empty, not UTF-8 or not absolute names none either.
+    #[must_use]
+    pub fn storage(&self, home: Option<&OsStr>) -> StorageLocation {
+        StorageLocation::resolve(self.app.as_ref(), AppDirectory::StorageDev, home)
+    }
 }
 
 /// The native update settings, given all together or not at all, and never by a bundle:
@@ -87,7 +122,8 @@ pub enum StoreLocation {
     Unavailable(HomeError),
 }
 
-/// Why `HOME` cannot name a packaged app's update store.
+/// Why `HOME` cannot name a directory of an app's own data: a packaged app's update store,
+/// or the app's stored data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HomeError {
     /// `HOME` is not in the environment.
@@ -129,7 +165,7 @@ pub(crate) fn limits(development: bool) -> dekto_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: dekto-runner <bundle.js> [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above]\n       dekto-runner --dev [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>]\n       dekto-runner --version [--json]"
+        "usage: dekto-runner <bundle.js> [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above but --app]\n       dekto-runner --dev [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>]\n       dekto-runner --version [--json]"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -161,6 +197,12 @@ pub enum UsageError {
     /// The `--update-app` value is not an app id.
     #[error("--update-app: {0}")]
     UpdateApp(dekto_updates::AppIdError),
+    /// The `--app` value is not an app id, by the rule of `--update-app`.
+    #[error("--app: {0}")]
+    App(dekto_updates::AppIdError),
+    /// `--app` was given with update settings, whose `--update-app` already names the app.
+    #[error("--app cannot be used with --update-app, which names the app already")]
+    AppWithUpdates,
     /// The `--update-key` value is not a usable Ed25519 public key.
     #[error("--update-key: {0}")]
     UpdateKey(dekto_updates::KeyError),
@@ -200,6 +242,9 @@ impl Arguments {
             return Err(UsageError::Syntax);
         }
         let flags = Flags::parse(arguments, Mode::Run)?;
+        if flags.app.is_some() && flags.update_app.is_some() {
+            return Err(UsageError::AppWithUpdates);
+        }
         let updates = match (flags.update_app, flags.update_key, flags.update_store) {
             (None, None, None) if flags.update_source.is_some() => {
                 return Err(UsageError::SourceWithoutUpdates);
@@ -220,7 +265,29 @@ impl Arguments {
             timings: flags.timings,
             development: flags.development,
             updates,
+            app_without_updates: flags.app,
         })
+    }
+
+    /// The app the run is: the update settings' app id when there are some, otherwise
+    /// `--app`'s or a packaged app's `launch.json` `app`; `None` when nothing states one,
+    /// as for `dekto-runner <bundle.js>` alone.
+    #[must_use]
+    pub fn app(&self) -> Option<&dekto_updates::AppId> {
+        match &self.updates {
+            Some(updates) => Some(&updates.app),
+            None => self.app_without_updates.as_ref(),
+        }
+    }
+
+    /// Where the run keeps the app's stored data, given the process's `HOME`:
+    /// `<home>/Library/Application Support/<app id>/storage` for a run with an app id (a
+    /// packaged app, `--app` or `--update-app`). Without an app id there is none, whatever
+    /// `home` is; with one, a `home` that is missing, empty, not UTF-8 or not absolute
+    /// names none either.
+    #[must_use]
+    pub fn storage(&self, home: Option<&OsStr>) -> StorageLocation {
+        StorageLocation::resolve(self.app(), AppDirectory::Storage, home)
     }
 }
 
@@ -236,6 +303,7 @@ struct Flags {
     window: dekto_gpui::Options,
     timings: bool,
     development: bool,
+    app: Option<dekto_updates::AppId>,
     update_app: Option<dekto_updates::AppId>,
     update_key: Option<dekto_updates::PublicKey>,
     update_store: Option<PathBuf>,
@@ -264,14 +332,13 @@ impl Flags {
                 {
                     return Err(UsageError::DevUpdates);
                 }
+                "--app" => {
+                    let value = arguments.next().ok_or(UsageError::Syntax)?;
+                    result.app = Some(parse_app(&value).map_err(UsageError::App)?);
+                }
                 "--update-app" => {
                     let value = arguments.next().ok_or(UsageError::Syntax)?;
-                    // Text that is not UTF-8 has a byte no label allows.
-                    let text = value
-                        .to_str()
-                        .ok_or(UsageError::UpdateApp(dekto_updates::AppIdError::Label))?;
-                    result.update_app =
-                        Some(dekto_updates::AppId::new(text).map_err(UsageError::UpdateApp)?);
+                    result.update_app = Some(parse_app(&value).map_err(UsageError::UpdateApp)?);
                 }
                 "--update-key" => {
                     let value = arguments.next().ok_or(UsageError::Syntax)?;
@@ -374,6 +441,13 @@ pub(crate) enum SourceError {
     /// The value is an `https://` URL that breaks a rule of
     /// [`dekto_updates::HttpsSource::new`].
     Url(dekto_updates::UrlError),
+}
+
+/// The app id `value` names, as `--app` and `--update-app` take it. Text that is not UTF-8
+/// has a byte no label allows.
+fn parse_app(value: &OsStr) -> Result<dekto_updates::AppId, dekto_updates::AppIdError> {
+    let text = value.to_str().ok_or(dekto_updates::AppIdError::Label)?;
+    dekto_updates::AppId::new(text)
 }
 
 /// The update key `text` names, as `--update-key` and a packaged app's `updates.key` take

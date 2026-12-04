@@ -462,6 +462,17 @@ and titlebar from `launch.json`, and the default menu bar's About, Hide and Quit
 the app by launch.json `name`. Everything else is as a run with no flags: no
 `--timings`, no `--development`, and no update settings.
 
+With or without `updates`, the app id is launch.json `app`, as `--app` gives it on the
+command line. It names the directory of the app's stored data,
+
+```
+$HOME/Library/Application Support/<app id>/storage
+```
+
+beside the update store and by the same `HOME` rule (below): if `HOME` names no directory,
+the app has none. `dekto dev` uses `storage-dev` beside it instead
+([dev.md](dev.md#the-runner)), so a development run never shares the installed app's data.
+
 With `updates`, the run is the one the `--update-*` flags make
 ([ota.md](ota.md#running-with-updates)): the bundle argument is the embedded package's
 directory, `<Name>.app/Contents/Resources/dekto/package`; the app id is launch.json `app`;

@@ -29,7 +29,7 @@ pub fn main(modules: Modules) -> ExitCode {
             let started = arguments.timings.then(std::time::Instant::now);
             run(arguments, started, registered)
         }
-        Command::Dev(window) => dev(window, registered),
+        Command::Dev(arguments) => dev(arguments.window, registered),
         Command::Version { json } => version(json, registered.versions()).map(|version| {
             println!("{version}");
             Outcome::Success

@@ -1,4 +1,6 @@
 use super::*;
+use dekto_updates::AppId;
+use std::os::unix::ffi::OsStrExt;
 
 #[test]
 fn titlebar_accepted_forms_and_default() -> Result<(), UsageError> {
@@ -35,8 +37,9 @@ fn dev_takes_the_window_s_flags_and_no_others() -> Result<(), UsageError> {
     let Command::Dev(defaults) = command(&["--dev"])? else {
         panic!("--dev was asked for")
     };
-    assert_eq!(defaults.title, dekto_gpui::Options::default().title);
-    let Command::Dev(window) = command(&[
+    assert_eq!(defaults.window.title, dekto_gpui::Options::default().title);
+    assert_eq!(defaults.app, None);
+    let Command::Dev(DevArguments { window, app }) = command(&[
         "--dev",
         "--title",
         "App",
@@ -50,6 +53,7 @@ fn dev_takes_the_window_s_flags_and_no_others() -> Result<(), UsageError> {
     else {
         panic!("--dev was asked for")
     };
+    assert_eq!(app, None);
     assert_eq!(window.title, "App");
     assert_eq!(window.width.to_bits(), 320.0_f32.to_bits());
     assert_eq!(window.height.to_bits(), 240.0_f32.to_bits());
@@ -476,7 +480,7 @@ fn an_update_source_that_is_not_utf_8_is_kept_as_given() {
 fn window(arguments: &[&str]) -> Result<dekto_gpui::Options, UsageError> {
     match command(arguments)? {
         Command::Run(run) => Ok(run.window),
-        Command::Dev(window) => Ok(window),
+        Command::Dev(dev) => Ok(dev.window),
         Command::Version { .. } => panic!("a window was asked for"),
     }
 }
@@ -578,5 +582,199 @@ fn a_minimum_that_is_not_finite_positive_points_is_refused_by_its_flag() {
     assert_eq!(
         UsageError::Dimension(Dimension::MinWidth).to_string(),
         "minimum width must be finite positive points"
+    );
+}
+
+/// The run's app id for `arguments`, or the usage error.
+fn app_of(arguments: &[&str]) -> Result<Option<String>, UsageError> {
+    match command(arguments)? {
+        Command::Run(run) => Ok(run.app().map(|app| app.as_str().to_owned())),
+        Command::Dev(dev) => Ok(dev.app.map(|app| app.as_str().to_owned())),
+        Command::Version { .. } => panic!("{arguments:?} asks for a run"),
+    }
+}
+
+#[test]
+fn app_names_the_run_for_a_bundle_and_under_dev() {
+    for arguments in [
+        &["app.js", "--app", "com.example.notes"][..],
+        &["app.js", "--title", "Notes", "--app", "com.example.notes"],
+        &["--dev", "--app", "com.example.notes"],
+        &["--dev", "--app", "com.example.notes", "--width", "320"],
+    ] {
+        assert_eq!(
+            app_of(arguments),
+            Ok(Some("com.example.notes".to_owned())),
+            "{arguments:?}"
+        );
+    }
+    assert_eq!(app_of(&["app.js"]), Ok(None));
+    assert_eq!(app_of(&["--dev"]), Ok(None));
+    // With update settings the run is the app they trust.
+    let Ok(Command::Run(updating)) = with_updates(&[]) else {
+        panic!("every update flag was given")
+    };
+    assert_eq!(updating.app().map(AppId::as_str), Some("dev.dekto.test"));
+}
+
+#[test]
+fn app_takes_the_update_app_rule_and_refuses_every_other_id() {
+    let long = format!("com.{}", "a".repeat(dekto_updates::MAX_APP_ID_LENGTH));
+    for id in [
+        "",
+        "notes",
+        "Com.Example.Notes",
+        "com..example",
+        ".com.example",
+        "com.example.",
+        "com.example/notes",
+        "../com.example",
+        "com.example.-notes",
+        "com.example.notes\0",
+        "com.example.n\u{f6}tes",
+        "--title",
+        &long,
+    ] {
+        let rule = AppId::new(id).expect_err(id);
+        for mode in [&["app.js"][..], &["--dev"]] {
+            let arguments: Vec<&str> = mode.iter().copied().chain(["--app", id]).collect();
+            assert_eq!(
+                command(&arguments).err(),
+                Some(UsageError::App(rule)),
+                "{arguments:?}"
+            );
+        }
+    }
+    assert_eq!(
+        UsageError::App(dekto_updates::AppIdError::Labels).to_string(),
+        "--app: the app id needs two or more dot-separated labels, such as com.example.notes"
+    );
+    // Text that is not UTF-8 has a byte no label allows.
+    let not_utf8 = std::ffi::OsStr::from_bytes(b"com.example.\xff").to_owned();
+    for mode in ["app.js", "--dev"] {
+        assert_eq!(
+            Command::parse([mode.into(), "--app".into(), not_utf8.clone()]).err(),
+            Some(UsageError::App(dekto_updates::AppIdError::Label)),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn app_is_given_once_with_a_value_and_never_with_update_settings() {
+    for arguments in [
+        &["app.js", "--app"][..],
+        &["--dev", "--app"],
+        &["app.js", "--app", "com.example.a", "--app", "com.example.a"],
+        &["app.js", "--app", "com.example.a", "--app", "com.example.b"],
+        &["--dev", "--app", "com.example.a", "--app", "com.example.b"],
+    ] {
+        assert_eq!(
+            command(arguments).err(),
+            Some(UsageError::Syntax),
+            "{arguments:?}"
+        );
+    }
+    // One run, one id: the update settings name the app, so --app beside them is refused,
+    // even when it names the same app.
+    for id in ["dev.dekto.test", "com.example.other"] {
+        assert_eq!(
+            with_updates(&["--app", id]).err(),
+            Some(UsageError::AppWithUpdates),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        command(&[
+            "app.js",
+            "--app",
+            "dev.dekto.test",
+            "--update-app",
+            "dev.dekto.test"
+        ])
+        .err(),
+        Some(UsageError::AppWithUpdates)
+    );
+    assert!(UsageError::Syntax.to_string().contains("--app <id>"));
+}
+
+/// The storage location of `arguments`' run with `home` as `HOME`.
+fn storage_of(arguments: &[&str], home: Option<&std::ffi::OsStr>) -> StorageLocation {
+    match command(arguments).unwrap() {
+        Command::Run(run) => run.storage(home),
+        Command::Dev(dev) => dev.storage(home),
+        Command::Version { .. } => panic!("{arguments:?} asks for a run"),
+    }
+}
+
+#[test]
+fn storage_is_under_the_app_s_own_directory_with_its_own_name_under_dev() {
+    let home = Some(std::ffi::OsStr::new("/Users/someone"));
+    let directory = |path: &str| StorageLocation::Directory(std::path::PathBuf::from(path));
+    assert_eq!(
+        storage_of(&["app.js", "--app", "com.example.notes"], home),
+        directory("/Users/someone/Library/Application Support/com.example.notes/storage")
+    );
+    assert_eq!(
+        storage_of(&["--dev", "--app", "com.example.notes"], home),
+        directory("/Users/someone/Library/Application Support/com.example.notes/storage-dev")
+    );
+    let Ok(Command::Run(updating)) = with_updates(&[]) else {
+        panic!("every update flag was given")
+    };
+    assert_eq!(
+        updating.storage(home),
+        directory("/Users/someone/Library/Application Support/dev.dekto.test/storage")
+    );
+    assert_eq!(
+        storage_of(
+            &["app.js", "--app", "com.example.notes"],
+            Some("/".as_ref())
+        ),
+        directory("/Library/Application Support/com.example.notes/storage")
+    );
+}
+
+#[test]
+fn storage_is_unavailable_without_an_app_id_or_a_usable_home() {
+    let no_app = StorageLocation::Unavailable(StorageUnavailable::NoAppId);
+    // No id comes first: such a run needs no HOME.
+    for home in [Some("/Users/someone"), Some("home"), None] {
+        let home = home.map(std::ffi::OsStr::new);
+        assert_eq!(storage_of(&["app.js"], home), no_app, "{home:?}");
+        assert_eq!(storage_of(&["--dev"], home), no_app, "{home:?}");
+    }
+    for (home, error) in [
+        (None, HomeError::Unset),
+        (Some(std::ffi::OsStr::new("")), HomeError::Empty),
+        (
+            Some(std::ffi::OsStr::new("Users/someone")),
+            HomeError::Relative,
+        ),
+        (Some(std::ffi::OsStr::new("~")), HomeError::Relative),
+        (
+            Some(std::ffi::OsStr::from_bytes(b"/Users/\xff")),
+            HomeError::NotUtf8,
+        ),
+    ] {
+        let unavailable = StorageLocation::Unavailable(StorageUnavailable::Home(error));
+        for arguments in [
+            &["app.js", "--app", "com.example.notes"][..],
+            &["--dev", "--app", "com.example.notes"],
+        ] {
+            assert_eq!(
+                storage_of(arguments, home),
+                unavailable,
+                "{arguments:?} {home:?}"
+            );
+        }
+    }
+    assert_eq!(
+        StorageUnavailable::NoAppId.to_string(),
+        "the app has no app id; set \"dekto\".app in package.json, or start the runner with --app <id>"
+    );
+    assert_eq!(
+        StorageUnavailable::Home(HomeError::Unset).to_string(),
+        "HOME is not set"
     );
 }

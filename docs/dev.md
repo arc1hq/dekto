@@ -52,7 +52,7 @@ package.json holds it under `"dekto"`; every key is optional:
 
 | Key                     | Value                                                                                                                                                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app`                   | The app id updates name, such as `com.example.notes`; `dekto build` needs it                                                                                                                                                                                                    |
+| `app`                   | The app id updates name, such as `com.example.notes`; `dekto build` needs it, and `dekto dev` passes it to the runner as `--app` ([The runner](#the-runner))                                                                                                                    |
 | `entry`                 | The module to start from, relative to the app                                                                                                                                                                                                                                   |
 | `name`                  | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                                                                                                     |
 | `icon`                  | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                                                                                                    |
@@ -251,19 +251,34 @@ conditions. The versions have to be equal. An app that resolves no `dekto` is no
 This happens once, at the start.
 
 `dekto-runner --dev` takes the window options of `dekto-runner <bundle.js>`. `--timings` with
-it is a usage error (exit code 2). `dekto-runner --version [--json]` prints its versions, as
-JSON with the names that `hello` has. Both also state the runner's native modules as
-`modules`, an object `{ "<name>": <version> }` in registration order (`{}` for the stock
-runner; [host.md](host.md#native-modules-host-interface-5)). With `"dekto".native`, the
-command compares its `modules` with the `hello` line's before the first load: a module the
-runner lacks or has older than `"dekto".native` needs stops the command with 1 and a line
-that names it, as a version mismatch does. A runner that states no `modules` has none.
-Without `"dekto".native` nothing is checked. Once the `hello` is accepted, the command
-prints the runner's modules in one line, by name in byte order, such as
-`Runner modules: greeting 1, ticker 1.`; a reload does not print it again. A runner with no
-module, or with `modules` in a shape the command does not read, gets no such line, so a plain
-app's output is unchanged. The names follow the module name rule
-([native-modules.md](native-modules.md#names)), so they carry no control characters.
+it is a usage error (exit code 2). Both take `--app <id>` too, the app id by the rule of
+`--update-app` ([ota.md](ota.md#running-with-updates)), at most once; `dekto dev` passes
+`"dekto".app` as it. The app id names the directory of the app's stored data, which the
+runner reads from `HOME` alone, as a packaged app's update store
+([packaging.md](packaging.md#what-it-runs)):
+
+| Run                                                                                   | Stored data                                              |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `dekto-runner --dev --app <id>`, as `dekto dev` starts it                             | `$HOME/Library/Application Support/<app id>/storage-dev` |
+| `dekto-runner <bundle.js> --app <id>`, a run with `--update-app <id>`, a packaged app | `$HOME/Library/Application Support/<app id>/storage`     |
+| No app id, or a `HOME` that is not set, empty, not UTF-8 or not absolute              | none                                                     |
+
+A dev run has its own directory beside the packaged app's, so a development run and the
+installed app never use the same data. An app without `"dekto".app` runs with no directory.
+A runner older than `--app` stops at once with its usage line, as for `--min-width`.
+
+`dekto-runner --version [--json]` prints its versions, as JSON with the names that `hello` has.
+Both also state the runner's native modules as `modules`, an object `{ "<name>": <version> }`
+in registration order (`{}` for the stock runner;
+[host.md](host.md#native-modules-host-interface-5)). With `"dekto".native`, the command
+compares its `modules` with the `hello` line's before the first load: a module the runner lacks
+or has older than `"dekto".native` needs stops the command with 1 and a line that names it, as
+a version mismatch does. A runner that states no `modules` has none. Without `"dekto".native`
+nothing is checked. Once the `hello` is accepted, the command prints the runner's modules in
+one line, by name in byte order, such as `Runner modules: greeting 1, ticker 1.`; a reload does
+not print it again. A runner with no module, or with `modules` in a shape the command does not
+read, gets no such line, so a plain app's output is unchanged. The names follow the module name
+rule ([native-modules.md](native-modules.md#names)), so they carry no control characters.
 
 ## The app's own runner
 

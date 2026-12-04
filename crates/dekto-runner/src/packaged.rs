@@ -12,8 +12,8 @@
 //! first, and errors name the field without echoing the file's text.
 
 use crate::args::{
-    Dimension, HomeError, LAUNCH_WINDOW_KEYS, SourceError, StoreLocation, UpdateSettings,
-    UpdateSource, UsageError, parse_dimension, parse_titlebar, parse_update_key,
+    AppDirectory, Dimension, LAUNCH_WINDOW_KEYS, SourceError, StoreLocation, UpdateSettings,
+    UpdateSource, UsageError, app_directory, parse_dimension, parse_titlebar, parse_update_key,
     parse_update_source,
 };
 use crate::{Arguments, app_bundle};
@@ -72,9 +72,10 @@ impl Packaged {
 
     /// The run `launch.json` describes: its window has the settings' title, size, minimum
     /// size and titlebar, the app's name in the menu bar is the settings' `name` when they
-    /// state one, and everything else is as a run with no flags. Without `updates` the bundle
-    /// is `package/bundle.js` beside it. With `updates`, `package` is the embedded update
-    /// package, trusted for the settings' app and key, and the store is
+    /// state one, its app id ([`Arguments::app()`]) is the settings' `app`, with or without
+    /// `updates`, and everything else is as a run with no flags. Without `updates` the
+    /// bundle is `package/bundle.js` beside it. With `updates`, `package` is the embedded
+    /// update package, trusted for the settings' app and key, and the store is
     /// `<home>/Library/Application Support/<app>/updates`, where `home` is the process's
     /// `HOME`.
     ///
@@ -89,8 +90,8 @@ impl Packaged {
             updates,
         } = LaunchSettings::read(&self.resources.join(LAUNCH_SETTINGS_FILE))?;
         let package = self.resources.join("package");
-        let (bundle, updates) = match updates {
-            None => (package.join("bundle.js"), None),
+        let (bundle, updates, app_without_updates) = match updates {
+            None => (package.join("bundle.js"), None, Some(app)),
             Some(LaunchUpdates { key, source }) => {
                 let store = store_location(home, &app);
                 let settings = UpdateSettings {
@@ -99,7 +100,7 @@ impl Packaged {
                     store,
                     source,
                 };
-                (package, Some(Box::new(settings)))
+                (package, Some(Box::new(settings)), None)
             }
         };
         Ok(Arguments {
@@ -109,31 +110,16 @@ impl Packaged {
             timings: false,
             development: false,
             updates,
+            app_without_updates,
         })
     }
 }
 
 /// A packaged app's update store: `<home>/Library/Application Support/<app>/updates`, where
-/// macOS keeps an app's own data. A `home` that is missing, empty, not UTF-8 or not
-/// absolute names no store, so none is guessed: a relative one would put it wherever the
-/// process was started.
+/// macOS keeps an app's own data, by the `HOME` rule of [`app_directory`].
 fn store_location(home: Option<&OsStr>, app: &dekto_updates::AppId) -> StoreLocation {
-    let home = match home {
-        None => Err(HomeError::Unset),
-        Some(home) if home.is_empty() => Err(HomeError::Empty),
-        Some(home) => match home.to_str() {
-            None => Err(HomeError::NotUtf8),
-            Some(home) if !Path::new(home).is_absolute() => Err(HomeError::Relative),
-            Some(home) => Ok(Path::new(home)),
-        },
-    };
-    match home {
-        Ok(home) => StoreLocation::Directory(
-            home.join("Library")
-                .join("Application Support")
-                .join(app.as_str())
-                .join("updates"),
-        ),
+    match app_directory(home, app, AppDirectory::Updates) {
+        Ok(store) => StoreLocation::Directory(store),
         Err(error) => StoreLocation::Unavailable(error),
     }
 }

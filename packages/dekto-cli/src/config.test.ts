@@ -432,6 +432,7 @@ test("only what is configured becomes a runner argument", () => {
     runnerArguments(
       settings(
         {
+          appId: "com.example.notes",
           title: "A b",
           width: 640,
           height: 480.5,
@@ -444,6 +445,8 @@ test("only what is configured becomes a runner argument", () => {
     ),
   ).toEqual([
     "--dev",
+    "--app",
+    "com.example.notes",
     "--title",
     "A b",
     "--width",
@@ -462,6 +465,28 @@ test("only what is configured becomes a runner argument", () => {
     "--min-height",
     "100",
   ]);
+});
+
+test("the app id becomes --app, so the runner knows which app's data a dev run keeps", () => {
+  const config = parseConfig({ app: "com.example.notes" });
+  expect(runnerArguments(settings(config, {}))).toEqual([
+    "--dev",
+    "--app",
+    "com.example.notes",
+  ]);
+  // No flag of dekto dev names another app.
+  expect(
+    runnerArguments(settings(config, { title: "Notes", width: "320" })),
+  ).toEqual([
+    "--dev",
+    "--app",
+    "com.example.notes",
+    "--title",
+    "Notes",
+    "--width",
+    "320",
+  ]);
+  expect(runnerArguments(settings(parseConfig({}), {}))).toEqual(["--dev"]);
 });
 
 describe("the app's package.json", () => {
