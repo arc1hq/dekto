@@ -10,6 +10,8 @@
 mod codec;
 mod error;
 mod limits;
+mod mirror;
+mod storage;
 
 pub use codec::{
     Change, Damage, EncodeError, Ending, FrameError, HEADER, HEADER_BYTES, MAX_PAYLOAD_BYTES, Map,
@@ -20,6 +22,8 @@ pub use limits::{
     COMPACT_SLACK_BYTES, ENTRY_OVERHEAD_BYTES, FORMAT, MAX_CALL_BYTES, MAX_ENTRIES, MAX_FILE_BYTES,
     MAX_KEY_BYTES, MAX_PENDING_BYTES, MAX_STORE_BYTES, Usage,
 };
+pub use mirror::{Batch, Changes, Entry, MemoryReason};
+pub use storage::{CallError, Storage, Turn};
 
 #[cfg(test)]
 mod tests;
