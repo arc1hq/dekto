@@ -177,6 +177,7 @@ export const BUDGET_NAMES = [
   "serviceFacades",
   "sheet",
   "stepper",
+  "storageFacade",
   "table",
   "toolbar",
   "toolbarApp",

@@ -31,6 +31,37 @@ export type Fatal =
   | { kind: "decode"; message: string }
   | { kind: "version"; expected: number; actual: number };
 
+/** One request to the app's key-value storage; native accepts exactly these own keys. */
+export type StorageRequest =
+  | { op: "get"; keys: readonly string[] }
+  | { op: "set"; keys: readonly string[]; values: readonly string[] }
+  | { op: "remove"; keys: readonly string[] }
+  | { op: "clear" }
+  | { op: "keys" }
+  | { op: "persistent" };
+
+type StorageOp<Op extends StorageRequest["op"]> = Extract<
+  StorageRequest,
+  { op: Op }
+>;
+
+/**
+ * The app's key-value storage member, one overload per request. Every call is
+ * synchronous: it has taken effect for every later call when it returns. It throws a
+ * coded Error for every refusal and applies nothing of a refused call.
+ */
+export interface StorageMember {
+  /** The value of each key, or null for a missing one, in the order asked. */
+  (request: StorageOp<"get">): (string | null)[];
+  /** Sets each key to the value at its index; a repeated key's last value wins. */
+  (request: StorageOp<"set">): undefined;
+  (request: StorageOp<"remove"> | StorageOp<"clear">): undefined;
+  /** Every key, in code point order. */
+  (request: StorageOp<"keys">): string[];
+  /** Whether changes reach the disk; asked anew each time. */
+  (request: StorageOp<"persistent">): boolean;
+}
+
 /** Renderer session surface. A fatal failure requires a fresh runtime. */
 export interface Host {
   readonly startup: Startup;
@@ -109,6 +140,11 @@ export interface ServiceHost extends Host {
       value: NativeValue;
     }) => void,
   ): void;
+  /**
+   * Reads and changes the app's key-value storage, kept by the runner for the whole
+   * process; absent on a runner built without it.
+   */
+  storage?: StorageMember;
 }
 
 declare global {
@@ -135,4 +171,5 @@ export type HostApiErrorCode =
   | "denied"
   | "no_module"
   | "module_failed"
-  | "module_crashed";
+  | "module_crashed"
+  | "storage_full";

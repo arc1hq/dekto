@@ -164,6 +164,12 @@ export {
   type SplitViewPaneProps,
   type SplitViewProps,
 } from "./split-view.js";
+export {
+  AsyncStorage,
+  Storage,
+  type StorageError,
+  useAsyncStorage,
+} from "./storage.js";
 export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
 export { StyleSheet } from "./style.js";
 export {

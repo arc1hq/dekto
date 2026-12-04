@@ -311,11 +311,78 @@ not a `NativeValue`, `too_large` for arguments or a result over the runner's cap
 the app runs can call, including every update and every npm dependency in it: a module
 treats its arguments as untrusted.
 
+## Storage
+
+```ts
+import { useState } from "react";
+import { AsyncStorage, Storage } from "dekto";
+
+const [count, setCount] = useState(() => Number(Storage.getItem("count") ?? 0));
+// In the press handler:
+setCount(count + 1);
+Storage.setItem("count", String(count + 1));
+const draft = await AsyncStorage.getItem("draft"); // string | null
+```
+
+Each app has one key-value store that keeps strings, as React Native's AsyncStorage and
+the browser's `localStorage` do; store anything else with `JSON.stringify`. The runner
+keeps it for the whole process, so a `dekto dev` reload or an update that replaces the
+session sees every write made before it. An app that imports none of the three names
+pays nothing for them in its bundle.
+
+`Storage` is synchronous. Each call has taken effect for every later call, in this
+session and the next, when it returns:
+
+- `getItem(key)` is the stored string, or `null`.
+- `setItem(key, value)` stores `value` under `key`; `removeItem(key)` removes it (a
+  missing key is no error); `clear()` removes every key of the app.
+- `getAllKeys()` is every key, in code point order. There is no `length` or `key(index)`.
+- `persistent` says whether changes reach the disk, asked anew at each read. It is
+  `false` when the run has no app id, `HOME` cannot name a place for the store, another
+  instance of the app holds it, or a newer Dekto wrote it; changes then last only as long as the process, nothing
+  throws, and the runner prints one `[storage]` line saying why.
+
+Unlike the services, `Storage` may be read during render: it emits no work and, on a
+runner with storage, never throws for a well-formed key, so a `useState` initializer can start from a stored
+value without a first frame that shows the default. Write from handlers and effects, as
+with any side effect.
+
+`AsyncStorage` has React Native's names and results over the same data: `getItem`,
+`setItem`, `removeItem`, `getAllKeys`, `clear`, `multiGet(keys)` (each key with its
+value or `null`, in the order asked), `multiSet(pairs)` (every pair or, when the call is
+refused, none; a repeated key's last value wins) and `multiRemove(keys)`. Each is an
+`async` function, so it never throws: every refusal rejects. Porting from React Native
+changes one import line. `mergeItem`, `multiMerge`, `flushGetRequests` and the legacy
+callback arguments are left out, so code that uses them fails to compile.
+`useAsyncStorage(key)` returns `{ getItem(), setItem(value), removeItem() }` bound to
+`key`; it holds no React state and calls nothing itself.
+
+A call that returns, or an `AsyncStorage` Promise that resolves, has changed the store,
+not yet the disk: the runner writes changes shortly after, and a clean quit writes
+everything first, waiting at most 1 s. A crash loses at most the last moment of
+changes, never part of one call. A disk write that fails later is retried and reported
+on standard error, never to JS. `dekto dev` keeps a store of its own, apart from the
+installed app's.
+
+A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects with, an
+`Error` (the `StorageError` type) whose own enumerable `code` is
+([Concurrency, rates and errors](#concurrency-rates-and-errors)):
+
+- `invalid_argument`: a key or value that is not a string or holds a lone surrogate,
+  or a `multiSet` argument that is not an array of `[key, value]` arrays;
+- `too_large`: a key over 1,024 UTF-8 bytes, or over 8 MiB of keys and values in one
+  call;
+- `storage_full`: the call would take the store past 8 MiB (each entry's key and value
+  bytes plus 64) or 65,536 keys;
+- `reentrant` or `stopped`, host states a running app does not meet;
+- `unavailable`: the runner was built without storage.
+
 ## Concurrency, rates and errors
 
-Call services from handlers or effects, never during render. All four async facades
-turn ordinary synchronous host admission throws into Promise rejections, and so does a
-native module's `call`. Catch errors and use their stable own enumerable `code`, rather
+Call services from handlers or effects, never during render; a `Storage` read is the
+one exception ([Storage](#storage)). All four async facades turn ordinary synchronous
+host admission throws into Promise rejections, and so do a native module's `call` and
+every `AsyncStorage` function. Catch errors and use their stable own enumerable `code`, rather
 than matching message text:
 
 ```ts
@@ -340,27 +407,28 @@ consume no rate tokens; admitted failures do. A granted clipboard read consumes 
 token even though the reader remains unavailable. Sequential awaits can still hit
 `rate_limited`; JS timers cannot refill native buckets.
 
-| Code                | Meaning                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `invalid_argument`  | Wrong type, malformed text/URL, or invalid facade argument.                                                            |
-| `too_large`         | Text or URL exceeds its byte limit.                                                                                    |
-| `invalid_utf8`      | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                  |
-| `busy`              | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight. |
-| `rate_limited`      | Native rate bucket or the session open cap is exhausted.                                                               |
-| `not_ready`         | The runtime has not acknowledged the protocol.                                                                         |
-| `invalid_root`      | There is no sole matching startup window.                                                                              |
-| `reentrant`         | Admission was attempted during another decode/admission.                                                               |
-| `stopped`           | The runtime session has stopped.                                                                                       |
-| `window_closed`     | The owning window closed while JS was still active.                                                                    |
-| `unavailable`       | Backend/feature is unsupported, including clipboard reads after a grant and screen dimensions.                         |
-| `permission_denied` | Native policy denies explicit clipboard access.                                                                        |
-| `submission`        | The bounded native command queue refused submission.                                                                   |
-| `open_failed`       | The OS refused URL opening.                                                                                            |
-| `token_exhausted`   | Native request identities cannot advance safely in this session.                                                       |
-| `denied`            | Native URL policy forbids the requested open.                                                                          |
-| `no_module`         | The runner has no native module of that name, or the module no function of that name.                                  |
-| `module_failed`     | The native module returned its own error; `error.reason` is the module's code.                                         |
-| `module_crashed`    | The native module panicked in this call or an earlier one, or lost the call's reply.                                   |
+| Code                | Meaning                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_argument`  | Wrong type, malformed text/URL, or invalid facade argument.                                                                           |
+| `too_large`         | Text or URL exceeds its byte limit.                                                                                                   |
+| `invalid_utf8`      | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                                 |
+| `busy`              | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight.                |
+| `rate_limited`      | Native rate bucket or the session open cap is exhausted.                                                                              |
+| `not_ready`         | The runtime has not acknowledged the protocol.                                                                                        |
+| `invalid_root`      | There is no sole matching startup window.                                                                                             |
+| `reentrant`         | Admission was attempted during another decode/admission.                                                                              |
+| `stopped`           | The runtime session has stopped.                                                                                                      |
+| `window_closed`     | The owning window closed while JS was still active.                                                                                   |
+| `unavailable`       | Backend/feature is unsupported, including clipboard reads after a grant, screen dimensions, and Storage on a runner built without it. |
+| `permission_denied` | Native policy denies explicit clipboard access.                                                                                       |
+| `submission`        | The bounded native command queue refused submission.                                                                                  |
+| `open_failed`       | The OS refused URL opening.                                                                                                           |
+| `token_exhausted`   | Native request identities cannot advance safely in this session.                                                                      |
+| `denied`            | Native URL policy forbids the requested open.                                                                                         |
+| `no_module`         | The runner has no native module of that name, or the module no function of that name.                                                 |
+| `module_failed`     | The native module returned its own error; `error.reason` is the module's code.                                                        |
+| `module_crashed`    | The native module panicked in this call or an earlier one, or lost the call's reply.                                                  |
+| `storage_full`      | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                          |
 
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
