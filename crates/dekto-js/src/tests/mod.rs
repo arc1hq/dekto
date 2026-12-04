@@ -303,6 +303,8 @@ mod uncaught;
 mod unsafe_scope;
 mod updates;
 mod watchdog;
+mod web_text;
+mod web_url;
 mod windowed_heap;
 
 mod alert;

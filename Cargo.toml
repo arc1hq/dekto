@@ -42,6 +42,8 @@ accesskit_consumer = "=0.38.0"
 # QuickJS-NG bindings; only dekto-js may depend on them (AGENTS.md invariant 5). Check engine
 # APIs against this exact version's source before use.
 rquickjs = "=0.14.0"
+# dekto-js uses it for the web URL and URLSearchParams globals; the exact url GPUI locks.
+url = "=2.5.8"
 # Only dekto-gpui may depend on these (invariant 4). gpui's defaults include font-kit, wayland,
 # x11 and windows-manifest; gpui_platform defaults to multithreaded and forwards font-kit through
 # gpui_macos to gpui_apple (Linux forwards wayland/x11), so dekto-gpui selects platform features

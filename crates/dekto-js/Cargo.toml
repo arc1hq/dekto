@@ -13,6 +13,7 @@ rquickjs = { workspace = true, features = ["array-buffer"] }
 dekto-core = { path = "../dekto-core" }
 dekto-module = { path = "../dekto-module" }
 thiserror.workspace = true
+url.workspace = true
 [dev-dependencies]
 dekto-core = { path = "../dekto-core", features = ["serde"] }
 serde_json.workspace = true

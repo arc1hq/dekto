@@ -1074,6 +1074,7 @@ dependencies = [
  "dekto-module",
  "rquickjs",
  "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

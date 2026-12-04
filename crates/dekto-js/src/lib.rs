@@ -17,6 +17,7 @@ mod session;
 mod transport;
 mod updates;
 mod watchdog;
+mod web;
 use dekto_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
 use host::{deliver, install};

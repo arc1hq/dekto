@@ -1,11 +1,13 @@
 use std::{fs, path::Path};
 
 /// The files allowed to leave safe Rust: the engine heap probe, by the user's QUIT-1
-/// decision (2026-11-18) `dekto-gpui`'s quit Apple Event handler, and by CARET-1b's
+/// decision (2026-11-18) `dekto-gpui`'s quit Apple Event handler, by CARET-1b's
 /// brief `dekto-gpui`'s run-time lookup of the non-blinking caret setting, a C function
-/// that no safe binding reaches.
-const ALLOWED: [&str; 3] = [
+/// that no safe binding reaches, and by the net stream's byte-view decision (2026-12-04)
+/// the slice view of engine buffers that request bodies and UTF-8 decoding read.
+const ALLOWED: [&str; 4] = [
     "crates/dekto-js/src/heap_probe.rs",
+    "crates/dekto-js/src/web/bytes.rs",
     "crates/dekto-gpui/src/quit_event.rs",
     "crates/dekto-gpui/src/non_blinking.rs",
 ];
