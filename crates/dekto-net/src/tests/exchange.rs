@@ -1,8 +1,10 @@
 //! Round trips: what goes on the wire and what comes back.
 
+use dekto_updates::testing::tls::{Reply as TlsReply, TEST_ROOT, TlsServer};
+
 use super::*;
-use crate::USER_AGENT;
 use crate::testing::{Reply, Server};
+use crate::{Agent, USER_AGENT};
 
 #[test]
 fn a_get_carries_the_app_headers_and_returns_status_headers_and_body() {
@@ -251,4 +253,22 @@ fn localhost_and_ipv4_loopback_names_reach_the_server() {
         // `localhost` may resolve to ::1 first; ureq tries each address it resolves to.
         assert_eq!(run(&get(&url)).unwrap().body.as_bytes(), b"here", "{url}");
     }
+}
+
+#[test]
+fn an_https_server_signed_by_a_trusted_root_answers_over_tls() {
+    let server =
+        TlsServer::start(|path| TlsReply::Body(format!("secret at {path}").into_bytes())).unwrap();
+    let agent = Agent::with_test_root(&Config::default(), TEST_ROOT);
+    let response = agent
+        .execute(&get(&server.url("/over/tls?q=1")), &Cancel::new())
+        .unwrap();
+    assert_eq!(response.status.get(), 200);
+    assert_eq!(response.body.as_bytes(), b"secret at /over/tls?q=1");
+    assert_eq!(response.url.as_str(), server.url("/over/tls?q=1"));
+    let heads = server.heads();
+    let [head] = heads.as_slice() else {
+        panic!("{heads:?}")
+    };
+    assert!(head.starts_with("GET /over/tls?q=1 HTTP/1.1\r\n"), "{head}");
 }

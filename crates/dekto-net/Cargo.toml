@@ -25,5 +25,5 @@ ureq.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-# Its loopback HTTPS server with a test-only certificate, for the certificate failure.
+# Its loopback HTTPS server and test-only root, for TLS round trips and certificate failures.
 dekto-updates = { path = "../dekto-updates", features = ["test-support"] }

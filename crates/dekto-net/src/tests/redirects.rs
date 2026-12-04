@@ -3,7 +3,10 @@
 
 use std::sync::{Arc, OnceLock};
 
+use dekto_updates::testing::tls::{Reply as TlsReply, TEST_ROOT, TlsServer};
+
 use super::*;
+use crate::Agent;
 use crate::testing::{Reply, Request, Server};
 
 /// Redirects `/from` to `/to` with `status`, and answers `/to` with `200 OK`.
@@ -256,6 +259,78 @@ fn a_redirect_to_a_refused_url_is_denied_before_it_is_requested() {
         assert_eq!(response, Err(HttpError::Denied), "{location}");
         assert_eq!(server.requests().len(), 1, "{location}");
     }
+}
+
+/// The target of a redirect from `base` with these `Location` values.
+fn target(base: &str, locations: &[&str]) -> Result<Option<String>, HttpError> {
+    let mut headers = ureq::http::HeaderMap::new();
+    for value in locations {
+        headers.append("location", value.parse().unwrap());
+    }
+    crate::exchange::location(&headers, &url::Url::parse(base).unwrap())
+        .map(|next| next.map(String::from))
+}
+
+/// Every test server is on 127.0.0.1, so a redirect from elsewhere is judged here on its
+/// head alone: the URL that redirected is what the rule compares with.
+#[test]
+fn a_redirect_from_elsewhere_onto_this_machine_is_denied_and_one_on_it_is_followed() {
+    for location in [
+        "http://127.0.0.1:8080/admin",
+        "https://localhost/",
+        "http://[::1]/",
+        "https://0.0.0.0/",
+    ] {
+        assert_eq!(
+            target("https://api.example.com/v1", &[location]),
+            Err(HttpError::Denied),
+            "{location}"
+        );
+        assert_eq!(
+            target("http://127.0.0.1:3000/v1", &[location]),
+            Ok(Some(url::Url::parse(location).unwrap().into())),
+            "{location}"
+        );
+    }
+    assert_eq!(
+        target(
+            "http://localhost:3000/v1",
+            &["https://api.example.com/next#top"]
+        ),
+        Ok(Some("https://api.example.com/next".to_owned()))
+    );
+    assert_eq!(
+        target("https://api.example.com/v1", &["/v2"]),
+        Ok(Some("https://api.example.com/v2".to_owned()))
+    );
+    assert_eq!(target("https://api.example.com/v1", &[]), Ok(None));
+}
+
+/// Only the local half of the rule that a redirect may not move a request onto this machine
+/// from elsewhere can run end to end: every test server is on 127.0.0.1.
+#[test]
+fn an_https_server_on_this_machine_may_redirect_to_plain_http_on_it() {
+    let landing = Server::start(|_| Reply::ok(b"landed")).unwrap();
+    let landing_url = landing.url("/landing");
+    let origin = TlsServer::start(move |_| {
+        TlsReply::Raw(
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: {landing_url}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            )
+            .into_bytes(),
+        )
+    })
+    .unwrap();
+    let agent = Agent::with_test_root(&Config::default(), TEST_ROOT);
+    let response = agent
+        .execute(&get(&origin.url("/start")), &Cancel::new())
+        .unwrap();
+    assert_eq!(response.body.as_bytes(), b"landed");
+    assert_eq!(response.url.as_str(), landing.url("/landing"));
+    assert!(response.redirected);
+    assert_eq!(origin.heads().len(), 1);
+    assert_eq!(landing.requests().len(), 1);
 }
 
 #[test]

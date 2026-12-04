@@ -29,12 +29,16 @@ sha2 = "=0.10.9"
 # HTTPS update sources and app `fetch`. Only dekto-updates and dekto-net may depend on these:
 # no other crate names an HTTP or TLS crate. dekto-net turns on no ureq decompression feature:
 # features unify, and dekto-updates must see `Content-Encoding` (unit net-d). ureq 3 without
-# its defaults (no gzip or brotli, no cookies, no charset) over
-# rustls with the ring provider (C and assembly through cc, no cmake), verifying certificates
-# against Mozilla's roots from webpki-roots in-process, so every wait is under the check's own
-# timeouts. Chosen by measurement in unit h1: 12 Cargo.lock entries, the fewest of the ureq
-# options; the root set is fixed at this pin until the runner is rebuilt.
-ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# its defaults (no gzip or brotli, no cookies, no charset) over rustls with the ring provider
+# (C and assembly through cc, no cmake). dekto-updates verifies against Mozilla's roots from
+# webpki-roots in-process, so every wait is under the check's own timeouts, the set fixed at
+# this pin until the runner is rebuilt (unit h1). It names `RootCerts::WebPki` itself, and
+# ureq builds the platform verifier only for `RootCerts::PlatformVerifier`, so the
+# `platform-verifier` feature changes nothing for it. dekto-net verifies app traffic against
+# the macOS trust store through that verifier (net-d Q3), so admin-installed and
+# TLS-inspection roots are trusted; SecTrust may fetch outside ureq's timeouts, on a
+# dekto-net worker, never on the JS or GPUI thread.
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 # dekto-net inflates gzip responses under its body cap; the exact flate2 png and usvg already lock.
 flate2 = "=1.1.11"

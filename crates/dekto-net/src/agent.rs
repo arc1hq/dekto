@@ -1,7 +1,8 @@
 //! The ureq agent app requests run on: rustls with the ring provider, no proxy, no
 //! redirects followed by ureq (every 3xx comes back to [`crate::exchange`], which applies
 //! the policy per hop), every status handed back, an explicit response head cap, and
-//! `Accept-Encoding: gzip` with the inflation done here rather than by ureq.
+//! `Accept-Encoding: gzip` with the inflation done here rather than by ureq. Certificates
+//! are verified against the macOS trust store (net-d Q3).
 
 use std::sync::Arc;
 
@@ -20,12 +21,27 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// A client with `config`'s timeouts, trusting Mozilla's root certificates.
+    /// A client with `config`'s timeouts, trusting what the macOS trust store trusts: the
+    /// system's roots and any the user or an administrator installed, verified by `SecTrust`.
     #[must_use]
     pub fn new(config: &Config) -> Self {
+        Self::with_roots(config, root_certs())
+    }
+
+    /// A client like [`Agent::new`]'s that trusts only `root`, a DER certificate, and none
+    /// of the system's roots. Test builds only: an injected root is checked by webpki
+    /// (ureq's `RootCerts::Specific`), so it proves the HTTPS exchange, not `SecTrust`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_test_root(config: &Config, root: &[u8]) -> Self {
+        let root = ureq::tls::Certificate::from_der(root).to_owned();
+        Self::with_roots(config, RootCerts::new_with_certs(&[root]))
+    }
+
+    fn with_roots(config: &Config, roots: RootCerts) -> Self {
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
-            .root_certs(root_certs())
+            .root_certs(roots)
             .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .build();
         let agent = ureq::Agent::config_builder()
@@ -75,8 +91,19 @@ impl Agent {
     }
 }
 
-/// The trust anchors for app traffic: Mozilla's roots from webpki-roots, as dekto-updates
-/// uses. The one place that chooses them.
+/// The trust anchors for app traffic: the platform verifier, so a certificate the Mac
+/// trusts (an enterprise CA, a TLS-inspecting proxy's root) is trusted here too, unlike
+/// dekto-updates, which keeps Mozilla's roots. The one place that chooses them.
 fn root_certs() -> RootCerts {
-    RootCerts::WebPki
+    RootCerts::PlatformVerifier
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_traffic_is_verified_by_the_platform() {
+        assert!(matches!(root_certs(), RootCerts::PlatformVerifier));
+    }
 }

@@ -107,3 +107,95 @@ fn a_url_that_does_not_parse_is_an_invalid_argument() {
         );
     }
 }
+
+fn redirect_verdict(from: &str, to: &str) -> Result<(), HttpError> {
+    let parsed = |url: &str| parse(&HttpUrl::new(url.to_owned()).unwrap()).unwrap();
+    check_redirect(&parsed(from), &parsed(to))
+}
+
+/// Spellings of this machine a redirect target may use, over http and https.
+const THIS_MACHINE: [&str; 18] = [
+    "http://127.0.0.1/",
+    "http://127.0.0.1:8080/admin",
+    "https://127.0.0.1/",
+    "https://127.1:9000/",
+    "https://0x7f000001/",
+    "http://localhost/",
+    "https://localhost/",
+    "https://LOCALHOST:3000/",
+    "https://localhost./",
+    "https://app.localhost/",
+    "http://[::1]/",
+    "https://[::1]:8443/",
+    "https://0.0.0.0/",
+    "https://[::]/",
+    "https://[::ffff:127.0.0.1]/",
+    "https://[::ffff:7f00:2]/",
+    "https://[::ffff:0.0.0.0]/",
+    "https://[::127.0.0.1]/",
+];
+
+#[test]
+fn a_redirect_from_elsewhere_onto_this_machine_is_denied() {
+    for from in [
+        "https://example.com/",
+        "https://192.0.2.1/login",
+        "https://[2001:db8::1]/",
+        "https://localhost.example/",
+    ] {
+        for to in THIS_MACHINE {
+            assert_eq!(
+                redirect_verdict(from, to),
+                Err(HttpError::Denied),
+                "{from} -> {to}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_redirect_from_this_machine_may_stay_on_it_or_leave_it() {
+    for from in [
+        "http://127.0.0.1:1/",
+        "http://localhost/",
+        "http://[::1]:3000/",
+        "https://localhost/",
+        "https://0.0.0.0/",
+    ] {
+        for to in THIS_MACHINE
+            .into_iter()
+            .chain(["https://example.com/", "https://192.0.2.1:8443/"])
+        {
+            assert_eq!(redirect_verdict(from, to), Ok(()), "{from} -> {to}");
+        }
+    }
+}
+
+#[test]
+fn a_redirect_between_other_hosts_is_judged_by_the_target_alone() {
+    for to in [
+        "https://example.org/",
+        "https://localhost.example/",
+        "https://127.0.0.1.nip.io/",
+        "https://notlocalhost/",
+        "https://[fe80::1]/",
+    ] {
+        assert_eq!(redirect_verdict("https://example.com/", to), Ok(()), "{to}");
+    }
+    for to in [
+        "http://example.org/",
+        "https://user@example.org/",
+        "file:///etc/passwd",
+    ] {
+        assert_eq!(
+            redirect_verdict("https://example.com/", to),
+            Err(HttpError::Denied),
+            "{to}"
+        );
+        assert_eq!(
+            redirect_verdict("http://localhost/", to),
+            Err(HttpError::Denied),
+            "{to}"
+        );
+    }
+}

@@ -185,8 +185,10 @@ fn a_cancelled_request_stops_at_its_next_check() {
     }
 }
 
+/// The production agent, so the platform verifier (`SecTrust`) refuses the test root, which
+/// no keychain holds.
 #[test]
-fn a_certificate_mozilla_does_not_trust_is_a_certificate_error() {
+fn a_certificate_the_platform_does_not_trust_is_a_certificate_error() {
     let server = TlsServer::start(|_| TlsReply::Body(b"secret".to_vec())).unwrap();
     assert_eq!(run(&get(&server.url("/"))), Err(HttpError::Certificate));
     assert!(server.heads().is_empty(), "no request was sent");

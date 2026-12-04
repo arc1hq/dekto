@@ -102,7 +102,7 @@ pub(crate) fn run(
             }
             RedirectMode::Follow => {}
         }
-        let Some(next) = location(&response, &hop.url)? else {
+        let Some(next) = location(response.headers(), &hop.url)? else {
             return finish(response, status, &hop, redirects, cancel, deadline);
         };
         if redirects == MAX_REDIRECTS {
@@ -123,18 +123,21 @@ pub(crate) fn run(
     }
 }
 
-/// The target of a redirect response, checked by the policy, or `None` when it has no
-/// `Location` (the response is then the result).
+/// The target of a redirect response from `base`, with response headers `headers`, checked
+/// by the policy, or `None` when it has no `Location` (the response is then the result).
+/// Crate-visible so a test can give it a `base` elsewhere than 127.0.0.1, where every test
+/// server is.
 ///
 /// # Errors
 /// `Protocol` for more than one `Location` or one that does not parse against `base` (an
 /// empty one is `base` itself, as in the Fetch standard);
-/// `TooLarge` for a target over the URL limit; `Denied` for a target the policy refuses.
-fn location(
-    response: &ureq::http::Response<ureq::Body>,
+/// `TooLarge` for a target over the URL limit; `Denied` for a target the policy refuses,
+/// judged as a redirect from `base`.
+pub(crate) fn location(
+    headers: &ureq::http::HeaderMap,
     base: &Url,
 ) -> Result<Option<Url>, HttpError> {
-    let mut values = response.headers().get_all(LOCATION).iter();
+    let mut values = headers.get_all(LOCATION).iter();
     let value = match (values.next(), values.next()) {
         (None, _) => return Ok(None),
         (Some(value), None) => value,
@@ -144,7 +147,7 @@ fn location(
     let mut next = base.join(text).map_err(|_| HttpError::Protocol)?;
     next.set_fragment(None);
     HttpUrl::check_len(next.as_str().len())?;
-    policy::check(&next)?;
+    policy::check_redirect(base, &next)?;
     Ok(Some(next))
 }
 
