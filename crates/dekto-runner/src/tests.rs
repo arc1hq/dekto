@@ -511,6 +511,8 @@ mod counter;
 mod apply;
 mod fallback;
 
+mod fetch;
+
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod https_source;
 

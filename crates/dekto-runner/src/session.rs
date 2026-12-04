@@ -3,6 +3,7 @@
 use crate::{
     Outcome,
     modules::Running,
+    net::{AppNet, SessionHttp},
     notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
     storage::AppStorage,
@@ -47,6 +48,9 @@ pub(crate) struct Settings {
     /// The app's key-value storage, which every session calls and none ends: a reload or
     /// an update replacement sees every change made before it.
     pub(crate) storage: Rc<AppStorage>,
+    /// The HTTP client behind `fetch`, which every session submits to through an owner of
+    /// its own and none ends.
+    pub(crate) net: Rc<AppNet>,
 }
 
 /// What a session's JS thread starts from, apart from the window's side of it.
@@ -80,6 +84,9 @@ pub(crate) struct Session {
     limits: dekto_js::Limits,
     modules: dekto_js::NativeModules,
     storage: dekto_storage::Storage,
+    /// Closed in the turn that ends or replaces the session, whether or not its JS thread
+    /// ever ends.
+    http: SessionHttp,
     /// The newest environment sample taken before the engine was attached.
     retained: Option<EnvironmentSnapshot>,
 }
@@ -109,6 +116,7 @@ impl Session {
             limits: settings.limits.clone(),
             modules: settings.modules.native(),
             storage: settings.storage.handle(),
+            http: settings.net.session(),
             retained: None,
         }
     }
@@ -151,7 +159,7 @@ impl Session {
             limits: self.limits.clone(),
             updates,
             modules: self.modules.clone(),
-            http: dekto_js::NativeHttp::default(),
+            http: self.http.native(),
             storage: self.storage.clone(),
         };
         self.start(options, renderer);
@@ -312,8 +320,9 @@ impl Session {
     }
 
     /// Ends this session because another takes its window: from here on it reports and
-    /// delivers nothing, and its engine is interrupted. Returns the runtime, which the
-    /// caller must not join or drop on the main thread; `None` when none was started.
+    /// delivers nothing, its engine is interrupted and its HTTP requests are cancelled.
+    /// Returns the runtime, which the caller must not join or drop on the main thread;
+    /// `None` when none was started.
     /// Waits at most for an [`Observer`] call in progress.
     pub(crate) fn retire(&mut self) -> Option<Retired> {
         self.outputs.stopping.store(true, Ordering::Release);
@@ -323,6 +332,9 @@ impl Session {
                 // The window closed its transport first, so an engine that waited for
                 // queue space is awake.
                 live.runtime.shutdown();
+                // Here, not when the JS thread ends, which it may never do; after the
+                // shutdown, which closed its lane, so no reply the close drops reaches JS.
+                self.http.close();
                 Some(Retired {
                     runtime: live.runtime,
                     reporter: self.outputs.reporter.clone(),
@@ -358,6 +370,10 @@ impl Session {
                 // Release backpressure before interrupting and joining the engine.
                 renderer.close_submissions();
                 runtime.shutdown();
+                // Before the join, which a JS thread that never ends would hold up; after
+                // the shutdown, which closed its lane, so no reply the close drops reaches
+                // JS.
+                self.http.close();
                 if let Err(error) = runtime.join() {
                     outputs.failed.store(true, Ordering::Release);
                     outputs

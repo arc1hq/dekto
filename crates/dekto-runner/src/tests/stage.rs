@@ -4,6 +4,7 @@ use super::ImageTestDirectory;
 use crate::{
     Load, LoadError, Loader, Observation, Observer, Outcome, Report, SessionNumber,
     modules::Running,
+    net::AppNet,
     observer::console_level,
     session::{Scope, Settings, Spawn},
     sessions::{Bundle, Sessions, Wiring},
@@ -136,7 +137,10 @@ impl Hold {
     /// fails.
     pub(super) fn here(&self) {
         let _ = self.entered.send(());
-        let _ = self.released.recv_timeout(WATCHDOG);
+        if let Err(mpsc::RecvTimeoutError::Timeout) = self.released.recv_timeout(WATCHDOG) {
+            // Before the thread goes on: see `Held::gave_up`.
+            let _ = self.entered.send(());
+        }
     }
 }
 
@@ -150,6 +154,12 @@ impl Held {
 
     pub(super) fn release(&self) {
         let _ = self.release.send(());
+    }
+
+    /// Whether the held thread stopped waiting for the test and went on, after
+    /// [`Held::wait`].
+    pub(super) fn gave_up(&self) -> bool {
+        self.entered.try_recv().is_ok()
     }
 }
 
@@ -321,6 +331,11 @@ impl Stage {
             Rc::new(move |options, output| spawning.spawn(options, output, nudge.clone()));
         settings.limits = limits;
         settings.modules = modules;
+        // A stalled connection outlives the test's patience unless the runner closes it:
+        // the default idle timeout equals the watchdog, and would close it just in time.
+        settings.net = Rc::new(AppNet::new(
+            dekto_net::Config::default().with_idle_timeout(WATCHDOG * 10),
+        ));
         if let Some(storage) = storage {
             settings.storage = storage;
         }

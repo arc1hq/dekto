@@ -3,6 +3,7 @@ mod args;
 mod dev;
 mod entry;
 mod modules;
+mod net;
 mod notice;
 mod observer;
 // Reading launch settings without following a symlink uses rustix, which is unix only.

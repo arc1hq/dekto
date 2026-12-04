@@ -39,6 +39,8 @@ dekto-core = { path = "../dekto-core" }
 dekto-gpui = { path = "../dekto-gpui" }
 dekto-js = { path = "../dekto-js" }
 dekto-module = { path = "../dekto-module" }
+# The HTTP client behind app `fetch`, which this crate joins to dekto-js.
+dekto-net = { path = "../dekto-net" }
 dekto-storage = { path = "../dekto-storage" }
 dekto-updates = { path = "../dekto-updates" }
 thiserror.workspace = true
@@ -50,5 +52,7 @@ rustix = { workspace = true, features = ["stdio"] }
 [dev-dependencies]
 dekto-gpui = { path = "../dekto-gpui", features = ["test-support"] }
 dekto-core = { path = "../dekto-core", features = ["serde"] }
+# A loopback plain-HTTP server for the fetch tests.
+dekto-net = { path = "../dekto-net", features = ["test-support"] }
 # Signed test packages under the public test key.
 dekto-updates = { path = "../dekto-updates", features = ["test-support"] }

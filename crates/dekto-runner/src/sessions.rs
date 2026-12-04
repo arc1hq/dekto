@@ -3,6 +3,7 @@
 use crate::{
     Error, Outcome, bundle_image_roots, image_roots,
     modules::Running,
+    net::AppNet,
     notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber},
     read_bundle,
@@ -246,6 +247,7 @@ impl Settings {
             scope,
             modules: Rc::new(Running::none()),
             storage: Rc::new(AppStorage::memory()),
+            net: Rc::new(AppNet::new(dekto_net::Config::default())),
         }
     }
 }
@@ -375,7 +377,7 @@ impl Wiring {
 
 /// The process's sessions as the main thread sees them.
 pub(crate) struct Sessions {
-    settings: Settings,
+    pub(crate) settings: Settings,
     /// The session that has the window. Its callbacks hold it themselves, so nothing of
     /// a replaced session arrives here.
     pub(crate) current: Option<Rc<RefCell<Session>>>,
@@ -449,8 +451,10 @@ impl Sessions {
 
     /// Ends the running session, waiting for its JS thread and for no replaced one's:
     /// an older JS thread that still runs ends with the process. Then stops the native
-    /// modules, waiting for their workers at most for the stop wait, and the storage
-    /// writer, which writes and flushes the last changes, waiting at most for its own.
+    /// modules, waiting for their workers at most for the stop wait, the HTTP client, whose
+    /// running requests it interrupts, waiting for its workers at most for its own, and the
+    /// storage writer, which writes and flushes the last changes, waiting at most for its
+    /// own.
     pub(crate) fn finish(&mut self, result: Result<(), RunError>) -> Outcome {
         if let Some(outcome) = self.outcome {
             return outcome;
@@ -472,6 +476,9 @@ impl Sessions {
         // After the session's JS thread, so the calls a stop drops reply into its closed
         // queue.
         self.settings.modules.stop();
+        // After the session's JS thread, which sends no more requests; the session closed
+        // its own on the way.
+        self.settings.net.stop();
         // After the session's JS thread, so its last changes are in the batch the writer
         // takes. A replaced session's JS thread that still runs is interrupted, which
         // refuses its storage calls.
