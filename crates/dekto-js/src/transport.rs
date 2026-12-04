@@ -33,6 +33,8 @@ pub(super) struct Inbox {
     pub(super) updates: crate::UpdateFeed,
     /// Native module replies, which any thread completes.
     pub(super) modules: Arc<crate::module::Lane>,
+    /// HTTP completions, which any thread completes.
+    pub(super) http: Arc<crate::http::HttpLane>,
 }
 
 /// Independent of `EventLog`: ordered presses must never seal environment samples.
@@ -410,6 +412,7 @@ impl Inbox {
             environment: EnvironmentSlot::default(),
             updates,
             modules: Arc::default(),
+            http: Arc::default(),
         }
     }
 
@@ -423,6 +426,7 @@ impl Inbox {
             environment: EnvironmentSlot::default(),
             updates: crate::UpdateFeed::default(),
             modules: Arc::default(),
+            http: Arc::default(),
         }
     }
 
@@ -464,13 +468,15 @@ impl Inbox {
         Ok(self.log.lock().map_err(|_| Error::Thread)?.pop())
     }
 
-    /// Ends delivery of the environment, the update status and module replies and events,
-    /// which no fatal, shutdown or ended runtime takes any more: an emit after it is
-    /// refused as no session at once, before JS has stopped.
+    /// Ends delivery of the environment, the update status, module replies and events and
+    /// HTTP completions, which no fatal, shutdown or ended runtime takes any more: an emit
+    /// after it is refused as no session at once, and a completion is dropped, before JS
+    /// has stopped.
     pub(super) fn close_deliveries(&self) {
         self.environment.close();
         self.updates.close();
         self.modules.close();
+        self.http.close();
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
@@ -480,6 +486,7 @@ impl Inbox {
             || self.clipboard.ready()?
             || self.linking.ready()?
             || self.modules.ready()
+            || self.http.ready()
         {
             return Ok(false);
         }
@@ -722,6 +729,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.clipboard.connect(&sender)?;
     inbox.linking.connect(&sender)?;
     inbox.modules.connect(&sender);
+    inbox.http.connect(&sender);
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();

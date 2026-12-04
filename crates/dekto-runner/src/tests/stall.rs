@@ -146,6 +146,7 @@ fn window_scrolls_hovers_and_presses_while_js_is_blocked() -> Result {
             limits: dekto_js::Limits::default(),
             updates: dekto_js::UpdateFeed::default(),
             modules: dekto_js::NativeModules::default(),
+            http: dekto_js::NativeHttp::default(),
         },
         native.handle(),
         output,

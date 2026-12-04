@@ -65,6 +65,7 @@ fn options(source: &str) -> dekto_js::Options {
         limits: dekto_js::Limits::default(),
         updates: dekto_js::UpdateFeed::default(),
         modules: dekto_js::NativeModules::default(),
+        http: dekto_js::NativeHttp::default(),
     }
 }
 

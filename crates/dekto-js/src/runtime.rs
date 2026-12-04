@@ -23,7 +23,7 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-/// Closes the environment, update status and module lanes however the run ends.
+/// Closes the environment, update status, module and HTTP lanes however the run ends.
 struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
 impl Drop for DeliveryGuard<'_> {
@@ -40,6 +40,7 @@ enum NativeSource {
     Environment,
     Updates,
     Module,
+    Http,
     Event,
 }
 
@@ -51,7 +52,8 @@ impl NativeSource {
             Self::Link => Self::Environment,
             Self::Environment => Self::Updates,
             Self::Updates => Self::Module,
-            Self::Module => Self::Event,
+            Self::Module => Self::Http,
+            Self::Http => Self::Event,
             Self::Event => Self::Alert,
         }
     }
@@ -63,7 +65,7 @@ impl NativeSource {
         control: &super::host::Control,
     ) -> Result<bool, super::Error> {
         let mut worked = false;
-        for _ in 0..7 {
+        for _ in 0..8 {
             if entries.state.stopped() {
                 break;
             }
@@ -125,6 +127,12 @@ impl NativeSource {
                         }
                     }
                 }
+                NativeSource::Http => {
+                    if let Some(completion) = inbox.http.take() {
+                        worked = true;
+                        entries.turn(|ctx| entries.state.complete_http(ctx, completion));
+                    }
+                }
                 NativeSource::Event => {
                     if let Some(event) = inbox.pop()? {
                         worked = true;
@@ -180,6 +188,9 @@ pub(super) fn run(
         sink: sink.as_ref(),
         shutdown,
     };
+    // Test builds only: the request primitive as a global, until the prelude receives it.
+    #[cfg(test)]
+    let _http_keys = expose_http(&context, &state, &options.http)?;
     let installing = super::host::Installing {
         options,
         updates: &inbox.updates,
@@ -253,7 +264,32 @@ pub(super) fn run(
     Ok(state.reason())
 }
 
-/// The run's session, whose service and module replies arrive in `inbox`.
+/// Defines the session's request primitive as the global `__dektoHttpTest`, `{send,
+/// cancel}`, when `http` asks for it, and returns the keys its functions hold weakly. Test
+/// builds only: in production the primitive is reachable only through the prelude.
+#[cfg(test)]
+fn expose_http(
+    context: &Context,
+    state: &Rc<Session>,
+    http: &super::NativeHttp,
+) -> rquickjs::Result<Option<Rc<super::session::http_calls::HttpKeys>>> {
+    if !http.exposed {
+        return Ok(None);
+    }
+    context.with(|ctx| {
+        let functions = super::session::http_calls::functions(&ctx, state, http)?;
+        let primitive = rquickjs::Object::new(ctx.clone())?;
+        crate::properties::define_own(&primitive, "send", functions.send)?;
+        crate::properties::define_own(&primitive, "cancel", functions.cancel)?;
+        ctx.globals().prop(
+            "__dektoHttpTest",
+            rquickjs::object::Property::from(primitive).configurable(),
+        )?;
+        Ok(Some(functions.keys))
+    })
+}
+
+/// The run's session, whose service, module and HTTP replies arrive in `inbox`.
 fn session(
     memory_bytes: usize,
     shutdown: &Arc<AtomicBool>,
@@ -268,6 +304,7 @@ fn session(
     )
     .with_services(inbox.clipboard.clone(), inbox.linking.clone())
     .with_modules(inbox.modules.clone())
+    .with_http(inbox.http.clone())
 }
 
 /// How far off the next timer must be for a heap request to treat JS as quiescent.

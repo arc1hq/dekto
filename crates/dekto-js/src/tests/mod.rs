@@ -16,6 +16,7 @@ fn options(source: &str) -> Options {
         limits: Limits::default(),
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
+        http: crate::NativeHttp::default(),
     }
 }
 
@@ -280,6 +281,7 @@ mod flex_lines;
 mod flex_wrap;
 mod font_family;
 mod host;
+mod http;
 mod list;
 mod log;
 mod log_fuzz;

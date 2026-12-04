@@ -145,6 +145,7 @@ impl Session {
             limits: self.limits.clone(),
             updates,
             modules: self.modules.clone(),
+            http: dekto_js::NativeHttp::default(),
         };
         self.start(options, renderer);
     }

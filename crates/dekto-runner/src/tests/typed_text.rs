@@ -83,6 +83,7 @@ impl Harness {
                 limits: dekto_js::Limits::development(),
                 updates: dekto_js::UpdateFeed::default(),
                 modules: dekto_js::NativeModules::default(),
+                http: dekto_js::NativeHttp::default(),
             },
             native.handle(),
             move |output| {

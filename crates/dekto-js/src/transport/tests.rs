@@ -141,6 +141,7 @@ fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::e
         limits: crate::Limits::default(),
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
+        http: crate::NativeHttp::default(),
     };
     let handle = spawn(options, move |output| {
         let pause = matches!(&output, Output::Console { text, .. } if text == "blocked");

@@ -66,6 +66,7 @@ pub(super) struct Session {
     module_lane: Arc<crate::module::Lane>,
     module_resolvers: module_calls::CallResolvers,
     next_call: super::Cell<Option<crate::module::CallId>>,
+    http: http_calls::HttpCalls,
 
     phase: RefCell<Phase>,
     memory_bytes: usize,
@@ -94,6 +95,7 @@ impl Session {
             module_lane: Arc::default(),
             module_resolvers: module_calls::CallResolvers::default(),
             next_call: super::Cell::new(Some(crate::module::CallId::FIRST)),
+            http: http_calls::HttpCalls::default(),
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
             interrupt,
@@ -271,6 +273,7 @@ impl Session {
         self.alert_slot.clear();
         self.module_resolvers.clear();
         self.module_lane.close();
+        self.http.clear();
     }
 
     pub(super) fn alert<'js>(
@@ -893,6 +896,8 @@ impl Session {
 }
 
 pub(crate) mod color_scheme;
+
+pub(crate) mod http_calls;
 
 mod module_calls;
 

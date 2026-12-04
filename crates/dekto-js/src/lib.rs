@@ -8,6 +8,7 @@ use scheduler::{Scheduler, Source};
 mod diagnostics;
 mod heap_probe;
 mod host;
+mod http;
 mod log;
 mod module;
 mod reserve;
@@ -19,6 +20,7 @@ mod watchdog;
 use dekto_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
 use host::{deliver, install};
+pub use http::{HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
 pub use log::{
     ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
     SEALED_STATE_BYTES,
@@ -114,6 +116,9 @@ pub struct Options {
     pub updates: UpdateFeed,
     /// The native modules JS lists as `__dekto.modules` and calls with `__dekto.module`.
     pub modules: NativeModules,
+    /// The HTTP client app `fetch` submits to; the default has none, and every request is
+    /// refused `unavailable`.
+    pub http: NativeHttp,
 }
 
 /// Console methods preserve their declared level.

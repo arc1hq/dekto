@@ -32,6 +32,7 @@ fn options(source: String) -> Options {
         limits: Limits::default(),
         updates: dekto_js::UpdateFeed::default(),
         modules: dekto_js::NativeModules::default(),
+        http: dekto_js::NativeHttp::default(),
     }
 }
 fn median(mut samples: Vec<f64>) -> f64 {

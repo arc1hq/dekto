@@ -41,6 +41,7 @@ fn production_and_development_counter() -> Result {
                 limits: dekto_js::Limits::default(),
                 updates: dekto_js::UpdateFeed::default(),
                 modules: dekto_js::NativeModules::default(),
+                http: dekto_js::NativeHttp::default(),
             },
             renderer.handle(),
             output,
