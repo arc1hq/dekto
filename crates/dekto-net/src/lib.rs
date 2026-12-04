@@ -23,6 +23,7 @@ use dekto_core::http::{
 mod agent;
 mod body;
 mod classify;
+mod client;
 mod exchange;
 pub mod policy;
 
@@ -33,6 +34,9 @@ pub mod testing;
 mod tests;
 
 pub use agent::Agent;
+pub use client::{
+    Client, Complete, Lease, MAX_WORKERS, Owner, Refusal, Refused, STOP_WAIT, Stopped, Ticket,
+};
 
 /// The `User-Agent` a request carries unless the app sets its own: the crate and its
 /// version, nothing about the app, the user or the machine.
