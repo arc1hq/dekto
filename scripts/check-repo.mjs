@@ -6,10 +6,10 @@ import ts from "typescript";
 
 // Repository rules that no compiler or linter enforces: docs agree with the code,
 // the two engine crates stay the only ones naming their engine (AGENTS.md
-// invariants 4 and 5) and dekto-gpui's list math names neither, dekto-updates
-// stays the only crate naming an HTTP or TLS crate, dekto-module depends on no
-// engine, GPUI or dekto-core crate and dekto-storage on none of those nor an HTTP
-// crate (AGENTS.md Layout), large files may
+// invariants 4 and 5) and dekto-gpui's list math names neither, only dekto-updates
+// and dekto-net name an HTTP or TLS crate, dekto-module depends on no engine, GPUI or
+// dekto-core crate, dekto-net on no UI or JS crate and dekto-storage on none of those nor
+// an HTTP crate (AGENTS.md Layout), large files may
 // only shrink, dekto-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
@@ -743,32 +743,35 @@ export function checkAgentsLayout(repo, allow) {
 
 // ---------------------------------------------------------------------------
 // E4: only dekto-gpui names GPUI, only dekto-js names rquickjs and only
-// dekto-updates names an HTTP or TLS crate.
+// dekto-updates and dekto-net name an HTTP or TLS crate.
 
 // The HTTP and TLS crates dekto-updates' HTTPS stack added to Cargo.lock (unit h1),
+// which dekto-net shares (unit net-d),
 // each with its family (`rustls-…`): ureq, ureq-proto, rustls, rustls-pki-types,
 // rustls-webpki, webpki-roots, httparse and ring. Its other entries are left out:
 // base64, untrusted, utf8-zero and windows-sys are general-purpose, and GPUI locks
-// base64 and windows-sys too.
+// base64 and windows-sys too. flate2, which dekto-net inflates gzip with, is not one:
+// it is general-purpose, and png, tiff and usvg lock it too.
 const HTTP_FAMILIES = "(?:ureq|rustls|webpki|httparse)";
 
 // Manifests match the bare crate name, so a rename (`package = "gpui"`) or a feature
-// forward (`gpui/test-support`) is caught too; `dekto-gpui` is not a match.
+// forward (`gpui/test-support`) is caught too; `dekto-gpui` is not a match. `crates` lists
+// the crates a family may appear in.
 const BOUNDARIES = [
   {
-    crate: "dekto-gpui",
+    crates: ["dekto-gpui"],
     what: "GPUI",
     name: "gpui(?:_[a-z0-9_]+)?",
     rule: "AGENTS.md invariant 4",
   },
   {
-    crate: "dekto-js",
+    crates: ["dekto-js"],
     what: "the JS engine",
     name: "rquickjs(?:_[a-z0-9_]+)?",
     rule: "AGENTS.md invariant 5",
   },
   {
-    crate: "dekto-updates",
+    crates: ["dekto-updates", "dekto-net"],
     what: "an HTTP or TLS crate",
     name: `${HTTP_FAMILIES}(?:_[a-z0-9]+)*`,
     // Manifests take either spelling. ring, rustls' crypto provider, is matched in
@@ -808,12 +811,12 @@ export function checkCrateBoundaries(repo) {
     const text = repo.read(path);
     const searched = isManifest ? stripTomlComments(text) : text;
     for (const boundary of BOUNDARIES) {
-      if (boundary.crate === crate) continue;
+      if (boundary.crates.includes(crate)) continue;
       for (const match of searched.matchAll(
         isManifest ? boundary.inManifest : boundary.inSource,
       )) {
         result.errors.push(
-          `${path}:${lineAt(searched, match.index)}: ${match[0].trim()} names ${boundary.what} outside crates/${boundary.crate} (${boundary.rule}); route it through crates/${boundary.crate}`,
+          `${path}:${lineAt(searched, match.index)}: ${match[0].trim()} names ${boundary.what} outside crates/${boundary.crates.join(" and crates/")} (${boundary.rule}); route it through crates/${boundary.crates.join(" or crates/")}`,
         );
       }
     }
@@ -938,6 +941,39 @@ function checkForbiddenDependencies(
   for (const match of text.matchAll(forbidden)) {
     result.errors.push(
       `${manifest}:${lineAt(text, match.index)}: ${match[0]} is a dependency ${crate} must not have (AGENTS.md Layout: ${rule}); ${reason}`,
+    );
+  }
+  result.summary = "1 manifest";
+  return result;
+}
+
+// AGENTS.md Layout: dekto-net, the HTTP client behind `fetch`, has no UI or JS
+// dependency, so the client is tested and built without a window or an engine and the
+// runner alone joins it to dekto-js. Its manifest is read whole, as the dekto-module rule
+// reads its own, so a dev- or build-dependency, a rename or a feature forward counts too.
+const NET_MANIFEST = "crates/dekto-net/Cargo.toml";
+
+const NET_FORBIDDEN =
+  /(?<![\w-])(?:dekto[-_](?:gpui|js)|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?)(?![\w-])/g;
+
+/** crates/dekto-net/Cargo.toml names no UI or JS crate outside comments. */
+export function checkNetDependencies(repo) {
+  const result = {
+    name: "dekto-net dependencies",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  if (!repo.paths.includes(NET_MANIFEST)) {
+    result.errors.push(
+      `${NET_MANIFEST}: missing; update NET_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    );
+    return result;
+  }
+  const manifest = stripTomlComments(repo.read(NET_MANIFEST));
+  for (const match of manifest.matchAll(NET_FORBIDDEN)) {
+    result.errors.push(
+      `${NET_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} is a dependency dekto-net must not have (AGENTS.md Layout: no UI or JS dependency); the runner joins the client to dekto-js`,
     );
   }
   result.summary = "1 manifest";
@@ -1540,6 +1576,7 @@ export const CHECKS = [
   checkGpuiFreeModules,
   checkModuleDependencies,
   checkStorageDependencies,
+  checkNetDependencies,
   checkFileSizes,
   checkTestHooks,
   checkTestCrateRoots,

@@ -28,6 +28,7 @@ test files.
 | One case per prop kind and wire key                                          | `wire-prop-cases.test-helper.ts`                                                                                                   |
 | What core keeps for one element                                              | `native-node.test-helper.ts`                                                                                                       |
 | Signed update packages, a test TLS root, a loopback HTTPS server             | `dekto-updates`'s `test-support` feature (`dekto_updates::testing`)                                                                |
+| A loopback plain-HTTP server for app fetch                                   | `dekto-net`'s `test-support` feature (`dekto_net::testing::Server`)                                                                |
 
 ## Shared fixtures
 

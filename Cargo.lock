@@ -1295,6 +1295,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dekto-net"
+version = "0.0.0"
+dependencies = [
+ "dekto-core",
+ "dekto-updates",
+ "flate2",
+ "rustls",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "dekto-runner"
 version = "0.0.0"
 dependencies = [

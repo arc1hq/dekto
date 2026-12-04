@@ -12,8 +12,10 @@ so the points below are the ones no tool catches.
 ## Put the code in the right crate
 
 - GPUI types live only in `dekto-gpui`, `rquickjs` only in `dekto-js`, HTTP and TLS only in
-  `dekto-updates`. `dekto-core` knows neither GPUI nor the engine. `dekto-module` depends on
-  none of them. `pnpm check:repo` fails on a name in the wrong crate.
+  `dekto-updates` and `dekto-net`. `dekto-core` knows neither GPUI nor the engine.
+  `dekto-module` depends on none of them, `dekto-net` on no UI or JS crate, and
+  `dekto-storage` on none of them, `dekto-core` or an HTTP crate. `pnpm check:repo` fails
+  on a name in the wrong crate.
 - `dekto-gpui`'s list math (`retained::list_{anchor,binding,index,logical,sticky}`) names
   no GPUI either. Keep pure logic there so it can be tested without a window.
 - Nothing in a GPUI render, layout or paint path calls into JS or waits on the JS thread.

@@ -6,8 +6,8 @@ a new runner binary. This file is the format of an update package, how the
 to run, how a launch chooses a package and judges a trial, the layout of an update source,
 the commands that build and publish packages, and how the runner launches with update
 settings and installs from a source. A source is a local directory or an `https://` URL
-that serves the same layout. Only `dekto-updates` has network code; the runner's
-`--update-source` takes either.
+that serves the same layout. Of the update path, only `dekto-updates` has network code (app
+requests go through `dekto-net`); the runner's `--update-source` takes either.
 
 ## Where trust comes from
 

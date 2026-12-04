@@ -1,0 +1,29 @@
+[package]
+name = "dekto-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Adds `testing`, a scripted plain-HTTP server on 127.0.0.1; only test builds enable it.
+test-support = []
+
+[dependencies]
+# The request and response types, limits and error codes dekto-js shares.
+dekto-core = { path = "../dekto-core" }
+# gzip is inflated here, under the body cap, never by ureq: ureq's `gzip` feature must stay
+# off because features unify and dekto-updates must see `Content-Encoding` (unit net-d).
+flate2.workspace = true
+# Only for the ring crypto provider and classifying certificate failures.
+rustls.workspace = true
+ureq.workspace = true
+# The URL policy and redirect targets are judged on a parsed WHATWG URL.
+url.workspace = true
+
+[dev-dependencies]
+# Its loopback HTTPS server with a test-only certificate, for the certificate failure.
+dekto-updates = { path = "../dekto-updates", features = ["test-support"] }

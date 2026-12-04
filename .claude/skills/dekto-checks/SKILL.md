@@ -7,9 +7,9 @@ description: What `pnpm check` runs, how to iterate faster, how to fix each kind
 
 ## What `pnpm check` runs, in order
 
-1. `check:repo`: crate boundaries (invariants 4 and 5, HTTP/TLS only in `dekto-updates`,
-   `dekto-module`'s dependencies), docs/code consistency (links, stage IDs, the Layout
-   block in AGENTS.md), a 2,000-line file-size limit, test-hook limits in `dekto-gpui`,
+1. `check:repo`: crate boundaries (invariants 4 and 5, HTTP/TLS only in `dekto-updates`
+   and `dekto-net`, the dependencies of `dekto-module`, `dekto-net` and `dekto-storage`),
+   docs/code consistency (links, stage IDs, the Layout block in AGENTS.md), a 2,000-line file-size limit, test-hook limits in `dekto-gpui`,
    `#![cfg(test)]` on test crate roots, and fixture versions.
 2. `pnpm build`: the example bundles and `dekto-cli`'s `dist/`.
 3. `cargo fmt --check`, then clippy three ways: all targets with all features, the plain

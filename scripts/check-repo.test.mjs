@@ -21,6 +21,7 @@ import {
   checkLineCitations,
   checkLinks,
   checkModuleDependencies,
+  checkNetDependencies,
   checkProtocolVersion,
   checkStageIdsResolve,
   checkStorageDependencies,
@@ -56,6 +57,7 @@ const GOOD = {
     "crates/dekto-js       the only crate that names rquickjs",
     "crates/dekto-module   no engine, GPUI or dekto-core dependency",
     "crates/dekto-storage  no UI, JS or HTTP dependency",
+    "crates/dekto-net      no UI or JS dependency",
     "docs/decisions/       decision records",
     "docs/protocol.md      the contract",
     "```",
@@ -82,6 +84,8 @@ const GOOD = {
     '[package]\nname = "dekto-module"\n\n[dependencies]\nthiserror.workspace = true\n',
   "crates/dekto-storage/Cargo.toml":
     '[package]\nname = "dekto-storage"\n\n[dependencies]\nthiserror.workspace = true\n',
+  "crates/dekto-net/Cargo.toml":
+    '[package]\nname = "dekto-net"\n\n[dependencies]\nureq.workspace = true\n',
   "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
   "docs/protocol.md": [
     "# Dekto protocol version 3",
@@ -153,6 +157,7 @@ describe("the good tree", () => {
       "GPUI-free list modules",
       "dekto-module dependencies",
       "dekto-storage dependencies",
+      "dekto-net dependencies",
       "file sizes",
       "dekto-gpui test hooks",
       "test crate roots",
@@ -445,12 +450,12 @@ describe("crate boundaries", () => {
       ].join("\n"),
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([
-      "crates/dekto-core/Cargo.toml:2: rustls names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
-      "crates/dekto-core/Cargo.toml:3: rustls names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
-      "crates/dekto-core/Cargo.toml:4: rustls_pki_types names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
-      "crates/dekto-core/Cargo.toml:5: ring names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
-      "crates/dekto-core/Cargo.toml:8: ureq names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
-      "crates/dekto-core/Cargo.toml:8: webpki-roots names an HTTP or TLS crate outside crates/dekto-updates (AGENTS.md Layout); route it through crates/dekto-updates",
+      "crates/dekto-core/Cargo.toml:2: rustls names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
+      "crates/dekto-core/Cargo.toml:3: rustls names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
+      "crates/dekto-core/Cargo.toml:4: rustls_pki_types names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
+      "crates/dekto-core/Cargo.toml:5: ring names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
+      "crates/dekto-core/Cargo.toml:8: ureq names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
+      "crates/dekto-core/Cargo.toml:8: webpki-roots names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
     ]);
   });
 
@@ -513,6 +518,34 @@ describe("crate boundaries", () => {
         '[dependencies]\ndekto-updates = { path = "../dekto-updates" } # wraps ureq\n\n[features]\nx = ["dekto-updates/test-support"]\n',
     });
     expect(checkCrateBoundaries(repo).errors).toEqual([]);
+  });
+
+  it("allows HTTP and TLS crates inside dekto-net and still fails on them in dekto-runner", () => {
+    const repo = withFiles({
+      "crates/dekto-net/Cargo.toml":
+        "[dependencies]\nureq.workspace = true\nrustls.workspace = true\n",
+      "crates/dekto-net/src/agent.rs":
+        "use ureq::tls::RootCerts;\nfn f() { rustls::crypto::ring::default_provider(); }\n",
+      "crates/dekto-runner/src/net.rs": 'fn get() { ureq::get(""); }\n',
+    });
+    expect(checkCrateBoundaries(repo).errors).toEqual([
+      "crates/dekto-runner/src/net.rs:1: ureq:: names an HTTP or TLS crate outside crates/dekto-updates and crates/dekto-net (AGENTS.md Layout); route it through crates/dekto-updates or crates/dekto-net",
+    ]);
+  });
+
+  it("still fails on GPUI and the JS engine inside dekto-net", () => {
+    const repo = withFiles({
+      "crates/dekto-net/src/lib.rs":
+        "use gpui::App;\nfn f(_: rquickjs::Value) {}\n",
+    });
+    expect(
+      checkCrateBoundaries(repo).errors.map((error) =>
+        error.slice(0, error.indexOf(" names ")),
+      ),
+    ).toEqual([
+      "crates/dekto-net/src/lib.rs:1: use gpui",
+      "crates/dekto-net/src/lib.rs:2: rquickjs::",
+    ]);
   });
 
   it("allows names that only contain an HTTP or TLS crate and the word ring in Rust", () => {
@@ -670,6 +703,65 @@ describe("dekto-storage dependencies", () => {
     delete files[manifest];
     expect(checkStorageDependencies(repoOf(files)).errors).toEqual([
       `${manifest}: missing; update STORAGE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    ]);
+  });
+});
+
+describe("dekto-net dependencies", () => {
+  const manifest = "crates/dekto-net/Cargo.toml";
+  const head = '[package]\nname = "dekto-net"\n\n';
+
+  it("fails on dekto-js, dekto-gpui, gpui or rquickjs in any table, however named", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "dekto-js.workspace = true",
+        'engine = { package = "rquickjs", version = "0.14" }',
+        "[dev-dependencies]",
+        'dekto-gpui = { path = "../dekto-gpui", features = ["test-support"] }',
+        "[build-dependencies]",
+        "gpui_platform.workspace = true",
+        "[features]",
+        'x = ["dekto_js/serde"]',
+        "",
+      ].join("\n"),
+    });
+    expect(
+      checkNetDependencies(repo).errors.map((error) =>
+        error.slice(0, error.indexOf(" is a ")),
+      ),
+    ).toEqual([
+      `${manifest}:6: dekto-js`,
+      `${manifest}:7: rquickjs`,
+      `${manifest}:9: dekto-gpui`,
+      `${manifest}:9: dekto-gpui`,
+      `${manifest}:11: gpui_platform`,
+      `${manifest}:13: dekto_js`,
+    ]);
+  });
+
+  it("says why", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[dependencies]\ngpui.workspace = true\n`,
+    });
+    expect(checkNetDependencies(repo).errors).toEqual([
+      `${manifest}:5: gpui is a dependency dekto-net must not have (AGENTS.md Layout: no UI or JS dependency); the runner joins the client to dekto-js`,
+    ]);
+  });
+
+  it("allows dekto-core, dekto-updates, HTTP crates and comments", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[dependencies]\ndekto-core = { path = "../dekto-core" } # not dekto-js\nureq.workspace = true\nflate2.workspace = true\nmy-dekto-js = "1"\n\n[dev-dependencies]\ndekto-updates = { path = "../dekto-updates", features = ["test-support"] }\n`,
+    });
+    expect(checkNetDependencies(repo).errors).toEqual([]);
+  });
+
+  it("fails when the manifest is gone", () => {
+    const files = { ...GOOD };
+    delete files[manifest];
+    expect(checkNetDependencies(repoOf(files)).errors).toEqual([
+      `${manifest}: missing; update NET_MANIFEST in scripts/check-repo.mjs if the crate moved`,
     ]);
   });
 });
