@@ -17,6 +17,7 @@ fn options(source: &str) -> Options {
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
         http: crate::NativeHttp::default(),
+        storage: Options::memory_storage(),
     }
 }
 
@@ -295,6 +296,7 @@ mod regression;
 mod shadows;
 mod slider;
 mod stacks;
+mod storage;
 mod tabular_numbers;
 mod tasks;
 mod text_emphasis;

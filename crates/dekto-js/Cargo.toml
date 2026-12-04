@@ -12,6 +12,7 @@ workspace = true
 rquickjs = { workspace = true, features = ["array-buffer"] }
 dekto-core = { path = "../dekto-core" }
 dekto-module = { path = "../dekto-module" }
+dekto-storage = { path = "../dekto-storage" }
 thiserror.workspace = true
 url.workspace = true
 [dev-dependencies]

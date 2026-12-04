@@ -1082,6 +1082,7 @@ version = "0.0.0"
 dependencies = [
  "dekto-core",
  "dekto-module",
+ "dekto-storage",
  "rquickjs",
  "thiserror 2.0.21",
  "url",
@@ -1107,6 +1108,14 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dekto-storage"
+version = "0.0.0"
+dependencies = [
+ "rustix",
  "thiserror 2.0.21",
 ]
 

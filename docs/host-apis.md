@@ -370,8 +370,8 @@ A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects wit
 
 - `invalid_argument`: a key or value that is not a string or holds a lone surrogate,
   or a `multiSet` argument that is not an array of `[key, value]` arrays;
-- `too_large`: a key over 1,024 UTF-8 bytes, or over 8 MiB of keys and values in one
-  call;
+- `too_large`: a key over 1,024 UTF-8 bytes, over 8 MiB of keys and values in one
+  call, or more than 65,536 keys in one call;
 - `storage_full`: the call would take the store past 8 MiB (each entry's key and value
   bytes plus 64) or 65,536 keys;
 - `reentrant` or `stopped`, host states a running app does not meet;

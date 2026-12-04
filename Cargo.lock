@@ -1291,6 +1291,7 @@ version = "0.0.0"
 dependencies = [
  "dekto-core",
  "dekto-module",
+ "dekto-storage",
  "rquickjs",
  "serde_json",
  "thiserror 2.0.21",

@@ -78,6 +78,12 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             sink.clone(),
             Rc::downgrade(&services.keys),
         )?;
+        let storage = crate::session::storage::function(
+            &ctx,
+            state.clone(),
+            Rc::downgrade(&services.keys),
+            options.storage.clone(),
+        )?;
         let output = console_output(&ctx, sink.clone(), state.clone())?;
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
@@ -106,6 +112,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "module", module)?;
         define_own(&session, "modules", modules)?;
         define_own(&session, "setColorScheme", set_color_scheme)?;
+        define_own(&session, "storage", storage)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let web_keys = web_globals(&ctx)?;

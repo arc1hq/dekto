@@ -84,6 +84,7 @@ impl Harness {
                 updates: dekto_js::UpdateFeed::default(),
                 modules: dekto_js::NativeModules::default(),
                 http: dekto_js::NativeHttp::default(),
+                storage: dekto_js::Options::memory_storage(),
             },
             native.handle(),
             move |output| {

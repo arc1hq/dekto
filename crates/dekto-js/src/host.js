@@ -151,6 +151,7 @@
     },
     applyUpdate: session.applyUpdate,
     setColorScheme: session.setColorScheme,
+    storage: session.storage,
     modules,
     module: session.module,
     listenModules(listener) {

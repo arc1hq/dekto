@@ -120,6 +120,24 @@ pub struct Options {
     /// The HTTP client app `fetch` submits to; the default has none, and every request is
     /// refused `unavailable`.
     pub http: NativeHttp,
+    /// The app's key-value store, which `__dekto.storage` reads and changes; the runner
+    /// passes one handle to every session of the process. [`Options::memory_storage`] gives
+    /// one for a run that cannot persist.
+    pub storage: dekto_storage::Storage,
+}
+
+impl Options {
+    /// A new, empty store whose changes last only as long as the process, for
+    /// [`Options::storage`] when the run names no place to keep them
+    /// ([`MemoryReason::NoLocation`](dekto_storage::MemoryReason::NoLocation)). Each call
+    /// gives a separate store.
+    #[must_use]
+    pub fn memory_storage() -> dekto_storage::Storage {
+        dekto_storage::Storage::memory(
+            dekto_storage::MemoryReason::NoLocation,
+            dekto_storage::Map::new(),
+        )
+    }
 }
 
 /// Console methods preserve their declared level.

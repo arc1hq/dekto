@@ -3545,7 +3545,9 @@ permission_denied, submission, open_failed, token_exhausted and denied
 (`HostApiError::code`; meanings in [host-apis.md](host-apis.md)). Native module calls
 (host interface 5) add no_module, module_failed (whose Error also carries the module's own
 code as `reason`) and module_crashed
-([host.md](host.md#native-modules-host-interface-5)). Messages are bounded
+([host.md](host.md#native-modules-host-interface-5)). Key-value storage adds
+storage_full, defined in dekto-js beside the module codes
+([host.md](host.md#key-value-storage)). Messages are bounded
 and generic and never include URL or clipboard contents. Native completion rejects
 stale/duplicate IDs, mismatched result kinds and oversize text with typed reply errors
 (`HostApiReplyError`).

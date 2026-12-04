@@ -480,6 +480,75 @@ starts following the system and its first render sees the system's scheme, until
 calls `setColorScheme` itself. A replacement the window refuses forces the old scheme
 again. Requests of a replaced session do nothing. The wire is unchanged.
 
+### Key-value storage
+
+One more immutable member, `storage`, reads and changes the app's key-value storage. It
+is not yet part of a numbered host interface: a runner built from this source has it,
+an older one does not, and the `dekto` facade (`Storage`, `AsyncStorage`) feature-detects
+it and throws `unavailable` when it is missing. A later host-interface bump names it.
+
+```ts
+storage(request: StorageRequest): (string | null)[] | string[] | boolean | undefined;
+```
+
+| Request (exactly these own keys)                  | Returns                                             |
+| ------------------------------------------------- | --------------------------------------------------- |
+| `{ op: "get", keys: string[] }`                   | each key's value or `null`, in the order asked      |
+| `{ op: "set", keys: string[], values: string[] }` | `undefined`; a key named twice keeps its last value |
+| `{ op: "remove", keys: string[] }`                | `undefined`; a missing key is no error              |
+| `{ op: "clear" }`                                 | `undefined`                                         |
+| `{ op: "keys" }`                                  | every key, in code point order                      |
+| `{ op: "persistent" }`                            | whether changes reach the disk, asked anew          |
+
+Every call is synchronous and has taken effect for every later call, in any session of
+the process, when it returns. The store is the process-wide `dekto_storage::Storage`
+handle the runner passes in `dekto_js::Options::storage`
+(`Options::memory_storage()` is a new memory-only one); the JS thread never does file
+I/O and never waits for another thread, only for the store's lock, which no thread holds
+while it does I/O or runs JS.
+
+**Admission** needs no acknowledgement and no root, so a bundle may read before its
+first render. A call is refused `reentrant` while a request (any service's, or an
+acknowledgement) is being decoded, so a getter cannot call it, and `stopped` once the
+session has stopped or its interrupt is raised. Nothing else is checked before the
+request is read.
+
+**Decoding** follows the services' rules. A proxy, an array, a function or a primitive is
+refused before any trap or getter runs. The own keys, symbols and non-enumerable keys
+included, must be exactly those of one row above. `keys` and `values` are genuine arrays
+whose prototype is the captured `Array.prototype`, never proxies, with equal lengths for
+`set`. Each array's length is read once, and each member and element once with
+`[[Get]]`, in order (`op`, `keys`, `values`, then the elements of `keys` and then of
+`values`), so a getter runs once, before the store's lock is taken. A list longer than
+`MAX_ENTRIES` (65,536, the most keys a store holds) is `too_large` before any element is
+read: a hole reads through the prototype chain, where a bundle could answer every index
+with `""`, which charges no bytes. A hole or an element a getter removed that reads as
+`undefined` is refused. Every key and value must be a well-formed string. Each string's
+UTF-16 length is checked against what is left of the call's `MAX_CALL_BYTES` (8 MiB of
+keys and values together), and a key's also against `MAX_KEY_BYTES` (1 KiB), before it
+is converted; its exact UTF-8 length is checked after.
+A string over its limit is `too_large`, and no later member or element is read.
+
+**Applying** takes the store's lock once. Under it the session's interrupt is checked
+again, so once a replaced session's interrupt is raised none of its calls applies after
+a call of the session that replaced it. `dekto-storage` then checks the whole call (key
+and call limits, a `get` counting the values it would copy) and applies all of it or
+none. `set` checks the store's limits (`MAX_STORE_BYTES` and `MAX_ENTRIES`) on the
+result and refuses `storage_full` past them. An answer is built after the lock is
+released, as new arrays of own data properties (`define_own`), so no inherited setter
+runs. If the heap cannot hold it, the session stops with `OutOfMemory`, as for a
+module's result; a call that changed the store returns `undefined` and allocates nothing.
+
+**Errors** carry own enumerable `message` and `code`, built like every service's
+(including the rquickjs `message` setter caveat): `invalid_argument` (a malformed
+request, a lone surrogate, unequal `keys` and `values`, or a getter that threw, whose own
+exception is discarded), `too_large`, `storage_full` (defined in `dekto-js`, as the module
+codes are), `reentrant` and `stopped`. A refused call changed nothing. Messages never
+name a key or value. An engine failure while decoding (heap exhaustion, an interrupt)
+keeps unwinding; heap exhaustion stops the session. Storage that cannot persist is not an
+error: `persistent` is `false` and every call works in memory. The wire is unchanged:
+storage emits no output, op or event.
+
 ## Heap exhaustion
 
 When the engine heap reaches `Limits::memory_bytes`, the session stops with

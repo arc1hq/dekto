@@ -517,6 +517,9 @@ pub(super) struct ServiceKeys {
     module: super::Persistent<rquickjs::Atom<'static>>,
     function: super::Persistent<rquickjs::Atom<'static>>,
     arguments: super::Persistent<rquickjs::Atom<'static>>,
+    /// A storage request's `keys` and `values`.
+    storage_keys: super::Persistent<rquickjs::Atom<'static>>,
+    storage_values: super::Persistent<rquickjs::Atom<'static>>,
     /// The prototypes a module argument's arrays and objects must have.
     array_prototype: super::Persistent<super::Object<'static>>,
     object_prototype: super::Persistent<super::Object<'static>>,
@@ -550,6 +553,14 @@ impl ServiceKeys {
             arguments: super::Persistent::save(
                 ctx,
                 rquickjs::Atom::from_str(ctx.clone(), "arguments")?,
+            ),
+            storage_keys: super::Persistent::save(
+                ctx,
+                rquickjs::Atom::from_str(ctx.clone(), "keys")?,
+            ),
+            storage_values: super::Persistent::save(
+                ctx,
+                rquickjs::Atom::from_str(ctx.clone(), "values")?,
             ),
             array_prototype: super::Persistent::save(
                 ctx,
@@ -903,6 +914,8 @@ mod module_calls;
 
 mod module_values;
 pub(crate) use module_values::event as module_event;
+
+pub(crate) mod storage;
 
 #[cfg(test)]
 mod service_tests;

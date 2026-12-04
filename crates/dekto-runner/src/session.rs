@@ -146,6 +146,7 @@ impl Session {
             updates,
             modules: self.modules.clone(),
             http: dekto_js::NativeHttp::default(),
+            storage: dekto_js::Options::memory_storage(),
         };
         self.start(options, renderer);
     }
