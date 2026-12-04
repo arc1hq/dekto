@@ -7,6 +7,7 @@ use crate::{
     observer::console_level,
     session::{Scope, Settings, Spawn},
     sessions::{Bundle, Sessions, Wiring},
+    storage::AppStorage,
     updates::{Ending, Launched},
 };
 use dekto_gpui::headless;
@@ -252,11 +253,16 @@ pub(super) struct Stage {
 impl Stage {
     /// A process with an empty window that loads on request, as `--dev` will run it.
     pub(super) fn open() -> Result<Self, Box<dyn Error>> {
-        Self::start(dekto_js::Limits::default(), None, Rc::new(Running::none()))
+        Self::start(
+            dekto_js::Limits::default(),
+            None,
+            Rc::new(Running::none()),
+            None,
+        )
     }
 
     pub(super) fn open_with(limits: dekto_js::Limits) -> Result<Self, Box<dyn Error>> {
-        Self::start(limits, None, Rc::new(Running::none()))
+        Self::start(limits, None, Rc::new(Running::none()), None)
     }
 
     /// Requests session 1 of `source` before there is a window.
@@ -265,18 +271,30 @@ impl Stage {
             dekto_js::Limits::default(),
             Some(source),
             Rc::new(Running::none()),
+            None,
         )
     }
 
     /// A process whose sessions call `modules`, which its quit stops.
     pub(super) fn open_modules(modules: Rc<Running>) -> Result<Self, Box<dyn Error>> {
-        Self::start(dekto_js::Limits::default(), None, modules)
+        Self::start(dekto_js::Limits::default(), None, modules, None)
+    }
+
+    /// A process whose sessions share `storage`, which its quit stops.
+    pub(super) fn open_storage(storage: Rc<AppStorage>) -> Result<Self, Box<dyn Error>> {
+        Self::start(
+            dekto_js::Limits::default(),
+            None,
+            Rc::new(Running::none()),
+            Some(storage),
+        )
     }
 
     fn start(
         limits: dekto_js::Limits,
         early: Option<&str>,
         modules: Rc<Running>,
+        storage: Option<Rc<AppStorage>>,
     ) -> Result<Self, Box<dyn Error>> {
         // One slot: a full one already makes the main thread look again.
         let (nudge, nudged) = mpsc::sync_channel(1);
@@ -303,6 +321,9 @@ impl Stage {
             Rc::new(move |options, output| spawning.spawn(options, output, nudge.clone()));
         settings.limits = limits;
         settings.modules = modules;
+        if let Some(storage) = storage {
+            settings.storage = storage;
+        }
         let (loader, requests) = Loader::pair();
         let exits = Rc::new(RefCell::new(Vec::new()));
         let exited = exits.clone();

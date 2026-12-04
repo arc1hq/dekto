@@ -5,6 +5,7 @@ use crate::{
     modules::Running,
     notice::HeldNotice,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
+    storage::AppStorage,
     timings::Timings,
 };
 use dekto_core::EnvironmentSnapshot;
@@ -43,6 +44,9 @@ pub(crate) struct Settings {
     pub(crate) scope: Scope,
     /// The process's native modules, which every session calls and none ends.
     pub(crate) modules: Rc<Running>,
+    /// The app's key-value storage, which every session calls and none ends: a reload or
+    /// an update replacement sees every change made before it.
+    pub(crate) storage: Rc<AppStorage>,
 }
 
 /// What a session's JS thread starts from, apart from the window's side of it.
@@ -75,6 +79,7 @@ pub(crate) struct Session {
     spawn: Rc<Spawn>,
     limits: dekto_js::Limits,
     modules: dekto_js::NativeModules,
+    storage: dekto_storage::Storage,
     /// The newest environment sample taken before the engine was attached.
     retained: Option<EnvironmentSnapshot>,
 }
@@ -103,6 +108,7 @@ impl Session {
             spawn: settings.spawn.clone(),
             limits: settings.limits.clone(),
             modules: settings.modules.native(),
+            storage: settings.storage.handle(),
             retained: None,
         }
     }
@@ -146,7 +152,7 @@ impl Session {
             updates,
             modules: self.modules.clone(),
             http: dekto_js::NativeHttp::default(),
-            storage: dekto_js::Options::memory_storage(),
+            storage: self.storage.clone(),
         };
         self.start(options, renderer);
     }

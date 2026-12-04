@@ -527,6 +527,9 @@ pub(crate) mod stage;
 
 mod stall;
 
+#[cfg(unix)]
+mod storage;
+
 mod stops;
 
 mod test_app;

@@ -44,9 +44,22 @@ struct Runner {
 impl Runner {
     /// A process whose stdout nobody reads yet.
     fn unread(arguments: &[&str]) -> Result<Self, Box<dyn Error>> {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dekto-runner-headless"))
-            .args(arguments)
-            .arg("--dev")
+        Self::unread_with(arguments, &[], None)
+    }
+
+    /// A process whose stdout nobody reads yet, started with `arguments` before `--dev`,
+    /// `flags` after it and, when given, `home` as `HOME`.
+    fn unread_with(
+        arguments: &[&str],
+        flags: &[&str],
+        home: Option<&Path>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dekto-runner-headless"));
+        command.args(arguments).arg("--dev").args(flags);
+        if let Some(home) = home {
+            command.env("HOME", home);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -73,6 +86,13 @@ impl Runner {
 
     fn start(arguments: &[&str]) -> Result<Self, Box<dyn Error>> {
         let mut runner = Self::unread(arguments)?;
+        runner.read();
+        Ok(runner)
+    }
+
+    /// `--dev --app` [`APP`], with `home` as `HOME`.
+    fn app(home: &Directory) -> Result<Self, Box<dyn Error>> {
+        let mut runner = Self::unread_with(&[], &["--app", APP], Some(&home.0))?;
         runner.read();
         Ok(runner)
     }
@@ -149,6 +169,18 @@ impl Runner {
     /// Waits for a console line of `session`.
     fn console(&mut self, session: u64, text: &str) {
         while self.wait("console", session)["text"] != text {}
+    }
+
+    /// The text of the next console line of `session`.
+    fn logged(&mut self, session: u64) -> String {
+        let line = self.wait("console", session);
+        line["text"].as_str().expect("a text").to_owned()
+    }
+
+    /// Asks the process to quit, and returns every line it then printed on stderr.
+    fn quit_printing(&mut self) -> Vec<String> {
+        self.send(&json!({ "type": "quit" }));
+        std::iter::from_fn(|| self.error_line()).collect()
     }
 
     fn diagnostic(&mut self) -> String {
@@ -633,5 +665,117 @@ fn the_shipped_binary_has_no_window_less_mode() -> TestResult {
         .args(["--heap-bytes", "1024", "--dev"])
         .output()?;
     assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}
+
+/// The app id the storage tests run as.
+const APP: &str = "dev.dekto.test.storage";
+
+/// Stores `"one"` under `k`, then logs `set`.
+const SET: &str = "__dekto.storage({op:'set',keys:['k'],values:['one']});console.log('set');";
+
+/// Logs `got <the value of k as a JSON array> <whether storage is persistent>`.
+const REPORT: &str = "console.log('got '+JSON.stringify(__dekto.storage({op:'get',keys:['k']}))
+    +' '+__dekto.storage({op:'persistent'}));";
+
+/// What a run without a directory for the app's data says on stderr.
+const MEMORY_ONLY: &str = "[storage] changes last only as long as this process:";
+
+/// [`APP`]'s own directory under `home`.
+fn app_directory(home: &Directory) -> PathBuf {
+    home.0.join("Library/Application Support").join(APP)
+}
+
+/// The lines of `printed` that storage printed.
+fn storage_lines(printed: &[String]) -> Vec<&str> {
+    printed
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("[storage]"))
+        .collect()
+}
+
+#[test]
+fn a_reload_keeps_the_stored_data() -> TestResult {
+    let mut runner = Runner::start(&[])?;
+    runner.load(1, SET);
+    assert_eq!(runner.logged(1), "set");
+    runner.load(2, REPORT);
+    assert_eq!(runner.logged(2), r#"got ["one"] false"#);
+    runner.quit();
+    Ok(())
+}
+
+#[test]
+fn without_an_app_id_storage_is_memory_only_and_says_why() -> TestResult {
+    let mut runner = Runner::start(&[])?;
+    runner.load(1, REPORT);
+    assert_eq!(runner.logged(1), "got [null] false");
+    let printed = runner.quit_printing();
+    assert_eq!(
+        storage_lines(&printed),
+        [format!(
+            "{MEMORY_ONLY} the app has no app id; set \"dekto\".app in package.json, or start \
+             the runner with --app <id>"
+        )]
+    );
+    runner.ended();
+    Ok(())
+}
+
+#[test]
+fn with_an_app_id_the_data_outlives_the_process_in_storage_dev() -> TestResult {
+    let home = Directory::new()?;
+    let mut runner = Runner::app(&home)?;
+    runner.load(1, SET);
+    assert_eq!(runner.logged(1), "set");
+    let printed = runner.quit_printing();
+    assert_eq!(storage_lines(&printed), Vec::<&str>::new());
+    runner.ended();
+    let app = app_directory(&home);
+    assert!(app.join("storage-dev/data").is_file());
+    assert!(!app.join("storage").exists());
+    let mut runner = Runner::app(&home)?;
+    runner.load(1, REPORT);
+    assert_eq!(runner.logged(1), r#"got ["one"] true"#);
+    runner.quit();
+    Ok(())
+}
+
+#[test]
+fn a_second_process_reads_a_snapshot_and_keeps_its_changes_in_memory() -> TestResult {
+    let home = Directory::new()?;
+    let mut first = Runner::app(&home)?;
+    first.load(1, SET);
+    assert_eq!(first.logged(1), "set");
+    first.quit();
+    let data = app_directory(&home).join("storage-dev/data");
+    let written = std::fs::read(&data)?;
+    // Persistent, so this process holds the store's lock until it quits.
+    let mut holder = Runner::app(&home)?;
+    holder.load(1, REPORT);
+    assert_eq!(holder.logged(1), r#"got ["one"] true"#);
+    let mut second = Runner::app(&home)?;
+    second.load(
+        1,
+        &format!("{REPORT}__dekto.storage({{op:'set',keys:['k'],values:['two']}});{REPORT}"),
+    );
+    assert_eq!(second.logged(1), r#"got ["one"] false"#);
+    assert_eq!(second.logged(1), r#"got ["two"] false"#);
+    let printed = second.quit_printing();
+    assert_eq!(
+        storage_lines(&printed),
+        [format!(
+            "{MEMORY_ONLY} another instance of the app is using its storage"
+        )]
+    );
+    second.ended();
+    assert_eq!(std::fs::read(&data)?, written);
+    holder.quit();
+    assert_eq!(std::fs::read(&data)?, written);
+    let mut last = Runner::app(&home)?;
+    last.load(1, REPORT);
+    assert_eq!(last.logged(1), r#"got ["one"] true"#);
+    last.quit();
     Ok(())
 }

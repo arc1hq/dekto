@@ -1104,6 +1104,7 @@ dependencies = [
  "dekto-gpui",
  "dekto-js",
  "dekto-module",
+ "dekto-storage",
  "dekto-updates",
  "rustix",
  "serde",

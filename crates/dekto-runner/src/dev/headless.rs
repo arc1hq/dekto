@@ -1,7 +1,7 @@
 //! `--dev` on the headless renderer, with real engines and real pipes but no window: what
 //! this crate's and the CLI's tests start as the runner's process.
 use super::{Process, ends};
-use crate::{Error, modules::ModuleVersions};
+use crate::{DevArguments, Error, modules::ModuleVersions};
 use dekto_js::Output;
 use std::{
     io::{BufReader, Write},
@@ -21,14 +21,16 @@ pub enum HeadlessError {
 }
 
 /// Runs `--dev` without a window and without native modules, with engines of
-/// `heap_bytes` if given. The
-/// renderer's clock stands still. Prints `loaded` whenever a script has completed, whether
-/// or not anyone reads the process's lines.
+/// `heap_bytes` if given, and the app storage of `arguments`' `--app` as `--dev` has it.
+/// The renderer's clock stands still. Prints `loaded` whenever a script has completed,
+/// whether or not anyone reads the process's lines.
 ///
 /// # Errors
 /// Returns what keeps the process from starting; otherwise the process exits.
-pub fn run(window: dekto_gpui::Options, heap_bytes: Option<usize>) -> Result<(), HeadlessError> {
+pub fn run(arguments: DevArguments, heap_bytes: Option<usize>) -> Result<(), HeadlessError> {
     crate::stack::check().map_err(Error::from)?;
+    let location = super::storage_location(&arguments);
+    let window = arguments.window;
     // One slot: a full one already makes the main thread look again.
     let (nudge, nudged) = mpsc::sync_channel(1);
     let wake = move || {
@@ -44,6 +46,7 @@ pub fn run(window: dekto_gpui::Options, heap_bytes: Option<usize>) -> Result<(),
         wake.clone(),
     )?;
     let mut settings = host.settings();
+    settings.storage = Rc::new(super::storage(&location)?);
     if let Some(bytes) = heap_bytes {
         settings.limits.memory_bytes = bytes;
     }

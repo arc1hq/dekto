@@ -39,6 +39,7 @@ dekto-core = { path = "../dekto-core" }
 dekto-gpui = { path = "../dekto-gpui" }
 dekto-js = { path = "../dekto-js" }
 dekto-module = { path = "../dekto-module" }
+dekto-storage = { path = "../dekto-storage" }
 dekto-updates = { path = "../dekto-updates" }
 thiserror.workspace = true
 

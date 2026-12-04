@@ -549,6 +549,9 @@ keeps unwinding; heap exhaustion stops the session. Storage that cannot persist 
 error: `persistent` is `false` and every call works in memory. The wire is unchanged:
 storage emits no output, op or event.
 
+The runner passes the process's one store to every session; where it lives and how it
+reaches the disk is [storage.md](storage.md).
+
 ## Heap exhaustion
 
 When the engine heap reaches `Limits::memory_bytes`, the session stops with

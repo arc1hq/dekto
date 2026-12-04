@@ -733,6 +733,11 @@ app id from `app`, the key and source from `updates`, the embedded package from
 embedded package runs) when `HOME` cannot name it. `dekto package --embed` puts a package
 `dekto publish` signed into the app. See [packaging.md](packaging.md#updates-over-the-air).
 
+Updates and rollbacks do nothing to an app's stored data ([storage.md](storage.md)): it is
+kept by app id beside `updates/`, not inside it, so a rolled-back bundle can find data its
+newer successor wrote. Version stored formats (a `schemaVersion` key, say) and read unknown
+versions defensively.
+
 With them, the bundle argument names the **embedded package**: a package directory as
 `dekto build` and `dekto publish` write it (`manifest.json`, `manifest.sig`, `bundle.js`,
 `assets/`), signed for the same app, key, protocol and host interface. Its signed sequence

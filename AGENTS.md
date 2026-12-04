@@ -55,6 +55,7 @@ docs/host-apis.md     the host APIs apps import from `dekto`
 docs/dev.md           `dekto dev` and its line protocol with the runner
 docs/ota.md           update package format, limits and verification order
 docs/packaging.md     packaged macOS apps, launch.json, signing and notarizing
+docs/storage.md       app key-value storage: where it lives, limits, file format, repair and crashes
 docs/native-modules.md  native modules: calls, events, errors, updates, build times
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite

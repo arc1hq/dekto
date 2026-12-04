@@ -138,6 +138,7 @@ JavaScript engine.
 | The process and the window: position, size, full screen, key window | All JavaScript and React state                                        |
 | Appearance and locale tracking                                      | Scroll positions, focus, selection, text being composed, undo         |
 | The clipboard                                                       | Open popovers, sheets and alerts                                      |
+| The app's stored data (`Storage`, `AsyncStorage`)                   |                                                                       |
 |                                                                     | The menu bar, window title and close button state the bundle declared |
 
 An alert or a host request of the old session gets no answer in the new one.
@@ -264,7 +265,9 @@ runner reads from `HOME` alone, as a packaged app's update store
 | No app id, or a `HOME` that is not set, empty, not UTF-8 or not absolute              | none                                                     |
 
 A dev run has its own directory beside the packaged app's, so a development run and the
-installed app never use the same data. An app without `"dekto".app` runs with no directory.
+installed app never use the same data. An app without `"dekto".app` runs with no directory:
+its data lasts only as long as the runner, and the runner prints one `[storage]` line saying
+so. [storage.md](storage.md) has the rest.
 A runner older than `--app` stops at once with its usage line, as for `--min-width`.
 
 `dekto-runner --version [--json]` prints its versions, as JSON with the names that `hello` has.

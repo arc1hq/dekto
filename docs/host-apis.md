@@ -362,7 +362,8 @@ not yet the disk: the runner writes changes shortly after, and a clean quit writ
 everything first, waiting at most 1 s. A crash loses at most the last moment of
 changes, never part of one call. A disk write that fails later is retried and reported
 on standard error, never to JS. `dekto dev` keeps a store of its own, apart from the
-installed app's.
+installed app's. [storage.md](storage.md) has where the store lives, its file format and
+what survives a crash.
 
 A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects with, an
 `Error` (the `StorageError` type) whose own enumerable `code` is

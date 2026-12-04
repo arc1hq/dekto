@@ -9,9 +9,10 @@ mod output;
 mod report;
 
 use crate::{
-    Config, Error, Host, Outcome, app_name, host,
+    Config, DevArguments, Error, Host, Outcome, StorageLocation, app_name, host,
     modules::{ModuleVersions, Registered, STOP_WAIT},
     sessions::exit_process,
+    storage::{AppStorage, STORAGE_STOP_WAIT},
 };
 use input::{Request, Requests};
 use loads::Loads;
@@ -26,18 +27,17 @@ use std::{
 pub const LINE_PROTOCOL: u32 = 1;
 
 /// Runs the app until the CLI asks it to quit, its input or output ends, or its window
-/// closes, with the native modules of `registered`, which every session shares. It does not
-/// return where the platform does not return from its event loop; the process then exits
-/// with the outcome's status.
+/// closes, with the native modules of `registered` and the app storage of `arguments`'
+/// `--app`, which every session shares. It does not return where the platform does not
+/// return from its event loop; the process then exits with the outcome's status.
 ///
 /// # Errors
 /// Returns an insufficient main-thread stack, or stdio or threads the process cannot
 /// have, before opening the window.
-pub(crate) fn dev(
-    mut window: dekto_gpui::Options,
-    registered: Registered,
-) -> Result<Outcome, Error> {
+pub(crate) fn dev(arguments: DevArguments, registered: Registered) -> Result<Outcome, Error> {
     crate::stack::check()?;
+    let location = storage_location(&arguments);
+    let mut window = arguments.window;
     window.app_name = app_name(std::env::current_exe().ok().as_deref(), &window.title);
     let output = claim_stdout().map_err(Error::Dev)?;
     let process = Process::start(
@@ -49,12 +49,29 @@ pub(crate) fn dev(
     )?;
     let mut settings = process.host.settings();
     settings.modules = std::rc::Rc::new(registered.start(STOP_WAIT).map_err(Error::Modules)?);
+    settings.storage = std::rc::Rc::new(storage(&location)?);
     let outcome = process
         .host
         .wiring(settings, ends(process.lines.clone(), exit_process))
         .run();
     process.lines.finish(None);
     Ok(outcome)
+}
+
+/// Where a `--dev` process keeps the app's stored data: `storage-dev` beside the packaged
+/// app's, by the process's `HOME`.
+fn storage_location(arguments: &DevArguments) -> StorageLocation {
+    arguments.storage(std::env::var_os("HOME").as_deref())
+}
+
+/// The app storage at `location`, which every session of the process shares, so a reload
+/// keeps it.
+///
+/// # Errors
+/// The error of a writer thread that could not start.
+fn storage(location: &StorageLocation) -> Result<AppStorage, Error> {
+    AppStorage::launch(location, crate::storage::stderr(), STORAGE_STOP_WAIT)
+        .map_err(Error::Storage)
 }
 
 /// The runner's versions, with the native modules it registers, for a person or as JSON.

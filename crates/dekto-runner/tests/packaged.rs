@@ -2,8 +2,8 @@
 //! `Notes.app`, with no arguments, reads `Contents/Resources/dekto/launch.json`. No case
 //! reaches a window: each ends at a launch error, a usage error, `--version`, or a signed
 //! embedded package whose bundle is not UTF-8. That the bundle then runs is tested
-//! in-process (`packaged/tests.rs`). Every run with update settings has `HOME` set to a
-//! temporary directory or removed, so no test touches the real `~/Library`. The app id a
+//! in-process (`packaged/tests.rs`). Every run has `HOME` set to a temporary directory or
+//! removed, so no test touches the real `~/Library`. The app id a
 //! launch has, and the storage directory it names, are read through the public
 //! `Packaged::arguments` without starting the runner.
 #![cfg(unix)]
@@ -61,9 +61,17 @@ fn app(directory: &Directory, launch: Option<&str>) -> PathBuf {
     executable
 }
 
+/// Runs `executable`, the runner inside `<directory>/Notes.app`, with `<directory>/home` as
+/// `HOME`: a packaged app always has an app id, so a run that reached its storage would
+/// otherwise open the real `~/Library`.
 fn run(executable: &Path, arguments: &[&str]) -> Output {
+    let directory = executable
+        .ancestors()
+        .nth(4)
+        .expect("the executable is <directory>/Notes.app/Contents/MacOS/Notes");
     std::process::Command::new(executable)
         .args(arguments)
+        .env("HOME", directory.join("home"))
         .output()
         .unwrap()
 }

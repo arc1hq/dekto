@@ -11,6 +11,7 @@ mod packaged;
 mod session;
 mod sessions;
 mod stack;
+mod storage;
 mod timings;
 // The update store needs a no-replace rename, which macOS and Linux have.
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
@@ -66,6 +67,9 @@ pub enum Error {
     /// A native module's worker thread could not be started.
     #[error("could not start a native module's thread: {0}")]
     Modules(std::io::Error),
+    /// The thread that writes the app's stored data could not be started.
+    #[error("could not start the storage writer's thread: {0}")]
+    Storage(std::io::Error),
     /// The versions could not be written as JSON.
     #[error("could not write the versions: {0}")]
     Version(#[from] serde_json::Error),
@@ -209,6 +213,8 @@ fn run(
     registered: Registered,
 ) -> Result<Outcome, Error> {
     let observer: Arc<dyn Observer> = Arc::new(Terminal);
+    // Before the update settings are taken: their app id names the directory.
+    let location = arguments.storage(std::env::var_os("HOME").as_deref());
     let (bundle, observer, ending, replaceable) = match arguments.updates.take() {
         None => (
             Bundle::beside_assets(&arguments.bundle)?,
@@ -242,6 +248,11 @@ fn run(
         .then(|| timings::Timings::new(started.unwrap_or_else(Instant::now)));
     let mut settings = Settings::of(observer, arguments.development, Scope::Single);
     settings.modules = std::rc::Rc::new(registered.start(STOP_WAIT).map_err(Error::Modules)?);
+    // After the bundle and the update launch, so a run they end touches no store.
+    settings.storage = std::rc::Rc::new(
+        storage::AppStorage::launch(&location, storage::stderr(), storage::STORAGE_STOP_WAIT)
+            .map_err(Error::Storage)?,
+    );
     let exit: sessions::Exit = match ending {
         None => Box::new(exit_process),
         // The verdict a clean quit gives is written before the process exits.

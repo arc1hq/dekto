@@ -7,6 +7,7 @@ use crate::{
     observer::{JoinError, Observation, Observer, Report, SessionNumber},
     read_bundle,
     session::{Retired, Scope, Script, Session, Settings},
+    storage::AppStorage,
     timings::Timings,
 };
 use dekto_gpui::{
@@ -244,6 +245,7 @@ impl Settings {
             development,
             scope,
             modules: Rc::new(Running::none()),
+            storage: Rc::new(AppStorage::memory()),
         }
     }
 }
@@ -447,7 +449,8 @@ impl Sessions {
 
     /// Ends the running session, waiting for its JS thread and for no replaced one's:
     /// an older JS thread that still runs ends with the process. Then stops the native
-    /// modules, waiting for their workers at most for the stop wait.
+    /// modules, waiting for their workers at most for the stop wait, and the storage
+    /// writer, which writes and flushes the last changes, waiting at most for its own.
     pub(crate) fn finish(&mut self, result: Result<(), RunError>) -> Outcome {
         if let Some(outcome) = self.outcome {
             return outcome;
@@ -469,6 +472,10 @@ impl Sessions {
         // After the session's JS thread, so the calls a stop drops reply into its closed
         // queue.
         self.settings.modules.stop();
+        // After the session's JS thread, so its last changes are in the batch the writer
+        // takes. A replaced session's JS thread that still runs is interrupted, which
+        // refuses its storage calls.
+        self.settings.storage.stop();
         let outcome = match self.settings.scope {
             Scope::Single => ended,
             Scope::Replaceable => ran,

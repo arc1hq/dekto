@@ -20,8 +20,8 @@ fn main() -> ExitCode {
         }
         arguments.drain(..2);
     }
-    let window = match Command::parse(arguments) {
-        Ok(Command::Dev(arguments)) => arguments.window,
+    let arguments = match Command::parse(arguments) {
+        Ok(Command::Dev(arguments)) => arguments,
         Ok(Command::Run(_) | Command::Version { .. }) | Err(UsageError::Help) => {
             eprintln!("only --dev runs without a window");
             return ExitCode::from(2);
@@ -31,7 +31,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match dekto_runner::headless::run(window, heap_bytes) {
+    match dekto_runner::headless::run(arguments, heap_bytes) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("[fatal] {error}");
