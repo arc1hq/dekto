@@ -1,33 +1,119 @@
 //! `__dekto.storage`: every op through a real store handle, admission, hostile requests,
 //! budgets checked before conversion, refusals that change nothing, and heap exhaustion.
 
+use super::headroom::with_headroom;
 use super::*;
+use crate::session::{ServiceKeys, storage::function as storage_member};
 use dekto_storage::{MAX_CALL_BYTES, MAX_ENTRIES, MAX_STORE_BYTES, Map, Storage};
+use serde_json::{Value as Json, json};
 use std::fmt::Write as _;
 
 const ACK: &str = "__dekto.acknowledge({version:__dekto.startup.version});";
 
-/// `code(request)` logs nothing and returns what the call returned, or the thrown code.
-const PRELUDE: &str = "
-    const storage = __dekto.storage;
+/// `code(request)` logs nothing and returns what `storage(request)` returned, or the
+/// thrown code.
+const CODE: &str = "
     const code = (request) => {
       try { return storage(request); } catch (error) { return 'code:' + error.code; }
     };
+";
+
+/// Binds `storage` to the member and declares `log(value)`, which logs `value` as JSON.
+/// A test's source runs after it and [`CODE`].
+const PRELUDE: &str = "
+    const storage = __dekto.storage;
     const log = (value) => console.log(JSON.stringify(value === undefined ? 'undefined' : value));
 ";
 
-/// Runs `source` after [`PRELUDE`] over `storage` with a heap of `memory_bytes`, and returns
-/// what it logged and why the run ended.
+/// Runs `source` after [`PRELUDE`] and [`CODE`] over `storage` with a heap of
+/// `memory_bytes`, and returns what it logged and why the run ended.
 fn run_over(
     source: &str,
     storage: &Storage,
     memory_bytes: usize,
 ) -> Result<(Vec<String>, StopReason), Box<dyn StdError>> {
-    let mut options = options(&format!("{PRELUDE}{source}"));
+    let mut options = options(&format!("{PRELUDE}{CODE}{source}"));
     options.storage = storage.clone();
     options.limits.memory_bytes = memory_bytes;
     let (outputs, reason) = manual_options(options, Vec::new())?;
     Ok((logged(&outputs), reason))
+}
+
+/// The heap a [`run_with_headroom`] body has beyond its measured input: room for a call's
+/// small allocations and the engine's errors, none for a copy of several MiB.
+const HEADROOM: usize = 4 * 1024 * 1024;
+
+/// What a [`run_with_headroom`] body returned, through JSON, or `"out of memory"` when the
+/// engine's heap exhaustion escaped it, and why its session stopped.
+struct Edge {
+    returned: Result<Json, String>,
+    reason: StopReason,
+}
+
+/// Calls the member as the session builds it over `storage`, at the edge of the heap:
+/// `setup`, after [`CODE`], runs in a bare engine with no heap limit, then `body`, which
+/// sees what `setup` declares, runs with the limit set to the heap the engine accounts
+/// plus [`HEADROOM`] ([`with_headroom`]). A fixed heap sized to fit the input exactly does
+/// not always fit it, so the session's own limit cannot test this.
+///
+/// The session reports `Limits::default().memory_bytes` as its limit when it stops; the
+/// engine's limit is the measured one.
+fn run_with_headroom(
+    setup: &str,
+    body: &str,
+    storage: &Storage,
+) -> Result<Edge, Box<dyn StdError>> {
+    let source = format!(
+        "(storage) => {{
+            {CODE}
+            {setup}
+            return () => JSON.stringify((() => {{ {body} }})());
+        }}"
+    );
+    let runtime = Runtime::new()?;
+    let context = Context::full(&runtime)?;
+    let memory_bytes = Limits::default().memory_bytes;
+    let reserve = Rc::new(Reserve::arm(&context, memory_bytes)?);
+    let _guard = ReserveGuard(&reserve);
+    let state = Rc::new(Session::new(
+        memory_bytes,
+        Arc::default(),
+        reserve.clone(),
+        Arc::default(),
+    ));
+    let (keys, returned) = with_headroom(
+        &runtime,
+        &context,
+        |ctx| {
+            let keys = Rc::new(ServiceKeys::new(ctx)?);
+            let member = storage_member(ctx, state.clone(), Rc::downgrade(&keys), storage.clone())?;
+            let function: Function = ctx.eval(source)?;
+            let attempt: Function = function.call((member,))?;
+            Ok((keys, Persistent::save(ctx, attempt)))
+        },
+        HEADROOM,
+        |ctx, (keys, attempt)| {
+            let returned = attempt
+                .restore(ctx)
+                .and_then(|attempt| attempt.call::<_, String>(()))
+                .map_err(|error| {
+                    let thrown = ctx.catch();
+                    if crate::diagnostics::out_of_memory(ctx, &thrown) {
+                        "out of memory".to_owned()
+                    } else {
+                        format!("{error}: {thrown:?}")
+                    }
+                });
+            (keys, returned)
+        },
+    )?;
+    // The keys go before the runtime, as the session drops them.
+    drop(keys);
+    Ok(Edge {
+        returned: returned
+            .and_then(|json| serde_json::from_str(&json).map_err(|error| error.to_string())),
+        reason: state.reason(),
+    })
 }
 
 /// [`run_over`] with the default heap, for a run that must end only by shutting down.
@@ -475,28 +561,36 @@ fn the_call_budget_is_shared_and_stops_reading_at_the_first_string_past_it() -> 
 #[test]
 fn an_oversized_string_is_refused_before_it_is_converted() -> TestResult {
     const HEAP: usize = 32 * 1024 * 1024;
+    // After 6 MiB of keys (6,144 of 1 KiB, each converted alone), 3 Mi wide units (6 MiB in
+    // the engine, a 9 MiB copy) are past what is left of the call, though within its limit
+    // alone. They are built before the heap is measured, and what is left cannot hold the
+    // copy.
+    let count = 6 * 1024;
+    let three = 3 * 1024 * 1024;
+    let storage = Storage::persistent(Map::new());
+    let edge = run_with_headroom(
+        &format!(
+            r#"
+            const keys = Array.from({{length: {count}}}, (_, index) => String(index).padStart(1024, "k"));
+            const values = Array({count}).fill("");
+            values[0] = "\u0800".repeat({three});
+            "#
+        ),
+        r#"return [code({op: "set", keys, values}), code({op: "keys"})];"#,
+        &storage,
+    )?;
+    assert_eq!(edge.returned, Ok(json!(["code:too_large", []])));
+    assert_eq!(edge.reason, StopReason::Shutdown);
+    assert!(storage.take().is_empty());
+
+    // The cases below stay on a fixed heap: each holds one or two large blocks, and none
+    // failed in 300 runs, 200 of them beside a thread churning large blocks.
     let units = MAX_CALL_BYTES + 1;
     // Alone: 16 MiB in the engine, a 24 MiB copy.
     let alone = format!(
         r#"
         const wide = "\u0800".repeat({units});
         log(code({{op: "set", keys: ["k"], values: [wide]}}));
-        log("alive");
-        "#
-    );
-    // After 6 MiB of keys (6,144 of 1 KiB, each converted alone), 3 Mi wide units (6 MiB in
-    // the engine, a 9 MiB copy) are past what is left of the call, though within its limit
-    // alone. With 12 MiB more held, the copy would not fit.
-    let count = 6 * 1024;
-    let three = 3 * 1024 * 1024;
-    let six = 6 * 1024 * 1024;
-    let after = format!(
-        r#"
-        const keys = Array.from({{length: {count}}}, (_, index) => String(index).padStart(1024, "k"));
-        const values = Array({count}).fill("");
-        values[0] = "\u0800".repeat({three});
-        const filler = "\u0800".repeat({six});
-        log(code({{op: "set", keys, values}}));
         log("alive");
         "#
     );
@@ -511,7 +605,7 @@ fn an_oversized_string_is_refused_before_it_is_converted() -> TestResult {
         log("alive");
         "#
     );
-    for source in [alone, after, key] {
+    for source in [alone, key] {
         let storage = Storage::persistent(Map::new());
         let (lines, reason) = run_over(&source, &storage, HEAP)?;
         assert_eq!(lines, [r#""code:too_large""#, r#""alive""#]);
@@ -599,7 +693,7 @@ fn a_stopped_session_is_refused() -> TestResult {
 fn an_interrupted_session_is_refused() {
     let storage = Storage::persistent(map(&[("k", "v")]));
     let mut options = options(&format!(
-        r#"{PRELUDE}
+        r#"{PRELUDE}{CODE}
         setTimeout(() => {{
           console.log("hold");
           log(code({{op: "set", keys: ["k"], values: ["changed"]}}));
@@ -666,6 +760,10 @@ fn running_out_of_memory_while_building_a_result_stops_the_session() -> TestResu
     Ok(())
 }
 
+/// The whole run: once the session stops, the bundle logs nothing more. Its filler can also
+/// exhaust the heap before the call, because the allocator may charge a block more than it
+/// asked for; [`a_conversion_the_heap_cannot_hold_stops_the_session`] reaches the call
+/// every time.
 #[test]
 fn running_out_of_memory_while_converting_a_string_stops_the_session() -> TestResult {
     const HEAP: usize = 32 * 1024 * 1024;
@@ -693,6 +791,30 @@ fn running_out_of_memory_while_converting_a_string_stops_the_session() -> TestRe
     )?;
     assert_eq!(lines, Vec::<String>::new());
     assert_eq!(reason, StopReason::OutOfMemory { limit_bytes: HEAP });
+    assert!(storage.take().is_empty());
+    Ok(())
+}
+
+/// 4 Mi wide units are within the call's limit, so they are converted, and their 12 MiB
+/// copy is the call's first large request. They are built before the heap is measured, and
+/// what is left cannot hold the copy: the engine's failure stops the session rather than
+/// becoming a refusal.
+#[test]
+fn a_conversion_the_heap_cannot_hold_stops_the_session() -> TestResult {
+    let four = 4 * 1024 * 1024;
+    let storage = Storage::persistent(Map::new());
+    let edge = run_with_headroom(
+        &format!(r#"const wide = "\u0800".repeat({four});"#),
+        r#"return storage({op: "set", keys: ["k"], values: [wide]});"#,
+        &storage,
+    )?;
+    assert_eq!(edge.returned, Err("out of memory".to_owned()));
+    assert_eq!(
+        edge.reason,
+        StopReason::OutOfMemory {
+            limit_bytes: Limits::default().memory_bytes
+        }
+    );
     assert!(storage.take().is_empty());
     Ok(())
 }
