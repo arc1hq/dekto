@@ -21,6 +21,7 @@ import { MenuBarSection } from "./cards/menu-bar.js";
 import { MenusSection } from "./cards/menus.js";
 import { MultilineSection } from "./cards/multiline.js";
 import { NativeListSection } from "./cards/native-list.js";
+import { NetworkSection } from "./cards/network.js";
 import { OpacitySection } from "./cards/opacity.js";
 import { OutlineSection } from "./cards/outline.js";
 import { PaintSection } from "./cards/paint.js";
@@ -106,6 +107,7 @@ function GalleryPage(): ReactNode {
             <PopoverSection />
             <DisclosureSection />
             <TabsSection />
+            <NetworkSection />
           </>
         }
         middle={

@@ -399,6 +399,10 @@ library that calls the global `fetch` works unchanged. Each class's exact behavi
 render: a bundle may start requests at module top level. A status outside 200–299
 resolves, as in a browser; only a failure rejects.
 
+The gallery's card 44, Network (`examples/gallery/src/cards/network.tsx`), fetches a URL
+you type, shows the status, header and byte counts and the body's start, and cancels
+with an `AbortController`; it fetches nothing until you press Fetch.
+
 ### Where requests may go
 
 - `https://` to any host.
