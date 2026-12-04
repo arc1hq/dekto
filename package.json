@@ -14,7 +14,7 @@
     "dev:gallery": "pnpm --filter dekto-cli build && pnpm --dir examples/gallery dev",
     "dev:updates": "pnpm --filter dekto-cli build && pnpm --dir examples/updates dev",
     "dev:native": "pnpm --filter dekto-cli build && pnpm --dir examples/native dev",
-    "counter": "pnpm build && cargo run --release -p dekto-runner -- examples/counter/dist/counter.js",
+    "counter": "pnpm build && cargo run --release -p dekto-runner -- examples/counter/dist/counter.js --app dev.dekto.example.counter",
     "stall": "pnpm build && cargo run --release -p dekto-runner -- examples/stall/dist/stall.js",
     "gallery": "pnpm build && cargo run --release -p dekto-runner -- examples/gallery/dist/gallery.js --title \"Dekto gallery\" --width 1280 --height 860 --min-width 300 --min-height 240",
     "updates": "pnpm build && node examples/updates/demo.mjs run"

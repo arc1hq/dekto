@@ -15,7 +15,7 @@
     "crates/dekto-js/src/tests/decode.rs": 2437,
     "packages/dekto/src/controls.test.ts": 2772,
     "packages/dekto/src/date-calendar.test.ts": 2045,
-    "packages/dekto/src/renderer.test.ts": 3847
+    "packages/dekto/src/renderer.test.ts": 3816
   },
   "duplicates": [],
   "notStageIds": [

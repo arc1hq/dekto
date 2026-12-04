@@ -16,9 +16,9 @@ import { buildUpdate } from "./update-build.js";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-/** The window arguments `dekto dev` gives the runner in an example. */
+/** The arguments after `--dev` that `dekto dev` gives the runner in an example. */
 const WINDOWS = {
-  counter: ["--title", "Counter"],
+  counter: ["--app", "dev.dekto.example.counter", "--title", "Counter"],
   stall: ["--title", "Stall"],
   gallery: [
     "--title",
@@ -49,10 +49,15 @@ test.each(Object.entries(WINDOWS))("%s", (name, window) => {
     // The production run has no development bundle and no reload.
     [name]: expect.stringMatching(
       new RegExp(
-        `^pnpm build && .* examples/${name}/dist/${name}\\.js(?: --title|$)`,
+        `^pnpm build && .* examples/${name}/dist/${name}\\.js(?: --|$)`,
       ),
     ),
   });
+  // The production run keeps its stored data under the app id `dekto dev` passes.
+  if (settings.appId !== undefined)
+    expect(scriptsOf(ROOT)).toMatchObject({
+      [name]: expect.stringContaining(` --app ${settings.appId}`),
+    });
 });
 
 test("the gallery has the same window in production", () => {

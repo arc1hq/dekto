@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "dekto": {
-    "title": "Counter"
+    "title": "Counter",
+    "app": "dev.dekto.example.counter"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -73,22 +73,31 @@ test("the package is declared free of module side effects", () => {
 // Without `sideEffects: false`, esbuild keeps one `__toESM(require_react())`
 // wrapper, and every module-level `StyleSheet.create` or `X.Item = ...`
 // statement, for each module the entry re-exports, even when the app never
-// names one of its exports.
-for (const [name, entry] of [
+// names one of its exports. An entry pays for the renderer and for each host API
+// module it names, here the counter's Storage.
+for (const [name, entry, apis] of [
   [
     "a View and Text entry",
     {
       stdin:
         "import {render,View,Text} from './src/index.ts'; import {jsx} from 'react/jsx-runtime'; render(jsx(View,{children:jsx(Text,{children:'hi'})}));",
     },
+    [],
   ],
-  ["the counter example", { file: "examples/counter/src/index.tsx" }],
+  [
+    "the counter example",
+    { file: "examples/counter/src/index.tsx" },
+    ["storage.ts"],
+  ],
 ] as const) {
-  test(`${name} carries no byte from a module the renderer does not reach`, async () => {
+  test(`${name} carries no byte from a module that neither the renderer nor a host API it names reaches`, async () => {
     const meta = await metafile(entry);
-    const needed = reachable(meta, `${SOURCE}renderer.ts`);
+    const roots = ["renderer.ts", ...apis].map(
+      (module) => `${SOURCE}${module}`,
+    );
+    const needed = new Set(roots.flatMap((root) => [...reachable(meta, root)]));
     const present = contributing(meta);
-    expect(present).toContain(`${SOURCE}renderer.ts`);
+    for (const root of roots) expect(present).toContain(root);
     expect(present.filter((path) => !needed.has(path))).toEqual([]);
     // The entry still parses the whole package, so the check above covers
     // modules esbuild saw and dropped, not modules it never loaded.

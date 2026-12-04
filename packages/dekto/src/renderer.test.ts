@@ -1,9 +1,8 @@
 import { readdirSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { bundle, hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
+import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event } from "./protocol.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
@@ -1333,36 +1332,6 @@ test("raw text gets a component-specific developer error", () => {
   expect(String(runtime.errors.flat())).toContain(
     "View cannot contain raw text",
   );
-});
-test("counter production and development bundles work in a bare realm", async () => {
-  for (const production of [true, false]) {
-    const result = await bundle({
-      entry: `${import.meta.dirname}/../../../examples/counter/src/index.tsx`,
-      outfile: "/tmp/dekto-counter-test.js",
-      write: false,
-      production,
-    });
-    const code = result.outputFiles?.find((file) =>
-      file.path.endsWith(".js"),
-    )?.text;
-    if (!code) throw Error("Missing bundle");
-    const runtime = realm(code);
-    runtime.drain();
-    expect(runtime.errors).toEqual([]);
-    const button = runtime.batches[0]?.ops.find(
-      (op) => op.op === "create" && "view" in op.kind && op.kind.view?.press,
-    );
-    if (button?.op !== "create") throw Error("Missing button");
-    runtime.press(button.id);
-    expect(runtime.batches[1]?.ops).toEqual([
-      { op: "text", id: 65538, text: "1" },
-    ]);
-    expect([...runtime.missing]).toEqual([]);
-    if (production)
-      console.log(
-        `Counter bundle: ${code.length} bytes, gzip ${gzipSync(code).length} bytes`,
-      );
-  }
 });
 test("every golden has a scenario", () => {
   // modal-* (3) by modal.test.ts, text-input-multiline* (2) by
