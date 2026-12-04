@@ -13,6 +13,8 @@ pub(super) struct Control {
     object: Persistent<Object<'static>>,
     // Native closures hold weak keys, preventing a QuickJS function/context reference cycle.
     _service_keys: Rc<crate::session::ServiceKeys>,
+    // The web helpers' intrinsics, held the same way and dropped with the session.
+    _web_keys: Rc<crate::web::Keys>,
 }
 
 /// What the host is installed from, before the bundle runs.
@@ -106,6 +108,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "setColorScheme", set_color_scheme)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
+        let web_keys = web_globals(&ctx)?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
         eval.strict = false;
@@ -118,8 +121,21 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         Ok(Control {
             object: Persistent::save(&ctx, control),
             _service_keys: services.keys,
+            _web_keys: web_keys,
         })
     })
+}
+
+/// Evaluates `web.js` with the native web helpers, after `host.js` (its timers and
+/// `performance.now`) and before the bundle, and returns the keys the helpers hold weakly.
+/// The helpers stay in the prelude's closure: they are never on `globalThis` or `__dekto`.
+fn web_globals(ctx: &Ctx<'_>) -> rquickjs::Result<Rc<crate::web::Keys>> {
+    let helpers = crate::web::install(ctx)?;
+    let mut eval = rquickjs::context::EvalOptions::default();
+    eval.filename = Some("dekto:web".into());
+    let prelude: Function = ctx.eval_with_options(include_str!("web.js"), eval)?;
+    prelude.call::<_, ()>((helpers.object,))?;
+    Ok(helpers.keys)
 }
 
 /// The `schedule` and `clear` functions `host.js` builds the timer globals from.

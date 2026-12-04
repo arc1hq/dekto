@@ -1,0 +1,1092 @@
+(web) => {
+  // The web globals. `web` holds the native helpers (web.rs); they stay in this closure.
+  // Everything this file calls later is captured here, before the bundle runs, so a
+  // bundle that patches a prototype or replaces a global cannot change how these work.
+  const { parseUrl, setUrl, formParse, formSerialize, utf8Encode, utf8Decode } =
+    web;
+  const define = Object.defineProperty,
+    descriptor = Object.getOwnPropertyDescriptor,
+    prototypeOf = Object.getPrototypeOf,
+    setPrototype = Object.setPrototypeOf,
+    ownKeys = Reflect.ownKeys,
+    apply = Reflect.apply;
+  const iterator = Symbol.iterator,
+    tag = Symbol.toStringTag;
+  const TypeErrorType = TypeError,
+    RangeErrorType = RangeError,
+    DOMExceptionType = DOMException,
+    WeakRefType = WeakRef,
+    Uint8ArrayType = Uint8Array;
+  const typeErrorPrototype = TypeError.prototype,
+    rangeErrorPrototype = RangeError.prototype;
+  const later = setTimeout,
+    microtask = queueMicrotask,
+    now = performance.now;
+  const deref = WeakRef.prototype.deref,
+    sort = Array.prototype.sort,
+    wellFormed = String.prototype.toWellFormed,
+    charCode = String.prototype.charCodeAt,
+    fromCharCode = String.fromCharCode,
+    sliceString = String.prototype.slice,
+    isView = ArrayBuffer.isView,
+    notANumber = Number.isNaN,
+    max = Math.max;
+  const getter = (object, key) => descriptor(object, key).get;
+  const typedArray = prototypeOf(Uint8Array.prototype);
+  const typedTag = getter(typedArray, tag),
+    typedBuffer = getter(typedArray, "buffer"),
+    typedOffset = getter(typedArray, "byteOffset"),
+    typedLength = getter(typedArray, "byteLength"),
+    viewBuffer = getter(DataView.prototype, "buffer"),
+    viewOffset = getter(DataView.prototype, "byteOffset"),
+    viewLength = getter(DataView.prototype, "byteLength"),
+    bufferLength = getter(ArrayBuffer.prototype, "byteLength"),
+    sharedLength = getter(SharedArrayBuffer.prototype, "byteLength");
+  const iteratorPrototype = prototypeOf(prototypeOf([][iterator]()));
+  // Lets AbortSignal construct itself; nothing outside this closure holds it.
+  const internal = {};
+
+  // Appends without [[Set]], so a setter a bundle puts on Array.prototype never runs.
+  const append = (list, value) =>
+    define(list, list.length, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  const required = (count, needed, name) => {
+    if (count < needed)
+      throw new TypeErrorType(
+        `${name} requires ${needed} argument${needed === 1 ? "" : "s"}, but only ${count} present`,
+      );
+  };
+  // WebIDL DOMString and USVString: a template literal throws for a Symbol, as they do.
+  const domString = (value) => `${value}`;
+  const usvString = (value) => apply(wellFormed, `${value}`, []);
+  // An absent dictionary reads as no members, never as Object.prototype's.
+  const dictionary = (value, name) => {
+    if (value === undefined || value === null) return { __proto__: null };
+    if (typeof value !== "object" && typeof value !== "function")
+      throw new TypeErrorType(`${name} must be an object`);
+    return value;
+  };
+  const isError = (error, prototype) =>
+    error !== null &&
+    typeof error === "object" &&
+    prototypeOf(error) === prototype;
+  // An exception in a listener does not stop the dispatch: it is reported as a task's
+  // uncaught exception is, from a microtask.
+  const report = (error) =>
+    microtask(() => {
+      throw error;
+    });
+  const finish = (type, name) => {
+    define(type.prototype, tag, { value: name, configurable: true });
+    define(globalThis, name, {
+      value: type,
+      writable: true,
+      configurable: true,
+    });
+  };
+
+  const NONE = 0,
+    CAPTURING_PHASE = 1,
+    AT_TARGET = 2,
+    BUBBLING_PHASE = 3;
+  let trust, dispatch, listenerCount, addListener, removeListener, fire;
+
+  class Event {
+    #type;
+    #bubbles;
+    #cancelable;
+    #composed;
+    #timeStamp = now();
+    #target = null;
+    #currentTarget = null;
+    #phase = NONE;
+    #canceled = false;
+    #stop = false;
+    #stopImmediate = false;
+    #passive = false;
+    #dispatching = false;
+    #trusted = false;
+    constructor(type, eventInitDict = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "Event");
+      this.#type = domString(type);
+      const init = dictionary(eventInitDict, "eventInitDict");
+      this.#bubbles = !!init.bubbles;
+      this.#cancelable = !!init.cancelable;
+      this.#composed = !!init.composed;
+    }
+    get type() {
+      return this.#type;
+    }
+    get target() {
+      return this.#target;
+    }
+    get srcElement() {
+      return this.#target;
+    }
+    get currentTarget() {
+      return this.#currentTarget;
+    }
+    composedPath() {
+      return this.#currentTarget === null ? [] : [this.#currentTarget];
+    }
+    get eventPhase() {
+      return this.#phase;
+    }
+    stopPropagation() {
+      this.#stop = true;
+    }
+    get cancelBubble() {
+      return this.#stop;
+    }
+    set cancelBubble(value) {
+      if (value) this.#stop = true;
+    }
+    stopImmediatePropagation() {
+      this.#stop = true;
+      this.#stopImmediate = true;
+    }
+    get bubbles() {
+      return this.#bubbles;
+    }
+    get cancelable() {
+      return this.#cancelable;
+    }
+    get returnValue() {
+      return !this.#canceled;
+    }
+    set returnValue(value) {
+      if (!value) this.#cancel();
+    }
+    preventDefault() {
+      this.#cancel();
+    }
+    #cancel() {
+      if (this.#cancelable && !this.#passive) this.#canceled = true;
+    }
+    get defaultPrevented() {
+      return this.#canceled;
+    }
+    get composed() {
+      return this.#composed;
+    }
+    get isTrusted() {
+      return this.#trusted;
+    }
+    get timeStamp() {
+      return this.#timeStamp;
+    }
+    static {
+      trust = (event) => {
+        event.#trusted = true;
+        return event;
+      };
+      // There is no tree, so the target is the whole path: its capturing listeners run,
+      // then its other ones, as the DOM standard runs them at the target.
+      dispatch = (target, event, listeners) => {
+        if (!(#type in event))
+          throw new TypeErrorType("dispatchEvent requires an Event");
+        if (event.#dispatching)
+          throw new DOMExceptionType(
+            "The event is already being dispatched.",
+            "InvalidStateError",
+          );
+        event.#dispatching = true;
+        event.#target = target;
+        event.#currentTarget = target;
+        event.#phase = AT_TARGET;
+        const list = listeners[event.#type];
+        if (list !== undefined) {
+          const snapshot = [];
+          for (let index = 0; index < list.length; index++)
+            append(snapshot, list[index]);
+          invoke(target, event, snapshot, list, true);
+          invoke(target, event, snapshot, list, false);
+        }
+        event.#phase = NONE;
+        event.#currentTarget = null;
+        event.#dispatching = false;
+        event.#stop = false;
+        event.#stopImmediate = false;
+        return !event.#canceled;
+      };
+      const invoke = (target, event, snapshot, list, capture) => {
+        for (let index = 0; index < snapshot.length; index++) {
+          if (event.#stop) return;
+          const listener = snapshot[index];
+          if (listener.removed || listener.capture !== capture) continue;
+          if (listener.once) remove(target, list, listener);
+          event.#passive = listener.passive;
+          try {
+            const callback = listener.callback;
+            if (typeof callback === "function")
+              apply(callback, target, [event]);
+            else apply(callback.handleEvent, callback, [event]);
+          } catch (error) {
+            report(error);
+          }
+          event.#passive = false;
+          if (event.#stopImmediate) return;
+        }
+      };
+    }
+  }
+  define(Event, "NONE", { value: NONE, enumerable: true });
+  define(Event, "CAPTURING_PHASE", {
+    value: CAPTURING_PHASE,
+    enumerable: true,
+  });
+  define(Event, "AT_TARGET", { value: AT_TARGET, enumerable: true });
+  define(Event, "BUBBLING_PHASE", { value: BUBBLING_PHASE, enumerable: true });
+  define(Event.prototype, "NONE", { value: NONE, enumerable: true });
+  define(Event.prototype, "CAPTURING_PHASE", {
+    value: CAPTURING_PHASE,
+    enumerable: true,
+  });
+  define(Event.prototype, "AT_TARGET", { value: AT_TARGET, enumerable: true });
+  define(Event.prototype, "BUBBLING_PHASE", {
+    value: BUBBLING_PHASE,
+    enumerable: true,
+  });
+
+  // Removes `listener` from `list` (linear in the listeners of one type and target).
+  const remove = (target, list, listener) => {
+    listener.removed = true;
+    let kept = 0;
+    for (let index = 0; index < list.length; index++)
+      if (list[index] !== listener) list[kept++] = list[index];
+    list.length = kept;
+    if (listener.type === "abort") listenerCount(target, -1);
+  };
+  const callbackOf = (callback) => {
+    if (callback === undefined || callback === null) return null;
+    if (typeof callback !== "object" && typeof callback !== "function")
+      throw new TypeErrorType("The listener must be an object or a function");
+    return callback;
+  };
+  const captureOf = (options) =>
+    typeof options === "object" || typeof options === "function"
+      ? options !== null && !!options.capture
+      : !!options;
+  let follow, abortedOf;
+
+  class EventTarget {
+    #listeners = { __proto__: null };
+    addEventListener(type, callback, options = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 2, "addEventListener");
+      type = domString(type);
+      callback = callbackOf(callback);
+      const capture = captureOf(options);
+      let once = false,
+        passive = false,
+        signal;
+      if (
+        options !== null &&
+        (typeof options === "object" || typeof options === "function")
+      ) {
+        once = !!options.once;
+        passive = !!options.passive;
+        signal = options.signal;
+        if (signal !== undefined && abortedOf(signal) === undefined)
+          throw new TypeErrorType("signal must be an AbortSignal");
+      }
+      if ((signal !== undefined && abortedOf(signal)) || callback === null)
+        return;
+      addListener(this, type, callback, capture, once, passive, signal);
+    }
+    removeEventListener(type, callback, options = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 2, "removeEventListener");
+      type = domString(type);
+      callback = callbackOf(callback);
+      removeListener(this, type, callback, captureOf(options));
+    }
+    dispatchEvent(event) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "dispatchEvent");
+      return dispatch(this, event, this.#listeners);
+    }
+    static {
+      addListener = (
+        target,
+        type,
+        callback,
+        capture,
+        once,
+        passive,
+        signal,
+      ) => {
+        let list = target.#listeners[type];
+        if (list === undefined) list = target.#listeners[type] = [];
+        for (let index = 0; index < list.length; index++)
+          if (
+            list[index].callback === callback &&
+            list[index].capture === capture
+          )
+            return;
+        const listener = {
+          type,
+          callback,
+          capture,
+          once,
+          passive,
+          removed: false,
+        };
+        append(list, listener);
+        if (type === "abort") listenerCount(target, 1);
+        if (signal !== undefined)
+          follow(signal, () => {
+            if (!listener.removed) remove(target, list, listener);
+          });
+      };
+      removeListener = (target, type, callback, capture) => {
+        const list = target.#listeners[type];
+        if (list === undefined || callback === null) return;
+        for (let index = 0; index < list.length; index++)
+          if (
+            list[index].callback === callback &&
+            list[index].capture === capture
+          )
+            return remove(target, list, list[index]);
+      };
+      fire = (target, event) => dispatch(target, event, target.#listeners);
+    }
+  }
+
+  let abortSignal, link;
+  // Each `any` call's number, so a source listed twice is linked once.
+  let linkRound = 0;
+  class AbortSignal extends EventTarget {
+    #aborted = false;
+    #reason;
+    #handler = null;
+    #handlerListener = null;
+    // Steps that run when this aborts, before its listeners (a listener's `signal`).
+    #algorithms = [];
+    // An `any` signal follows its sources, never another `any` signal.
+    #dependent = false;
+    #sources = [];
+    // What this signal's sources hold it by. While it has abort listeners or algorithms
+    // they hold it strongly, so they still fire after the bundle drops it; otherwise only
+    // weakly, so a source that lives long does not keep every `any` made from it.
+    #links = [];
+    #holds = 0;
+    #dependents = [];
+    #pruneAt = 8;
+    #linkRound = 0;
+    constructor(...key) {
+      if (key[0] !== internal) throw new TypeErrorType("Illegal constructor");
+      super();
+    }
+    static abort(reason = undefined) {
+      const signal = new AbortSignal(internal);
+      abortSignal(signal, reason);
+      return signal;
+    }
+    static timeout(milliseconds) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "AbortSignal.timeout");
+      const delay = +milliseconds;
+      if (notANumber(delay) || delay === Infinity || delay === -Infinity)
+        throw new TypeErrorType("The timeout must be a finite number");
+      const whole = delay - (delay % 1);
+      if (whole < 0 || whole > 9007199254740991)
+        throw new TypeErrorType("The timeout is out of range");
+      const signal = new AbortSignal(internal);
+      later(
+        () =>
+          abortSignal(
+            signal,
+            new DOMExceptionType("signal timed out", "TimeoutError"),
+          ),
+        whole,
+      );
+      return signal;
+    }
+    static any(signals) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "AbortSignal.any");
+      if (typeof signals !== "object" || signals === null)
+        throw new TypeErrorType("AbortSignal.any requires an iterable");
+      const list = [];
+      for (const signal of signals) {
+        if (abortedOf(signal) === undefined)
+          throw new TypeErrorType("AbortSignal.any accepts only AbortSignals");
+        append(list, signal);
+      }
+      const result = new AbortSignal(internal);
+      for (let index = 0; index < list.length; index++)
+        if (list[index].#aborted) {
+          result.#aborted = true;
+          result.#reason = list[index].#reason;
+          return result;
+        }
+      result.#dependent = true;
+      linkRound++;
+      for (let index = 0; index < list.length; index++) {
+        const signal = list[index];
+        if (!signal.#dependent) link(signal, result);
+        else
+          for (let source = 0; source < signal.#sources.length; source++)
+            link(signal.#sources[source], result);
+      }
+      return result;
+    }
+    get aborted() {
+      return this.#aborted;
+    }
+    get reason() {
+      return this.#reason;
+    }
+    throwIfAborted() {
+      if (this.#aborted) throw this.#reason;
+    }
+    get onabort() {
+      return this.#handler;
+    }
+    set onabort(value) {
+      value =
+        value !== null &&
+        (typeof value === "object" || typeof value === "function")
+          ? value
+          : null;
+      this.#handler = value;
+      if (value !== null && this.#handlerListener === null) {
+        this.#handlerListener = (event) => {
+          const handler = this.#handler;
+          if (handler !== null) apply(handler, this, [event]);
+        };
+        addListener(this, "abort", this.#handlerListener, false, false, false);
+      } else if (value === null && this.#handlerListener !== null) {
+        removeListener(this, "abort", this.#handlerListener, false);
+        this.#handlerListener = null;
+      }
+    }
+    static {
+      // A signal's aborted flag, or undefined for anything else.
+      abortedOf = (value) =>
+        value !== null && typeof value === "object" && #aborted in value
+          ? value.#aborted
+          : undefined;
+      link = (source, dependent) => {
+        if (source.#linkRound === linkRound) return;
+        source.#linkRound = linkRound;
+        append(dependent.#sources, source);
+        const entry = {
+          weak: new WeakRefType(dependent),
+          strong: dependent.#holds > 0 ? dependent : undefined,
+        };
+        append(dependent.#links, entry);
+        const dependents = source.#dependents;
+        if (dependents.length >= source.#pruneAt) {
+          let kept = 0;
+          for (let index = 0; index < dependents.length; index++) {
+            const target = apply(deref, dependents[index].weak, []);
+            if (target !== undefined && !target.#aborted)
+              dependents[kept++] = dependents[index];
+          }
+          dependents.length = kept;
+          source.#pruneAt = max(kept * 2, 8);
+        }
+        append(dependents, entry);
+      };
+      const hold = (signal, change) => {
+        if (!signal.#dependent || signal.#aborted) return;
+        const before = signal.#holds;
+        signal.#holds += change;
+        if ((before === 0) === (signal.#holds === 0)) return;
+        const strong = signal.#holds > 0 ? signal : undefined;
+        for (let index = 0; index < signal.#links.length; index++)
+          signal.#links[index].strong = strong;
+      };
+      listenerCount = (target, change) => {
+        if (#aborted in target) hold(target, change);
+      };
+      follow = (signal, algorithm) => {
+        append(signal.#algorithms, algorithm);
+        hold(signal, 1);
+      };
+      // The DOM standard's "signal abort": every dependent is aborted, with the same
+      // reason, before any of their algorithms or listeners run.
+      abortSignal = (signal, reason) => {
+        if (signal.#aborted) return;
+        signal.#aborted = true;
+        signal.#reason =
+          reason === undefined
+            ? new DOMExceptionType(
+                "signal is aborted without reason",
+                "AbortError",
+              )
+            : reason;
+        const aborting = [];
+        const dependents = signal.#dependents;
+        signal.#dependents = [];
+        for (let index = 0; index < dependents.length; index++) {
+          const dependent = apply(deref, dependents[index].weak, []);
+          if (dependent !== undefined && !dependent.#aborted) {
+            dependent.#aborted = true;
+            dependent.#reason = signal.#reason;
+            append(aborting, dependent);
+          }
+        }
+        steps(signal);
+        for (let index = 0; index < aborting.length; index++)
+          steps(aborting[index]);
+      };
+      const steps = (signal) => {
+        const algorithms = signal.#algorithms;
+        signal.#algorithms = [];
+        const links = signal.#links;
+        signal.#links = [];
+        signal.#sources = [];
+        for (let index = 0; index < links.length; index++)
+          links[index].strong = undefined;
+        for (let index = 0; index < algorithms.length; index++)
+          algorithms[index]();
+        fire(signal, trust(new Event("abort")));
+      };
+    }
+  }
+
+  class AbortController {
+    #signal = new AbortSignal(internal);
+    get signal() {
+      return this.#signal;
+    }
+    abort(reason = undefined) {
+      abortSignal(this.#signal, reason);
+    }
+  }
+
+  // The query a URL's `search` holds, without its "?", as name-value pairs.
+  const queryPairs = (search) =>
+    search === "" ? [] : formParse(apply(sliceString, search, [1]));
+  let linkParams, pairsOf, setQuery;
+
+  class URL {
+    #parts;
+    #query;
+    constructor(url, base = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "URL");
+      url = usvString(url);
+      this.#parts = parseUrl(url, base === undefined ? base : usvString(base));
+      this.#query = linkParams(this, queryPairs(this.#parts.search));
+    }
+    static parse(url, base = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "URL.parse");
+      try {
+        return new URL(url, base);
+      } catch (error) {
+        if (refused(error)) return null;
+        throw error;
+      }
+    }
+    static canParse(url, base = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "URL.canParse");
+      url = usvString(url);
+      base = base === undefined ? base : usvString(base);
+      try {
+        parseUrl(url, base);
+        return true;
+      } catch (error) {
+        if (refused(error)) return false;
+        throw error;
+      }
+    }
+    // A setter whose result would be longer than fetch's URL limit is ignored, as the
+    // standard's setters ignore every value they cannot use.
+    #set(component, value) {
+      try {
+        this.#parts = setUrl(this.#parts.href, component, usvString(value));
+      } catch (error) {
+        if (isError(error, rangeErrorPrototype)) return false;
+        throw error;
+      }
+      return true;
+    }
+    get href() {
+      return this.#parts.href;
+    }
+    set href(value) {
+      value = usvString(value);
+      this.#parts = setUrl(this.#parts.href, "href", value);
+      pairsOf(this.#query, queryPairs(this.#parts.search));
+    }
+    get origin() {
+      return this.#parts.origin;
+    }
+    get protocol() {
+      return this.#parts.protocol;
+    }
+    set protocol(value) {
+      this.#set("protocol", value);
+    }
+    get username() {
+      return this.#parts.username;
+    }
+    set username(value) {
+      this.#set("username", value);
+    }
+    get password() {
+      return this.#parts.password;
+    }
+    set password(value) {
+      this.#set("password", value);
+    }
+    get host() {
+      return this.#parts.host;
+    }
+    set host(value) {
+      this.#set("host", value);
+    }
+    get hostname() {
+      return this.#parts.hostname;
+    }
+    set hostname(value) {
+      this.#set("hostname", value);
+    }
+    get port() {
+      return this.#parts.port;
+    }
+    set port(value) {
+      this.#set("port", value);
+    }
+    get pathname() {
+      return this.#parts.pathname;
+    }
+    set pathname(value) {
+      this.#set("pathname", value);
+    }
+    get search() {
+      return this.#parts.search;
+    }
+    set search(value) {
+      if (this.#set("search", value))
+        pairsOf(this.#query, queryPairs(this.#parts.search));
+    }
+    get searchParams() {
+      return this.#query;
+    }
+    get hash() {
+      return this.#parts.hash;
+    }
+    set hash(value) {
+      this.#set("hash", value);
+    }
+    toString() {
+      return this.#parts.href;
+    }
+    toJSON() {
+      return this.#parts.href;
+    }
+    static {
+      // The URL standard's URLSearchParams "update": the URL's query becomes the pairs'
+      // serialisation, or none when that is empty. Throws a RangeError, changing nothing,
+      // when the URL would be longer than fetch's URL limit.
+      setQuery = (url, query) => {
+        url.#parts = setUrl(url.#parts.href, "search", query);
+      };
+    }
+  }
+  const refused = (error) =>
+    isError(error, typeErrorPrototype) || isError(error, rangeErrorPrototype);
+
+  class URLSearchParams {
+    #list = [];
+    #url = null;
+    constructor(init = "") {
+      if (
+        init !== null &&
+        (typeof init === "object" || typeof init === "function")
+      ) {
+        const method = init[iterator];
+        if (method !== undefined && method !== null) {
+          for (const pair of init) {
+            if (
+              pair === null ||
+              (typeof pair !== "object" && typeof pair !== "function")
+            )
+              throw new TypeErrorType("Each pair must be an iterable");
+            const parts = [];
+            for (const part of pair) append(parts, usvString(part));
+            if (parts.length !== 2)
+              throw new TypeErrorType("Each pair must have exactly two items");
+            append(this.#list, [parts[0], parts[1]]);
+          }
+        } else {
+          const keys = ownKeys(init);
+          for (let index = 0; index < keys.length; index++) {
+            const key = keys[index];
+            const property = descriptor(init, key);
+            if (property?.enumerable)
+              append(this.#list, [usvString(key), usvString(init[key])]);
+          }
+        }
+      } else {
+        const text = usvString(init);
+        if (text !== "")
+          this.#list = formParse(
+            apply(charCode, text, [0]) === 63
+              ? apply(sliceString, text, [1])
+              : text,
+          );
+      }
+    }
+    // Runs `change` on the pairs; a linked URL then takes their serialisation. If the URL
+    // refuses it, the pairs are put back and the error is thrown, so the two never differ.
+    #change(change) {
+      if (this.#url === null) return change(this.#list);
+      const saved = [];
+      for (let index = 0; index < this.#list.length; index++)
+        append(saved, this.#list[index]);
+      change(this.#list);
+      try {
+        setQuery(this.#url, formSerialize(this.#list));
+      } catch (error) {
+        this.#list = saved;
+        throw error;
+      }
+    }
+    get size() {
+      return this.#list.length;
+    }
+    append(name, value) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 2, "append");
+      const pair = [usvString(name), usvString(value)];
+      this.#change((list) => append(list, pair));
+    }
+    delete(name, value = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "delete");
+      name = usvString(name);
+      if (value !== undefined) value = usvString(value);
+      this.#change((list) => {
+        let kept = 0;
+        for (let index = 0; index < list.length; index++) {
+          const pair = list[index];
+          if (pair[0] !== name || (value !== undefined && pair[1] !== value))
+            list[kept++] = pair;
+        }
+        list.length = kept;
+      });
+    }
+    get(name) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "get");
+      name = usvString(name);
+      const list = this.#list;
+      for (let index = 0; index < list.length; index++)
+        if (list[index][0] === name) return list[index][1];
+      return null;
+    }
+    getAll(name) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "getAll");
+      name = usvString(name);
+      const list = this.#list,
+        values = [];
+      for (let index = 0; index < list.length; index++)
+        if (list[index][0] === name) append(values, list[index][1]);
+      return values;
+    }
+    has(name, value = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "has");
+      name = usvString(name);
+      if (value !== undefined) value = usvString(value);
+      const list = this.#list;
+      for (let index = 0; index < list.length; index++)
+        if (
+          list[index][0] === name &&
+          (value === undefined || list[index][1] === value)
+        )
+          return true;
+      return false;
+    }
+    set(name, value) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 2, "set");
+      const pair = [usvString(name), usvString(value)];
+      this.#change((list) => {
+        let kept = 0,
+          found = false;
+        for (let index = 0; index < list.length; index++) {
+          if (list[index][0] !== pair[0]) list[kept++] = list[index];
+          else if (!found) {
+            found = true;
+            list[kept++] = pair;
+          }
+        }
+        list.length = kept;
+        if (!found) append(list, pair);
+      });
+    }
+    // Stable, by the names' UTF-16 code units.
+    sort() {
+      this.#change((list) =>
+        apply(sort, list, [
+          (left, right) =>
+            left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0,
+        ]),
+      );
+    }
+    forEach(callback, thisArg = undefined) {
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
+      required(arguments.length, 1, "forEach");
+      if (typeof callback !== "function")
+        throw new TypeErrorType("forEach requires a function");
+      for (let index = 0; index < this.#list.length; index++) {
+        const pair = this.#list[index];
+        apply(callback, thisArg, [pair[1], pair[0], this]);
+      }
+    }
+    entries() {
+      return iterate(this, 2);
+    }
+    keys() {
+      return iterate(this, 0);
+    }
+    values() {
+      return iterate(this, 1);
+    }
+    toString() {
+      return formSerialize(this.#list);
+    }
+    static {
+      linkParams = (url, list) => {
+        const params = new URLSearchParams();
+        params.#list = list;
+        params.#url = url;
+        return params;
+      };
+      pairsOf = (params, list) => {
+        if (list !== undefined) params.#list = list;
+        return params.#list;
+      };
+    }
+  }
+  define(URLSearchParams.prototype, iterator, {
+    value: URLSearchParams.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
+
+  const iterate = (params, kind) => {
+    pairsOf(params);
+    return new ParamsIterator(params, kind);
+  };
+  // Live, as WebIDL's pair iterators are: each `next` reads the current pairs.
+  class ParamsIterator {
+    #params;
+    #kind;
+    #index = 0;
+    constructor(params, kind) {
+      this.#params = params;
+      this.#kind = kind;
+    }
+    next() {
+      const list = pairsOf(this.#params);
+      if (this.#index >= list.length) return { value: undefined, done: true };
+      const pair = list[this.#index++];
+      return {
+        value: this.#kind === 2 ? [pair[0], pair[1]] : pair[this.#kind],
+        done: false,
+      };
+    }
+  }
+  delete ParamsIterator.prototype.constructor;
+  setPrototype(ParamsIterator.prototype, iteratorPrototype);
+  define(ParamsIterator.prototype, tag, {
+    value: "URLSearchParams Iterator",
+    configurable: true,
+  });
+
+  class TextEncoder {
+    #check() {}
+    get encoding() {
+      this.#check();
+      return "utf-8";
+    }
+    encode(input = "") {
+      this.#check();
+      return utf8Encode(usvString(input));
+    }
+  }
+
+  // The Encoding standard's labels for UTF-8, the only encoding here.
+  const labels = {
+    __proto__: null,
+    "unicode-1-1-utf-8": true,
+    unicode11utf8: true,
+    unicode20utf8: true,
+    "utf-8": true,
+    utf8: true,
+    "x-unicode20utf8": true,
+  };
+  const asciiWhitespace = (code) =>
+    code === 9 || code === 10 || code === 12 || code === 13 || code === 32;
+  const labelOf = (text) => {
+    let start = 0,
+      end = text.length;
+    while (start < end && asciiWhitespace(apply(charCode, text, [start])))
+      start++;
+    while (end > start && asciiWhitespace(apply(charCode, text, [end - 1])))
+      end--;
+    let label = "";
+    for (let index = start; index < end; index++) {
+      const code = apply(charCode, text, [index]);
+      label += code >= 65 && code <= 90 ? fromCharCode(code + 32) : text[index];
+    }
+    return label;
+  };
+  // A buffer's byte length (0 when detached), or -1 for anything that is not a buffer.
+  const sizeOf = (buffer) => {
+    try {
+      return apply(bufferLength, buffer, []);
+    } catch (_) {}
+    try {
+      return apply(sharedLength, buffer, []);
+    } catch (_) {}
+    return -1;
+  };
+  // The bytes of an AllowSharedBufferSource as a Uint8Array, or null when there are none
+  // (a detached buffer has none, as WebIDL copies it).
+  const bytesOf = (input) => {
+    if (isView(input)) {
+      const kind = apply(typedTag, input, []);
+      if (kind !== undefined) {
+        const length = apply(typedLength, input, []);
+        if (length === 0) return null;
+        if (kind === "Uint8Array") return input;
+        return new Uint8ArrayType(
+          apply(typedBuffer, input, []),
+          apply(typedOffset, input, []),
+          length,
+        );
+      }
+      const buffer = apply(viewBuffer, input, []);
+      if (sizeOf(buffer) === 0) return null;
+      const length = apply(viewLength, input, []);
+      if (length === 0) return null;
+      return new Uint8ArrayType(buffer, apply(viewOffset, input, []), length);
+    }
+    const size = sizeOf(input);
+    if (size < 0)
+      throw new TypeErrorType(
+        "The input must be an ArrayBuffer, a SharedArrayBuffer or an ArrayBufferView",
+      );
+    return size === 0 ? null : new Uint8ArrayType(input);
+  };
+  // How many trailing bytes are the start of a UTF-8 sequence that more bytes could still
+  // complete. `stream` decoding holds them for the next call; anything else is decided now.
+  const incompleteTail = (bytes, length) => {
+    for (let back = 1; back <= 3 && back <= length; back++) {
+      const lead = bytes[length - back];
+      if (lead < 0x80) return 0;
+      if (lead < 0xc0) continue;
+      if (lead < 0xc2 || lead > 0xf4) return 0;
+      const needed = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
+      if (back >= needed) return 0;
+      let lower = lead === 0xe0 ? 0xa0 : lead === 0xf0 ? 0x90 : 0x80;
+      let upper = lead === 0xed ? 0x9f : lead === 0xf4 ? 0x8f : 0xbf;
+      for (let index = length - back + 1; index < length; index++) {
+        if (bytes[index] < lower || bytes[index] > upper) return 0;
+        lower = 0x80;
+        upper = 0xbf;
+      }
+      return back;
+    }
+    return 0;
+  };
+
+  class TextDecoder {
+    #fatal;
+    #ignoreBOM;
+    #streaming = false;
+    #bomSeen = false;
+    // The start of a sequence a `stream` call ended with, as an array of bytes.
+    #pending = [];
+    constructor(label = "utf-8", options = undefined) {
+      label = domString(label);
+      if (labels[labelOf(label)] !== true)
+        throw new RangeErrorType(
+          `The encoding label is not supported: ${label}`,
+        );
+      const init = dictionary(options, "options");
+      this.#fatal = !!init.fatal;
+      this.#ignoreBOM = !!init.ignoreBOM;
+    }
+    get encoding() {
+      this.#fatal;
+      return "utf-8";
+    }
+    get fatal() {
+      return this.#fatal;
+    }
+    get ignoreBOM() {
+      return this.#ignoreBOM;
+    }
+    decode(input = undefined, options = undefined) {
+      const fatal = this.#fatal;
+      let bytes = input === undefined ? null : bytesOf(input);
+      const stream = !!dictionary(options, "options").stream;
+      if (!this.#streaming) {
+        this.#pending = [];
+        this.#bomSeen = false;
+      }
+      this.#streaming = stream;
+      const pending = this.#pending;
+      this.#pending = [];
+      if (pending.length !== 0) {
+        const extra = bytes === null ? 0 : apply(typedLength, bytes, []);
+        const joined = new Uint8ArrayType(pending.length + extra);
+        for (let index = 0; index < pending.length; index++)
+          joined[index] = pending[index];
+        for (let index = 0; index < extra; index++)
+          joined[pending.length + index] = bytes[index];
+        bytes = joined;
+      }
+      if (bytes === null) return "";
+      const length = apply(typedLength, bytes, []);
+      const hold = stream ? incompleteTail(bytes, length) : 0;
+      if (hold !== 0) {
+        for (let index = length - hold; index < length; index++)
+          append(this.#pending, bytes[index]);
+        if (length === hold) return "";
+        bytes = new Uint8ArrayType(
+          apply(typedBuffer, bytes, []),
+          apply(typedOffset, bytes, []),
+          length - hold,
+        );
+      }
+      let text;
+      try {
+        text = utf8Decode(bytes, fatal, !this.#ignoreBOM && !this.#bomSeen);
+      } catch (error) {
+        this.#pending = [];
+        this.#streaming = false;
+        throw error;
+      }
+      this.#bomSeen = true;
+      return text;
+    }
+  }
+
+  finish(Event, "Event");
+  finish(EventTarget, "EventTarget");
+  finish(AbortSignal, "AbortSignal");
+  finish(AbortController, "AbortController");
+  finish(URL, "URL");
+  finish(URLSearchParams, "URLSearchParams");
+  finish(TextEncoder, "TextEncoder");
+  finish(TextDecoder, "TextDecoder");
+};

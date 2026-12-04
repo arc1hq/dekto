@@ -9,13 +9,6 @@
 //! exceed its limit is refused before it is built. Malformed input throws a `TypeError`;
 //! input or output over a limit throws a `RangeError`. An engine error, such as running out
 //! of heap, propagates unchanged.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the web prelude and fetch bodies are the first callers; until then only tests are"
-    )
-)]
 
 pub(crate) mod bytes;
 mod form;
