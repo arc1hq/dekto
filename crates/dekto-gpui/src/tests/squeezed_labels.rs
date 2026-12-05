@@ -5,6 +5,7 @@
 //! 5.4 pt at 9 pt, each label sized to a whole point. They pin what the layout makes of
 //! the declared geometry, before pk-1 and as shipped; `toolbar.test.ts` and
 //! `table.test.ts` pin the package's values.
+use super::fixtures::number;
 use super::{
     fixtures::{append, raw, styled, text, view},
     support::TestWindow,
@@ -39,10 +40,6 @@ const TITLE_CONTENT: u64 = 65_544;
 const INDICATOR: u64 = 65_545;
 
 const INDICATOR_CONTENT: u64 = 65_546;
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap()
-}
 
 /// `side` points on the left and right, none above or below.
 fn horizontal(side: f64) -> Edges<NonNegative> {

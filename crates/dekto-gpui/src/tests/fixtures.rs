@@ -53,8 +53,62 @@ pub(super) fn styled(style: Style) -> Props {
     }
 }
 
-fn number(value: f64) -> NonNegative {
+pub(crate) fn number(value: f64) -> NonNegative {
     NonNegative::new(value).expect("fixture number")
+}
+
+/// A patch of `node`'s props.
+pub(crate) fn patch(node: u64, props: dekto_core::PropsPatch) -> Op {
+    Op::Patch {
+        id: id(node),
+        props,
+    }
+}
+
+/// The ops of a batch that only patches `node`'s props.
+pub(crate) fn one_patch(node: u64, props: dekto_core::PropsPatch) -> Vec<Op> {
+    vec![patch(node, props)]
+}
+
+/// A patch that sets only `node`'s `hidden` prop.
+pub(crate) fn hide(node: u64, hidden: bool) -> Op {
+    patch(
+        node,
+        dekto_core::PropsPatch {
+            hidden: dekto_core::Patch::Set(hidden),
+            ..dekto_core::PropsPatch::default()
+        },
+    )
+}
+
+/// A style with only a background.
+pub(crate) fn background(value: dekto_core::Color) -> Style {
+    Style {
+        background: Some(value),
+        ..Style::default()
+    }
+}
+
+/// A focusable, pressable 80x30 view: the controls the layer focus tests move between.
+pub(crate) fn control() -> Props {
+    Props {
+        focusable: true,
+        press: true,
+        style: sized(80.0, 30.0).into(),
+        ..Props::default()
+    }
+}
+
+/// A modal layer with the default animation, open or closed.
+pub(crate) fn modal(open: bool) -> Props {
+    Props {
+        view: dekto_core::Layer::Modal(dekto_core::ModalLayer {
+            open,
+            ..dekto_core::ModalLayer::default()
+        })
+        .into(),
+        ..Props::default()
+    }
 }
 
 fn finite(value: f64) -> dekto_core::Finite {

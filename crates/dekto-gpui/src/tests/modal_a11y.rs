@@ -12,26 +12,6 @@ const MODAL: u64 = 65_537;
 const CHILD: u64 = 65_538;
 const LATER_PAGE: u64 = 65_539;
 
-fn control() -> Props {
-    Props {
-        focusable: true,
-        press: true,
-        style: sized(80.0, 30.0).into(),
-        ..Props::default()
-    }
-}
-
-fn modal(open: bool) -> Props {
-    Props {
-        view: Layer::Modal(ModalLayer {
-            open,
-            ..ModalLayer::default()
-        })
-        .into(),
-        ..Props::default()
-    }
-}
-
 fn consumer(
     cx: &mut gpui::VisualTestContext,
     entity: &gpui::Entity<Surface>,

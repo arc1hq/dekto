@@ -105,18 +105,6 @@ fn scroll(cx: &mut gpui::VisualTestContext, distance: f32) {
     });
 }
 
-fn act(
-    cx: &mut gpui::VisualTestContext,
-    entity: &gpui::Entity<Surface>,
-    target: ActionTarget,
-    action: AccessibilityAction,
-) {
-    let weak = entity.downgrade();
-    cx.update(|window, cx| {
-        crate::application::accessibility_action(&weak, target, action, window, cx);
-    });
-}
-
 #[::core::prelude::v1::test]
 fn windowed_accessibility_counts_logical_rows_and_ranks_after_collapse_and_prepend() -> TestResult {
     let mut app = TestAppContext::single();
@@ -535,16 +523,6 @@ fn measured(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) ->
     commit(cx, entity, unmount)?;
     settle(cx);
     Ok(())
-}
-
-fn settle(cx: &mut gpui::VisualTestContext) {
-    for _ in 0..64 {
-        if cx.update(gpui::Window::simulate_next_frame) == 0 {
-            return;
-        }
-        cx.run_until_parked();
-    }
-    unreachable!("measurement frames must settle");
 }
 
 /// The published main-axis start and length of `node`, in list coordinates.

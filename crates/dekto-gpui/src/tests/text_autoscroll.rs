@@ -73,10 +73,6 @@ impl Harness {
     }
 }
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
-
 /// Fifty hard lines, far taller than any viewport here.
 fn lines() -> String {
     (0..50)

@@ -29,17 +29,23 @@ fn toggle(node: u64, animation: LayerAnimation, open: bool) -> Op {
     }
 }
 
-fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
+/// Advances the fake clock and runs every task it made ready, without settling the
+/// executor, so a test sees each animation sample. The layer motion tests here, in
+/// their child modules and in `sheet_a11y` share it; [`crate::tests::advance`] also
+/// settles.
+pub(super) fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
     cx.background_executor
         .advance_clock(Duration::from_millis(milliseconds));
     while cx.background_executor.tick() {}
 }
 
-fn frame(cx: &mut gpui::VisualTestContext) {
+/// Asks the window to redraw; the test harness draws it before the update returns.
+pub(super) fn frame(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, _| window.refresh());
 }
 
-fn alpha(cx: &mut gpui::VisualTestContext) -> f32 {
+/// The alpha of the last saturated quad painted, the modal fill under test, or 0.
+pub(super) fn alpha(cx: &mut gpui::VisualTestContext) -> f32 {
     cx.update(|window, _| {
         window
             .painted_quads()

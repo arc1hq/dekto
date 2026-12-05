@@ -410,17 +410,6 @@ fn no_item_is_available_with_nothing_or_a_pressable_focused() -> TestResult {
 
 const MODAL: u64 = 65_538;
 
-fn modal(open: bool) -> Props {
-    Props {
-        view: Layer::Modal(ModalLayer {
-            open,
-            ..ModalLayer::default()
-        })
-        .into(),
-        ..Props::default()
-    }
-}
-
 #[test]
 fn no_item_is_available_for_an_input_in_a_closed_modal() -> TestResult {
     let mut app = TestAppContext::single();

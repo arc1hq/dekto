@@ -114,10 +114,6 @@ fn node(
     })
 }
 
-fn next(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.update(gpui::Window::simulate_next_frame)
-}
-
 #[test]
 fn fill_spans_its_fraction_of_the_track_at_each_scale() -> TestResult {
     for scale in [1.0_f32, 2.0] {

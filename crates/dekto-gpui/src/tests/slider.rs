@@ -4,6 +4,7 @@
 //! callback.
 use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::{fixtures::*, *};
+use crate::tests::support::bounds;
 use dekto_core::{Color, Edges, Overlay, Patch, PropsPatch, SliderPatch, SliderProps};
 use gpui::Pixels;
 
@@ -196,10 +197,6 @@ impl Window {
                 .collect()
         })
     }
-}
-
-fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
 /// One slider per row of 40 points, at its minimum, middle and maximum.

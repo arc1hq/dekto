@@ -1,14 +1,40 @@
 use super::*;
 
-pub(super) fn id(node: u64) -> NodeId {
-    NodeId::new(node).unwrap()
+pub(super) use crate::support::{batch, id};
+
+/// Asserts `result` failed with exactly `expected`. Debug text is compared, so a
+/// rejected NaN equals the NaN the table expects.
+pub(super) fn assert_rejected<T: std::fmt::Debug>(
+    result: Result<T, ValueError>,
+    expected: &ValueError,
+) {
+    let error = result.unwrap_err();
+    assert_eq!(format!("{error:?}"), format!("{expected:?}"));
 }
 
-pub(super) fn batch(ops: Vec<Op>) -> Batch {
-    Batch {
-        version: PROTOCOL_VERSION,
-        ops,
+/// The message decoding `wire` as `T` fails with.
+pub(super) fn decode_error<T: serde::de::DeserializeOwned + std::fmt::Debug>(
+    wire: Value,
+) -> String {
+    serde_json::from_value::<T>(wire).unwrap_err().to_string()
+}
+
+/// How a unit enum's decode error starts when `wire` is not one of its spellings: an
+/// unknown variant naming a string, a type error for anything else.
+pub(super) fn spelling_error(wire: &Value) -> String {
+    match wire {
+        Value::String(text) => format!("unknown variant `{text}`"),
+        _ => "invalid type: ".to_owned(),
     }
+}
+
+/// Asserts decoding `wire` as the unit enum `T` fails because it is not a spelling.
+pub(super) fn assert_not_a_spelling<T: serde::de::DeserializeOwned + std::fmt::Debug>(
+    wire: &Value,
+) {
+    let expected = spelling_error(wire);
+    let message = decode_error::<T>(wire.clone());
+    assert!(message.starts_with(&expected), "{wire}: {message}");
 }
 
 pub(super) fn snapshot(tree: &Tree) -> Value {

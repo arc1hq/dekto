@@ -4,6 +4,7 @@
 use super::support::{TestWindow, logical, test_window_harness};
 use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
+use crate::tests::support::bounds;
 use dekto_core::{Edges, Opacity, Overflow, Overlay, Patch, PropsPatch, SliderProps, StepperProps};
 use gpui::{Hsla, Pixels};
 use std::cell::Cell;
@@ -98,10 +99,6 @@ impl Window {
         self.cx
             .update(|_, cx| entity.update(cx, |_, cx| cx.notify()));
     }
-}
-
-fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
 /// An opaque grey whose sRGB channels are each `channel`, as the captures report it.

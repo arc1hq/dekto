@@ -59,10 +59,6 @@ fn palette(even: Hsla, odd: Hsla) -> SelectionColors {
     }
 }
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("fixture number")
-}
-
 /// What the page holds: a table (or the same header and body under a plain View),
 /// and the body's rows.
 #[derive(Clone, Copy)]

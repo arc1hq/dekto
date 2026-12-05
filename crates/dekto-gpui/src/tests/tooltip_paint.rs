@@ -2,6 +2,7 @@
 //! drawn after everything else in the frame, records no hit region and is shaped once per showing.
 use super::{Key, MAX_ROWS, Palette, Shaped, drawn_copy, layout_box};
 use crate::application::Surface;
+use crate::tests::advance;
 use crate::tests::{OpenActive, fixtures::append, id, support::contrast};
 use dekto_core::{
     Accessibility, AccessibilityText, Batch, Finite, Kind, Layer, Length, ModalLayer, NonNegative,
@@ -12,7 +13,7 @@ use gpui::{
     Bounds, Hsla, Modifiers, Pixels, Point, Quad, ScaledPixels, TestAppContext, VisualTestContext,
     WindowAppearance, point, px, size,
 };
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -100,13 +101,6 @@ fn commit(cx: &mut VisualTestContext, view: &View, ops: Vec<Op>) -> TestResult {
 
 fn move_to(cx: &mut VisualTestContext, x: f32, y: f32) {
     cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::default());
-}
-
-fn advance(cx: &mut VisualTestContext, milliseconds: u64) {
-    cx.background_executor
-        .advance_clock(Duration::from_millis(milliseconds));
-    while cx.background_executor.tick() {}
-    cx.run_until_parked();
 }
 
 /// Draws one more frame of an unchanged tree.

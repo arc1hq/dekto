@@ -22,10 +22,6 @@ fn never_shrinks(mut style: Style) -> Props {
     styled(style)
 }
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
-
 /// A `height`-tall vertical scroll container at the top of the window holding `rows`
 /// rows of `row` points, optionally pressable.
 fn list(height: f64, rows: u64, row: f64, press: bool) -> Vec<Op> {
@@ -86,13 +82,6 @@ fn counters(cx: &mut VisualTestContext, entity: &gpui::Entity<Surface>) -> Count
     cx.update(|_, cx| entity.read(cx).renderer.counters())
 }
 
-fn patch(node: u64, props: PropsPatch) -> Vec<Op> {
-    vec![Op::Patch {
-        id: id(node),
-        props,
-    }]
-}
-
 fn detach_and_destroy(parent: u64, nodes: impl IntoIterator<Item = u64>) -> Vec<Op> {
     let nodes: Vec<u64> = nodes.into_iter().collect();
     let mut ops: Vec<Op> = nodes
@@ -132,7 +121,7 @@ fn offsets_clamp_persist_and_reclamp_when_content_shrinks() -> TestResult {
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             FIRST_ROW,
             PropsPatch {
                 press: Patch::Set(true),
@@ -145,7 +134,7 @@ fn offsets_clamp_persist_and_reclamp_when_content_shrinks() -> TestResult {
         commit(
             cx,
             &entity,
-            patch(
+            one_patch(
                 VIEWPORT,
                 PropsPatch {
                     hidden: Patch::Set(hidden),
@@ -202,7 +191,7 @@ fn commits_below_the_viewport_do_not_move_visible_content() -> TestResult {
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             FIRST_ROW,
             PropsPatch {
                 style: Patch::Set((sized_height(40.0)).into()),
@@ -227,7 +216,7 @@ fn axis_changes_keep_reset_drops_and_destroy_frees_the_offset() -> TestResult {
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     wheel(cx, viewport.center(), pixels(0.0, -300.0));
     let set = |scroll| {
-        patch(
+        one_patch(
             VIEWPORT,
             PropsPatch {
                 scroll,

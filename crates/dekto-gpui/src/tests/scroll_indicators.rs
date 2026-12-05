@@ -4,7 +4,7 @@
 use super::{fixtures::*, *};
 use dekto_core::Scroll;
 use gpui::{Background, ScaledPixels, ScrollDelta, ScrollEvent, VisualTestContext};
-use std::{cell::Cell, time::Duration};
+use std::cell::Cell;
 
 const VIEWPORT: u64 = 65536;
 const CONTENT: u64 = 65537;
@@ -96,19 +96,6 @@ fn bars(cx: &mut VisualTestContext) -> Vec<Background> {
         .collect()
 }
 
-/// Runs the frame callbacks the last frame queued; returns how many there were.
-fn next(cx: &mut VisualTestContext) -> usize {
-    cx.update(gpui::Window::simulate_next_frame)
-}
-
-/// Advances the fake clock and runs every timer that became due.
-fn advance(cx: &mut VisualTestContext, milliseconds: u64) {
-    cx.background_executor
-        .advance_clock(Duration::from_millis(milliseconds));
-    while cx.background_executor.tick() {}
-    cx.run_until_parked();
-}
-
 fn wheel(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>, delta: f32) -> TestResult {
     let viewport = painted(cx, view, id(VIEWPORT)).ok_or("viewport not painted")?;
     wheel_at(cx, viewport.center(), delta);
@@ -121,10 +108,6 @@ fn wheel_at(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>, del
         delta: ScrollDelta::Pixels(point(px(0.0), px(delta))),
         ..Default::default()
     });
-}
-
-fn frames(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) -> u64 {
-    cx.update(|_, cx| view.read(cx).renderer.frames())
 }
 
 fn timer_starts(cx: &mut VisualTestContext, view: &gpui::Entity<Surface>) -> usize {

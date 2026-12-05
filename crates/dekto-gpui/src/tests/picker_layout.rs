@@ -4,6 +4,7 @@
 //! chevron View, 8 pt apart. The tree is written out here, so this test pins what the
 //! layout makes of the declared geometry, not the package's values; `picker.test.ts`
 //! pins those.
+use super::fixtures::number;
 use super::{
     fixtures::{append, raw, styled, text, view},
     support::TestWindow,
@@ -43,10 +44,6 @@ struct Laid {
     value: f32,
     /// The chevron View's right edge (its ink box's) inside the trigger's right edge.
     mark_end: f32,
-}
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap()
 }
 
 fn tree(declared: Declared, value: &str) -> Vec<Op> {

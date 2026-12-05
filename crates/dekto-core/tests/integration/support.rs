@@ -19,7 +19,7 @@ pub fn batch(ops: Vec<Op>) -> Batch {
 
 /// Batches that go through serde decoding, as the JSON wire fixtures do.
 pub mod wire {
-    use dekto_core::{ApplyError, Batch, ChangeSet, PROTOCOL_VERSION, Tree};
+    use dekto_core::{ApplyError, Batch, ChangeSet, PROTOCOL_VERSION, Reason, Tree};
     use serde_json::{Value, json};
 
     /// Decodes a batch at the current protocol version whose `ops` are the JSON array
@@ -34,5 +34,13 @@ pub mod wire {
     /// Applies the JSON `ops`, decoded by [`batch`], to `tree`.
     pub fn apply(tree: &mut Tree, ops: Value) -> Result<ChangeSet, ApplyError> {
         tree.apply(batch(ops))
+    }
+
+    /// Applies the failing JSON `ops` and checks that op `op` failed for `reason` and
+    /// that `tree` rolled back completely.
+    pub fn rejects(tree: &mut Tree, ops: Value, op: usize, reason: Reason) {
+        let before = tree.clone();
+        assert_eq!(apply(tree, ops), Err(ApplyError::Op { op, reason }));
+        assert_eq!(*tree, before);
     }
 }

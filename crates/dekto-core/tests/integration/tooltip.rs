@@ -1,49 +1,16 @@
 //! The `tooltip` field of the accessibility declaration (protocol v25): decoding,
 //! canonical storage, text budgets, rollback and the `tooltip` change flag.
 
+use crate::accessibility::{reset, set, text, view};
 use crate::support::{batch, id};
 use dekto_core::*;
 use serde_json::{Value, json};
-
-fn text(value: &str) -> Option<AccessibilityText> {
-    AccessibilityText::new(value.to_owned()).unwrap()
-}
 
 fn declared(label: &str, tooltip: &str) -> Accessibility {
     Accessibility {
         label: text(label),
         tooltip: text(tooltip),
         ..Accessibility::default()
-    }
-}
-
-fn view(node: u64, declaration: Option<Accessibility>) -> Op {
-    Op::Create {
-        id: id(node),
-        kind: Kind::View(Props {
-            accessibility: declaration.map(Box::new),
-            ..Props::default()
-        }),
-    }
-}
-
-fn set(node: u64, declaration: Accessibility) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            accessibility: Some(Box::new(Patch::Set(declaration))),
-            ..PropsPatch::default()
-        },
-    }
-}
-
-fn reset(node: u64) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            accessibility: Some(Box::new(Patch::Reset)),
-            ..PropsPatch::default()
-        },
     }
 }
 

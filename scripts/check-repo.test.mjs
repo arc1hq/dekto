@@ -1161,7 +1161,10 @@ describe("duplicate test helpers", () => {
     const repo = withFiles({
       "crates/dekto-core/tests/a.rs": rustHelper("one"),
       "crates/dekto-core/tests/b.rs": rustHelper("two"),
-      "crates/dekto-core/tests/c.rs": rustHelper("three").replace('"{"', '"["'),
+      "crates/dekto-core/tests/c.rs": rustHelper("three").replace(
+        "NodeId::new",
+        "NodeId::from",
+      ),
       "packages/dekto/src/a.test.ts": "function batch() { return 1; }\n",
       "packages/dekto/src/b.test.ts": "function batch() { return 1; }\n",
       "packages/dekto/src/c.test.ts": "function batch() { return 1; }\n",
@@ -1171,6 +1174,75 @@ describe("duplicate test helpers", () => {
       duplicates: ["batch"],
     });
     expect([...result.errors, ...result.notices]).toEqual([]);
+  });
+
+  it("groups Rust copies that differ only in string, char or numeric literals", () => {
+    const tempDirectory = (prefix, counter) =>
+      `fn new() -> io::Result<PathBuf> {\n    let path = temp_dir().join(format!("${prefix}-{}", ${counter}));\n    create_dir(&path)?;\n    Ok(path)\n}\n`;
+    const repo = withFiles({
+      "crates/dekto-gpui/src/tests/a.rs": tempDirectory("dekto-image", "1"),
+      "crates/dekto-runner/src/tests.rs": tempDirectory(
+        "dekto-runner-image",
+        "0x2A",
+      ),
+      "crates/dekto-updates/tests/c.rs": tempDirectory(
+        String.raw`dekto-\"fixture\"`,
+        "3.5e2_f64",
+      ).replace("Ok(path)", "Ok(path) // 'x' in a comment"),
+    });
+    const result = checkDuplicateHelpers(repo, ALLOW);
+    expect([...result.errors, ...result.notices]).toEqual([
+      "crates/dekto-gpui/src/tests/a.rs: fn new has the same body in 3 test files (crates/dekto-gpui/src/tests/a.rs, crates/dekto-runner/src/tests.rs, crates/dekto-updates/tests/c.rs); move it into a shared test-support module",
+    ]);
+    // Char literals and range bounds are masked too, and a brace in a char is no brace.
+    const masked = (range, char) =>
+      `fn pick(items: &[char]) -> bool {\n    items[${range}].contains(&${char})\n}\n`;
+    const ranges = withFiles({
+      "crates/dekto-core/tests/a.rs": masked("0..10", "'a'"),
+      "crates/dekto-core/tests/b.rs": masked("1..5", String.raw`'\n'`),
+      "crates/dekto-core/tests/c.rs": masked("2..3", "'}'"),
+    });
+    expect(checkDuplicateHelpers(ranges, ALLOW).notices).toHaveLength(1);
+  });
+
+  it("keeps Rust copies apart that differ in a tuple field, a name or a static", () => {
+    const field = (index) =>
+      `fn second(pair: (u8, u8)) -> u8 {\n    pair.${index}\n}\n`;
+    const fields = withFiles({
+      "crates/dekto-core/tests/a.rs": field("0"),
+      "crates/dekto-core/tests/b.rs": field("1"),
+      "crates/dekto-core/tests/c.rs": field("1"),
+    });
+    expect(checkDuplicateHelpers(fields, ALLOW).notices).toEqual([]);
+    // The temp-directory constructors copied across crates differ in their counter
+    // statics, not only in a prefix string; that is no literal-only copy.
+    const counter = (name) =>
+      `fn new() -> PathBuf {\n    temp_dir().join(format!("d-{}", ${name}.fetch_add(1, Relaxed)))\n}\n`;
+    const statics = withFiles({
+      "crates/dekto-gpui/src/tests/a.rs": counter("NEXT_ROOT"),
+      "crates/dekto-runner/src/tests.rs": counter("NEXT_IMAGE_DIRECTORY"),
+      "crates/dekto-runner/tests/support/mod.rs": counter("NEXT_DIRECTORY"),
+    });
+    expect(checkDuplicateHelpers(statics, ALLOW).notices).toEqual([]);
+  });
+
+  it("skips Rust bodies that are one literal and leaves TypeScript literals compared", () => {
+    const named = (literal) =>
+      `impl Module for M {\n    fn name(&self) -> &str {\n        ${literal}\n    }\n}\n`;
+    const names = withFiles({
+      "crates/dekto-module/src/tests/a.rs": named('"a"'),
+      "crates/dekto-runner/src/tests/b.rs": named('"b"'),
+      "crates/dekto-gpui/src/tests/c.rs": named('r#"c"#'),
+    });
+    expect(checkDuplicateHelpers(names, ALLOW).notices).toEqual([]);
+    const drain = (limit) =>
+      `function drain() {\n  if (++count > ${limit}) throw new Error("Unsettled");\n}\n`;
+    const typescript = withFiles({
+      "packages/dekto/src/a.test.ts": drain("1000"),
+      "packages/dekto/src/b.test.ts": drain("100_000"),
+      "packages/dekto/src/c.test.ts": drain("10"),
+    });
+    expect(checkDuplicateHelpers(typescript, ALLOW).notices).toEqual([]);
   });
 
   it("skips empty bodies, such as trait methods a test implements as no-ops", () => {

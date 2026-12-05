@@ -123,13 +123,6 @@ fn remove(parent: u64, child: u64) -> Op {
     }
 }
 
-fn patch(node: u64, props: PropsPatch) -> Op {
-    Op::Patch {
-        id: id(node),
-        props,
-    }
-}
-
 /// Applies `ops`, lets any layer entry they start finish and draws a frame.
 fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
     native.handle().submit(batch(ops))?;

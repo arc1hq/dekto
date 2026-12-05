@@ -9,8 +9,8 @@
 //! put its boundaries where desk-16 measured `AppKit`'s: every item fits from 428 points,
 //! Pin from 413 and Count from 369; the space leaves below 301.
 use super::toolbar_overflow::{
-    BAR, CHILD, Child, Window, bar_declaration, bar_of, bar_style, child_props, declaring, number,
-    restyle, rigid,
+    BAR, CHILD, Child, Window, bar_declaration, bar_of, bar_style, child_props, declaring, restyle,
+    rigid,
 };
 use super::{fixtures::*, *};
 use dekto_core::{
@@ -295,17 +295,6 @@ fn a_commit_that_takes_the_last_concealed_item_away_releases_the_space_in_its_fr
         assert_eq!(window.counters().toolbar_computes, before);
     }
     Ok(())
-}
-
-/// A patch of `node`'s `hidden`, as an Activity that hides or shows it makes.
-fn hide(node: u64, hidden: bool) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            hidden: Patch::Set(hidden),
-            ..PropsPatch::default()
-        },
-    }
 }
 
 #[test]

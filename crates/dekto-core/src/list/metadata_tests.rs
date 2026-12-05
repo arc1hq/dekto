@@ -13,16 +13,35 @@ fn compact_validated_shared_metadata() {
     let table = ListMetadata::new(&[entry]).unwrap();
     let shared = table.clone();
     assert!(std::sync::Arc::ptr_eq(&table.0, &shared.0));
-    assert!(ListMetadata::new(&[entry, entry]).is_err());
-    assert!(ListMetadata::new(&vec![entry; MAX_LIST_METADATA_ENTRIES + 1]).is_err());
+    for entries in [
+        vec![entry, entry],
+        vec![entry; MAX_LIST_METADATA_ENTRIES + 1],
+    ] {
+        assert_eq!(
+            ListMetadata::new(&entries).unwrap_err(),
+            ValueError::ListMetadata
+        );
+    }
     let oversized = (0..=MAX_LIST_METADATA_ENTRIES)
         .map(|index| json!({"index": index, "kind": "header"}))
         .collect::<Vec<_>>();
-    assert!(serde_json::from_value::<ListMetadata>(json!(oversized)).is_err());
+    assert_eq!(
+        serde_json::from_value::<ListMetadata>(json!(oversized))
+            .unwrap_err()
+            .to_string(),
+        "list array cap"
+    );
     println!("ListRowMetadata={}", size_of::<ListRowMetadata>());
-    assert!(ListRowMetadata::new(MAX_LIST_COUNT, ListRowKind::Header, false).is_err());
-    assert!(ListRowMetadata::new(0, ListRowKind::Item, false).is_err());
-    assert!(ListRowMetadata::new(0, ListRowKind::Decoration, true).is_err());
+    for (index, kind, sticky) in [
+        (MAX_LIST_COUNT, ListRowKind::Header, false),
+        (0, ListRowKind::Item, false),
+        (0, ListRowKind::Decoration, true),
+    ] {
+        assert_eq!(
+            ListRowMetadata::new(index, kind, sticky),
+            Err(ValueError::ListMetadata)
+        );
+    }
     let config: ListConfig =
         serde_json::from_value(json!({"axis":"vertical","item_extent":20,"row_metadata":[]}))
             .unwrap();
@@ -64,7 +83,15 @@ fn replacement_reset_and_rollback_restore_shared_table() {
         json!({"version":PROTOCOL_VERSION,"ops":[replacement,{"op":"destroy","id":70000}]}),
     )
     .unwrap();
-    assert!(tree.apply(failing).is_err());
+    assert_eq!(
+        tree.apply(failing),
+        Err(crate::ApplyError::Op {
+            op: 1,
+            reason: Reason::Missing {
+                id: NodeId::new(70000).unwrap()
+            }
+        })
+    );
     assert_eq!(tree, before);
     tree.apply(
         serde_json::from_value(json!({"version":PROTOCOL_VERSION,"ops":[replacement]})).unwrap(),
@@ -99,6 +126,8 @@ fn replacement_reset_and_rollback_restore_shared_table() {
             })
             .collect(),
     };
+    // Decoding reports `ValueError::ListMetadata` here, not the resource limit that
+    // applying reports below, so only the rejection is pinned.
     assert!(serde_json::from_value::<Batch>(serde_json::to_value(&batch).unwrap()).is_err());
     let before = tree.clone();
     let error = tree.apply(batch).unwrap_err();

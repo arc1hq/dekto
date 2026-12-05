@@ -1,15 +1,13 @@
 //! Layer batches re-read the Reduce Motion preference without window activation: once
 //! per batch that opens, closes, attaches or re-declares a layer with entry or exit
 //! motion, and never for a batch without one.
+use super::{advance, alpha, frame};
 use crate::tests::{fixtures::*, *};
 use dekto_core::{
     Color, Finite, Layer, LayerAnimation, ModalLayer, Patch, PopoverAlign, PopoverAnchor,
     PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, PropsPatch, SheetLayer,
 };
-use std::{
-    cell::{Cell, RefCell},
-    time::Duration,
-};
+use std::cell::{Cell, RefCell};
 
 const LAYER: u64 = 65536;
 
@@ -85,29 +83,6 @@ fn popover() -> Layer {
         match_width: false,
         navigation: PopoverNavigation::Tab,
         initial_focus: PopoverInitialFocus::First,
-    })
-}
-
-fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
-    cx.background_executor
-        .advance_clock(Duration::from_millis(milliseconds));
-    while cx.background_executor.tick() {}
-}
-
-fn frame(cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.refresh());
-}
-
-fn alpha(cx: &mut gpui::VisualTestContext) -> f32 {
-    cx.update(|window, _| {
-        window
-            .painted_quads()
-            .into_iter()
-            .filter_map(|quad| quad.background.as_solid())
-            .filter(|color| color.s > 0.9)
-            .map(|color| color.a)
-            .next_back()
-            .unwrap_or(0.0)
     })
 }
 

@@ -5,32 +5,15 @@
     clippy::float_cmp,
     reason = "every expected edge is a whole point at the headless scale, so equality is exact"
 )]
+use super::flex_wrap::{attach, bounds, create, node};
 use super::{fixtures::*, *};
-use crate::headless::{Headless, PaintedBounds};
+use crate::headless::Headless;
 use dekto_core::{
     Edges, Finite, ItemExtent, Layer, ListAxis, ListConfig, ListExtent, ModalLayer, Overlay,
     Position, SignedLength,
 };
 
 const AUTO: SignedLength = SignedLength::Auto;
-
-/// Test node numbers are offsets into the JS identity range; 0 is the root.
-const FIRST: u64 = 65_536;
-
-fn node(number: u64) -> NodeId {
-    id(if number == 0 { 0 } else { FIRST + number })
-}
-
-fn create(number: u64, props: Props) -> Op {
-    view(FIRST + number, props)
-}
-
-fn attach(parent: u64, child: u64) -> Op {
-    Op::Append {
-        parent: node(parent),
-        child: node(child),
-    }
-}
 
 fn at(value: f64) -> SignedLength {
     SignedLength::Points(Finite::new(value).unwrap())
@@ -49,24 +32,6 @@ fn absolute(edges: [SignedLength; 4], mut style: Style) -> Style {
     style.position = Some(Position::Absolute);
     style.inset = Some(inset(edges));
     style
-}
-
-fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
-    native.handle().submit(batch(ops))?;
-    native.apply_next()?;
-    Ok(())
-}
-
-fn bounds(native: &mut Headless, number: u64) -> Result<(f32, f32, f32, f32), Box<dyn Error>> {
-    let PaintedBounds {
-        x,
-        y,
-        width,
-        height,
-    } = native
-        .painted_bounds(node(number))
-        .ok_or_else(|| format!("node {number} was not painted"))?;
-    Ok((x, y, width, height))
 }
 
 fn clicks(native: &mut Headless, position: (f32, f32)) -> Vec<NodeId> {

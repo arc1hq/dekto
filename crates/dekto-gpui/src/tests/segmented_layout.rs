@@ -7,6 +7,7 @@
 //! out here, so these tests pin what the layout
 //! makes of the declared geometry, not the package's values; `segmented-control.test.ts`
 //! and `tabs.test.ts` pin those.
+use super::fixtures::number;
 use super::{
     fixtures::{append, raw, styled, text, view},
     support::{TestWindow, logical, rgba8},
@@ -96,10 +97,6 @@ struct Laid {
     /// The first separator's top edge below the track's top edge.
     separator_top: f32,
     separator_length: f32,
-}
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap()
 }
 
 fn at(value: f64) -> SignedLength {

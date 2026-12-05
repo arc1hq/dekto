@@ -596,14 +596,6 @@ fn backing_scale_does_not_change_logical_size() -> TestResult {
     Ok(())
 }
 
-fn wheel(cx: &mut gpui::VisualTestContext, distance: f32) {
-    cx.simulate_event(gpui::ScrollEvent {
-        position: point(px(20.0), px(20.0)),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-distance))),
-        ..Default::default()
-    });
-}
-
 #[test]
 fn list_row_island_relayouts_on_readiness_and_keeps_its_extent() -> TestResult {
     let mut app = TestAppContext::single();
@@ -680,7 +672,7 @@ fn scroll_view_content_grows_on_readiness() -> TestResult {
             append(0, PARENT),
         ],
     )?;
-    wheel(cx, 50.0);
+    wheel_at(cx, 20.0, 20.0, 50.0);
     let offset = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, cx| view.read(cx).renderer.scroll_offset(id(PARENT)))
     };
@@ -689,7 +681,7 @@ fn scroll_view_content_grows_on_readiness() -> TestResult {
     let mut pending = Vec::new();
     complete(cx, &view, &mut pending, 65_537, Ok((40, 300)))?;
     assert_eq!(laid_out(cx, &view, 65_537), Some(logical(40.0, 300.0)));
-    wheel(cx, 50.0);
+    wheel_at(cx, 20.0, 20.0, 50.0);
     assert_eq!(offset(cx), Some(point(px(0.0), px(50.0))));
     Ok(())
 }

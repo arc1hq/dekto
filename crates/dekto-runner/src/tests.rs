@@ -787,25 +787,20 @@ const SHOWS_RED_PNG: &str = "__dekto.commit({version:__dekto.startup.version,ops
         load:true,error:true,style:{width:{points:10},height:{points:10}}}}},
     {op:'append',parent:0,child:65537}]});";
 
-static NEXT_IMAGE_DIRECTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub(crate) struct ImageTestDirectory(pub(crate) std::path::PathBuf);
+/// A fresh temporary directory, its path first; the second field removes it on drop.
+pub(crate) struct ImageTestDirectory(
+    pub(crate) std::path::PathBuf,
+    #[expect(
+        dead_code,
+        reason = "held only for its drop, which removes the directory"
+    )]
+    dekto_fs::testing::TempDirectory,
+);
 
 impl ImageTestDirectory {
     pub(crate) fn new() -> Result<Self, std::io::Error> {
-        let path = std::env::temp_dir().join(format!(
-            "dekto-runner-image-{}-{}",
-            std::process::id(),
-            NEXT_IMAGE_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for ImageTestDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let directory = dekto_fs::testing::TempDirectory::new("dekto-runner-image")?;
+        Ok(Self(directory.path().to_owned(), directory))
     }
 }
 

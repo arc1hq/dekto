@@ -15,12 +15,6 @@ fn sheet() -> Props {
     }
 }
 
-fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
-    native.handle().submit(batch(ops))?;
-    native.apply_next()?;
-    Ok(())
-}
-
 #[test]
 fn opening_clears_background_hover_and_blocks_an_existing_press_release() -> TestResult {
     let mut native = Headless::new()?;

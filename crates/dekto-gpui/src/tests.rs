@@ -168,7 +168,83 @@ pub(crate) fn painted(
     cx.update(|_, cx| view.read(cx).renderer.painted_bounds(node))
 }
 
+/// The renderer's focus target.
+pub(crate) fn focus_target(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+) -> Option<NodeId> {
+    cx.update(|_, cx| entity.read(cx).renderer.focus_target())
+}
+
+/// How many frames the renderer has drawn.
+pub(crate) fn frames(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> u64 {
+    cx.update(|_, cx| view.read(cx).renderer.frames())
+}
+
+/// Performs an accessibility action through the production entry point, as assistive
+/// technology does.
+pub(crate) fn act(
+    cx: &mut gpui::VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    target: crate::retained::a11y::ActionTarget,
+    action: crate::retained::a11y::AccessibilityAction,
+) {
+    let weak = entity.downgrade();
+    cx.update(|window, cx| {
+        crate::application::accessibility_action(&weak, target, action, window, cx);
+    });
+}
+
+/// Runs the frame callbacks the last frame queued; returns how many there were.
+pub(crate) fn next(cx: &mut gpui::VisualTestContext) -> usize {
+    cx.update(gpui::Window::simulate_next_frame)
+}
+
+/// Simulates frames until none is requested, settling the executor after each; a
+/// window still requesting frames after 64 is a broken invariant.
+pub(crate) fn settle(cx: &mut gpui::VisualTestContext) {
+    for _ in 0..64 {
+        if cx.update(gpui::Window::simulate_next_frame) == 0 {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    unreachable!("measurement frames must settle");
+}
+
+/// Advances the fake clock, runs every task it made ready, then settles the executor:
+/// [`support::TestWindow::advance`] for a bare test context.
+pub(crate) fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(milliseconds));
+    while cx.background_executor.tick() {}
+    cx.run_until_parked();
+}
+
+/// A vertical wheel of `distance` points (positive scrolls content up) at `(x, y)`.
+pub(crate) fn wheel_at(cx: &mut gpui::VisualTestContext, x: f32, y: f32, distance: f32) {
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(x), px(y)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-distance))),
+        ..Default::default()
+    });
+}
+
+/// [`wheel_at`] the point `(50, 50)`.
+pub(crate) fn wheel(cx: &mut gpui::VisualTestContext, distance: f32) {
+    wheel_at(cx, 50.0, 50.0, distance);
+}
+
+/// Submits one batch to a headless session and applies it, without drawing.
+pub(crate) fn apply(native: &mut crate::headless::Headless, ops: Vec<Op>) -> TestResult {
+    native.handle().submit(batch(ops))?;
+    native.apply_next()?;
+    Ok(())
+}
+
 pub(crate) mod fixtures;
+
+pub(crate) mod random;
 
 mod paragraphs;
 

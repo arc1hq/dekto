@@ -27,10 +27,6 @@ const DIVIDER: Color = Color {
 
 const OPEN: f64 = f64::INFINITY;
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("fixture size")
-}
-
 /// A split `width` × `height` with a one-point divider in `DIVIDER`.
 fn split(direction: Direction, width: f64, height: f64) -> Props {
     ruled(direction, width, height, DividerDrag::Adjacent, 0.0)
@@ -89,16 +85,6 @@ fn mount(props: Props, panes: Vec<Props>) -> Vec<Op> {
         ops.push(append(SPLIT, FIRST + offset));
     }
     ops
-}
-
-fn hide(node: u64, hidden: bool) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            hidden: Patch::Set(hidden),
-            ..PropsPatch::default()
-        },
-    }
 }
 
 fn detach_and_destroy(parent: u64, child: u64) -> Vec<Op> {

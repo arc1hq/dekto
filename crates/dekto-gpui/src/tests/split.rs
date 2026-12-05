@@ -1,5 +1,6 @@
 //! Split resolution against real pinned Taffy in a GPUI headless executor window.
 use super::*;
+use crate::tests::fixtures::number;
 use crate::tests::{OpenActive, batch, id};
 use dekto_core::{
     Direction, Length, Op, Patch, PropsPatch, Split, SplitPane, SplitPaneRequest, SplitPriority,
@@ -8,9 +9,6 @@ use gpui::{IntoElement, TestAppContext, point, px, size};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn number(value: f64) -> dekto_core::NonNegative {
-    dekto_core::NonNegative::new(value).unwrap()
-}
 fn points(value: f64) -> Length {
     Length::Points(number(value))
 }

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use dekto_fs::testing::{Target, TreeKinds, copy_tree};
 
 use super::*;
-use crate::test_support::{TestDirectory, map_from, names, store_file};
+use crate::test_support::{TestDirectory, map_from, names, set, store_file};
 
 /// Whether `step` is about to make a change or has just made it.
 #[derive(Clone, Copy)]
@@ -125,10 +125,6 @@ pub(super) fn reopen(directory: &Path) -> (Map, Option<Repair>) {
         Opened::Locked { map, repair, .. } => (map, repair),
         other => panic!("expected a locked store, got {other:?}"),
     }
-}
-
-fn set<'a>(key: &'a str, value: &'a str) -> Change<'a> {
-    Change::Set { key, value }
 }
 
 const OLD: &[(&str, &str)] = &[("a", "1"), ("b", "2")];

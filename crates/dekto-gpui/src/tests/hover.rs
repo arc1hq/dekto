@@ -1,6 +1,7 @@
 //! Native hover, pressed and cursor state, evaluated from the latest frame's hit regions
 //! with no JS, as CSS `:hover` and `:active`. Assertions read the painted scene, the
 //! interaction state and the deterministic work counters.
+use super::support::hsla;
 use super::{fixtures::*, *};
 use crate::{retained::Counters, shapes};
 use dekto_core::{Color, Cursor, Edges, Finite, Overlay, Patch, PropsPatch, Scroll};
@@ -12,25 +13,10 @@ fn colour(red: u8, green: u8, blue: u8) -> Color {
     Color::from([red, green, blue, 255])
 }
 
-fn hsla(value: Color) -> Hsla {
-    crate::style::color(value)
-}
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
-
 fn margin_top(value: f64) -> Edges<dekto_core::MarginEdge> {
     let zero = Finite::new(0.0).expect("test margin");
     let top = Finite::new(value).expect("test margin");
     super::support::margins([top, zero, zero, zero])
-}
-
-fn background(value: Color) -> Style {
-    Style {
-        background: Some(value),
-        ..Style::default()
-    }
 }
 
 /// Props with `style`, the two overlays and press interest.
@@ -83,10 +69,6 @@ fn cursor(cx: &mut VisualTestContext, view: &View) -> Cursor {
     cx.update(|_, cx| view.read(cx).renderer.cursor())
 }
 
-fn frames(cx: &mut VisualTestContext, view: &View) -> u64 {
-    cx.update(|_, cx| view.read(cx).renderer.frames())
-}
-
 fn counters(cx: &mut VisualTestContext, view: &View) -> Counters {
     cx.update(|_, cx| view.read(cx).renderer.counters())
 }
@@ -121,13 +103,6 @@ fn bounds_of(
     node: u64,
 ) -> Result<Bounds<Pixels>, Box<dyn Error>> {
     painted(cx, view, id(node)).ok_or_else(|| format!("node {node} was not painted").into())
-}
-
-fn patch(node: u64, props: PropsPatch) -> Vec<Op> {
-    vec![Op::Patch {
-        id: id(node),
-        props,
-    }]
 }
 
 fn window() -> (VisualTestContext, View, Rc<RefCell<Vec<NodeId>>>) {
@@ -380,7 +355,7 @@ fn commits_keep_unrelated_hover_and_resolve_content_moved_under_the_pointer() ->
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             ROW + 4,
             PropsPatch {
                 style: Patch::Set(
@@ -402,7 +377,7 @@ fn commits_keep_unrelated_hover_and_resolve_content_moved_under_the_pointer() ->
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             ROW + 1,
             PropsPatch {
                 hover_style: Patch::Set(Overlay::new(background(fresh))),
@@ -442,7 +417,7 @@ fn hiding_destroying_or_moving_hovered_nodes_leaves_no_stale_hover() -> TestResu
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             ROW + 1,
             PropsPatch {
                 hidden: Patch::Set(true),
@@ -470,7 +445,7 @@ fn hiding_destroying_or_moving_hovered_nodes_leaves_no_stale_hover() -> TestResu
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             ROW + 1,
             PropsPatch {
                 hidden: Patch::Set(false),
@@ -587,7 +562,7 @@ fn pressed_holds_off_the_node_and_clears_on_release_hide_and_destroy() -> TestRe
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             BUTTON,
             PropsPatch {
                 hidden: Patch::Set(true),
@@ -603,7 +578,7 @@ fn pressed_holds_off_the_node_and_clears_on_release_hide_and_destroy() -> TestRe
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             BUTTON,
             PropsPatch {
                 hidden: Patch::Set(false),
@@ -804,7 +779,7 @@ fn layout_overlays_relayout_like_a_style_update_and_revert() -> TestResult {
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             hovered_row,
             PropsPatch {
                 style: Patch::Set(
@@ -992,7 +967,7 @@ fn the_cursor_is_the_innermost_declared_along_the_hover_chain() -> TestResult {
     commit(
         cx,
         &entity,
-        patch(
+        one_patch(
             PRESS,
             PropsPatch {
                 style: Patch::Set((with_cursor(Cursor::Text, sized(100.0, 20.0))).into()),
@@ -1009,7 +984,6 @@ fn the_cursor_is_the_innermost_declared_along_the_hover_chain() -> TestResult {
 mod tooltip {
     use super::*;
     use dekto_core::{Accessibility, AccessibilityText};
-    use std::time::Duration;
 
     fn declaration(text: &str) -> Result<Accessibility, dekto_core::ValueError> {
         Ok(Accessibility {
@@ -1024,13 +998,6 @@ mod tooltip {
             accessibility: Some(Box::new(declaration(text)?)),
             ..Props::default()
         })
-    }
-
-    fn advance(cx: &mut VisualTestContext, milliseconds: u64) {
-        cx.background_executor
-            .advance_clock(Duration::from_millis(milliseconds));
-        while cx.background_executor.tick() {}
-        cx.run_until_parked();
     }
 
     fn shown(cx: &mut VisualTestContext, view: &View) -> Option<NodeId> {
@@ -1128,7 +1095,7 @@ mod tooltip {
         commit(
             &mut cx,
             &view,
-            patch(
+            one_patch(
                 FIRST,
                 PropsPatch {
                     accessibility: Some(Box::new(Patch::Set(declaration("changed")?))),
@@ -1140,7 +1107,7 @@ mod tooltip {
         commit(
             &mut cx,
             &view,
-            patch(
+            one_patch(
                 FIRST,
                 PropsPatch {
                     accessibility: Some(Box::new(Patch::Reset)),
@@ -1156,7 +1123,7 @@ mod tooltip {
         commit(
             &mut cx,
             &view,
-            patch(
+            one_patch(
                 CARD,
                 PropsPatch {
                     hidden: Patch::Set(true),
@@ -1168,7 +1135,7 @@ mod tooltip {
         commit(
             &mut cx,
             &view,
-            patch(
+            one_patch(
                 CARD,
                 PropsPatch {
                     hidden: Patch::Set(false),
@@ -1430,7 +1397,6 @@ mod tooltip {
 mod tooltip_regressions {
     use super::*;
     use dekto_core::{Accessibility, AccessibilityText};
-    use std::time::Duration;
 
     fn declaration(text: &str) -> Result<Accessibility, dekto_core::ValueError> {
         Ok(Accessibility {
@@ -1447,13 +1413,6 @@ mod tooltip_regressions {
         })
     }
 
-    fn advance(cx: &mut VisualTestContext, milliseconds: u64) {
-        cx.background_executor
-            .advance_clock(Duration::from_millis(milliseconds));
-        while cx.background_executor.tick() {}
-        cx.run_until_parked();
-    }
-
     fn shown(cx: &mut VisualTestContext, view: &View) -> Option<NodeId> {
         cx.update(|_, cx| {
             view.read(cx)
@@ -1468,7 +1427,7 @@ mod tooltip_regressions {
     }
 
     fn hidden(node: u64, value: bool) -> Vec<Op> {
-        patch(
+        one_patch(
             node,
             PropsPatch {
                 hidden: Patch::Set(value),
@@ -1598,7 +1557,7 @@ mod tooltip_regressions {
             commit(
                 &mut cx,
                 &view,
-                patch(
+                one_patch(
                     CARD,
                     PropsPatch {
                         accessibility: Some(Box::new(Patch::Set(changed))),
@@ -1612,7 +1571,7 @@ mod tooltip_regressions {
         commit(
             &mut cx,
             &view,
-            patch(
+            one_patch(
                 CARD,
                 PropsPatch {
                     accessibility: Some(Box::new(Patch::Set(declaration("changed")?))),

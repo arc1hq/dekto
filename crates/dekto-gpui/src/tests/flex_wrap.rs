@@ -33,12 +33,6 @@ pub(super) fn attach(parent: u64, child: u64) -> Op {
     }
 }
 
-pub(super) fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
-    native.handle().submit(batch(ops))?;
-    native.apply_next()?;
-    Ok(())
-}
-
 /// `x`, `y`, width and height in points.
 pub(super) type Placed = (f32, f32, f32, f32);
 
@@ -52,10 +46,6 @@ pub(super) fn bounds(native: &mut Headless, number: u64) -> Result<Placed, Box<d
         .painted_bounds(node(number))
         .ok_or_else(|| format!("node {number} was not painted"))?;
     Ok((x, y, width, height))
-}
-
-pub(super) fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
 }
 
 /// A row 200pt wide whose children are 8pt apart on both axes.

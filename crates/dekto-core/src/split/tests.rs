@@ -31,33 +31,72 @@ fn drag_and_inset_decode_strictly() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_value(split)?.get("drag"),
         Some(&serde_json::json!("last"))
     );
-    for wire in [
-        r#"{"drag":"Last"}"#,
-        r#"{"drag":"neighbour"}"#,
-        r#"{"drag":1}"#,
-        r#"{"drag":null}"#,
-        r#"{"divider_inset":-1}"#,
-        r#"{"divider_inset":16777217}"#,
-        r#"{"divider_inset":"6"}"#,
-        r#"{"divider_inset":null}"#,
-        r#"{"inset":6}"#,
+    let below_zero = ValueError::BelowMinimum {
+        value: -1.0,
+        minimum: 0.0,
+    }
+    .to_string();
+    let too_large = ValueError::Magnitude {
+        value: 16_777_217.0,
+        bound: crate::MAX_MAGNITUDE,
+    }
+    .to_string();
+    // serde_json's text decoder refuses a number or null where an enum goes before
+    // the enum sees it, as "expected value".
+    for (wire, expected) in [
+        (r#"{"drag":"Last"}"#, "unknown variant `Last`"),
+        (r#"{"drag":"neighbour"}"#, "unknown variant `neighbour`"),
+        (r#"{"drag":1}"#, "expected value"),
+        (r#"{"drag":null}"#, "expected value"),
+        (r#"{"divider_inset":-1}"#, below_zero.as_str()),
+        (r#"{"divider_inset":16777217}"#, too_large.as_str()),
+        (
+            r#"{"divider_inset":"6"}"#,
+            r#"invalid type: string "6", expected f64"#,
+        ),
+        (
+            r#"{"divider_inset":null}"#,
+            "invalid type: null, expected f64",
+        ),
+        (r#"{"inset":6}"#, "unknown field `inset`"),
     ] {
-        assert!(serde_json::from_str::<Split>(wire).is_err(), "{wire}");
+        let error = serde_json::from_str::<Split>(wire).unwrap_err().to_string();
+        assert!(error.starts_with(expected), "{wire}: {error}");
     }
     Ok(())
 }
 
 #[test]
 fn scalar_bounds_are_inclusive() {
-    assert!(SplitThickness::new(64.0).is_ok());
-    assert!(SplitThickness::new(0.0).is_ok());
-    assert!(SplitThickness::new(64.0001).is_err());
-    assert!(SplitThickness::new(-0.5).is_err());
-    assert!(SplitThickness::new(f64::NAN).is_err());
-    assert!(SplitPriority::new(1).is_ok());
-    assert!(SplitPriority::new(999).is_ok());
-    assert!(SplitPriority::new(0).is_err());
-    assert!(SplitPriority::new(1000).is_err());
+    for value in [64.0, 0.0] {
+        assert_eq!(
+            SplitThickness::new(value).map(SplitThickness::get),
+            Ok(value)
+        );
+    }
+    // NaN is out of range too; Debug text compares it equal to itself.
+    for value in [64.0001, -0.5, f64::NAN] {
+        let error = SplitThickness::new(value).unwrap_err();
+        let expected = ValueError::OutOfRange {
+            value,
+            minimum: 0.0,
+            maximum: MAX_SPLIT_THICKNESS,
+        };
+        assert_eq!(format!("{error:?}"), format!("{expected:?}"));
+    }
+    for value in [1, 999] {
+        assert_eq!(SplitPriority::new(value).map(SplitPriority::get), Ok(value));
+    }
+    for value in [0, 1000] {
+        assert_eq!(
+            SplitPriority::new(value),
+            Err(ValueError::OutOfRange {
+                value: f64::from(value),
+                minimum: f64::from(MIN_SPLIT_PRIORITY),
+                maximum: f64::from(MAX_SPLIT_PRIORITY),
+            })
+        );
+    }
 }
 
 #[test]
@@ -82,8 +121,13 @@ fn requests_need_a_field() -> Result<(), ValueError> {
         SplitPaneRequest::new(id, None, None),
         Err(ValueError::EmptySplitPaneRequest)
     );
-    assert!(SplitPaneRequest::new(id, None, Some(false)).is_ok());
-    assert!(SplitPaneRequest::new(id, Some(NonNegative::ZERO), None).is_ok());
+    let collapse = SplitPaneRequest::new(id, None, Some(false))?;
+    assert_eq!((collapse.size(), collapse.collapsed()), (None, Some(false)));
+    let resize = SplitPaneRequest::new(id, Some(NonNegative::ZERO), None)?;
+    assert_eq!(
+        (resize.size(), resize.collapsed()),
+        (Some(NonNegative::ZERO), None)
+    );
     Ok(())
 }
 
@@ -114,7 +158,16 @@ fn change_counts_and_payload_are_bounded() -> Result<(), ValueError> {
 fn oversized_pane_arrays_fail_while_decoding() {
     let pane = serde_json::json!({"node":65537,"size":1.0,"collapsed":false});
     let change = |count| serde_json::json!({"panes": vec![pane.clone(); count], "active": false});
-    assert!(serde_json::from_value::<SplitChange>(change(MAX_SPLIT_PANES)).is_ok());
-    assert!(serde_json::from_value::<SplitChange>(change(MAX_SPLIT_PANES + 1)).is_err());
-    assert!(serde_json::from_value::<SplitChange>(change(0)).is_err());
+    let full = serde_json::from_value::<SplitChange>(change(MAX_SPLIT_PANES)).unwrap();
+    assert_eq!(full.payload_bytes(), MAX_SPLIT_PANES * 24);
+    let decode_error = |count| {
+        serde_json::from_value::<SplitChange>(change(count))
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(decode_error(MAX_SPLIT_PANES + 1), "split pane cap");
+    assert_eq!(
+        decode_error(0),
+        ValueError::SplitPanes { count: 0 }.to_string()
+    );
 }

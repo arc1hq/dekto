@@ -4,7 +4,9 @@
 use crate::support::{batch, id};
 use dekto_core::*;
 
-fn text(value: &str) -> Option<AccessibilityText> {
+/// Accessibility text that must validate; the accessibility value and tooltip modules
+/// share these builders.
+pub(crate) fn text(value: &str) -> Option<AccessibilityText> {
     AccessibilityText::new(value.to_owned()).unwrap()
 }
 
@@ -16,7 +18,8 @@ fn labelled(label: &str, hint: &str) -> Accessibility {
     }
 }
 
-fn view(node: u64, declaration: Option<Accessibility>) -> Op {
+/// Creates view `node` with an optional accessibility declaration.
+pub(crate) fn view(node: u64, declaration: Option<Accessibility>) -> Op {
     Op::Create {
         id: id(node),
         kind: Kind::View(Props {
@@ -26,7 +29,8 @@ fn view(node: u64, declaration: Option<Accessibility>) -> Op {
     }
 }
 
-fn set(node: u64, declaration: Accessibility) -> Op {
+/// Patches `node`'s accessibility declaration to `declaration`.
+pub(crate) fn set(node: u64, declaration: Accessibility) -> Op {
     Op::Patch {
         id: id(node),
         props: PropsPatch {
@@ -36,7 +40,8 @@ fn set(node: u64, declaration: Accessibility) -> Op {
     }
 }
 
-fn reset(node: u64) -> Op {
+/// Resets `node`'s accessibility declaration.
+pub(crate) fn reset(node: u64) -> Op {
     Op::Patch {
         id: id(node),
         props: PropsPatch {

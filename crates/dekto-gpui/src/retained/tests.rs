@@ -4,9 +4,7 @@ use dekto_core::{Length, NodeId, NonNegative, Style};
 use gpui::{Bounds, point, px, size};
 use proptest::prelude::*;
 
-fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test ID")
-}
+use crate::tests::id;
 
 /// Half-point coordinates, so regions and probes land on and between cell edges.
 fn half(value: i16) -> gpui::Pixels {

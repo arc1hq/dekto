@@ -25,10 +25,6 @@ const FILL: Color = Color {
     a: 255,
 };
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
-
 fn widths(values: [f64; 4]) -> Edges<NonNegative> {
     values.map(number).into()
 }

@@ -53,14 +53,6 @@ fn declaration(
     )?)))
 }
 
-fn wheel(cx: &mut gpui::VisualTestContext, distance: f32) {
-    cx.simulate_event(gpui::ScrollEvent {
-        position: point(px(50.0), px(50.0)),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-distance))),
-        ..Default::default()
-    });
-}
-
 #[::core::prelude::v1::test]
 fn hostile_reset_batches_rebuild_from_the_final_declaration() -> TestResult {
     for declaration_before_reset in [false, true] {

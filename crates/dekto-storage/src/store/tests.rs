@@ -6,12 +6,8 @@ use super::*;
 use crate::limits::{
     ENTRY_OVERHEAD_BYTES, MAX_ENTRIES, MAX_FILE_BYTES, MAX_KEY_BYTES, MAX_STORE_BYTES,
 };
-use crate::test_support::{TestDirectory, map_from, names, store_file};
+use crate::test_support::{TestDirectory, map_from, names, set, store_file};
 use crate::{FrameError, HEADER_BYTES};
-
-fn set<'a>(key: &'a str, value: &'a str) -> Change<'a> {
-    Change::Set { key, value }
-}
 
 /// Every file the store writes stays within this many bytes.
 const FILE_BOUND: usize = HEADER_BYTES + 2 * MAX_STORE_BYTES + COMPACT_SLACK_BYTES;

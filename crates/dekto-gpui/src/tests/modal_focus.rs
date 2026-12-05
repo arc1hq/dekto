@@ -10,26 +10,6 @@ const LAST: u64 = 65_539;
 const UPPER: u64 = 65_540;
 const UPPER_CHILD: u64 = 65_541;
 
-fn control() -> Props {
-    Props {
-        focusable: true,
-        press: true,
-        style: sized(80.0, 30.0).into(),
-        ..Props::default()
-    }
-}
-
-fn modal(open: bool) -> Props {
-    Props {
-        view: Layer::Modal(ModalLayer {
-            open,
-            ..ModalLayer::default()
-        })
-        .into(),
-        ..Props::default()
-    }
-}
-
 fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
     native.handle().submit(Batch {
         version: dekto_core::PROTOCOL_VERSION,
@@ -47,13 +27,6 @@ fn key(native: &mut Headless, name: &str, shift: bool) {
     };
     native.key(name, modifiers, true, false);
     native.key(name, modifiers, false, false);
-}
-
-fn patch(node: u64, props: PropsPatch) -> Op {
-    Op::Patch {
-        id: id(node),
-        props,
-    }
 }
 
 fn close(node: u64) -> Op {

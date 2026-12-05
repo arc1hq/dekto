@@ -1,9 +1,7 @@
 use super::*;
 use dekto_core::{Batch, Kind, Op, PROTOCOL_VERSION, Props};
 
-pub(super) fn id(value: u64) -> NodeId {
-    NodeId::new(value).expect("test identity")
-}
+pub(super) use crate::tests::id;
 
 pub(super) fn tree(ops: Vec<Op>) -> Tree {
     let mut tree = Tree::default();

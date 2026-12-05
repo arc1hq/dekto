@@ -95,28 +95,6 @@ fn windowed(
     Ok(ops)
 }
 
-fn wheel(cx: &mut gpui::VisualTestContext, distance: f32) {
-    wheel_at(cx, 50.0, distance);
-}
-
-fn wheel_at(cx: &mut gpui::VisualTestContext, y: f32, distance: f32) {
-    cx.simulate_event(gpui::ScrollEvent {
-        position: point(px(50.0), px(y)),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-distance))),
-        ..Default::default()
-    });
-}
-
-fn settle(cx: &mut gpui::VisualTestContext) {
-    for _ in 0..64 {
-        if cx.update(gpui::Window::simulate_next_frame) == 0 {
-            return;
-        }
-        cx.run_until_parked();
-    }
-    unreachable!("measurement frames must settle");
-}
-
 fn offset(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> f32 {
     let offset = cx
         .update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)))
@@ -439,7 +417,7 @@ fn the_surface_cap_evicts_far_extents_of_other_lists_not_the_active_window() -> 
     // The second list densifies its second chunk, which takes the surface over a cap
     // that held exactly what both lists remembered.
     for _ in 0..10 {
-        wheel_at(cx, 150.0, 100.0);
+        wheel_at(cx, 50.0, 150.0, 100.0);
         settle(cx);
     }
     assert!(

@@ -7,12 +7,13 @@
 use super::{COMBOBOX_INPUTS, SharedSnapshot, Snapshot, actions::ActionTarget};
 use crate::application::Surface;
 use crate::tests::{OpenActive, fixtures::append, id};
+use crate::tests::{commit, focus_target};
 use dekto_core::{
-    Accessibility, AccessibilityRole, AccessibilityText, Batch, Combobox, Event, EventKind,
-    ItemExtent, Kind, Layer, Length, ListAxis, ListConfig, ListExtent, ListMetadata,
-    ListRowsRequest, ListRun, ListSplice, NodeId, NonNegative, Op, PopoverAlign, PopoverAnchor,
-    PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Props, SelectionConfig,
-    SelectionHighlight, SelectionMode, Style, TextInputProps, Tree,
+    Accessibility, AccessibilityRole, AccessibilityText, Combobox, Event, EventKind, ItemExtent,
+    Kind, Layer, Length, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowsRequest, ListRun,
+    ListSplice, NonNegative, Op, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer,
+    PopoverNavigation, PopoverSide, Props, SelectionConfig, SelectionHighlight, SelectionMode,
+    Style, TextInputProps, Tree,
 };
 use gpui::{
     Bounds, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
@@ -211,21 +212,6 @@ fn with_combobox(
     test(cx, &entity, &events)
 }
 
-fn commit(cx: &mut VisualTestContext, entity: &Entity<Surface>, ops: Vec<Op>) -> TestResult {
-    cx.update(|_, cx| {
-        entity.update(cx, |surface, cx| {
-            surface.apply(
-                Batch {
-                    version: dekto_core::PROTOCOL_VERSION,
-                    ops,
-                },
-                cx,
-            )
-        })
-    })?;
-    Ok(())
-}
-
 /// The surface bounds popover layers are placed in, as paint places them.
 fn viewport(cx: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
     cx.update(|window, _| Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()))
@@ -273,10 +259,6 @@ fn selected(consumer: &accesskit_consumer::Tree) -> Vec<Option<bool>> {
 
 fn consumer_focus(consumer: &accesskit_consumer::Tree) -> Option<u64> {
     consumer.state().focus().map(|node| node.locate().0.0)
-}
-
-fn focus_target(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> Option<NodeId> {
-    cx.update(|_, cx| entity.read(cx).renderer.focus_target())
 }
 
 /// Tab from no focus reaches the combobox input, the first focusable node.

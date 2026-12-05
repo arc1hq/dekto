@@ -1,10 +1,13 @@
 //! The View-only `layer` prop: strict decoding, root-only attachment and the change flag.
-use crate::support::{id, wire::apply};
+use crate::support::{
+    id,
+    wire::{apply, rejects},
+};
 use dekto_core::{
     ApplyError, Batch, Kind, Layer, LayerAnimation, ModalLayer, Op, PROTOCOL_VERSION, Patch, Props,
     PropsPatch, Reason, Tree,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn modal(animation: LayerAnimation, open: bool) -> Layer {
     Layer::Modal(ModalLayer { animation, open })
@@ -15,13 +18,6 @@ fn layer_of(tree: &Tree, node: u64) -> Option<Layer> {
         dekto_core::NodeKind::Element(Kind::View(props)) => props.layer.as_deref().copied(),
         other => unreachable!("not a view: {other:?}"),
     }
-}
-
-/// Applies a failing batch and checks the reported op error and a complete rollback.
-fn rejects(tree: &mut Tree, ops: Value, op: usize, reason: Reason) {
-    let before = tree.clone();
-    assert_eq!(apply(tree, ops), Err(ApplyError::Op { op, reason }));
-    assert_eq!(*tree, before);
 }
 
 #[test]

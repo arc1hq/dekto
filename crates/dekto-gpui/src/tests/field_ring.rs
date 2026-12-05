@@ -5,6 +5,7 @@
 use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::{fixtures::*, *};
 use crate::selection_colors::SelectionColors;
+use crate::tests::support::bounds;
 use dekto_core::{
     Align, Color, Combobox, Direction, Edges, Finite, Layer, ModalLayer, Overlay, Patch,
     PropsPatch, TextInputPatch, TextInputProps,
@@ -61,10 +62,6 @@ const RED: Color = Color {
 
 /// The ring colour of the test window, which has no `AppKit` view to resolve one.
 const RING: Hsla = SelectionColors::FALLBACK.stepper.ring;
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
 
 /// A `width` × `height` box with a 1-point grey border, `radius` corners and a white
 /// fill: the look of a native bezel.
@@ -323,10 +320,6 @@ impl Window {
             )
         })
     }
-}
-
-fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
 #[test]

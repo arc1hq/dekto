@@ -40,10 +40,6 @@ const PATCHED: Color = Color {
     a: 255,
 };
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("fixture number")
-}
-
 fn finite(value: f64) -> dekto_core::Finite {
     dekto_core::Finite::new(value).expect("fixture margin")
 }
@@ -301,16 +297,6 @@ fn request(node: u64, size: Option<f64>, collapsed: Option<bool>) -> Result<Op, 
         size.map(number),
         collapsed,
     )?))
-}
-
-fn hide(node: u64, hidden: bool) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            hidden: Patch::Set(hidden),
-            ..PropsPatch::default()
-        },
-    }
 }
 
 fn realized_count(window: &mut Window) -> Result<u64, Box<dyn Error>> {

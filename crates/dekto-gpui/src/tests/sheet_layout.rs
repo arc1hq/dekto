@@ -1,10 +1,11 @@
 //! Sheet panel layout, centred placement, backdrop and outside pointer (SH-3).
+use super::{advance, frame};
 use crate::headless::Headless;
 use crate::tests::{fixtures::*, *};
 use dekto_core::{
     Color, Cursor, Edges, Finite, Layer, MarginEdge, Overlay, SheetLayer, SignedLength,
 };
-use std::{cell::RefCell, time::Duration};
+use std::cell::RefCell;
 
 const PAGE: u64 = 65_536;
 const SHEET: u64 = 65_537;
@@ -424,16 +425,6 @@ fn closed_sheet_leaves_the_page_scene_exactly_as_without_one() -> TestResult {
     apply(&mut with_sheet, ops)?;
     assert_eq!(scene(&mut with_sheet), scene(&mut plain));
     Ok(())
-}
-
-fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
-    cx.background_executor
-        .advance_clock(Duration::from_millis(milliseconds));
-    while cx.background_executor.tick() {}
-}
-
-fn frame(cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.refresh());
 }
 
 fn viewport(cx: &mut gpui::VisualTestContext) -> gpui::Size<f32> {

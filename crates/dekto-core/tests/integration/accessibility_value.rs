@@ -2,13 +2,10 @@
 //! accessibility declaration (decoding, canonical storage, text budgets, rollback and
 //! change flags) and the popover's `initial_focus`.
 
+use crate::accessibility::{reset, set, text, view};
 use crate::support::{batch, id};
 use dekto_core::*;
 use serde_json::{Value, json};
-
-fn text(value: &str) -> Option<AccessibilityText> {
-    AccessibilityText::new(value.to_owned()).unwrap()
-}
 
 /// A combobox-shaped declaration: `label` and the value text, each absent when empty.
 fn chosen(label: &str, value: &str) -> Accessibility {
@@ -25,36 +22,6 @@ fn valued(value: &str) -> Accessibility {
     Accessibility {
         value: text(value).map(AccessibilityValue::text),
         ..Accessibility::default()
-    }
-}
-
-fn view(node: u64, declaration: Option<Accessibility>) -> Op {
-    Op::Create {
-        id: id(node),
-        kind: Kind::View(Props {
-            accessibility: declaration.map(Box::new),
-            ..Props::default()
-        }),
-    }
-}
-
-fn set(node: u64, declaration: Accessibility) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            accessibility: Some(Box::new(Patch::Set(declaration))),
-            ..PropsPatch::default()
-        },
-    }
-}
-
-fn reset(node: u64) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            accessibility: Some(Box::new(Patch::Reset)),
-            ..PropsPatch::default()
-        },
     }
 }
 

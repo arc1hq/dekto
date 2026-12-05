@@ -1,6 +1,7 @@
 //! A held press, slider drag or text drag ends without completing when an alert sheet
 //! opens or the window deactivates, because its release goes elsewhere. Driven through
 //! the production surface, the alert controller and GPUI's activation observer.
+use super::support::hsla;
 use super::{
     fixtures::*,
     support::{Events, TestWindow, test_window_harness},
@@ -11,7 +12,7 @@ use dekto_core::{
     Accessibility, AccessibilityText, AlertButton, AlertButtonStyle, AlertLevel, AlertRequest,
     AlertRequestId, Color, Layer, LayerAnimation, ModalLayer, Overlay, SliderProps, TextInputProps,
 };
-use gpui::{Hsla, Pixels, Point, VisualTestContext};
+use gpui::{Pixels, Point, VisualTestContext};
 
 const BUTTON: u64 = 65_536;
 const OTHER: u64 = 65_537;
@@ -166,17 +167,6 @@ fn request(token: AlertRequestId) -> AlertRequest {
             style: AlertButtonStyle::Default,
         }],
         level: AlertLevel::Info,
-    }
-}
-
-fn hsla(value: Color) -> Hsla {
-    crate::style::color(value)
-}
-
-fn background(value: Color) -> Style {
-    Style {
-        background: Some(value),
-        ..Style::default()
     }
 }
 

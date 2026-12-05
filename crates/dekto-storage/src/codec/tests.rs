@@ -10,15 +10,12 @@ use crate::StorageError;
 use crate::limits::{
     ENTRY_OVERHEAD_BYTES, MAX_ENTRIES, MAX_FILE_BYTES, MAX_KEY_BYTES, MAX_STORE_BYTES, Usage,
 };
+use crate::test_support::set;
 
 /// One frame to encode: its clear flag and changes.
 struct Frame<'a> {
     clear: bool,
     changes: Vec<Change<'a>>,
-}
-
-fn set<'a>(key: &'a str, value: &'a str) -> Change<'a> {
-    Change::Set { key, value }
 }
 
 fn remove(key: &str) -> Change<'_> {

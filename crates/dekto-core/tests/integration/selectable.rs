@@ -1,17 +1,13 @@
 //! Text-only selection declarations, atomic validation and compact storage.
-use crate::support::{id, wire::apply};
+use crate::support::{
+    id,
+    wire::{apply, rejects},
+};
 use dekto_core::{
     ApplyError, Batch, Kind, NodeChange, Op, PROTOCOL_VERSION, Patch, Props, PropsPatch, Reason,
     Tree,
 };
-use serde_json::{Value, json};
-
-/// Applies a failing batch and checks the reported op error and a complete rollback.
-fn rejects(tree: &mut Tree, ops: Value, op: usize, reason: Reason) {
-    let before = tree.clone();
-    assert_eq!(apply(tree, ops), Err(ApplyError::Op { op, reason }));
-    assert_eq!(*tree, before);
-}
+use serde_json::json;
 
 fn props_of(tree: &Tree, node: u64) -> Props {
     match tree.get(id(node)).unwrap().kind() {

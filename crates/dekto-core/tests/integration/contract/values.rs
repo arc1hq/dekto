@@ -3,20 +3,44 @@ use super::*;
 #[test]
 fn finite_scalar_boundaries() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(Finite::new(value).is_err());
+        assert_rejected(Finite::new(value), &ValueError::NonFinite { value });
     }
     for value in [-dekto_core::MAX_MAGNITUDE, 0.0, dekto_core::MAX_MAGNITUDE] {
-        assert!(Finite::new(value).is_ok());
+        assert_eq!(Finite::new(value).unwrap().get().to_bits(), value.to_bits());
     }
 }
 
 #[test]
 fn nonnegative_scalar_boundaries() {
-    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
-        assert!(NonNegative::new(value).is_err());
+    for (value, expected) in [
+        (f64::NAN, ValueError::NonFinite { value: f64::NAN }),
+        (
+            f64::INFINITY,
+            ValueError::NonFinite {
+                value: f64::INFINITY,
+            },
+        ),
+        (
+            f64::NEG_INFINITY,
+            ValueError::NonFinite {
+                value: f64::NEG_INFINITY,
+            },
+        ),
+        (
+            -1.0,
+            ValueError::BelowMinimum {
+                value: -1.0,
+                minimum: 0.0,
+            },
+        ),
+    ] {
+        assert_rejected(NonNegative::new(value), &expected);
     }
     for value in [0.0, dekto_core::MAX_MAGNITUDE] {
-        assert!(NonNegative::new(value).is_ok());
+        assert_eq!(
+            NonNegative::new(value).unwrap().get().to_bits(),
+            value.to_bits()
+        );
     }
 }
 
@@ -28,17 +52,39 @@ fn aspect_ratio_scalar_boundaries() {
         MAX_ASPECT_RATIO.to_bits(),
         dekto_core::MAX_MAGNITUDE.to_bits()
     );
-    for value in [
-        f64::NAN,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        0.0,
-        -0.0,
-        -1.0,
-        MIN_ASPECT_RATIO / 2.0,
-        MAX_ASPECT_RATIO * 2.0,
+    let out_of_range = |value| ValueError::OutOfRange {
+        value,
+        minimum: MIN_ASPECT_RATIO,
+        maximum: MAX_ASPECT_RATIO,
+    };
+    for (value, expected) in [
+        (f64::NAN, ValueError::NonFinite { value: f64::NAN }),
+        (
+            f64::INFINITY,
+            ValueError::NonFinite {
+                value: f64::INFINITY,
+            },
+        ),
+        (
+            f64::NEG_INFINITY,
+            ValueError::NonFinite {
+                value: f64::NEG_INFINITY,
+            },
+        ),
+        (0.0, out_of_range(0.0)),
+        (-0.0, out_of_range(-0.0)),
+        (-1.0, out_of_range(-1.0)),
+        (MIN_ASPECT_RATIO / 2.0, out_of_range(MIN_ASPECT_RATIO / 2.0)),
+        // The upper bound is the magnitude bound, so the magnitude check reports first.
+        (
+            MAX_ASPECT_RATIO * 2.0,
+            ValueError::Magnitude {
+                value: MAX_ASPECT_RATIO * 2.0,
+                bound: dekto_core::MAX_MAGNITUDE,
+            },
+        ),
     ] {
-        assert!(AspectRatio::new(value).is_err(), "{value}");
+        assert_rejected(AspectRatio::new(value), &expected);
     }
     for value in [MIN_ASPECT_RATIO, 16.0 / 9.0, 1.0, MAX_ASPECT_RATIO] {
         assert_eq!(
@@ -80,20 +126,50 @@ fn aspect_ratios_decode_as_bounded_numbers_in_a_style() {
 
 #[test]
 fn opacity_scalar_boundaries() {
-    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 1.1] {
-        assert!(Opacity::new(value).is_err());
+    let out_of_range = |value| ValueError::OutOfRange {
+        value,
+        minimum: 0.0,
+        maximum: 1.0,
+    };
+    for (value, expected) in [
+        (f64::NAN, ValueError::NonFinite { value: f64::NAN }),
+        (
+            f64::INFINITY,
+            ValueError::NonFinite {
+                value: f64::INFINITY,
+            },
+        ),
+        (
+            f64::NEG_INFINITY,
+            ValueError::NonFinite {
+                value: f64::NEG_INFINITY,
+            },
+        ),
+        (-0.1, out_of_range(-0.1)),
+        (1.1, out_of_range(1.1)),
+    ] {
+        assert_rejected(Opacity::new(value), &expected);
     }
     for value in [0.0, 1.0] {
-        assert!(Opacity::new(value).is_ok());
+        assert_eq!(
+            Opacity::new(value).unwrap().get().to_bits(),
+            value.to_bits()
+        );
     }
 }
 
 #[test]
 fn identity_scalar_boundaries() {
     for value in [0, 65535, FIRST_NODE_ID, MAX_ID] {
-        assert!(NodeId::new(value).is_ok());
+        assert_eq!(NodeId::new(value).unwrap().get(), value);
     }
-    assert!(NodeId::new(MAX_ID + 1).is_err());
+    assert_eq!(
+        NodeId::new(MAX_ID + 1),
+        Err(ValueError::IdentityRange {
+            value: MAX_ID + 1,
+            maximum: MAX_ID
+        })
+    );
 }
 
 #[test]
@@ -106,9 +182,9 @@ fn event_priority_is_derived() {
         json!(&error),
         json!({"node":MAX_ID,"kind":"press","priority":"discrete"})
     );
-    assert!(
-        serde_json::from_value::<Event>(json!({"node":0,"kind":"press","priority":"default"}))
-            .is_err()
+    assert_eq!(
+        decode_error::<Event>(json!({"node":0,"kind":"press","priority":"default"})),
+        ValueError::EventPriority.to_string()
     );
 }
 
@@ -212,9 +288,9 @@ fn resource_codes_remain_stable() {
 
 #[test]
 fn optional_high_water_rejects_explicit_null() {
-    assert!(
-        serde_json::from_value::<Reason>(json!({ "code": "id", "id": 0, "high_water": null }))
-            .is_err()
+    assert_eq!(
+        decode_error::<Reason>(json!({ "code": "id", "id": 0, "high_water": null })),
+        "invalid type: null, expected u64"
     );
     assert_eq!(
         serde_json::from_value::<Reason>(json!({ "code": "id", "id": 0 })).unwrap(),
@@ -234,15 +310,22 @@ fn magnitude_constraints_are_typed_and_decode_checked() {
         };
         assert_eq!(Finite::new(value), Err(expected.clone()));
         assert_eq!(NonNegative::new(value), Err(expected.clone()));
+        let message = expected.to_string();
         assert_eq!(Opacity::new(value), Err(expected));
-        assert!(serde_json::from_value::<Finite>(json!(value)).is_err());
-        assert!(serde_json::from_value::<NonNegative>(json!(value)).is_err());
-        assert!(serde_json::from_value::<Opacity>(json!(value)).is_err());
+        assert_eq!(decode_error::<Finite>(json!(value)), message);
+        assert_eq!(decode_error::<NonNegative>(json!(value)), message);
+        assert_eq!(decode_error::<Opacity>(json!(value)), message);
     }
     for value in [-MAX_MAGNITUDE, MAX_MAGNITUDE] {
-        assert!(serde_json::from_value::<Finite>(json!(value)).is_ok());
+        assert_eq!(
+            serde_json::from_value::<Finite>(json!(value)).unwrap(),
+            Finite::new(value).unwrap()
+        );
     }
-    assert!(serde_json::from_value::<NonNegative>(json!(MAX_MAGNITUDE)).is_ok());
+    assert_eq!(
+        serde_json::from_value::<NonNegative>(json!(MAX_MAGNITUDE)).unwrap(),
+        NonNegative::new(MAX_MAGNITUDE).unwrap()
+    );
 }
 
 fn color(red: u8) -> Color {
@@ -346,17 +429,30 @@ fn overlays_have_one_empty_representation_and_the_style_wire_shape() {
     }});
     assert_eq!(json!(&text), wire);
     assert_eq!(serde_json::from_value::<Kind>(wire).unwrap(), text);
-    for invalid in [
-        json!({"view": {"hover_style": null}}),
-        json!({"text": {"pressed_style": {"gap": -1}}}),
-        json!({"view": {"style": {"cursor": "hand"}}}),
-        json!({"view": {"hover_style": {"cursor": null}}}),
-        json!({"view": {"hover_style": {"unknown": 1}}}),
+    for (invalid, expected) in [
+        (
+            json!({"view": {"hover_style": null}}),
+            "invalid type: null, expected an object",
+        ),
+        (
+            json!({"text": {"pressed_style": {"gap": -1}}}),
+            "gap: -1 must be at least 0",
+        ),
+        (
+            json!({"view": {"style": {"cursor": "hand"}}}),
+            "cursor: unknown variant `hand`",
+        ),
+        (
+            json!({"view": {"hover_style": {"cursor": null}}}),
+            "cursor: invalid type: null",
+        ),
+        (
+            json!({"view": {"hover_style": {"unknown": 1}}}),
+            "unknown field `unknown`",
+        ),
     ] {
-        assert!(
-            serde_json::from_value::<Kind>(invalid.clone()).is_err(),
-            "{invalid}"
-        );
+        let message = decode_error::<Kind>(invalid.clone());
+        assert!(message.starts_with(expected), "{invalid}: {message}");
     }
     let patch: PropsPatch = serde_json::from_value(json!({
         "hover_style": {"set": {"cursor": "pointer"}},
@@ -409,10 +505,14 @@ fn keyboard_events_validate_owned_keys_and_exact_payloads() {
             );
             let mut extra = wire.clone();
             extra["unknown"] = json!(false);
-            assert!(serde_json::from_value::<Event>(extra).is_err());
+            let message = decode_error::<Event>(extra);
+            assert!(message.starts_with("unknown field `unknown`"), "{message}");
             let mut invalid = wire;
             invalid["priority"] = json!("default");
-            assert!(serde_json::from_value::<Event>(invalid).is_err());
+            assert_eq!(
+                decode_error::<Event>(invalid),
+                ValueError::EventPriority.to_string()
+            );
         }
     }
     for value in [
@@ -420,35 +520,54 @@ fn keyboard_events_validate_owned_keys_and_exact_payloads() {
         "a".repeat(dekto_core::MAX_KEY_BYTES + 1),
         format!("{}a", "é".repeat(dekto_core::MAX_KEY_BYTES / 2)),
     ] {
-        assert!(matches!(
-            Key::new(value.clone()),
-            Err(ValueError::KeyLength { .. })
-        ));
-        assert!(serde_json::from_value::<Key>(json!(value)).is_err());
+        let error = Key::new(value.clone()).unwrap_err();
+        assert_eq!(error, ValueError::KeyLength { bytes: value.len() });
+        assert_eq!(decode_error::<Key>(json!(value)), error.to_string());
     }
     let valid = json!({"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"});
-    assert!(serde_json::from_value::<Event>(valid.clone()).is_ok());
-    for (field, value) in [
-        ("repeat", json!(1)),
-        ("modifiers", Value::Null),
-        ("key", json!("")),
-        ("key", json!("a".repeat(dekto_core::MAX_KEY_BYTES + 1))),
+    assert_eq!(
+        json!(serde_json::from_value::<Event>(valid.clone()).unwrap()),
+        valid
+    );
+    let key_length = |bytes| ValueError::KeyLength { bytes }.to_string();
+    for (field, value, expected) in [
+        (
+            "repeat",
+            json!(1),
+            "invalid type: integer `1`, expected a boolean".to_owned(),
+        ),
+        (
+            "modifiers",
+            Value::Null,
+            "invalid type: null, expected an object".to_owned(),
+        ),
+        ("key", json!(""), key_length(0)),
+        (
+            "key",
+            json!("a".repeat(dekto_core::MAX_KEY_BYTES + 1)),
+            key_length(dekto_core::MAX_KEY_BYTES + 1),
+        ),
     ] {
         let mut invalid = valid.clone();
         invalid[field] = value;
-        assert!(serde_json::from_value::<Event>(invalid).is_err());
+        assert_eq!(decode_error::<Event>(invalid), expected, "{field}");
     }
     for field in ["control", "alt", "shift", "platform", "function"] {
         let mut invalid = valid.clone();
         invalid["modifiers"].as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<Event>(invalid).is_err());
+        assert_eq!(
+            decode_error::<Event>(invalid),
+            format!("missing field `{field}`")
+        );
     }
     let mut invalid = valid.clone();
     invalid["modifiers"]["unknown"] = json!(false);
-    assert!(serde_json::from_value::<Event>(invalid).is_err());
+    let message = decode_error::<Event>(invalid);
+    assert!(message.starts_with("unknown field `unknown`"), "{message}");
     let mut invalid = valid;
     invalid["unknown"] = json!(true);
-    assert!(serde_json::from_value::<Event>(invalid).is_err());
+    let message = decode_error::<Event>(invalid);
+    assert!(message.starts_with("unknown field `unknown`"), "{message}");
 }
 
 #[test]
@@ -461,21 +580,38 @@ fn list_measurements_enforce_every_bound_and_name_the_field() {
         MAX_MAGNITUDE,
         MAX_MAGNITUDE + 1.0,
     ] {
-        let extent = ItemExtent::new(value);
-        assert_eq!(extent.is_ok(), value == MAX_MAGNITUDE);
-        if let Err(error) = extent {
-            assert!(error.to_string().contains("item_extent"));
-        }
-        let estimate = EstimatedItemExtent::new(value);
-        assert_eq!(estimate.is_ok(), value == MAX_MAGNITUDE);
-        if let Err(error) = estimate {
-            assert!(error.to_string().contains("estimated_item_extent"));
-        }
-        let overscan = Overscan::new(value);
-        assert_eq!(overscan.is_ok(), value == 0.0 || value == MAX_MAGNITUDE);
-        if let Err(error) = overscan {
-            assert!(error.to_string().contains("overscan"));
-        }
+        let positive = "finite, greater than 0 and at most 16777216";
+        let check = |result: Result<f64, ValueError>, accepted: bool, field, constraint| {
+            if accepted {
+                assert_eq!(result.unwrap().to_bits(), value.to_bits());
+            } else {
+                let expected = ValueError::ListNumber {
+                    field,
+                    constraint,
+                    value,
+                };
+                assert_rejected(result, &expected);
+            }
+        };
+        let largest = value == MAX_MAGNITUDE;
+        check(
+            ItemExtent::new(value).map(ItemExtent::get),
+            largest,
+            "item_extent",
+            positive,
+        );
+        check(
+            EstimatedItemExtent::new(value).map(EstimatedItemExtent::get),
+            largest,
+            "estimated_item_extent",
+            positive,
+        );
+        check(
+            Overscan::new(value).map(Overscan::get),
+            value == 0.0 || largest,
+            "overscan",
+            "finite, at least 0 and at most 16777216",
+        );
     }
 }
 
@@ -587,7 +723,8 @@ fn change_text_bounds_text_bytes_and_revision() {
     );
     assert_eq!(event.payload_bytes(), MAX_TEXT_BYTES);
     // The bound is UTF-8 bytes, not UTF-16 units: half as many two-byte scalars fit.
-    assert!(change(&"é".repeat(MAX_TEXT_BYTES / 2), 0, 0).is_ok());
+    let widest = "é".repeat(MAX_TEXT_BYTES / 2);
+    assert_eq!(change(&widest, 0, 0).unwrap().text(), widest);
     for text in [
         format!("{largest}a"),
         format!("{}a", "é".repeat(MAX_TEXT_BYTES / 2)),
@@ -602,7 +739,13 @@ fn change_text_bounds_text_bytes_and_revision() {
         wire["text"] = json!(text);
         wire["selection"] = json!({"anchor":0,"head":0});
         wire["composing"] = json!(null);
-        assert!(serde_json::from_value::<Event>(wire).is_err());
+        assert_eq!(
+            decode_error::<Event>(wire),
+            ValueError::TextLength {
+                bytes: MAX_TEXT_BYTES + 1
+            }
+            .to_string()
+        );
     }
     let maximum = editing::MAX_EDIT_REVISION;
     let accepted = TextChange::new(String::new(), maximum, selection(0, 0), None).unwrap();
@@ -614,10 +757,22 @@ fn change_text_bounds_text_bytes_and_revision() {
             maximum
         })
     );
-    for revision in [json!(maximum + 1), json!(u64::MAX), json!(1e3), json!(-1)] {
+    let too_large = |value| ValueError::EditRevision { value, maximum }.to_string();
+    for (revision, expected) in [
+        (json!(maximum + 1), too_large(maximum + 1)),
+        (json!(u64::MAX), too_large(u64::MAX)),
+        (
+            json!(1e3),
+            "invalid type: floating point `1000.0`, expected u64".to_owned(),
+        ),
+        (
+            json!(-1),
+            "invalid value: integer `-1`, expected u64".to_owned(),
+        ),
+    ] {
         let mut wire = text_wire();
         wire["revision"] = revision.clone();
-        assert!(serde_json::from_value::<Event>(wire).is_err(), "{revision}");
+        assert_eq!(decode_error::<Event>(wire), expected, "{revision}");
     }
 }
 
@@ -636,8 +791,12 @@ fn change_text_selection_must_be_scalar_boundaries_within_utf16_length() {
         );
     }
     // A UTF-8 byte offset (é is two bytes) is not a valid UTF-16 offset.
-    assert!(change("é", 0, 2).is_err());
-    assert!(change("", 0, 1).is_err());
+    for (text, head) in [("é", 2), ("", 1)] {
+        assert_eq!(
+            change(text, 0, head),
+            Err(ValueError::SelectionOffset { offset: head })
+        );
+    }
 }
 
 #[test]
@@ -685,18 +844,29 @@ fn change_text_wire_is_exact_and_rejects_lone_surrogates() {
         let lone = format!(
             r#"{{"node":65536,"kind":"change_text","text":"{text}","revision":1,"selection":{{"anchor":0,"head":0}},"composing":null,"sync":false,"priority":"discrete"}}"#
         );
-        assert!(serde_json::from_str::<Event>(&lone).is_err(), "{text}");
+        let error = serde_json::from_str::<Event>(&lone).unwrap_err();
+        assert!(error.to_string().contains("hex escape"), "{text}: {error}");
     }
     for field in ["composing", "sync"] {
         let mut missing = wire.clone();
         missing.as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<Event>(missing).is_err(), "{field}");
+        assert_eq!(
+            decode_error::<Event>(missing),
+            format!("missing field `{field}`")
+        );
     }
     // `sync` is a required boolean; a reply survives the round trip.
-    for value in [json!(null), json!(1), json!("true")] {
+    for (value, found) in [
+        (json!(null), "null"),
+        (json!(1), "integer `1`"),
+        (json!("true"), "string \"true\""),
+    ] {
         let mut wrong = wire.clone();
         wrong["sync"] = value;
-        assert!(serde_json::from_value::<Event>(wrong).is_err());
+        assert_eq!(
+            decode_error::<Event>(wrong),
+            format!("invalid type: {found}, expected a boolean")
+        );
     }
     let mut reply = wire.clone();
     reply["sync"] = json!(true);
@@ -707,18 +877,29 @@ fn change_text_wire_is_exact_and_rejects_lone_surrogates() {
     for (field, value) in [("selection", json!([3, 1])), ("composing", json!([1, 3]))] {
         let mut sequence = wire.clone();
         sequence[field] = value;
-        assert!(
-            serde_json::from_value::<Event>(sequence).is_err(),
+        assert_eq!(
+            decode_error::<Event>(sequence),
+            "invalid type: sequence, expected an object",
             "{field}"
         );
     }
     let mut extra = wire.clone();
     extra["selection"]["direction"] = json!("backward");
-    assert!(serde_json::from_value::<Event>(extra).is_err());
+    assert_eq!(
+        decode_error::<Event>(extra),
+        "unknown field `direction`, expected `anchor` or `head`"
+    );
     let mut invalid = wire;
     invalid["priority"] = json!("default");
-    assert!(serde_json::from_value::<Event>(invalid).is_err());
+    assert_eq!(
+        decode_error::<Event>(invalid),
+        ValueError::EventPriority.to_string()
+    );
 }
+
+/// What every malformed list declaration decodes to: the untagged wire enum reports
+/// that no shape matched, not which field broke it.
+const UNMATCHED_LIST_WIRE: &str = "data did not match any variant of untagged enum ListWire";
 
 #[test]
 fn estimated_list_flat_wire_is_strict_and_round_trips() {
@@ -729,8 +910,11 @@ fn estimated_list_flat_wire_is_strict_and_round_trips() {
         json!({"axis":"vertical","estimated_item_extent":40,"extra":0}),
         json!({"axis":"vertical","estimated_item_extent":40,"overscan":null}),
     ] {
-        assert!(serde_json::from_value::<ListConfig>(value).is_err());
+        assert_eq!(decode_error::<ListConfig>(value), UNMATCHED_LIST_WIRE);
     }
+    // These also decode to UNMATCHED_LIST_WIRE, not the `ListNumber` error naming
+    // `estimated_item_extent` that `EstimatedItemExtent::new` returns, so only the
+    // rejection is pinned.
     for extent in [0.0, -1.0, MAX_MAGNITUDE + 1.0] {
         assert!(
             serde_json::from_value::<ListConfig>(
@@ -764,7 +948,7 @@ fn font_weights_round_trip_with_exact_spellings() {
         );
     }
     for invalid in [json!("SemiBold"), json!(600)] {
-        assert!(serde_json::from_value::<FontWeight>(invalid).is_err());
+        assert_not_a_spelling::<FontWeight>(&invalid);
     }
 }
 
@@ -781,7 +965,7 @@ fn font_families_are_exactly_the_two_generic_names() {
         );
     }
     for invalid in [json!("Monospace"), json!("Menlo"), json!(""), json!(0)] {
-        assert!(serde_json::from_value::<FontFamily>(invalid).is_err());
+        assert_not_a_spelling::<FontFamily>(&invalid);
     }
 }
 
@@ -802,7 +986,7 @@ fn flex_wraps_and_align_selves_round_trip_with_exact_spellings() {
         json!(true),
         json!(0),
     ] {
-        assert!(serde_json::from_value::<FlexWrap>(invalid).is_err());
+        assert_not_a_spelling::<FlexWrap>(&invalid);
     }
     for (align, spelling) in [
         (AlignSelf::Auto, "auto"),
@@ -824,7 +1008,7 @@ fn flex_wraps_and_align_selves_round_trip_with_exact_spellings() {
         json!("Center"),
         json!(1),
     ] {
-        assert!(serde_json::from_value::<AlignSelf>(invalid).is_err());
+        assert_not_a_spelling::<AlignSelf>(&invalid);
     }
     // In a style, null is no value at all, not an absent field.
     for field in ["flex_wrap", "align_self"] {
@@ -863,7 +1047,7 @@ fn align_contents_round_trip_with_exact_spellings() {
         json!(0),
         json!(true),
     ] {
-        assert!(serde_json::from_value::<AlignContent>(invalid.clone()).is_err());
+        assert_not_a_spelling::<AlignContent>(&invalid);
         let error =
             serde_json::from_value::<Style>(json!({ "align_content": invalid })).unwrap_err();
         assert!(error.to_string().contains("align_content"), "{error}");
@@ -1029,7 +1213,7 @@ fn font_styles_are_exactly_normal_and_italic() {
         json!(null),
         json!(0),
     ] {
-        assert!(serde_json::from_value::<FontStyle>(invalid).is_err());
+        assert_not_a_spelling::<FontStyle>(&invalid);
     }
 }
 
@@ -1059,7 +1243,7 @@ fn text_decoration_lines_take_snake_case_spellings_only() {
         json!(null),
         json!(1),
     ] {
-        assert!(serde_json::from_value::<TextDecorationLine>(invalid).is_err());
+        assert_not_a_spelling::<TextDecorationLine>(&invalid);
     }
 }
 
@@ -1117,7 +1301,7 @@ fn font_numeric_spacings_are_exactly_proportional_and_tabular() {
         json!(null),
         json!(1),
     ] {
-        assert!(serde_json::from_value::<FontNumericSpacing>(invalid).is_err());
+        assert_not_a_spelling::<FontNumericSpacing>(&invalid);
     }
 }
 
@@ -1243,10 +1427,9 @@ fn border_widths_radii_and_styles_refuse_what_is_not_their_shape() {
         json!(1),
         json!(null),
     ] {
-        assert!(
-            serde_json::from_value::<Style>(json!({ "border_style": invalid })).is_err(),
-            "{invalid}"
-        );
+        let message = decode_error::<Style>(json!({ "border_style": invalid.clone() }));
+        let expected = format!("border_style: {}", spelling_error(&invalid));
+        assert!(message.starts_with(&expected), "{invalid}: {message}");
     }
 }
 

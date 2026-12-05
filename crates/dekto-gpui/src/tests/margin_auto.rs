@@ -1,9 +1,7 @@
 //! `"auto"` margin edges (v60) where the element-renderer oracle cannot see them: per-edge
 //! margin animation, list rows and popovers that place their boxes natively, and the
 //! toolbar's concealment decision with an auto margin on its » button.
-use super::animation::{
-    GREEN, RED, advance, assert_rgba, background, fading, next, origin, restyle,
-};
+use super::animation::{GREEN, RED, advance, assert_rgba, background, fading, origin, restyle};
 use super::fixtures::auto_margin as margin;
 use super::list::{FIRST, LIST, config};
 use super::toolbar_overflow::{

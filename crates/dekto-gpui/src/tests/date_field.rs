@@ -13,6 +13,7 @@ use crate::application::environment::NativeLocale;
 use crate::locale::Captured;
 use crate::retained::{ClippedDateRow, DateRowProbe};
 use crate::selection_colors::{SelectionColors, StepperColors, TestReader};
+use crate::tests::support::bounds;
 use dekto_core::{
     CivilDate, DateMode, DateSegment, Edges, Locale, Overflow, PendingDigits, StepperProps,
     StepperValueRequest,
@@ -74,10 +75,6 @@ fn stepper(node: u64, props: StepperProps) -> Op {
         id: id(node),
         kind: Kind::Stepper(Box::new(props)),
     }
-}
-
-fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
 /// A column parent with 10 pt padding that does not stretch its children.

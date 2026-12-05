@@ -1,7 +1,8 @@
 //! Native sheet motion uses the executor clock, including exits without drawing.
+use super::{advance, alpha, frame};
 use crate::tests::{fixtures::*, *};
 use dekto_core::{Color, Layer, Patch, PropsPatch, SheetLayer};
-use std::{cell::RefCell, time::Duration};
+use std::cell::RefCell;
 
 fn declaration(open: bool) -> Layer {
     Layer::Sheet(SheetLayer { open })
@@ -27,29 +28,6 @@ fn toggle(node: u64, open: bool) -> Op {
             ..PropsPatch::default()
         },
     }
-}
-
-fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
-    cx.background_executor
-        .advance_clock(Duration::from_millis(milliseconds));
-    while cx.background_executor.tick() {}
-}
-
-fn frame(cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.refresh());
-}
-
-fn alpha(cx: &mut gpui::VisualTestContext) -> f32 {
-    cx.update(|window, _| {
-        window
-            .painted_quads()
-            .into_iter()
-            .filter_map(|quad| quad.background.as_solid())
-            .filter(|color| color.s > 0.9)
-            .map(|color| color.a)
-            .next_back()
-            .unwrap_or(0.0)
-    })
 }
 
 fn view_op(props: Props) -> Op {

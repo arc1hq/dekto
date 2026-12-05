@@ -7,6 +7,11 @@ use dekto_fs::testing::TempDirectory;
 
 use crate::{Change, HEADER, Map, encode_frame};
 
+/// A change that sets `key` to `value`.
+pub(crate) fn set<'a>(key: &'a str, value: &'a str) -> Change<'a> {
+    Change::Set { key, value }
+}
+
 /// A fresh directory under the system temp dir, removed with everything in it on drop.
 pub(crate) struct TestDirectory(TempDirectory);
 

@@ -53,6 +53,8 @@ rustix = { workspace = true, features = ["stdio"] }
 
 [dev-dependencies]
 dekto-gpui = { path = "../dekto-gpui", features = ["test-support"] }
+# Temporary directories the unit and process tests remove on drop.
+dekto-fs = { path = "../dekto-fs", features = ["test-support"] }
 dekto-core = { path = "../dekto-core", features = ["serde"] }
 # A loopback plain-HTTP server for the fetch tests.
 dekto-net = { path = "../dekto-net", features = ["test-support"] }

@@ -1,8 +1,9 @@
 //! Sheet accessibility through the production surface (role, modal flag, placed
 //! bounds, scope and cache) and the Close Window gate a presented sheet holds (SH-4).
-use super::{consumer, control, published};
+use super::{consumer, published};
 use crate::app_menu::{self, About, CloseWindow, Minimize, Recorded, Zoom};
 use crate::retained::a11y::{ActionTarget, SharedSnapshot};
+use crate::tests::modal_motion::{advance, frame};
 use crate::tests::{fixtures::*, *};
 use dekto_core::{
     Accessibility, AccessibilityRole, AccessibilityText, Layer, ModalLayer, Patch, PopoverAlign,
@@ -11,7 +12,6 @@ use dekto_core::{
 };
 use gpui::Action;
 use gpui::accesskit::{self, Role};
-use std::time::Duration;
 
 // Creation order: core requires every new ID to exceed the last one.
 const PAGE: u64 = 65_536;
@@ -69,16 +69,6 @@ fn popover(anchor: u64) -> Props {
         style: sized(100.0, 80.0).into(),
         ..Props::default()
     }
-}
-
-fn advance(cx: &mut gpui::VisualTestContext, milliseconds: u64) {
-    cx.background_executor
-        .advance_clock(Duration::from_millis(milliseconds));
-    while cx.background_executor.tick() {}
-}
-
-fn frame(cx: &mut gpui::VisualTestContext) {
-    cx.update(|window, _| window.refresh());
 }
 
 /// A page control, an open 200 by 100 sheet holding an 80 by 30 control, and a page

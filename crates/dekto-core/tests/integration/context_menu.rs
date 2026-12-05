@@ -1,18 +1,14 @@
 //! The View-and-Text `context_menu` prop, the `context_menu` event and the two
 //! menu-item roles (protocol v24).
-use crate::support::{id, wire::apply};
+use crate::support::{
+    id,
+    wire::{apply, rejects},
+};
 use dekto_core::{
     AccessibilityRole, ApplyError, Batch, Delivery, Event, EventKind, Finite, Kind, MAX_MAGNITUDE,
     Op, PROTOCOL_VERSION, Patch, Priority, Props, PropsPatch, Reason, Tree, WindowPoint,
 };
 use serde_json::{Value, json};
-
-/// Applies a failing batch and checks the reported op error and a complete rollback.
-fn rejects(tree: &mut Tree, ops: Value, op: usize, reason: Reason) {
-    let before = tree.clone();
-    assert_eq!(apply(tree, ops), Err(ApplyError::Op { op, reason }));
-    assert_eq!(*tree, before);
-}
 
 fn props_of(tree: &Tree, node: u64) -> Props {
     match tree.get(id(node)).unwrap().kind() {

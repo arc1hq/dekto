@@ -3,16 +3,18 @@
 //! focused list's active descendant, and the snapshot rebuild a selection change costs.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
 use crate::application::Surface;
+use crate::tests::support::node;
 use crate::tests::{OpenActive, id, points};
+use crate::tests::{act, commit, focus_target};
 use dekto_core::{
-    Accessibility, AccessibilityRole, Batch, Event, EventKind, ItemExtent, Kind, ListAxis,
-    ListConfig, ListExtent, ListMetadata, ListRowKind, ListRowMetadata, ListRowsRequest, ListRun,
-    ListSelectionRequest, ListSplice, NodeId, Op, Props, SelectionConfig, SelectionHighlight,
+    Accessibility, AccessibilityRole, Event, EventKind, ItemExtent, Kind, ListAxis, ListConfig,
+    ListExtent, ListMetadata, ListRowKind, ListRowMetadata, ListRowsRequest, ListRun,
+    ListSelectionRequest, ListSplice, Op, Props, SelectionConfig, SelectionHighlight,
     SelectionMode, SelectionRange, Style, Tree,
 };
 use gpui::{
     Bounds, Entity, TestAppContext, VisualTestContext,
-    accesskit::{self, Action, Role},
+    accesskit::{Action, Role},
 };
 use std::{cell::RefCell, error::Error, rc::Rc};
 
@@ -181,21 +183,6 @@ fn with_list(
     test(cx, &entity, &events)
 }
 
-fn commit(cx: &mut VisualTestContext, entity: &Entity<Surface>, ops: Vec<Op>) -> TestResult {
-    cx.update(|_, cx| {
-        entity.update(cx, |surface, cx| {
-            surface.apply(
-                Batch {
-                    version: dekto_core::PROTOCOL_VERSION,
-                    ops,
-                },
-                cx,
-            )
-        })
-    })?;
-    Ok(())
-}
-
 /// The controlled request JS sends: `ranges` as (start, count), anchor and cursor.
 fn select(revision: u64, ranges: &[(u32, u32)], cursor: Option<u32>) -> Result<Op, Box<dyn Error>> {
     Ok(Op::SetListSelection(Box::new(ListSelectionRequest::new(
@@ -208,18 +195,6 @@ fn select(revision: u64, ranges: &[(u32, u32)], cursor: Option<u32>) -> Result<O
         cursor,
         cursor,
     )?)))
-}
-
-fn act(
-    cx: &mut VisualTestContext,
-    entity: &Entity<Surface>,
-    target: ActionTarget,
-    action: AccessibilityAction,
-) {
-    let weak = entity.downgrade();
-    cx.update(|window, cx| {
-        crate::application::accessibility_action(&weak, target, action, window, cx);
-    });
 }
 
 fn consumer(
@@ -236,13 +211,6 @@ fn consumer(
         )
     });
     accesskit_consumer::Tree::new(update, host_focused)
-}
-
-fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
-    consumer
-        .state()
-        .node_by_tree_local_id(accesskit::NodeId(node), accesskit::TreeId::ROOT)
-        .unwrap_or_else(|| unreachable!("node {node} is published"))
 }
 
 /// The platform id a published placeholder for logical `row` has in a test snapshot.
@@ -282,10 +250,6 @@ fn selection_state(
             selection.cursor(),
         )
     })
-}
-
-fn focus_target(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> Option<NodeId> {
-    cx.update(|_, cx| entity.read(cx).renderer.focus_target())
 }
 
 /// The id the consumer reports as focused (the host's active descendant).

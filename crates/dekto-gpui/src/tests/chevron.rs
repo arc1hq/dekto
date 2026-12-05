@@ -3,11 +3,12 @@
 //! declared ink centred in the content box, patches that change or remove the mark,
 //! and accessibility that sees nothing of it.
 use super::{fixtures::*, support::TestWindow, *};
+use crate::tests::support::bounds;
 use dekto_core::{
     Accessibility, AccessibilityRole, Align, Chevron, ChevronDirection, Color, Edges, Opacity,
     Patch, PropsPatch, ViewDeclarations, ViewPatch,
 };
-use gpui::{Pixels, accesskit};
+use gpui::accesskit;
 
 /// A row parent that starts its children, so they keep their own sizes.
 const PARENT: u64 = 65_536;
@@ -87,10 +88,6 @@ fn mounted(app: &mut TestAppContext, mark: Props) -> Result<TestWindow, Box<dyn 
             append(0, PARENT),
         ],
     )
-}
-
-fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
 #[test]

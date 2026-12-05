@@ -5,29 +5,9 @@
     reason = "casts convert bounded test values, and float equality is exact by design: stream values are short dyadic fractions"
 )]
 use super::*;
-
-/// Deterministic splitmix64 stream, so every run replays the same edits.
-struct Random(u64);
+use crate::tests::random::Random;
 
 impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut mixed = self.0;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        mixed ^ (mixed >> 31)
-    }
-
-    /// Uniform in `[0, bound)`; `bound` is positive.
-    fn below(&mut self, bound: u32) -> u32 {
-        (self.next() % u64::from(bound)) as u32
-    }
-
-    /// Uniform in `[0, bound]`.
-    fn through(&mut self, bound: u32) -> u32 {
-        (self.next() % (u64::from(bound) + 1)) as u32
-    }
-
     fn unit(&mut self) -> f64 {
         (self.next() >> 11) as f64 / (1_u64 << 53) as f64
     }

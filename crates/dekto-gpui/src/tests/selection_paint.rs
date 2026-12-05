@@ -125,10 +125,6 @@ fn selectable(content: &str, style: Style) -> [Op; 3] {
     ]
 }
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
-
 /// A vertical `ScrollView` `height` points tall holding the owner.
 fn scrolled(content: &str, height: f64) -> Vec<Op> {
     scrolled_with(content, height, Style::default())

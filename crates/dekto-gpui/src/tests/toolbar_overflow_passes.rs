@@ -4,8 +4,8 @@
 //! the inert placements, and the trigger limitation of animated sizes. Bars are built
 //! with [`super::toolbar_overflow`]'s harness in GPUI's scale-1 test window.
 use super::toolbar_overflow::{
-    BAR, CHILD, Child, Window, bar, bar_of, bar_style, bar_with, child_props, declaring, number,
-    restyle, rigid,
+    BAR, CHILD, Child, Window, bar, bar_of, bar_style, bar_with, child_props, declaring, restyle,
+    rigid,
 };
 use super::{fixtures::*, *};
 use dekto_core::{

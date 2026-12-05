@@ -27,12 +27,6 @@ fn set_open(open: bool) -> Op {
     }
 }
 
-fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
-    native.handle().submit(batch(ops))?;
-    native.apply_next()?;
-    Ok(())
-}
-
 fn clicks(native: &mut Headless, position: (f32, f32)) -> Vec<NodeId> {
     native.take_events();
     native.press_down(position);

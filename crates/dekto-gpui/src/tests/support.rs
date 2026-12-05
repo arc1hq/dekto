@@ -117,6 +117,16 @@ impl TestWindow {
         )
     }
 
+    /// Opens a 640x480 window in an app of its own ([`TestWindow::open_sized`]), commits
+    /// `ops` and drops the events that commit posted, so a test sees only what it does.
+    pub(crate) fn committed(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
+        let mut app = TestAppContext::single();
+        let mut window = Self::open_sized(&mut app, size(px(640.0), px(480.0)));
+        window.commit(ops)?;
+        window.events.borrow_mut().clear();
+        Ok(window)
+    }
+
     /// Wraps a surface a test opened itself, for openers that need the window handle
     /// or must observe the build. `events` should be what the surface posts to.
     pub(crate) fn from_parts(
@@ -578,6 +588,35 @@ pub(crate) fn rgba8(color: Hsla) -> Color {
         channel(rgba.b),
         channel(rgba.a),
     ])
+}
+
+/// The GPUI colour the renderer paints a protocol colour as.
+pub(crate) fn hsla(value: Color) -> Hsla {
+    crate::style::color(value)
+}
+
+/// Logical-pixel bounds at `(x, y)` of `width` by `height`.
+pub(crate) fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+/// The node `node` of a published accessibility tree, which must be there.
+pub(crate) fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
+    consumer
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(node), accesskit::TreeId::ROOT)
+        .unwrap_or_else(|| unreachable!("node {node} is published"))
+}
+
+/// The list ranges `events` requested, in order.
+pub(crate) fn ranges(events: &[Event]) -> Vec<dekto_core::ListRange> {
+    events
+        .iter()
+        .filter_map(|event| match event.kind {
+            dekto_core::EventKind::ListRange(range) => Some(range),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Runs the commands of the session whose channel `submissions` holds, as the process

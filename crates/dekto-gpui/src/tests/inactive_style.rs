@@ -1,6 +1,7 @@
 //! Protocol v53: `inactive_style` applies natively while the window is not key, with no
 //! commit and no JS; an activation change restyles only the nodes that declare it.
 //! Order: `style`, then `inactive_style`, then the focus, hover and pressed overlays.
+use super::support::hsla;
 use super::{fixtures::*, *};
 use dekto_core::{Color, Overlay, Patch, PropsPatch};
 use gpui::{Hsla, Pixels, Point, VisualTestContext};
@@ -42,17 +43,6 @@ const GREY: Color = Color {
     b: 178,
     a: 255,
 };
-
-fn hsla(value: Color) -> Hsla {
-    crate::style::color(value)
-}
-
-fn background(value: Color) -> Style {
-    Style {
-        background: Some(value),
-        ..Style::default()
-    }
-}
 
 fn window() -> (VisualTestContext, View) {
     let mut app = TestAppContext::single();
@@ -97,10 +87,6 @@ fn declared(cx: &mut VisualTestContext, view: &View) -> usize {
     cx.update(|_, cx| view.read(cx).renderer.inactive_styled())
 }
 
-fn frames(cx: &mut VisualTestContext, view: &View) -> u64 {
-    cx.update(|_, cx| view.read(cx).renderer.frames())
-}
-
 fn deactivate(cx: &mut VisualTestContext) {
     cx.deactivate_window();
     cx.run_until_parked();
@@ -113,13 +99,6 @@ fn activate(cx: &mut VisualTestContext) {
 
 fn move_to(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::default());
-}
-
-fn patch(node: u64, props: PropsPatch) -> Vec<Op> {
-    vec![Op::Patch {
-        id: id(node),
-        props,
-    }]
 }
 
 /// A 100×40 box whose inactive overlay swaps its background, holding a Text whose
@@ -192,7 +171,7 @@ fn patches_and_resets_apply_at_once_in_an_inactive_window_and_keep_the_index() -
     commit(
         &mut cx,
         &view,
-        patch(
+        one_patch(
             PLAIN,
             PropsPatch {
                 view: dekto_core::ViewPatch {
@@ -210,7 +189,7 @@ fn patches_and_resets_apply_at_once_in_an_inactive_window_and_keep_the_index() -
     commit(
         &mut cx,
         &view,
-        patch(
+        one_patch(
             BOX,
             PropsPatch {
                 view: dekto_core::ViewPatch {

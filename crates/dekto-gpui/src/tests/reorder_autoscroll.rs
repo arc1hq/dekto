@@ -6,6 +6,7 @@
     clippy::float_cmp,
     reason = "an offset that must not move is compared exactly: any drift is the failure"
 )]
+use super::support::ranges;
 use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use crate::retained::{GapRows, ReorderProbe};
@@ -121,17 +122,11 @@ struct Window {
 test_window_harness!(Window);
 
 impl Window {
-    fn open(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let mut app = TestAppContext::single();
-        let mut base = TestWindow::open_sized(&mut app, size(px(640.0), px(480.0)));
-        base.commit(ops)?;
-        base.events.borrow_mut().clear();
-        Ok(Self { base })
-    }
-
     /// A list of `rows` mounted rows at the root.
     fn plain(rows: u32) -> Result<Self, Box<dyn Error>> {
-        Self::open(list(0, false, rows)?)
+        Ok(Self {
+            base: TestWindow::committed(list(0, false, rows)?)?,
+        })
     }
 
     /// The window point `y` points down the list's box, 50 points in.
@@ -218,16 +213,6 @@ fn travelled(depth: f64, milliseconds: u64) -> f64 {
 
 fn close(actual: f64, expected: f64) -> bool {
     (actual - expected).abs() < 1.0e-3
-}
-
-fn ranges(events: &[Event]) -> Vec<dekto_core::ListRange> {
-    events
-        .iter()
-        .filter_map(|event| match event.kind {
-            EventKind::ListRange(range) => Some(range),
-            _ => None,
-        })
-        .collect()
 }
 
 #[test]
@@ -344,7 +329,9 @@ fn the_band_does_not_reach_the_middle_of_the_list() -> TestResult {
 #[test]
 fn nested_scroll_containers_scroll_nearest_first() -> TestResult {
     // Six rows: the list can move 20 points before its outer ScrollView takes over.
-    let mut window = Window::open(nested(6)?)?;
+    let mut window = Window {
+        base: TestWindow::committed(nested(6)?)?,
+    };
     window.start()?;
     // 20 points deep: 200 points a second, 10 points a 50 ms frame.
     window.drag_to(BAND_BOTTOM + 20.0)?;
@@ -486,7 +473,9 @@ fn every_cancel_stops_autoscroll() -> TestResult {
 fn a_windowed_list_posts_coalesced_pinned_ranges_and_keeps_placeholders() -> TestResult {
     let mut ops = list(0, true, 20)?;
     ops.push(declaration(100_000, 20)?);
-    let mut window = Window::open(ops)?;
+    let mut window = Window {
+        base: TestWindow::committed(ops)?,
+    };
     window.start()?;
     // 20 points into the band: 200 points a second, 20 points a 100 ms frame.
     window.drag_to(BAND_BOTTOM + 20.0)?;

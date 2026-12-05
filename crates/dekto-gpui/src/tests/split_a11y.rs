@@ -3,11 +3,13 @@
 //! and `SetValue` moving it as a drag would without collapsing a pane.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
 use crate::application::Surface;
+use crate::tests::fixtures::{hide, number};
 use crate::tests::id;
+use crate::tests::support::node;
 use crate::tests::support::{TestWindow, test_window_harness};
 use dekto_core::{
-    Accessibility, Direction, EventKind, Kind, Length, NonNegative, Op, Patch, Props, PropsPatch,
-    Split, SplitPane, SplitPaneRequest, Style, ViewDeclarations,
+    Accessibility, Direction, EventKind, Kind, Length, Op, Props, Split, SplitPane,
+    SplitPaneRequest, Style, ViewDeclarations,
 };
 use gpui::{
     Bounds, TestAppContext, VisualTestContext,
@@ -26,10 +28,6 @@ const SECOND: u64 = 65_538;
 const THIRD: u64 = 65_539;
 
 const OPEN: f64 = f64::INFINITY;
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("fixture size")
-}
 
 fn points(value: f64) -> Length {
     Length::Points(number(value))
@@ -127,16 +125,6 @@ fn mount(container: Props, panes: Vec<Props>) -> Vec<Op> {
     ops
 }
 
-fn hide(node: u64, hidden: bool) -> Op {
-    Op::Patch {
-        id: id(node),
-        props: PropsPatch {
-            hidden: Patch::Set(hidden),
-            ..PropsPatch::default()
-        },
-    }
-}
-
 struct Window {
     base: TestWindow,
 }
@@ -199,13 +187,6 @@ impl Window {
             })
             .collect()
     }
-}
-
-fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
-    consumer
-        .state()
-        .node_by_tree_local_id(accesskit::NodeId(node), accesskit::TreeId::ROOT)
-        .unwrap_or_else(|| unreachable!("node {node} is published"))
 }
 
 /// The platform id divider `index` of the split has in a test snapshot.

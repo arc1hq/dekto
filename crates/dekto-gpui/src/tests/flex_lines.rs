@@ -9,9 +9,7 @@
     clippy::float_cmp,
     reason = "every expected edge is a whole point at the headless scale, so equality is exact"
 )]
-use super::flex_wrap::{
-    Placed, apply, attach, bounds, children, create, five, number, split, table,
-};
+use super::flex_wrap::{Placed, attach, bounds, children, create, five, split, table};
 use super::{fixtures::*, *};
 use crate::headless::Headless;
 use dekto_core::{

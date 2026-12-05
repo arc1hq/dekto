@@ -400,16 +400,6 @@ fn wheel(cx: &mut gpui::VisualTestContext, distance: f32, horizontal: bool) {
     });
 }
 
-fn settle(cx: &mut gpui::VisualTestContext) {
-    for _ in 0..64 {
-        if cx.update(gpui::Window::simulate_next_frame) == 0 {
-            return;
-        }
-        cx.run_until_parked();
-    }
-    unreachable!("measurement frames must settle");
-}
-
 /// The logical range requested since `events` was last cleared, if any.
 fn requested(events: &Recorded) -> Option<(u32, u32)> {
     events

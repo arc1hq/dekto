@@ -21,10 +21,6 @@ const LATER: u64 = 70_000;
 
 const LATEST: u64 = 70_001;
 
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
-}
-
 fn cast(color: [u8; 4], x: f64, y: f64, blur: f64) -> Shadow {
     Shadow {
         color: Color::from(color),

@@ -2,13 +2,14 @@
 //! translation of `FileDropEvent` into pointer input, drop-target resolution against
 //! the latest frame's regions, the `drop_style` overlay, hover suppression, the native
 //! policy grant, and the frames and work a drag costs. The payload is DND-F3's.
+use super::support::hsla;
 use super::support::{TestWindow, test_window_harness};
 use super::{fixtures::*, *};
 use dekto_core::{
     Accessibility, AccessibilityText, Color, Cursor, Drop as DropDeclaration, Edges, Layer,
     ModalLayer, Overlay, Patch, PropsPatch, SliderProps, ViewDeclarations, ViewPatch,
 };
-use gpui::{ExternalPaths, FileDropEvent, Hsla, Pixels, Point};
+use gpui::{ExternalPaths, FileDropEvent, Pixels, Point};
 
 const OUTER: u64 = 65_536;
 const INNER: u64 = 65_537;
@@ -28,17 +29,6 @@ const RECOLOURED: Color = rgb(255, 59, 48);
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color { r, g, b, a: 255 }
-}
-
-fn background(colour: Color) -> Style {
-    Style {
-        background: Some(colour),
-        ..Style::default()
-    }
-}
-
-fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).expect("test number")
 }
 
 /// A View that declares `drop: {files: true}` with `drop_style` filling `colour`.
@@ -114,11 +104,9 @@ test_window_harness!(Window);
 
 impl Window {
     fn open(ops: Vec<Op>) -> Result<Self, Box<dyn Error>> {
-        let mut app = TestAppContext::single();
-        let mut base = TestWindow::open_sized(&mut app, size(px(640.0), px(480.0)));
-        base.commit(ops)?;
-        base.events.borrow_mut().clear();
-        Ok(Self { base })
+        Ok(Self {
+            base: TestWindow::committed(ops)?,
+        })
     }
 
     fn patch(&mut self, node: u64, props: PropsPatch) -> Result<(), dekto_core::ApplyError> {
@@ -172,10 +160,6 @@ impl Window {
     fn tooltip(&mut self) -> Option<NodeId> {
         self.read(|surface| surface.renderer.shown_tooltip().map(|(owner, _)| owner))
     }
-}
-
-fn hsla(colour: Color) -> Hsla {
-    crate::style::color(colour)
 }
 
 #[test]

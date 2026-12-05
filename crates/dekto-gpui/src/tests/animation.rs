@@ -46,10 +46,6 @@ fn vertices(cx: &mut gpui::VisualTestContext) -> Vec<(f32, f32)> {
     })
 }
 
-pub(super) fn next(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.update(gpui::Window::simulate_next_frame)
-}
-
 #[test]
 fn native_loop_rotates_paths_without_restyle_or_layout_or_js() -> TestResult {
     let mut app = TestAppContext::single();

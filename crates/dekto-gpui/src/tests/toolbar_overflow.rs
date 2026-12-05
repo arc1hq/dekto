@@ -40,10 +40,6 @@ pub(super) enum Child {
     Button(f64),
 }
 
-pub(super) fn number(value: f64) -> NonNegative {
-    NonNegative::new(value).unwrap()
-}
-
 /// A rigid `width` × 30 box: it neither grows nor shrinks.
 pub(super) fn rigid(width: f64) -> Style {
     Style {

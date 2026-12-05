@@ -4,7 +4,9 @@
 //! intents through the O-N1 posting path. Assertions read the consumer tree.
 use super::{AccessibilityAction, Snapshot, actions::ActionTarget};
 use crate::application::Surface;
+use crate::tests::support::node;
 use crate::tests::{OpenActive, id, points};
+use crate::tests::{act, commit};
 use dekto_core::{
     Accessibility, AccessibilityState, AccessibilityText, Batch, Disclosure, DisclosureAction,
     DisclosureInput, Event, EventKind, ItemExtent, Kind, ListAxis, ListConfig, ListExtent,
@@ -190,33 +192,6 @@ fn with_list(
     test(cx, &entity, &events)
 }
 
-fn commit(cx: &mut VisualTestContext, entity: &Entity<Surface>, ops: Vec<Op>) -> TestResult {
-    cx.update(|_, cx| {
-        entity.update(cx, |surface, cx| {
-            surface.apply(
-                Batch {
-                    version: dekto_core::PROTOCOL_VERSION,
-                    ops,
-                },
-                cx,
-            )
-        })
-    })?;
-    Ok(())
-}
-
-fn act(
-    cx: &mut VisualTestContext,
-    entity: &Entity<Surface>,
-    target: ActionTarget,
-    action: AccessibilityAction,
-) {
-    let weak = entity.downgrade();
-    cx.update(|window, cx| {
-        crate::application::accessibility_action(&weak, target, action, window, cx);
-    });
-}
-
 fn update(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> accesskit::TreeUpdate {
     cx.update(|window, cx| {
         let surface = entity.read(cx);
@@ -230,13 +205,6 @@ fn update(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> accesskit::Tr
 
 fn consumer(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> accesskit_consumer::Tree {
     accesskit_consumer::Tree::new(update(cx, entity), true)
-}
-
-fn node(consumer: &accesskit_consumer::Tree, node: u64) -> accesskit_consumer::Node<'_> {
-    consumer
-        .state()
-        .node_by_tree_local_id(accesskit::NodeId(node), accesskit::TreeId::ROOT)
-        .unwrap_or_else(|| unreachable!("node {node} is published"))
 }
 
 fn placeholder(row: u32) -> u64 {

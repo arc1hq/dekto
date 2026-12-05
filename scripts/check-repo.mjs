@@ -1298,7 +1298,9 @@ export function checkFixtureVersions(repo) {
 
 // ---------------------------------------------------------------------------
 // E7′: the same helper copied into several test files. An empty body is no helper
-// (trait methods a test implements as no-ops). A trait-impl method groups with the same
+// (trait methods a test implements as no-ops), and neither is a Rust body that is one
+// literal (a trait's `fn name(&self) -> &str { "a" }`), since Rust bodies are compared
+// with their literals masked. A trait-impl method groups with the same
 // trait's methods, whatever type implements it: three `Drop` guards with one body are a
 // copy. An inherent method with a one-line body groups only with methods of the same
 // `impl` type: a one-line `take_events` on two different harnesses is not a copy, but a
@@ -1368,18 +1370,44 @@ function rustImplBlocks(code) {
   return blocks;
 }
 
+// A Rust numeric literal: digits with an optional fraction, exponent and suffix. A
+// literal after a lone `.` is a tuple field (`pair.0`), not a number; one after `..`
+// is a range bound.
+const RUST_NUMBER = /(?:(?<![\w.])|(?<=\.\.=?))\d\w*(?:\.\d\w*)?/g;
+
+// The mark that stands for any literal in a compared body. Copies that differ only in a
+// message, a path prefix or a constant are still copies: the shared helper takes the
+// difference as a parameter.
+const LITERAL_MARK = "\u0001";
+
+/**
+ * Every fn in Rust `text` with a body for grouping copies: comments dropped, whitespace
+ * normalised, and each string, char and numeric literal replaced by one mark.
+ */
 function rustFunctions(text) {
   const spans = lexRust(text);
   const masked = [];
   const clean = [];
+  const normal = [];
   for (const span of spans) {
     const slice = text.slice(span.start, span.end);
     const blank = slice.replace(/[^\n]/g, " ");
     masked.push(span.kind === "code" ? slice : blank);
     clean.push(span.kind === "comment" ? blank : slice);
+    if (span.kind === "comment") normal.push(blank);
+    else if (span.kind === "literal")
+      normal.push(`${LITERAL_MARK}${blank.slice(1)}`);
+    else
+      normal.push(
+        slice.replace(
+          RUST_NUMBER,
+          (number) => `${LITERAL_MARK}${" ".repeat(number.length - 1)}`,
+        ),
+      );
   }
   const code = masked.join("");
   const cleaned = clean.join("");
+  const normalised = normal.join("");
   const blocks = rustImplBlocks(code);
   const found = [];
   for (const match of code.matchAll(/(?<!\w)fn\s+([A-Za-z_]\w*)/g)) {
@@ -1401,10 +1429,10 @@ function rustFunctions(text) {
     }
     if (open === -1) continue;
     const close = closingBrace(code, open);
-    const body = cleaned
+    const body = normalised
       .slice(open, close + 1)
       .replace(/\s+/g, " ")
-      .replace(/ ?([^\w\s"']) ?/g, "$1");
+      .replace(/ ?([^\w\s]) ?/g, "$1");
     // The innermost `impl` holding the fn; blocks are in source order, so the last
     // one that contains it is the innermost.
     const block = blocks.findLast(
@@ -1510,7 +1538,7 @@ export function checkDuplicateHelpers(repo, allow) {
       ? rustFunctions(text)
       : typeScriptFunctions(text, path);
     for (const { name, owner = "", body } of functions) {
-      if (/^\{\s*\}$/.test(body)) continue;
+      if (/^\{\s*\}$/.test(body) || body === `{${LITERAL_MARK}}`) continue;
       const key = `${name}\u0000${owner}\u0000${body}`;
       let group = groups.get(key);
       if (!group) {
