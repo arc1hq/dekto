@@ -46,6 +46,7 @@ crates/dekto-net      the HTTP client behind `fetch`: policy, limits, worker thr
 crates/dekto-module   the Module trait, values, Context, Emitter and limits for native modules; no engine, GPUI or dekto-core dependency
 crates/dekto-storage  bounded persistent key-value store for apps; no UI, JS or HTTP dependency
 crates/dekto-fs       hardened file access shared by assets, updates, storage and the runner; std and rustix only
+crates/dekto-thread   worker threads stopped together within one bounded wait, for dekto-net and the runner; std only
 packages/dekto        npm package: components, hooks, host APIs, React reconciler host config
 packages/dekto-cli    the `dekto` command: bundler, dev, build/keygen/publish, package, notarize, native init
 packages/runner-darwin-arm64  the prebuilt macOS runner; `pnpm build:runner` fills its git-ignored bin/

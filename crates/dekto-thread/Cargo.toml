@@ -1,0 +1,11 @@
+[package]
+name = "dekto-thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# std only: no dependency table of any kind (`pnpm check:repo` enforces it).

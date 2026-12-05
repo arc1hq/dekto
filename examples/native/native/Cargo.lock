@@ -1108,6 +1108,7 @@ name = "dekto-net"
 version = "0.0.0"
 dependencies = [
  "dekto-core",
+ "dekto-thread",
  "flate2",
  "rustls",
  "ureq",
@@ -1126,6 +1127,7 @@ dependencies = [
  "dekto-module",
  "dekto-net",
  "dekto-storage",
+ "dekto-thread",
  "dekto-updates",
  "rustix",
  "serde",
@@ -1141,6 +1143,10 @@ dependencies = [
  "rustix",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "dekto-thread"
+version = "0.0.0"
 
 [[package]]
 name = "dekto-updates"

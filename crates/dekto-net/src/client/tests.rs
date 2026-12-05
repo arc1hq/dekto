@@ -606,7 +606,7 @@ fn a_dropped_client_stops() {
     let owner = client.owner();
     let shared = Arc::clone(&client.shared);
     drop(client);
-    assert!(!shared.lock().open);
+    assert!(!shared.lock().open());
     let (complete, _receiver) = completion();
     let refusal = owner
         .submit(fetch("http://127.0.0.1:9/never"), complete)

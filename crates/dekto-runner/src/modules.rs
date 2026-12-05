@@ -5,13 +5,13 @@ use dekto_js::{Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, NativeModu
 use dekto_module::{
     Context, Emitter, Event, EventSink, MAX_QUEUED_CALLS, Module, PostError, RegistryError,
 };
+pub(crate) use dekto_thread::Stopped;
+use dekto_thread::ThreadGroup;
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    convert::Infallible,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc},
-    thread::JoinHandle,
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -135,27 +135,22 @@ impl Registered {
     /// stopped.
     pub(crate) fn start(self, wait: Duration) -> std::io::Result<Running> {
         let target = Arc::new(EventTarget::default());
-        let (ending, ended) = mpsc::channel();
         let mut workers = Workers {
             queues: Vec::with_capacity(self.modules.len()),
-            threads: Vec::with_capacity(self.modules.len()),
-            ended,
+            threads: ThreadGroup::new(),
         };
         for (module, queue) in self.modules {
-            let name = format!("dekto-module-{}", module.name());
+            let builder = std::thread::Builder::new()
+                .name(format!("dekto-module-{}", module.name()))
+                .stack_size(WORKER_STACK_BYTES);
             workers.queues.push(queue.clone());
-            let ending = ending.clone();
             let context = Context::new(Emitter::new(module.name(), target.clone()));
-            let started = std::thread::Builder::new()
-                .name(name)
-                .stack_size(WORKER_STACK_BYTES)
-                .spawn(move || work(module, &queue, &context, ending));
-            match started {
-                Ok(thread) => workers.threads.push(thread),
-                Err(error) => {
-                    workers.stop(Duration::ZERO);
-                    return Err(error);
-                }
+            let started = workers
+                .threads
+                .spawn(builder, move || work(module, &queue, &context));
+            if let Err(error) = started {
+                workers.stop(Duration::ZERO);
+                return Err(error);
             }
         }
         Ok(Running {
@@ -219,56 +214,26 @@ impl Running {
     }
 }
 
-/// What a stop did with the workers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stopped {
-    /// Workers that ended within the wait and were joined.
-    pub(crate) joined: usize,
-    /// Workers still inside a call when the wait ran out.
-    pub(crate) detached: usize,
-}
-
 /// The running workers.
 struct Workers {
     queues: Vec<Arc<Queue>>,
-    threads: Vec<JoinHandle<()>>,
-    /// Disconnected once every worker has ended: each holds a sender until its last
-    /// statement, and nothing is ever sent.
-    ended: mpsc::Receiver<Infallible>,
+    threads: ThreadGroup,
 }
 
 impl Workers {
+    /// Closes every queue, then gives the workers `wait` to end; one still inside a call is
+    /// detached.
     fn stop(self, wait: Duration) -> Stopped {
         for queue in &self.queues {
             queue.close();
         }
-        // One wait for all: it ends early once the last worker has ended.
-        let _ = self.ended.recv_timeout(wait);
-        let mut stopped = Stopped {
-            joined: 0,
-            detached: 0,
-        };
-        for thread in self.threads {
-            if thread.is_finished() {
-                // A worker's panic outside a call has nothing left to report to.
-                let _ = thread.join();
-                stopped.joined += 1;
-            } else {
-                stopped.detached += 1;
-            }
-        }
-        stopped
+        self.threads.stop(wait)
     }
 }
 
 /// Runs `module`'s calls from `queue`, one at a time and each with `context`, until the
 /// queue is closed.
-fn work(
-    mut module: Box<dyn Module>,
-    queue: &Queue,
-    context: &Context,
-    ending: mpsc::Sender<Infallible>,
-) {
+fn work(mut module: Box<dyn Module>, queue: &Queue, context: &Context) {
     // After a panic the module's state is unknown, so it takes no more calls.
     let mut crashed = false;
     while let Some(call) = queue.next() {
@@ -298,7 +263,6 @@ fn work(
     if let Err(payload) = catch_unwind(AssertUnwindSafe(move || drop(module))) {
         std::mem::forget(payload);
     }
-    drop(ending);
 }
 
 /// The session every module's events go to: the one whose JS runs, if any. Every emitter

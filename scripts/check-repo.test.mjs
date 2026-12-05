@@ -29,6 +29,7 @@ import {
   checkStorageDependencies,
   checkTestCrateRoots,
   checkTestHooks,
+  checkThreadDependencies,
   countStageTags,
   DUPLICATES_FAIL,
   FILE_SIZE_LIMIT,
@@ -61,6 +62,7 @@ const GOOD = {
     "crates/dekto-storage  no UI, JS or HTTP dependency",
     "crates/dekto-net      no UI or JS dependency",
     "crates/dekto-fs       std and rustix only",
+    "crates/dekto-thread   std only",
     "docs/decisions/       decision records",
     "docs/protocol.md      the contract",
     "```",
@@ -91,6 +93,8 @@ const GOOD = {
     '[package]\nname = "dekto-net"\n\n[dependencies]\nureq.workspace = true\n',
   "crates/dekto-fs/Cargo.toml":
     '[package]\nname = "dekto-fs"\n\n[dependencies]\nthiserror.workspace = true\n',
+  "crates/dekto-thread/Cargo.toml":
+    '[package]\nname = "dekto-thread"\n\n[lints]\nworkspace = true\n',
   "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
   "docs/protocol.md": [
     "# Dekto protocol version 3",
@@ -164,6 +168,7 @@ describe("the good tree", () => {
       "dekto-storage dependencies",
       "dekto-net dependencies",
       "dekto-fs dependencies",
+      "dekto-thread dependencies",
       "file sizes",
       "dekto-gpui test hooks",
       "dekto-gpui node tables",
@@ -787,6 +792,70 @@ describe("dekto-fs dependencies", () => {
     delete files[manifest];
     expect(checkFsDependencies(repoOf(files)).errors).toEqual([
       `${manifest}: missing; update FS_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    ]);
+  });
+});
+
+describe("dekto-thread dependencies", () => {
+  const manifest = "crates/dekto-thread/Cargo.toml";
+  const head = '[package]\nname = "dekto-thread"\n\n';
+  const errorsAt = (repo) =>
+    checkThreadDependencies(repo).errors.map((error) =>
+      error.slice(0, error.indexOf(" is a ")),
+    );
+
+  it("fails on every dependency table, for any target and in either spelling", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "[dev-dependencies]",
+        "[build_dependencies]",
+        "[target.'cfg(unix)'.dependencies]",
+        '[ target."cfg(windows)".dev-dependencies ]',
+        "[target.x86_64-apple-darwin.build-dependencies]",
+        "[dependencies.libc]",
+        "",
+      ].join("\n"),
+    });
+    expect(errorsAt(repo)).toEqual([
+      `${manifest}:5: dependencies`,
+      `${manifest}:6: dev-dependencies`,
+      `${manifest}:7: build_dependencies`,
+      `${manifest}:8: target.'cfg(unix)'.dependencies`,
+      `${manifest}:9: target."cfg(windows)".dev-dependencies`,
+      `${manifest}:10: target.x86_64-apple-darwin.build-dependencies`,
+      `${manifest}:11: dependencies`,
+    ]);
+    expect(checkThreadDependencies(repo).errors[0]).toBe(
+      `${manifest}:5: dependencies is a dependency table dekto-thread must not have (AGENTS.md Layout: std only); dekto-net and the runner build it without building anything else`,
+    );
+  });
+
+  it("fails on a dependency given as a dotted key", () => {
+    const repo = withFiles({
+      [manifest]: `dependencies.libc = "0.2"\n${head}[target.'cfg(unix)']\ndev-dependencies = { libc = "0.2" }\n`,
+    });
+    expect(errorsAt(repo)).toEqual([
+      `${manifest}:1: dependencies`,
+      `${manifest}:6: dev-dependencies`,
+    ]);
+  });
+
+  it("allows features, lints, comments and other crates depending on it", () => {
+    const repo = withFiles({
+      [manifest]: `${head}# No [dependencies] table: std only.\n[features]\ntest-support = []\n[lints]\nworkspace = true\n`,
+      "crates/dekto-net/Cargo.toml":
+        '[dependencies]\ndekto-thread = { path = "../dekto-thread" }\n',
+    });
+    expect(checkThreadDependencies(repo).errors).toEqual([]);
+  });
+
+  it("fails when the manifest is gone", () => {
+    const files = { ...GOOD };
+    delete files[manifest];
+    expect(checkThreadDependencies(repoOf(files)).errors).toEqual([
+      `${manifest}: missing; update THREAD_MANIFEST in scripts/check-repo.mjs if the crate moved`,
     ]);
   });
 });

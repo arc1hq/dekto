@@ -15,12 +15,14 @@
 //! [`Agent::execute`]'s deadline counts from when a worker starts the request, so time
 //! spent in the queue does not count against it.
 
-use std::convert::Infallible;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use dekto_core::http::{HttpError, HttpRequest, HttpResponse};
+/// What [`Client::stop`] did with the workers. One still running when the wait ran out is
+/// inside a name lookup or a TCP connect, which a shutdown does not interrupt.
+pub use dekto_thread::Stopped;
+use dekto_thread::ThreadGroup;
 
 use crate::{Agent, Cancel, Config};
 
@@ -95,16 +97,6 @@ impl<C> std::fmt::Debug for Refused<C> {
     }
 }
 
-/// What a stop did with the workers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Stopped {
-    /// Workers that ended within the wait and were joined.
-    pub joined: usize,
-    /// Workers still running when the wait ran out (inside a name lookup or a TCP connect,
-    /// which a shutdown does not interrupt), left to end with the process.
-    pub detached: usize,
-}
-
 /// Runs one request on a worker's agent; [`Agent::execute`] outside tests.
 type Execute =
     dyn Fn(&Agent, &HttpRequest, &Cancel) -> Result<HttpResponse, HttpError> + Send + Sync;
@@ -135,8 +127,8 @@ struct Shared {
 
 /// Everything behind the client's one lock.
 struct State {
-    /// False once stopped.
-    open: bool,
+    /// The workers' threads; `None` once stopped, which is what closed means.
+    threads: Option<ThreadGroup>,
     queue: Queue,
     next_sequence: Sequence,
     next_owner: OwnerId,
@@ -144,11 +136,13 @@ struct State {
     workers: usize,
     /// Workers waiting for a request.
     idle: usize,
-    threads: Vec<JoinHandle<()>>,
-    /// Cloned into each worker, which holds it to its end; dropped at stop, so `ended`
-    /// disconnects once the last worker has ended. Nothing is ever sent.
-    ending: Option<mpsc::Sender<Infallible>>,
-    ended: Option<mpsc::Receiver<Infallible>>,
+}
+
+impl State {
+    /// False once stopped.
+    fn open(&self) -> bool {
+        self.threads.is_some()
+    }
 }
 
 impl Client {
@@ -159,17 +153,13 @@ impl Client {
     }
 
     fn with_parts(config: Config, max_workers: usize, execute: Box<Execute>) -> Self {
-        let (ending, ended) = mpsc::channel();
         let state = State {
-            open: true,
+            threads: Some(ThreadGroup::new()),
             queue: Queue::default(),
             next_sequence: Sequence(0),
             next_owner: OwnerId(0),
             workers: 0,
             idle: 0,
-            threads: Vec::new(),
-            ending: Some(ending),
-            ended: Some(ended),
         };
         Self {
             shared: Arc::new(Shared {
@@ -203,38 +193,18 @@ impl Client {
     /// nothing and returns zeros.
     #[must_use]
     pub fn stop(&self, wait: Duration) -> Stopped {
-        let (jobs, threads, ended) = {
+        let (jobs, threads) = {
             let mut state = self.shared.lock();
-            if !state.open {
+            let Some(threads) = state.threads.take() else {
                 return Stopped::default();
-            }
-            state.open = false;
-            state.ending = None;
+            };
             self.shared.startable.notify_all();
-            (
-                state.queue.drain(),
-                std::mem::take(&mut state.threads),
-                state.ended.take(),
-            )
+            (state.queue.drain(), threads)
         };
         for job in jobs {
             drop(job.cancel());
         }
-        if let Some(ended) = ended {
-            // One wait for all: it ends early once the last worker has ended.
-            let _ = ended.recv_timeout(wait);
-        }
-        let mut stopped = Stopped::default();
-        for thread in threads {
-            if thread.is_finished() {
-                // A worker that panicked outside a request has nothing left to report.
-                let _ = thread.join();
-                stopped.joined += 1;
-            } else {
-                stopped.detached += 1;
-            }
-        }
-        stopped
+        threads.stop(wait)
     }
 }
 
@@ -265,7 +235,7 @@ impl Owner {
         completion: C,
     ) -> Result<Ticket, Refused<C>> {
         let mut state = self.shared.lock();
-        if !state.open {
+        if !state.open() {
             return Err(Refused {
                 reason: Refusal::Stopped,
                 completion,

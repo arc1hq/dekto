@@ -21,9 +21,9 @@ needs have passed and runs the rest side by side:
 - `examples/native/native`: the same fmt, clippy and test steps, with
   `--offline --locked`.
 - `check:repo`: crate boundaries (invariants 4 and 5, HTTP/TLS only in `dekto-updates`
-  and `dekto-net`, the dependencies of `dekto-module`, `dekto-net` and `dekto-storage`),
-  docs/code consistency (links, stage IDs, the Layout block in AGENTS.md), a 2,000-line
-  file-size limit, test-hook limits and `NodeMap`/`NodeSet` for node-keyed tables in
+  and `dekto-net`, the dependencies of `dekto-module`, `dekto-net`, `dekto-storage`,
+  `dekto-fs` and `dekto-thread`), docs/code consistency (links, stage IDs, the Layout
+  block in AGENTS.md), a 2,000-line file-size limit, test-hook limits and `NodeMap`/`NodeSet` for node-keyed tables in
   `dekto-gpui`, `#![cfg(test)]` on test crate roots, and fixture versions.
 - TypeScript: `pnpm build` (the example bundles and `dekto-cli`'s `dist/`),
   `biome check --error-on-warnings .`, `lint:directives`, `pnpm -r typecheck`, and

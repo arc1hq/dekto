@@ -42,6 +42,8 @@ dekto-module = { path = "../dekto-module" }
 # The HTTP client behind app `fetch`, which this crate joins to dekto-js.
 dekto-net = { path = "../dekto-net" }
 dekto-storage = { path = "../dekto-storage" }
+# The module workers' and the storage writer's bounded stop.
+dekto-thread = { path = "../dekto-thread" }
 dekto-updates = { path = "../dekto-updates" }
 thiserror.workspace = true
 

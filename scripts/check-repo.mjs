@@ -9,8 +9,8 @@ import ts from "typescript";
 // invariants 4 and 5) and dekto-gpui's list math names neither, only dekto-updates
 // and dekto-net name an HTTP or TLS crate, dekto-module depends on no engine, GPUI or
 // dekto-core crate, dekto-net on no UI or JS crate, dekto-storage on none of those nor
-// an HTTP crate and dekto-fs on no dekto, UI, JS or HTTP crate (AGENTS.md Layout), large
-// files may
+// an HTTP crate, dekto-fs on no dekto, UI, JS or HTTP crate and dekto-thread on
+// nothing but std (AGENTS.md Layout), large files may
 // only shrink, dekto-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
@@ -973,6 +973,40 @@ function checkForbiddenDependencies(
   return result;
 }
 
+// AGENTS.md Layout: dekto-thread, the bounded worker stop that dekto-net and the runner
+// share, depends on std only, so a crate as low as dekto-net builds nothing else for it.
+// Any dependency table counts, by name or by dotted key, for any target and in either
+// spelling (`dev-dependencies` or Cargo's older `dev_dependencies`).
+const THREAD_MANIFEST = "crates/dekto-thread/Cargo.toml";
+
+const THREAD_DEPENDENCY_TABLE =
+  /^[ \t]*(?:\[[ \t]*)?(?:target\.(?:'[^'\n]*'|"[^"\n]*"|[^.\s\]]+)\.)?(?:(?:dev|build)[-_])?dependencies(?=[ \t]*[.=\]])/gm;
+
+/** crates/dekto-thread/Cargo.toml has no dependency table outside comments. */
+export function checkThreadDependencies(repo) {
+  const result = {
+    name: "dekto-thread dependencies",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  if (!repo.paths.includes(THREAD_MANIFEST)) {
+    result.errors.push(
+      `${THREAD_MANIFEST}: missing; update THREAD_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    );
+    return result;
+  }
+  const manifest = stripTomlComments(repo.read(THREAD_MANIFEST));
+  for (const match of manifest.matchAll(THREAD_DEPENDENCY_TABLE)) {
+    const table = match[0].trim().replace(/^\[[ \t]*/, "");
+    result.errors.push(
+      `${THREAD_MANIFEST}:${lineAt(manifest, match.index)}: ${table} is a dependency table dekto-thread must not have (AGENTS.md Layout: std only); dekto-net and the runner build it without building anything else`,
+    );
+  }
+  result.summary = "1 manifest";
+  return result;
+}
+
 // AGENTS.md Layout: dekto-net, the HTTP client behind `fetch`, has no UI or JS
 // dependency, so the client is tested and built without a window or an engine and the
 // runner alone joins it to dekto-js. Its manifest is read whole, as the dekto-module rule
@@ -1672,6 +1706,7 @@ export const CHECKS = [
   checkStorageDependencies,
   checkNetDependencies,
   checkFsDependencies,
+  checkThreadDependencies,
   checkFileSizes,
   checkTestHooks,
   checkNodeTables,

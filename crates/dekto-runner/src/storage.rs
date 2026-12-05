@@ -13,13 +13,8 @@ mod writer;
 
 use crate::StorageLocation;
 use dekto_storage::{Map, MemoryReason, Storage};
-use std::{
-    cell::RefCell,
-    convert::Infallible,
-    sync::{Arc, mpsc},
-    thread::JoinHandle,
-    time::Duration,
-};
+use dekto_thread::ThreadGroup;
+use std::{cell::RefCell, sync::Arc, time::Duration};
 
 /// How long a quit waits for the writer to write the last changes and flush them to
 /// storage. The runner exits from its own quit callback on macOS, before GPUI's timed wait,
@@ -43,19 +38,12 @@ pub(crate) fn stderr() -> Say {
 /// that writes its changes, if it has one. Main thread only.
 pub(crate) struct AppStorage {
     storage: Storage,
-    /// `None` once stopped, and for a store that keeps its changes in memory.
-    writer: RefCell<Option<Writer>>,
+    /// The writer thread, alone in its group; `None` once stopped, and for a store that
+    /// keeps its changes in memory.
+    writer: RefCell<Option<ThreadGroup>>,
     /// What [`AppStorage::stop`] gives the writer.
     wait: Duration,
     say: Say,
-}
-
-/// The writer thread.
-struct Writer {
-    thread: JoinHandle<()>,
-    /// Disconnected once the writer has written its last changes and released the store:
-    /// it holds the sender until its last statement, and nothing is ever sent.
-    ended: mpsc::Receiver<Infallible>,
 }
 
 /// What [`AppStorage::stop`] did with the writer.
@@ -126,23 +114,19 @@ impl AppStorage {
     pub(crate) fn stop(&self) -> Option<Stopped> {
         let writer = self.writer.borrow_mut().take()?;
         self.storage.request_stop();
-        match writer.ended.recv_timeout(self.wait) {
-            Ok(never) => match never {},
-            // It has written, flushed and dropped the store; only its return is left.
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                // A panic in the writer has nobody left to report to.
-                let _ = writer.thread.join();
-                Some(Stopped::Joined)
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                (self.say)(&format!(
-                    "the last changes were not written within {} ms of quitting; the file \
-                     keeps what was written before",
-                    self.wait.as_millis()
-                ));
-                Some(Stopped::Detached)
-            }
+        let stopped = writer.stop(self.wait);
+        debug_assert_eq!(stopped.joined + stopped.detached, 1, "one writer thread");
+        if stopped.detached == 0 {
+            // It has written, flushed and dropped the store; a panic in it has nobody left
+            // to report to.
+            return Some(Stopped::Joined);
         }
+        (self.say)(&format!(
+            "the last changes were not written within {} ms of quitting; the file keeps \
+             what was written before",
+            self.wait.as_millis()
+        ));
+        Some(Stopped::Detached)
     }
 }
 
@@ -160,21 +144,21 @@ pub(crate) fn writing(
     say: Say,
     wait: Duration,
 ) -> std::io::Result<AppStorage> {
-    let (ending, ended) = mpsc::channel::<Infallible>();
     let handle = storage.clone();
     let lines = say.clone();
-    let thread = std::thread::Builder::new()
-        .name("dekto-storage".into())
-        .spawn(move || {
+    let mut group = ThreadGroup::new();
+    // The group hears that the writer ended only once the closure has dropped `disk`, so
+    // the store's lock is released before a quit joins it.
+    group.spawn(
+        std::thread::Builder::new().name("dekto-storage".into()),
+        move || {
             let mut disk = disk;
             writer::write(&handle, &mut disk, &lines);
-            // The store's lock is released before the quit hears that the writer ended.
-            drop(disk);
-            drop(ending);
-        })?;
+        },
+    )?;
     Ok(AppStorage {
         storage,
-        writer: RefCell::new(Some(Writer { thread, ended })),
+        writer: RefCell::new(Some(group)),
         wait,
         say,
     })

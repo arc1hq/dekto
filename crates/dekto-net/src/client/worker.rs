@@ -1,11 +1,11 @@
 //! The workers: started as requests need them, each owning one agent, each running one
 //! request at a time until the client stops.
 
-use std::convert::Infallible;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, PoisonError, mpsc};
+use std::sync::{Arc, PoisonError};
 
 use dekto_core::http::HttpError;
+use dekto_thread::Reservation;
 
 use super::job::{Job, Work};
 use super::{Held, Lease, Shared, State};
@@ -22,10 +22,11 @@ pub(super) enum Wake {
     Stranded,
 }
 
-/// A worker to start: its number for the thread name, and its end-of-life signal.
+/// A worker to start: its number for the thread name, and its place in the client's
+/// threads.
 pub(super) struct Spawn {
     number: usize,
-    ending: mpsc::Sender<Infallible>,
+    reservation: Reservation,
 }
 
 impl Shared {
@@ -37,12 +38,13 @@ impl Shared {
         }
         if state.queue.len() > state.idle
             && state.workers < self.max_workers
-            && let Some(ending) = state.ending.clone()
+            && let Some(threads) = &state.threads
         {
+            let reservation = threads.reserve();
             state.workers += 1;
             return Wake::Spawn(Spawn {
                 number: state.workers,
-                ending,
+                reservation,
             });
         }
         if state.workers == 0 {
@@ -56,15 +58,16 @@ impl Shared {
     /// start and no other worker exists, the queued requests complete as `crashed`.
     pub(super) fn spawn(self: Arc<Self>, spawn: Spawn) {
         let shared = Arc::clone(&self);
-        let started = std::thread::Builder::new()
-            .name(format!("dekto-net-{}", spawn.number))
-            .spawn(move || shared.run_worker(spawn.ending));
+        let started = spawn.reservation.spawn(
+            std::thread::Builder::new().name(format!("dekto-net-{}", spawn.number)),
+            move || shared.run_worker(),
+        );
         let mut state = self.lock();
-        match started {
+        match (started, &mut state.threads) {
+            (Ok(worker), Some(threads)) => threads.adopt(worker),
             // After a stop the thread is left alone; it sees the stop and ends.
-            Ok(thread) if state.open => state.threads.push(thread),
-            Ok(_) => {}
-            Err(_) => {
+            (Ok(_), None) => {}
+            (Err(_), _) => {
                 state.workers -= 1;
                 if state.workers == 0 {
                     drop(state);
@@ -92,21 +95,20 @@ impl Shared {
 
     /// One worker's life: requests in FIFO order until the client stops, on an agent that is
     /// rebuilt after each cancel and each panic.
-    fn run_worker(self: Arc<Self>, ending: mpsc::Sender<Infallible>) {
+    fn run_worker(self: Arc<Self>) {
         let mut agent = Agent::new(&self.config);
         while let Some(job) = self.next() {
             if self.run(&agent, &job) {
                 agent = Agent::new(&self.config);
             }
         }
-        drop(ending);
     }
 
     /// The next request a worker may start, waiting for one; `None` once the client stops.
     fn next(&self) -> Option<Arc<Job>> {
         let mut state = self.lock();
         loop {
-            if !state.open {
+            if !state.open() {
                 return None;
             }
             if let Some(job) = state.queue.pop() {
@@ -152,7 +154,7 @@ impl Shared {
             .map_or(0, |response| response.body.as_bytes().len());
         let delivered = {
             let mut state = self.lock();
-            let charge = (!cancelled && state.open).then_some(bytes);
+            let charge = (!cancelled && state.open()).then_some(bytes);
             state.queue.finish(job, charge)
         };
         if delivered {
