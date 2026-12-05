@@ -20,6 +20,8 @@ serde_json.workspace = true
 sha2.workspace = true
 # The module name rule and MAX_MODULES, which a format 2 manifest's requirements follow.
 dekto-module = { path = "../dekto-module" }
+# Confined opens, the store lock, the capped reads and removal, shared with assets and storage.
+dekto-fs = { path = "../dekto-fs" }
 thiserror.workspace = true
 ureq.workspace = true
 
@@ -29,3 +31,4 @@ rustix.workspace = true
 [dev-dependencies]
 # Pins MAX_ASSET_BYTES to the image loader's own cap.
 dekto-assets = { path = "../dekto-assets" }
+dekto-fs = { path = "../dekto-fs", features = ["test-support"] }

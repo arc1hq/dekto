@@ -16,6 +16,7 @@ import {
   checkDuplicateHelpers,
   checkFileSizes,
   checkFixtureVersions,
+  checkFsDependencies,
   checkGpuiFreeModules,
   checkHeadingStageIds,
   checkLineCitations,
@@ -58,6 +59,7 @@ const GOOD = {
     "crates/dekto-module   no engine, GPUI or dekto-core dependency",
     "crates/dekto-storage  no UI, JS or HTTP dependency",
     "crates/dekto-net      no UI or JS dependency",
+    "crates/dekto-fs       std and rustix only",
     "docs/decisions/       decision records",
     "docs/protocol.md      the contract",
     "```",
@@ -86,6 +88,8 @@ const GOOD = {
     '[package]\nname = "dekto-storage"\n\n[dependencies]\nthiserror.workspace = true\n',
   "crates/dekto-net/Cargo.toml":
     '[package]\nname = "dekto-net"\n\n[dependencies]\nureq.workspace = true\n',
+  "crates/dekto-fs/Cargo.toml":
+    '[package]\nname = "dekto-fs"\n\n[dependencies]\nthiserror.workspace = true\n',
   "docs/decisions/CUA-4.md": "# CUA-4: a decision\n\n## Context\n\nWhy.\n",
   "docs/protocol.md": [
     "# Dekto protocol version 3",
@@ -158,6 +162,7 @@ describe("the good tree", () => {
       "dekto-module dependencies",
       "dekto-storage dependencies",
       "dekto-net dependencies",
+      "dekto-fs dependencies",
       "file sizes",
       "dekto-gpui test hooks",
       "test crate roots",
@@ -703,6 +708,83 @@ describe("dekto-storage dependencies", () => {
     delete files[manifest];
     expect(checkStorageDependencies(repoOf(files)).errors).toEqual([
       `${manifest}: missing; update STORAGE_MANIFEST in scripts/check-repo.mjs if the crate moved`,
+    ]);
+  });
+});
+
+describe("dekto-fs dependencies", () => {
+  const manifest = "crates/dekto-fs/Cargo.toml";
+  const head = '[package]\nname = "dekto-fs"\n\n';
+  const errorsAt = (repo) =>
+    checkFsDependencies(repo).errors.map((error) =>
+      error.slice(0, error.indexOf(" is a ")),
+    );
+
+  it("fails on any other dekto crate in any dependency table, however named", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "dekto-core.workspace = true",
+        'store = { package = "dekto-storage", version = "0.1" }',
+        "[dev-dependencies]",
+        'dekto-updates = { path = "../dekto-updates", features = ["test-support"] }',
+        "[build-dependencies]",
+        'dekto-fs-extra = "1"',
+        "[features]",
+        'test-support = ["dekto_assets/test"]',
+        "",
+      ].join("\n"),
+    });
+    expect(errorsAt(repo)).toEqual([
+      `${manifest}:6: dekto-core`,
+      `${manifest}:7: dekto-storage`,
+      `${manifest}:9: dekto-updates`,
+      `${manifest}:9: dekto-updates`,
+      `${manifest}:11: dekto-fs-extra`,
+      `${manifest}:13: dekto_assets`,
+    ]);
+  });
+
+  it("fails on a UI, engine, HTTP or TLS crate, and says why", () => {
+    const repo = withFiles({
+      [manifest]: [
+        head,
+        "[dependencies]",
+        "gpui_platform.workspace = true",
+        'rquickjs = "0.14"',
+        "ureq.workspace = true",
+        'tls = { package = "rustls", version = "0.23" }',
+        'ring = "0.17"',
+        "",
+      ].join("\n"),
+    });
+    expect(errorsAt(repo)).toEqual([
+      `${manifest}:6: gpui_platform`,
+      `${manifest}:7: rquickjs`,
+      `${manifest}:8: ureq`,
+      `${manifest}:9: rustls`,
+      `${manifest}:10: ring`,
+    ]);
+    expect(checkFsDependencies(repo).errors[0]).toBe(
+      `${manifest}:6: gpui_platform is a dependency dekto-fs must not have (AGENTS.md Layout: std, rustix and thiserror only; no dekto, UI, JS or HTTP crate); assets, updates, storage and the runner build it without building anything of each other's`,
+    );
+  });
+
+  it("allows std's neighbours, comments and the crate's own name", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[features]\ntest-support = []\n[dependencies]\nthiserror.workspace = true # unlike dekto-core or ureq\n[target.'cfg(unix)'.dependencies]\nrustix.workspace = true\n`,
+      "crates/dekto-storage/Cargo.toml":
+        '[dependencies]\ndekto-fs = { path = "../dekto-fs" }\n',
+    });
+    expect(checkFsDependencies(repo).errors).toEqual([]);
+  });
+
+  it("fails when the manifest is gone", () => {
+    const files = { ...GOOD };
+    delete files[manifest];
+    expect(checkFsDependencies(repoOf(files)).errors).toEqual([
+      `${manifest}: missing; update FS_MANIFEST in scripts/check-repo.mjs if the crate moved`,
     ]);
   });
 });

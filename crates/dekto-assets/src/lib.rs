@@ -196,12 +196,10 @@ pub fn load(source: &Source, roots: &Roots) -> Result<DecodedImage, LoadError> {
 }
 
 fn read_bounded(reader: impl Read) -> Result<Vec<u8>, LoadError> {
-    let mut bytes = Vec::new();
-    reader.take(MAX_ENCODED_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_ENCODED_BYTES {
-        return Err(LoadError::EncodedTooLarge);
-    }
-    Ok(bytes)
+    dekto_fs::read_within(reader, MAX_ENCODED_BYTES).map_err(|error| match error {
+        dekto_fs::ReadWithinError::TooLarge => LoadError::EncodedTooLarge,
+        dekto_fs::ReadWithinError::Io(error) => LoadError::Io(error),
+    })
 }
 
 fn decode(bytes: &[u8], declared: Option<ImageFormat>) -> Result<DecodedImage, LoadError> {

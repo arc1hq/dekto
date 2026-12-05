@@ -9,8 +9,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Confined opens and the bounded read, shared with the update store and app storage.
+dekto-fs = { path = "../dekto-fs" }
 image.workspace = true
 thiserror.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+[dev-dependencies]
+dekto-fs = { path = "../dekto-fs", features = ["test-support"] }

@@ -172,15 +172,9 @@ impl PackageDir {
     /// Opens the directory `name` directly inside this one, never following a symlink.
     #[cfg(unix)]
     pub(crate) fn open_directory(&self, name: &str) -> Result<Self, OpenError> {
-        use rustix::fs::OFlags;
-        let flags = OFlags::RDONLY
-            | OFlags::CLOEXEC
-            | OFlags::NOFOLLOW
-            | OFlags::NONBLOCK
-            | OFlags::DIRECTORY;
         Ok(Self {
             path: self.path.join(name),
-            directory: File::from(open_segment(&self.directory, name, flags)?),
+            directory: dekto_fs::open_directory_at(&self.directory, name).map_err(open_error)?,
         })
     }
 
@@ -275,20 +269,9 @@ impl PackageDir {
         &self,
         segments: impl Iterator<Item = &'a str>,
     ) -> Result<File, OpenError> {
-        use rustix::fs::OFlags;
-        let mut current = self.directory.try_clone().map_err(OpenError::Io)?;
-        let mut segments = segments.peekable();
-        while let Some(segment) = segments.next() {
-            // NONBLOCK keeps a FIFO from blocking the open; it is then refused as not regular.
-            let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-            if segments.peek().is_some() {
-                flags |= OFlags::DIRECTORY;
-            }
-            // Mirrors dekto-assets' confined open: each segment resolves from the handle of
-            // the one before, so no symlink anywhere on the path redirects the read.
-            current = File::from(open_segment(&current, segment, flags)?);
-        }
-        Ok(current)
+        // Each segment resolves from the handle of the one before, so no symlink anywhere on
+        // the path redirects the read.
+        dekto_fs::open_confined(&self.directory, segments).map_err(open_error)
     }
 
     #[cfg(not(unix))]
@@ -308,26 +291,19 @@ pub(crate) fn regular(file: File) -> Result<File, OpenError> {
     Ok(file)
 }
 
-/// Opens one path segment relative to `directory` with `flags` (which include `NOFOLLOW`),
-/// naming a symlink as such on every platform.
+/// The [`OpenError`] for a confined open's failure.
 #[cfg(unix)]
-fn open_segment(
-    directory: &File,
-    segment: &str,
-    flags: rustix::fs::OFlags,
-) -> Result<rustix::fd::OwnedFd, OpenError> {
-    use rustix::fs::{AtFlags, FileType, Mode, openat, statat};
-    use rustix::io::Errno;
-    openat(directory, segment, flags, Mode::empty()).map_err(|errno| match errno {
-        Errno::NOENT => OpenError::Missing,
-        Errno::LOOP => OpenError::Symlink,
-        // macOS reports a symlink opened with DIRECTORY | NOFOLLOW as not a directory.
-        Errno::NOTDIR => match statat(directory, segment, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) if FileType::from_raw_mode(stat.st_mode).is_symlink() => OpenError::Symlink,
-            _ => OpenError::NotDirectory,
-        },
-        other => OpenError::Io(io::Error::from(other)),
-    })
+fn open_error(error: dekto_fs::ConfinedError) -> OpenError {
+    use dekto_fs::ConfinedError;
+    match error {
+        ConfinedError::Missing(_) => OpenError::Missing,
+        ConfinedError::Symlink(_) => OpenError::Symlink,
+        ConfinedError::NotDirectory(_) => OpenError::NotDirectory,
+        ConfinedError::Duplicate(error) | ConfinedError::Other(error) => OpenError::Io(error),
+        ConfinedError::NotAName => {
+            unreachable!("every segment is a `&str`, which is always a name")
+        }
+    }
 }
 
 /// Opens a directory without blocking on a FIFO or other special file at `path`.

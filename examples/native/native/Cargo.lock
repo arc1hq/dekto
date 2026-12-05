@@ -1044,8 +1044,8 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 name = "dekto-assets"
 version = "0.0.0"
 dependencies = [
+ "dekto-fs",
  "image",
- "rustix",
  "thiserror 2.0.21",
 ]
 
@@ -1055,6 +1055,14 @@ version = "0.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "dekto-fs"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1112,6 +1120,7 @@ version = "0.0.0"
 dependencies = [
  "dekto-assets",
  "dekto-core",
+ "dekto-fs",
  "dekto-gpui",
  "dekto-js",
  "dekto-module",
@@ -1128,6 +1137,7 @@ dependencies = [
 name = "dekto-storage"
 version = "0.0.0"
 dependencies = [
+ "dekto-fs",
  "rustix",
  "thiserror 2.0.21",
 ]
@@ -1136,6 +1146,7 @@ dependencies = [
 name = "dekto-updates"
 version = "0.0.0"
 dependencies = [
+ "dekto-fs",
  "dekto-module",
  "ed25519-dalek",
  "rustix",

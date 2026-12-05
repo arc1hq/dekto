@@ -10,8 +10,10 @@ use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dekto_fs::testing::{Target, TreeKinds, copy_tree};
+
 use super::*;
-use crate::test_support::{TestDirectory, copy_tree, map_from, names, store_file};
+use crate::test_support::{TestDirectory, map_from, names, store_file};
 
 /// Whether `step` is about to make a change or has just made it.
 #[derive(Clone, Copy)]
@@ -69,7 +71,7 @@ pub(super) fn reached(operation: FileOperation, phase: Phase) -> Result<(), Stor
                     snapshot,
                 }),
             ) => {
-                copy_tree(&directory, &snapshot);
+                copy_tree(&directory, &snapshot, TreeKinds::Any, Target::New).unwrap();
                 true
             }
             (Phase::Before, Some(Fault::Fail))

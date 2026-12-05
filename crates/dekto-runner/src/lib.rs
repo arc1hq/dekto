@@ -6,7 +6,7 @@ mod modules;
 mod net;
 mod notice;
 mod observer;
-// Reading launch settings without following a symlink uses rustix, which is unix only.
+// Reading launch settings without following a symlink uses dekto-fs, which is unix only.
 #[cfg(unix)]
 mod packaged;
 mod session;

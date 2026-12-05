@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use dekto_fs::testing::{Target, TreeKinds, copy_tree};
 use dekto_updates::{
     AppId, ContentError, PackageError, PackageFile, PublicKey, Trust, VerifiedPackage, VerifyError,
 };
@@ -46,13 +47,25 @@ fn trust() -> Trust {
     }
 }
 
+/// Copies the published fixture package to `to`, which must not exist. The fixture holds
+/// only files and directories, so any other entry fails the test.
+fn copy_fixture(to: &Path) {
+    copy_tree(
+        &fixtures().join("hello"),
+        to,
+        TreeKinds::FilesAndDirectories,
+        Target::New,
+    )
+    .unwrap();
+}
+
 /// A copy of the fixture package in a fresh temp directory, removed on drop.
 struct FixtureCopy(PathBuf);
 
 impl FixtureCopy {
     fn new(name: &str) -> Self {
         let directory = Self::fresh(name);
-        copy_tree(&fixtures().join("hello"), &directory);
+        copy_fixture(&directory);
         Self(directory)
     }
 
@@ -61,7 +74,7 @@ impl FixtureCopy {
     fn source(name: &str) -> Self {
         let directory = Self::fresh(name);
         fs::create_dir(&directory).unwrap();
-        copy_tree(&fixtures().join("hello"), &directory.join("1"));
+        copy_fixture(&directory.join("1"));
         // `latestText` in packages/dekto-cli/src/update-source.ts, byte for byte.
         fs::write(
             directory.join("latest.json"),
@@ -94,19 +107,6 @@ impl FixtureCopy {
 impl Drop for FixtureCopy {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
     }
 }
 

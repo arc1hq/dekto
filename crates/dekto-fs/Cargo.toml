@@ -1,0 +1,20 @@
+[package]
+name = "dekto-fs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Adds `testing`: temporary directories and tree copies for other crates' tests.
+test-support = []
+
+[dependencies]
+thiserror.workspace = true
+
+# Descriptor-relative opens that never follow a symlink, `flock`, and unlinking by handle.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true

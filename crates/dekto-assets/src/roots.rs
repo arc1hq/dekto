@@ -71,24 +71,18 @@ impl Root {
 
     #[cfg(unix)]
     fn open_confined(&self, relative: &Path) -> Result<File, LoadError> {
-        use rustix::fs::{Mode, OFlags, openat};
-        let mut directory = self.directory.try_clone()?;
-        let mut components = relative.components().peekable();
-        while let Some(component) = components.next() {
-            let Component::Normal(name) = component else {
-                return Err(LoadError::OutsideRoot);
-            };
-            let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-            if components.peek().is_some() {
-                flags |= OFlags::DIRECTORY;
-            }
-            // Resolve from retained handles, never a mutable absolute-path prefix. Replacement
-            // symlinks fail instead of redirecting the read after the canonical containment check.
-            directory = File::from(
-                openat(&directory, name, flags, Mode::empty()).map_err(std::io::Error::from)?,
-            );
-        }
-        Ok(directory)
+        use dekto_fs::ConfinedError;
+        // Resolve from retained handles, never a mutable absolute-path prefix. Replacement
+        // symlinks fail instead of redirecting the read after the canonical containment check.
+        dekto_fs::open_confined(&self.directory, relative.components()).map_err(|error| match error
+        {
+            ConfinedError::NotAName => LoadError::OutsideRoot,
+            ConfinedError::Duplicate(error)
+            | ConfinedError::Missing(error)
+            | ConfinedError::Symlink(error)
+            | ConfinedError::NotDirectory(error)
+            | ConfinedError::Other(error) => LoadError::Io(error),
+        })
     }
 
     #[cfg(not(unix))]

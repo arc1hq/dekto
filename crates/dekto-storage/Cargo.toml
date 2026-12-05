@@ -11,10 +11,14 @@ workspace = true
 [dependencies]
 thiserror.workspace = true
 
-# The store's advisory lock, descriptor-relative opens that never follow a symlink, and
-# the plain fsync an append pays (std's `sync_all` is the full flush on macOS).
 [target.'cfg(unix)'.dependencies]
+# Descriptor-relative links, renames and lookups that never follow a symlink, and the
+# plain fsync an append pays (std's `sync_all` is the full flush on macOS).
 rustix.workspace = true
+# The store's advisory lock, the no-follow opens, the capped read and removal, shared with
+# the update store.
+dekto-fs = { path = "../dekto-fs" }
 
 [dev-dependencies]
+dekto-fs = { path = "../dekto-fs", features = ["test-support"] }
 proptest.workspace = true

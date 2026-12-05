@@ -46,6 +46,8 @@ dekto-updates = { path = "../dekto-updates" }
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+# Reading launch.json without following a symlink, within its limit.
+dekto-fs = { path = "../dekto-fs" }
 # stdio: `--dev` keeps its stdout to itself.
 rustix = { workspace = true, features = ["stdio"] }
 

@@ -88,15 +88,10 @@ pub(crate) fn read_capped(
     limit: u64,
 ) -> Result<Vec<u8>, FileError> {
     let opened = files.open(path, Bound::AtMost(limit))?;
-    let mut bytes = Vec::new();
-    opened
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(read_failure)?;
-    if bytes.len() as u64 > limit {
-        return Err(FileError::TooLarge);
-    }
-    Ok(bytes)
+    dekto_fs::read_within(opened, limit).map_err(|error| match error {
+        dekto_fs::ReadWithinError::TooLarge => FileError::TooLarge,
+        dekto_fs::ReadWithinError::Io(error) => read_failure(error),
+    })
 }
 
 /// Classifies a read error: one an HTTPS body reader raised for a timeout or a broken

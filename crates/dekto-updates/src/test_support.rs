@@ -2,9 +2,9 @@
 //! reproducible. The seed is public and test-only; no real key exists in the repository.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
+use dekto_fs::testing::TempDirectory;
 use serde_json::Value;
 
 pub(crate) use crate::testing::{
@@ -83,29 +83,21 @@ pub(crate) fn assets() -> Vec<(&'static str, &'static [u8])> {
     vec![("assets/logo.png", LOGO), ("assets/icons/x.jpg", ICON)]
 }
 
-static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-
 /// A fresh directory under the system temp dir, removed on drop.
-pub(crate) struct TestDirectory(PathBuf);
+pub(crate) struct TestDirectory(TempDirectory);
 
 impl TestDirectory {
     pub(crate) fn new() -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "dekto-updates-{}-{}",
-            std::process::id(),
-            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        Self(directory)
+        Self(TempDirectory::new("dekto-updates").unwrap())
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.0
+        self.0.path()
     }
 
     /// Writes `contents` at the package-relative `path`, creating its directories.
     pub(crate) fn write(&self, path: &str, contents: &[u8]) {
-        let target = self.0.join(path);
+        let target = self.path().join(path);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::write(target, contents).unwrap();
     }
@@ -117,13 +109,13 @@ impl TestDirectory {
     }
 
     pub(crate) fn remove(&self, path: &str) {
-        std::fs::remove_file(self.0.join(path)).unwrap();
+        std::fs::remove_file(self.path().join(path)).unwrap();
     }
 
     #[cfg(unix)]
     pub(crate) fn fifo(&self, path: &str) {
         let status = std::process::Command::new("mkfifo")
-            .arg(self.0.join(path))
+            .arg(self.path().join(path))
             .status()
             .unwrap();
         assert!(status.success());
@@ -131,13 +123,13 @@ impl TestDirectory {
 
     #[cfg(unix)]
     pub(crate) fn symlink(&self, target: &Path, path: &str) {
-        std::os::unix::fs::symlink(target, self.0.join(path)).unwrap();
+        std::os::unix::fs::symlink(target, self.path().join(path)).unwrap();
     }
 }
 
 impl Drop for TestDirectory {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
+        self.0.remove_now().unwrap();
     }
 }
 

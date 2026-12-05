@@ -8,8 +8,9 @@ import ts from "typescript";
 // the two engine crates stay the only ones naming their engine (AGENTS.md
 // invariants 4 and 5) and dekto-gpui's list math names neither, only dekto-updates
 // and dekto-net name an HTTP or TLS crate, dekto-module depends on no engine, GPUI or
-// dekto-core crate, dekto-net on no UI or JS crate and dekto-storage on none of those nor
-// an HTTP crate (AGENTS.md Layout), large files may
+// dekto-core crate, dekto-net on no UI or JS crate, dekto-storage on none of those nor
+// an HTTP crate and dekto-fs on no dekto, UI, JS or HTTP crate (AGENTS.md Layout), large
+// files may
 // only shrink, dekto-gpui's production files gain no test hooks (`#[cfg(test)]`
 // attributes and `test_count!` call sites, each count under its own ceiling),
 // every integration test crate root is `#![cfg(test)]`, fixtures state no protocol
@@ -925,6 +926,31 @@ export function checkStorageDependencies(repo) {
   });
 }
 
+// AGENTS.md Layout: dekto-fs, the hardened file access dekto-assets, dekto-updates,
+// dekto-storage and the runner share, depends on std, rustix and thiserror only. It
+// sits below every crate that uses it, so it names no dekto crate (one would be a cycle or
+// pull UI, JS or HTTP into dekto-assets and dekto-storage), no GPUI or engine crate and no
+// HTTP or TLS crate. The manifest is read whole, as above; its own name is not a match.
+const FS_MANIFEST = "crates/dekto-fs/Cargo.toml";
+
+const FS_FORBIDDEN = new RegExp(
+  `(?<![\\w-])(?:dekto[-_](?!fs(?![\\w-]))[a-z0-9_-]+|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?|${HTTP_FAMILIES}(?:[-_][a-z0-9]+)*|ring)(?![\\w-])`,
+  "g",
+);
+
+/** crates/dekto-fs/Cargo.toml names no dekto, GPUI, engine or HTTP crate outside comments. */
+export function checkFsDependencies(repo) {
+  return checkForbiddenDependencies(repo, {
+    name: "dekto-fs dependencies",
+    manifest: FS_MANIFEST,
+    constant: "FS_MANIFEST",
+    forbidden: FS_FORBIDDEN,
+    rule: "std, rustix and thiserror only; no dekto, UI, JS or HTTP crate",
+    reason:
+      "assets, updates, storage and the runner build it without building anything of each other's",
+  });
+}
+
 function checkForbiddenDependencies(
   repo,
   { name, manifest, constant, forbidden, rule, reason },
@@ -1577,6 +1603,7 @@ export const CHECKS = [
   checkModuleDependencies,
   checkStorageDependencies,
   checkNetDependencies,
+  checkFsDependencies,
   checkFileSizes,
   checkTestHooks,
   checkTestCrateRoots,

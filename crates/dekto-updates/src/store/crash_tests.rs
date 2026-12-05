@@ -10,6 +10,8 @@ use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dekto_fs::testing::{Target, TreeKinds, copy_tree};
+
 use super::*;
 use crate::state::Trial;
 use crate::test_support::{NOTHING_EMBEDDED, TestDirectory, package_with_sequence, trust};
@@ -41,7 +43,7 @@ pub(super) fn reached(operation: Operation) -> Result<(), StoreError> {
             .is_some_and(|crash| crash.at == index)
         {
             let crash = recorder.crash.take().unwrap();
-            copy_tree(&crash.root, &crash.snapshot);
+            copy_store(&crash.root, &crash.snapshot);
             return Err(StoreError::Io {
                 operation,
                 error: io::Error::other("injected crash"),
@@ -68,19 +70,10 @@ pub(super) fn recorded() -> Vec<Operation> {
     RECORDER.with_borrow(|recorder| recorder.log.clone())
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            assert!(kind.is_file(), "the store holds only files and directories");
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
+/// Copies the store at `from` into `to`, made if missing. The store holds only files and
+/// directories, so any other entry fails the test.
+fn copy_store(from: &Path, to: &Path) {
+    copy_tree(from, to, TreeKinds::FilesAndDirectories, Target::Merge).unwrap();
 }
 
 /// The sorted entry names of `directory`.
@@ -313,7 +306,7 @@ fn a_crash_while_writing_a_state_leaves_the_old_state_or_the_new_one() {
     };
     let log = {
         let copy = TestDirectory::new();
-        copy_tree(scenario.root.path(), copy.path());
+        copy_store(scenario.root.path(), copy.path());
         let mut store = Store::open(copy.path()).unwrap();
         record(None);
         store.write_state(committed).unwrap();
@@ -325,7 +318,7 @@ fn a_crash_while_writing_a_state_leaves_the_old_state_or_the_new_one() {
         .unwrap();
     for (at, operation) in log.iter().enumerate() {
         let root = TestDirectory::new();
-        copy_tree(scenario.root.path(), root.path());
+        copy_store(scenario.root.path(), root.path());
         let snapshot = TestDirectory::new();
         let crash_copy = snapshot.path().join("store");
         let mut store = Store::open(root.path()).unwrap();
@@ -359,7 +352,7 @@ fn a_growing_source_file_is_copied_at_most_one_byte_past_its_size() {
     std::fs::write(scenario.source().join("bundle.js"), &contents).unwrap();
     let log = {
         let copy = TestDirectory::new();
-        copy_tree(scenario.root.path(), copy.path());
+        copy_store(scenario.root.path(), copy.path());
         let mut store = Store::open(copy.path()).unwrap();
         record(None);
         assert!(matches!(
@@ -417,7 +410,7 @@ fn crash_each_change<T>(
 ) {
     let log = {
         let copy = TestDirectory::new();
-        copy_tree(setup, copy.path());
+        copy_store(setup, copy.path());
         let mut store = Store::open(copy.path()).unwrap();
         record(None);
         change(&mut store);
@@ -429,7 +422,7 @@ fn crash_each_change<T>(
         .unwrap();
     for (at, operation) in log.iter().enumerate() {
         let root = TestDirectory::new();
-        copy_tree(setup, root.path());
+        copy_store(setup, root.path());
         let snapshot = TestDirectory::new();
         let crash_copy = snapshot.path().join("store");
         let mut store = Store::open(root.path()).unwrap();

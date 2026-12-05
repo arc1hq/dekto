@@ -24,16 +24,16 @@ macro_rules! crash_point {
 mod apply;
 mod install;
 mod launch;
-mod remove;
 mod source;
 mod trial;
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
-use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags, flock, mkdirat, statat};
+use dekto_fs::{Directories, LockError, StoreLock};
+use rustix::fs::{AtFlags, FileType, Mode, mkdirat, statat};
 use rustix::io::Errno;
 use thiserror::Error;
 
@@ -239,7 +239,7 @@ pub struct Store {
     root: PackageDir,
     packages: PackageDir,
     /// Held, never read: dropping it releases the lock.
-    _lock: Lock,
+    _lock: StoreLock,
     loaded: LoadedState,
     /// The sequence the last [`Store::choose_launch`] chose to run, or the trial
     /// [`Store::apply_trial`] tried since, kept by every collection; `None` before a
@@ -393,7 +393,7 @@ impl Store {
         if written.is_err() {
             // The original error is the one to report; a temp file left behind is removed
             // when the store next opens.
-            let _ = remove::remove_if_present(root, STATE_TEMP_FILE);
+            let _ = dekto_fs::remove_if_present(root, STATE_TEMP_FILE, Directories::WholeTree);
         }
         written.map_err(before_rename)?;
         // A rename cannot replace a directory, so a corrupt state that is one would block
@@ -403,7 +403,7 @@ impl Store {
         {
             step(
                 Operation::Remove,
-                remove::remove_if_present(root, STATE_FILE),
+                dekto_fs::remove_if_present(root, STATE_FILE, Directories::WholeTree),
             )
             .map_err(before_rename)?;
         }
@@ -442,14 +442,14 @@ impl Store {
             .map(|sequence| sequence.to_string())
             .collect();
         let directory = self.packages.handle();
-        for entry in remove::list(directory).map_err(failed(Operation::List))? {
+        for entry in dekto_fs::list(directory).map_err(failed(Operation::List))? {
             if kept
                 .iter()
                 .any(|name| name.as_bytes() == entry.name.to_bytes())
             {
                 continue;
             }
-            step(Operation::Remove, remove::remove_entry(directory, &entry))?;
+            step(Operation::Remove, dekto_fs::remove_entry(directory, &entry))?;
         }
         Ok(())
     }
@@ -475,7 +475,7 @@ struct StateWriteFailure {
 fn write_state_temp(root: &File, state: &State) -> Result<(), StoreError> {
     step(
         Operation::Remove,
-        remove::remove_if_present(root, STATE_TEMP_FILE),
+        dekto_fs::remove_if_present(root, STATE_TEMP_FILE, Directories::WholeTree),
     )?;
     let mut temp = step(
         Operation::WriteState,
@@ -485,55 +485,30 @@ fn write_state_temp(root: &File, state: &State) -> Result<(), StoreError> {
     step(Operation::SyncState, temp.sync_all())
 }
 
-/// The store's lock: an exclusive `flock` on the open lock file, released when this drops.
-#[derive(Debug)]
-struct Lock(File);
-
-impl Drop for Lock {
-    /// Unlocks before the file closes. A close alone releases a `flock` only once every
-    /// descriptor of the open file has closed, and a child process spawned on another
-    /// thread holds a copy until its exec closes it, so a store opened right after this
-    /// drop would find the lock still held. An explicit unlock releases it through any copy.
-    fn drop(&mut self) {
-        // Were the unlock to fail, the close that follows still releases the lock once the
-        // last copy closes, as it would without the unlock.
-        let _ = flock(&self.0, FlockOperation::Unlock);
-    }
-}
-
-/// Opens or creates the lock file without following a symlink and locks it without waiting.
-fn take_lock(root: &PackageDir) -> Result<Lock, StoreError> {
-    let flags =
-        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let lock = rustix::fs::openat(root.handle(), LOCK_FILE, flags, FILE_MODE)
-        .map(File::from)
-        .map_err(|errno| match errno {
-            Errno::LOOP => StoreError::LockFile(OpenError::Symlink),
-            Errno::ISDIR => StoreError::LockFile(OpenError::NotRegularFile),
-            other => StoreError::LockFile(OpenError::Io(other.into())),
+/// Opens or creates the lock file without following a symlink and locks it without waiting:
+/// [`StoreError::Busy`] when another open store holds it.
+fn take_lock(root: &PackageDir) -> Result<StoreLock, StoreError> {
+    let lock =
+        dekto_fs::try_lock(root.handle(), LOCK_FILE, FILE_MODE).map_err(|error| match error {
+            LockError::Symlink => StoreError::LockFile(OpenError::Symlink),
+            LockError::Directory | LockError::NotRegularFile => {
+                StoreError::LockFile(OpenError::NotRegularFile)
+            }
+            LockError::Open(error) | LockError::Metadata(error) => {
+                StoreError::LockFile(OpenError::Io(error))
+            }
+            LockError::Lock(error) => failed(Operation::Lock)(error),
         })?;
-    let metadata = lock
-        .metadata()
-        .map_err(|error| StoreError::LockFile(OpenError::Io(error)))?;
-    if !metadata.is_file() {
-        return Err(StoreError::LockFile(OpenError::NotRegularFile));
-    }
-    // flock, not fcntl: its lock belongs to this open file, so a second store in the same
-    // process conflicts too, and `Lock`'s drop releases it through any copy of the descriptor.
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Lock(lock)),
-        Err(Errno::WOULDBLOCK) => Err(StoreError::Busy),
-        Err(errno) => Err(failed(Operation::Lock)(errno.into())),
-    }
+    lock.ok_or(StoreError::Busy)
 }
 
 /// Removes leftover staging directories and the state temp file from the root.
 fn remove_leftovers(root: &PackageDir) -> Result<(), StoreError> {
     let directory = root.handle();
-    for entry in remove::list(directory).map_err(failed(Operation::List))? {
+    for entry in dekto_fs::list(directory).map_err(failed(Operation::List))? {
         let name = entry.name.to_bytes();
         if name.starts_with(STAGING_PREFIX.as_bytes()) || name == STATE_TEMP_FILE.as_bytes() {
-            step(Operation::Remove, remove::remove_entry(directory, &entry))?;
+            step(Operation::Remove, dekto_fs::remove_entry(directory, &entry))?;
         }
     }
     Ok(())
@@ -546,9 +521,8 @@ fn read_state(root: &PackageDir) -> LoadedState {
         Err(OpenError::Missing) => return LoadedState::Absent,
         Err(error) => return LoadedState::Corrupt(StateError::Open(error)),
     };
-    let mut bytes = Vec::new();
-    match file.take(MAX_STATE_BYTES + 1).read_to_end(&mut bytes) {
-        Ok(_) => match State::decode(&bytes) {
+    match dekto_fs::read_capped(file, MAX_STATE_BYTES, 0) {
+        Ok(bytes) => match State::decode(&bytes) {
             Ok(state) => LoadedState::Read(state),
             Err(error) => LoadedState::Corrupt(error),
         },
@@ -556,12 +530,10 @@ fn read_state(root: &PackageDir) -> LoadedState {
     }
 }
 
-/// Creates `name` in `directory`; refuses any existing entry, a symlink included.
+/// Creates `name` in `directory` with [`FILE_MODE`]; refuses any existing entry, a symlink
+/// included.
 fn create_new_file(directory: &File, name: &str) -> io::Result<File> {
-    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    Ok(File::from(rustix::fs::openat(
-        directory, name, flags, FILE_MODE,
-    )?))
+    dekto_fs::create_new_at(directory, name, FILE_MODE)
 }
 
 /// The error mapper for a failed `operation`.

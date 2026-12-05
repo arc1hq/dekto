@@ -281,7 +281,7 @@ fn a_second_store_on_one_root_is_busy_and_removes_nothing() {
 fn a_dropped_lock_is_released_while_a_copy_of_its_descriptor_lives() {
     let root = TestDirectory::new();
     let lock = take_lock(&PackageDir::open(root.path()).unwrap()).unwrap();
-    let shared = lock.0.try_clone().unwrap();
+    let shared = lock.duplicate_descriptor().unwrap();
     drop(lock);
     drop(Store::open(root.path()).expect("released when the lock drops"));
     drop(shared);

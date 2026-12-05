@@ -1,37 +1,33 @@
 use std::io::{Cursor, Read};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
+use dekto_fs::testing::TempDirectory;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 
 use super::*;
 
-static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-
-struct TestDirectory(PathBuf);
+struct TestDirectory(TempDirectory);
 
 impl TestDirectory {
     fn new() -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "dekto-assets-{}-{}",
-            std::process::id(),
-            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        Self(directory)
+        Self(TempDirectory::new("dekto-assets").unwrap())
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
     }
 
     fn roots(&self) -> Roots {
         Roots {
-            assets: Some(AssetRoot::new(&self.0).unwrap()),
-            files: Some(FileRoot::new(&self.0).unwrap()),
+            assets: Some(AssetRoot::new(self.path()).unwrap()),
+            files: Some(FileRoot::new(self.path()).unwrap()),
         }
     }
 }
 
 impl Drop for TestDirectory {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
+        self.0.remove_now().unwrap();
     }
 }
 
@@ -143,14 +139,14 @@ fn paths_reject_traversal_prefixes_and_nul_for_both_roots() {
 #[test]
 fn native_roots_and_grants_are_checked() {
     let directory = TestDirectory::new();
-    std::fs::write(directory.0.join("image"), png(2, 2)).unwrap();
+    std::fs::write(directory.path().join("image"), png(2, 2)).unwrap();
     assert!(matches!(
-        AssetRoot::new(directory.0.join("image")),
+        AssetRoot::new(directory.path().join("image")),
         Err(LoadError::RootNotDirectory)
     ));
-    assert!(AssetRoot::new(directory.0.join("missing")).is_err());
+    assert!(AssetRoot::new(directory.path().join("missing")).is_err());
     let roots = Roots {
-        assets: Some(AssetRoot::new(&directory.0).unwrap()),
+        assets: Some(AssetRoot::new(directory.path()).unwrap()),
         files: None,
     };
     assert!(matches!(
@@ -187,10 +183,14 @@ fn native_roots_and_grants_are_checked() {
 fn symlinks_cannot_escape_but_internal_targets_work() {
     let directory = TestDirectory::new();
     let outside = TestDirectory::new();
-    std::fs::write(outside.0.join("secret"), png(2, 2)).unwrap();
-    std::fs::write(directory.0.join("inside"), png(2, 2)).unwrap();
-    std::os::unix::fs::symlink(outside.0.join("secret"), directory.0.join("escape")).unwrap();
-    std::os::unix::fs::symlink("inside", directory.0.join("alias")).unwrap();
+    std::fs::write(outside.path().join("secret"), png(2, 2)).unwrap();
+    std::fs::write(directory.path().join("inside"), png(2, 2)).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret"),
+        directory.path().join("escape"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("inside", directory.path().join("alias")).unwrap();
     let roots = directory.roots();
     for source in [
         Source::Bundle {
@@ -229,7 +229,7 @@ fn fifo_is_rejected_without_blocking() {
     let directory = TestDirectory::new();
     assert!(
         std::process::Command::new("mkfifo")
-            .arg(directory.0.join("fifo"))
+            .arg(directory.path().join("fifo"))
             .status()
             .unwrap()
             .success()
@@ -273,7 +273,7 @@ fn reads_stop_at_cap_plus_one_even_with_no_metadata() {
         MAX_ENCODED_BYTES
     );
     let directory = TestDirectory::new();
-    let file = std::fs::File::create(directory.0.join("large")).unwrap();
+    let file = std::fs::File::create(directory.path().join("large")).unwrap();
     file.set_len(MAX_ENCODED_BYTES + 1).unwrap();
     assert!(matches!(
         load(
@@ -333,7 +333,7 @@ fn decode_bombs_and_area_limits_fail_before_pixel_decode() {
 #[test]
 fn sniffing_ignores_extension_and_rejects_other_formats() {
     let directory = TestDirectory::new();
-    std::fs::write(directory.0.join("wrong.jpg"), png(2, 2)).unwrap();
+    std::fs::write(directory.path().join("wrong.jpg"), png(2, 2)).unwrap();
     assert_eq!(
         load(
             &Source::File {

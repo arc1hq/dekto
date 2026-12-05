@@ -2,7 +2,7 @@
 //! bundle, re-checking each candidate for launch and counting trial launches before they
 //! run.
 
-use super::{InstalledError, LoadedState, Operation, Store, StoreError, failed, remove};
+use super::{InstalledError, LoadedState, Operation, Store, StoreError, failed};
 use crate::package::LaunchPackage;
 use crate::state::{State, StateError, Trial};
 use crate::trust::Trust;
@@ -373,7 +373,7 @@ impl Store {
     /// The largest sequence that names a directory in `packages/` (0 if none). Only the
     /// canonical decimal name counts (`7`, not `07` or `+7`), as only it is ever installed.
     fn highest_installed(&self) -> Result<u64, StoreError> {
-        let listed = remove::list(self.packages.handle()).map_err(failed(Operation::List))?;
+        let listed = dekto_fs::list(self.packages.handle()).map_err(failed(Operation::List))?;
         Ok(listed
             .iter()
             .filter(|entry| entry.is_directory())

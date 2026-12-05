@@ -17,13 +17,11 @@ use crate::args::{
     parse_update_source,
 };
 use crate::{Arguments, app_bundle};
+use dekto_fs::OpenRegularError;
 use json::{Json, Keys};
-use rustix::fs::{Mode, OFlags};
 use std::{
     ffi::{OsStr, OsString},
-    fmt,
-    fs::File,
-    io::{self, Read},
+    fmt, io,
     path::{Path, PathBuf},
 };
 
@@ -373,20 +371,21 @@ impl LaunchSettings {
     /// # Errors
     /// Returns why the file could not be opened, read or decoded.
     pub fn read(path: &Path) -> Result<Self, LaunchError> {
-        // NONBLOCK keeps a FIFO from blocking the open; it is then refused as not regular.
-        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        let file = match rustix::fs::open(path, flags, Mode::empty()) {
-            Ok(descriptor) => File::from(descriptor),
-            Err(rustix::io::Errno::LOOP) => return Err(LaunchError::NotAFile),
-            Err(error) => return Err(LaunchError::Open(error.into())),
+        let file = match dekto_fs::open_regular(path, dekto_fs::Access::Read) {
+            Ok(opened) => opened.file,
+            Err(OpenRegularError::Symlink(_) | OpenRegularError::NotRegularFile) => {
+                return Err(LaunchError::NotAFile);
+            }
+            Err(
+                OpenRegularError::Missing(error)
+                | OpenRegularError::Directory(error)
+                | OpenRegularError::Other(error)
+                | OpenRegularError::Metadata(error),
+            ) => return Err(LaunchError::Open(error)),
         };
-        if !file.metadata().map_err(LaunchError::Open)?.is_file() {
-            return Err(LaunchError::NotAFile);
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_LAUNCH_SETTINGS_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(LaunchError::Read)?;
+        // Decoding refuses more than the limit, so the read keeps one byte past it.
+        let bytes =
+            dekto_fs::read_capped(file, MAX_LAUNCH_SETTINGS_BYTES, 0).map_err(LaunchError::Read)?;
         Self::decode(&bytes)
     }
 

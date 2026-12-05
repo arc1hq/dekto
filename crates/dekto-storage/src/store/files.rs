@@ -3,14 +3,12 @@
 //! can neither redirect a read or write nor block one.
 
 use std::fs::{DirBuilder, File};
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-use rustix::fs::{
-    AtFlags, FileType, FlockOperation, Mode, OFlags, flock, linkat, openat, renameat, statat,
-    unlinkat,
-};
+use dekto_fs::{Access, Directories, LockError, OpenRegularError, Regular};
+use rustix::fs::{AtFlags, Mode, OFlags, linkat, renameat, statat};
 use rustix::io::Errno;
 
 use super::StoreError;
@@ -49,48 +47,26 @@ pub(super) fn open_directory(path: &Path) -> io::Result<File> {
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
 
-/// An exclusive `flock` on the open lock file, released when this drops.
-#[derive(Debug)]
-pub(super) struct Lock(File);
-
-impl Drop for Lock {
-    /// Unlocks before the file closes. A close alone releases a `flock` only once every
-    /// descriptor of the open file has closed, and a child process spawned on another
-    /// thread holds a copy until its exec closes it. An explicit unlock releases it through
-    /// any copy.
-    fn drop(&mut self) {
-        // Were the unlock to fail, the close that follows still releases the lock once the
-        // last copy closes.
-        let _ = flock(&self.0, FlockOperation::Unlock);
-    }
-}
+/// The store's lock: [`dekto_fs::StoreLock`], released when it drops.
+pub(super) type Lock = dekto_fs::StoreLock;
 
 /// Opens or creates the lock file and locks it without waiting: `None` when another open
-/// file holds the lock, in this process or another.
-///
-/// `flock`, not `fcntl`: its lock belongs to the open file, so a second store in the same
-/// process conflicts too, and the drop releases it through any copy of the descriptor.
+/// file holds the lock, in this process or another. A symlink, directory or other entry
+/// that is not a regular file is [`StoreError::NotAFile`]; any other failure is an I/O
+/// error of [`FileOperation::Lock`](super::FileOperation::Lock).
 pub(super) fn take_lock(directory: &File) -> Result<Option<Lock>, StoreError> {
-    let not_a_file = || StoreError::NotAFile { name: LOCK_FILE };
     let failed = |error| StoreError::Io {
         operation: super::FileOperation::Lock,
         error,
     };
-    let flags =
-        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let lock = match openat(directory, LOCK_FILE, flags, FILE_MODE) {
-        Ok(lock) => File::from(lock),
-        Err(Errno::LOOP | Errno::ISDIR) => return Err(not_a_file()),
-        Err(errno) => return Err(failed(errno.into())),
-    };
-    if !lock.metadata().map_err(failed)?.is_file() {
-        return Err(not_a_file());
-    }
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(Lock(lock))),
-        Err(Errno::WOULDBLOCK) => Ok(None),
-        Err(errno) => Err(failed(errno.into())),
-    }
+    dekto_fs::try_lock(directory, LOCK_FILE, FILE_MODE).map_err(|error| match error {
+        LockError::Symlink | LockError::Directory | LockError::NotRegularFile => {
+            StoreError::NotAFile { name: LOCK_FILE }
+        }
+        LockError::Open(error) | LockError::Metadata(error) | LockError::Lock(error) => {
+            failed(error)
+        }
+    })
 }
 
 /// What [`read_data`] found at [`DATA_FILE`].
@@ -114,26 +90,27 @@ pub(super) enum Found {
 /// most [`MAX_FILE_BYTES`] + 1 bytes of it, so replay can tell a file over the limit.
 pub(super) fn read_data(directory: &File, writable: bool) -> io::Result<Found> {
     let access = if writable {
-        OFlags::RDWR
+        Access::ReadWrite
     } else {
-        OFlags::RDONLY
+        Access::Read
     };
-    let flags = access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let file = match openat(directory, DATA_FILE, flags, Mode::empty()) {
-        Ok(file) => File::from(file),
-        Err(Errno::NOENT) => return Ok(Found::Missing),
-        Err(Errno::LOOP | Errno::ISDIR) => return Ok(Found::NotAFile),
-        Err(errno) => return Err(errno.into()),
+    let Regular { file, len } = match dekto_fs::open_regular_at(directory, DATA_FILE, access) {
+        Ok(opened) => opened,
+        Err(OpenRegularError::Missing(_)) => return Ok(Found::Missing),
+        Err(
+            OpenRegularError::Symlink(_)
+            | OpenRegularError::Directory(_)
+            | OpenRegularError::NotRegularFile,
+        ) => return Ok(Found::NotAFile),
+        Err(OpenRegularError::Other(error) | OpenRegularError::Metadata(error)) => {
+            return Err(error);
+        }
     };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Ok(Found::NotAFile);
-    }
-    let cap = MAX_FILE_BYTES as u64 + 1;
+    let limit = MAX_FILE_BYTES as u64;
     // The capacity comes from the file's own size, held to the cap, so a length nobody
     // checked never sizes an allocation.
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len().min(cap)).unwrap_or(0));
-    (&file).take(cap).read_to_end(&mut bytes)?;
+    let capacity = usize::try_from(len.min(limit + 1)).unwrap_or(0);
+    let bytes = dekto_fs::read_capped(&file, limit, capacity)?;
     Ok(Found::File { file, bytes })
 }
 
@@ -149,23 +126,13 @@ pub(super) fn exists(directory: &File, name: &str) -> io::Result<bool> {
 /// Removes the entry `name` if there is one: a file or symlink (never its target), or an
 /// empty directory. A directory with entries is an error and stays as it is.
 pub(super) fn remove(directory: &File, name: &str) -> io::Result<()> {
-    let kind = match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(stat) => FileType::from_raw_mode(stat.st_mode),
-        Err(Errno::NOENT) => return Ok(()),
-        Err(errno) => return Err(errno.into()),
-    };
-    let flags = if kind == FileType::Directory {
-        AtFlags::REMOVEDIR
-    } else {
-        AtFlags::empty()
-    };
-    Ok(unlinkat(directory, name, flags)?)
+    dekto_fs::remove_if_present(directory, name, Directories::EmptyOnly)
 }
 
-/// Creates `name` for writing; refuses any existing entry, a symlink included.
+/// Creates `name` for writing with [`FILE_MODE`]; refuses any existing entry, a symlink
+/// included.
 pub(super) fn create_new(directory: &File, name: &str) -> io::Result<File> {
-    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    Ok(File::from(openat(directory, name, flags, FILE_MODE)?))
+    dekto_fs::create_new_at(directory, name, FILE_MODE)
 }
 
 /// Gives the file at `from` the second name `to`, which must not exist.

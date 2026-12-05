@@ -11,7 +11,7 @@ publish = false
 [workspace.dependencies]
 # Bounded PNG/JPEG decoding reuses the exact image version already locked by GPUI.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
-# Runner validates the Unix main-thread stack; assets open confined files without following symlinks.
+# Runner validates the Unix main-thread stack; dekto-fs opens confined files without following symlinks.
 rustix = { version = "=1.1.6", features = ["process", "fs"] }
 # Bounded owned commit transport between JS workers and the UI thread.
 async-channel = "=2.5.0"

@@ -1,34 +1,27 @@
-//! Helpers the crate's tests share: temporary directories, snapshots of them, and store
+//! Helpers the crate's tests share: temporary directories, their entry names, and store
 //! files built from frames.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use dekto_fs::testing::TempDirectory;
 
 use crate::{Change, HEADER, Map, encode_frame};
 
-static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-
 /// A fresh directory under the system temp dir, removed with everything in it on drop.
-pub(crate) struct TestDirectory(PathBuf);
+pub(crate) struct TestDirectory(TempDirectory);
 
 impl TestDirectory {
     pub(crate) fn new() -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "dekto-storage-{}-{}",
-            std::process::id(),
-            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        Self(directory)
+        Self(TempDirectory::new("dekto-storage").unwrap())
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.0
+        self.0.path()
     }
 
     /// The path of `name` inside the directory.
     pub(crate) fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+        self.path().join(name)
     }
 
     /// The bytes of the file `name`.
@@ -44,25 +37,7 @@ impl TestDirectory {
 
 impl Drop for TestDirectory {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
-/// Copies the tree at `from` to `to`, which must not exist: files by content, symlinks as
-/// symlinks to the same target, directories recursively.
-pub(crate) fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else if kind.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(entry.path()).unwrap(), target).unwrap();
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
+        self.0.remove_now().unwrap();
     }
 }
 

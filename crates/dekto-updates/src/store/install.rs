@@ -13,9 +13,10 @@ use rustix::fs::{OFlags, RenameFlags, mkdirat, renameat_with};
 use rustix::io::Errno;
 use thiserror::Error;
 
+use dekto_fs::Directories;
+
 use super::{
-    DIRECTORY_MODE, Operation, STAGING_PREFIX, Store, StoreError, create_new_file, failed, remove,
-    step,
+    DIRECTORY_MODE, Operation, STAGING_PREFIX, Store, StoreError, create_new_file, failed, step,
 };
 use crate::files::{self, Bound, Files};
 use crate::manifest::Entry;
@@ -165,8 +166,12 @@ impl Store {
             // The install's own error is the one to report. Neither entry is named by the
             // state (every named sequence is at most `highest`), so both are garbage; one
             // left behind by a failed removal goes at the next open or gc.
-            let _ = remove::remove_if_present(root, &staging_name);
-            let _ = remove::remove_if_present(self.packages.handle(), &sequence.to_string());
+            let _ = dekto_fs::remove_if_present(root, &staging_name, Directories::WholeTree);
+            let _ = dekto_fs::remove_if_present(
+                self.packages.handle(),
+                &sequence.to_string(),
+                Directories::WholeTree,
+            );
             return Err(error);
         }
         let next = State {
@@ -187,7 +192,11 @@ impl Store {
             if !failure.renamed {
                 // The state does not name the package, so removing it keeps the store as
                 // it was; if this fails too, the next open or gc removes it.
-                let _ = remove::remove_if_present(self.packages.handle(), &sequence.to_string());
+                let _ = dekto_fs::remove_if_present(
+                    self.packages.handle(),
+                    &sequence.to_string(),
+                    Directories::WholeTree,
+                );
             }
             return Err(failure.error.into());
         }
