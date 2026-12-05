@@ -903,11 +903,24 @@ describe("dekto-net dependencies", () => {
     ]);
   });
 
-  it("allows dekto-core, dekto-updates, HTTP crates and comments", () => {
+  it("allows dekto-core, HTTP crates and comments", () => {
     const repo = withFiles({
-      [manifest]: `${head}[dependencies]\ndekto-core = { path = "../dekto-core" } # not dekto-js\nureq.workspace = true\nflate2.workspace = true\nmy-dekto-js = "1"\n\n[dev-dependencies]\ndekto-updates = { path = "../dekto-updates", features = ["test-support"] }\n`,
+      [manifest]: `${head}[dependencies]\ndekto-core = { path = "../dekto-core" } # not dekto-js or dekto-updates\nureq.workspace = true\nflate2.workspace = true\nmy-dekto-js = "1"\n`,
     });
     expect(checkNetDependencies(repo).errors).toEqual([]);
+  });
+
+  it("fails on dekto-updates, which depends on dekto-net, even as a dev-dependency", () => {
+    const repo = withFiles({
+      [manifest]: `${head}[dev-dependencies]\ndekto-updates = { path = "../dekto-updates", features = ["test-support"] }\n`,
+    });
+    const reason =
+      "dekto-updates depends on dekto-net, so dekto-net must not depend on it, not even for tests; put shared test support in dekto_net::testing";
+    // The name and its path each count, as for the UI and JS crates.
+    expect(checkNetDependencies(repo).errors).toEqual([
+      `${manifest}:5: ${reason}`,
+      `${manifest}:5: ${reason}`,
+    ]);
   });
 
   it("fails when the manifest is gone", () => {

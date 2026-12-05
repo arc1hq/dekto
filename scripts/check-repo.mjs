@@ -1016,6 +1016,10 @@ const NET_MANIFEST = "crates/dekto-net/Cargo.toml";
 const NET_FORBIDDEN =
   /(?<![\w-])(?:dekto[-_](?:gpui|js)|gpui(?:_[a-z0-9_]+)?|rquickjs(?:_[a-z0-9_]+)?)(?![\w-])/g;
 
+// dekto-updates builds on dekto-net's transport, so dekto-net naming it, even for tests,
+// is a cycle: its tests would link a second copy of dekto-net (unit net-testing).
+const NET_CYCLE = /(?<![\w-])dekto[-_]updates(?![\w-])/g;
+
 /** crates/dekto-net/Cargo.toml names no UI or JS crate outside comments. */
 export function checkNetDependencies(repo) {
   const result = {
@@ -1034,6 +1038,11 @@ export function checkNetDependencies(repo) {
   for (const match of manifest.matchAll(NET_FORBIDDEN)) {
     result.errors.push(
       `${NET_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} is a dependency dekto-net must not have (AGENTS.md Layout: no UI or JS dependency); the runner joins the client to dekto-js`,
+    );
+  }
+  for (const match of manifest.matchAll(NET_CYCLE)) {
+    result.errors.push(
+      `${NET_MANIFEST}:${lineAt(manifest, match.index)}: ${match[0]} depends on dekto-net, so dekto-net must not depend on it, not even for tests; put shared test support in dekto_net::testing`,
     );
   }
   result.summary = "1 manifest";
