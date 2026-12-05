@@ -7,7 +7,7 @@
     "crates/dekto-gpui/src/retained/mod.rs": 2062,
     "crates/dekto-js/src/decode.rs": 3664
   },
-  "duplicates": [],
+  "duplicates": ["batch", "name"],
   "notStageIds": [
     "AA-A",
     "AT-SPI",

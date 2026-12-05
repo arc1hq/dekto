@@ -1091,6 +1091,12 @@ describe("fixture versions", () => {
   });
 });
 
+/** Every duplicate the check reports, whether it fails the check or only notes it. */
+function reportedDuplicates(repo) {
+  const result = checkDuplicateHelpers(repo, ALLOW);
+  return [...result.errors, ...result.notices];
+}
+
 describe("duplicate test helpers", () => {
   const rustHelper = (comment) =>
     `// ${comment}\nfn id(raw: u32) -> NodeId {\n    // "}" in a comment\n    NodeId::new(raw, "{")\n}\n`;
@@ -1202,7 +1208,7 @@ describe("duplicate test helpers", () => {
       "crates/dekto-core/tests/b.rs": masked("1..5", String.raw`'\n'`),
       "crates/dekto-core/tests/c.rs": masked("2..3", "'}'"),
     });
-    expect(checkDuplicateHelpers(ranges, ALLOW).notices).toHaveLength(1);
+    expect(reportedDuplicates(ranges)).toHaveLength(1);
   });
 
   it("keeps Rust copies apart that differ in a tuple field, a name or a static", () => {
@@ -1213,7 +1219,7 @@ describe("duplicate test helpers", () => {
       "crates/dekto-core/tests/b.rs": field("1"),
       "crates/dekto-core/tests/c.rs": field("1"),
     });
-    expect(checkDuplicateHelpers(fields, ALLOW).notices).toEqual([]);
+    expect(reportedDuplicates(fields)).toEqual([]);
     // The temp-directory constructors copied across crates differ in their counter
     // statics, not only in a prefix string; that is no literal-only copy.
     const counter = (name) =>
@@ -1223,7 +1229,7 @@ describe("duplicate test helpers", () => {
       "crates/dekto-runner/src/tests.rs": counter("NEXT_IMAGE_DIRECTORY"),
       "crates/dekto-runner/tests/support/mod.rs": counter("NEXT_DIRECTORY"),
     });
-    expect(checkDuplicateHelpers(statics, ALLOW).notices).toEqual([]);
+    expect(reportedDuplicates(statics)).toEqual([]);
   });
 
   it("skips Rust bodies that are one literal and leaves TypeScript literals compared", () => {
@@ -1234,7 +1240,7 @@ describe("duplicate test helpers", () => {
       "crates/dekto-runner/src/tests/b.rs": named('"b"'),
       "crates/dekto-gpui/src/tests/c.rs": named('r#"c"#'),
     });
-    expect(checkDuplicateHelpers(names, ALLOW).notices).toEqual([]);
+    expect(reportedDuplicates(names)).toEqual([]);
     const drain = (limit) =>
       `function drain() {\n  if (++count > ${limit}) throw new Error("Unsettled");\n}\n`;
     const typescript = withFiles({
@@ -1242,7 +1248,7 @@ describe("duplicate test helpers", () => {
       "packages/dekto/src/b.test.ts": drain("100_000"),
       "packages/dekto/src/c.test.ts": drain("10"),
     });
-    expect(checkDuplicateHelpers(typescript, ALLOW).notices).toEqual([]);
+    expect(reportedDuplicates(typescript)).toEqual([]);
   });
 
   it("skips empty bodies, such as trait methods a test implements as no-ops", () => {

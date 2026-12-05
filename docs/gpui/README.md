@@ -413,7 +413,8 @@ The first three rules below hold in every crate of the workspace; the window tes
   the example's private benchmark code, which an integration test under `tests/` could
   reach only by `#[path]`-including every module, and they run because the
   `[[example]]` entry in `Cargo.toml` sets `test = true`.
-- The duplicate-test-helper report in `scripts/check-repo.mjs` (report-only) counts as
+- The duplicate-test-helper check in `scripts/check-repo.mjs` (a failure unless the
+  allowlist's `duplicates` names the helper) counts as
   test files `tests.rs`, `<topic>_tests.rs`, anything under a `tests/` or
   `test_support/` directory, and `*.test.ts(x)` / `*.test-helper.ts(x)`. It skips
   empty bodies (no-op trait methods). A trait-impl method groups with the same trait's

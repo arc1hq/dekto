@@ -36,9 +36,9 @@ export const FILE_SIZE_LIMIT = 2000;
 /** A helper copied into this many test files is reported as a duplicate. */
 export const DUPLICATE_FILE_COUNT = 3;
 
-// Report-only until the test-harness units have removed the copies the check
-// finds today; flipping this makes every unlisted duplicate group a failure.
-export const DUPLICATES_FAIL = false;
+// Every duplicate group not listed in the allowlist's `duplicates` fails the check. The
+// listed ones are copies that would need a cross-crate test API to share.
+export const DUPLICATES_FAIL = true;
 
 const PROTOCOL_CONSTANT_FILE = "crates/dekto-core/src/lib.rs";
 const PROTOCOL_DOC = "docs/protocol.md";
