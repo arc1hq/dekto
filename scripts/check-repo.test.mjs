@@ -1204,7 +1204,24 @@ describe("fixture versions", () => {
     });
     const result = checkFixtureVersions(repo);
     expect(result.errors).toEqual([]);
-    expect(result.summary).toBe("7 fixtures, 6 test versions");
+    expect(result.summary).toBe("5 fixtures, 4 test versions");
+  });
+
+  it("fails on the expected version of a step's version error", () => {
+    const step = (reason) => ({ batch: { ops: [] }, error: { reason } });
+    const repo = withFiles({
+      [ordinary]: JSON.stringify({
+        steps: [
+          step({ code: "version", actual: 3 }),
+          step({ code: "version", actual: 3, expected: 4 }),
+          step({ code: "missing", expected: 4 }),
+        ],
+        reason_cases: [{ value: { code: "version", expected: 4 } }],
+      }),
+    });
+    expect(checkFixtureVersions(repo).errors).toEqual([
+      `${ordinary}: steps[1].error.reason states \`expected\`; remove it, the fixture loaders add the current version`,
+    ]);
   });
 
   it("reports a fixture that is not JSON", () => {

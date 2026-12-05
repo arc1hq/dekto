@@ -1302,11 +1302,8 @@ export const FIXTURE_VERSIONS = {
   "fixtures/protocol/stepper.json": 1,
   "fixtures/protocol/style-boundaries.json": 1,
   "fixtures/protocol/table.json": 1,
-  // Startup messages, whose decoding checks the version, and Acknowledgements: the
-  // loaders fill in batches only.
-  "fixtures/protocol/host-api.json": 9,
-  "fixtures/protocol/root-map-only.json": 3,
-  "fixtures/protocol/startup.json": 2,
+  // Startup messages at an old version, which decoding refuses.
+  "fixtures/protocol/host-api.json": 3,
 };
 
 const FIXTURE = /^fixtures\/.+\.json$/;
@@ -1328,7 +1325,10 @@ function versionedObjects(value, path = "") {
   return found;
 }
 
-/** A fixture states no `version`, except the counted ones in FIXTURE_VERSIONS. */
+/**
+ * A fixture states no `version`, except the counted ones in FIXTURE_VERSIONS, and no
+ * `expected` in a step's `version` error, which the loaders fill in too.
+ */
 export function checkFixtureVersions(repo) {
   const result = {
     name: "fixture versions",
@@ -1345,6 +1345,14 @@ export function checkFixtureVersions(repo) {
     } catch (error) {
       result.errors.push(`${path}: not JSON: ${error.message}`);
       continue;
+    }
+    const steps = Array.isArray(fixture?.steps) ? fixture.steps : [];
+    for (const [index, step] of steps.entries()) {
+      const reason = step?.error?.reason;
+      if (reason?.code === "version" && Object.hasOwn(reason, "expected"))
+        result.errors.push(
+          `${path}: steps[${index}].error.reason states \`expected\`; remove it, the fixture loaders add the current version`,
+        );
     }
     const found = versionedObjects(fixture);
     const expected = allowed.get(path) ?? 0;

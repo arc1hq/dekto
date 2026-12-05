@@ -949,8 +949,7 @@
         "level": "batch",
         "reason": {
           "code": "version",
-          "actual": 38,
-          "expected": 64
+          "actual": 38
         }
       }
     },

@@ -86,12 +86,17 @@ function run(socketPath: string, manual: boolean): void {
 
   tell({ event: "spawned", pid: process.pid, args: process.argv.slice(2) });
   if (manual) return;
+  // It speaks what this repository's `dekto` needs, read here because Node runs this file
+  // on its own and so cannot import the TypeScript helper that reads the same field.
+  const { protocol, hostInterface } = JSON.parse(
+    readFileSync(new URL("../../dekto/package.json", import.meta.url), "utf8"),
+  ).dektoRunner;
   answer({
     type: "hello",
     line_protocol: 1,
     runner: "0.0.0",
-    protocol: 64,
-    host_interface: 7,
+    protocol,
+    host_interface: hostInterface,
   });
   answer({ type: "window" });
 }

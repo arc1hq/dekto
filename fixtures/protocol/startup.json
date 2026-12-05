@@ -1,6 +1,5 @@
 {
   "startup": {
-    "version": 64,
     "roots": [0],
     "environment": {
       "root": 0,
@@ -75,9 +74,7 @@
       }
     }
   },
-  "acknowledgement": {
-    "version": 64
-  },
+  "acknowledgement": {},
   "roots": [],
   "steps": []
 }

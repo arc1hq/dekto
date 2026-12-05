@@ -98,6 +98,60 @@ fn shared_fixture_outcomes() {
     }
 }
 
+/// The loaders fill in the current version only where a fixture leaves it out, and only
+/// at the places they name; elsewhere a stated version is the point of the case.
+#[test]
+fn fixture_loader_fills_in_the_current_version_at_its_places_only() {
+    let read = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/protocol")
+            .join(name);
+        fixture::parse(&fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let map = read("root-map-only.json");
+    assert_eq!(
+        map["acknowledgement_cases"][0]["value"],
+        json!({"version": PROTOCOL_VERSION})
+    );
+    assert_eq!(
+        map["startup_cases"][0]["value"]["version"],
+        json!(PROTOCOL_VERSION)
+    );
+    assert_eq!(
+        map["reason_cases"][0]["value"],
+        json!({"code": "version", "actual": 1, "expected": 34})
+    );
+    let host = read("host-api.json");
+    let versions: Vec<_> = host["startup_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["value"]["version"].as_u64().unwrap())
+        .collect();
+    let current = u64::from(PROTOCOL_VERSION);
+    assert_eq!(
+        versions,
+        [
+            current, 30, 30, current, current, current, current, current, 30
+        ]
+    );
+    let table = read("table.json");
+    let refused: Vec<_> = table["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["batch"]["version"] == json!(38))
+        .map(|step| step["error"].clone())
+        .collect();
+    assert_eq!(
+        refused,
+        [json!({
+            "level": "batch",
+            "reason": {"code": "version", "actual": 38, "expected": PROTOCOL_VERSION},
+        })]
+    );
+}
+
 /// The live edit state of each input the fixture names, in the fixture's order and in
 /// the `change_text` payload shape (UTF-16 selection and composing range).
 fn input_states(tree: &Tree, expected: &Value) -> Value {

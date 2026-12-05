@@ -100,6 +100,48 @@ describe("shared decode outcomes", () => {
     ).toBe(false));
 });
 
+// The loaders fill in the current version only where a fixture leaves it out, and only
+// at the places they name; elsewhere a stated version is the point of the case.
+test("the fixture loader fills in the current version at its places only", () => {
+  const map = readFixture<
+    Record<string, readonly { value: Record<string, unknown> }[]>
+  >("protocol/root-map-only.json");
+  expect(map.acknowledgement_cases?.[0]?.value).toEqual({
+    version: PROTOCOL_VERSION,
+  });
+  expect(map.startup_cases?.[0]?.value.version).toBe(PROTOCOL_VERSION);
+  expect(map.reason_cases?.[0]?.value).toEqual({
+    code: "version",
+    actual: 1,
+    expected: 34,
+  });
+  const host = readFixture<
+    Record<string, readonly { value: { version: number } }[]>
+  >("protocol/host-api.json");
+  const current = PROTOCOL_VERSION;
+  expect(host.startup_cases?.map(({ value }) => value.version)).toEqual([
+    current,
+    30,
+    30,
+    current,
+    current,
+    current,
+    current,
+    current,
+    30,
+  ]);
+  const table = readFixture<{
+    steps: { batch: { version: number }; error?: unknown }[];
+  }>("protocol/table.json");
+  const refused = table.steps.filter(({ batch }) => batch.version === 38);
+  expect(refused.map(({ error }) => error)).toEqual([
+    {
+      level: "batch",
+      reason: { code: "version", actual: 38, expected: PROTOCOL_VERSION },
+    },
+  ]);
+});
+
 // The fixture loader adds the version, so no fixture can hold a batch without one.
 test("a batch without a version is an invalid version", () => {
   expect(isBatch({ version: PROTOCOL_VERSION, ops: [] })).toBe(true);
@@ -934,8 +976,9 @@ describe("scroll_list live numeric bounds", () => {
 
 // Whole messages given as arrays (positional or led by their tag) must fail decode.
 describe("message roots decode from objects only", () => {
-  const fixture: Record<string, { value: unknown; valid: boolean }[]> =
-    JSON.parse(readFileSync(new URL("root-map-only.json", directory), "utf8"));
+  const fixture = readFixture<
+    Record<string, { value: unknown; valid: boolean }[]>
+  >("protocol/root-map-only.json");
   for (const [name, accepts] of [
     [
       "acknowledgement_cases",
@@ -964,8 +1007,9 @@ describe("message roots decode from objects only", () => {
 
 // Service fixtures are separate from Batch/Event: these calls never increment tree revision.
 describe("host interface 3", () => {
-  const fixture: Record<string, { value: unknown; valid: boolean }[]> =
-    JSON.parse(readFileSync(new URL("host-api.json", directory), "utf8"));
+  const fixture = readFixture<
+    Record<string, { value: unknown; valid: boolean }[]>
+  >("protocol/host-api.json");
   const environment = {
     root: 0,
     revision: 0,
@@ -1195,17 +1239,19 @@ describe("stepper wire v38", () => {
       ).toBe(false);
     }
   });
-  test("v45 and v46 are incompatible", () => {
-    expect(PROTOCOL_VERSION).toBe(64);
-    const fixture = JSON.parse(
-      readFileSync(new URL("startup.json", directory), "utf8"),
-    ) as { startup: Record<string, unknown> };
+  test("startup refuses another version; a batch decodes at any version", () => {
+    const fixture = readFixture<{ startup: Record<string, unknown> }>(
+      "protocol/startup.json",
+    );
     expect(startupSchema.safeParse(fixture.startup).success).toBe(true);
     expect(
-      startupSchema.safeParse({ ...fixture.startup, version: 63 }).success,
+      startupSchema.safeParse({
+        ...fixture.startup,
+        version: PROTOCOL_VERSION - 1,
+      }).success,
     ).toBe(false);
     // Batch version disagreement is checked during application, preserving the shared envelope.
-    expect(isBatch({ version: 64, ops: [] })).toBe(true);
+    expect(isBatch({ version: PROTOCOL_VERSION, ops: [] })).toBe(true);
     expect(isBatch({ version: 45, ops: [] })).toBe(true);
   });
 });

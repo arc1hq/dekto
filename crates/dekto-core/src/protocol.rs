@@ -102,6 +102,11 @@ wire_enum! {
 /// Largest `columns` a grid focus group may declare (protocol v47).
 pub const MAX_FOCUS_GROUP_COLUMNS: u16 = 1024;
 
+/// Largest Text `number_of_lines` (protocol v41). The field's `NonZeroU16` type is what
+/// enforces it; this names the bound for the TypeScript mirror (LIMIT-PINS).
+pub const MAX_NUMBER_OF_LINES: u16 = u16::MAX;
+const _: () = assert!(MAX_NUMBER_OF_LINES == std::num::NonZeroU16::MAX.get());
+
 /// Why a grid focus-group declaration cannot be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FocusGroupError {

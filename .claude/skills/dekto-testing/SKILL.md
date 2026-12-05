@@ -35,8 +35,9 @@ test files.
 
 The TypeScript and Rust suites both check these, so a change to one moves both.
 
-- `fixtures/protocol/`: op batches. They state no protocol version, except the counted
-  version-test files.
+- `fixtures/protocol/`: op batches and host messages. They leave out the current
+  protocol version, which the loaders fill in; only the counted old-version cases state
+  one ([Versions](../../../fixtures/protocol/README.md#versions)).
 - `fixtures/reconciler/`: golden batches the real React reconciler emits.
 - `fixtures/updates/`: packages signed with a test-only key, plus `ed25519.json` and
   `sources.json` holding the runner's verdict on each key, signature and source.

@@ -25,13 +25,15 @@ never uses `eval`.
   `readPackageLiteral(file, /site (capture)/)`. The pattern must match exactly once and
   its capture must evaluate to a number, so a rewritten site fails. Pinned this way:
   `menu-bar.ts` `useMenuBar` depth, item count and menu count; `list.ts`
-  `scrollToOffset` offset; `list-diff.ts` splice cap.
+  `scrollToOffset` offset; `list-diff.ts` splice cap; `host-validate.ts`
+  `validateTextLines` bound and message (`MAX_NUMBER_OF_LINES`).
 - `RUNNER_PINS` pins package.json `dektoRunner` (wire version, host interface) and the CLI's
   `LINE_PROTOCOL`, read as text so that `dekto` imports nothing of the CLI.
 - `packages/dekto-cli/src/dev-doc.test.ts` pins the limits, protocol tables, options and
   configuration keys of docs/dev.md to the code of both languages, read as text.
 - A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no
-  declaration to read.
+  declaration to read. Where a type is the bound (`number_of_lines` is a `NonZeroU16`),
+  the constant is asserted equal to it at compile time.
 - Wire enum spellings are pinned the same way, from `wire_enum!` invocations, by
   `wire-enums.test.ts` ([WIRE-ENUMS](WIRE-ENUMS.md)).
 

@@ -29,7 +29,8 @@ pub struct ViewDeclarations {
         )
     )]
     pub window_drag: bool,
-    /// Text-only line cap, 1 through 65535; absence leaves wrapping unlimited.
+    /// Text-only line cap, 1 through `MAX_NUMBER_OF_LINES`; absence leaves wrapping
+    /// unlimited.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub number_of_lines: Option<std::num::NonZeroU16>,
     /// Text-only truncation placement; inert without a line cap.

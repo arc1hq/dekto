@@ -1204,3 +1204,5 @@ export const MAX_MENU_ITEMS = 1000;
 export const MAX_MENU_DEPTH = 4;
 /** Largest number of command shortcuts in one menu bar. */
 export const MAX_MENU_SHORTCUTS = 128;
+/** Largest Text `number_of_lines`; mirrors dekto-core. */
+export const MAX_NUMBER_OF_LINES = 65_535;

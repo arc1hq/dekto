@@ -86,7 +86,7 @@ where
 
 #[test]
 fn message_roots_require_maps() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture: Value = serde_json::from_str(include_str!(
+    let fixture = crate::fixture::parse(include_str!(
         "../../../../fixtures/protocol/root-map-only.json"
     ))?;
     let roots = [crate::NodeId::new(0)?];

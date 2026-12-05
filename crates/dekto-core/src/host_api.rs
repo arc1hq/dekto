@@ -559,8 +559,9 @@ mod tests {
     #[test]
     #[cfg(feature = "serde")]
     fn shared_host_api_fixtures() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../../fixtures/protocol/host-api.json")).unwrap();
+        let fixture =
+            crate::fixture::parse(include_str!("../../../fixtures/protocol/host-api.json"))
+                .unwrap();
         let roots = [NodeId::new(0).unwrap()];
         for entry in fixture["startup_cases"].as_array().unwrap() {
             assert_eq!(

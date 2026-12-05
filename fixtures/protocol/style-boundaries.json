@@ -1986,8 +1986,7 @@
         "level": "batch",
         "reason": {
           "code": "version",
-          "actual": 39,
-          "expected": 64
+          "actual": 39
         }
       }
     }

@@ -162,6 +162,7 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_MENU_ITEMS", () => protocol.MAX_MENU_ITEMS, "menu_bar.rs"),
   pin("MAX_MENU_DEPTH", () => protocol.MAX_MENU_DEPTH, "menu_bar.rs"),
   pin("MAX_MENU_SHORTCUTS", () => protocol.MAX_MENU_SHORTCUTS, "menu_bar.rs"),
+  pin("MAX_NUMBER_OF_LINES", () => protocol.MAX_NUMBER_OF_LINES, "protocol.rs"),
   pin("MIN_ASPECT_RATIO", () => protocol.MIN_ASPECT_RATIO, "values.rs"),
   pin("MAX_ASPECT_RATIO", () => protocol.MAX_ASPECT_RATIO, "values.rs"),
   pin("MAX_SHADOW_BLUR", () => protocol.MAX_SHADOW_BLUR, "values.rs"),
@@ -222,8 +223,29 @@ const PACKAGE_PINS: readonly Pin[] = [
   ),
   // Shipped modules compare against these limits as literals: importing the
   // protocol.ts name instead grew the measured minified bundles (useMenuBar's
-  // three by 22 B, scrollToOffset's and the splice cap's by 10 B in a List app),
-  // so each comparison is pinned.
+  // three by 22 B, scrollToOffset's and the splice cap's by 10 B in a List app,
+  // validateTextLines' bound and message by 10 B in the minimal app), so each
+  // comparison is pinned.
+  pin(
+    "host-validate validateTextLines bound",
+    () =>
+      readPackageLiteral(
+        "host-validate.ts",
+        /props\.numberOfLines > ([^)]+)\)/,
+      ),
+    "protocol.rs",
+    "MAX_NUMBER_OF_LINES",
+  ),
+  pin(
+    "host-validate validateTextLines message",
+    () =>
+      readPackageLiteral(
+        "host-validate.ts",
+        /numberOfLines must be an integer from 1 through (\d+)"/,
+      ),
+    "protocol.rs",
+    "MAX_NUMBER_OF_LINES",
+  ),
   pin(
     "menu-bar useMenuBar depth",
     () => readPackageLiteral("menu-bar.ts", /if \(depth > ([^)]+)\)/),

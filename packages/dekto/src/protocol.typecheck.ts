@@ -178,153 +178,195 @@ import type { z } from "zod";
 import type * as Wire from "./protocol.js";
 import type * as Schema from "./protocol.schema.js";
 
-// Zod models absent optional keys as undefined. Strip only optional-key
-// undefined recursively; required fields retain their full inferred types.
+// Both sides of every comparison go through Exact, recursively. Zod models an absent
+// optional key as undefined, so an optional key drops undefined; and it becomes a
+// required key that may hold `Absent`, so an optional key one side lacks fails the
+// mutual `extends` instead of passing. An optional key of type never (`percent?: never`,
+// which keeps a union's arms apart) is the key's absence, so it is dropped. Required
+// fields keep their full types.
+declare const absent: unique symbol;
+type Absent = typeof absent;
+type Optional<T, K extends keyof T> =
+  Record<never, never> extends Pick<T, K> ? true : false;
 type Exact<T> = T extends readonly unknown[]
   ? { [K in keyof T]: Exact<T[K]> }
   : T extends object
     ? {
-        [K in keyof T]: Exact<
-          Record<never, never> extends Pick<T, K>
-            ? Exclude<T[K], undefined>
-            : T[K]
-        >;
+        [K in keyof T as Optional<T, K> extends true
+          ? [Exclude<T[K], undefined>] extends [never]
+            ? never
+            : K
+          : K]-?: Optional<T, K> extends true
+          ? Exact<Exclude<T[K], undefined>> | Absent
+          : Exact<T[K]>;
       }
     : T;
 type Assert<T extends true> = T;
+/** Exact itself: a key one side lacks fails; zod's undefined and a never key do not. */
+export type ExactChecks = [
+  Reject<[Exact<{ a: 1 }>] extends [Exact<{ a: 1; b?: 2 }>] ? true : false>,
+  Reject<
+    [Exact<{ a: { b: 1 } }>] extends [Exact<{ a: { b: 1; c?: 2 } }>]
+      ? true
+      : false
+  >,
+  Reject<[Exact<{ a?: 1 }>] extends [Exact<{ a: 1 }>] ? true : false>,
+  Assert<
+    [Exact<{ a?: 1 | undefined }>] extends [Exact<{ a?: 1 }>] ? true : false
+  >,
+  Assert<
+    [Exact<{ a?: 1 }>] extends [Exact<{ a?: 1 | undefined }>] ? true : false
+  >,
+  Assert<[Exact<{ a: 1 }>] extends [Exact<{ a: 1; b?: never }>] ? true : false>,
+];
 export type SchemaAgreement = [
   Assert<
-    [Wire.Split] extends [Exact<z.infer<typeof Schema.split>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.split>>] extends [Wire.Split] ? true : false
-  >,
-  Assert<
-    [Wire.SplitPane] extends [Exact<z.infer<typeof Schema.splitPane>>]
+    [Exact<Wire.Split>] extends [Exact<z.infer<typeof Schema.split>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.splitPane>>] extends [Wire.SplitPane]
-      ? true
-      : false
-  >,
-  // The chevron's field types (v50; `inactive_color` since v59). An optional key one side
-  // lacks still passes; the shared fixture's decode outcomes catch that.
-  Assert<
-    [Wire.Chevron] extends [Exact<z.infer<typeof Schema.chevron>>]
+    [Exact<z.infer<typeof Schema.split>>] extends [Exact<Wire.Split>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.chevron>>] extends [Wire.Chevron]
+    [Exact<Wire.SplitPane>] extends [Exact<z.infer<typeof Schema.splitPane>>]
       ? true
       : false
   >,
   Assert<
-    [Wire.NodeId] extends [Exact<z.infer<typeof Schema.id>>] ? true : false
+    [Exact<z.infer<typeof Schema.splitPane>>] extends [Exact<Wire.SplitPane>]
+      ? true
+      : false
   >,
+  // The chevron's field types (v50; `inactive_color` since v59).
   Assert<
-    [Exact<z.infer<typeof Schema.id>>] extends [Wire.NodeId] ? true : false
-  >,
-  Assert<
-    [Wire.Direction] extends [Exact<z.infer<typeof Schema.direction>>]
+    [Exact<Wire.Chevron>] extends [Exact<z.infer<typeof Schema.chevron>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.direction>>] extends [Wire.Direction]
+    [Exact<z.infer<typeof Schema.chevron>>] extends [Exact<Wire.Chevron>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Justify] extends [Exact<z.infer<typeof Schema.justify>>]
+    [Exact<Wire.NodeId>] extends [Exact<z.infer<typeof Schema.id>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.justify>>] extends [Wire.Justify]
+    [Exact<z.infer<typeof Schema.id>>] extends [Exact<Wire.NodeId>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Align] extends [Exact<z.infer<typeof Schema.align>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.align>>] extends [Wire.Align] ? true : false
-  >,
-  Assert<
-    [Wire.TextAlign] extends [Exact<z.infer<typeof Schema.textAlign>>]
+    [Exact<Wire.Direction>] extends [Exact<z.infer<typeof Schema.direction>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.textAlign>>] extends [Wire.TextAlign]
+    [Exact<z.infer<typeof Schema.direction>>] extends [Exact<Wire.Direction>]
       ? true
       : false
   >,
   Assert<
-    [Wire.FontWeight] extends [Exact<z.infer<typeof Schema.fontWeight>>]
+    [Exact<Wire.Justify>] extends [Exact<z.infer<typeof Schema.justify>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.fontWeight>>] extends [Wire.FontWeight]
+    [Exact<z.infer<typeof Schema.justify>>] extends [Exact<Wire.Justify>]
       ? true
       : false
   >,
   Assert<
-    [Wire.FlexWrap] extends [Exact<z.infer<typeof Schema.flexWrap>>]
+    [Exact<Wire.Align>] extends [Exact<z.infer<typeof Schema.align>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.flexWrap>>] extends [Wire.FlexWrap]
+    [Exact<z.infer<typeof Schema.align>>] extends [Exact<Wire.Align>]
       ? true
       : false
   >,
   Assert<
-    [Wire.AlignContent] extends [Exact<z.infer<typeof Schema.alignContent>>]
+    [Exact<Wire.TextAlign>] extends [Exact<z.infer<typeof Schema.textAlign>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.alignContent>>] extends [Wire.AlignContent]
+    [Exact<z.infer<typeof Schema.textAlign>>] extends [Exact<Wire.TextAlign>]
       ? true
       : false
   >,
   Assert<
-    [Wire.AlignSelf] extends [Exact<z.infer<typeof Schema.alignSelf>>]
+    [Exact<Wire.FontWeight>] extends [Exact<z.infer<typeof Schema.fontWeight>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.alignSelf>>] extends [Wire.AlignSelf]
+    [Exact<z.infer<typeof Schema.fontWeight>>] extends [Exact<Wire.FontWeight>]
       ? true
       : false
   >,
   Assert<
-    [Wire.FontFamily] extends [Exact<z.infer<typeof Schema.fontFamily>>]
+    [Exact<Wire.FlexWrap>] extends [Exact<z.infer<typeof Schema.flexWrap>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.fontFamily>>] extends [Wire.FontFamily]
+    [Exact<z.infer<typeof Schema.flexWrap>>] extends [Exact<Wire.FlexWrap>]
       ? true
       : false
   >,
   Assert<
-    [Wire.FontStyle] extends [Exact<z.infer<typeof Schema.fontStyle>>]
+    [Exact<Wire.AlignContent>] extends [
+      Exact<z.infer<typeof Schema.alignContent>>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.fontStyle>>] extends [Wire.FontStyle]
+    [Exact<z.infer<typeof Schema.alignContent>>] extends [
+      Exact<Wire.AlignContent>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Wire.FontNumericSpacing] extends [
+    [Exact<Wire.AlignSelf>] extends [Exact<z.infer<typeof Schema.alignSelf>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.alignSelf>>] extends [Exact<Wire.AlignSelf>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.FontFamily>] extends [Exact<z.infer<typeof Schema.fontFamily>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.fontFamily>>] extends [Exact<Wire.FontFamily>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.FontStyle>] extends [Exact<z.infer<typeof Schema.fontStyle>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.fontStyle>>] extends [Exact<Wire.FontStyle>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.FontNumericSpacing>] extends [
       Exact<z.infer<typeof Schema.fontNumericSpacing>>,
     ]
       ? true
@@ -332,13 +374,13 @@ export type SchemaAgreement = [
   >,
   Assert<
     [Exact<z.infer<typeof Schema.fontNumericSpacing>>] extends [
-      Wire.FontNumericSpacing,
+      Exact<Wire.FontNumericSpacing>,
     ]
       ? true
       : false
   >,
   Assert<
-    [Wire.TextDecorationLine] extends [
+    [Exact<Wire.TextDecorationLine>] extends [
       Exact<z.infer<typeof Schema.textDecorationLine>>,
     ]
       ? true
@@ -346,65 +388,77 @@ export type SchemaAgreement = [
   >,
   Assert<
     [Exact<z.infer<typeof Schema.textDecorationLine>>] extends [
-      Wire.TextDecorationLine,
+      Exact<Wire.TextDecorationLine>,
     ]
       ? true
       : false
   >,
   Assert<
-    [Wire.Length] extends [Exact<z.infer<typeof Schema.length>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.length>>] extends [Wire.Length] ? true : false
-  >,
-  Assert<
-    [Wire.Color] extends [Exact<z.infer<typeof Schema.color>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.color>>] extends [Wire.Color] ? true : false
-  >,
-  Assert<
-    [Wire.Edges] extends [Exact<z.infer<typeof Schema.edgesSchema>>]
+    [Exact<Wire.Length>] extends [Exact<z.infer<typeof Schema.length>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.edgesSchema>>] extends [Wire.Edges]
+    [Exact<z.infer<typeof Schema.length>>] extends [Exact<Wire.Length>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Margin] extends [Exact<z.infer<typeof Schema.marginSchema>>]
+    [Exact<Wire.Color>] extends [Exact<z.infer<typeof Schema.color>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.marginSchema>>] extends [Wire.Margin]
+    [Exact<z.infer<typeof Schema.color>>] extends [Exact<Wire.Color>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Style] extends [Exact<z.infer<typeof Schema.styleSchema>>]
+    [Exact<Wire.Edges>] extends [Exact<z.infer<typeof Schema.edgesSchema>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.styleSchema>>] extends [Wire.Style]
+    [Exact<z.infer<typeof Schema.edgesSchema>>] extends [Exact<Wire.Edges>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Accessibility] extends [Exact<z.infer<typeof Schema.accessibility>>]
+    [Exact<Wire.Margin>] extends [Exact<z.infer<typeof Schema.marginSchema>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.accessibility>>] extends [Wire.Accessibility]
+    [Exact<z.infer<typeof Schema.marginSchema>>] extends [Exact<Wire.Margin>]
       ? true
       : false
   >,
   Assert<
-    [Wire.AccessibilityRole] extends [
+    [Exact<Wire.Style>] extends [Exact<z.infer<typeof Schema.styleSchema>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.styleSchema>>] extends [Exact<Wire.Style>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.Accessibility>] extends [
+      Exact<z.infer<typeof Schema.accessibility>>,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.accessibility>>] extends [
+      Exact<Wire.Accessibility>,
+    ]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.AccessibilityRole>] extends [
       Exact<z.infer<typeof Schema.accessibilityRole>>,
     ]
       ? true
@@ -412,99 +466,123 @@ export type SchemaAgreement = [
   >,
   Assert<
     [Exact<z.infer<typeof Schema.accessibilityRole>>] extends [
-      Wire.AccessibilityRole,
+      Exact<Wire.AccessibilityRole>,
     ]
       ? true
       : false
   >,
   Assert<
-    [Wire.Props] extends [Exact<z.infer<typeof Schema.props>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.props>>] extends [Wire.Props] ? true : false
-  >,
-  Assert<
-    [Wire.TextNodeProps] extends [Exact<z.infer<typeof Schema.textProps>>]
+    [Exact<Wire.Props>] extends [Exact<z.infer<typeof Schema.props>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.textProps>>] extends [Wire.TextNodeProps]
+    [Exact<z.infer<typeof Schema.props>>] extends [Exact<Wire.Props>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Overflow] extends [Exact<z.infer<typeof Schema.overflow>>]
+    [Exact<Wire.TextNodeProps>] extends [
+      Exact<z.infer<typeof Schema.textProps>>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.overflow>>] extends [Wire.Overflow]
+    [Exact<z.infer<typeof Schema.textProps>>] extends [
+      Exact<Wire.TextNodeProps>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Wire.Scroll] extends [Exact<z.infer<typeof Schema.scroll>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.scroll>>] extends [Wire.Scroll] ? true : false
-  >,
-  Assert<
-    [Wire.Cursor] extends [Exact<z.infer<typeof Schema.cursor>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.cursor>>] extends [Wire.Cursor] ? true : false
-  >,
-  Assert<
-    [Wire.PropsPatch] extends [Exact<z.infer<typeof Schema.propsPatch>>]
+    [Exact<Wire.Overflow>] extends [Exact<z.infer<typeof Schema.overflow>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.propsPatch>>] extends [Wire.PropsPatch]
+    [Exact<z.infer<typeof Schema.overflow>>] extends [Exact<Wire.Overflow>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Kind] extends [Exact<z.infer<typeof Schema.kind>>] ? true : false
-  >,
-  Assert<
-    [Exact<z.infer<typeof Schema.kind>>] extends [Wire.Kind] ? true : false
-  >,
-  Assert<[Wire.Op] extends [Exact<z.infer<typeof Schema.op>>] ? true : false>,
-  Assert<[Exact<z.infer<typeof Schema.op>>] extends [Wire.Op] ? true : false>,
-  Assert<
-    [Wire.Batch] extends [Exact<z.infer<typeof Schema.batchSchema>>]
+    [Exact<Wire.Scroll>] extends [Exact<z.infer<typeof Schema.scroll>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.batchSchema>>] extends [Wire.Batch]
+    [Exact<z.infer<typeof Schema.scroll>>] extends [Exact<Wire.Scroll>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Event] extends [Exact<z.infer<typeof Schema.eventSchema>>]
+    [Exact<Wire.Cursor>] extends [Exact<z.infer<typeof Schema.cursor>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.eventSchema>>] extends [Wire.Event]
+    [Exact<z.infer<typeof Schema.cursor>>] extends [Exact<Wire.Cursor>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Startup] extends [Exact<z.infer<typeof Schema.startupSchema>>]
+    [Exact<Wire.PropsPatch>] extends [Exact<z.infer<typeof Schema.propsPatch>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.startupSchema>>] extends [Wire.Startup]
+    [Exact<z.infer<typeof Schema.propsPatch>>] extends [Exact<Wire.PropsPatch>]
       ? true
       : false
   >,
   Assert<
-    [Wire.Acknowledgement] extends [
+    [Exact<Wire.Kind>] extends [Exact<z.infer<typeof Schema.kind>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.kind>>] extends [Exact<Wire.Kind>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.Op>] extends [Exact<z.infer<typeof Schema.op>>] ? true : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.op>>] extends [Exact<Wire.Op>] ? true : false
+  >,
+  Assert<
+    [Exact<Wire.Batch>] extends [Exact<z.infer<typeof Schema.batchSchema>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.batchSchema>>] extends [Exact<Wire.Batch>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.Event>] extends [Exact<z.infer<typeof Schema.eventSchema>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.eventSchema>>] extends [Exact<Wire.Event>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.Startup>] extends [Exact<z.infer<typeof Schema.startupSchema>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.startupSchema>>] extends [Exact<Wire.Startup>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<Wire.Acknowledgement>] extends [
       Exact<z.infer<typeof Schema.acknowledgementSchema>>,
     ]
       ? true
@@ -512,38 +590,46 @@ export type SchemaAgreement = [
   >,
   Assert<
     [Exact<z.infer<typeof Schema.acknowledgementSchema>>] extends [
-      Wire.Acknowledgement,
+      Exact<Wire.Acknowledgement>,
     ]
       ? true
       : false
   >,
   Assert<
-    [Wire.Reason] extends [Exact<z.infer<typeof Schema.reasonSchema>>]
+    [Exact<Wire.Reason>] extends [Exact<z.infer<typeof Schema.reasonSchema>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.reasonSchema>>] extends [Wire.Reason]
+    [Exact<z.infer<typeof Schema.reasonSchema>>] extends [Exact<Wire.Reason>]
       ? true
       : false
   >,
   Assert<
-    [Wire.ApplyError] extends [Exact<z.infer<typeof Schema.applyErrorSchema>>]
+    [Exact<Wire.ApplyError>] extends [
+      Exact<z.infer<typeof Schema.applyErrorSchema>>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.applyErrorSchema>>] extends [Wire.ApplyError]
+    [Exact<z.infer<typeof Schema.applyErrorSchema>>] extends [
+      Exact<Wire.ApplyError>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Wire.Patch<string>] extends [Exact<z.infer<typeof Schema.patchSchema>>]
+    [Exact<Wire.Patch<string>>] extends [
+      Exact<z.infer<typeof Schema.patchSchema>>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.patchSchema>>] extends [Wire.Patch<string>]
+    [Exact<z.infer<typeof Schema.patchSchema>>] extends [
+      Exact<Wire.Patch<string>>,
+    ]
       ? true
       : false
   >,
@@ -605,22 +691,30 @@ export type ListTypeChecks = [
 /** Image source and declaration mirrors must agree in both directions. */
 export type ImageTypeChecks = [
   Assert<
-    [Wire.ImageSource] extends [Exact<z.infer<typeof Schema.imageSource>>]
+    [Exact<Wire.ImageSource>] extends [
+      Exact<z.infer<typeof Schema.imageSource>>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.imageSource>>] extends [Wire.ImageSource]
+    [Exact<z.infer<typeof Schema.imageSource>>] extends [
+      Exact<Wire.ImageSource>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Wire.ImageNodeProps] extends [Exact<z.infer<typeof Schema.imageProps>>]
+    [Exact<Wire.ImageNodeProps>] extends [
+      Exact<z.infer<typeof Schema.imageProps>>,
+    ]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.imageProps>>] extends [Wire.ImageNodeProps]
+    [Exact<z.infer<typeof Schema.imageProps>>] extends [
+      Exact<Wire.ImageNodeProps>,
+    ]
       ? true
       : false
   >,
@@ -631,14 +725,14 @@ type SchemaEvent = Exact<z.infer<typeof Schema.eventSchema>>;
 /** The controlled-input op and `change_text` reply flag agree with the schema. */
 export type ControlledInputTypeChecks = [
   Assert<
-    [Wire.SetInputStateOp] extends [
+    [Exact<Wire.SetInputStateOp>] extends [
       Extract<SchemaOp, { op: "set_input_state" }>,
     ]
       ? true
       : false
   >,
   Assert<
-    [Wire.ChangeTextEvent] extends [
+    [Exact<Wire.ChangeTextEvent>] extends [
       Omit<
         Extract<SchemaEvent, { kind: "change_text" }>,
         "node" | "kind" | "priority"
@@ -653,7 +747,7 @@ export type ControlledInputTypeChecks = [
         Extract<SchemaEvent, { kind: "change_text" }>,
         "node" | "kind" | "priority"
       >,
-    ] extends [Wire.ChangeTextEvent]
+    ] extends [Exact<Wire.ChangeTextEvent>]
       ? true
       : false
   >,
@@ -747,7 +841,7 @@ export type WindowedChecks = [
 /** Range payload and continuous priority agree in both event mirrors. */
 export type ListRangeTypeChecks = [
   Assert<
-    Extract<Wire.Event, { kind: "list_range" }> extends Extract<
+    Extract<Exact<Wire.Event>, { kind: "list_range" }> extends Extract<
       SchemaEvent,
       { kind: "list_range" }
     >
@@ -756,7 +850,7 @@ export type ListRangeTypeChecks = [
   >,
   Assert<
     Extract<SchemaEvent, { kind: "list_range" }> extends Extract<
-      Wire.Event,
+      Exact<Wire.Event>,
       { kind: "list_range" }
     >
       ? true
@@ -767,10 +861,14 @@ export type ListRangeTypeChecks = [
 /** The layer declaration agrees with the schema and stays View-only. */
 export type LayerTypeChecks = [
   Assert<
-    [Wire.Layer] extends [Exact<z.infer<typeof Schema.layer>>] ? true : false
+    [Exact<Wire.Layer>] extends [Exact<z.infer<typeof Schema.layer>>]
+      ? true
+      : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.layer>>] extends [Wire.Layer] ? true : false
+    [Exact<z.infer<typeof Schema.layer>>] extends [Exact<Wire.Layer>]
+      ? true
+      : false
   >,
   Assert<{ sheet: Record<never, never> } extends Wire.Layer ? true : false>,
   Assert<{ sheet: { open: false } } extends Wire.Layer ? true : false>,
@@ -876,12 +974,12 @@ export type ContextMenuTypeChecks = [
 /** Multiline defaults and optional bounds agree with the schema. */
 export type MultilineTypeChecks = [
   Assert<
-    [Wire.Multiline] extends [Exact<z.infer<typeof Schema.multiline>>]
+    [Exact<Wire.Multiline>] extends [Exact<z.infer<typeof Schema.multiline>>]
       ? true
       : false
   >,
   Assert<
-    [Exact<z.infer<typeof Schema.multiline>>] extends [Wire.Multiline]
+    [Exact<z.infer<typeof Schema.multiline>>] extends [Exact<Wire.Multiline>]
       ? true
       : false
   >,

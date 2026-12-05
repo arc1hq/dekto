@@ -10,26 +10,34 @@ assert the complete Tree is unchanged and continue with the next step.
 
 ## Versions
 
-Batches are stored without `version`, and the loaders add the current one, so a protocol
-bump rewrites no ordinary fixture. Rust tests load fixtures with `fixture::parse`
+Fixtures leave out the current protocol version, and the loaders add it, so a protocol
+bump rewrites no fixture. Rust tests load fixtures with `fixture::parse`
 (`crates/dekto-core/tests/integration/support/fixture.rs`, which dekto-core's unit tests
 and dekto-js's tests also compile), TypeScript tests with `readFixture`
-(`packages/dekto/src/fixture.test-helper.ts`). Both fill in `steps[].batch` and
-`batches[]` where the batch is an object without a `version`, and touch nothing else. A
-test that decodes a batch must load it this way: a missing `version` is itself a decode
-error, so a raw batch that expects a decode error passes for the wrong reason.
+(`packages/dekto/src/fixture.test-helper.ts`). Both fill in, and touch nothing else:
 
-A file that tests versions states them and is listed, with the count, in
-`FIXTURE_VERSIONS` (`scripts/check-repo.mjs`), which `pnpm check:repo` enforces:
+- `version` in each batch (`steps[].batch` and `batches[]`), in the Startup and
+  Acknowledgement messages (`startup`, `acknowledgement`) and in the values of
+  `startup_cases[]` and `acknowledgement_cases[]`, where that value is an object without
+  a `version`;
+- `expected` in a step's `version` apply error (`steps[].error.reason` whose `code` is
+  `"version"`), where the reason has none.
+
+A test that decodes one of these must load it this way: a missing `version` is itself a
+decode error, so a raw batch that expects a decode error passes for the wrong reason.
+Other places keep what they state: `reason_cases` and `apply_error_cases` in
+`root-map-only.json` spell a `version` reason with its own numbers.
+
+A file that tests old versions states them and is listed, with the count, in
+`FIXTURE_VERSIONS` (`scripts/check-repo.mjs`), which `pnpm check:repo` enforces. It also
+fails on an `expected` stated in a step's `version` error.
 
 - `stepper.json`, `style-boundaries.json` and `table.json` each hold one batch at an old
-  version that apply refuses with the `version` error. The error's `expected` is the
-  current version, so a bump updates it.
-- `startup.json`, `host-api.json` and `root-map-only.json` hold Startup and
-  Acknowledgement messages, which are not batches, so the loaders leave them alone.
-  Startup decoding checks the version. A bump updates the ones at the current version.
+  version that apply refuses with the `version` error.
+- `host-api.json` holds three Startup messages at version 30, which decoding refuses.
 
-A batch with a missing `version` cannot be written here, since the loaders fill it in.
+None of these changes in a bump. A message with a missing `version` cannot be written
+at the places above, since the loaders fill it in.
 
 ## Snapshots
 

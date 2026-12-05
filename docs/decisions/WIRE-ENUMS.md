@@ -30,6 +30,12 @@ the shared fixtures checked that, and only for the values the fixtures used.
   schema lists them in another order. Completeness runs both ways: every `wire_enum!`
   has a row or a reason it has none (`Priority`), and every `z.enum` in
   `protocol.schema.ts` is pinned or named as a tagged union's tag.
+- `packages/dekto/src/wire-enums-doc.test.ts` pins the `docs/protocol.md` tables that
+  list an enum's spellings to the same `wire_enum!` tables, as sets: a row whose values
+  cell quotes them (`cursor` under Style values), or a table with one row per spelling
+  (the `resize_mode` modes, the `limit` budget names). Every table cell outside Versions
+  that quotes two or more values is pinned or exempt with a reason. Enums the document
+  lists only in prose, such as the accessibility roles and menu roles, are not pinned.
 
 ## Why
 
@@ -43,7 +49,8 @@ decode hot path does not change.
 ## Consequences
 
 - A new wire enum is declared with `wire_enum!` and gets a row in `wire-enums.test.ts`
-  in the same change; the completeness test fails otherwise.
+  in the same change; the completeness test fails otherwise. A protocol.md table that
+  quotes its spellings gets a row in `wire-enums-doc.test.ts`, which fails until it has.
 - Not converted, because their wire form is not a plain string-to-variant table:
   `Patch` (`"keep"`, `"reset"` or an object), `Checked` (a boolean or `"mixed"`),
   `AlertButtonStyle` (`"destructive"` and a second `"cancel"` are their own errors), the

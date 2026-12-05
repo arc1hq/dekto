@@ -289,8 +289,7 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
 
 #[test]
 fn startup_fixture_and_invalid_configuration() -> TestResult {
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../fixtures/protocol/startup.json"))?;
+    let fixture = fixture::parse(include_str!("../../../../fixtures/protocol/startup.json"))?;
     let startup: Startup =
         serde_json::from_value(fixture.get("startup").cloned().ok_or("missing startup")?)?;
     let ack = fixture.get("acknowledgement").ok_or("missing ack")?;

@@ -22,6 +22,7 @@ import {
   MAX_MENU_SHORTCUTS,
   MAX_MENUS,
   MAX_MULTILINE_LINES,
+  MAX_NUMBER_OF_LINES,
   MAX_REQUEST_ROWS,
   MAX_SCROLL_OFFSET,
   MAX_SELECTION_RANGES,
@@ -537,7 +538,12 @@ export const textProps = leafProps
   .safeExtend({
     context_menu: z.boolean().optional(),
     selectable: z.boolean().optional(),
-    number_of_lines: z.number().int().min(1).max(65535).optional(),
+    number_of_lines: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_NUMBER_OF_LINES)
+      .optional(),
     ellipsize_mode: z.enum(["tail", "middle", "head", "clip"]).optional(),
     selected_style: styleSchema.optional(),
     inactive_style: styleSchema.optional(),
@@ -718,7 +724,7 @@ export const propsPatch = z
     press: patch(z.boolean()),
     context_menu: patch(z.boolean()),
     selectable: patch(z.boolean()),
-    number_of_lines: patch(z.number().int().min(1).max(65535)),
+    number_of_lines: patch(z.number().int().min(1).max(MAX_NUMBER_OF_LINES)),
     ellipsize_mode: patch(z.enum(["tail", "middle", "head", "clip"])),
     focusable: patch(z.boolean()),
     hidden: patch(z.boolean()),
