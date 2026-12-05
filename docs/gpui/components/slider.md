@@ -30,8 +30,8 @@ outside the window has been exercised only headless (`simulate_mouse_*`).
 
 ## Keys
 
-`dispatch_key` calls `Renderer::slider_key` after queueing the key's own events (unless a
-menu consumed the key), so JS sees `key_down` before the value it caused; repeats adjust
+The key router (`retained/focus/keys.rs`) calls `Renderer::slider_key` in its value stage,
+after queueing the key's own events and only when no navigation handler consumed the key, so JS sees `key_down` before the value it caused; repeats adjust
 too. Right/Up and Left/Down move one step (`slider::small_step`: the step, or 1% of the
 range when continuous), PageUp/PageDown one page (`slider::page_step`: 10% of the range
 rounded to whole steps, at least one; also the published jump), Home/End to the ends. A

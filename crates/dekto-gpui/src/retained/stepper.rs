@@ -323,13 +323,13 @@ impl Renderer {
     }
 
     /// Focused Up/Down use OS key repeats and never create a native timer.
-    pub(crate) fn stepper_key(
+    pub(super) fn stepper_key(
         &mut self,
         tree: &mut Tree,
         name: &str,
         modifiers: Modifiers,
     ) -> bool {
-        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        if !super::focus::plain(modifiers) {
             return false;
         }
         let direction = match name {

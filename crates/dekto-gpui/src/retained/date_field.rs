@@ -1796,9 +1796,7 @@ impl Renderer {
         text: &str,
         modifiers: Modifiers,
     ) -> bool {
-        if (modifiers.control || modifiers.alt || modifiers.platform || modifiers.function)
-            && !is_step_chord(name, modifiers)
-        {
+        if !super::focus::plain(modifiers) && !is_step_chord(name, modifiers) {
             return false;
         }
         if date_declaration(tree, id).is_none_or(|props| props.disabled) {

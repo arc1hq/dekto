@@ -270,10 +270,7 @@ impl Renderer {
             || tree
                 .edit_state(popup.input)
                 .is_none_or(|edit| edit.marked_range().is_some())
-            || modifiers.alt
-            || modifiers.control
-            || modifiers.platform
-            || modifiers.function
+            || !super::focus::plain(modifiers)
         {
             return false;
         }

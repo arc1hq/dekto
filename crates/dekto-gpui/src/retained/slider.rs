@@ -85,7 +85,7 @@ impl Adjustment {
     /// Control, Option, Command or Function are left alone; Shift is ignored. GPUI
     /// reports no Function modifier for arrows and page keys on macOS.
     fn of_key(name: &str, modifiers: Modifiers) -> Option<Self> {
-        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        if !super::focus::plain(modifiers) {
             return None;
         }
         Some(match name {
@@ -405,7 +405,7 @@ impl Renderer {
     /// Applies `adjustment` to the focused slider when `name` is one of its keys, after
     /// the key's own events were queued. Returns whether the value changed, which needs
     /// a frame and no layout. Call on key-down only, repeats included.
-    pub(crate) fn slider_key(&mut self, tree: &mut Tree, name: &str, modifiers: Modifiers) -> bool {
+    pub(super) fn slider_key(&mut self, tree: &mut Tree, name: &str, modifiers: Modifiers) -> bool {
         match (self.focus.target, Adjustment::of_key(name, modifiers)) {
             (Some(id), Some(adjustment)) => self.adjust_slider(tree, id, adjustment),
             _ => false,

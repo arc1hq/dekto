@@ -1,7 +1,9 @@
 # Focus
 
-The shared native focus mechanism, in `retained/focus.rs` (`Renderer::group_entry`,
-`Renderer::group_key`, `Renderer::grid_destination`, `Renderer::pointer_focus`),
+The shared native focus mechanism, in `retained/focus.rs` (`Renderer::pointer_focus`),
+`retained/focus/traversal.rs` (`Renderer::group_entry`), `retained/focus/group.rs`
+(`Renderer::group_key`, `Renderer::grid_destination`), the key router in
+`retained/focus/keys.rs`,
 `retained/a11y/actions.rs` (`accessibility_click`) and the accessibility snapshot in
 `retained/a11y.rs`, whose semantics tests are in `retained/a11y/semantics_tests.rs`.
 A component's own focus look and keys stay in its doc, for example

@@ -188,7 +188,8 @@ probes.
 
 Typing, stepping, the timer commit and held arrows store the value in core, post
 `value_change` and repaint natively. Key events still reach JS for every key, consumed
-or not. `route_date_key` is the first of `navigation_key`'s alternatives: after layer
+or not. `route_date_key` is the `DateField` handler in the key router's `NAVIGATION` order
+(`retained/focus/keys.rs`): after the combobox, layer
 cancel, the menus and type-ahead, before reorder, list and group navigation, Tab traversal and
 Enter/Space activation. It is reached only when the renderer has a date leaf and acts
 only when the focus target is one (one hash lookup); `date_key` is `#[cold]`.

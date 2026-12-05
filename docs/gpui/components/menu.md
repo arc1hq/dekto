@@ -3,8 +3,9 @@
 A menu is a [popover layer](popover.md) with `navigation: "menu"`. Rust owns its initial
 focus, arrow and Home/End navigation, type-ahead, pointer highlight and dismissal; JS
 mounts it and reacts to `press` and `request_close`. The native side is in
-`crates/dekto-gpui/src/retained/focus.rs` (`settle_modal_focus`, `menu_destination`,
-`menu_type_ahead`, `checked_item`, `menu_pointer_focus`, `route_key`) and
+`crates/dekto-gpui/src/retained/focus.rs` (`settle_modal_focus`), `retained/focus/menu.rs`
+(`menu_destination`, `menu_type_ahead`, `checked_item`, `menu_pointer_focus`),
+`retained/focus/keys.rs` (`route_key`) and
 `retained/popover.rs` (`TypeAhead`). Context-menu input is in `retained/context_menu.rs`
 and `HitIndex::context_target`. The JS components are `Menu`, `Menu.Item` and
 `Menu.Separator` in `packages/dekto/src/menu.ts`; [Picker](picker.md) opens its list

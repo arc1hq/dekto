@@ -741,6 +741,42 @@ fn a_controlled_replacement_drops_the_buffer_without_committing() -> TestResult 
     Ok(())
 }
 
+/// The renderer's key router alone steps both Stepper modes: a date field consumes Up
+/// in its navigation handler, and a numeric Stepper takes it in the value stage, which
+/// never consumes a key.
+#[test]
+fn numeric_and_date_steppers_take_up_through_one_router() -> TestResult {
+    const NUMERIC: u64 = 65_540;
+    fn up(field: &mut Field) -> bool {
+        let mut consumed = false;
+        field.update(|renderer, tree| {
+            let plain = dekto_core::Modifiers::default();
+            consumed = renderer.key(tree, "up", plain, true, false);
+            renderer.key(tree, "up", plain, false, false);
+        });
+        consumed
+    }
+    let mut app = TestAppContext::single();
+    let mut field = Field::focused(&mut app, date(nov_15()))?;
+    field.commit(vec![
+        dekto_core::Op::Create {
+            id: id(NUMERIC),
+            kind: Kind::Stepper(Box::default()),
+        },
+        append(COLUMN, NUMERIC),
+    ])?;
+    let numeric = field.stepper_value(NUMERIC).ok_or("a numeric stepper")?;
+    assert!(up(&mut field));
+    assert_eq!(ymd(field.date()), (2026, 12, 15));
+    // Day, year, the focusable after the field, then the numeric Stepper.
+    field.keys(&["tab", "tab", "tab", "tab"]);
+    assert_eq!(field.focus_target(), Some(id(NUMERIC)));
+    assert!(!up(&mut field));
+    assert_eq!(field.stepper_value(NUMERIC), Some(numeric + 1.0));
+    assert_eq!(ymd(field.date()), (2026, 12, 15));
+    Ok(())
+}
+
 mod pointer;
 
 mod backspace;

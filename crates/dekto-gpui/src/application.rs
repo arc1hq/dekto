@@ -1724,28 +1724,19 @@ fn dispatch_key(
             platform: modifiers.platform,
             function: modifiers.function,
         };
-        let menu_consumed = surface.renderer.key_with_character(
+        // The router's final stage, the editing key below, needs the window and the
+        // clipboard, so it runs here (`retained::focus::keys`).
+        let routed = surface.renderer.key_with_character(
             &mut surface.tree,
             keystroke,
             modifiers,
             down,
             repeat,
         );
-        // After the key's own events, so JS sees `key_down` before the value it caused.
-        if down && !menu_consumed {
-            surface
-                .renderer
-                .slider_key(&mut surface.tree, &keystroke.key, modifiers);
-        }
-        if down && !menu_consumed {
-            surface
-                .renderer
-                .stepper_key(&mut surface.tree, &keystroke.key, modifiers);
-        }
         surface.arm_stepper_timer(cx);
         // Without a focused input, Copy and Select All act on the text selection; a
         // focused Pressable still received its key events above.
-        let consumed = menu_consumed
+        let consumed = routed
             || match input {
                 Some(id) => surface.input_key(id, keystroke, window, cx),
                 None => {

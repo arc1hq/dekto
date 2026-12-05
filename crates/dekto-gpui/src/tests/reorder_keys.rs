@@ -1,7 +1,7 @@
 //! Keyboard reorder uses the native queue and final committed identity, without JS.
 use super::*;
 use crate::tests::{batch, fixtures::append, id};
-use dekto_core::{ItemExtent, Kind, ListAxis, ListConfig, ListExtent, Op, Props};
+use dekto_core::{ItemExtent, Kind, ListAxis, ListConfig, ListExtent, Modifiers, Op, Props};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const LIST: u64 = 65536;
