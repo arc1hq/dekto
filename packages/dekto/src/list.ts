@@ -547,7 +547,11 @@ function renderList<T>(
           }
         : {}),
     },
-    rows,
+    // React gives each new row of a mounted parent its own placement, and each
+    // placement walks every later new row (n²/2 steps for n rows). Rows that arrive
+    // in a new keyed Fragment are placed together, in one walk. The Fragment is
+    // present exactly when there are rows, so only a list with no rows mounts it.
+    rows.length === 0 ? null : createElement(Fragment, { key: "rows" }, rows),
   );
 }
 

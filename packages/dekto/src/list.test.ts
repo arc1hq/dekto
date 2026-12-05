@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { Children, isValidElement, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import { expect, test } from "vitest";
 import {
   governingStickyRow,
@@ -17,6 +17,18 @@ function List<T>(props: ListProps<T>): ReactNode {
   if (!isValidElement<Parameters<typeof renderIndexedList<T>>[0]>(boundary))
     throw new Error("Missing List boundary");
   return renderIndexedList(boundary.props);
+}
+
+/** The rows of a List View's children, which sit under one keyed Fragment. */
+function listRows(children: ReactNode): ReactNode[] {
+  const [rows, ...rest] = Children.toArray(children);
+  if (
+    rest.length > 0 ||
+    !isValidElement<{ children: ReactNode }>(rows) ||
+    rows.type !== Fragment
+  )
+    throw Error("Missing List rows Fragment");
+  return Children.toArray(rows.props.children);
 }
 
 const props = {
@@ -86,7 +98,7 @@ test("List wraps every result in a keyed host View and carries viewport props", 
   expect(element.props.hidden).toBe(true);
   expect(element.props.accessibilityLabel).toBe("Inbox");
   expect(element.props.style).toEqual({ gap: 2 });
-  const rows = Children.toArray(element.props.children);
+  const rows = listRows(element.props.children);
   expect(rows).toHaveLength(2);
   for (const row of rows) {
     if (!isValidElement(row)) throw Error("Missing row View");
@@ -163,7 +175,7 @@ test("getItemAccessibility declares each wrapper row, outside renderItem, and ke
   });
   if (!isValidElement<{ children: ReactNode }>(element))
     throw Error("Missing list View");
-  const rows = Children.toArray(element.props.children);
+  const rows = listRows(element.props.children);
   expect(
     rows.map((row) =>
       isValidElement<{ accessibilityLabel: string; children: ReactNode }>(row)
