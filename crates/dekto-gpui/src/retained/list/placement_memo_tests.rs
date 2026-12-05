@@ -1,4 +1,5 @@
 use super::geometry::ListGeometry;
+use super::measured::MeasuredMode;
 use super::windowed_measured::surface_remembered_bytes;
 use super::*;
 use crate::application::Surface;
@@ -579,11 +580,12 @@ fn windowed_skip_is_verified_in_tests() {
                 // would leave the window empty, and the verification must catch it.
                 renderer.nodes.get_mut(slot).children.clear();
                 renderer.lists.placements.in_pass = true;
-                renderer.place_windowed_measured(
+                renderer.place_measured_window(
                     &surface.tree,
                     slot,
                     ListGeometry { length, ..geometry },
                     window,
+                    MeasuredMode::Windowed,
                 );
             });
         });

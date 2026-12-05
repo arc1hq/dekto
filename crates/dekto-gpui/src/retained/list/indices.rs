@@ -3,10 +3,11 @@
 
 #[cfg(feature = "test-support")]
 use super::admission::ROW_COMPUTATIONS_PER_FRAME;
+use super::geometry::ModeRows;
 use super::restore::PresentedRows;
 #[cfg(any(test, feature = "test-support"))]
 use super::windowed_measured::windowed_candidates;
-use super::{RowIndex, bound_row, core_invariant, list_config, list_mode, row_u32};
+use super::{RowIndex, bound_row, list_config, list_mode, row_u32};
 #[cfg(any(test, feature = "test-support"))]
 use super::{list_row_of, main_axis};
 use crate::retained::list_index::ExtentMode;
@@ -92,20 +93,11 @@ impl Renderer {
         index.sticky = sticky;
         let metadata = &list_config(node).row_metadata;
         let mut sticky = index.sticky.take();
+        let rows = ModeRows::of(&index, windowed);
         crate::retained::list_sticky::StickyState::synchronize_visibility(
             &mut sticky,
             metadata,
-            |row| {
-                self.lists.windowed.get(&node.id()).map_or_else(
-                    || {
-                        index
-                            .logical_node(row)
-                            .and_then(|id| index.row_info(id))
-                            .is_none_or(|info| info.0)
-                    },
-                    |state| core_invariant(state.rows.row_info(row)).visible,
-                )
-            },
+            |row| rows.metadata_visible(row),
         );
         index.sticky = sticky;
         self.list_indices.insert(node.id(), index);

@@ -2,11 +2,9 @@
 //! and the reveal that keeps a row clear of it.
 
 use super::admission::MAX_ADMITTED_ROWS;
-use super::geometry::{
-    ListGeometry, device_position, list_cross, logical_extent, logical_start, row_extent, row_start,
-};
+use super::geometry::{ListGeometry, ModeRows, device_position, list_cross, row_extent, row_start};
 use super::windowed::Windowed;
-use super::{RowIndex, core_invariant, list_config, list_row_of, row_props, row_u32};
+use super::{RowIndex, core_invariant, list_config, list_row_of, row_props};
 use crate::retained::layout::{self};
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::{Renderer, live};
@@ -286,6 +284,7 @@ impl Renderer {
         };
         let index = self.list_indices.get(id);
         let windowed = self.lists.windowed.get(&id);
+        let rows = ModeRows::of(index, windowed);
         let scale = self.scale.unwrap_or(1.0);
         let padding_start = f64::from(geometry.start);
         let marker = sticky.index.active(row);
@@ -310,19 +309,16 @@ impl Renderer {
             placement.row == row && occupied_main(*placement, geometry.horizontal).1 > 0.0
         }) {
             ListReveal::Pinned {
-                translation: current + padding_start + pinned.origin
-                    - logical_start(index, windowed, row, geometry),
+                translation: current + padding_start + pinned.origin - rows.start(row, geometry),
             }
         } else if start >= usable(now, current) && end <= current + viewport {
             ListReveal::Offset(current)
         } else {
             let leading = match marker {
                 // The marker itself: its natural start is its pinned origin.
-                Some(marker) if marker == row => {
-                    logical_start(index, windowed, row, geometry) - padding_start
-                }
+                Some(marker) if marker == row => rows.start(row, geometry) - padding_start,
                 Some(marker) => {
-                    let extent = logical_extent(index, windowed, marker, geometry);
+                    let extent = rows.extent(marker, geometry);
                     let aligned = start - padding_start - extent;
                     // Verifies the closed form: a hidden, empty or viewport-filling
                     // header cannot reserve space, so the natural alignment remains.
@@ -354,48 +350,11 @@ impl Renderer {
 
 /// Maps a point to the last logical start that has reached it, including hidden
 /// boundaries and the last row when trailing padding extends beyond all row ends.
-fn sticky_leading_row(
-    index: &RowIndex,
-    windowed: Option<&Windowed>,
-    geometry: ListGeometry,
-    edge: f64,
-) -> Option<LogicalRow> {
-    let leading = windowed
-        .map_or_else(
-            || {
-                index
-                    .seek(edge, geometry.gap, f64::from(geometry.start))
-                    .map(|node| {
-                        index
-                            .core_position(node)
-                            .unwrap_or_else(|| unreachable!("seek names an indexed row"))
-                    })
-                    .map(|position| LogicalRow(row_u32(position)))
-            },
-            |state| {
-                state
-                    .rows
-                    .seek(edge, geometry.gap, f64::from(geometry.start))
-            },
-        )
-        .or_else(|| {
-            let count =
-                windowed.map_or_else(|| row_u32(index.row_count()), |state| state.rows.count());
-            count.checked_sub(1).map(LogicalRow)
-        })?;
-    let leading_start = windowed.map_or_else(
-        || {
-            row_start(
-                index,
-                index
-                    .logical_node(leading)
-                    .unwrap_or_else(|| unreachable!("seek row")),
-                geometry,
-            )
-        },
-        |state| row_start(&state.rows, leading, geometry),
-    );
-    if leading_start > edge {
+fn sticky_leading_row(rows: ModeRows<'_>, geometry: ListGeometry, edge: f64) -> Option<LogicalRow> {
+    let leading = rows
+        .seek(edge, geometry)
+        .or_else(|| rows.count().checked_sub(1).map(LogicalRow))?;
+    if rows.start(leading, geometry) > edge {
         leading.0.checked_sub(1).map(LogicalRow)
     } else {
         Some(leading)
@@ -415,23 +374,14 @@ pub(super) fn sticky_placement(
     if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
         return None;
     }
+    let rows = ModeRows::of(index, windowed);
     let edge = offset + f64::from(geometry.start);
-    let leading = sticky_leading_row(index, windowed, geometry, edge)?;
+    let leading = sticky_leading_row(rows, geometry, edge)?;
     let interval = sticky.interval(leading)?;
     let row = interval.row;
-    let node = windowed.map_or_else(
-        || index.logical_node(row),
-        |state| {
-            state.binding.slot(row).map(|slot| {
-                state
-                    .binding
-                    .node(slot)
-                    .unwrap_or_else(|| unreachable!("bound slots name mounted nodes"))
-            })
-        },
-    );
-    let (visible, natural, extent) = windowed.map_or_else(
-        || {
+    let node = rows.node(row);
+    let (visible, natural, extent) = match rows {
+        ModeRows::Mounted(index) => {
             let node = node.unwrap_or_else(|| unreachable!("validated mounted metadata"));
             (
                 index
@@ -441,33 +391,18 @@ pub(super) fn sticky_placement(
                 row_start(index, node, geometry),
                 row_extent(index, node, geometry),
             )
-        },
-        |state| {
-            (
-                core_invariant(state.rows.row_info(row)).visible,
-                row_start(&state.rows, row, geometry),
-                row_extent(&state.rows, row, geometry),
-            )
-        },
-    );
+        }
+        ModeRows::Windowed(state) => (
+            core_invariant(state.rows.row_info(row)).visible,
+            row_start(&state.rows, row, geometry),
+            row_extent(&state.rows, row, geometry),
+        ),
+    };
     sticky.set_drawable(row, visible && extent > 0.0);
     if !visible || extent <= 0.0 || natural > edge {
         return None;
     }
-    let next = interval.next.map(|next| {
-        windowed.map_or_else(
-            || {
-                row_start(
-                    index,
-                    index
-                        .logical_node(next)
-                        .unwrap_or_else(|| unreachable!("validated metadata")),
-                    geometry,
-                )
-            },
-            |state| row_start(&state.rows, next, geometry),
-        )
-    });
+    let next = interval.next.map(|next| rows.start(next, geometry));
     let origin = crate::retained::list_sticky::sticky_origin(
         natural - f64::from(geometry.start),
         offset,

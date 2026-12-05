@@ -1,7 +1,8 @@
 //! Commit-time list membership: which nodes are lists, the per-commit preparation
 //! of their indices, and realizing and releasing rows.
 
-use super::{core_invariant, list_config, list_mode};
+use super::geometry::ModeRows;
+use super::{list_config, list_mode};
 use crate::retained::list_anchor::Change;
 use crate::retained::list_index::ExtentMode;
 use crate::retained::list_logical::Splice;
@@ -77,20 +78,11 @@ impl Renderer {
                 let metadata = &list_config(node).row_metadata;
                 let index = self.list_indices.get_mut(node.id());
                 let mut sticky = index.sticky.take();
+                let rows = ModeRows::of(index, self.lists.windowed.get(&node.id()));
                 crate::retained::list_sticky::StickyState::synchronize_visibility(
                     &mut sticky,
                     metadata,
-                    |row| {
-                        self.lists.windowed.get(&node.id()).map_or_else(
-                            || {
-                                index
-                                    .logical_node(row)
-                                    .and_then(|id| index.row_info(id))
-                                    .is_none_or(|info| info.0)
-                            },
-                            |state| core_invariant(state.rows.row_info(row)).visible,
-                        )
-                    },
+                    |row| rows.metadata_visible(row),
                 );
                 index.sticky = sticky;
             }

@@ -3,10 +3,10 @@
 
 #[cfg(any(test, feature = "test-support"))]
 use super::RowIndex;
-use super::geometry::{ListGeometry, logical_extent, logical_start};
+use super::geometry::{ListGeometry, ModeRows, mounted_node};
 use super::sticky::{occupied_main, sticky_placement};
 use super::windowed::Windowed;
-use super::{along, core_invariant, list_config, list_row_of, list_scroll_mut, row_u32};
+use super::{along, core_invariant, list_config, list_row_of, list_scroll_mut};
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
@@ -182,30 +182,26 @@ impl Renderer {
             dekto_core::ScrollTarget::End => (geometry.length - viewport).max(0.0),
             dekto_core::ScrollTarget::Index(request) => {
                 let index = self.list_indices.get(id);
-                let windowed = self.lists.windowed.get(&id);
-                let count = windowed.map_or_else(
-                    || {
-                        u32::try_from(index.row_count())
-                            .unwrap_or_else(|_| unreachable!("core caps list rows below 2^24"))
-                    },
-                    |state| state.rows.count(),
-                );
+                let rows = ModeRows::of(index, self.lists.windowed.get(&id));
+                let count = rows.count();
                 // Core checked the index against the batch's final count; a later
                 // commit may have shrunk the list while this request waited.
                 if let Some(last) = count.checked_sub(1) {
                     let row = LogicalRow(request.row().min(last));
-                    let start = logical_start(index, windowed, row, geometry);
-                    let visible = windowed.map_or_else(
-                        || {
-                            index
-                                .logical_node(row)
-                                .and_then(|node| index.row_info(node))
-                                .is_some_and(|(visible, _)| visible)
-                        },
-                        |state| core_invariant(state.rows.row_info(row)).visible,
-                    );
+                    let start = rows.start(row, geometry);
+                    // Unlike `ModeRows::metadata_visible`, a mounted row missing from
+                    // the index counts as hidden here.
+                    let visible = match rows {
+                        ModeRows::Mounted(index) => index
+                            .logical_node(row)
+                            .and_then(|node| index.row_info(node))
+                            .is_some_and(|(visible, _)| visible),
+                        ModeRows::Windowed(state) => {
+                            core_invariant(state.rows.row_info(row)).visible
+                        }
+                    };
                     let extent = if visible {
-                        logical_extent(index, windowed, row, geometry)
+                        rows.extent(row, geometry)
                     } else {
                         0.0
                     };
@@ -299,7 +295,7 @@ impl Renderer {
             match marker {
                 Some(marker) if marker == row => start - padding_start,
                 Some(marker) => {
-                    let extent = logical_extent(index, windowed, marker, geometry);
+                    let extent = ModeRows::of(index, windowed).extent(marker, geometry);
                     let below = start - padding_start - extent;
                     if padding_start + extent < viewport
                         && at(below).is_some_and(|placement| placement.row == marker)
@@ -324,32 +320,18 @@ impl Renderer {
         id: NodeId,
         windowed: Option<&Windowed>,
     ) -> Option<NodeId> {
-        let held =
-            self.focus.scroll_holds.get(&id).and_then(|hold| {
-                let index = self.list_indices.get(id);
-                let count =
-                    windowed.map_or_else(|| row_u32(index.row_count()), |state| state.rows.count());
-                let last = count.checked_sub(1)?;
-                let row = LogicalRow(match hold {
-                    crate::retained::focus::ScrollHold::Index(target) => target.row().min(last),
-                    crate::retained::focus::ScrollHold::End => last,
-                });
-                windowed.map_or_else(
-                    || {
-                        Some(index.logical_node(row).unwrap_or_else(|| {
-                            unreachable!("mounted lists index every logical row")
-                        }))
-                    },
-                    |state| {
-                        state.binding.slot(row).map(|slot| {
-                            state
-                                .binding
-                                .node(slot)
-                                .unwrap_or_else(|| unreachable!("bound slots name mounted nodes"))
-                        })
-                    },
-                )
+        let held = self.focus.scroll_holds.get(&id).and_then(|hold| {
+            let rows = ModeRows::of(self.list_indices.get(id), windowed);
+            let last = rows.count().checked_sub(1)?;
+            let row = LogicalRow(match hold {
+                crate::retained::focus::ScrollHold::Index(target) => target.row().min(last),
+                crate::retained::focus::ScrollHold::End => last,
             });
+            match rows {
+                ModeRows::Mounted(index) => Some(mounted_node(index, row)),
+                ModeRows::Windowed(_) => rows.node(row),
+            }
+        });
         held.or_else(|| list_row_of(tree, id, self.focus.reveal))
     }
 

@@ -3,6 +3,7 @@
 
 use super::admission::{CandidateOrderWork, MAX_ADMITTED_ROWS};
 use super::geometry::{ListGeometry, measured_bounds, row_extent, row_start};
+use super::measured::MeasuredMode;
 use super::*;
 use crate::retained::Renderer;
 use gpui::Window;
@@ -151,12 +152,15 @@ impl Renderer {
         let enclosing = self.lists.placements.enclosing.clone();
         let counters = self.counters;
         let offset = main_axis(self.list_offset(id), geometry.axis);
-        if !geometry.estimated {
-            self.place_fixed_rows(tree, slot, geometry, window.scale_factor(), window);
-        } else if self.lists.windowed.contains_key(&id) {
-            self.place_windowed_rows(tree, slot, geometry, offset, window);
+        if geometry.estimated {
+            let mode = if self.lists.windowed.contains_key(&id) {
+                MeasuredMode::Windowed
+            } else {
+                MeasuredMode::Mounted
+            };
+            self.place_measured_rows(tree, slot, geometry, offset, window, mode);
         } else {
-            self.place_window_rows(tree, slot, geometry, offset, window);
+            self.place_fixed_rows(tree, slot, geometry, window.scale_factor(), window);
         }
         assert!(
             before == snapshot(self),

@@ -3,7 +3,7 @@
     reason = "geometry expectations use exact dyadic/whole-point inputs"
 )]
 use super::admission::{MAX_ADMITTED_ROWS, ROW_COMPUTATIONS_PER_FRAME};
-use super::measured::prioritize_measured_pin;
+use super::measured::prioritize_pin;
 use super::*;
 use crate::application::Surface;
 use crate::tests::{OpenActive, id};
@@ -836,7 +836,7 @@ fn measured_pin_priority_deduplicates_before_cap() {
     let rows = (0..MAX_ADMITTED_ROWS)
         .map(|row| (id(FIRST + row as u64), if row == 0 { 0 } else { 2 }))
         .collect();
-    let candidates = prioritize_measured_pin(rows, Some(pin), Some(focus), true);
+    let candidates = prioritize_pin(rows, Some((pin, 0_u8)), Some(focus), true);
     assert_eq!(candidates.len(), MAX_ADMITTED_ROWS);
     assert_eq!(candidates.first(), Some(&(focus, 0)));
     assert_eq!(candidates.get(1), Some(&(pin, 1)));

@@ -1,24 +1,85 @@
-//! Estimated (measured) mounted lists: budgeted row measurement under the keyed
-//! anchor, the candidate order and placement of ready rows.
+//! Estimated (measured) lists: budgeted row measurement under the keyed anchor, the
+//! per-candidate step and offset correction both modes share, the mounted candidate
+//! order, and placement of ready rows in either mode.
 
 use super::admission::{MAX_ADMITTED_ROWS, Placed, window_key};
 use super::geometry::{
-    ListGeometry, count_points, device_position, list_cross, measured_bounds, row_cross, row_extent,
+    ListGeometry, count_points, device_position, list_cross, measured_bounds, row_cross,
+    row_extent, row_start,
 };
 use super::pass::RowLayout;
 use super::restore::anchor_row;
+use super::windowed_measured::windowed_candidates;
 use super::{
     RowIndex, along, bound_row, core_invariant, list_row_of, list_scroll_mut, main_axis, row_props,
     row_u32,
 };
 use crate::retained::list_anchor::{self as anchor, Position};
-use crate::retained::list_index::{Constraints, ExtentMode, RowMetrics};
+use crate::retained::list_index::{Constraints, ExtentMode, ListRows, RowMetrics};
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
 use dekto_core::{NodeId, NodeIdState, NodeSet, Tree};
 use gpui::Window;
 use std::collections::VecDeque;
+
+/// Where a measured list's rows live: all in its mounted `RowIndex`, or in a windowed
+/// list's logical store (`Windowed`), whose mounted rows the index also holds.
+#[derive(Clone, Copy)]
+pub(super) enum MeasuredMode {
+    Mounted,
+    Windowed,
+}
+
+/// What `Renderer::compute_candidate` did with one admitted candidate row.
+pub(super) enum Computed {
+    /// The row needed no work this phase, or no row computation was left.
+    Skipped,
+    /// The row was realized and laid out at its retained extent.
+    Placed(Slot),
+    /// The row was realized and measured at `extent`, which the index `accepted` or
+    /// rejected.
+    Measured {
+        row: Slot,
+        extent: f64,
+        accepted: bool,
+    },
+}
+
+/// What a measured pass keeps on screen while its measurements change row extents,
+/// in this order: the end when a held `end` scroll keeps it, a held row at its screen
+/// position at the start of the pass, offset 0, or the leading row `position`
+/// captured before the pass with its `old_extent`. One rule for both correction
+/// sites: per accepted row in mounted lists, once per pass over windowed logical
+/// rows.
+pub(super) struct Kept<K> {
+    pub(super) position: Position<K>,
+    pub(super) old_extent: f64,
+    pub(super) offset: f64,
+    pub(super) keeps_end: bool,
+    pub(super) held: Option<(K, f64)>,
+    pub(super) geometry: anchor::Geometry,
+}
+
+impl<K: Copy + PartialEq + std::fmt::Debug> Kept<K> {
+    /// The corrected logical offset over `rows`, after their extents changed;
+    /// unclamped when it keeps a held row.
+    pub(super) fn corrected<R: ListRows<Key = K>>(&self, rows: &R) -> f64 {
+        let geometry = self.geometry;
+        if self.keeps_end {
+            (rows.total(geometry.gap, geometry.padding_start, geometry.padding_end)
+                - geometry.viewport)
+                .max(0.0)
+        } else if let Some((held_row, screen)) = self.held {
+            rows.start(held_row, geometry.gap, geometry.padding_start) - screen
+        } else if self.offset == 0.0 {
+            0.0
+        } else {
+            self.position
+                .measured_offset(rows, geometry, self.old_extent)
+        }
+    }
+}
 
 pub(super) struct MeasuredPlacement {
     pub(super) row: NodeId,
@@ -109,9 +170,16 @@ impl Renderer {
             index.intrinsic_layouts = 0;
         }
         let position = Position::capture(index, anchor_geometry, offset);
-        let old_extent = anchor_row(position)
-            .and_then(|row| index.row_info(row))
-            .map_or(0.0, |(_, extent)| extent);
+        let kept = Kept {
+            position,
+            old_extent: anchor_row(position)
+                .and_then(|row| index.row_info(row))
+                .map_or(0.0, |(_, extent)| extent),
+            offset,
+            keeps_end,
+            held,
+            geometry: anchor_geometry,
+        };
         let mut candidates: VecDeque<_> = self.window_candidates(tree, id, geometry, offset).into();
         let mut measured_any = false;
         let mut processed =
@@ -129,92 +197,62 @@ impl Renderer {
             if !self.lists.row_work.admit(id, row_id) {
                 break;
             }
-            let row_props = row_props(tree, row_id);
-            let effective =
-                crate::retained::overlay::effective(row_props, self.activity(row_id, row_props));
-            let cross = row_cross(geometry, &effective, window.scale_factor());
-            let index = self.list_indices.get_mut(id);
-            let needs_measurement =
-                index.needs_measurement(row_id, cross, self.lists.measurement.frame);
-            let valid = index.measured(row_id);
-            let existing = self.nodes.slot(row_id);
-            let dirty = existing.is_none_or(|row| self.layout.dirty(self.nodes.get(row).layout));
-            if !needs_measurement && (!valid || !dirty) {
-                continue;
-            }
-            if !self.lists.row_work.take() {
-                continue;
-            }
-            #[cfg(test)]
-            {
-                self.lists.row_work.computations.push(row_id);
-            }
-            let row = self.realize_row(tree, row_id, slot);
-            self.convert_styles(tree, window.scale_factor());
-            if needs_measurement {
-                self.list_indices
-                    .get_mut(id)
-                    .attempted(row_id, self.lists.measurement.frame);
-                let measured = self
-                    .layout_row(tree, row, RowLayout::Measure, geometry, window)
-                    .unwrap_or_else(|| unreachable!("intrinsic extent"));
-                let index = self.list_indices.get_mut(id);
-                index.intrinsic_layouts += 1;
-                #[cfg(any(test, feature = "test-support"))]
-                {
-                    self.lists.measurement_work.list_measurements += 1;
-                }
-                if !index.accept_measurement(row_id, measured) {
-                    // A row realized by an earlier pass is still linked in the window;
-                    // releasing its slot there would leave a dangling child.
-                    self.nodes
-                        .get_mut(slot)
-                        .children
-                        .retain(|&child| child != row);
-                    self.release_row(tree, row);
-                    continue;
-                }
-                measured_any = true;
-                let length = index.total(
-                    geometry.gap,
-                    f64::from(geometry.start),
-                    f64::from(geometry.end),
-                );
-                let corrected = if keeps_end {
-                    (length - f64::from(geometry.viewport)).max(0.0)
-                } else if let Some((held_row, screen)) = held {
-                    // `place_logical` below clamps this into the corrected content.
-                    index.start(held_row, geometry.gap, f64::from(geometry.start)) - screen
-                } else if offset == 0.0 {
-                    0.0
-                } else {
-                    position.measured_offset(index, anchor_geometry, old_extent)
-                };
-                let scroll = list_scroll_mut(&mut self.nodes, slot);
-                scroll.clamp_logical(along(
-                    axis,
-                    (length - f64::from(geometry.viewport)).max(0.0),
-                ));
-                scroll.place_logical(along(axis, corrected));
-                if previous_extent.to_bits() != measured.to_bits() {
-                    self.update_sticky(tree, id, geometry, corrected, window.scale_factor());
-                    candidates = self.window_candidates(tree, id, geometry, corrected).into();
-                }
-            } else {
-                let extent = self
+            let retained_extent = |renderer: &Self| {
+                renderer
                     .list_indices
                     .get(id)
                     .row_info(row_id)
                     .unwrap_or_else(|| unreachable!("indexed row"))
-                    .1;
-                self.layout_row(
-                    tree,
+                    .1
+            };
+            let row = match self.compute_candidate(
+                tree,
+                slot,
+                id,
+                row_id,
+                true,
+                geometry,
+                window,
+                retained_extent,
+            ) {
+                Computed::Skipped => continue,
+                Computed::Placed(row) => row,
+                Computed::Measured {
                     row,
-                    RowLayout::Place(0.0),
-                    ListGeometry { extent, ..geometry },
-                    window,
-                );
-            }
+                    accepted: false,
+                    ..
+                } => {
+                    self.reject_row(tree, slot, row);
+                    continue;
+                }
+                Computed::Measured {
+                    row,
+                    extent: measured,
+                    accepted: true,
+                } => {
+                    measured_any = true;
+                    let index = self.list_indices.get(id);
+                    let length = index.total(
+                        geometry.gap,
+                        f64::from(geometry.start),
+                        f64::from(geometry.end),
+                    );
+                    // `place_logical` below clamps a held row's offset into the
+                    // corrected content.
+                    let corrected = kept.corrected(index);
+                    let scroll = list_scroll_mut(&mut self.nodes, slot);
+                    scroll.clamp_logical(along(
+                        axis,
+                        (length - f64::from(geometry.viewport)).max(0.0),
+                    ));
+                    scroll.place_logical(along(axis, corrected));
+                    if previous_extent.to_bits() != measured.to_bits() {
+                        self.update_sticky(tree, id, geometry, corrected, window.scale_factor());
+                        candidates = self.window_candidates(tree, id, geometry, corrected).into();
+                    }
+                    row
+                }
+            };
             // Publish readiness immediately; subsequent phases can discover nested lists.
             if !self.nodes.get(slot).children.contains(&row) {
                 self.nodes.get_mut(slot).children.push(row);
@@ -228,7 +266,97 @@ impl Renderer {
             );
             self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
         }
-        self.place_measured_window(tree, slot, geometry, window);
+        self.place_measured_window(tree, slot, geometry, window, MeasuredMode::Mounted);
+    }
+
+    /// One admitted candidate `candidate` of measured list `list` (laid out in `slot`),
+    /// as both measurement loops compute it. An un-`remembered` row (windowed lists
+    /// only) is invalidated first, so it remeasures. A row whose measurement is still
+    /// valid at its cross size and whose layout is clean needs nothing; otherwise one
+    /// row computation realizes it and either measures it, recording the attempt and
+    /// the index's verdict, or lays it out at `retained_extent`. Linking the row into
+    /// the window, and what follows a verdict, are the caller's.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the measurement pass's own inputs"
+    )]
+    pub(super) fn compute_candidate(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        list: NodeId,
+        candidate: NodeId,
+        remembered: bool,
+        geometry: ListGeometry,
+        window: &Window,
+        retained_extent: impl FnOnce(&Self) -> f64,
+    ) -> Computed {
+        let row_props = row_props(tree, candidate);
+        let effective =
+            crate::retained::overlay::effective(row_props, self.activity(candidate, row_props));
+        let cross = row_cross(geometry, &effective, window.scale_factor());
+        let index = self.list_indices.get_mut(list);
+        if !remembered {
+            index.invalidate(candidate);
+        }
+        let needs_measurement =
+            index.needs_measurement(candidate, cross, self.lists.measurement.frame);
+        let valid = index.measured(candidate);
+        let existing = self.nodes.slot(candidate);
+        let dirty = existing.is_none_or(|row| self.layout.dirty(self.nodes.get(row).layout));
+        if !needs_measurement && (!valid || !dirty) {
+            return Computed::Skipped;
+        }
+        if !self.lists.row_work.take() {
+            return Computed::Skipped;
+        }
+        #[cfg(test)]
+        {
+            self.lists.row_work.computations.push(candidate);
+        }
+        let row = self.realize_row(tree, candidate, slot);
+        self.convert_styles(tree, window.scale_factor());
+        if !needs_measurement {
+            let extent = retained_extent(self);
+            self.layout_row(
+                tree,
+                row,
+                RowLayout::Place(0.0),
+                ListGeometry { extent, ..geometry },
+                window,
+            );
+            return Computed::Placed(row);
+        }
+        self.list_indices
+            .get_mut(list)
+            .attempted(candidate, self.lists.measurement.frame);
+        let extent = self
+            .layout_row(tree, row, RowLayout::Measure, geometry, window)
+            .unwrap_or_else(|| unreachable!("intrinsic extent"));
+        let index = self.list_indices.get_mut(list);
+        index.intrinsic_layouts += 1;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.lists.measurement_work.list_measurements += 1;
+        }
+        let accepted = index.accept_measurement(candidate, extent);
+        Computed::Measured {
+            row,
+            extent,
+            accepted,
+        }
+    }
+
+    /// Unlinks and releases computed `row` of list `slot` after the index rejected its
+    /// measurement (the diagnostic is queued). A row realized by an earlier pass is
+    /// still linked in the window; releasing its slot there would leave a dangling
+    /// child.
+    pub(super) fn reject_row(&mut self, tree: &Tree, slot: Slot, row: Slot) {
+        self.nodes
+            .get_mut(slot)
+            .children
+            .retain(|&child| child != row);
+        self.release_row(tree, row);
     }
 
     /// `measured_candidates`, reused while its inputs are unchanged. Every layout phase
@@ -299,11 +427,12 @@ impl Renderer {
         let candidates = self.candidate_order(tree, id, index, geometry, offset);
         #[cfg(test)]
         self.check_candidate_order(tree, id, geometry, offset, &candidates, walks);
-        prioritize_measured_pin(
+        prioritize_pin(
             candidates,
             index
                 .sticky_placement()
-                .and_then(|placement| placement.node),
+                .and_then(|placement| placement.node)
+                .map(|pin| (pin, 0)),
             self.measurement_destination(tree, id, None),
             self.lists.row_work.sticky_phase,
         )
@@ -395,15 +524,17 @@ impl Renderer {
         candidates
     }
 
-    /// Places list `slot`'s ready rows, unless `PlacementMemo` shows that this pass
-    /// already placed them from the same inputs. Test builds place anyway and assert
-    /// that the skipped placement would have changed nothing.
-    fn place_measured_window(
+    /// Places measured list `slot`'s ready rows (see `place_measured_rows`), unless
+    /// `PlacementMemo` shows that this pass already placed them from the same inputs.
+    /// Test builds place anyway and assert that the skipped placement would have
+    /// changed nothing. `mode` says where the list's rows live.
+    pub(super) fn place_measured_window(
         &mut self,
         tree: &Tree,
         slot: Slot,
         geometry: ListGeometry,
         window: &Window,
+        mode: MeasuredMode,
     ) {
         let id = self.nodes.get(slot).id;
         let offset = main_axis(self.list_offset(id), geometry.axis);
@@ -417,56 +548,98 @@ impl Renderer {
             self.verify_skipped_placement(tree, slot, geometry, window);
             return;
         }
-        let settled = self.place_window_rows(tree, slot, geometry, offset, window);
+        let settled = self.place_measured_rows(tree, slot, geometry, offset, window, mode);
+        // This drops `id`'s own entry, so without inputs (a full admission) there is
+        // nothing left to remove. Recorded after the invalidation, so the next phase
+        // compares against this state.
         self.invalidate_placements(|_| slot);
-        // Recorded after the invalidation, so the next phase compares against this state.
-        match self.placement_inputs(tree, id, geometry, offset) {
-            Some(inputs) => {
-                self.lists
-                    .placements
-                    .placed
-                    .insert(id, Placed { inputs, settled });
-            }
-            None => {
-                self.lists.placements.placed.remove(&id);
-            }
+        if let Some(inputs) = self.placement_inputs(tree, id, geometry, offset) {
+            self.lists
+                .placements
+                .placed
+                .insert(id, Placed { inputs, settled });
         }
     }
 
-    /// Places the ready rows of list `slot` at `offset` and, in the final phase,
-    /// releases the rest. Returns whether the window is settled (see `Placed`).
-    pub(super) fn place_window_rows(
+    /// Places the ready rows of measured list `slot` at `offset`: admitted candidates
+    /// whose measurement is valid (and, in a windowed list, remembered) and whose
+    /// layout is clean. In the final phase the rest are released and a missing ready
+    /// row asks for another frame. Returns whether the window is settled (see
+    /// `Placed`).
+    pub(super) fn place_measured_rows(
         &mut self,
         tree: &Tree,
         slot: Slot,
         geometry: ListGeometry,
         offset: f64,
         window: &Window,
+        mode: MeasuredMode,
     ) -> bool {
         let id = self.nodes.get(slot).id;
-        let candidates = self.window_candidates(tree, id, geometry, offset);
         let mut ready = Vec::new();
         let mut settled = true;
-        for (row_id, _) in candidates {
-            if !self.lists.row_work.admit(id, row_id) {
-                continue;
-            }
-            let index = self.list_indices.get(id);
-            let row = self.nodes.slot(row_id);
-            if index.measured(row_id)
-                && row.is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout))
-            {
-                ready.push(MeasuredPlacement {
-                    row: row_id,
-                    start: index.start(row_id, geometry.gap, f64::from(geometry.start)),
-                    extent: row_extent(index, row_id, geometry),
-                });
-            } else {
-                settled = false;
-                if self.lists.row_phase == self.lists.row_work.final_phase() {
-                    self.lists.measurement.pending = true;
+        match mode {
+            MeasuredMode::Mounted => {
+                let candidates = self.window_candidates(tree, id, geometry, offset);
+                for (row_id, _) in candidates {
+                    if !self.lists.row_work.admit(id, row_id) {
+                        continue;
+                    }
+                    let index = self.list_indices.get(id);
+                    let row = self.nodes.slot(row_id);
+                    if index.measured(row_id)
+                        && row.is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout))
+                    {
+                        ready.push(MeasuredPlacement {
+                            row: row_id,
+                            start: index.start(row_id, geometry.gap, f64::from(geometry.start)),
+                            extent: row_extent(index, row_id, geometry),
+                        });
+                    } else {
+                        settled = false;
+                    }
                 }
             }
+            MeasuredMode::Windowed => {
+                let state = self
+                    .lists
+                    .windowed
+                    .get(&id)
+                    .unwrap_or_else(|| unreachable!("measured windowed list state"));
+                let index = self.list_indices.get(id);
+                let candidates = windowed_candidates(
+                    state,
+                    geometry,
+                    offset,
+                    self.measurement_destination(tree, id, Some(state)),
+                    index
+                        .sticky_placement()
+                        .and_then(|placement| placement.node),
+                    self.lists.row_work.sticky_phase,
+                );
+                for candidate in candidates {
+                    if !self.lists.row_work.admit(id, candidate.id) {
+                        continue;
+                    }
+                    let info = core_invariant(state.rows.row_info(candidate.row));
+                    let laid_out = self
+                        .nodes
+                        .slot(candidate.id)
+                        .is_some_and(|row| !self.layout.dirty(self.nodes.get(row).layout));
+                    if info.remembered && index.measured(candidate.id) && laid_out {
+                        ready.push(MeasuredPlacement {
+                            row: candidate.id,
+                            start: row_start(&state.rows, candidate.row, geometry),
+                            extent: info.extent,
+                        });
+                    } else {
+                        settled = false;
+                    }
+                }
+            }
+        }
+        if !settled && self.lists.row_phase == self.lists.row_work.final_phase() {
+            self.lists.measurement.pending = true;
         }
         if let Some(source) = self.reorder_source(id) {
             self.keep_measured_reorder_source(id, source, geometry, &mut ready);
@@ -608,15 +781,11 @@ fn admitted_order(
                 return None;
             }
             let distance = viewport_distance(index, metrics, geometry, window.offset);
-            let priority = if Some(row) == window.focus_row {
-                0
-            } else if Some(row) == window.anchor {
-                1
-            } else if distance == 0.0 {
-                2
-            } else {
-                3
-            };
+            let priority = phase_priority(
+                Some(row) == window.focus_row,
+                Some(row) == window.anchor,
+                distance,
+            );
             Some(AdmittedKey {
                 row,
                 priority,
@@ -637,28 +806,57 @@ fn admitted_order(
         .collect()
 }
 
+/// One entry of a measured list's candidate order: a row and the layout phase that
+/// computes it. Mounted orders hold `(NodeId, u8)` pairs, the type `RowIndex` caches;
+/// windowed orders hold `WindowedCandidate`s, which also carry the logical row.
+pub(super) trait Candidate: Copy {
+    /// The row's node.
+    fn id(self) -> NodeId;
+    /// The row's phase priority, for `prioritize_pin` to rewrite.
+    fn priority_mut(&mut self) -> &mut u8;
+}
+
+impl Candidate for (NodeId, u8) {
+    #[inline]
+    fn id(self) -> NodeId {
+        self.0
+    }
+
+    #[inline]
+    fn priority_mut(&mut self) -> &mut u8 {
+        &mut self.1
+    }
+}
+
 /// Insert before truncating, so a distant pin cannot be starved by viewport rows.
-/// The separate pin phase preserves surface-wide focus > pin > anchor > viewport
-/// > overscan priority while all five phases share one computation budget.
-pub(super) fn prioritize_measured_pin(
-    mut candidates: Vec<(NodeId, u8)>,
-    pin: Option<NodeId>,
+/// The separate pin phase preserves surface-wide focus > pin > anchor > viewport >
+/// overscan priority while all five phases share one computation budget. `pin` is
+/// the caller's candidate for the active pin, whose priority this sets; a windowed
+/// caller passes one only for a bound, shown, positive pin (`windowed_pin`).
+pub(super) fn prioritize_pin<C: Candidate>(
+    mut candidates: Vec<C>,
+    pin: Option<C>,
     focus: Option<NodeId>,
     sticky_phase: bool,
-) -> Vec<(NodeId, u8)> {
-    for (_, priority) in &mut candidates {
-        if sticky_phase && *priority > 0 {
-            *priority += 1;
+) -> Vec<C> {
+    if sticky_phase {
+        for candidate in &mut candidates {
+            let priority = candidate.priority_mut();
+            if *priority > 0 {
+                *priority += 1;
+            }
         }
     }
-    if let Some(pin) = pin {
-        candidates.retain(|&(row, _)| row != pin);
+    if let Some(mut pin) = pin {
+        let id = pin.id();
+        candidates.retain(|candidate| candidate.id() != id);
         let position = usize::from(
             candidates
                 .first()
-                .is_some_and(|&(row, _)| Some(row) == focus),
+                .is_some_and(|candidate| Some(candidate.id()) == focus),
         );
-        candidates.insert(position, (pin, u8::from(Some(pin) != focus)));
+        *pin.priority_mut() = u8::from(Some(id) != focus);
+        candidates.insert(position, pin);
         candidates.truncate(MAX_ADMITTED_ROWS);
     }
     candidates
@@ -679,9 +877,32 @@ fn viewport_distance(
         ),
         ExtentMode::Estimated(_) => (metrics.start, metrics.extent),
     };
+    outside_viewport(start, extent, offset, f64::from(geometry.viewport))
+}
+
+/// How far a row at logical `start` with `extent` lies outside a `viewport` at
+/// `offset`, zero when it intersects it. Both candidate orders rank by it.
+#[inline]
+pub(super) fn outside_viewport(start: f64, extent: f64, offset: f64, viewport: f64) -> f64 {
     (offset - (start + extent))
-        .max(start - offset - f64::from(geometry.viewport))
+        .max(start - offset - viewport)
         .max(0.0)
+}
+
+/// The layout phase of a candidate before the sticky pin phase is inserted
+/// (`prioritize_pin`): 0 for the focus destination, 1 for the leading anchor row, 2
+/// inside the viewport, 3 in overscan. Both candidate orders rank by it.
+#[inline]
+pub(super) fn phase_priority(focus: bool, anchor: bool, distance: f64) -> u8 {
+    if focus {
+        0
+    } else if anchor {
+        1
+    } else if distance == 0.0 {
+        2
+    } else {
+        3
+    }
 }
 
 /// One admitted row's sort key; see `admitted_order`.

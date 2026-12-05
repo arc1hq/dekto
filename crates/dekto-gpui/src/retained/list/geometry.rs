@@ -2,7 +2,7 @@
 //! and the renderer's lookups of a list's box, offset and mounted row positions.
 
 use super::windowed::Windowed;
-use super::{RowIndex, bound_row, row_u32};
+use super::{RowIndex, bound_row, core_invariant, row_u32};
 use crate::retained::layout::{self};
 use crate::retained::list_index::{ExtentMode, ListRows};
 use crate::retained::list_logical::LogicalRow;
@@ -232,40 +232,118 @@ pub(super) fn row_extent<R: ListRows>(index: &R, row: R::Key, geometry: ListGeom
     }
 }
 
-/// Natural start of logical `row`, mounted or not; metadata rows are validated.
-pub(super) fn logical_start(
-    index: &RowIndex,
-    windowed: Option<&Windowed>,
-    row: LogicalRow,
-    geometry: ListGeometry,
-) -> f64 {
-    windowed.map_or_else(
-        || {
-            let node = index
-                .logical_node(row)
-                .unwrap_or_else(|| unreachable!("mounted lists index every logical row"));
-            row_start(index, node, geometry)
-        },
-        |state| row_start(&state.rows, row, geometry),
-    )
+/// Where one list's logical rows live: in its mounted `RowIndex`, which holds every
+/// logical row at its core position, or in a windowed list's logical store, which
+/// holds every row, mounted or not. The one place a logical-row query picks the store
+/// for the list's mode; each method is one match, the branch the callers' own
+/// `Option<&Windowed>` tests used to take.
+#[derive(Clone, Copy)]
+pub(super) enum ModeRows<'a> {
+    Mounted(&'a RowIndex),
+    Windowed(&'a Windowed),
 }
 
-/// Layout extent of logical `row`, mounted or not (remembered or estimated if not).
-pub(super) fn logical_extent(
-    index: &RowIndex,
-    windowed: Option<&Windowed>,
-    row: LogicalRow,
-    geometry: ListGeometry,
-) -> f64 {
-    windowed.map_or_else(
-        || {
-            let node = index
+impl<'a> ModeRows<'a> {
+    /// The store of a list whose index is `index` and whose windowed state, when it has
+    /// one, is `windowed`.
+    pub(super) fn of(index: &'a RowIndex, windowed: Option<&'a Windowed>) -> Self {
+        windowed.map_or(Self::Mounted(index), Self::Windowed)
+    }
+
+    /// Natural start of logical `row`, mounted or not; metadata rows are validated.
+    pub(super) fn start(self, row: LogicalRow, geometry: ListGeometry) -> f64 {
+        match self {
+            Self::Mounted(index) => row_start(index, mounted_node(index, row), geometry),
+            Self::Windowed(state) => row_start(&state.rows, row, geometry),
+        }
+    }
+
+    /// Layout extent of logical `row`, mounted or not (remembered or estimated if not).
+    pub(super) fn extent(self, row: LogicalRow, geometry: ListGeometry) -> f64 {
+        match self {
+            Self::Mounted(index) => row_extent(index, mounted_node(index, row), geometry),
+            Self::Windowed(state) => row_extent(&state.rows, row, geometry),
+        }
+    }
+
+    /// Natural start of mounted direct row `row`: logical in a windowed list, whose
+    /// remembered extents outlive the mounted index's, else from the index.
+    pub(super) fn node_start(self, row: NodeId, geometry: ListGeometry) -> f64 {
+        match self {
+            Self::Mounted(index) => row_start(index, row, geometry),
+            Self::Windowed(state) => row_start(&state.rows, bound_row(state, row), geometry),
+        }
+    }
+
+    /// Layout extent of mounted direct row `row`, from the same store as `node_start`.
+    pub(super) fn node_extent(self, row: NodeId, geometry: ListGeometry) -> f64 {
+        match self {
+            Self::Mounted(index) => row_extent(index, row, geometry),
+            Self::Windowed(state) => row_extent(&state.rows, bound_row(state, row), geometry),
+        }
+    }
+
+    /// Logical rows of the list, shown or hidden.
+    pub(super) fn count(self) -> u32 {
+        match self {
+            Self::Mounted(index) => row_u32(index.row_count()),
+            Self::Windowed(state) => state.rows.count(),
+        }
+    }
+
+    /// First positive logical row whose end is strictly after `point`, as
+    /// [`ListRows::seek`] selects it, or `None` after all rows.
+    pub(super) fn seek(self, point: f64, geometry: ListGeometry) -> Option<LogicalRow> {
+        match self {
+            Self::Mounted(index) => index
+                .seek(point, geometry.gap, f64::from(geometry.start))
+                .map(|node| {
+                    index
+                        .core_position(node)
+                        .unwrap_or_else(|| unreachable!("seek names an indexed row"))
+                })
+                .map(|position| LogicalRow(row_u32(position))),
+            Self::Windowed(state) => {
+                state
+                    .rows
+                    .seek(point, geometry.gap, f64::from(geometry.start))
+            }
+        }
+    }
+
+    /// The node mounted at logical `row`, which the list holds: always one in a
+    /// mounted list, `None` for an unmounted row of a windowed list.
+    pub(super) fn node(self, row: LogicalRow) -> Option<NodeId> {
+        match self {
+            Self::Mounted(index) => index.logical_node(row),
+            Self::Windowed(state) => state.binding.slot(row).map(|slot| {
+                state
+                    .binding
+                    .node(slot)
+                    .unwrap_or_else(|| unreachable!("bound slots name mounted nodes"))
+            }),
+        }
+    }
+
+    /// Whether row-metadata row `row` is shown, for `StickyState::synchronize_visibility`.
+    /// Core validates a windowed list's metadata against its logical rows; a mounted
+    /// list's metadata row past its children counts as shown.
+    pub(super) fn metadata_visible(self, row: LogicalRow) -> bool {
+        match self {
+            Self::Mounted(index) => index
                 .logical_node(row)
-                .unwrap_or_else(|| unreachable!("mounted lists index every logical row"));
-            row_extent(index, node, geometry)
-        },
-        |state| row_extent(&state.rows, row, geometry),
-    )
+                .and_then(|id| index.row_info(id))
+                .is_none_or(|info| info.0),
+            Self::Windowed(state) => core_invariant(state.rows.row_info(row)).visible,
+        }
+    }
+}
+
+/// The node of logical `row` of a mounted list, which indexes every logical row.
+pub(super) fn mounted_node(index: &RowIndex, row: LogicalRow) -> NodeId {
+    index
+        .logical_node(row)
+        .unwrap_or_else(|| unreachable!("mounted lists index every logical row"))
 }
 
 pub(super) fn measured_bounds(
@@ -375,6 +453,8 @@ impl Renderer {
             .map_or(LogicalAxes::ZERO, |scroll| scroll.logical_offset())
     }
 
+    /// Natural start of mounted direct `row` of `list`, whose index is `index`; see
+    /// `ModeRows::node_start`.
     pub(super) fn mounted_row_start(
         &self,
         list: NodeId,
@@ -382,10 +462,7 @@ impl Renderer {
         index: &RowIndex,
         geometry: ListGeometry,
     ) -> f64 {
-        self.lists.windowed.get(&list).map_or_else(
-            || row_start(index, row, geometry),
-            |state| row_start(&state.rows, bound_row(state, row), geometry),
-        )
+        ModeRows::of(index, self.lists.windowed.get(&list)).node_start(row, geometry)
     }
 
     /// Layout extent of mounted direct `row` of `list`: logical in a windowed list,
@@ -397,10 +474,7 @@ impl Renderer {
         index: &RowIndex,
         geometry: ListGeometry,
     ) -> f64 {
-        self.lists.windowed.get(&list).map_or_else(
-            || row_extent(index, row, geometry),
-            |state| row_extent(&state.rows, bound_row(state, row), geometry),
-        )
+        ModeRows::of(index, self.lists.windowed.get(&list)).node_extent(row, geometry)
     }
 
     /// Logical row of mounted direct row `row` of list `list`: its binding in a
