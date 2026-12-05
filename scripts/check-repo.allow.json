@@ -11,7 +11,7 @@
     "crates/dekto-gpui/src/tests/list.rs": 6564,
     "crates/dekto-gpui/src/tests/popover.rs": 2960,
     "crates/dekto-gpui/src/tests/reorder.rs": 2822,
-    "crates/dekto-js/src/decode.rs": 3909,
+    "crates/dekto-js/src/decode.rs": 3738,
     "crates/dekto-js/src/tests/decode.rs": 2437
   },
   "duplicates": [],

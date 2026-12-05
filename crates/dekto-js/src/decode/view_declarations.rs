@@ -1,66 +1,49 @@
 //! The rare View declarations and their patches: `split` through `table_cell`,
 //! `chevron`, `focus_entry` and the toolbar overflow role (v58).
 use super::{
-    At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, boolean, fail, focus_entry,
-    list_integer, props_patch, text, view,
+    At, Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean,
+    fail, focus_entry, list_integer, props_patch, text, view,
 };
 use dekto_core::{Props, PropsPatch, Toolbar, ToolbarPriority};
-use rquickjs::{Object, Value};
+use rquickjs::Value;
 
 impl Decoder<'_> {
     /// Decodes the rare View declarations: `split` through `table_cell`, `chevron`,
     /// `focus_entry` and `toolbar`.
     pub(super) fn view_declarations(
         &self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
         props: &mut Props,
     ) -> Result<(), DecodeError> {
-        if present.has(view::split) {
-            props.split = Some(
-                self.split(self.get(object, &self.keys.split)?)
-                    .field("split")?,
-            );
+        if let Some(split) = object.optional(view::field::split, |value| self.split(value))? {
+            props.split = Some(split);
         }
-        if present.has(view::split_pane) {
-            props.split_pane = Some(
-                self.split_pane(self.get(object, &self.keys.split_pane)?)
-                    .field("split_pane")?,
-            );
+        if let Some(pane) =
+            object.optional(view::field::split_pane, |value| self.split_pane(value))?
+        {
+            props.split_pane = Some(pane);
         }
-        if present.has(view::outline_row) {
-            props.outline_row = Some(
-                self.outline_row(self.get(object, &self.keys.outline_row)?)
-                    .field("outline_row")?,
-            );
+        if let Some(row) =
+            object.optional(view::field::outline_row, |value| self.outline_row(value))?
+        {
+            props.outline_row = Some(row);
         }
-        if present.has(view::table) {
-            props.table = Some(
-                self.table(self.get(object, &self.keys.table)?)
-                    .field("table")?,
-            );
+        if let Some(table) = object.optional(view::field::table, |value| self.table(value))? {
+            props.table = Some(table);
         }
-        if present.has(view::table_cell) {
-            props.table_cell = Some(
-                self.table_cell(self.get(object, &self.keys.table_cell)?)
-                    .field("table_cell")?,
-            );
+        if let Some(cell) =
+            object.optional(view::field::table_cell, |value| self.table_cell(value))?
+        {
+            props.table_cell = Some(cell);
         }
-        if present.has(view::chevron) {
-            props.chevron = Some(
-                self.chevron(self.get(object, &self.keys.chevron)?)
-                    .field("chevron")?,
-            );
+        if let Some(chevron) = object.optional(view::field::chevron, |value| self.chevron(value))? {
+            props.chevron = Some(chevron);
         }
-        if present.has(view::focus_entry) {
-            props.focus_entry =
-                Some(focus_entry(self.get(object, &self.keys.focus_entry)?).field("focus_entry")?);
+        if let Some(entry) = object.optional(view::field::focus_entry, focus_entry)? {
+            props.focus_entry = Some(entry);
         }
-        if present.has(view::toolbar) {
-            props.toolbar = Some(
-                self.toolbar(self.get(object, &self.keys.toolbar)?)
-                    .field("toolbar")?,
-            );
+        if let Some(toolbar) = object.optional(view::field::toolbar, |value| self.toolbar(value))? {
+            props.toolbar = Some(toolbar);
         }
         Ok(())
     }
@@ -68,11 +51,10 @@ impl Decoder<'_> {
     fn table(&self, value: Value<'_>) -> Result<dekto_core::Table, DecodeError> {
         scan_list! { table { alternating } }
 
-        let (object, present) = self.scan(value, &table::keys(self.keys))?;
+        let object = self.scanned(value, &table::keys(self.keys))?;
         let mut table = dekto_core::Table::default();
-        if present.has(table::alternating) {
-            table.alternating =
-                boolean(self.get(&object, &self.keys.alternating)?).field("alternating")?;
+        if let Some(alternating) = object.optional(table::field::alternating, boolean)? {
+            table.alternating = alternating;
         }
         Ok(table)
     }
@@ -91,26 +73,14 @@ impl Decoder<'_> {
     fn chevron(&self, value: Value<'_>) -> Result<dekto_core::Chevron, DecodeError> {
         scan_list! { chevron { direction, color, inactive_color } }
 
-        let (object, present) = self.scan(value, &chevron::keys(self.keys))?;
-        if present.lacks(chevron::color) {
-            return Err(fail(Reason::MissingField)).field("color");
-        }
-        let direction = if present.has(chevron::direction) {
-            chevron_direction(self.get(&object, &self.keys.direction)?).field("direction")?
-        } else {
-            dekto_core::ChevronDirection::Down
-        };
-        let color = self
-            .color(self.get(&object, &self.keys.color)?)
-            .field("color")?;
-        let inactive_color = if present.has(chevron::inactive_color) {
-            Some(
-                self.color(self.get(&object, &self.keys.inactive_color)?)
-                    .field("inactive_color")?,
-            )
-        } else {
-            None
-        };
+        let object = self.scanned(value, &chevron::keys(self.keys))?;
+        object.require(chevron::field::color)?;
+        let direction = object
+            .optional(chevron::field::direction, chevron_direction)?
+            .unwrap_or(dekto_core::ChevronDirection::Down);
+        let color = object.required(chevron::field::color, |value| self.color(value))?;
+        let inactive_color =
+            object.optional(chevron::field::inactive_color, |value| self.color(value))?;
         Ok(dekto_core::Chevron {
             direction,
             color,
@@ -122,68 +92,64 @@ impl Decoder<'_> {
     /// `table`, `table_cell`, `chevron`, `focus_entry` and `toolbar`.
     pub(super) fn view_declarations_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
         result: &mut PropsPatch,
     ) -> Result<(), DecodeError> {
-        if present.has(props_patch::split) {
-            result.split = self
-                .patch(self.get(object, &self.keys.split)?, |decoder, value| {
-                    decoder.split(value)
-                })
-                .field("split")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::split, |decoder, value| {
+                decoder.split(value)
+            })?
+        {
+            result.split = patch;
         }
-        if present.has(props_patch::split_pane) {
-            result.split_pane = self
-                .patch(
-                    self.get(object, &self.keys.split_pane)?,
-                    |decoder, value| decoder.split_pane(value),
-                )
-                .field("split_pane")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::split_pane, |decoder, value| {
+                decoder.split_pane(value)
+            })?
+        {
+            result.split_pane = patch;
         }
-        if present.has(props_patch::outline_row) {
-            result.outline_row = self
-                .patch(
-                    self.get(object, &self.keys.outline_row)?,
-                    |decoder, value| decoder.outline_row(value),
-                )
-                .field("outline_row")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::outline_row, |decoder, value| {
+                decoder.outline_row(value)
+            })?
+        {
+            result.outline_row = patch;
         }
-        if present.has(props_patch::table) {
-            result.table = self
-                .patch(self.get(object, &self.keys.table)?, |decoder, value| {
-                    decoder.table(value)
-                })
-                .field("table")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::table, |decoder, value| {
+                decoder.table(value)
+            })?
+        {
+            result.table = patch;
         }
-        if present.has(props_patch::table_cell) {
-            result.table_cell = self
-                .patch(
-                    self.get(object, &self.keys.table_cell)?,
-                    |decoder, value| decoder.table_cell(value),
-                )
-                .field("table_cell")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::table_cell, |decoder, value| {
+                decoder.table_cell(value)
+            })?
+        {
+            result.table_cell = patch;
         }
-        if present.has(props_patch::chevron) {
-            result.chevron = self
-                .patch(self.get(object, &self.keys.chevron)?, |decoder, value| {
-                    decoder.chevron(value)
-                })
-                .field("chevron")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::chevron, |decoder, value| {
+                decoder.chevron(value)
+            })?
+        {
+            result.chevron = patch;
         }
-        if present.has(props_patch::focus_entry) {
-            result.focus_entry = self
-                .patch(self.get(object, &self.keys.focus_entry)?, |_, value| {
-                    focus_entry(value)
-                })
-                .field("focus_entry")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::focus_entry, |_, value| {
+                focus_entry(value)
+            })?
+        {
+            result.focus_entry = patch;
         }
-        if present.has(props_patch::toolbar) {
-            result.toolbar = self
-                .patch(self.get(object, &self.keys.toolbar)?, |decoder, value| {
-                    decoder.toolbar(value)
-                })
-                .field("toolbar")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::toolbar, |decoder, value| {
+                decoder.toolbar(value)
+            })?
+        {
+            result.toolbar = patch;
         }
         Ok(())
     }
@@ -218,12 +184,10 @@ impl Decoder<'_> {
     fn toolbar_item(&self, value: Value<'_>) -> Result<Toolbar, DecodeError> {
         scan_list! { toolbar_item { priority } }
 
-        let (object, present) = self.scan(value, &toolbar_item::keys(self.keys))?;
-        let priority = if present.has(toolbar_item::priority) {
-            toolbar_priority(self.get(&object, &self.keys.priority)?).field("priority")?
-        } else {
-            ToolbarPriority::Standard
-        };
+        let object = self.scanned(value, &toolbar_item::keys(self.keys))?;
+        let priority = object
+            .optional(toolbar_item::field::priority, toolbar_priority)?
+            .unwrap_or(ToolbarPriority::Standard);
         Ok(Toolbar::Item { priority })
     }
 }

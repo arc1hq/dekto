@@ -79,11 +79,6 @@ impl Presence {
         Self(self.0 & keys.0)
     }
 
-    /// The present keys that are not in `keys`.
-    const fn without(self, keys: Self) -> Self {
-        Self(self.0 & !keys.0)
-    }
-
     /// How many keys are present.
     const fn count(self) -> u32 {
         self.0.count_ones()
@@ -91,13 +86,15 @@ impl Presence {
 }
 
 /// Declares the scan list of one object shape: a module holding its keys in scan order
-/// (`keys`, the slice `scan` takes) and one `Presence` constant per key, named after
-/// it, whose bit is the key's place in the list. Both come from the one list, so
-/// inserting a key cannot re-map another key's bit. A repeated key is a duplicate
-/// definition and a list wider than the mask fails const evaluation, so no two keys
-/// share a bit. `name: prefix { .. }` also checks at compile time that the list begins
-/// with every key of `prefix` in the same order, so code shared between shapes may
-/// test the prefix's bits on this list's presence.
+/// (`keys`, the slice `scan` takes), one `Presence` constant per key, named after it,
+/// whose bit is the key's place in the list, and in its `field` module one `Field`
+/// per key, under the same name, that pairs the bit with the key's atom and its name.
+/// All come from the one list, so inserting a key cannot re-map another key's bit and
+/// no `Field` can pair one key's bit with another key's atom or name. A repeated key
+/// is a duplicate definition and a list wider than the mask fails const evaluation, so
+/// no two keys share a bit. `name: prefix { .. }` also checks at compile time that the
+/// list begins with every key of `prefix` in the same order, so code shared between
+/// shapes may test the prefix's bits on this list's presence.
 macro_rules! scan_list {
     ($name:ident $(: $prefix:ident)? { $($key:ident),+ $(,)? }) => {
         mod $name {
@@ -135,6 +132,24 @@ macro_rules! scan_list {
                 pub(super) const $key: Presence = Presence::at(Place::$key as u32);
             )+
 
+            /// Each key as a `Field`, for the readers on `Scanned` and `patch_field`.
+            pub(super) mod field {
+                use super::super::{Field, Keys};
+
+                $(
+                    #[allow(
+                        non_upper_case_globals,
+                        reason = "a field is named after its wire key"
+                    )]
+                    #[allow(dead_code, reason = "not every key is read through its field")]
+                    pub(in super::super) const $key: Field = Field {
+                        bit: super::$key,
+                        atom: |keys: &Keys| &keys.$key,
+                        name: stringify!($key),
+                    };
+                )+
+            }
+
             /// The interned keys, in scan order, for `scan`.
             #[allow(dead_code, reason = "a list that only serves as a prefix is never scanned")]
             pub(super) fn keys(keys: &Keys) -> [&Persistent<Atom<'static>>; NAMES.len()] {
@@ -142,6 +157,97 @@ macro_rules! scan_list {
             }
         }
     };
+}
+
+/// One key of one scan list, as `scan_list!` declares it in the list's `field` module:
+/// its presence bit in that list, its interned atom and its name in an error path.
+/// All three come from the key's one spelling in the list, so a read through a `Field`
+/// cannot test one key's bit, read another key or report a third.
+#[derive(Clone, Copy)]
+struct Field {
+    bit: Presence,
+    atom: fn(&Keys) -> &Persistent<Atom<'static>>,
+    name: &'static str,
+}
+
+/// An object scanned against one list, with the keys of that list it carries. It
+/// holds the interned keys rather than the decoder, so a decode closure may borrow the
+/// decoder mutably while it reads.
+struct Scanned<'keys, 'js> {
+    keys: &'keys Keys,
+    object: Object<'js>,
+    present: Presence,
+}
+
+impl<'js> Scanned<'_, 'js> {
+    /// Decodes `field` whether or not the object carries it; an absent key reads as
+    /// `undefined`. A read that throws already names the key, and `decode`'s error is
+    /// placed under it.
+    #[inline]
+    fn required<T>(
+        &self,
+        field: Field,
+        decode: impl FnOnce(Value<'js>) -> Result<T, DecodeError>,
+    ) -> Result<T, DecodeError> {
+        decode(self.value(field)?).field(field.name)
+    }
+
+    /// `None` without reading when the object lacks `field`; otherwise `required`. It
+    /// never writes a default, so a caller keeps whatever its target held.
+    ///
+    /// Most keys of a shape are absent, so the absent path must cost nothing. Left to
+    /// the inliner, the large generic bodies stayed out of line and each absent key
+    /// cost a call, which made decoding a View about 10% slower in `benches/host.rs`.
+    /// For the same reason a caller stores into an existing field only on `Some`:
+    /// storing each absent key's `None` cost a View about 4%.
+    #[expect(
+        clippy::inline_always,
+        reason = "keeps the absent-key test at each call site"
+    )]
+    #[inline(always)]
+    fn optional<T>(
+        &self,
+        field: Field,
+        decode: impl FnOnce(Value<'js>) -> Result<T, DecodeError>,
+    ) -> Result<Option<T>, DecodeError> {
+        if self.present.lacks(field.bit) {
+            return Ok(None);
+        }
+        self.required(field, decode).map(Some)
+    }
+
+    /// Fails with a missing-field error at `field` when the object lacks it.
+    fn require(&self, field: Field) -> Result<(), DecodeError> {
+        if self.present.lacks(field.bit) {
+            return Err(fail(Reason::MissingField)).field(field.name);
+        }
+        Ok(())
+    }
+
+    /// Reads `field`; a read that throws is placed under the key.
+    #[inline]
+    fn value(&self, field: Field) -> Result<Value<'js>, DecodeError> {
+        read(&self.object, (field.atom)(self.keys)).map_err(|error| unread(error, field.name))
+    }
+}
+
+/// Reads `key` of `object` through the engine.
+#[inline]
+fn read<'js>(
+    object: &Object<'js>,
+    key: &Persistent<Atom<'static>>,
+) -> rquickjs::Result<Value<'js>> {
+    key.clone()
+        .restore(object.ctx())
+        .and_then(|atom| object.get(atom))
+}
+
+/// The error of a read that threw, at the key it read.
+#[cold]
+fn unread(error: rquickjs::Error, name: &'static str) -> DecodeError {
+    let mut error = engine(error);
+    error.path.push(Segment::Field(name));
+    error
 }
 
 // Declared after `scan_list!`, which the style and declaration decoders use.
@@ -829,6 +935,32 @@ fn unknown_name(atom: &Atom<'_>) -> Result<String, DecodeError> {
     Ok(name)
 }
 
+impl<'keys> Decoder<'keys> {
+    /// `scan`, keeping the result for reads through `Field`s. The result borrows the
+    /// interned keys, not the decoder.
+    fn scanned<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Scanned<'keys, 'js>, DecodeError> {
+        self.scanned_object(object(value)?, allowed)
+    }
+
+    /// `scan_object`, keeping the result for reads through `Field`s.
+    fn scanned_object<'js>(
+        &self,
+        object: Object<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Scanned<'keys, 'js>, DecodeError> {
+        let (object, present) = self.scan_object(object, allowed)?;
+        Ok(Scanned {
+            keys: self.keys,
+            object,
+            present,
+        })
+    }
+}
+
 impl Decoder<'_> {
     /// Reads `key` of `object`. A read that throws already names the key, so callers name
     /// the key only of what they decode from the value.
@@ -837,18 +969,7 @@ impl Decoder<'_> {
         object: &Object<'js>,
         key: &Persistent<Atom<'static>>,
     ) -> Result<Value<'js>, DecodeError> {
-        key.clone()
-            .restore(object.ctx())
-            .and_then(|atom| object.get(atom))
-            .map_err(|error| self.unread(key, error))
-    }
-
-    /// The error of a read that threw, at the key it read.
-    #[cold]
-    fn unread(&self, key: &Persistent<Atom<'static>>, error: rquickjs::Error) -> DecodeError {
-        let mut error = engine(error);
-        error.path.push(Segment::Field(self.keys.name(key)));
-        error
+        read(object, key).map_err(|error| unread(error, self.keys.name(key)))
     }
 
     /// Reads one element of `array`, below its checked length. Like `get`, a read that
@@ -1213,46 +1334,41 @@ impl Decoder<'_> {
             .union(menu_items::shortcut)
             .union(menu_items::checked)
             .union(menu_items::disabled);
-        let (object, present) = self.scan(value, &menu_items::keys(self.keys))?;
+        let object = self.scanned(value, &menu_items::keys(self.keys))?;
+        let present = object.present;
         if present == menu_items::role {
             Ok(MenuItem::Role {
-                role: menu_role(self.get(&object, &self.keys.role)?).field("role")?,
+                role: object.required(menu_items::field::role, menu_role)?,
             })
         } else if present == menu_items::separator {
-            true_only(self.get(&object, &self.keys.separator)?).field("separator")?;
+            object.required(menu_items::field::separator, true_only)?;
             Ok(MenuItem::Separator {
                 separator: dekto_core::MenuSeparator,
             })
         } else if present == menu_items::label.union(menu_items::items) {
             Ok(MenuItem::Submenu {
-                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
-                    .field("label")?,
-                items: self
-                    .menu_items(
-                        self.get(&object, &self.keys.items)?,
-                        depth + 1,
-                        count,
-                        label_bytes,
-                    )
-                    .field("items")?,
+                label: object.required(menu_items::field::label, |value| {
+                    menu_label(value, label_bytes)
+                })?,
+                items: object.required(menu_items::field::items, |value| {
+                    self.menu_items(value, depth + 1, count, label_bytes)
+                })?,
             })
         } else if present.has_all(COMMAND_REQUIRED) && present.only(COMMAND) {
             Ok(MenuItem::Command {
-                item: menu_item_token(self.get(&object, &self.keys.item)?).field("item")?,
-                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
-                    .field("label")?,
-                shortcut: if present.has(menu_items::shortcut) {
-                    Some(
-                        self.menu_shortcut(self.get(&object, &self.keys.shortcut)?)
-                            .field("shortcut")?,
-                    )
-                } else {
-                    None
-                },
-                checked: present.has(menu_items::checked)
-                    && boolean(self.get(&object, &self.keys.checked)?).field("checked")?,
-                disabled: present.has(menu_items::disabled)
-                    && boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?,
+                item: object.required(menu_items::field::item, menu_item_token)?,
+                label: object.required(menu_items::field::label, |value| {
+                    menu_label(value, label_bytes)
+                })?,
+                shortcut: object.optional(menu_items::field::shortcut, |value| {
+                    self.menu_shortcut(value)
+                })?,
+                checked: object
+                    .optional(menu_items::field::checked, boolean)?
+                    .unwrap_or(false),
+                disabled: object
+                    .optional(menu_items::field::disabled, boolean)?
+                    .unwrap_or(false),
             })
         } else {
             Err(fail(Reason::VariantCount))
@@ -1286,24 +1402,21 @@ impl Decoder<'_> {
             .union(scroll_list::offset)
             .union(scroll_list::end);
         const VIEW: Presence = scroll_list::view_position.union(scroll_list::view_offset);
-        let (object, present) = self.scan_object(object, &scroll_list::keys(self.keys))?;
-        let target_id = id(self.get(&object, &self.keys.id)?).field("id")?;
+        let object = self.scanned_object(object, &scroll_list::keys(self.keys))?;
+        let present = object.present;
+        let target_id = object.required(scroll_list::field::id, id)?;
         let targets = present.intersection(TARGETS);
         if targets.count() != 1 || (targets != scroll_list::index && present.has(VIEW)) {
             return Err(fail(Reason::VariantCount));
         }
         let target = if targets == scroll_list::index {
-            let row = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
-            let position = if present.has(scroll_list::view_position) {
-                number(self.get(&object, &self.keys.view_position)?).field("view_position")?
-            } else {
-                0.0
-            };
-            let offset = if present.has(scroll_list::view_offset) {
-                number(self.get(&object, &self.keys.view_offset)?).field("view_offset")?
-            } else {
-                0.0
-            };
+            let row = object.required(scroll_list::field::index, list_integer)?;
+            let position = object
+                .optional(scroll_list::field::view_position, number)?
+                .unwrap_or(0.0);
+            let offset = object
+                .optional(scroll_list::field::view_offset, number)?
+                .unwrap_or(0.0);
             let target = dekto_core::IndexTarget::new(row, position, offset)
                 .map_err(|error| fail(error.into()));
             let field = match &target {
@@ -1319,17 +1432,21 @@ impl Decoder<'_> {
             };
             dekto_core::ScrollTarget::Index(target.field(field)?)
         } else if targets == scroll_list::offset {
-            dekto_core::ScrollTarget::Offset(
-                dekto_core::ScrollOffset::new(
-                    number(self.get(&object, &self.keys.offset)?).field("offset")?,
-                )
-                .map_err(|error| fail(error.into()))
-                .field("offset")?,
-            )
+            dekto_core::ScrollTarget::Offset(object.required(
+                scroll_list::field::offset,
+                |value| {
+                    dekto_core::ScrollOffset::new(number(value)?)
+                        .map_err(|error| fail(error.into()))
+                },
+            )?)
         } else {
-            if !boolean(self.get(&object, &self.keys.end)?).field("end")? {
-                return Err(fail(Reason::VariantCount)).field("end");
-            }
+            object.required(scroll_list::field::end, |value| {
+                if boolean(value)? {
+                    Ok(())
+                } else {
+                    Err(fail(Reason::VariantCount))
+                }
+            })?;
             dekto_core::ScrollTarget::End
         };
         Ok(Op::ScrollList(dekto_core::ListScroll {
@@ -1343,47 +1460,43 @@ impl Decoder<'_> {
     fn list_rows(&self, object: Object<'_>) -> Result<Op, DecodeError> {
         scan_list! { list_rows { op, id, revision, count, mounted, splices } }
 
-        let (object, present) = self.scan_object(object, &list_rows::keys(self.keys))?;
-        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let revision = integer(self.get(&object, &self.keys.revision)?).field("revision")?;
-        let count = list_integer(self.get(&object, &self.keys.count)?).field("count")?;
-        if count > dekto_core::MAX_LIST_COUNT {
-            return Err(fail(Reason::Range(ValueError::ListRows))).field("count");
-        }
-        let (array, length) = self
-            .array(
-                self.get(&object, &self.keys.mounted)?,
-                dekto_core::MAX_LIST_RUNS,
-            )
-            .field("mounted")?;
-        let mut mounted = Vec::with_capacity(length);
-        for index in 0..length {
-            mounted.push(
-                self.element(&array, index)
-                    .and_then(|value| self.list_run(value).index(index))
-                    .field("mounted")?,
-            );
-        }
-        let mut splices = Vec::new();
-        if present.has(list_rows::splices) {
-            let (array, length) = self
-                .array(
-                    self.get(&object, &self.keys.splices)?,
-                    dekto_core::MAX_LIST_SPLICES,
-                )
-                .field("splices")?;
-            if length == 0 {
-                return Err(fail(Reason::Range(ValueError::ListRows))).field("splices");
+        let object = self.scanned_object(object, &list_rows::keys(self.keys))?;
+        let target = object.required(list_rows::field::id, id)?;
+        let revision = object.required(list_rows::field::revision, integer)?;
+        let count = object.required(list_rows::field::count, |value| {
+            let count = list_integer(value)?;
+            if count > dekto_core::MAX_LIST_COUNT {
+                return Err(fail(Reason::Range(ValueError::ListRows)));
             }
-            splices.reserve(length);
+            Ok(count)
+        })?;
+        let mounted = object.required(list_rows::field::mounted, |value| {
+            let (array, length) = self.array(value, dekto_core::MAX_LIST_RUNS)?;
+            let mut mounted = Vec::with_capacity(length);
             for index in 0..length {
-                splices.push(
+                mounted.push(
                     self.element(&array, index)
-                        .and_then(|value| self.list_splice(value).index(index))
-                        .field("splices")?,
+                        .and_then(|value| self.list_run(value).index(index))?,
                 );
             }
-        }
+            Ok(mounted)
+        })?;
+        let splices = object
+            .optional(list_rows::field::splices, |value| {
+                let (array, length) = self.array(value, dekto_core::MAX_LIST_SPLICES)?;
+                if length == 0 {
+                    return Err(fail(Reason::Range(ValueError::ListRows)));
+                }
+                let mut splices = Vec::with_capacity(length);
+                for index in 0..length {
+                    splices.push(
+                        self.element(&array, index)
+                            .and_then(|value| self.list_splice(value).index(index))?,
+                    );
+                }
+                Ok(splices)
+            })?
+            .unwrap_or_default();
         dekto_core::ListRowsRequest::new(
             target,
             revision,
@@ -1423,18 +1536,14 @@ impl Decoder<'_> {
     ) -> Result<dekto_core::SelectionConfig, DecodeError> {
         scan_list! { selection_config { mode, allow_empty, highlight } }
 
-        let (object, present) = self.scan(value, &selection_config::keys(self.keys))?;
-        let mode = selection_mode(self.get(&object, &self.keys.mode)?).field("mode")?;
-        let allow_empty = if present.has(selection_config::allow_empty) {
-            boolean(self.get(&object, &self.keys.allow_empty)?).field("allow_empty")?
-        } else {
-            true
-        };
-        let highlight = if present.has(selection_config::highlight) {
-            selection_highlight(self.get(&object, &self.keys.highlight)?).field("highlight")?
-        } else {
-            dekto_core::SelectionHighlight::Native
-        };
+        let object = self.scanned(value, &selection_config::keys(self.keys))?;
+        let mode = object.required(selection_config::field::mode, selection_mode)?;
+        let allow_empty = object
+            .optional(selection_config::field::allow_empty, boolean)?
+            .unwrap_or(true);
+        let highlight = object
+            .optional(selection_config::field::highlight, selection_highlight)?
+            .unwrap_or(dekto_core::SelectionHighlight::Native);
         Ok(dekto_core::SelectionConfig {
             mode,
             allow_empty,
@@ -1445,36 +1554,24 @@ impl Decoder<'_> {
     fn list_selection(&self, object: Object<'_>) -> Result<Op, DecodeError> {
         scan_list! { list_selection { op, id, expected_revision, ranges, anchor, cursor } }
 
-        let (object, present) = self.scan_object(object, &list_selection::keys(self.keys))?;
-        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let revision =
-            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
-        let (array, length) = self
-            .array(
-                self.get(&object, &self.keys.ranges)?,
-                dekto_core::MAX_SELECTION_RANGES,
-            )
-            .field("ranges")?;
-        let mut ranges = Vec::with_capacity(length);
-        let mut previous_end = None;
-        for index in 0..length {
-            let range = self
-                .element(&array, index)
-                .and_then(|value| self.selection_range(value, previous_end).index(index))
-                .field("ranges")?;
-            previous_end = Some(u64::from(range.start) + u64::from(range.count));
-            ranges.push(range);
-        }
-        let anchor = if present.has(list_selection::anchor) {
-            Some(list_integer(self.get(&object, &self.keys.anchor)?).field("anchor")?)
-        } else {
-            None
-        };
-        let cursor = if present.has(list_selection::cursor) {
-            Some(list_integer(self.get(&object, &self.keys.cursor)?).field("cursor")?)
-        } else {
-            None
-        };
+        let object = self.scanned_object(object, &list_selection::keys(self.keys))?;
+        let target = object.required(list_selection::field::id, id)?;
+        let revision = object.required(list_selection::field::expected_revision, integer)?;
+        let ranges = object.required(list_selection::field::ranges, |value| {
+            let (array, length) = self.array(value, dekto_core::MAX_SELECTION_RANGES)?;
+            let mut ranges = Vec::with_capacity(length);
+            let mut previous_end = None;
+            for index in 0..length {
+                let range = self
+                    .element(&array, index)
+                    .and_then(|value| self.selection_range(value, previous_end).index(index))?;
+                previous_end = Some(u64::from(range.start) + u64::from(range.count));
+                ranges.push(range);
+            }
+            Ok(ranges)
+        })?;
+        let anchor = object.optional(list_selection::field::anchor, list_integer)?;
+        let cursor = object.optional(list_selection::field::cursor, list_integer)?;
         dekto_core::ListSelectionRequest::new(
             target,
             revision,
@@ -1505,21 +1602,11 @@ impl Decoder<'_> {
     fn split_pane_request(&self, object: Object<'_>) -> Result<Op, DecodeError> {
         scan_list! { split_pane_request { op, id, size, collapsed } }
 
-        let (object, present) = self.scan_object(object, &split_pane_request::keys(self.keys))?;
-        if present.lacks(split_pane_request::id) {
-            return Err(fail(Reason::MissingField)).field("id");
-        }
-        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let size = if present.has(split_pane_request::size) {
-            Some(nonnegative(self.get(&object, &self.keys.size)?).field("size")?)
-        } else {
-            None
-        };
-        let collapsed = if present.has(split_pane_request::collapsed) {
-            Some(boolean(self.get(&object, &self.keys.collapsed)?).field("collapsed")?)
-        } else {
-            None
-        };
+        let object = self.scanned_object(object, &split_pane_request::keys(self.keys))?;
+        object.require(split_pane_request::field::id)?;
+        let target = object.required(split_pane_request::field::id, id)?;
+        let size = object.optional(split_pane_request::field::size, nonnegative)?;
+        let collapsed = object.optional(split_pane_request::field::collapsed, boolean)?;
         dekto_core::SplitPaneRequest::new(target, size, collapsed)
             .map(Op::SetSplitPane)
             .map_err(|error| fail(error.into()))
@@ -1537,31 +1624,27 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &split::keys(self.keys))?;
+        let object = self.scanned(value, &split::keys(self.keys))?;
         let mut split = dekto_core::Split::default();
-        if present.has(split::direction) {
-            split.direction =
-                direction(self.get(&object, &self.keys.direction)?).field("direction")?;
+        if let Some(direction) = object.optional(split::field::direction, direction)? {
+            split.direction = direction;
         }
-        if present.has(split::thickness) {
-            split.thickness =
-                split_thickness(self.get(&object, &self.keys.thickness)?).field("thickness")?;
+        if let Some(thickness) = object.optional(split::field::thickness, split_thickness)? {
+            split.thickness = thickness;
         }
-        if present.has(split::divider_color) {
-            split.divider_color = self
-                .color(self.get(&object, &self.keys.divider_color)?)
-                .field("divider_color")?;
+        if let Some(color) =
+            object.optional(split::field::divider_color, |value| self.color(value))?
+        {
+            split.divider_color = color;
         }
-        if present.has(split::split_change) {
-            split.split_change =
-                boolean(self.get(&object, &self.keys.split_change)?).field("split_change")?;
+        if let Some(split_change) = object.optional(split::field::split_change, boolean)? {
+            split.split_change = split_change;
         }
-        if present.has(split::drag) {
-            split.drag = divider_drag(self.get(&object, &self.keys.drag)?).field("drag")?;
+        if let Some(drag) = object.optional(split::field::drag, divider_drag)? {
+            split.drag = drag;
         }
-        if present.has(split::divider_inset) {
-            split.divider_inset =
-                nonnegative(self.get(&object, &self.keys.divider_inset)?).field("divider_inset")?;
+        if let Some(inset) = object.optional(split::field::divider_inset, nonnegative)? {
+            split.divider_inset = inset;
         }
         Ok(split)
     }
@@ -1578,30 +1661,25 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &split_pane::keys(self.keys))?;
+        let object = self.scanned(value, &split_pane::keys(self.keys))?;
         let mut pane = dekto_core::SplitPane::default();
-        if present.has(split_pane::min) {
-            pane.min = nonnegative(self.get(&object, &self.keys.min)?).field("min")?;
+        if let Some(min) = object.optional(split_pane::field::min, nonnegative)? {
+            pane.min = min;
         }
-        if present.has(split_pane::max) {
-            pane.max = Some(nonnegative(self.get(&object, &self.keys.max)?).field("max")?);
+        if let Some(max) = object.optional(split_pane::field::max, nonnegative)? {
+            pane.max = Some(max);
         }
-        if present.has(split_pane::priority) {
-            pane.priority =
-                split_priority(self.get(&object, &self.keys.priority)?).field("priority")?;
+        if let Some(priority) = object.optional(split_pane::field::priority, split_priority)? {
+            pane.priority = priority;
         }
-        if present.has(split_pane::collapsible) {
-            pane.collapsible =
-                boolean(self.get(&object, &self.keys.collapsible)?).field("collapsible")?;
+        if let Some(collapsible) = object.optional(split_pane::field::collapsible, boolean)? {
+            pane.collapsible = collapsible;
         }
-        if present.has(split_pane::default_size) {
-            pane.default_size = Some(
-                nonnegative(self.get(&object, &self.keys.default_size)?).field("default_size")?,
-            );
+        if let Some(size) = object.optional(split_pane::field::default_size, nonnegative)? {
+            pane.default_size = Some(size);
         }
-        if present.has(split_pane::default_collapsed) {
-            pane.default_collapsed = boolean(self.get(&object, &self.keys.default_collapsed)?)
-                .field("default_collapsed")?;
+        if let Some(collapsed) = object.optional(split_pane::field::default_collapsed, boolean)? {
+            pane.default_collapsed = collapsed;
         }
         Ok(pane)
     }
@@ -1653,7 +1731,8 @@ impl Decoder<'_> {
     fn input_state(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
         scan_list! { input_state { op, id, expected_revision, text, selection } }
 
-        let (object, present) = self.scan_object(object, &input_state::keys(self.keys))?;
+        let object = self.scanned_object(object, &input_state::keys(self.keys))?;
+        let present = object.present;
         let required = |key: Presence, name: &'static str| {
             if present.lacks(key) {
                 Err(fail(Reason::MissingField)).field(name)
@@ -1663,25 +1742,12 @@ impl Decoder<'_> {
         };
         required(input_state::id, "id")?;
         required(input_state::expected_revision, "expected_revision")?;
-        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let expected_revision =
-            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
-        let text = if present.has(input_state::text) {
-            Some(
-                self.raw(self.get(&object, &self.keys.text)?)
-                    .field("text")?,
-            )
-        } else {
-            None
-        };
-        let selection = if present.has(input_state::selection) {
-            Some(
-                self.text_selection(self.get(&object, &self.keys.selection)?)
-                    .field("selection")?,
-            )
-        } else {
-            None
-        };
+        let target = object.required(input_state::field::id, id)?;
+        let expected_revision = object.required(input_state::field::expected_revision, integer)?;
+        let text = object.optional(input_state::field::text, |value| self.raw(value))?;
+        let selection = object.optional(input_state::field::selection, |value| {
+            self.text_selection(value)
+        })?;
         dekto_core::InputStateRequest::new(target, expected_revision, text, selection)
             .map(Op::SetInputState)
             .map_err(|error| fail(error.into()))
@@ -1776,85 +1842,72 @@ impl Decoder<'_> {
         // The keys both shapes carry, each at its own place in each shape's list.
         let (allowed, accessibility, context_menu, inactive, selected): (
             &[_],
-            Presence,
-            Presence,
-            Presence,
-            Presence,
+            Field,
+            Field,
+            Field,
+            Field,
         ) = match scrollable {
             Scrollable::Yes => (
                 &view_keys,
-                view::accessibility,
-                view::context_menu,
-                view::inactive_style,
-                view::selected_style,
+                view::field::accessibility,
+                view::field::context_menu,
+                view::field::inactive_style,
+                view::field::selected_style,
             ),
             Scrollable::No => (
                 &text_keys,
-                text::accessibility,
-                text::context_menu,
-                text::inactive_style,
-                text::selected_style,
+                text::field::accessibility,
+                text::field::context_menu,
+                text::field::inactive_style,
+                text::field::selected_style,
             ),
         };
-        let (object, present) = self.scan(value, allowed)?;
-        let mut props = self.common_props(&object, present, scrollable, false)?;
-        props.accessibility = self.declaration(&object, present, accessibility)?;
-        if matches!(scrollable, Scrollable::No) && present.has(text::selectable) {
-            props.selectable =
-                boolean(self.get(&object, &self.keys.selectable)?).field("selectable")?;
-        }
+        let object = self.scanned(value, allowed)?;
+        let mut props = self.common_props(&object, scrollable, false)?;
+        props.accessibility = self.declaration(&object, accessibility)?;
         if matches!(scrollable, Scrollable::No) {
-            if present.has(text::number_of_lines) {
-                props.number_of_lines = Some(
-                    number_of_lines(self.get(&object, &self.keys.number_of_lines)?)
-                        .field("number_of_lines")?,
-                );
+            if let Some(selectable) = object.optional(text::field::selectable, boolean)? {
+                props.selectable = selectable;
             }
-            if present.has(text::ellipsize_mode) {
-                props.ellipsize_mode =
-                    ellipsize_mode(self.get(&object, &self.keys.ellipsize_mode)?)
-                        .field("ellipsize_mode")?;
+            if let Some(lines) = object.optional(text::field::number_of_lines, number_of_lines)? {
+                props.number_of_lines = Some(lines);
+            }
+            if let Some(mode) = object.optional(text::field::ellipsize_mode, ellipsize_mode)? {
+                props.ellipsize_mode = mode;
             }
         }
-        if present.has(context_menu) {
-            props.context_menu =
-                boolean(self.get(&object, &self.keys.context_menu)?).field("context_menu")?;
-        }
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::layer) {
-            props.layer = Some(Box::new(
-                self.layer(self.get(&object, &self.keys.layer)?)
-                    .field("layer")?,
-            ));
-        }
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::focus_group) {
-            props.focus_group = Some(
-                self.focus_group(self.get(&object, &self.keys.focus_group)?)
-                    .field("focus_group")?,
-            );
-        }
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::drop) {
-            props.drop = Some(
-                self.drop(self.get(&object, &self.keys.drop)?)
-                    .field("drop")?,
-            );
-        }
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::drop_style) {
-            props.drop_style = self
-                .overlay(self.get(&object, &self.keys.drop_style)?)
-                .field("drop_style")?;
-        }
-        if present.has(selected) {
-            props.selected_style = self
-                .overlay(self.get(&object, &self.keys.selected_style)?)
-                .field("selected_style")?;
-        }
-        self.inactive_style(&object, present, inactive, &mut props)?;
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::window_drag) {
-            props.window_drag =
-                true_only(self.get(&object, &self.keys.window_drag)?).field("window_drag")?;
+        if let Some(context_menu) = object.optional(context_menu, boolean)? {
+            props.context_menu = context_menu;
         }
         if matches!(scrollable, Scrollable::Yes) {
-            self.view_declarations(&object, present, &mut props)?;
+            if let Some(layer) =
+                object.optional(view::field::layer, |value| self.layer(value).map(Box::new))?
+            {
+                props.layer = Some(layer);
+            }
+            if let Some(group) =
+                object.optional(view::field::focus_group, |value| self.focus_group(value))?
+            {
+                props.focus_group = Some(group);
+            }
+            if let Some(drop) = object.optional(view::field::drop, |value| self.drop(value))? {
+                props.drop = Some(drop);
+            }
+            if let Some(style) =
+                object.optional(view::field::drop_style, |value| self.overlay(value))?
+            {
+                props.drop_style = style;
+            }
+        }
+        if let Some(style) = object.optional(selected, |value| self.overlay(value))? {
+            props.selected_style = style;
+        }
+        self.inactive_style(&object, inactive, &mut props)?;
+        if matches!(scrollable, Scrollable::Yes) {
+            if let Some(window_drag) = object.optional(view::field::window_drag, true_only)? {
+                props.window_drag = window_drag;
+            }
+            self.view_declarations(&object, &mut props)?;
         }
         Ok(props)
     }
@@ -1883,92 +1936,81 @@ impl Decoder<'_> {
     fn focus_group(&self, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
         scan_list! { focus_group { orientation, wrap, activation, columns } }
 
-        let (object, present) = self.scan(value, &focus_group::keys(self.keys))?;
-        let mut orientation = FocusGroupOrientation::default();
-        let mut wrap = true;
-        let mut activation = FocusGroupActivation::default();
-        if present.has(focus_group::orientation) {
-            orientation = focus_group_orientation(self.get(&object, &self.keys.orientation)?)
-                .field("orientation")?;
-        }
-        if present.has(focus_group::wrap) {
-            wrap = boolean(self.get(&object, &self.keys.wrap)?).field("wrap")?;
-        }
-        if present.has(focus_group::activation) {
-            activation = focus_group_activation(self.get(&object, &self.keys.activation)?)
-                .field("activation")?;
-        }
+        let object = self.scanned(value, &focus_group::keys(self.keys))?;
+        let orientation = object
+            .optional(focus_group::field::orientation, focus_group_orientation)?
+            .unwrap_or_default();
+        let wrap = object
+            .optional(focus_group::field::wrap, boolean)?
+            .unwrap_or(true);
+        let activation = object
+            .optional(focus_group::field::activation, focus_group_activation)?
+            .unwrap_or_default();
         let group = FocusGroup::new(orientation, wrap, activation);
-        if present.lacks(focus_group::columns) {
-            return Ok(group);
-        }
-        focus_group_columns(group, self.get(&object, &self.keys.columns)?).field("columns")
+        Ok(object
+            .optional(focus_group::field::columns, |value| {
+                focus_group_columns(group, value)
+            })?
+            .unwrap_or(group))
     }
 
-    /// Decodes the `accessibility` field, whose presence bit in the props shape's list
-    /// is `key`, into its canonical form: an empty declaration is `None`.
+    /// Decodes the `accessibility` field, `field` in the props shape's list, into its
+    /// canonical form: an empty declaration is `None`.
     fn declaration(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
-        key: Presence,
+        object: &Scanned<'_, '_>,
+        field: Field,
     ) -> Result<Option<Box<Accessibility>>, DecodeError> {
-        if present.lacks(key) {
+        let Some(declaration) = object.optional(field, |value| self.accessibility(value))? else {
             return Ok(None);
-        }
-        let declaration = self
-            .accessibility(self.get(object, &self.keys.accessibility)?)
-            .field("accessibility")?;
+        };
         Ok((!declaration.is_empty()).then(|| Box::new(declaration)))
     }
 
     fn accessibility(&mut self, value: Value<'_>) -> Result<Accessibility, DecodeError> {
         scan_list! { accessibility { role, label, hint, hidden, state, tooltip, value, live } }
 
-        let (object, present) = self.scan(value, &accessibility::keys(self.keys))?;
+        let object = self.scanned(value, &accessibility::keys(self.keys))?;
         let mut result = Accessibility::default();
-        if present.has(accessibility::role) {
-            result.role = Some(role(self.get(&object, &self.keys.role)?).field("role")?);
+        if let Some(role) = object.optional(accessibility::field::role, role)? {
+            result.role = Some(role);
         }
-        if present.has(accessibility::label) {
-            result.label = self
-                .accessibility_text(self.get(&object, &self.keys.label)?)
-                .field("label")?;
+        if let Some(label) = object.optional(accessibility::field::label, |value| {
+            self.accessibility_text(value)
+        })? {
+            result.label = label;
         }
-        if present.has(accessibility::hint) {
-            result.hint = self
-                .accessibility_text(self.get(&object, &self.keys.hint)?)
-                .field("hint")?;
+        if let Some(hint) = object.optional(accessibility::field::hint, |value| {
+            self.accessibility_text(value)
+        })? {
+            result.hint = hint;
         }
-        if present.has(accessibility::hidden) {
-            result.hidden = boolean(self.get(&object, &self.keys.hidden)?).field("hidden")?;
+        if let Some(hidden) = object.optional(accessibility::field::hidden, boolean)? {
+            result.hidden = hidden;
         }
-        if present.has(accessibility::state) {
-            result.state = self
-                .accessibility_state(self.get(&object, &self.keys.state)?)
-                .field("state")?;
+        if let Some(state) = object.optional(accessibility::field::state, |value| {
+            self.accessibility_state(value)
+        })? {
+            result.state = state;
         }
-        if present.has(accessibility::tooltip) {
-            result.tooltip = self
-                .accessibility_text(self.get(&object, &self.keys.tooltip)?)
-                .field("tooltip")?;
+        if let Some(tooltip) = object.optional(accessibility::field::tooltip, |value| {
+            self.accessibility_text(value)
+        })? {
+            result.tooltip = tooltip;
         }
-        if present.has(accessibility::value) {
-            result.value = self
-                .accessibility_value(self.get(&object, &self.keys.value)?)
-                .field("value")?;
+        if let Some(value) = object.optional(accessibility::field::value, |value| {
+            self.accessibility_value(value)
+        })? {
+            result.value = value;
         }
-        if present.has(accessibility::live) {
-            result.live = Some(
-                match text(self.get(&object, &self.keys.live)?, 16)
-                    .field("live")?
-                    .as_str()
-                {
-                    "polite" => dekto_core::AccessibilityLive::Polite,
-                    "assertive" => dekto_core::AccessibilityLive::Assertive,
-                    _ => return Err(fail(Reason::UnknownVariant)).field("live"),
-                },
-            );
+        if let Some(live) = object.optional(accessibility::field::live, |value| {
+            match text(value, 16)?.as_str() {
+                "polite" => Ok(dekto_core::AccessibilityLive::Polite),
+                "assertive" => Ok(dekto_core::AccessibilityLive::Assertive),
+                _ => Err(fail(Reason::UnknownVariant)),
+            }
+        })? {
+            result.live = Some(live);
         }
         Ok(result)
     }
@@ -1980,28 +2022,15 @@ impl Decoder<'_> {
     ) -> Result<Option<Box<AccessibilityValue>>, DecodeError> {
         scan_list! { accessibility_value { text, now, min, max } }
 
-        let (object, present) = self.scan(value, &accessibility_value::keys(self.keys))?;
-        let text = if present.has(accessibility_value::text) {
-            self.accessibility_text(self.get(&object, &self.keys.text)?)
-                .field("text")?
-        } else {
-            None
-        };
-        let now = if present.has(accessibility_value::now) {
-            Some(number(self.get(&object, &self.keys.now)?).field("now")?)
-        } else {
-            None
-        };
-        let min = if present.has(accessibility_value::min) {
-            Some(number(self.get(&object, &self.keys.min)?).field("min")?)
-        } else {
-            None
-        };
-        let max = if present.has(accessibility_value::max) {
-            Some(number(self.get(&object, &self.keys.max)?).field("max")?)
-        } else {
-            None
-        };
+        let object = self.scanned(value, &accessibility_value::keys(self.keys))?;
+        let text = object
+            .optional(accessibility_value::field::text, |value| {
+                self.accessibility_text(value)
+            })?
+            .flatten();
+        let now = object.optional(accessibility_value::field::now, number)?;
+        let min = object.optional(accessibility_value::field::min, number)?;
+        let max = object.optional(accessibility_value::field::max, number)?;
         AccessibilityValue::new(text, now, min, max)
             .map_err(|error| fail(Reason::AccessibilityValue(error)))
     }
@@ -2009,25 +2038,22 @@ impl Decoder<'_> {
     fn accessibility_state(&self, value: Value<'_>) -> Result<AccessibilityState, DecodeError> {
         scan_list! { accessibility_state { disabled, selected, checked, expanded, busy } }
 
-        let (object, present) = self.scan(value, &accessibility_state::keys(self.keys))?;
+        let object = self.scanned(value, &accessibility_state::keys(self.keys))?;
         let mut result = AccessibilityState::default();
-        if present.has(accessibility_state::disabled) {
-            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        if let Some(disabled) = object.optional(accessibility_state::field::disabled, boolean)? {
+            result.disabled = disabled;
         }
-        if present.has(accessibility_state::selected) {
-            result.selected =
-                Some(boolean(self.get(&object, &self.keys.selected)?).field("selected")?);
+        if let Some(selected) = object.optional(accessibility_state::field::selected, boolean)? {
+            result.selected = Some(selected);
         }
-        if present.has(accessibility_state::checked) {
-            result.checked =
-                Some(checked(self.get(&object, &self.keys.checked)?).field("checked")?);
+        if let Some(checked) = object.optional(accessibility_state::field::checked, checked)? {
+            result.checked = Some(checked);
         }
-        if present.has(accessibility_state::expanded) {
-            result.expanded =
-                Some(boolean(self.get(&object, &self.keys.expanded)?).field("expanded")?);
+        if let Some(expanded) = object.optional(accessibility_state::field::expanded, boolean)? {
+            result.expanded = Some(expanded);
         }
-        if present.has(accessibility_state::busy) {
-            result.busy = boolean(self.get(&object, &self.keys.busy)?).field("busy")?;
+        if let Some(busy) = object.optional(accessibility_state::field::busy, boolean)? {
+            result.busy = busy;
         }
         Ok(result)
     }
@@ -2053,15 +2079,14 @@ impl Decoder<'_> {
         AccessibilityText::new(string).map_err(|error| fail(error.into()))
     }
 
-    /// Decodes the keys every props shape shares. The `common` bits are valid on any
-    /// shape declared `: common`; `scroll` and `list` are read with `view`'s bits, which
-    /// holds because only `props` passes `Scrollable::Yes`, and it scans the `view`
-    /// list. The reads stay here, between `hidden` and `focus_style`, because their
-    /// order decides which bad field is reported first.
+    /// Decodes the keys every props shape shares. The `common` fields are valid on any
+    /// shape declared `: common`; `scroll` and `list` are read with `view`'s fields,
+    /// which holds because only `props` passes `Scrollable::Yes`, and it scans the
+    /// `view` list. The reads stay here, between `hidden` and `focus_style`, because
+    /// their order decides which bad field is reported first.
     fn common_props(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
         scrollable: Scrollable,
         focusable: bool,
     ) -> Result<Props, DecodeError> {
@@ -2069,45 +2094,44 @@ impl Decoder<'_> {
             focusable,
             ..Props::default()
         };
-        if present.has(common::style) {
-            result.style = self
-                .style(self.get(object, &self.keys.style)?)
-                .map(Into::into)
-                .field("style")?;
+        if let Some(style) = object.optional(common::field::style, |value| {
+            self.style(value).map(Into::into)
+        })? {
+            result.style = style;
         }
-        if present.has(common::hover_style) {
-            result.hover_style = self
-                .overlay(self.get(object, &self.keys.hover_style)?)
-                .field("hover_style")?;
+        if let Some(style) =
+            object.optional(common::field::hover_style, |value| self.overlay(value))?
+        {
+            result.hover_style = style;
         }
-        if present.has(common::pressed_style) {
-            result.pressed_style = self
-                .overlay(self.get(object, &self.keys.pressed_style)?)
-                .field("pressed_style")?;
+        if let Some(style) =
+            object.optional(common::field::pressed_style, |value| self.overlay(value))?
+        {
+            result.pressed_style = style;
         }
-        if present.has(common::press) {
-            result.press = boolean(self.get(object, &self.keys.press)?).field("press")?;
+        if let Some(press) = object.optional(common::field::press, boolean)? {
+            result.press = press;
         }
-        if present.has(common::hidden) {
-            result.hidden = boolean(self.get(object, &self.keys.hidden)?).field("hidden")?;
+        if let Some(hidden) = object.optional(common::field::hidden, boolean)? {
+            result.hidden = hidden;
         }
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::scroll) {
-            result.scroll = scroll(self.get(object, &self.keys.scroll)?).field("scroll")?;
+        if matches!(scrollable, Scrollable::Yes)
+            && let Some(scroll) = object.optional(view::field::scroll, scroll)?
+        {
+            result.scroll = scroll;
         }
-        if present.has(common::focus_style) {
-            result.focus_style = self
-                .overlay(self.get(object, &self.keys.focus_style)?)
-                .field("focus_style")?;
+        if let Some(style) =
+            object.optional(common::field::focus_style, |value| self.overlay(value))?
+        {
+            result.focus_style = style;
         }
-        if present.has(common::focusable) {
-            result.focusable =
-                boolean(self.get(object, &self.keys.focusable)?).field("focusable")?;
+        if let Some(focusable) = object.optional(common::field::focusable, boolean)? {
+            result.focusable = focusable;
         }
-        if matches!(scrollable, Scrollable::Yes) && present.has(view::list) {
-            result.list = Some(
-                self.list(self.get(object, &self.keys.list)?)
-                    .field("list")?,
-            );
+        if matches!(scrollable, Scrollable::Yes)
+            && let Some(list) = object.optional(view::field::list, |value| self.list(value))?
+        {
+            result.list = Some(list);
         }
         Ok(result)
     }
@@ -2200,58 +2224,50 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &slider::keys(self.keys))?;
+        let object = self.scanned(value, &slider::keys(self.keys))?;
         let mut result = dekto_core::SliderProps {
-            props: self.common_props(&object, present, Scrollable::No, true)?,
+            props: self.common_props(&object, Scrollable::No, true)?,
             ..Default::default()
         };
-        if present.has(slider::value) {
-            result.value =
-                Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
+        if let Some(number) = object.optional(slider::field::value, slider_number)? {
+            result.value = Some(number);
         }
-        result.props.accessibility = self.declaration(&object, present, slider::accessibility)?;
-        if present.has(slider::default_value) {
-            result.default_value = Some(
-                slider_number(self.get(&object, &self.keys.default_value)?)
-                    .field("default_value")?,
-            );
+        result.props.accessibility = self.declaration(&object, slider::field::accessibility)?;
+        if let Some(number) = object.optional(slider::field::default_value, slider_number)? {
+            result.default_value = Some(number);
         }
-        if present.has(slider::min) {
-            result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
+        if let Some(min) = object.optional(slider::field::min, slider_number)? {
+            result.min = min;
         }
-        if present.has(slider::max) {
-            result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
+        if let Some(max) = object.optional(slider::field::max, slider_number)? {
+            result.max = max;
         }
-        if present.has(slider::step) {
-            result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
+        if let Some(step) = object.optional(slider::field::step, slider_step)? {
+            result.step = step;
         }
-        if present.has(slider::disabled) {
-            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        if let Some(disabled) = object.optional(slider::field::disabled, boolean)? {
+            result.disabled = disabled;
         }
-        if present.has(slider::value_change) {
-            result.value_change =
-                boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
+        if let Some(value_change) = object.optional(slider::field::value_change, boolean)? {
+            result.value_change = value_change;
         }
-        if present.has(slider::slide) {
-            result.slide = boolean(self.get(&object, &self.keys.slide)?).field("slide")?;
+        if let Some(slide) = object.optional(slider::field::slide, boolean)? {
+            result.slide = slide;
         }
-        if present.has(slider::track_color) {
-            result.track_color = Some(
-                self.color(self.get(&object, &self.keys.track_color)?)
-                    .field("track_color")?,
-            );
+        if let Some(color) =
+            object.optional(slider::field::track_color, |value| self.color(value))?
+        {
+            result.track_color = Some(color);
         }
-        if present.has(slider::fill_color) {
-            result.fill_color = Some(
-                self.color(self.get(&object, &self.keys.fill_color)?)
-                    .field("fill_color")?,
-            );
+        if let Some(color) =
+            object.optional(slider::field::fill_color, |value| self.color(value))?
+        {
+            result.fill_color = Some(color);
         }
-        if present.has(slider::thumb_color) {
-            result.thumb_color = Some(
-                self.color(self.get(&object, &self.keys.thumb_color)?)
-                    .field("thumb_color")?,
-            );
+        if let Some(color) =
+            object.optional(slider::field::thumb_color, |value| self.color(value))?
+        {
+            result.thumb_color = Some(color);
         }
         Ok(result)
     }
@@ -2280,58 +2296,52 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &stepper::keys(self.keys))?;
-        if present.has(stepper::press) {
+        let object = self.scanned(value, &stepper::keys(self.keys))?;
+        if object.present.has(stepper::press) {
             return Err(fail(Reason::UnknownField)).field("press");
         }
         let mut result = dekto_core::StepperProps {
-            props: self.common_props(&object, present, Scrollable::No, true)?,
+            props: self.common_props(&object, Scrollable::No, true)?,
             ..Default::default()
         };
-        if present.has(stepper::date) {
-            result.date = Some(
-                self.date_mode(self.get(&object, &self.keys.date)?)
-                    .field("date")?,
-            );
+        if let Some(date) = object.optional(stepper::field::date, |value| self.date_mode(value))? {
+            result.date = Some(date);
             result.min = -719_162.0;
             result.max = 2_932_896.0;
         }
-        if present.has(stepper::value) {
-            result.value =
-                Some(slider_number(self.get(&object, &self.keys.value)?).field("value")?);
+        if let Some(number) = object.optional(stepper::field::value, slider_number)? {
+            result.value = Some(number);
         }
-        result.props.accessibility = self.declaration(&object, present, stepper::accessibility)?;
-        if present.has(stepper::default_value) {
-            result.default_value = Some(
-                slider_number(self.get(&object, &self.keys.default_value)?)
-                    .field("default_value")?,
-            );
+        result.props.accessibility = self.declaration(&object, stepper::field::accessibility)?;
+        if let Some(number) = object.optional(stepper::field::default_value, slider_number)? {
+            result.default_value = Some(number);
         }
-        if present.has(stepper::min) {
-            result.min = slider_number(self.get(&object, &self.keys.min)?).field("min")?;
+        if let Some(min) = object.optional(stepper::field::min, slider_number)? {
+            result.min = min;
         }
-        if present.has(stepper::max) {
-            result.max = slider_number(self.get(&object, &self.keys.max)?).field("max")?;
+        if let Some(max) = object.optional(stepper::field::max, slider_number)? {
+            result.max = max;
         }
-        if present.has(stepper::step) {
-            result.step = slider_step(self.get(&object, &self.keys.step)?).field("step")?;
-            if result.step <= 0.0 {
-                return Err(fail(Reason::UnknownVariant)).field("step");
+        if let Some(step) = object.optional(stepper::field::step, |value| {
+            let step = slider_step(value)?;
+            if step <= 0.0 {
+                return Err(fail(Reason::UnknownVariant));
             }
+            Ok(step)
+        })? {
+            result.step = step;
         }
-        if present.has(stepper::disabled) {
-            result.disabled = boolean(self.get(&object, &self.keys.disabled)?).field("disabled")?;
+        if let Some(disabled) = object.optional(stepper::field::disabled, boolean)? {
+            result.disabled = disabled;
         }
-        if present.has(stepper::value_change) {
-            result.value_change =
-                boolean(self.get(&object, &self.keys.value_change)?).field("value_change")?;
+        if let Some(value_change) = object.optional(stepper::field::value_change, boolean)? {
+            result.value_change = value_change;
         }
-        if present.has(stepper::wraps) {
-            result.wraps = boolean(self.get(&object, &self.keys.wraps)?).field("wraps")?;
+        if let Some(wraps) = object.optional(stepper::field::wraps, boolean)? {
+            result.wraps = wraps;
         }
-        if present.has(stepper::autorepeat) {
-            result.autorepeat =
-                boolean(self.get(&object, &self.keys.autorepeat)?).field("autorepeat")?;
+        if let Some(autorepeat) = object.optional(stepper::field::autorepeat, boolean)? {
+            result.autorepeat = autorepeat;
         }
         Ok(result)
     }
@@ -2339,13 +2349,11 @@ impl Decoder<'_> {
     fn date_mode(&mut self, value: Value<'_>) -> Result<Box<dekto_core::DateMode>, DecodeError> {
         scan_list! { date_mode { arrows } }
 
-        let (object, present) = self.scan(value, &date_mode::keys(self.keys))?;
+        let object = self.scanned(value, &date_mode::keys(self.keys))?;
         Ok(Box::new(dekto_core::DateMode {
-            arrows: if present.has(date_mode::arrows) {
-                boolean(self.get(&object, &self.keys.arrows)?).field("arrows")?
-            } else {
-                true
-            },
+            arrows: object
+                .optional(date_mode::field::arrows, boolean)?
+                .unwrap_or(true),
         }))
     }
 
@@ -2367,16 +2375,14 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &indicator::keys(self.keys))?;
-        let mut props = self.common_props(&object, present, Scrollable::No, false)?;
-        props.accessibility = self.declaration(&object, present, indicator::accessibility)?;
+        let object = self.scanned(value, &indicator::keys(self.keys))?;
+        let mut props = self.common_props(&object, Scrollable::No, false)?;
+        props.accessibility = self.declaration(&object, indicator::field::accessibility)?;
         Ok(dekto_core::ActivityIndicatorProps {
             props,
-            animating: if present.has(indicator::animating) {
-                boolean(self.get(&object, &self.keys.animating)?).field("animating")?
-            } else {
-                true
-            },
+            animating: object
+                .optional(indicator::field::animating, boolean)?
+                .unwrap_or(true),
         })
     }
 
@@ -2400,31 +2406,28 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &image::keys(self.keys))?;
-        if present.lacks(image::source) {
-            return Err(fail(Reason::MissingField)).field("source");
-        }
-        let mut props = self.common_props(&object, present, Scrollable::No, false)?;
-        props.accessibility = self.declaration(&object, present, image::accessibility)?;
-        self.inactive_style(&object, present, image::inactive_style, &mut props)?;
+        let object = self.scanned(value, &image::keys(self.keys))?;
+        object.require(image::field::source)?;
+        let mut props = self.common_props(&object, Scrollable::No, false)?;
+        props.accessibility = self.declaration(&object, image::field::accessibility)?;
+        self.inactive_style(&object, image::field::inactive_style, &mut props)?;
         Ok(dekto_core::ImageProps {
             props,
             source: std::sync::Arc::new(
-                self.image_source(self.get(&object, &self.keys.source)?)
-                    .field("source")?,
+                object.required(image::field::source, |value| self.image_source(value))?,
             ),
-            resize_mode: if present.has(image::resize_mode) {
-                Self::resize_mode(self.get(&object, &self.keys.resize_mode)?)
-                    .field("resize_mode")?
-            } else {
-                dekto_core::ResizeMode::default()
-            },
-            load_start: present.has(image::load_start)
-                && boolean(self.get(&object, &self.keys.load_start)?).field("load_start")?,
-            load: present.has(image::load)
-                && boolean(self.get(&object, &self.keys.load)?).field("load")?,
-            error: present.has(image::error)
-                && boolean(self.get(&object, &self.keys.error)?).field("error")?,
+            resize_mode: object
+                .optional(image::field::resize_mode, Self::resize_mode)?
+                .unwrap_or_default(),
+            load_start: object
+                .optional(image::field::load_start, boolean)?
+                .unwrap_or(false),
+            load: object
+                .optional(image::field::load, boolean)?
+                .unwrap_or(false),
+            error: object
+                .optional(image::field::error, boolean)?
+                .unwrap_or(false),
         })
     }
 
@@ -2452,61 +2455,46 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &input::keys(self.keys))?;
-        let mut props = self.common_props(&object, present, Scrollable::No, true)?;
-        props.accessibility = self.declaration(&object, present, input::accessibility)?;
-        self.inactive_style(&object, present, input::inactive_style, &mut props)?;
+        let object = self.scanned(value, &input::keys(self.keys))?;
+        let mut props = self.common_props(&object, Scrollable::No, true)?;
+        props.accessibility = self.declaration(&object, input::field::accessibility)?;
+        self.inactive_style(&object, input::field::inactive_style, &mut props)?;
         let mut result = dekto_core::TextInputProps {
             props,
             ..dekto_core::TextInputProps::default()
         };
-        if present.has(input::default_value) {
-            result.default_value = self
-                .raw(self.get(&object, &self.keys.default_value)?)
-                .field("default_value")?;
+        if let Some(text) = object.optional(input::field::default_value, |value| self.raw(value))? {
+            result.default_value = text;
         }
-        if present.has(input::placeholder) {
-            result.placeholder = self
-                .raw(self.get(&object, &self.keys.placeholder)?)
-                .field("placeholder")?;
+        if let Some(text) = object.optional(input::field::placeholder, |value| self.raw(value))? {
+            result.placeholder = text;
         }
-        if present.has(input::editable) {
-            result.editable = boolean(self.get(&object, &self.keys.editable)?).field("editable")?;
+        if let Some(editable) = object.optional(input::field::editable, boolean)? {
+            result.editable = editable;
         }
-        if present.has(input::max_length_utf16) {
-            result.max_length_utf16 = Some(
-                usize::try_from(
-                    integer(self.get(&object, &self.keys.max_length_utf16)?)
-                        .field("max_length_utf16")?,
-                )
-                .map_err(|_| fail(Reason::Integer))
-                .field("max_length_utf16")?,
-            );
+        if let Some(length) = object.optional(input::field::max_length_utf16, |value| {
+            usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+        })? {
+            result.max_length_utf16 = Some(length);
         }
-        if present.has(input::value) {
-            result.value = Some(
-                self.raw(self.get(&object, &self.keys.value)?)
-                    .field("value")?,
-            );
+        if let Some(text) = object.optional(input::field::value, |value| self.raw(value))? {
+            result.value = Some(text);
         }
-        if present.has(input::change_text) {
-            result.change_text =
-                boolean(self.get(&object, &self.keys.change_text)?).field("change_text")?;
+        if let Some(change_text) = object.optional(input::field::change_text, boolean)? {
+            result.change_text = change_text;
         }
-        if present.has(input::submit) {
-            result.submit = boolean(self.get(&object, &self.keys.submit)?).field("submit")?;
+        if let Some(submit) = object.optional(input::field::submit, boolean)? {
+            result.submit = submit;
         }
-        if present.has(input::multiline) {
-            result.multiline = Some(
-                self.multiline(self.get(&object, &self.keys.multiline)?)
-                    .field("multiline")?,
-            );
+        if let Some(multiline) =
+            object.optional(input::field::multiline, |value| self.multiline(value))?
+        {
+            result.multiline = Some(multiline);
         }
-        if present.has(input::combobox) {
-            result.combobox = Some(
-                self.combobox(self.get(&object, &self.keys.combobox)?)
-                    .field("combobox")?,
-            );
+        if let Some(combobox) =
+            object.optional(input::field::combobox, |value| self.combobox(value))?
+        {
+            result.combobox = Some(combobox);
         }
         Ok(result)
     }
@@ -2514,40 +2502,24 @@ impl Decoder<'_> {
     fn combobox(&mut self, value: Value<'_>) -> Result<Box<dekto_core::Combobox>, DecodeError> {
         scan_list! { combobox { list, button } }
 
-        let (object, present) = self.scan(value, &combobox::keys(self.keys))?;
+        let object = self.scanned(value, &combobox::keys(self.keys))?;
         Ok(Box::new(dekto_core::Combobox {
-            list: if present.has(combobox::list) {
-                Some(id(self.get(&object, &self.keys.list)?).field("list")?)
-            } else {
-                None
-            },
-            button: if present.has(combobox::button) {
-                Some(id(self.get(&object, &self.keys.button)?).field("button")?)
-            } else {
-                None
-            },
+            list: object.optional(combobox::field::list, id)?,
+            button: object.optional(combobox::field::button, id)?,
         }))
     }
 
     fn multiline(&mut self, value: Value<'_>) -> Result<dekto_core::Multiline, DecodeError> {
         scan_list! { multiline { enter, min_lines, max_lines } }
 
-        let (object, present) = self.scan(value, &multiline::keys(self.keys))?;
-        let enter = if present.lacks(multiline::enter) {
-            dekto_core::InputEnter::Newline
-        } else {
-            input_enter(self.get(&object, &self.keys.enter)?).field("enter")?
-        };
-        let minimum = if present.lacks(multiline::min_lines) {
-            1
-        } else {
-            integer(self.get(&object, &self.keys.min_lines)?).field("min_lines")?
-        };
-        let maximum = if present.lacks(multiline::max_lines) {
-            None
-        } else {
-            Some(integer(self.get(&object, &self.keys.max_lines)?).field("max_lines")?)
-        };
+        let object = self.scanned(value, &multiline::keys(self.keys))?;
+        let enter = object
+            .optional(multiline::field::enter, input_enter)?
+            .unwrap_or(dekto_core::InputEnter::Newline);
+        let minimum = object
+            .optional(multiline::field::min_lines, integer)?
+            .unwrap_or(1);
+        let maximum = object.optional(multiline::field::max_lines, integer)?;
         dekto_core::Multiline::new(enter, minimum, maximum)
             .map_err(|error| fail(Reason::Multiline(error)))
     }
@@ -2612,10 +2584,10 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &popover_layer::keys(self.keys))?;
-        let anchor = self
-            .popover_anchor(self.get(&object, &self.keys.anchor)?)
-            .field("anchor")?;
+        let object = self.scanned(value, &popover_layer::keys(self.keys))?;
+        let anchor = object.required(popover_layer::field::anchor, |value| {
+            self.popover_anchor(value)
+        })?;
         let mut result = PopoverLayer {
             anchor,
             side: PopoverSide::default(),
@@ -2625,27 +2597,27 @@ impl Decoder<'_> {
             navigation: PopoverNavigation::default(),
             initial_focus: PopoverInitialFocus::default(),
         };
-        if present.has(popover_layer::side) {
-            result.side = popover_side(self.get(&object, &self.keys.side)?).field("side")?;
+        if let Some(side) = object.optional(popover_layer::field::side, popover_side)? {
+            result.side = side;
         }
-        if present.has(popover_layer::align) {
-            result.align = popover_align(self.get(&object, &self.keys.align)?).field("align")?;
+        if let Some(align) = object.optional(popover_layer::field::align, popover_align)? {
+            result.align = align;
         }
-        if present.has(popover_layer::offset) {
-            result.offset = nonnegative(self.get(&object, &self.keys.offset)?).field("offset")?;
+        if let Some(offset) = object.optional(popover_layer::field::offset, nonnegative)? {
+            result.offset = offset;
         }
-        if present.has(popover_layer::match_width) {
-            result.match_width =
-                boolean(self.get(&object, &self.keys.match_width)?).field("match_width")?;
+        if let Some(match_width) = object.optional(popover_layer::field::match_width, boolean)? {
+            result.match_width = match_width;
         }
-        if present.has(popover_layer::navigation) {
-            result.navigation = popover_navigation(self.get(&object, &self.keys.navigation)?)
-                .field("navigation")?;
+        if let Some(navigation) =
+            object.optional(popover_layer::field::navigation, popover_navigation)?
+        {
+            result.navigation = navigation;
         }
-        if present.has(popover_layer::initial_focus) {
-            result.initial_focus =
-                popover_initial_focus(self.get(&object, &self.keys.initial_focus)?)
-                    .field("initial_focus")?;
+        if let Some(focus) =
+            object.optional(popover_layer::field::initial_focus, popover_initial_focus)?
+        {
+            result.initial_focus = focus;
         }
         Ok(result)
     }
@@ -2653,10 +2625,10 @@ impl Decoder<'_> {
     fn sheet_layer(&self, value: Value<'_>) -> Result<dekto_core::SheetLayer, DecodeError> {
         scan_list! { sheet_layer { open } }
 
-        let (object, present) = self.scan(value, &sheet_layer::keys(self.keys))?;
+        let object = self.scanned(value, &sheet_layer::keys(self.keys))?;
         let mut result = dekto_core::SheetLayer::default();
-        if present.has(sheet_layer::open) {
-            result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
+        if let Some(open) = object.optional(sheet_layer::field::open, boolean)? {
+            result.open = open;
         }
         Ok(result)
     }
@@ -2664,14 +2636,13 @@ impl Decoder<'_> {
     fn modal_layer(&self, value: Value<'_>) -> Result<ModalLayer, DecodeError> {
         scan_list! { modal_layer { animation, open } }
 
-        let (object, present) = self.scan(value, &modal_layer::keys(self.keys))?;
+        let object = self.scanned(value, &modal_layer::keys(self.keys))?;
         let mut result = ModalLayer::default();
-        if present.has(modal_layer::animation) {
-            result.animation =
-                layer_animation(self.get(&object, &self.keys.animation)?).field("animation")?;
+        if let Some(animation) = object.optional(modal_layer::field::animation, layer_animation)? {
+            result.animation = animation;
         }
-        if present.has(modal_layer::open) {
-            result.open = boolean(self.get(&object, &self.keys.open)?).field("open")?;
+        if let Some(open) = object.optional(modal_layer::field::open, boolean)? {
+            result.open = open;
         }
         Ok(result)
     }
@@ -2691,66 +2662,38 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &list::keys(self.keys))?;
-        let axis = list_axis(self.get(&object, &self.keys.axis)?).field("axis")?;
+        let object = self.scanned(value, &list::keys(self.keys))?;
+        let present = object.present;
+        let axis = object.required(list::field::axis, list_axis)?;
         let extent = match (
             present.has(list::item_extent),
             present.has(list::estimated_item_extent),
         ) {
             (true, false) => dekto_core::ListExtent::Fixed(
-                item_extent(self.get(&object, &self.keys.item_extent)?).field("item_extent")?,
+                object.required(list::field::item_extent, item_extent)?,
             ),
             (false, true) => dekto_core::ListExtent::Estimated(
-                estimated_item_extent(self.get(&object, &self.keys.estimated_item_extent)?)
-                    .field("estimated_item_extent")?,
+                object.required(list::field::estimated_item_extent, estimated_item_extent)?,
             ),
             _ => return Err(fail(Reason::VariantCount)),
         };
-        let overscan = if present.has(list::overscan) {
-            Some(overscan(self.get(&object, &self.keys.overscan)?).field("overscan")?)
-        } else {
-            None
-        };
-        let selection = if present.has(list::selection) {
-            Some(
-                self.selection_config(self.get(&object, &self.keys.selection)?)
-                    .field("selection")?,
-            )
-        } else {
-            None
-        };
+        let overscan = object.optional(list::field::overscan, overscan)?;
+        let selection =
+            object.optional(list::field::selection, |value| self.selection_config(value))?;
         Ok(Box::new(ListConfig {
-            outline: if present.has(list::outline) {
-                if !boolean(self.get(&object, &self.keys.outline)?).field("outline")? {
-                    return Err(fail(Reason::UnknownVariant)).field("outline");
-                }
-                true
-            } else {
-                false
-            },
+            outline: object
+                .optional(list::field::outline, true_only)?
+                .unwrap_or(false),
             selection,
-            row_metadata: if present.has(list::row_metadata) {
-                self.metadata(self.get(&object, &self.keys.row_metadata)?)
-                    .field("row_metadata")?
-            } else {
-                dekto_core::ListMetadata::default()
-            },
-            windowed: if present.has(list::windowed) {
-                if !boolean(self.get(&object, &self.keys.windowed)?).field("windowed")? {
-                    return Err(fail(Reason::UnknownVariant)).field("windowed");
-                }
-                true
-            } else {
-                false
-            },
-            reorder: if present.has(list::reorder) {
-                if !boolean(self.get(&object, &self.keys.reorder)?).field("reorder")? {
-                    return Err(fail(Reason::UnknownVariant)).field("reorder");
-                }
-                true
-            } else {
-                false
-            },
+            row_metadata: object
+                .optional(list::field::row_metadata, |value| self.metadata(value))?
+                .unwrap_or_default(),
+            windowed: object
+                .optional(list::field::windowed, true_only)?
+                .unwrap_or(false),
+            reorder: object
+                .optional(list::field::reorder, true_only)?
+                .unwrap_or(false),
             axis,
             extent,
             overscan,
@@ -2771,17 +2714,12 @@ impl Decoder<'_> {
         for position in 0..length {
             let value = self.element(&array, position)?;
             let decode = || {
-                let (object, present) = self.scan(value, &metadata::keys(self.keys))?;
-                let index = list_integer(self.get(&object, &self.keys.index)?).field("index")?;
-                let kind = list_row_kind(self.get(&object, &self.keys.kind)?).field("kind")?;
-                let sticky = if present.has(metadata::sticky) {
-                    if !boolean(self.get(&object, &self.keys.sticky)?).field("sticky")? {
-                        return Err(fail(Reason::UnknownVariant)).field("sticky");
-                    }
-                    true
-                } else {
-                    false
-                };
+                let object = self.scanned(value, &metadata::keys(self.keys))?;
+                let index = object.required(metadata::field::index, list_integer)?;
+                let kind = object.required(metadata::field::kind, list_row_kind)?;
+                let sticky = object
+                    .optional(metadata::field::sticky, true_only)?
+                    .unwrap_or(false);
                 dekto_core::ListRowMetadata::new(index, kind, sticky)
                     .map_err(Reason::from)
                     .map_err(fail)
@@ -2798,19 +2736,16 @@ impl Decoder<'_> {
         self.style(value).map(Overlay::new)
     }
 
-    /// Decodes the inactive-window overlay (v53) when `key`, its presence bit in the
-    /// shape's scan list, is set; View, Text, `TextInput` and Image each list the key.
+    /// Decodes the inactive-window overlay (v53) when the object carries `field`, the key
+    /// in the shape's scan list; View, Text, `TextInput` and Image each list the key.
     fn inactive_style(
         &self,
-        object: &Object<'_>,
-        present: Presence,
-        key: Presence,
+        object: &Scanned<'_, '_>,
+        field: Field,
         props: &mut Props,
     ) -> Result<(), DecodeError> {
-        if present.has(key) {
-            props.inactive_style = self
-                .overlay(self.get(object, &self.keys.inactive_style)?)
-                .field("inactive_style")?;
+        if let Some(style) = object.optional(field, |value| self.overlay(value))? {
+            props.inactive_style = style;
         }
         Ok(())
     }
@@ -2833,330 +2768,286 @@ impl Decoder<'_> {
         ))
     }
 
-    /// The inactive-window overlay patch (v53); absence keeps it.
-    fn inactive_style_patch(
+    /// `None` without reading when the object lacks `field`; otherwise the `"keep"`,
+    /// `"reset"` or `{set}` patch at `field`, with `decode` reading the set value. Like
+    /// `Scanned::optional` it writes no default and is inlined always, so an absent key
+    /// costs neither a call nor a store.
+    #[expect(
+        clippy::inline_always,
+        reason = "keeps the absent-key test at each call site"
+    )]
+    #[inline(always)]
+    fn patch_field<T>(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
-    ) -> Result<Patch<Overlay>, DecodeError> {
-        if present.lacks(props_patch::inactive_style) {
-            return Ok(Patch::Keep);
+        object: &Scanned<'_, '_>,
+        field: Field,
+        decode: impl FnOnce(&mut Self, Value<'_>) -> Result<T, DecodeError>,
+    ) -> Result<Option<Patch<T>>, DecodeError> {
+        if object.present.lacks(field.bit) {
+            return Ok(None);
         }
-        self.patch(
-            self.get(object, &self.keys.inactive_style)?,
-            |decoder, value| decoder.overlay(value),
-        )
-        .field("inactive_style")
+        self.patch(object.value(field)?, decode)
+            .field(field.name)
+            .map(Some)
     }
 
     fn props_patch(&mut self, value: Value<'_>) -> Result<PropsPatch, DecodeError> {
-        let (object, present) = self.scan(value, &props_patch::keys(self.keys))?;
-        let mut result = self.common_props_patch(&object, present)?;
-        if present.has(props_patch::window_drag) {
-            result.window_drag = self
-                .patch(self.get(&object, &self.keys.window_drag)?, |_, value| {
-                    true_only(value)
-                })
-                .field("window_drag")?;
+        let object = self.scanned(value, &props_patch::keys(self.keys))?;
+        let mut result = self.common_props_patch(&object)?;
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::window_drag, |_, value| {
+                true_only(value)
+            })?
+        {
+            result.window_drag = patch;
         }
         let stepper = dekto_core::StepperPatch {
-            date: if present.has(props_patch::date) {
-                self.patch(self.get(&object, &self.keys.date)?, Decoder::date_mode)
-                    .field("date")?
-            } else {
-                Patch::Keep
-            },
-            wraps: if present.has(props_patch::wraps) {
-                self.patch(self.get(&object, &self.keys.wraps)?, |_, value| {
+            date: self
+                .patch_field(&object, props_patch::field::date, Decoder::date_mode)?
+                .unwrap_or_default(),
+            wraps: self
+                .patch_field(&object, props_patch::field::wraps, |_, value| {
                     boolean(value)
-                })
-                .field("wraps")?
-            } else {
-                Patch::Keep
-            },
-            autorepeat: if present.has(props_patch::autorepeat) {
-                self.patch(self.get(&object, &self.keys.autorepeat)?, |_, value| {
+                })?
+                .unwrap_or_default(),
+            autorepeat: self
+                .patch_field(&object, props_patch::field::autorepeat, |_, value| {
                     boolean(value)
-                })
-                .field("autorepeat")?
-            } else {
-                Patch::Keep
-            },
+                })?
+                .unwrap_or_default(),
         };
-        self.slider_patch(&object, present, &mut result)?;
+        self.slider_patch(&object, &mut result)?;
         if !stepper.is_keep() {
             result.slider.get_or_insert_with(Box::default).stepper = Some(Box::new(stepper));
         }
-        result.image = self.image_patch(&object, present)?;
-        result.layer = self.layer_patch(&object, present)?;
-        if present.has(props_patch::focus_group) {
-            result.focus_group = self
-                .patch(
-                    self.get(&object, &self.keys.focus_group)?,
-                    |decoder, value| decoder.focus_group(value),
-                )
-                .field("focus_group")?;
+        result.image = self.image_patch(&object)?;
+        result.layer = self.layer_patch(&object)?;
+        if let Some(patch) = self.patch_field(
+            &object,
+            props_patch::field::focus_group,
+            |decoder, value| decoder.focus_group(value),
+        )? {
+            result.focus_group = patch;
         }
-        if present.has(props_patch::drop) {
-            result.drop = self
-                .patch(self.get(&object, &self.keys.drop)?, |decoder, value| {
-                    decoder.drop(value)
-                })
-                .field("drop")?;
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::drop, |decoder, value| {
+                decoder.drop(value)
+            })?
+        {
+            result.drop = patch;
         }
-        if present.has(props_patch::drop_style) {
-            result.drop_style = self
-                .patch(
-                    self.get(&object, &self.keys.drop_style)?,
-                    |decoder, value| decoder.overlay(value),
-                )
-                .field("drop_style")?;
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::drop_style, |decoder, value| {
+                decoder.overlay(value)
+            })?
+        {
+            result.drop_style = patch;
         }
-        if present.has(props_patch::selected_style) {
-            result.selected_style = self
-                .patch(
-                    self.get(&object, &self.keys.selected_style)?,
-                    |decoder, value| decoder.overlay(value),
-                )
-                .field("selected_style")?;
+        if let Some(patch) = self.patch_field(
+            &object,
+            props_patch::field::selected_style,
+            |decoder, value| decoder.overlay(value),
+        )? {
+            result.selected_style = patch;
         }
-        if present.has(props_patch::number_of_lines) {
-            result.number_of_lines = self
-                .patch(
-                    self.get(&object, &self.keys.number_of_lines)?,
-                    |_, value| number_of_lines(value),
-                )
-                .field("number_of_lines")?;
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::number_of_lines, |_, value| {
+                number_of_lines(value)
+            })?
+        {
+            result.number_of_lines = patch;
         }
-        if present.has(props_patch::ellipsize_mode) {
-            result.ellipsize_mode = self
-                .patch(self.get(&object, &self.keys.ellipsize_mode)?, |_, value| {
-                    ellipsize_mode(value)
-                })
-                .field("ellipsize_mode")?;
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::ellipsize_mode, |_, value| {
+                ellipsize_mode(value)
+            })?
+        {
+            result.ellipsize_mode = patch;
         }
-        self.view_declarations_patch(&object, present, &mut result)?;
-        result.context_menu = self.context_menu_patch(&object, present)?;
-        if present.has(props_patch::selectable) {
-            result.selectable = self
-                .patch(self.get(&object, &self.keys.selectable)?, |_, value| {
-                    boolean(value)
-                })
-                .field("selectable")?;
+        self.view_declarations_patch(&object, &mut result)?;
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::context_menu, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.context_menu = patch;
+        }
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::selectable, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.selectable = patch;
         }
         Ok(result)
-    }
-
-    /// The `context_menu` patch; absence keeps it.
-    fn context_menu_patch(
-        &mut self,
-        object: &Object<'_>,
-        present: Presence,
-    ) -> Result<Patch<bool>, DecodeError> {
-        if present.lacks(props_patch::context_menu) {
-            return Ok(Patch::Keep);
-        }
-        self.patch(self.get(object, &self.keys.context_menu)?, |_, value| {
-            boolean(value)
-        })
-        .field("context_menu")
     }
 
     /// The `layer` patch. Explicit "keep" means no change and allocates nothing, as the
     /// serde wire normalises it.
     fn layer_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
     ) -> Result<Option<Box<Patch<Layer>>>, DecodeError> {
-        if present.lacks(props_patch::layer) {
-            return Ok(None);
-        }
-        let update = self
-            .patch(self.get(object, &self.keys.layer)?, |decoder, value| {
-                decoder.layer(value)
-            })
-            .field("layer")?;
-        Ok((update != Patch::Keep).then(|| Box::new(update)))
+        let update = self.patch_field(object, props_patch::field::layer, |decoder, value| {
+            decoder.layer(value)
+        })?;
+        Ok(update.filter(|update| *update != Patch::Keep).map(Box::new))
     }
 
-    fn common_props_patch(
-        &mut self,
-        object: &Object<'_>,
-        present: Presence,
-    ) -> Result<PropsPatch, DecodeError> {
+    fn common_props_patch(&mut self, object: &Scanned<'_, '_>) -> Result<PropsPatch, DecodeError> {
         let mut result = PropsPatch::default();
-        if present.has(props_patch::style) {
-            result.style = self
-                .patch(self.get(object, &self.keys.style)?, |decoder, value| {
-                    decoder.style(value).map(Into::into)
-                })
-                .field("style")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::style, |decoder, value| {
+                decoder.style(value).map(Into::into)
+            })?
+        {
+            result.style = patch;
         }
-        if present.has(props_patch::hover_style) {
-            result.hover_style = self
-                .patch(
-                    self.get(object, &self.keys.hover_style)?,
-                    |decoder, value| decoder.overlay(value),
-                )
-                .field("hover_style")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::hover_style, |decoder, value| {
+                decoder.overlay(value)
+            })?
+        {
+            result.hover_style = patch;
         }
-        if present.has(props_patch::pressed_style) {
-            result.pressed_style = self
-                .patch(
-                    self.get(object, &self.keys.pressed_style)?,
-                    |decoder, value| decoder.overlay(value),
-                )
-                .field("pressed_style")?;
+        if let Some(patch) = self.patch_field(
+            object,
+            props_patch::field::pressed_style,
+            |decoder, value| decoder.overlay(value),
+        )? {
+            result.pressed_style = patch;
         }
-        if present.has(props_patch::press) {
-            result.press = self
-                .patch(self.get(object, &self.keys.press)?, |_, value| {
-                    boolean(value)
-                })
-                .field("press")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::press, |_, value| boolean(value))?
+        {
+            result.press = patch;
         }
-        if present.has(props_patch::hidden) {
-            result.hidden = self
-                .patch(self.get(object, &self.keys.hidden)?, |_, value| {
-                    boolean(value)
-                })
-                .field("hidden")?;
+        if let Some(patch) = self.patch_field(object, props_patch::field::hidden, |_, value| {
+            boolean(value)
+        })? {
+            result.hidden = patch;
         }
-        if present.has(props_patch::list) {
-            let update = self
-                .patch(self.get(object, &self.keys.list)?, |decoder, value| {
-                    decoder.list(value)
-                })
-                .field("list")?;
+        if let Some(update) =
+            self.patch_field(object, props_patch::field::list, |decoder, value| {
+                decoder.list(value)
+            })?
+        {
             result.list = match update {
                 Patch::Keep => None,
                 Patch::Reset => Some(Box::new(Patch::Reset)),
                 Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
             };
         }
-        if present.has(props_patch::scroll) {
-            result.scroll = self
-                .patch(self.get(object, &self.keys.scroll)?, |_, value| {
-                    scroll(value)
-                })
-                .field("scroll")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::scroll, |_, value| scroll(value))?
+        {
+            result.scroll = patch;
         }
-        if present.has(props_patch::focus_style) {
-            result.focus_style = self
-                .patch(
-                    self.get(object, &self.keys.focus_style)?,
-                    |decoder, value| decoder.overlay(value),
-                )
-                .field("focus_style")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::focus_style, |decoder, value| {
+                decoder.overlay(value)
+            })?
+        {
+            result.focus_style = patch;
         }
-        if present.has(props_patch::focusable) {
-            result.focusable = self
-                .patch(self.get(object, &self.keys.focusable)?, |_, value| {
-                    boolean(value)
-                })
-                .field("focusable")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::focusable, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.focusable = patch;
         }
-        if present.has(props_patch::accessibility) {
-            let update = self
-                .patch(
-                    self.get(object, &self.keys.accessibility)?,
-                    Decoder::accessibility,
-                )
-                .field("accessibility")?;
+        if let Some(update) = self.patch_field(
+            object,
+            props_patch::field::accessibility,
+            Decoder::accessibility,
+        )? {
             // Explicit "keep" means no change; normalise as the serde wire does.
             result.accessibility = (update != Patch::Keep).then(|| Box::new(update));
         }
-        if present.has(props_patch::animating) {
-            result.animating = self
-                .patch(self.get(object, &self.keys.animating)?, |_, value| {
-                    boolean(value)
-                })
-                .field("animating")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::animating, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.animating = patch;
         }
-        result.inactive_style = self.inactive_style_patch(object, present)?;
+        if let Some(patch) = self.patch_field(
+            object,
+            props_patch::field::inactive_style,
+            |decoder, value| decoder.overlay(value),
+        )? {
+            result.inactive_style = patch;
+        }
         Ok(result)
     }
 
     fn slider_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
         result: &mut PropsPatch,
     ) -> Result<(), DecodeError> {
         let mut slider = dekto_core::SliderPatch::default();
         let mut input_default = Patch::Keep;
-        let input_present = present.without(props_patch::default_value.union(props_patch::value));
-        let input_value = self.slider_value_patch(object, present, &mut slider)?;
-        self.slider_default_patch(object, present, &mut slider, &mut input_default)?;
-        if present.has(props_patch::min) {
-            slider.min = self
-                .patch(self.get(object, &self.keys.min)?, |_, value| {
-                    slider_number(value)
-                })
-                .field("min")?;
+        let input_value = self.slider_value_patch(object, &mut slider)?;
+        self.slider_default_patch(object, &mut slider, &mut input_default)?;
+        if let Some(patch) = self.patch_field(object, props_patch::field::min, |_, value| {
+            slider_number(value)
+        })? {
+            slider.min = patch;
         }
-        if present.has(props_patch::max) {
-            slider.max = self
-                .patch(self.get(object, &self.keys.max)?, |_, value| {
-                    slider_number(value)
-                })
-                .field("max")?;
+        if let Some(patch) = self.patch_field(object, props_patch::field::max, |_, value| {
+            slider_number(value)
+        })? {
+            slider.max = patch;
         }
-        if present.has(props_patch::step) {
-            slider.step = self
-                .patch(self.get(object, &self.keys.step)?, |_, value| {
-                    slider_step(value)
-                })
-                .field("step")?;
+        if let Some(patch) = self.patch_field(object, props_patch::field::step, |_, value| {
+            slider_step(value)
+        })? {
+            slider.step = patch;
         }
-        if present.has(props_patch::disabled) {
-            slider.disabled = self
-                .patch(self.get(object, &self.keys.disabled)?, |_, value| {
-                    boolean(value)
-                })
-                .field("disabled")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::disabled, |_, value| {
+                boolean(value)
+            })?
+        {
+            slider.disabled = patch;
         }
-        if present.has(props_patch::value_change) {
-            slider.value_change = self
-                .patch(self.get(object, &self.keys.value_change)?, |_, value| {
-                    boolean(value)
-                })
-                .field("value_change")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::value_change, |_, value| {
+                boolean(value)
+            })?
+        {
+            slider.value_change = patch;
         }
-        if present.has(props_patch::slide) {
-            slider.slide = self
-                .patch(self.get(object, &self.keys.slide)?, |_, value| {
-                    boolean(value)
-                })
-                .field("slide")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::slide, |_, value| boolean(value))?
+        {
+            slider.slide = patch;
         }
-        if present.has(props_patch::track_color) {
-            slider.track_color = self
-                .patch(
-                    self.get(object, &self.keys.track_color)?,
-                    |decoder, value| decoder.color(value),
-                )
-                .field("track_color")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::track_color, |decoder, value| {
+                decoder.color(value)
+            })?
+        {
+            slider.track_color = patch;
         }
-        if present.has(props_patch::fill_color) {
-            slider.fill_color = self
-                .patch(
-                    self.get(object, &self.keys.fill_color)?,
-                    |decoder, value| decoder.color(value),
-                )
-                .field("fill_color")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::fill_color, |decoder, value| {
+                decoder.color(value)
+            })?
+        {
+            slider.fill_color = patch;
         }
-        if present.has(props_patch::thumb_color) {
-            slider.thumb_color = self
-                .patch(
-                    self.get(object, &self.keys.thumb_color)?,
-                    |decoder, value| decoder.color(value),
-                )
-                .field("thumb_color")?;
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::thumb_color, |decoder, value| {
+                decoder.color(value)
+            })?
+        {
+            slider.thumb_color = patch;
         }
         result.slider = (!slider.is_keep()).then(|| Box::new(slider));
-        result.input = self.input_patch(object, input_present)?;
+        result.input = self.input_patch(object)?;
         if input_value != Patch::Keep {
             result
                 .input
@@ -3174,21 +3065,19 @@ impl Decoder<'_> {
 
     fn slider_value_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
         slider: &mut dekto_core::SliderPatch,
     ) -> Result<Patch<String>, DecodeError> {
         let mut input_value = Patch::Keep;
-        if present.has(props_patch::value) {
-            let update = self
-                .patch(self.get(object, &self.keys.value)?, |decoder, value| {
-                    if value.is_number() {
-                        Ok(SliderDefault::Number(slider_number(value)?))
-                    } else {
-                        decoder.raw(value).map(SliderDefault::Text)
-                    }
-                })
-                .field("value")?;
+        if let Some(update) =
+            self.patch_field(object, props_patch::field::value, |decoder, value| {
+                if value.is_number() {
+                    Ok(SliderDefault::Number(slider_number(value)?))
+                } else {
+                    decoder.raw(value).map(SliderDefault::Text)
+                }
+            })?
+        {
             match update {
                 Patch::Keep => {}
                 Patch::Reset => input_value = Patch::Reset,
@@ -3201,22 +3090,21 @@ impl Decoder<'_> {
 
     fn slider_default_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
         slider: &mut dekto_core::SliderPatch,
         input_default: &mut Patch<String>,
     ) -> Result<(), DecodeError> {
-        if present.has(props_patch::default_value) {
-            let value = self.get(object, &self.keys.default_value)?;
-            let update = self
-                .patch(value, |decoder, value| {
-                    if value.is_number() {
-                        Ok(SliderDefault::Number(slider_number(value)?))
-                    } else {
-                        decoder.raw(value).map(SliderDefault::Text)
-                    }
-                })
-                .field("default_value")?;
+        if let Some(update) = self.patch_field(
+            object,
+            props_patch::field::default_value,
+            |decoder, value| {
+                if value.is_number() {
+                    Ok(SliderDefault::Number(slider_number(value)?))
+                } else {
+                    decoder.raw(value).map(SliderDefault::Text)
+                }
+            },
+        )? {
             match update {
                 Patch::Keep => {}
                 Patch::Reset => *input_default = Patch::Reset,
@@ -3231,122 +3119,84 @@ impl Decoder<'_> {
 
     fn image_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
     ) -> Result<Option<Box<dekto_core::ImagePatch>>, DecodeError> {
-        let mut image = dekto_core::ImagePatch::default();
-        if present.has(props_patch::source) {
-            image.source = self
-                .patch(self.get(object, &self.keys.source)?, |decoder, value| {
+        let image = dekto_core::ImagePatch {
+            source: self
+                .patch_field(object, props_patch::field::source, |decoder, value| {
                     decoder.image_source(value)
-                })
-                .field("source")?;
-        }
-        if present.has(props_patch::resize_mode) {
-            image.resize_mode = self
-                .patch(self.get(object, &self.keys.resize_mode)?, |_, value| {
+                })?
+                .unwrap_or_default(),
+            resize_mode: self
+                .patch_field(object, props_patch::field::resize_mode, |_, value| {
                     Self::resize_mode(value)
-                })
-                .field("resize_mode")?;
-        }
-        if present.has(props_patch::load_start) {
-            image.load_start = self
-                .patch(self.get(object, &self.keys.load_start)?, |_, value| {
+                })?
+                .unwrap_or_default(),
+            load_start: self
+                .patch_field(object, props_patch::field::load_start, |_, value| {
                     boolean(value)
-                })
-                .field("load_start")?;
-        }
-        if present.has(props_patch::load) {
-            image.load = self
-                .patch(self.get(object, &self.keys.load)?, |_, value| {
-                    boolean(value)
-                })
-                .field("load")?;
-        }
-        if present.has(props_patch::error) {
-            image.error = self
-                .patch(self.get(object, &self.keys.error)?, |_, value| {
-                    boolean(value)
-                })
-                .field("error")?;
-        }
+                })?
+                .unwrap_or_default(),
+            load: self
+                .patch_field(object, props_patch::field::load, |_, value| boolean(value))?
+                .unwrap_or_default(),
+            error: self
+                .patch_field(object, props_patch::field::error, |_, value| boolean(value))?
+                .unwrap_or_default(),
+        };
         Ok((!image.is_keep()).then(|| Box::new(image)))
     }
 
     /// Decodes the flat input-only fields of a props patch into the boxed group, or
     /// `None` when none of them changes anything. Allocates only when one is present.
+    /// `default_value` and `value` are not read here: a number in either patches a
+    /// slider and a string an input, so `slider_patch` reads both and fills them in.
     fn input_patch(
         &mut self,
-        object: &Object<'_>,
-        present: Presence,
+        object: &Scanned<'_, '_>,
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
-        const INPUT_KEYS: Presence = props_patch::default_value
-            .union(props_patch::placeholder)
+        const INPUT_KEYS: Presence = props_patch::placeholder
             .union(props_patch::editable)
             .union(props_patch::max_length_utf16)
-            .union(props_patch::value)
             .union(props_patch::change_text)
             .union(props_patch::submit)
             .union(props_patch::multiline)
             .union(props_patch::combobox);
-        if present.lacks(INPUT_KEYS) {
+        if object.present.lacks(INPUT_KEYS) {
             return Ok(None);
         }
-        let mut result = TextInputPatch::default();
-        if present.has(props_patch::default_value) {
-            result.default_value = self
-                .patch(self.get(object, &self.keys.default_value)?, Decoder::raw)
-                .field("default_value")?;
-        }
-        if present.has(props_patch::placeholder) {
-            result.placeholder = self
-                .patch(self.get(object, &self.keys.placeholder)?, Decoder::raw)
-                .field("placeholder")?;
-        }
-        if present.has(props_patch::editable) {
-            result.editable = self
-                .patch(self.get(object, &self.keys.editable)?, |_, value| {
+        let result = TextInputPatch {
+            placeholder: self
+                .patch_field(object, props_patch::field::placeholder, Decoder::raw)?
+                .unwrap_or_default(),
+            editable: self
+                .patch_field(object, props_patch::field::editable, |_, value| {
                     boolean(value)
-                })
-                .field("editable")?;
-        }
-        if present.has(props_patch::max_length_utf16) {
-            result.max_length_utf16 = self
-                .patch(
-                    self.get(object, &self.keys.max_length_utf16)?,
-                    |_, value| usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer)),
-                )
-                .field("max_length_utf16")?;
-        }
-        if present.has(props_patch::value) {
-            result.value = self
-                .patch(self.get(object, &self.keys.value)?, Decoder::raw)
-                .field("value")?;
-        }
-        if present.has(props_patch::change_text) {
-            result.change_text = self
-                .patch(self.get(object, &self.keys.change_text)?, |_, value| {
+                })?
+                .unwrap_or_default(),
+            max_length_utf16: self
+                .patch_field(object, props_patch::field::max_length_utf16, |_, value| {
+                    usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
+                })?
+                .unwrap_or_default(),
+            change_text: self
+                .patch_field(object, props_patch::field::change_text, |_, value| {
                     boolean(value)
-                })
-                .field("change_text")?;
-        }
-        if present.has(props_patch::submit) {
-            result.submit = self
-                .patch(self.get(object, &self.keys.submit)?, |_, value| {
+                })?
+                .unwrap_or_default(),
+            submit: self
+                .patch_field(object, props_patch::field::submit, |_, value| {
                     boolean(value)
-                })
-                .field("submit")?;
-        }
-        if present.has(props_patch::multiline) {
-            result.multiline = self
-                .patch(self.get(object, &self.keys.multiline)?, Decoder::multiline)
-                .field("multiline")?;
-        }
-        if present.has(props_patch::combobox) {
-            result.combobox = self
-                .patch(self.get(object, &self.keys.combobox)?, Decoder::combobox)
-                .field("combobox")?;
-        }
+                })?
+                .unwrap_or_default(),
+            multiline: self
+                .patch_field(object, props_patch::field::multiline, Decoder::multiline)?
+                .unwrap_or_default(),
+            combobox: self
+                .patch_field(object, props_patch::field::combobox, Decoder::combobox)?
+                .unwrap_or_default(),
+            ..TextInputPatch::default()
+        };
         // Explicit "keep" fields mean no change; normalise as the serde wire does.
         Ok((!result.is_keep()).then(|| Box::new(result)))
     }
@@ -3664,48 +3514,33 @@ pub(crate) fn alert(
 ) -> Result<dekto_core::AlertRequest, DecodeError> {
     scan_list! { alert { root, title, buttons, level, message } }
 
-    const REQUIRED: [(Presence, &str); 4] = [
-        (alert::root, "root"),
-        (alert::title, "title"),
-        (alert::buttons, "buttons"),
-        (alert::level, "level"),
-    ];
     let decoder = Decoder {
         keys,
         text_left: 0,
         image_left: 0,
         metadata_left: std::cell::Cell::new(0),
     };
-    let (object, present) = decoder.alert_object(value, &alert::keys(keys))?;
-    for (key, name) in REQUIRED {
-        if present.lacks(key) {
-            return Err(fail(Reason::MissingField)).field(name);
-        }
+    let object = decoder.alert_object(value, &alert::keys(keys))?;
+    for field in [
+        alert::field::root,
+        alert::field::title,
+        alert::field::buttons,
+        alert::field::level,
+    ] {
+        object.require(field)?;
     }
-    let root = id(decoder.get(&object, &keys.root)?).field("root")?;
-    let level = alert_level(decoder.get(&object, &keys.level)?).field("level")?;
+    let root = object.required(alert::field::root, id)?;
+    let level = object.required(alert::field::level, alert_level)?;
     let mut total = 0;
-    let title = alert_string(
-        decoder.get(&object, &keys.title)?,
-        dekto_core::MAX_ALERT_TITLE_BYTES,
-        &mut total,
-    )
-    .field("title")?;
-    let message = if present.has(alert::message) {
-        Some(
-            alert_string(
-                decoder.get(&object, &keys.message)?,
-                dekto_core::MAX_ALERT_MESSAGE_BYTES,
-                &mut total,
-            )
-            .field("message")?,
-        )
-    } else {
-        None
-    };
-    let inputs = decoder
-        .alert_buttons(decoder.get(&object, &keys.buttons)?, &mut total)
-        .field("buttons")?;
+    let title = object.required(alert::field::title, |value| {
+        alert_string(value, dekto_core::MAX_ALERT_TITLE_BYTES, &mut total)
+    })?;
+    let message = object.optional(alert::field::message, |value| {
+        alert_string(value, dekto_core::MAX_ALERT_MESSAGE_BYTES, &mut total)
+    })?;
+    let inputs = object.required(alert::field::buttons, |value| {
+        decoder.alert_buttons(value, &mut total)
+    })?;
     // All input reads and aggregate bounds precede native display-string copying.
     let title = alert_copy(&title, false).field("title")?;
     let message = message
@@ -3740,7 +3575,7 @@ pub(crate) fn alert(
     })
 }
 
-impl Decoder<'_> {
+impl<'keys> Decoder<'keys> {
     fn alert_buttons<'js>(
         &self,
         buttons_value: Value<'js>,
@@ -3785,23 +3620,17 @@ impl Decoder<'_> {
     ) -> Result<AlertButtonInput<'js>, DecodeError> {
         scan_list! { alert_button { text, style } }
 
-        let keys = self.keys;
-        let (button, fields) = self.alert_object(value, &alert_button::keys(keys))?;
-        if fields.lacks(alert_button::text) {
-            return Err(fail(Reason::MissingField)).field("text");
-        }
-        let style = if fields.lacks(alert_button::style) {
-            dekto_core::AlertButtonStyle::Default
-        } else {
-            alert_button_style(self.get(&button, &keys.style)?, cancel).field("style")?
-        };
+        let button = self.alert_object(value, &alert_button::keys(self.keys))?;
+        button.require(alert_button::field::text)?;
+        let style = button
+            .optional(alert_button::field::style, |value| {
+                alert_button_style(value, cancel)
+            })?
+            .unwrap_or(dekto_core::AlertButtonStyle::Default);
         Ok(AlertButtonInput {
-            text: alert_string(
-                self.get(&button, &keys.text)?,
-                dekto_core::MAX_ALERT_LABEL_BYTES,
-                total,
-            )
-            .field("text")?,
+            text: button.required(alert_button::field::text, |value| {
+                alert_string(value, dekto_core::MAX_ALERT_LABEL_BYTES, total)
+            })?,
             style,
         })
     }
@@ -3810,7 +3639,7 @@ impl Decoder<'_> {
         &self,
         value: Value<'js>,
         allowed: &[&Persistent<Atom<'static>>],
-    ) -> Result<(Object<'js>, Presence), DecodeError> {
+    ) -> Result<Scanned<'keys, 'js>, DecodeError> {
         let is_array: bool = self
             .keys
             .array_is_array
@@ -3822,7 +3651,7 @@ impl Decoder<'_> {
         if is_array {
             return Err(fail(Reason::Type("object")));
         }
-        self.scan(value, allowed)
+        self.scanned(value, allowed)
     }
 }
 

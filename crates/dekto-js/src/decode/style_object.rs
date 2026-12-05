@@ -5,8 +5,8 @@ use super::style_values::{
     text_decoration_line,
 };
 use super::{
-    At, Atom, DecodeError, Decoder, Keys, Persistent, Presence, Reason, fail, finite, nonnegative,
-    number, text,
+    At, Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, fail, finite,
+    nonnegative, number, text,
 };
 use dekto_core::{
     AspectRatio, Corners, Edges, MarginEdge, NonNegative, Opacity, Shadow, ShadowBlur,
@@ -66,229 +66,64 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &style::keys(self.keys))?;
-        let mut result = Style::default();
-        if present.has(style::direction) {
-            result.direction =
-                Some(direction(self.get(&object, &self.keys.direction)?).field("direction")?);
-        }
-        if present.has(style::justify) {
-            result.justify =
-                Some(justify(self.get(&object, &self.keys.justify)?).field("justify")?);
-        }
-        if present.has(style::align) {
-            result.align = Some(align(self.get(&object, &self.keys.align)?).field("align")?);
-        }
-        if present.has(style::gap) {
-            result.gap = Some(nonnegative(self.get(&object, &self.keys.gap)?).field("gap")?);
-        }
-        if present.has(style::padding) {
-            result.padding = Some(
-                self.padding(self.get(&object, &self.keys.padding)?)
-                    .field("padding")?,
-            );
-        }
-        if present.has(style::margin) {
-            result.margin = Some(
-                self.margin(self.get(&object, &self.keys.margin)?)
-                    .field("margin")?,
-            );
-        }
-        if present.has(style::width) {
-            result.width = Some(
-                self.length(self.get(&object, &self.keys.width)?)
-                    .field("width")?,
-            );
-        }
-        if present.has(style::height) {
-            result.height = Some(
-                self.length(self.get(&object, &self.keys.height)?)
-                    .field("height")?,
-            );
-        }
-        if present.has(style::min_width) {
-            result.min_width = Some(
-                self.length(self.get(&object, &self.keys.min_width)?)
-                    .field("min_width")?,
-            );
-        }
-        if present.has(style::min_height) {
-            result.min_height = Some(
-                self.length(self.get(&object, &self.keys.min_height)?)
-                    .field("min_height")?,
-            );
-        }
-        if present.has(style::max_width) {
-            result.max_width = Some(
-                self.length(self.get(&object, &self.keys.max_width)?)
-                    .field("max_width")?,
-            );
-        }
-        if present.has(style::max_height) {
-            result.max_height = Some(
-                self.length(self.get(&object, &self.keys.max_height)?)
-                    .field("max_height")?,
-            );
-        }
-        if present.has(style::basis) {
-            result.basis = Some(
-                self.length(self.get(&object, &self.keys.basis)?)
-                    .field("basis")?,
-            );
-        }
-        if present.has(style::grow) {
-            result.grow = Some(nonnegative(self.get(&object, &self.keys.grow)?).field("grow")?);
-        }
-        if present.has(style::shrink) {
-            result.shrink =
-                Some(nonnegative(self.get(&object, &self.keys.shrink)?).field("shrink")?);
-        }
-        if present.has(style::border_width) {
-            result.border_width = Some(
-                self.sides(self.get(&object, &self.keys.border_width)?)
-                    .map(Edges::from)
-                    .field("border_width")?,
-            );
-        }
-        if present.has(style::border_radius) {
-            result.border_radius = Some(
-                self.sides(self.get(&object, &self.keys.border_radius)?)
-                    .map(Corners::from)
-                    .field("border_radius")?,
-            );
-        }
-        if present.has(style::font_size) {
-            result.font_size =
-                Some(nonnegative(self.get(&object, &self.keys.font_size)?).field("font_size")?);
-        }
-        if present.has(style::line_height) {
-            result.line_height =
-                Some(nonnegative(self.get(&object, &self.keys.line_height)?).field("line_height")?);
-        }
-        if present.has(style::background) {
-            result.background = Some(
-                self.color(self.get(&object, &self.keys.background)?)
-                    .field("background")?,
-            );
-        }
-        if present.has(style::border_color) {
-            result.border_color = Some(
-                self.color(self.get(&object, &self.keys.border_color)?)
-                    .field("border_color")?,
-            );
-        }
-        if present.has(style::color) {
-            result.color = Some(
-                self.color(self.get(&object, &self.keys.color)?)
-                    .field("color")?,
-            );
-        }
-        if present.has(style::opacity) {
-            result.opacity =
-                Some(opacity(self.get(&object, &self.keys.opacity)?).field("opacity")?);
-        }
-        if present.has(style::font_weight) {
-            result.font_weight =
-                Some(font_weight(self.get(&object, &self.keys.font_weight)?).field("font_weight")?);
-        }
-        if present.has(style::font_family) {
-            result.font_family =
-                Some(font_family(self.get(&object, &self.keys.font_family)?).field("font_family")?);
-        }
-        if present.has(style::text_align) {
-            result.text_align =
-                Some(text_align(self.get(&object, &self.keys.text_align)?).field("text_align")?);
-        }
-        if present.has(style::overflow) {
-            result.overflow =
-                Some(overflow(self.get(&object, &self.keys.overflow)?).field("overflow")?);
-        }
-        if present.has(style::cursor) {
-            result.cursor = Some(cursor(self.get(&object, &self.keys.cursor)?).field("cursor")?);
-        }
-        if present.has(style::transition_duration) {
-            result.transition_duration = Some(
-                transition_duration(self.get(&object, &self.keys.transition_duration)?)
-                    .field("transition_duration")?,
-            );
-        }
-        if present.has(style::transition_easing) {
-            result.transition_easing = Some(
-                transition_easing(self.get(&object, &self.keys.transition_easing)?)
-                    .field("transition_easing")?,
-            );
-        }
-        if present.has(style::position) {
-            result.position =
-                Some(position(self.get(&object, &self.keys.position)?).field("position")?);
-        }
-        if present.has(style::inset) {
-            result.inset = Some(
-                self.inset(self.get(&object, &self.keys.inset)?)
-                    .field("inset")?,
-            );
-        }
-        if present.has(style::flex_wrap) {
-            result.flex_wrap =
-                Some(flex_wrap(self.get(&object, &self.keys.flex_wrap)?).field("flex_wrap")?);
-        }
-        if present.has(style::align_self) {
-            result.align_self =
-                Some(align_self(self.get(&object, &self.keys.align_self)?).field("align_self")?);
-        }
-        if present.has(style::aspect_ratio) {
-            result.aspect_ratio = Some(
-                aspect_ratio(self.get(&object, &self.keys.aspect_ratio)?).field("aspect_ratio")?,
-            );
-        }
-        if present.has(style::align_content) {
-            result.align_content = Some(
-                align_content(self.get(&object, &self.keys.align_content)?)
-                    .field("align_content")?,
-            );
-        }
-        if present.has(style::row_gap) {
-            result.row_gap =
-                Some(nonnegative(self.get(&object, &self.keys.row_gap)?).field("row_gap")?);
-        }
-        if present.has(style::column_gap) {
-            result.column_gap =
-                Some(nonnegative(self.get(&object, &self.keys.column_gap)?).field("column_gap")?);
-        }
-        if present.has(style::font_style) {
-            result.font_style =
-                Some(font_style(self.get(&object, &self.keys.font_style)?).field("font_style")?);
-        }
-        if present.has(style::text_decoration_line) {
-            result.text_decoration_line = Some(
-                text_decoration_line(self.get(&object, &self.keys.text_decoration_line)?)
-                    .field("text_decoration_line")?,
-            );
-        }
-        if present.has(style::text_decoration_color) {
-            result.text_decoration_color = Some(
-                self.color(self.get(&object, &self.keys.text_decoration_color)?)
-                    .field("text_decoration_color")?,
-            );
-        }
-        if present.has(style::font_numeric_spacing) {
-            result.font_numeric_spacing = Some(
-                font_numeric_spacing(self.get(&object, &self.keys.font_numeric_spacing)?)
-                    .field("font_numeric_spacing")?,
-            );
-        }
-        if present.has(style::border_style) {
-            result.border_style = Some(
-                border_style(self.get(&object, &self.keys.border_style)?).field("border_style")?,
-            );
-        }
-        if present.has(style::shadow) {
-            result.shadow = Some(
-                self.shadow(self.get(&object, &self.keys.shadow)?)
-                    .field("shadow")?,
-            );
-        }
-        Ok(result)
+        let object = self.scanned(value, &style::keys(self.keys))?;
+        Ok(Style {
+            direction: object.optional(style::field::direction, direction)?,
+            justify: object.optional(style::field::justify, justify)?,
+            align: object.optional(style::field::align, align)?,
+            gap: object.optional(style::field::gap, nonnegative)?,
+            padding: object.optional(style::field::padding, |value| self.padding(value))?,
+            margin: object.optional(style::field::margin, |value| self.margin(value))?,
+            width: object.optional(style::field::width, |value| self.length(value))?,
+            height: object.optional(style::field::height, |value| self.length(value))?,
+            min_width: object.optional(style::field::min_width, |value| self.length(value))?,
+            min_height: object.optional(style::field::min_height, |value| self.length(value))?,
+            max_width: object.optional(style::field::max_width, |value| self.length(value))?,
+            max_height: object.optional(style::field::max_height, |value| self.length(value))?,
+            basis: object.optional(style::field::basis, |value| self.length(value))?,
+            grow: object.optional(style::field::grow, nonnegative)?,
+            shrink: object.optional(style::field::shrink, nonnegative)?,
+            border_width: object.optional(style::field::border_width, |value| {
+                self.sides(value).map(Edges::from)
+            })?,
+            border_radius: object.optional(style::field::border_radius, |value| {
+                self.sides(value).map(Corners::from)
+            })?,
+            font_size: object.optional(style::field::font_size, nonnegative)?,
+            line_height: object.optional(style::field::line_height, nonnegative)?,
+            background: object.optional(style::field::background, |value| self.color(value))?,
+            border_color: object.optional(style::field::border_color, |value| self.color(value))?,
+            color: object.optional(style::field::color, |value| self.color(value))?,
+            opacity: object.optional(style::field::opacity, opacity)?,
+            font_weight: object.optional(style::field::font_weight, font_weight)?,
+            font_family: object.optional(style::field::font_family, font_family)?,
+            text_align: object.optional(style::field::text_align, text_align)?,
+            overflow: object.optional(style::field::overflow, overflow)?,
+            cursor: object.optional(style::field::cursor, cursor)?,
+            transition_duration: object
+                .optional(style::field::transition_duration, transition_duration)?,
+            transition_easing: object
+                .optional(style::field::transition_easing, transition_easing)?,
+            position: object.optional(style::field::position, position)?,
+            inset: object.optional(style::field::inset, |value| self.inset(value))?,
+            flex_wrap: object.optional(style::field::flex_wrap, flex_wrap)?,
+            align_self: object.optional(style::field::align_self, align_self)?,
+            aspect_ratio: object.optional(style::field::aspect_ratio, aspect_ratio)?,
+            align_content: object.optional(style::field::align_content, align_content)?,
+            row_gap: object.optional(style::field::row_gap, nonnegative)?,
+            column_gap: object.optional(style::field::column_gap, nonnegative)?,
+            font_style: object.optional(style::field::font_style, font_style)?,
+            text_decoration_line: object
+                .optional(style::field::text_decoration_line, text_decoration_line)?,
+            text_decoration_color: object
+                .optional(style::field::text_decoration_color, |value| {
+                    self.color(value)
+                })?,
+            font_numeric_spacing: object
+                .optional(style::field::font_numeric_spacing, font_numeric_spacing)?,
+            border_style: object.optional(style::field::border_style, border_style)?,
+            shadow: object.optional(style::field::shadow, |value| self.shadow(value))?,
+        })
     }
 
     /// A drop shadow: an object with exactly a colour, two signed offsets and a blur,
