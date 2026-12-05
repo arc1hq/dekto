@@ -940,20 +940,27 @@ impl super::Renderer {
         position: Point<Pixels>,
         controls: bool,
     ) -> Option<(NodeId, Option<NodeId>)> {
-        use super::props;
+        use super::{
+            nodes::{NativeLeaf, native_leaf},
+            props,
+        };
         use dekto_core::{Kind, NodeKind};
         let hit = self.hits.hover_target(position);
         let mut child: Option<NodeId> = None;
         let mut cursor = hit.and_then(|id| tree.get(id));
         while let Some(node) = cursor {
-            match node.kind() {
-                NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_)) => return None,
-                NodeKind::Element(Kind::Text(_))
-                    if props(node).is_some_and(|props| props.selectable) =>
-                {
-                    return None;
-                }
-                _ => {}
+            match native_leaf(node) {
+                Some(NativeLeaf::Input | NativeLeaf::Slider(_)) => return None,
+                // Unlike the other editing leaves, a Stepper is not refused: it keeps no
+                // drag, and the press walk's Stepper step ends the walk before the list
+                // steps, so they never see a press on one. A release over one still
+                // lands in its row, so a deferred row press completes there.
+                Some(NativeLeaf::Stepper(_)) | None => {}
+            }
+            if matches!(node.kind(), NodeKind::Element(Kind::Text(_)))
+                && props(node).is_some_and(|props| props.selectable)
+            {
+                return None;
             }
             if controls && super::list_selection::control(node) {
                 return None;

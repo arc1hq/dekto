@@ -176,10 +176,7 @@ thread_local! {
 /// the walk, so `HitIndex::drag_hit` reports them; list gestures resolve through
 /// scroll containers too, so `list_takes_press` asks their own resolver.
 fn press_interactive(node: NodeRef<'_>) -> bool {
-    if matches!(
-        node.kind(),
-        NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_) | Kind::Stepper(_))
-    ) {
+    if super::nodes::native_leaf(node).is_some() {
         return true;
     }
     let Some(declared) = props(node) else {

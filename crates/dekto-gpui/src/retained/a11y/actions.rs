@@ -10,6 +10,7 @@ use super::super::{
     Renderer,
     focus::can_focus,
     list_logical::LogicalRow,
+    nodes::{NativeLeaf, native_leaf},
     props, role,
     slider::{Adjustment, Direction},
     split::{DIVIDER_STEP, DividerIndex, DividerMove},
@@ -152,16 +153,28 @@ pub(crate) struct Actions {
     click: bool,
     focus: bool,
     scroll_into_view: bool,
-    /// Increment, Decrement and `SetValue`, on a slider that is not disabled.
-    adjust: bool,
-    /// Increment and Decrement only, on an enabled Stepper.
-    stepper_adjust: bool,
+    adjust: Adjust,
     /// `SetValue` with text, on a `TextInput` that `sets_text` admits.
     set_text: bool,
     /// `ShowContextMenu`, where the node declares `context_menu`.
     context_menu: bool,
     /// Expand and Collapse, on a mounted expandable row of an outline list.
     disclose: bool,
+}
+
+/// The value actions a node advertises. A Slider or split divider takes a new value as
+/// well as steps. A Stepper only steps: core adjusts it by a direction, never to a value,
+/// so it never advertises `SetValue` (docs/gpui/components/stepper.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Adjust {
+    /// No value actions.
+    #[default]
+    None,
+    /// Increment and Decrement only, on an enabled Stepper.
+    Steps,
+    /// Increment, Decrement and `SetValue`, on a Slider that is not disabled or a
+    /// split divider.
+    Value,
 }
 
 impl Actions {
@@ -178,8 +191,7 @@ impl Actions {
             click: input || properties.is_some_and(|props| props.press),
             focus: focusable,
             scroll_into_view: scrolled,
-            adjust: false,
-            stepper_adjust: false,
+            adjust: Adjust::None,
             set_text: false,
             context_menu: properties.is_some_and(|props| props.context_menu),
             disclose: false,
@@ -190,7 +202,7 @@ impl Actions {
     /// Dividers are not focus stops, as in `AppKit`.
     pub(super) fn divider() -> Self {
         Self {
-            adjust: true,
+            adjust: Adjust::Value,
             ..Self::default()
         }
     }
@@ -200,7 +212,11 @@ impl Actions {
     pub(super) fn on_slider(self, slider: &SliderProps) -> Self {
         Self {
             click: false,
-            adjust: !slider.disabled,
+            adjust: if slider.disabled {
+                Adjust::None
+            } else {
+                Adjust::Value
+            },
             ..self
         }
     }
@@ -209,8 +225,11 @@ impl Actions {
     pub(super) fn on_stepper(self, stepper: &dekto_core::StepperProps) -> Self {
         Self {
             click: false,
-            adjust: false,
-            stepper_adjust: !stepper.disabled,
+            adjust: if stepper.disabled {
+                Adjust::None
+            } else {
+                Adjust::Steps
+            },
             ..self
         }
     }
@@ -277,9 +296,12 @@ impl Actions {
             (self.click, Action::Click),
             (self.focus, Action::Focus),
             (self.scroll_into_view, Action::ScrollIntoView),
-            (self.adjust || self.stepper_adjust, Action::Increment),
-            (self.adjust || self.stepper_adjust, Action::Decrement),
-            (self.adjust || self.set_text, Action::SetValue),
+            (self.adjust != Adjust::None, Action::Increment),
+            (self.adjust != Adjust::None, Action::Decrement),
+            (
+                self.adjust == Adjust::Value || self.set_text,
+                Action::SetValue,
+            ),
             (self.context_menu, Action::ShowContextMenu),
             (self.disclose, Action::Expand),
             (self.disclose, Action::Collapse),
@@ -505,20 +527,25 @@ impl Renderer {
         if !self.actionable(tree, target) {
             return false;
         }
-        if matches!(
-            tree.get(target).map(dekto_core::NodeRef::kind),
-            Some(NodeKind::Element(Kind::Stepper(_)))
-        ) {
-            let direction = match adjustment {
-                Adjustment::Step(Direction::Increase) => dekto_core::StepperDirection::Increment,
-                Adjustment::Step(Direction::Decrease) => dekto_core::StepperDirection::Decrement,
-                _ => return false,
-            };
-            return self
-                .adjust_stepper(tree, target, direction)
-                .is_some_and(dekto_core::StepperAdjust::changed);
+        match tree.get(target).and_then(native_leaf) {
+            // A Stepper only steps (`Adjust::Steps`): a `SetValue` is refused.
+            Some(NativeLeaf::Stepper(_)) => {
+                let direction = match adjustment {
+                    Adjustment::Step(Direction::Increase) => {
+                        dekto_core::StepperDirection::Increment
+                    }
+                    Adjustment::Step(Direction::Decrease) => {
+                        dekto_core::StepperDirection::Decrement
+                    }
+                    _ => return false,
+                };
+                self.adjust_stepper(tree, target, direction)
+                    .is_some_and(dekto_core::StepperAdjust::changed)
+            }
+            Some(NativeLeaf::Slider(_)) => self.adjust_slider(tree, target, adjustment),
+            // Advertises no value action, so a request here is stale or unasked.
+            Some(NativeLeaf::Input) | None => false,
         }
-        self.adjust_slider(tree, target, adjustment)
     }
 
     fn accessibility_blur(&mut self, tree: &Tree, target: NodeId) -> bool {
@@ -541,12 +568,13 @@ impl Renderer {
         let Some(node) = tree.get(target) else {
             unreachable!("an actionable target is live");
         };
-        let input = matches!(node.kind(), NodeKind::Element(Kind::TextInput(_)));
-        let numeric = matches!(
-            node.kind(),
-            NodeKind::Element(Kind::Slider(_) | Kind::Stepper(_))
-        );
-        let press = !numeric && props(node).is_some_and(|props| props.press);
+        let leaf = native_leaf(node);
+        let input = matches!(leaf, Some(NativeLeaf::Input));
+        let press = match leaf {
+            // Numeric leaves advertise no Click (`Actions::on_slider`, `on_stepper`).
+            Some(NativeLeaf::Slider(_) | NativeLeaf::Stepper(_)) => false,
+            Some(NativeLeaf::Input) | None => props(node).is_some_and(|props| props.press),
+        };
         // `actionable` established shown and in scope, so this is pointer eligibility.
         let focusable = can_focus(node);
         debug_assert!(!focusable || self.eligible(tree, target));

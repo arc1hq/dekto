@@ -15,6 +15,7 @@ use crate::retained::{
     layout::{Origin, Placement},
     list::{AccessibleRows, RowGeometry, row_u32},
     list_logical::LogicalRow,
+    nodes::{RoleControl, native_leaf},
     props,
 };
 use dekto_core::{
@@ -927,14 +928,7 @@ fn walk_summary<'tree>(
 /// takes a press or keyboard focus. A declared non-interactive role (or `none`) wins
 /// over `press` and `focusable`, as it does for the published role.
 fn is_control(node: NodeRef<'_>) -> bool {
-    if matches!(
-        node.kind(),
-        dekto_core::NodeKind::Element(
-            dekto_core::Kind::TextInput(_)
-                | dekto_core::Kind::Slider(_)
-                | dekto_core::Kind::Stepper(_)
-        )
-    ) {
+    if native_leaf(node).is_some() {
         return true;
     }
     let properties = props(node);
@@ -942,22 +936,7 @@ fn is_control(node: NodeRef<'_>) -> bool {
         .and_then(|props| props.accessibility.as_deref())
         .and_then(|declaration| declaration.role)
     {
-        Some(role) => declared_role(role).is_some_and(|role| {
-            matches!(
-                role,
-                Role::Button
-                    | Role::ComboBox
-                    | Role::Link
-                    | Role::CheckBox
-                    | Role::Switch
-                    | Role::RadioButton
-                    | Role::Tab
-                    | Role::MenuItem
-                    | Role::MenuItemCheckBox
-                    | Role::MenuItemRadio
-                    | Role::TextInput
-            )
-        }),
+        Some(role) => RoleControl::of(role).published(),
         None => properties.is_some_and(|props| props.press || props.focusable),
     }
 }

@@ -302,6 +302,130 @@ pub(super) fn declares_disabled(props: &dekto_core::Props) -> bool {
         .is_some_and(|declaration| declaration.state.disabled)
 }
 
+/// A leaf whose editing Dekto implements natively: a `TextInput` edits text, a Slider
+/// and a Stepper edit a number, and carry their declarations for the modules that edit
+/// them. Each owns the keys and the press that edit it, so a menu or group keeps their
+/// keys, Enter and Space do not activate them, and a press on one never moves the window.
+#[derive(Clone, Copy)]
+pub(super) enum NativeLeaf<'node> {
+    Input,
+    Slider(&'node dekto_core::SliderProps),
+    Stepper(&'node dekto_core::StepperProps),
+}
+
+impl<'node> NativeLeaf<'node> {
+    /// The Slider declaration, `None` for the other leaves.
+    pub(super) fn slider(self) -> Option<&'node dekto_core::SliderProps> {
+        match self {
+            Self::Slider(slider) => Some(slider),
+            Self::Input | Self::Stepper(_) => None,
+        }
+    }
+
+    /// The Stepper declaration, `None` for the other leaves.
+    pub(super) fn stepper(self) -> Option<&'node dekto_core::StepperProps> {
+        match self {
+            Self::Stepper(stepper) => Some(stepper),
+            Self::Input | Self::Slider(_) => None,
+        }
+    }
+}
+
+/// The native editing leaf `node` is, or `None` for every other node. The match names
+/// every kind, so a new kind must decide here whether it is one.
+// `#[inline]` gives each caller's codegen unit its own copy (PF-4): the accessibility
+// summary walk and the press walks call it per node.
+#[inline]
+pub(super) fn native_leaf(node: dekto_core::NodeRef<'_>) -> Option<NativeLeaf<'_>> {
+    use dekto_core::{Kind, NodeKind};
+    match node.kind() {
+        NodeKind::Element(Kind::TextInput(_)) => Some(NativeLeaf::Input),
+        NodeKind::Element(Kind::Slider(slider)) => Some(NativeLeaf::Slider(slider)),
+        NodeKind::Element(Kind::Stepper(stepper)) => Some(NativeLeaf::Stepper(stepper)),
+        // Image and ActivityIndicator are leaves too, but they only display: no keys,
+        // and a press on one reaches its pressable ancestors.
+        NodeKind::Root
+        | NodeKind::Element(
+            Kind::View(_)
+            | Kind::Text(_)
+            | Kind::Raw(_)
+            | Kind::Image(_)
+            | Kind::ActivityIndicator(_),
+        ) => None,
+    }
+}
+
+/// What a declared accessibility role makes a node, the one table behind two views:
+/// whether the node owns a press inside a list row ([`Self::owns_press`]), and whether
+/// it is published as its own control ([`Self::published`]). The match names every
+/// role, so a new role decides both here, and the enum makes a press owner that is not
+/// published unrepresentable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RoleControl {
+    /// Not a control: structure, text, containers, `progressbar` and `none`.
+    Inert,
+    /// A control a press activates or toggles: both views.
+    Pressed,
+    /// Published as a control, but a press on it still reaches its row. Only `textbox`:
+    /// on a View it declares no native editing, so nothing takes the press there, and a
+    /// real `TextInput` already owns its press by kind (`native_leaf`).
+    Published,
+}
+
+impl RoleControl {
+    /// The table entry of declared `role`.
+    #[inline]
+    pub(super) fn of(role: dekto_core::AccessibilityRole) -> Self {
+        use dekto_core::AccessibilityRole;
+        match role {
+            AccessibilityRole::Button
+            | AccessibilityRole::Link
+            | AccessibilityRole::CheckBox
+            | AccessibilityRole::Switch
+            | AccessibilityRole::Radio
+            | AccessibilityRole::Tab
+            | AccessibilityRole::ComboBox
+            | AccessibilityRole::MenuItem
+            | AccessibilityRole::MenuItemCheckBox
+            | AccessibilityRole::MenuItemRadio => Self::Pressed,
+            AccessibilityRole::TextBox => Self::Published,
+            // `searchbox` is valid only on a `TextInput` (core refuses it elsewhere),
+            // which both views already count by kind.
+            AccessibilityRole::SearchBox
+            | AccessibilityRole::None
+            | AccessibilityRole::Text
+            | AccessibilityRole::Header
+            | AccessibilityRole::Image
+            | AccessibilityRole::RadioGroup
+            | AccessibilityRole::TabList
+            | AccessibilityRole::TabPanel
+            | AccessibilityRole::List
+            | AccessibilityRole::Menu
+            | AccessibilityRole::Toolbar
+            | AccessibilityRole::Alert
+            | AccessibilityRole::Dialog
+            | AccessibilityRole::AlertDialog
+            | AccessibilityRole::ProgressBar
+            | AccessibilityRole::Grid => Self::Inert,
+        }
+    }
+
+    /// The list-selection view: a node declaring this role owns a primary press, so the
+    /// row around it neither selects nor reorders (`list_selection::control`).
+    #[inline]
+    pub(super) fn owns_press(self) -> bool {
+        matches!(self, Self::Pressed)
+    }
+
+    /// The accessibility view: a node declaring this role is published as its own
+    /// control, so an enclosing row's summary leaves its content out
+    /// (`a11y::lists::is_control`).
+    #[inline]
+    pub(super) fn published(self) -> bool {
+        matches!(self, Self::Pressed | Self::Published)
+    }
+}
+
 /// Bounds a node was painted with, stamped with the frame that painted it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Painted {
@@ -632,6 +756,8 @@ mod size_tests {
 #[cfg(test)]
 mod tests {
     use super::Interest;
+
+    mod role_tests;
 
     #[test]
     fn a_split_declaration_is_native_paint_but_takes_no_hit_region() {

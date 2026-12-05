@@ -21,16 +21,9 @@ mod traversal;
 pub(super) use keys::plain;
 pub(super) use reveal::RevealRect;
 
-/// Controls retain editing/value keys when embedded in menus.
+/// Controls retain editing/value keys when embedded in menus: every native editing leaf.
 fn is_editing_control(node: NodeRef<'_>) -> bool {
-    matches!(
-        node.kind(),
-        dekto_core::NodeKind::Element(
-            dekto_core::Kind::TextInput(_)
-                | dekto_core::Kind::Slider(_)
-                | dekto_core::Kind::Stepper(_)
-        )
-    )
+    super::nodes::native_leaf(node).is_some()
 }
 
 /// Whether `node` is an editable single-line `TextInput` that does not declare itself
@@ -154,8 +147,9 @@ pub(super) struct Focus {
 }
 
 /// Whether Enter and Space activate `node` when it is focused: it has `press` and is
-/// neither a `TextInput`, where both keys enter text (Enter submits, Space types a
-/// space), nor a Slider, which only adjusts its value from the keyboard.
+/// not a native editing leaf: not a `TextInput`, where both keys enter text (Enter
+/// submits, Space types a space), nor a Slider or Stepper, which only adjust their value
+/// from the keyboard.
 fn activates(node: NodeRef<'_>) -> bool {
     !is_editing_control(node) && props(node).is_some_and(|props| props.press)
 }

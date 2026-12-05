@@ -1,9 +1,14 @@
 //! Native pointer and keyboard policy; snapshots never wait for a JavaScript response.
 use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
-use super::{Renderer, list::row_u32, nodes::RowOwner, props};
+use super::{
+    Renderer,
+    list::row_u32,
+    nodes::{RoleControl, RowOwner},
+    props,
+};
 use dekto_core::{
-    AccessibilityRole, ChangeSet, Event, EventKind, ListConfig, NodeId, NodeMap, NodeRef, NodeSet,
-    RowAction, SelectionMode, SelectionRange, Tree,
+    ChangeSet, Event, EventKind, ListConfig, NodeId, NodeMap, NodeRef, NodeSet, RowAction,
+    SelectionMode, SelectionRange, Tree,
 };
 use gpui::{Pixels, Point};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,23 +48,10 @@ struct Extension {
 
 /// Whether a declared semantic control owns presses instead of its enclosing row.
 pub(super) fn control(node: NodeRef<'_>) -> bool {
-    props(node).is_some_and(|props| {
-        matches!(
-            props.accessibility.as_deref().and_then(|value| value.role),
-            Some(
-                AccessibilityRole::Button
-                    | AccessibilityRole::Link
-                    | AccessibilityRole::CheckBox
-                    | AccessibilityRole::Switch
-                    | AccessibilityRole::Radio
-                    | AccessibilityRole::Tab
-                    | AccessibilityRole::ComboBox
-                    | AccessibilityRole::MenuItem
-                    | AccessibilityRole::MenuItemCheckBox
-                    | AccessibilityRole::MenuItemRadio
-            )
-        )
-    })
+    props(node)
+        .and_then(|props| props.accessibility.as_deref())
+        .and_then(|declaration| declaration.role)
+        .is_some_and(|role| RoleControl::of(role).owns_press())
 }
 
 fn selection_node(tree: &Tree, id: NodeId) -> Option<NodeRef<'_>> {

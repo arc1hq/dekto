@@ -3,11 +3,12 @@ use super::{
     Renderer,
     chevron::{DATE_STROKE, TEMPLATES},
     focus::LastInput,
+    slider::has_area,
 };
 use crate::selection_colors::StepperColors;
 use dekto_core::{
-    Batch, DateSegment, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, Op, Patch,
-    StepperAdjustError, StepperDirection, StepperProps, Tree, ValueChange,
+    Batch, DateSegment, Modifiers, NodeId, Op, Patch, StepperAdjustError, StepperDirection,
+    StepperProps, Tree,
 };
 use gpui::{
     BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Path, Pixels, Point, point, px, quad,
@@ -64,11 +65,9 @@ pub(crate) enum StepperPress {
     DateText,
 }
 
+/// The Stepper declaration of live node `id`, if it is a Stepper.
 fn declaration(tree: &Tree, id: NodeId) -> Option<&StepperProps> {
-    match tree.get(id)?.kind() {
-        NodeKind::Element(Kind::Stepper(props)) => Some(props),
-        _ => None,
-    }
+    super::nodes::native_leaf(tree.get(id)?)?.stepper()
 }
 
 impl Renderer {
@@ -301,14 +300,7 @@ impl Renderer {
         if let Some(props) =
             declaration(tree, id).filter(|props| props.value_change || props.value.is_some())
         {
-            let state = &props.state;
-            let Ok(change) = ValueChange::new(state.value(), state.revision()) else {
-                unreachable!("core validates numeric snapshots");
-            };
-            self.focus.post(Event {
-                node: id,
-                kind: EventKind::ValueChange(change),
-            });
+            self.post_value_change(id, props.state.value(), props.state.revision());
         }
     }
 
@@ -726,10 +718,6 @@ fn divider_line(
     }
     let split = divider.max(line_top).min(line_bottom);
     [band(line_top, split, up), band(split, line_bottom, down)]
-}
-
-fn has_area(bounds: Bounds<Pixels>) -> bool {
-    bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO
 }
 
 fn fill(bounds: Bounds<Pixels>, corners: Corners<Pixels>, color: Hsla) -> PaintQuad {

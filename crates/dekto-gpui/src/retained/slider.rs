@@ -37,9 +37,7 @@
 //! accessibility values stale, because it moves neither the tree revision nor the
 //! layout generation that otherwise invalidate the cached snapshot.
 use super::{Renderer, layout::LayoutTree, nodes::Slot};
-use dekto_core::{
-    Event, EventKind, Kind, Modifiers, NodeId, NodeKind, SliderProps, Tree, ValueChange,
-};
+use dekto_core::{Event, EventKind, Modifiers, NodeId, SliderProps, Tree, ValueChange};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, Point, px, quad};
 
 /// Track thickness in logical points, before clamping to the thumb diameter.
@@ -268,8 +266,10 @@ fn solid(bounds: Bounds<Pixels>, color: Hsla, opacity: f32) -> PaintQuad {
     )
 }
 
-/// Whether `bounds` covers any area.
-fn has_area(bounds: Bounds<Pixels>) -> bool {
+/// Whether `bounds` covers any area. Shared with the Stepper's chrome; `#[inline]` keeps
+/// a local copy in each caller's codegen unit, as both callers are on the paint path (PF-4).
+#[inline]
+pub(super) fn has_area(bounds: Bounds<Pixels>) -> bool {
     bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO
 }
 
@@ -328,10 +328,7 @@ pub(super) fn quads(
 
 /// The slider declaration of live node `id`, if it is a slider.
 fn declaration(tree: &Tree, id: NodeId) -> Option<&SliderProps> {
-    match tree.get(id)?.kind() {
-        NodeKind::Element(Kind::Slider(slider)) => Some(slider),
-        _ => None,
-    }
+    super::nodes::native_leaf(tree.get(id)?)?.slider()
 }
 
 impl Renderer {
@@ -446,21 +443,20 @@ impl Renderer {
         if changed {
             self.a11y_values_changed();
             // A controlled slider posts every native change: JS needs each revision.
-            if declaration(tree, id)
-                .is_some_and(|slider| slider.value_change || slider.value.is_some())
+            if let Some(slider) =
+                declaration(tree, id).filter(|slider| slider.value_change || slider.value.is_some())
             {
-                self.post_value_change(tree, id);
+                self.post_value_change(id, slider.state.value(), slider.state.revision());
             }
         }
         changed
     }
 
-    fn post_value_change(&mut self, tree: &Tree, id: NodeId) {
-        let Some(state) = tree.slider_state(id) else {
-            unreachable!("a value changed on a live slider");
-        };
-        let Ok(change) = ValueChange::new(state.value(), state.revision()) else {
-            unreachable!("core keeps slider values and revisions within wire bounds");
+    /// Posts `value_change` for numeric leaf `id` (a Slider or Stepper) at core's
+    /// `value` and `revision` after a native change.
+    pub(super) fn post_value_change(&mut self, id: NodeId, value: f64, revision: u64) {
+        let Ok(change) = ValueChange::new(value, revision) else {
+            unreachable!("core keeps numeric values and revisions within wire bounds");
         };
         self.focus.post(Event {
             node: id,
