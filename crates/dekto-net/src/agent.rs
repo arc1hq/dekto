@@ -1,15 +1,16 @@
-//! The ureq agent app requests run on: rustls with the ring provider, no proxy, no
-//! redirects followed by ureq (every 3xx comes back to [`crate::exchange`], which applies
-//! the policy per hop), every status handed back, an explicit response head cap, and
-//! `Accept-Encoding: gzip` with the inflation done here rather than by ureq. Certificates
-//! are verified against the macOS trust store (net-d Q3).
+//! The ureq agent app requests run on, built by [`crate::transport`]: plain `http://`
+//! allowed (the policy admits it to loopback only), any method token dekto-core accepted,
+//! and `Accept-Encoding: gzip` with the inflation done here rather than by ureq. Every 3xx
+//! comes back to [`crate::exchange`], which applies the policy per hop. Certificates are
+//! verified against the macOS trust store (net-d Q3).
 
-use std::sync::Arc;
+use std::time::Instant;
 
-use dekto_core::http::{HttpError, HttpRequest, HttpResponse, MAX_RESPONSE_HEAD_BYTES};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use dekto_core::http::{HttpError, HttpRequest, HttpResponse};
+use ureq::tls::RootCerts;
 
-use crate::exchange::{self, Deadline};
+use crate::exchange;
+use crate::transport::{self, Deadline, Methods, Offer, Schemes, Settings};
 use crate::{Cancel, Config, USER_AGENT};
 
 /// An HTTP client. Building it does no network or TLS work; the TLS configuration is built
@@ -39,29 +40,17 @@ impl Agent {
     }
 
     fn with_roots(config: &Config, roots: RootCerts) -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(roots)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            // The default reads HTTPS_PROXY and the like from the environment.
-            .proxy(None)
-            .user_agent(USER_AGENT)
-            .accept_encoding("gzip")
+        let agent = transport::agent(Settings {
+            roots,
+            // The policy, not ureq, decides where plain http may go.
+            schemes: Schemes::HttpsAndHttp,
+            offer: Offer::Gzip,
             // Methods are checked by dekto-core; ureq would refuse `patch` or `PROPFIND`.
-            .allow_non_standard_methods(true)
-            .max_response_header_size(MAX_RESPONSE_HEAD_BYTES)
-            .timeout_resolve(Some(config.connect_timeout()))
-            .timeout_connect(Some(config.connect_timeout()))
-            .timeout_per_read(Some(config.idle_timeout()))
-            .timeout_per_write(Some(config.idle_timeout()))
-            .tls_config(tls)
-            .build()
-            .into();
+            methods: Methods::Any,
+            user_agent: USER_AGENT,
+            connect_timeout: config.connect_timeout(),
+            idle_timeout: config.idle_timeout(),
+        });
         Self {
             agent,
             config: *config,
@@ -86,7 +75,7 @@ impl Agent {
         request: &HttpRequest,
         cancel: &Cancel,
     ) -> Result<HttpResponse, HttpError> {
-        let deadline = Deadline::start(self.config.deadline());
+        let deadline = Deadline::new(Instant::now(), self.config.deadline());
         exchange::run(self, request, cancel, &deadline)
     }
 }
@@ -100,10 +89,34 @@ fn root_certs() -> RootCerts {
 
 #[cfg(test)]
 mod tests {
+    use ureq::config::AutoHeaderValue;
+
     use super::*;
 
     #[test]
     fn app_traffic_is_verified_by_the_platform() {
         assert!(matches!(root_certs(), RootCerts::PlatformVerifier));
+    }
+
+    /// The production agent's trust, as ureq holds it: the platform verifier, plain http
+    /// left to the policy, gzip offered. dekto-updates pins the opposite choices on its own.
+    #[test]
+    fn the_built_agent_trusts_the_platform_and_offers_gzip() {
+        let agent = Agent::new(&Config::default());
+        let config = agent.agent.config();
+        assert!(
+            matches!(
+                config.tls_config().root_certs(),
+                RootCerts::PlatformVerifier
+            ),
+            "{:?}",
+            config.tls_config().root_certs()
+        );
+        assert!(!config.https_only());
+        assert!(
+            matches!(config.accept_encoding(), AutoHeaderValue::Provided(value) if value.as_str() == "gzip"),
+            "{:?}",
+            config.accept_encoding()
+        );
     }
 }

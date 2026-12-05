@@ -14,6 +14,9 @@
 //! and is checked again on every redirect hop, where a target on this machine is admitted
 //! only from a URL on this machine. Certificates are verified by the platform (`SecTrust`).
 //! No proxy, no cookies, HTTP/1.1 only.
+//!
+//! [`transport`] is the ureq agent builder, error classification and deadline this client
+//! shares with dekto-updates' HTTPS source, each crate passing in its own trust policy.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -28,6 +31,7 @@ mod classify;
 mod client;
 mod exchange;
 pub mod policy;
+pub mod transport;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

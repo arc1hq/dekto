@@ -16,6 +16,7 @@ use std::fmt;
 use std::io::Read;
 use std::time::{Duration, Instant};
 
+use dekto_net::transport::Deadline;
 use thiserror::Error;
 
 use crate::files::{Bound, FileError, Files};
@@ -408,24 +409,8 @@ pub(crate) struct HttpsFiles<'check, T> {
     transport: &'check T,
     /// The directory's URL, ending with `/`.
     directory: String,
+    /// The check's one deadline, on the transport's clock.
     deadline: Deadline,
-}
-
-/// The check's one deadline: `budget` after `start` on the transport's clock. Kept as a
-/// start and a length so no instant is computed that could overflow.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Deadline {
-    start: Instant,
-    budget: Duration,
-}
-
-impl Deadline {
-    /// What is left of the budget at `now`, or `None` once it is spent.
-    fn remaining(self, now: Instant) -> Option<Duration> {
-        self.budget
-            .checked_sub(now.saturating_duration_since(self.start))
-            .filter(|remaining| !remaining.is_zero())
-    }
 }
 
 impl<'check, T: Transport> HttpsFiles<'check, T> {
@@ -434,10 +419,7 @@ impl<'check, T: Transport> HttpsFiles<'check, T> {
         Self {
             transport,
             directory: source.base.clone(),
-            deadline: Deadline {
-                start: transport.now(),
-                budget: source.config.deadline,
-            },
+            deadline: Deadline::new(transport.now(), source.config.deadline),
         }
     }
 

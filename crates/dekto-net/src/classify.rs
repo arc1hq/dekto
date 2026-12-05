@@ -1,64 +1,55 @@
-//! Every ureq failure mapped to the [`HttpError`] class JS sees. Nothing is dropped: an
-//! error that fits no narrower class is `Protocol` (the server sent something this client
-//! does not accept) or, while connecting, `Connect`.
+//! Every ureq failure as the [`HttpError`] class JS sees: the shared
+//! [`transport::classify`], mapped the way app fetch has always
+//! reported it. Where dekto-updates maps a class differently, [`Failure`] says so.
 
 use std::io;
 
 use dekto_core::http::HttpError;
 
-/// Where in an exchange the error happened. An I/O error before the response head means
-/// the server could not be reached or dropped the connection unanswered; once the head
-/// has arrived, the same error means the body broke off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    /// Connecting, sending the request and receiving the response head.
-    Exchange,
-    /// Reading the response body.
-    Body,
-}
+use crate::transport::{self, Failure, Phase};
 
 /// The class of one of ureq's errors.
 pub(crate) fn classify(error: &ureq::Error, phase: Phase) -> HttpError {
-    match error {
-        ureq::Error::Timeout(_) => HttpError::Timeout,
-        ureq::Error::Io(error) => classify_io(error, phase),
-        ureq::Error::Rustls(rustls::Error::InvalidCertificate(_)) => HttpError::Certificate,
-        ureq::Error::Rustls(_)
-        | ureq::Error::Tls(_)
-        | ureq::Error::TlsRequired
-        | ureq::Error::Pem(_) => HttpError::Tls,
-        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => HttpError::Connect,
-        // The request was built from validated parts, so ureq refusing it means a value
-        // the `http` crate reads more strictly than dekto-core.
-        ureq::Error::BadUri(_) | ureq::Error::Http(_) => HttpError::InvalidArgument,
-        _ => HttpError::Protocol,
-    }
+    http_error(transport::classify(error, phase))
 }
 
 /// The class of an I/O error from the transport or ureq's body reader.
 pub(crate) fn classify_io(error: &io::Error, phase: Phase) -> HttpError {
-    if matches!(
-        error.kind(),
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-    ) {
-        return HttpError::Timeout;
+    http_error(transport::classify_io(error, phase))
+}
+
+fn http_error(failure: Failure) -> HttpError {
+    match failure {
+        Failure::Timeout(_) => HttpError::Timeout,
+        Failure::Certificate => HttpError::Certificate,
+        Failure::Tls => HttpError::Tls,
+        Failure::Connect => HttpError::Connect,
+        // A response whose body breaks off is not the response the server announced.
+        Failure::BodyBroken | Failure::Protocol => HttpError::Protocol,
+        // The request was built from validated parts, so ureq refusing it means a value
+        // the `http` crate reads more strictly than dekto-core.
+        Failure::Refused => HttpError::InvalidArgument,
     }
-    if let Some(inner) = error.get_ref() {
-        // ureq's body reader wraps its own errors in an I/O error.
-        if let Some(ureq) = inner.downcast_ref::<ureq::Error>() {
-            return classify(ureq, phase);
-        }
-        // rustls reports a failed handshake, a certificate that does not verify included,
-        // as an I/O error holding its own error.
-        if let Some(tls) = inner.downcast_ref::<rustls::Error>() {
-            return match tls {
-                rustls::Error::InvalidCertificate(_) => HttpError::Certificate,
-                _ => HttpError::Tls,
-            };
-        }
-    }
-    match phase {
-        Phase::Exchange => HttpError::Connect,
-        Phase::Body => HttpError::Protocol,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two classes dekto-updates reports differently keep app fetch's mapping: a body
+    /// that breaks off is `Protocol`, a request ureq refuses is `InvalidArgument`.
+    #[test]
+    fn the_classes_updates_maps_differently_keep_app_fetchs_mapping() {
+        let reset = || io::Error::from(io::ErrorKind::ConnectionReset);
+        assert_eq!(classify_io(&reset(), Phase::Body), HttpError::Protocol);
+        assert_eq!(classify_io(&reset(), Phase::Exchange), HttpError::Connect);
+        assert_eq!(
+            classify(&ureq::Error::BadUri("x".to_owned()), Phase::Exchange),
+            HttpError::InvalidArgument
+        );
+        assert_eq!(
+            classify(&ureq::Error::Timeout(ureq::Timeout::Global), Phase::Body),
+            HttpError::Timeout
+        );
     }
 }

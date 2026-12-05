@@ -12,7 +12,8 @@ use crate::testing::tls::{Reply, TlsServer, trusted};
 const LATEST: &[u8] = b"{\"format\":1,\"sequence\":7,\"path\":\"7\"}\n";
 
 /// Answers `/u/latest.json`, a redirect at `/u/moved`, a body that stalls after three of
-/// its ten bytes at `/u/stall`, and 404 for anything else.
+/// its ten bytes at `/u/stall`, a body that ends after three of its ten at `/u/short`, and
+/// 404 for anything else.
 fn start() -> TlsServer {
     TlsServer::start(|path| match path {
         "/u/latest.json" => Reply::Body(LATEST.to_vec()),
@@ -21,6 +22,9 @@ fn start() -> TlsServer {
                 .to_vec(),
         ),
         "/u/stall" => Reply::Stall(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc".to_vec(),
+        ),
+        "/u/short" => Reply::Raw(
             b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc".to_vec(),
         ),
         _ => Reply::not_found(),
@@ -152,6 +156,20 @@ fn a_body_that_stalls_ends_in_a_timeout() {
     let error = files::read_capped(&HttpsFiles::root(&agent, &source), "stall", 1024).unwrap_err();
     assert!(
         matches!(error, FileError::Fetch(FetchError::Timeout(Timeout::Read))),
+        "{error:?}"
+    );
+}
+
+/// A connection that ends partway through a body is reported as a broken connection,
+/// `Connect`, where app fetch reports `Protocol`: the transport's `Failure::BodyBroken`.
+#[test]
+fn a_body_cut_short_is_a_connect_error() {
+    let server = start();
+    let source = served(&server, trusted());
+    let agent = Agent::new(source.config());
+    let error = files::read_capped(&HttpsFiles::root(&agent, &source), "short", 1024).unwrap_err();
+    assert!(
+        matches!(error, FileError::Fetch(FetchError::Connect(_))),
         "{error:?}"
     );
 }

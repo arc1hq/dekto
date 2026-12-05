@@ -13,7 +13,8 @@ use dekto_core::http::{
 use ureq::http::header::LOCATION;
 use url::Url;
 
-use crate::classify::{Phase, classify};
+use crate::classify::classify;
+use crate::transport::{Deadline, Phase};
 use crate::{Agent, Cancel, body, policy};
 
 /// Headers that describe a request body and go with it when a redirect turns the request
@@ -30,32 +31,12 @@ const BODY_HEADERS: [&str; 4] = [
 /// sets them itself here, with no cookie jar to scope them.
 const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
 
-/// A request's whole-time bound, counted from its start. It never overflows: no instant is
-/// computed from the limit.
-pub(crate) struct Deadline {
-    start: Instant,
-    limit: Duration,
-}
-
-impl Deadline {
-    /// A bound of `limit` from now.
-    pub(crate) fn start(limit: Duration) -> Self {
-        Self {
-            start: Instant::now(),
-            limit,
-        }
-    }
-
-    /// The time left.
-    ///
-    /// # Errors
-    /// `Timeout` once none is left.
-    pub(crate) fn remaining(&self) -> Result<Duration, HttpError> {
-        match self.limit.checked_sub(self.start.elapsed()) {
-            Some(left) if !left.is_zero() => Ok(left),
-            _ => Err(HttpError::Timeout),
-        }
-    }
+/// The time left before `deadline`, a request's whole-time bound counted from its start.
+///
+/// # Errors
+/// `Timeout` once none is left.
+pub(crate) fn remaining(deadline: &Deadline) -> Result<Duration, HttpError> {
+    deadline.remaining(Instant::now()).ok_or(HttpError::Timeout)
 }
 
 /// What the next hop sends. It starts as the request and changes only as redirects say.
@@ -157,7 +138,7 @@ fn send(
     hop: &Hop<'_>,
     deadline: &Deadline,
 ) -> Result<ureq::http::Response<ureq::Body>, HttpError> {
-    let remaining = deadline.remaining()?;
+    let remaining = remaining(deadline)?;
     let method = ureq::http::Method::from_bytes(hop.method.as_str().as_bytes())
         .map_err(|_| HttpError::InvalidArgument)?;
     let mut builder = ureq::http::Request::builder()

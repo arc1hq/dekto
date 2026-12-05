@@ -1154,6 +1154,7 @@ version = "0.0.0"
 dependencies = [
  "dekto-fs",
  "dekto-module",
+ "dekto-net",
  "ed25519-dalek",
  "rustix",
  "rustls",

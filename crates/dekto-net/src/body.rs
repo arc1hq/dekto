@@ -3,7 +3,6 @@
 //! as they are kept. Neither count trusts `Content-Length`, and the buffer never grows
 //! past the cap, so a gzip bomb ends in `TooLarge` having held at most the cap.
 
-use std::fmt;
 use std::io::{self, BufRead, BufReader, Read};
 
 use dekto_core::http::{HttpError, MAX_RESPONSE_BYTES, ResponseBody};
@@ -12,8 +11,9 @@ use ureq::http::HeaderMap;
 use ureq::http::header::CONTENT_ENCODING;
 
 use crate::Cancel;
-use crate::classify::{Phase, classify_io};
-use crate::exchange::Deadline;
+use crate::classify::classify_io;
+use crate::exchange;
+use crate::transport::{Deadline, Phase};
 
 /// Bytes asked of the reader per read, and the gzip decoder's input buffer. A buffer size,
 /// not a limit: the cap is [`MAX_RESPONSE_BYTES`].
@@ -76,7 +76,7 @@ fn read_capped(
         if cancel.is_cancelled() {
             return Err(HttpError::Stopped);
         }
-        deadline.remaining()?;
+        exchange::remaining(deadline)?;
         let count = match reader.read(&mut chunk) {
             Ok(0) => return ResponseBody::new(body),
             Ok(count) => count,
@@ -110,12 +110,14 @@ fn append(body: &mut Vec<u8>, read: &[u8]) -> Result<(), HttpError> {
 fn failure(error: &io::Error) -> HttpError {
     error
         .get_ref()
-        .and_then(|inner| inner.downcast_ref::<Failed>())
-        .map_or(HttpError::Protocol, |failed| failed.0)
+        .and_then(|inner| inner.downcast_ref::<HttpError>())
+        .map_or(HttpError::Protocol, |class| *class)
 }
 
 /// The body as it comes off the connection, counted, with each error classified where it
-/// happens so the gzip decoder above cannot blur a timeout into a corrupt stream.
+/// happens so the gzip decoder above cannot blur a timeout into a corrupt stream. The class
+/// rides inside the `io::Error` as the error itself, as dekto-updates carries its
+/// `FetchError`, and [`failure`] takes it back out.
 struct Wire<R> {
     inner: R,
     bytes: usize,
@@ -123,29 +125,17 @@ struct Wire<R> {
 
 impl<R: Read> Read for Wire<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let count = self.inner.read(buffer).map_err(|error| {
-            let class = classify_io(&error, Phase::Body);
-            io::Error::new(error.kind(), Failed(class))
-        })?;
+        let count = self
+            .inner
+            .read(buffer)
+            .map_err(|error| io::Error::new(error.kind(), classify_io(&error, Phase::Body)))?;
         self.bytes = self.bytes.saturating_add(count);
         if self.bytes > MAX_RESPONSE_BYTES {
-            return Err(io::Error::other(Failed(HttpError::TooLarge)));
+            return Err(io::Error::other(HttpError::TooLarge));
         }
         Ok(count)
     }
 }
-
-/// A classified failure carried through `io::Error` by [`Wire`].
-#[derive(Debug)]
-struct Failed(HttpError);
-
-impl fmt::Display for Failed {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl std::error::Error for Failed {}
 
 #[cfg(test)]
 mod tests;

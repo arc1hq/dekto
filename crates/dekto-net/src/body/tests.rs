@@ -1,5 +1,5 @@
 use std::io::{Cursor, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -7,7 +7,7 @@ use flate2::write::GzEncoder;
 use super::*;
 
 fn forever() -> Deadline {
-    Deadline::start(Duration::from_secs(3600))
+    Deadline::new(Instant::now(), Duration::from_secs(3600))
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn a_cancel_stops_the_read_and_a_passed_deadline_times_it_out() {
         read(Cursor::new(b"abc".to_vec()), false, &cancel, &forever()),
         Err(HttpError::Stopped)
     );
-    let passed = Deadline::start(Duration::ZERO);
+    let passed = Deadline::new(Instant::now(), Duration::ZERO);
     assert_eq!(
         read(Cursor::new(b"abc".to_vec()), false, &Cancel::new(), &passed),
         Err(HttpError::Timeout)

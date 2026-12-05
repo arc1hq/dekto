@@ -1,6 +1,6 @@
 //! A plain-HTTP server on 127.0.0.1 for this crate's tests and, through the `test-support`
-//! feature, other crates' (the runner's whole-process fetch test). It is scripted per
-//! request: it reads the whole request (the head, then a `Content-Length` body; chunked
+//! feature, other crates' (the runner's whole-process fetch test), and the [`Loopback`]
+//! core it shares with dekto-updates' HTTPS test server. It is scripted per request: it reads the whole request (the head, then a `Content-Length` body; chunked
 //! request bodies are not read, and this crate never sends one), records it, and answers
 //! with what the handler returns for it. Nothing here reaches the network, and nothing
 //! panics: failures are returned.
@@ -112,14 +112,77 @@ type Handler = dyn Fn(&Request) -> Reply + Send + Sync;
 /// request per connection. It records every request it reads, counts the connections it
 /// accepts, and on drop ends the connection it is serving, stops its thread and joins it.
 pub struct Server {
+    loopback: Loopback<Request>,
+}
+
+impl Server {
+    /// Starts a server that answers each request with what `handler` returns for it.
+    ///
+    /// # Errors
+    /// Returns why the listener could not be bound or the thread started.
+    pub fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> io::Result<Self> {
+        let handler: Box<Handler> = Box::new(handler);
+        let loopback = Loopback::start("http-test-server", move |stream, records| {
+            serve(stream, records, &*handler)
+        })?;
+        Ok(Self { loopback })
+    }
+
+    /// The address it listens on.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.loopback.address()
+    }
+
+    /// `http://<address><path>`; `path` starts with `/`.
+    #[must_use]
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address())
+    }
+
+    /// Every request read so far, in order.
+    #[must_use]
+    pub fn requests(&self) -> Vec<Request> {
+        self.loopback.records()
+    }
+
+    /// How many connections it has accepted, whether or not a request was read on them.
+    #[must_use]
+    pub fn connections(&self) -> usize {
+        self.loopback.connections()
+    }
+}
+
+/// What a [`Loopback`] server's connection handler keeps of what it read, in order.
+pub struct Records<Record>(Mutex<Vec<Record>>);
+
+impl<Record> Records<Record> {
+    /// Adds `record` after the others.
+    pub fn push(&self, record: Record) {
+        self.lock().push(record);
+    }
+
+    /// The records, whether or not a handler panicked holding the lock.
+    fn lock(&self) -> MutexGuard<'_, Vec<Record>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The part every loopback test server shares, this crate's [`Server`] and dekto-updates'
+/// HTTPS one: a listener on `127.0.0.1:<free port>` whose thread hands each accepted
+/// connection, one at a time, to the server's handler, a count of the connections, the
+/// records the handler keeps, and a stop. On drop it shuts the connection being served
+/// down on both sides (ending a stalled reply or a read waiting on the client), wakes the
+/// accept loop and joins the thread.
+pub struct Loopback<Record> {
     address: SocketAddr,
-    shared: Arc<Shared>,
+    shared: Arc<Shared<Record>>,
     thread: Option<JoinHandle<()>>,
 }
 
-/// What the server's thread and its owner share.
-struct Shared {
-    requests: Mutex<Vec<Request>>,
+/// What a loopback server's thread and its owner share.
+struct Shared<Record> {
+    records: Records<Record>,
     connections: AtomicUsize,
     control: Mutex<Control>,
 }
@@ -132,52 +195,48 @@ struct Control {
     serving: Option<TcpStream>,
 }
 
-impl Shared {
+impl<Record> Shared<Record> {
     fn control(&self) -> MutexGuard<'_, Control> {
         self.control.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    fn requests(&self) -> MutexGuard<'_, Vec<Request>> {
-        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
-impl Server {
-    /// Starts a server that answers each request with what `handler` returns for it.
+impl<Record: Clone + Send + 'static> Loopback<Record> {
+    /// Starts a thread named `name` that hands each connection to `serve`. An error `serve`
+    /// returns ends that connection only: a client that gives up mid-request, or refuses a
+    /// certificate, is a case under test, not a server failure.
     ///
     /// # Errors
     /// Returns why the listener could not be bound or the thread started.
-    pub fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> io::Result<Self> {
+    pub fn start(
+        name: &str,
+        serve: impl Fn(TcpStream, &Records<Record>) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
         let shared = Arc::new(Shared {
-            requests: Mutex::default(),
+            records: Records(Mutex::default()),
             connections: AtomicUsize::new(0),
             control: Mutex::default(),
         });
-        let handler: Box<Handler> = Box::new(handler);
-        let thread = std::thread::Builder::new()
-            .name("http-test-server".into())
-            .spawn({
-                let shared = Arc::clone(&shared);
-                move || {
-                    for connection in listener.incoming() {
-                        let Ok(stream) = connection else { break };
-                        {
-                            let mut control = shared.control();
-                            if control.stopping {
-                                break;
-                            }
-                            control.serving = stream.try_clone().ok();
+        let thread = std::thread::Builder::new().name(name.to_owned()).spawn({
+            let shared = Arc::clone(&shared);
+            move || {
+                for connection in listener.incoming() {
+                    let Ok(stream) = connection else { break };
+                    {
+                        let mut control = shared.control();
+                        if control.stopping {
+                            break;
                         }
-                        shared.connections.fetch_add(1, Ordering::SeqCst);
-                        // A client that gives up mid-request is a case under test, not a
-                        // server failure.
-                        let _ = serve(stream, &shared, &*handler);
-                        shared.control().serving = None;
+                        control.serving = stream.try_clone().ok();
                     }
+                    shared.connections.fetch_add(1, Ordering::SeqCst);
+                    let _ = serve(stream, &shared.records);
+                    shared.control().serving = None;
                 }
-            })?;
+            }
+        })?;
         Ok(Self {
             address,
             shared,
@@ -191,26 +250,20 @@ impl Server {
         self.address
     }
 
-    /// `http://<address><path>`; `path` starts with `/`.
+    /// Every record the handler kept so far, in order.
     #[must_use]
-    pub fn url(&self, path: &str) -> String {
-        format!("http://{}{path}", self.address)
+    pub fn records(&self) -> Vec<Record> {
+        self.shared.records.lock().clone()
     }
 
-    /// Every request read so far, in order.
-    #[must_use]
-    pub fn requests(&self) -> Vec<Request> {
-        self.shared.requests().clone()
-    }
-
-    /// How many connections it has accepted, whether or not a request was read on them.
+    /// How many connections it has accepted, whether or not anything was read on them.
     #[must_use]
     pub fn connections(&self) -> usize {
         self.shared.connections.load(Ordering::SeqCst)
     }
 }
 
-impl Drop for Server {
+impl<Record> Drop for Loopback<Record> {
     fn drop(&mut self) {
         {
             let mut control = self.shared.control();
@@ -230,8 +283,8 @@ impl Drop for Server {
 }
 
 /// Reads one request, records it, and answers it as `handler` says.
-fn serve(mut stream: TcpStream, shared: &Shared, handler: &Handler) -> io::Result<()> {
-    let Some(head) = read_head(&mut stream)? else {
+fn serve(mut stream: TcpStream, records: &Records<Request>, handler: &Handler) -> io::Result<()> {
+    let Some(head) = read_head(&mut stream, MAX_HEAD_BYTES)? else {
         return Ok(());
     };
     let Some(mut request) = parse_head(&head) else {
@@ -250,7 +303,7 @@ fn serve(mut stream: TcpStream, shared: &Shared, handler: &Handler) -> io::Resul
     request.body = vec![0; length];
     stream.read_exact(&mut request.body)?;
     let reply = handler(&request);
-    shared.requests().push(request);
+    records.push(request);
     match reply {
         Reply::Raw(bytes) => {
             stream.write_all(&bytes)?;
@@ -267,13 +320,17 @@ fn serve(mut stream: TcpStream, shared: &Shared, handler: &Handler) -> io::Resul
     }
 }
 
-/// The request head up to and including the blank line, or `None` when the client closed
-/// first or sent more than [`MAX_HEAD_BYTES`].
-fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
+/// The request head up to and including the blank line, read a byte at a time so nothing
+/// past it is consumed, or `None` when the client closed first or sent `limit` bytes
+/// without one.
+///
+/// # Errors
+/// Returns the stream's read error.
+pub fn read_head(stream: &mut impl Read, limit: usize) -> io::Result<Option<Vec<u8>>> {
     let mut head = Vec::new();
     let mut byte = [0_u8];
     while !head.ends_with(b"\r\n\r\n") {
-        if head.len() >= MAX_HEAD_BYTES || stream.read(&mut byte)? == 0 {
+        if head.len() >= limit || stream.read(&mut byte)? == 0 {
             return Ok(None);
         }
         head.extend_from_slice(&byte);

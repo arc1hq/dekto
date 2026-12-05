@@ -9,8 +9,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Adds `testing`, signed test packages under a public key; only test builds enable it.
-test-support = []
+# Adds `testing`, signed test packages under a public key and a loopback HTTPS server built on
+# dekto-net's; only test builds enable it.
+test-support = ["dekto-net/test-support"]
 
 [dependencies]
 ed25519-dalek.workspace = true
@@ -23,6 +24,10 @@ dekto-module = { path = "../dekto-module" }
 # Confined opens, the store lock, the capped reads and removal, shared with assets and storage.
 dekto-fs = { path = "../dekto-fs" }
 thiserror.workspace = true
+# The one ureq agent builder, error classification and deadline app fetch shares, so the two
+# HTTP stacks cannot drift; this crate passes in its own roots, https-only and identity
+# encoding. It brings dekto-core and dekto-thread along, which this crate does not use.
+dekto-net = { path = "../dekto-net" }
 ureq.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -32,3 +37,5 @@ rustix.workspace = true
 # Pins MAX_ASSET_BYTES to the image loader's own cap.
 dekto-assets = { path = "../dekto-assets" }
 dekto-fs = { path = "../dekto-fs", features = ["test-support"] }
+# The loopback server the TLS test server wraps, in test builds without this crate's feature.
+dekto-net = { path = "../dekto-net", features = ["test-support"] }

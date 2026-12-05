@@ -315,7 +315,8 @@ constants; tests inject shorter ones through the same type):
 Each request is given what is left of the deadline, not a fresh budget, and one that
 would start after it is not sent. A server that accepts and never answers, or stops
 partway through a body, ends in `FetchError::Timeout` (`Connect`, `Read` or `Deadline`),
-never a hang. A request failure is a `FetchError` inside the `SourceError`:
+never a hang. One that closes the connection partway through a body ends in
+`FetchError::Connect`. A request failure is a `FetchError` inside the `SourceError`:
 `LatestError::Fetch` for `latest.json`, `PackageError::Fetch` with the file for a package
 file. The HTTP client and its TLS state are built inside `install_latest_https`, on the
 caller's thread, and dropped before it returns, so a launch that does not check does no

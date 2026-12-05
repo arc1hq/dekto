@@ -1367,6 +1367,7 @@ dependencies = [
  "dekto-assets",
  "dekto-fs",
  "dekto-module",
+ "dekto-net",
  "ed25519-dalek",
  "rustix",
  "rustls",

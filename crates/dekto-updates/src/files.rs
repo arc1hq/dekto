@@ -3,7 +3,6 @@
 //! manifest, its signature and every listed file are read through [`Files`], so both
 //! sources share the same bounded reads and the same verified copy.
 
-use std::error::Error;
 use std::fs::File;
 use std::io::{self, Read};
 
@@ -119,20 +118,5 @@ pub(crate) fn content_failure(file: PackageFile, error: ContentError) -> Package
 
 /// The [`FetchError`] inside `error`, or `error` unchanged when it holds none.
 fn fetch_error(error: io::Error) -> Result<FetchError, io::Error> {
-    if !error
-        .get_ref()
-        .is_some_and(<dyn Error + Send + Sync>::is::<FetchError>)
-    {
-        return Err(error);
-    }
-    let kind = error.kind();
-    match error
-        .into_inner()
-        .map(<dyn Error + Send + Sync>::downcast::<FetchError>)
-    {
-        Some(Ok(fetch)) => Ok(*fetch),
-        // Unreachable after the check above; rebuilt as a read error rather than assumed.
-        Some(Err(inner)) => Err(io::Error::new(kind, inner)),
-        None => Err(io::Error::from(kind)),
-    }
+    error.downcast::<FetchError>()
 }

@@ -9,7 +9,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Adds `testing`, a scripted plain-HTTP server on 127.0.0.1; only test builds enable it.
+# Adds `testing`, a scripted plain-HTTP server on 127.0.0.1 and the loopback core dekto-updates'
+# HTTPS test server is built on; only test builds enable it.
 test-support = []
 
 [dependencies]
@@ -28,4 +29,7 @@ url.workspace = true
 
 [dev-dependencies]
 # Its loopback HTTPS server and test-only root, for TLS round trips and certificate failures.
+# dekto-updates depends on this crate, so this is a dev-dependency cycle: these tests link a
+# second copy of dekto-net through it, and only plain values (bytes, paths, the server's own
+# `Reply`) cross between the two.
 dekto-updates = { path = "../dekto-updates", features = ["test-support"] }

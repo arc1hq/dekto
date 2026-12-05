@@ -1,15 +1,15 @@
-//! The production [`Transport`]: ureq 3 over rustls (ring), verifying certificates against
-//! Mozilla's root set (webpki-roots). The only production file that names an HTTP or TLS
-//! crate; the other is the test server, `testing::tls`, built only for tests. ureq is told
-//! to hand every status back, follow no redirect, use no proxy, send
-//! `Accept-Encoding: identity` and this crate's `User-Agent`, and decompress nothing (its
-//! gzip and brotli features are off).
+//! The production [`Transport`]: dekto-net's ureq agent over rustls (ring), built with this
+//! crate's own rules and verifying certificates against Mozilla's root set (webpki-roots).
+//! dekto-net's builder hands every status back, follows no redirect, uses no proxy and
+//! decompresses nothing; this file chooses the rest: `https://` only, `Accept-Encoding:
+//! identity`, this crate's `User-Agent` and its roots, named here rather than left to
+//! ureq's default (APP-FETCH).
 
 use std::io::{self, Read};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use dekto_net::transport::{self, Failure, Methods, Offer, Phase, Schemes, Settings};
+use ureq::tls::RootCerts;
 
 use super::{FetchError, HttpsConfig, Response, Timeout, Transport, TransportError, USER_AGENT};
 
@@ -22,27 +22,16 @@ pub(crate) struct Agent {
 impl Agent {
     /// A client with `config`'s timeouts and trust anchors.
     pub(crate) fn new(config: &HttpsConfig) -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(roots(config))
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .https_only(true)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            // The default reads HTTPS_PROXY and the like from the environment.
-            .proxy(None)
-            .user_agent(USER_AGENT)
-            .accept_encoding("identity")
-            .timeout_resolve(Some(config.connect_timeout))
-            .timeout_connect(Some(config.connect_timeout))
-            .timeout_per_read(Some(config.read_timeout))
-            .timeout_per_write(Some(config.read_timeout))
-            .tls_config(tls)
-            .build()
-            .into();
+        let agent = transport::agent(Settings {
+            roots: roots(config),
+            schemes: Schemes::HttpsOnly,
+            // A package is verified byte for byte against its signed size and hash.
+            offer: Offer::Identity,
+            methods: Methods::Standard,
+            user_agent: USER_AGENT,
+            connect_timeout: config.connect_timeout,
+            idle_timeout: config.read_timeout,
+        });
         Self { agent }
     }
 }
@@ -70,7 +59,7 @@ impl Transport for Agent {
             .timeout_global(Some(remaining))
             .build()
             .call()
-            .map_err(fetch_error)?;
+            .map_err(|error| fetch_error(error, Phase::Exchange))?;
         let values = |name| {
             response
                 .headers()
@@ -90,76 +79,83 @@ impl Transport for Agent {
     }
 }
 
-/// A response body whose read errors carry the [`FetchError`] they stand for, so a timeout
-/// or a broken connection while a file streams is reported as one.
+/// A response body whose read errors carry the [`FetchError`] they stand for, as the error
+/// inside the `io::Error`, so a timeout or a broken connection while a file streams is
+/// reported as one (`files::read_failure` takes it back out).
 struct Body(ureq::BodyReader<'static>);
 
 impl Read for Body {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.0.read(buffer).map_err(|error| {
             let kind = error.kind();
-            io::Error::new(kind, fetch_error(ureq::Error::from(error)))
+            io::Error::new(kind, fetch_error(ureq::Error::from(error), Phase::Body))
         })
     }
 }
 
-/// The [`FetchError`] for one of ureq's errors.
-fn fetch_error(error: ureq::Error) -> FetchError {
-    let kind = classify(&error);
+/// The [`FetchError`] for one of ureq's errors, by dekto-net's shared classes. Where this
+/// crate maps a class differently from app fetch, [`Failure`] documents the difference.
+fn fetch_error(error: ureq::Error, phase: Phase) -> FetchError {
+    let failure = transport::classify(&error, phase);
     let opaque = TransportError(Box::new(error));
-    match kind {
-        Kind::Timeout(timeout) => FetchError::Timeout(timeout),
-        Kind::Certificate => FetchError::Certificate(opaque),
-        Kind::Tls => FetchError::Tls(opaque),
-        Kind::Connect => FetchError::Connect(opaque),
-        Kind::Protocol => FetchError::Protocol(opaque),
+    match failure {
+        Failure::Timeout(transport::Timeout::Connect) => FetchError::Timeout(Timeout::Connect),
+        Failure::Timeout(transport::Timeout::Read) => FetchError::Timeout(Timeout::Read),
+        Failure::Timeout(transport::Timeout::Deadline) => FetchError::Timeout(Timeout::Deadline),
+        Failure::Certificate => FetchError::Certificate(opaque),
+        Failure::Tls => FetchError::Tls(opaque),
+        // A connection that breaks partway through a file is reported as one that could
+        // not be kept, as it was before the classes were shared.
+        Failure::Connect | Failure::BodyBroken => FetchError::Connect(opaque),
+        Failure::Refused | Failure::Protocol => FetchError::Protocol(opaque),
     }
 }
 
-/// What a ureq error stands for.
-enum Kind {
-    Timeout(Timeout),
-    Certificate,
-    Tls,
-    Connect,
-    Protocol,
-}
+#[cfg(test)]
+mod tests {
+    use ureq::config::AutoHeaderValue;
 
-fn classify(error: &ureq::Error) -> Kind {
-    // rustls reports a failed handshake (a certificate that does not verify included) as
-    // an I/O error holding its own error, which ureq passes on as `Error::Io`.
-    let tls = |error: &io::Error| {
-        error
-            .get_ref()
-            .and_then(|inner| inner.downcast_ref::<rustls::Error>())
-            .map(|tls| matches!(tls, rustls::Error::InvalidCertificate(_)))
-    };
-    match error {
-        ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => {
-            Kind::Timeout(Timeout::Connect)
-        }
-        ureq::Error::Timeout(ureq::Timeout::Global | ureq::Timeout::PerCall) => {
-            Kind::Timeout(Timeout::Deadline)
-        }
-        ureq::Error::Timeout(_) => Kind::Timeout(Timeout::Read),
-        ureq::Error::Io(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-            ) =>
-        {
-            Kind::Timeout(Timeout::Read)
-        }
-        ureq::Error::Rustls(rustls::Error::InvalidCertificate(_)) => Kind::Certificate,
-        ureq::Error::Io(error) if tls(error) == Some(true) => Kind::Certificate,
-        ureq::Error::Io(error) if tls(error) == Some(false) => Kind::Tls,
-        ureq::Error::Rustls(_)
-        | ureq::Error::Tls(_)
-        | ureq::Error::TlsRequired
-        | ureq::Error::Pem(_) => Kind::Tls,
-        ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
-            Kind::Connect
-        }
-        _ => Kind::Protocol,
+    use super::*;
+
+    /// The production agent's trust, as ureq holds it: Mozilla's roots named explicitly,
+    /// `https://` only, identity offered. dekto-net pins the opposite choices for app fetch.
+    #[test]
+    fn the_built_agent_trusts_mozillas_roots_over_https_only() {
+        let agent = Agent::new(&HttpsConfig::default());
+        let config = agent.agent.config();
+        assert!(
+            matches!(config.tls_config().root_certs(), RootCerts::WebPki),
+            "{:?}",
+            config.tls_config().root_certs()
+        );
+        assert!(config.https_only());
+        assert!(
+            matches!(config.accept_encoding(), AutoHeaderValue::Provided(value) if value.as_str() == "identity"),
+            "{:?}",
+            config.accept_encoding()
+        );
+    }
+
+    /// The two classes this crate reports differently from app fetch keep their old
+    /// mapping: a body that breaks off is `Connect`, a request ureq refuses is `Protocol`.
+    #[test]
+    fn the_classes_app_fetch_maps_differently_keep_this_crates_mapping() {
+        let reset = || ureq::Error::Io(io::Error::from(io::ErrorKind::ConnectionReset));
+        assert!(matches!(
+            fetch_error(reset(), Phase::Body),
+            FetchError::Connect(_)
+        ));
+        assert!(matches!(
+            fetch_error(reset(), Phase::Exchange),
+            FetchError::Connect(_)
+        ));
+        assert!(matches!(
+            fetch_error(ureq::Error::BadUri("x".to_owned()), Phase::Exchange),
+            FetchError::Protocol(_)
+        ));
+        assert!(matches!(
+            fetch_error(ureq::Error::Timeout(ureq::Timeout::Global), Phase::Body),
+            FetchError::Timeout(Timeout::Deadline)
+        ));
     }
 }

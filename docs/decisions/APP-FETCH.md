@@ -55,6 +55,14 @@ relies on ureq's default. dekto-net's `root_certs()` is the one place app traffi
 roots are chosen. A redirect onto this machine is checked against the URL that
 redirected. Every limit is a Rust constant in `dekto_core::http`.
 
+Both crates build their ureq agent with `dekto_net::transport::agent` and classify ureq's
+errors with `dekto_net::transport::classify`, so the shared settings cannot drift. The
+roots, whether plain `http://` is refused and the `Accept-Encoding` are required fields of
+its `Settings`, with no default, and each crate has a test that pins what its production
+agent holds. Where the two report a failure differently (a body that breaks off is
+`protocol` for app fetch, `Connect` for updates), `transport::Failure` keeps both and its
+doc lists every difference.
+
 What apps get, and every default above in detail, is in
 [host-apis.md](../host-apis.md#networking) ("Networking") and
 [host.md](../host.md#web-globals-host-interface-7).
