@@ -652,7 +652,7 @@ records it as a scroll region inside its nearest scroll ancestor
   stays in layout.
 - **Paint.** Only rows inside the scrolled clip are shaped and painted. The placeholder's
   wrap is kept per width, so an idle empty field wraps and shapes nothing
-  (`retained::input::PlaceholderLines`).
+  (`retained::input::multiline::PlaceholderLines`).
 - **Non-finite deltas.** A NaN or infinite wheel component is ignored for every container
   before routing (`Renderer::scroll`).
 
@@ -678,8 +678,8 @@ key stops propagation, as on a single line.
   rows: the head's row when no goal is held, and the target row. Painted rows are reused
   while they show the live text. Lookups are binary searches over chunks.
 - **Goal x.** It is stored with the edit revision that the vertical move produced
-  (`retained::input::Goal`). Any later revision drops it, whether from typing, a click, an
-  undo or a JS acknowledgement.
+  (`retained::input::multiline::Goal`). Any later revision drops it, whether from typing, a
+  click, an undo or a JS acknowledgement.
 - **Affinity.** End, Cmd+Right, a vertical move or a pointer hit that lands on its row's
   end sets Upstream for the resulting revision. At a soft wrap, the caret then draws at
   the end of the upper row. `MultilineState::affinity_for` resets it on the next revision.

@@ -1,6 +1,8 @@
 //! Deterministic multiline row geometry and incremental work budgets.
+use super::multiline::row_origin;
 use super::*;
 use crate::tests::OpenActive;
+use dekto_core::editing::EditCommand;
 use gpui::TestAppContext;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

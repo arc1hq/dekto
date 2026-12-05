@@ -6,7 +6,8 @@ use super::*;
 use crate::tests::support::{TestWindow, test_window_harness};
 use crate::tests::{id, points};
 use dekto_core::{
-    InputEnter, InputStateRequest, Kind, Multiline, NonNegative, Op, TextInputProps, TextSelection,
+    EventKind, InputEnter, InputStateRequest, Kind, Multiline, NonNegative, Op, TextInputProps,
+    TextSelection, editing::EditCommand,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext};
 

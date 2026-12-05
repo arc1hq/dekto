@@ -5,7 +5,10 @@ use super::*;
 use crate::application::Surface;
 use crate::tests::support::{TestWindow, test_window_harness};
 use crate::tests::{id, points};
-use dekto_core::{InputEnter, Kind, Multiline, NonNegative, Op, Scroll, Style, TextInputProps};
+use dekto_core::{
+    InputEnter, Kind, Multiline, NonNegative, Op, Scroll, Style, TextInputProps,
+    editing::EditCommand,
+};
 use gpui::{EntityInputHandler, TestAppContext};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
