@@ -11,16 +11,9 @@ fn flex_wraps_and_align_selves_decode_in_styles_and_overlays_without_loss() -> T
         ("wrap", FlexWrap::Wrap, "stretch", AlignSelf::Stretch),
     ] {
         let style = format!("{{flex_wrap:'{wrap_spelling}',align_self:'{align_spelling}'}}");
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{style},hover_style:{style}}}}}}},{{op:'create',id:65537,kind:{{text:{{style:{{align_self:'{align_spelling}'}}}}}}}}]}});"
+        let decoded = decoded_ops(&format!(
+            "{{op:'create',id:65536,kind:{{view:{{style:{style},hover_style:{style}}}}}}},{{op:'create',id:65537,kind:{{text:{{style:{{align_self:'{align_spelling}'}}}}}}}}"
         ))?;
-        let decoded = outputs
-            .iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => Some(batch),
-                _ => None,
-            })
-            .ok_or("missing decoded batch")?;
         let Some(Op::Create {
             kind: Kind::View(props),
             ..
@@ -111,9 +104,7 @@ fn a_flex_wrap_or_align_self_outside_its_names_is_a_decode_error_naming_its_path
             "ops[0].props.hover_style.set.align_self: unknown variant",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(message))

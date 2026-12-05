@@ -14,13 +14,6 @@ fn text(node: u64, revision: u64, body: &str) -> Result<Event, Box<dyn StdError>
     })
 }
 
-fn press(node: u64) -> Result<Event, Box<dyn StdError>> {
-    Ok(Event {
-        node: NodeId::new(node)?,
-        kind: EventKind::Press,
-    })
-}
-
 const LOGGER: &str = "__dekto.listen({event(e){console.log(e.kind === 'change_text' ? `${e.node}:${e.text}@${e.revision}` : `${e.kind}:${e.node}`)},fatal(){}})";
 
 #[test]

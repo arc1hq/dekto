@@ -7,7 +7,9 @@ use dekto_core::HostApiError;
 use dekto_module::{MAX_PENDING_CALLS, ModuleError};
 use rquickjs::{Ctx, Exception, Promise, Value};
 
-use super::{AlertResolvers, Ordering, Phase, ServiceKeys, Session, module_values, out_of_memory};
+use super::{
+    Ordering, Phase, PromiseResolvers, ServiceKeys, Session, module_values, out_of_memory,
+};
 use crate::module::{Busy, CallId, ModuleCall, ModuleReply, NativeModules, Outcome};
 use crate::properties::define_own;
 
@@ -74,19 +76,19 @@ impl CallError {
 /// thread. A call is in flight from admission until JS takes its reply, so the count here
 /// is what [`MAX_PENDING_CALLS`] bounds.
 #[derive(Default)]
-pub(super) struct CallResolvers(std::cell::RefCell<HashMap<CallId, AlertResolvers>>);
+pub(super) struct CallResolvers(std::cell::RefCell<HashMap<CallId, PromiseResolvers>>);
 
 impl CallResolvers {
     fn len(&self) -> usize {
         self.0.borrow().len()
     }
 
-    fn insert(&self, id: CallId, resolvers: AlertResolvers) {
+    fn insert(&self, id: CallId, resolvers: PromiseResolvers) {
         let previous = self.0.borrow_mut().insert(id, resolvers);
         debug_assert!(previous.is_none(), "tokens are never reused");
     }
 
-    fn remove(&self, id: CallId) -> Option<AlertResolvers> {
+    fn remove(&self, id: CallId) -> Option<PromiseResolvers> {
         self.0.borrow_mut().remove(&id)
     }
 
@@ -143,7 +145,7 @@ impl Session {
         let (promise, resolve, reject) = Promise::new(ctx)?;
         self.module_resolvers.insert(
             id,
-            AlertResolvers {
+            PromiseResolvers {
                 resolve: rquickjs::Persistent::save(ctx, resolve),
                 reject: rquickjs::Persistent::save(ctx, reject),
             },

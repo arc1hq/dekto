@@ -1,20 +1,6 @@
 use super::*;
 use dekto_core::{EventKind, Kind, NodeId, Op, Toolbar, ToolbarPriority};
 
-/// The batch the live decoder produced for `expression`, a commit's argument.
-fn decoded(expression: &str) -> Result<dekto_core::Batch, Box<dyn StdError>> {
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({expression});"
-    ))?;
-    outputs
-        .into_iter()
-        .find_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .ok_or_else(|| "missing decoded batch".into())
-}
-
 #[test]
 fn every_role_decodes_in_creates_and_patches() -> TestResult {
     let cases = [
@@ -159,9 +145,7 @@ fn a_malformed_role_is_a_decode_error_naming_its_path() -> TestResult {
         "ops[0].kind.view.chevron.direction: unknown variant".to_owned(),
     ));
     for (expression, message) in expressions {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(&message))
@@ -233,9 +217,7 @@ fn the_overflow_marks_inactive_ink_decodes_and_a_malformed_one_names_its_path() 
                 format!("ops[0].props.chevron.set.{}", &message[8..]),
             ),
         ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-            ))?;
+            let outputs = evaluate(&try_commit(&expression, "error.message"))?;
             assert!(
                 outputs.iter().any(
                     |output| matches!(output, Output::Console { text, .. } if text.starts_with(&path))

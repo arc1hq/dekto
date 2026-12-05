@@ -1,6 +1,5 @@
 use super::*;
 use dekto_core::{FontNumericSpacing, Kind, Op};
-use text_emphasis::decoded;
 
 #[test]
 fn numeric_spacings_decode_on_text_inputs_overlays_and_patches_without_loss() -> TestResult {
@@ -8,7 +7,7 @@ fn numeric_spacings_decode_on_text_inputs_overlays_and_patches_without_loss() ->
         ("proportional", FontNumericSpacing::Proportional),
         ("tabular", FontNumericSpacing::Tabular),
     ] {
-        let batch = decoded(&format!(
+        let batch = decoded_ops(&format!(
             "{{op:'create',id:65536,kind:{{text:{{style:{{font_numeric_spacing:'{spelling}'}},hover_style:{{font_numeric_spacing:'{spelling}'}}}}}}}},{{op:'create',id:65537,kind:{{text_input:{{style:{{font_numeric_spacing:'{spelling}'}}}}}}}},{{op:'patch',id:65536,props:{{selected_style:{{set:{{font_numeric_spacing:'{spelling}'}}}}}}}}"
         ))?;
         let Some(Op::Create {
@@ -93,9 +92,7 @@ fn a_numeric_spacing_outside_its_names_is_a_decode_error_naming_its_path() -> Te
             "ops[0].props.hover_style.set.font_numeric_spacing: unknown variant",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(message))

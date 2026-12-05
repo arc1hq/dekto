@@ -1,6 +1,5 @@
 use super::*;
 use dekto_core::{BorderStyle, Corners, Edges, Kind, NonNegative, Op};
-use text_emphasis::decoded;
 
 fn points(value: f64) -> NonNegative {
     NonNegative::new(value).unwrap()
@@ -8,7 +7,7 @@ fn points(value: f64) -> NonNegative {
 
 #[test]
 fn border_tuples_and_styles_decode_on_every_decorated_kind_and_overlay() -> TestResult {
-    let batch = decoded(
+    let batch = decoded_ops(
         "{op:'create',id:65536,kind:{view:{style:{border_width:[0,0,2,0],border_radius:[8,8,0,0],border_style:'dashed'},hover_style:{border_width:[1,1,2,1]}}}},\
          {op:'create',id:65537,kind:{text_input:{style:{border_width:[0,0,1,0],border_style:'solid'}}}},\
          {op:'create',id:65538,kind:{image:{source:{request:1,value:{bundle:'a.png'}},style:{border_width:[1,2,3,4],border_radius:[4,3,2,1]}}}},\
@@ -86,7 +85,7 @@ fn border_tuples_and_styles_decode_on_every_decorated_kind_and_overlay() -> Test
 #[test]
 fn a_bare_number_is_every_side_and_keeps_its_bytes() -> TestResult {
     let batch =
-        decoded("{op:'create',id:65536,kind:{view:{style:{border_width:1,border_radius:6}}}}")?;
+        decoded_ops("{op:'create',id:65536,kind:{view:{style:{border_width:1,border_radius:6}}}}")?;
     let Some(Op::Create {
         kind: Kind::View(view),
         ..
@@ -140,9 +139,7 @@ fn a_hostile_border_value_is_a_decode_error_naming_its_path() -> TestResult {
             "{{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{{{field}:{value}}}}}}}}}]}}"
         );
         let message = format!("ops[0].kind.view.style.{field}{error}");
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(&message))

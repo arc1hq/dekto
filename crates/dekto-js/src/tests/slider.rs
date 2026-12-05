@@ -33,15 +33,6 @@ fn slide(node: u64, start: bool) -> Result<Event, Box<dyn StdError>> {
     })
 }
 
-fn drain(log: &mut EventLog) -> Result<Vec<Event>, Box<dyn StdError>> {
-    let mut popped = Vec::new();
-    while let Some(event) = log.pop() {
-        popped.push(event);
-        log.audit()?;
-    }
-    Ok(popped)
-}
-
 #[test]
 fn value_changes_of_one_slider_coalesce_to_the_newest_in_one_fixed_size_entry() -> TestResult {
     let mut log = EventLog::new(8);

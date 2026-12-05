@@ -29,7 +29,7 @@ use dekto_core::http::{
 };
 use rquickjs::{Atom, Ctx, Filter, Function, Object, Persistent, Value};
 
-use super::{AlertResolvers, Ordering, Phase, ServiceKeys, Session, out_of_memory};
+use super::{Ordering, Phase, PromiseResolvers, ServiceKeys, Session, out_of_memory};
 use crate::http::{Completion, HttpBusy, HttpHost, HttpLane, HttpReply, HttpTicket, HttpToken};
 use crate::properties::define_own;
 use crate::web::bytes::{BytesError, copy_bytes};
@@ -140,7 +140,7 @@ fn upgrade(
 
 /// One request JS waits for.
 struct Entry {
-    resolvers: AlertResolvers,
+    resolvers: PromiseResolvers,
     ticket: Box<dyn HttpTicket>,
     /// Its body's bytes, charged against [`MAX_REQUEST_BYTES_IN_FLIGHT`].
     body_bytes: usize,
@@ -276,7 +276,7 @@ impl Session {
         let previous = self.http.entries.borrow_mut().insert(
             token,
             Entry {
-                resolvers: AlertResolvers {
+                resolvers: PromiseResolvers {
                     resolve: Persistent::save(ctx, resolve),
                     reject: Persistent::save(ctx, reject),
                 },

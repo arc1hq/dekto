@@ -1,6 +1,5 @@
 use super::*;
 use dekto_core::{Color, Kind, Op, Shadow, ShadowBlur, ShadowOffset};
-use text_emphasis::decoded;
 
 fn shadow(color: [u8; 4], offset_x: f64, offset_y: f64, blur: f64) -> Shadow {
     Shadow {
@@ -13,7 +12,7 @@ fn shadow(color: [u8; 4], offset_x: f64, offset_y: f64, blur: f64) -> Shadow {
 
 #[test]
 fn shadows_decode_on_every_kind_and_overlay_and_keep_their_bytes() -> TestResult {
-    let batch = decoded(
+    let batch = decoded_ops(
         "{op:'create',id:65536,kind:{view:{style:{shadow:{color:[0,0,0,77],offset_x:0,offset_y:-3,blur:3}},hover_style:{shadow:{color:[0,0,0,0],offset_x:0,offset_y:0,blur:0}}}}},\
          {op:'create',id:65537,kind:{image:{source:{request:1,value:{bundle:'a.png'}},style:{shadow:{color:[255,0,0,255],offset_x:-1024,offset_y:1024,blur:256}}}}},\
          {op:'create',id:65538,kind:{text_input:{style:{shadow:{color:[1,2,3,4],offset_x:0.5,offset_y:0,blur:0}}}}},\
@@ -148,9 +147,7 @@ fn a_hostile_shadow_is_a_decode_error_naming_its_path() -> TestResult {
             "{{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{{shadow:{value}}}}}}}}}]}}"
         );
         let message = format!("ops[0].kind.view.style.shadow{error}");
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(&message))

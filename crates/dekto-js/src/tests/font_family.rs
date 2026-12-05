@@ -7,16 +7,9 @@ fn font_families_decode_on_text_inputs_and_overlays_and_serialize_without_loss()
         ("system", FontFamily::System),
         ("monospace", FontFamily::Monospace),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{text:{{style:{{font_family:'{spelling}'}},hover_style:{{font_family:'{spelling}'}}}}}}}},{{op:'create',id:65537,kind:{{text_input:{{style:{{font_family:'{spelling}'}}}}}}}}]}});"
+        let decoded = decoded_ops(&format!(
+            "{{op:'create',id:65536,kind:{{text:{{style:{{font_family:'{spelling}'}},hover_style:{{font_family:'{spelling}'}}}}}}}},{{op:'create',id:65537,kind:{{text_input:{{style:{{font_family:'{spelling}'}}}}}}}}"
         ))?;
-        let decoded = outputs
-            .iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => Some(batch),
-                _ => None,
-            })
-            .ok_or("missing decoded font family batch")?;
         let Some(Op::Create {
             kind: Kind::Text(props),
             ..
@@ -87,9 +80,7 @@ fn a_font_family_outside_the_two_names_is_a_decode_error_naming_its_path() -> Te
             "ops[0].kind.text.style.font_family:",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(message))

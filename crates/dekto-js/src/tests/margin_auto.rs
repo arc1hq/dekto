@@ -4,16 +4,9 @@ use serde_json::json;
 
 #[test]
 fn auto_margin_edges_decode_beside_points_in_styles_and_overlays() -> TestResult {
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{margin:['auto',0,-1.5,'auto']},hover_style:{margin:[4,'auto',0,16777216]}}}},{op:'create',id:65537,kind:{text:{style:{margin:['auto','auto','auto','auto']}}}}]});",
+    let decoded = decoded_ops(
+        "{op:'create',id:65536,kind:{view:{style:{margin:['auto',0,-1.5,'auto']},hover_style:{margin:[4,'auto',0,16777216]}}}},{op:'create',id:65537,kind:{text:{style:{margin:['auto','auto','auto','auto']}}}}",
     )?;
-    let decoded = outputs
-        .iter()
-        .find_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .ok_or("missing decoded batch")?;
     let points = |value: f64| -> Result<MarginEdge, Box<dyn StdError>> {
         Ok(MarginEdge::Points(Finite::new(value)?))
     };
@@ -117,9 +110,7 @@ fn a_margin_edge_that_is_neither_points_nor_auto_is_a_decode_error_naming_its_pa
         "ops[0].props.hover_style.set.margin[3]: unknown variant".to_owned(),
     ));
     for (expression, message) in cases {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(&message))

@@ -1,24 +1,10 @@
 use super::*;
 use dekto_core::{FontStyle, Kind, Op, TextDecorationLine};
 
-/// The first batch `script` committed, after acknowledging startup; tx-2 shares it.
-pub(super) fn decoded(script: &str) -> Result<dekto_core::Batch, Box<dyn std::error::Error>> {
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{script}]}});"
-    ))?;
-    outputs
-        .into_iter()
-        .find_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .ok_or_else(|| format!("no batch decoded from {script}").into())
-}
-
 #[test]
 fn font_styles_decode_on_text_inputs_and_overlays_and_serialize_without_loss() -> TestResult {
     for (spelling, face) in [("normal", FontStyle::Normal), ("italic", FontStyle::Italic)] {
-        let batch = decoded(&format!(
+        let batch = decoded_ops(&format!(
             "{{op:'create',id:65536,kind:{{text:{{style:{{font_style:'{spelling}'}},hover_style:{{font_style:'{spelling}'}}}}}}}},{{op:'create',id:65537,kind:{{text_input:{{style:{{font_style:'{spelling}'}}}}}}}}"
         ))?;
         let Some(Op::Create {
@@ -68,7 +54,7 @@ fn decoration_lines_and_colours_decode_in_styles_and_patches() -> TestResult {
             TextDecorationLine::UnderlineLineThrough,
         ),
     ] {
-        let batch = decoded(&format!(
+        let batch = decoded_ops(&format!(
             "{{op:'create',id:65536,kind:{{text:{{style:{{text_decoration_line:'{spelling}',text_decoration_color:[1,2,3,4]}},pressed_style:{{text_decoration_line:'{spelling}'}}}}}}}},{{op:'patch',id:65536,props:{{style:{{set:{{text_decoration_line:'{spelling}'}}}}}}}}"
         ))?;
         let Some(Op::Create {
@@ -158,9 +144,7 @@ fn an_emphasis_value_outside_its_names_is_a_decode_error_naming_its_path() -> Te
             "ops[0].props.hover_style.set.font_style: unknown variant",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(message))

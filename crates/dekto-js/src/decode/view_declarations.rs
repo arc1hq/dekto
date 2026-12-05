@@ -1,8 +1,8 @@
 //! The rare View declarations and their patches: `split` through `table_cell`,
 //! `chevron`, `focus_entry` and the toolbar overflow role (v58).
 use super::{
-    At, Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean,
-    fail, focus_entry, list_integer, props_patch, text, view,
+    Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean, fail,
+    props_patch, text, u32_integer, view,
 };
 use dekto_core::{Props, PropsPatch, Toolbar, ToolbarPriority};
 use rquickjs::Value;
@@ -39,7 +39,7 @@ impl Decoder<'_> {
         if let Some(chevron) = object.optional(view::field::chevron, |value| self.chevron(value))? {
             props.chevron = Some(chevron);
         }
-        if let Some(entry) = object.optional(view::field::focus_entry, focus_entry)? {
+        if let Some(entry) = object.optional(view::field::focus_entry, u32_integer)? {
             props.focus_entry = Some(entry);
         }
         if let Some(toolbar) = object.optional(view::field::toolbar, |value| self.toolbar(value))? {
@@ -60,11 +60,12 @@ impl Decoder<'_> {
     }
 
     fn table_cell(&self, value: Value<'_>) -> Result<dekto_core::TableCell, DecodeError> {
-        let object = self.fields(value, &[&self.keys.column])?;
-        let column = list_integer(self.get(&object, &self.keys.column)?).field("column")?;
-        dekto_core::TableCell::new(column)
-            .map_err(|error| fail(error.into()))
-            .field("column")
+        scan_list! { table_cell { column } }
+
+        let object = self.exact(value, &table_cell::keys(self.keys))?;
+        object.required(table_cell::field::column, |value| {
+            dekto_core::TableCell::new(u32_integer(value)?).map_err(|error| fail(error.into()))
+        })
     }
 
     /// A `{direction?, color, inactive_color?}` object: `color` is required, `direction`
@@ -139,7 +140,7 @@ impl Decoder<'_> {
         }
         if let Some(patch) =
             self.patch_field(object, props_patch::field::focus_entry, |_, value| {
-                focus_entry(value)
+                u32_integer(value)
             })?
         {
             result.focus_entry = patch;
@@ -159,23 +160,20 @@ impl Decoder<'_> {
     fn toolbar(&self, value: Value<'_>) -> Result<Toolbar, DecodeError> {
         scan_list! { toolbar { bar, item, space, overflow } }
 
-        let (object, present) = self.scan(value, &toolbar::keys(self.keys))?;
-        match present {
-            toolbar::bar => self
-                .fields(self.get(&object, &self.keys.bar)?, &[])
-                .map(|_| Toolbar::Bar)
-                .field("bar"),
-            toolbar::item => self
-                .toolbar_item(self.get(&object, &self.keys.item)?)
-                .field("item"),
-            toolbar::space => self
-                .fields(self.get(&object, &self.keys.space)?, &[])
-                .map(|_| Toolbar::Space)
-                .field("space"),
-            toolbar::overflow => self
-                .fields(self.get(&object, &self.keys.overflow)?, &[])
-                .map(|_| Toolbar::Overflow)
-                .field("overflow"),
+        let object = self.scanned(value, &toolbar::keys(self.keys))?;
+        match object.present {
+            toolbar::bar => object
+                .required(toolbar::field::bar, |value| self.exact(value, &[]))
+                .map(|_| Toolbar::Bar),
+            toolbar::item => {
+                object.required(toolbar::field::item, |value| self.toolbar_item(value))
+            }
+            toolbar::space => object
+                .required(toolbar::field::space, |value| self.exact(value, &[]))
+                .map(|_| Toolbar::Space),
+            toolbar::overflow => object
+                .required(toolbar::field::overflow, |value| self.exact(value, &[]))
+                .map(|_| Toolbar::Overflow),
             _ => Err(fail(Reason::VariantCount)),
         }
     }

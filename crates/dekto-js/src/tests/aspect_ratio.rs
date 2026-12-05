@@ -5,16 +5,9 @@ use dekto_core::{Kind, MAX_ASPECT_RATIO, MIN_ASPECT_RATIO, Op};
 fn aspect_ratios_decode_in_styles_and_overlays_without_loss() -> TestResult {
     for ratio in [MIN_ASPECT_RATIO, 16.0 / 9.0, 1.0, MAX_ASPECT_RATIO] {
         let style = format!("{{aspect_ratio:{ratio:e}}}");
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{style},pressed_style:{style}}}}}}},{{op:'create',id:65537,kind:{{text:{{style:{style}}}}}}}]}});"
+        let decoded = decoded_ops(&format!(
+            "{{op:'create',id:65536,kind:{{view:{{style:{style},pressed_style:{style}}}}}}},{{op:'create',id:65537,kind:{{text:{{style:{style}}}}}}}"
         ))?;
-        let decoded = outputs
-            .iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => Some(batch),
-                _ => None,
-            })
-            .ok_or("missing decoded batch")?;
         let Some(Op::Create {
             kind: Kind::View(props),
             ..
@@ -75,9 +68,7 @@ fn an_aspect_ratio_that_is_not_a_bounded_positive_number_is_a_decode_error_namin
             "ops[0].props.focus_style.set.aspect_ratio: 0 must be in".to_owned(),
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(&message))

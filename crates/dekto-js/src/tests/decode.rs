@@ -1,7 +1,6 @@
 use super::*;
 use dekto_core::{
     Color, Cursor, Kind, NodeId, Op, Overflow, Overlay, Patch, Props, PropsPatch, Scroll, Style,
-    TextInputPatch,
 };
 
 #[test]
@@ -20,8 +19,9 @@ fn fixtures_agree_with_core_serde() -> TestResult {
                 let Some(batch) = step.get("batch") else {
                     continue;
                 };
-                let outputs = evaluate(&format!(
-                    "__dekto.acknowledge({{version:__dekto.startup.version}}); try {{ __dekto.commit({batch}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+                let outputs = evaluate(&try_commit(
+                    &batch.to_string(),
+                    "error instanceof TypeError",
                 ))?;
                 if step.get("decode_error").is_some() {
                     assert!(
@@ -80,8 +80,9 @@ fn hostile_decode_and_reentrancy() -> TestResult {
             "ops[0]",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}}); try {{__dekto.commit({expression})}} catch(e) {{console.log(e instanceof TypeError, e.message)}}"
+        let outputs = evaluate(&try_commit(
+            expression,
+            "error instanceof TypeError, error.message",
         ))?;
         assert!(outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("true ") && text.contains(path))), "{expression}: {outputs:?}");
     }
@@ -123,9 +124,7 @@ fn exact_style_paths_and_batch_text_budget() -> TestResult {
             "ops[0].kind.view.style.color",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(expression, "error.message"))?;
         assert!(
             outputs
                 .iter()
@@ -160,9 +159,7 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
             "ops[0].kind.view.style.overflow: unknown variant",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(expression, "error.message"))?;
         assert!(
             outputs
                 .iter()
@@ -170,9 +167,9 @@ fn scroll_and_overflow_decode_errors_name_their_path() -> TestResult {
             "{expression}: {outputs:?}"
         );
     }
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{scroll:'both',style:{overflow:'hidden'}}}},{op:'patch',id:65536,props:{scroll:'reset'}}]})",
-    )?;
+    let outputs = evaluate(&commit(&ops(
+        "{op:'create',id:65536,kind:{view:{scroll:'both',style:{overflow:'hidden'}}}},{op:'patch',id:65536,props:{scroll:'reset'}}",
+    )))?;
     let expected = Batch {
         version: dekto_core::PROTOCOL_VERSION,
         ops: vec![
@@ -238,9 +235,7 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
             "ops[0].props.pressed_style.set.color[3]: expected nonnegative safe integer",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(expression, "error.message"))?;
         assert!(
             outputs
                 .iter()
@@ -249,9 +244,9 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
         );
     }
     // Valid overlays decode on View and Text, and an empty one decodes as none.
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},hover_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{hover_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
-    )?;
+    let outputs = evaluate(&commit(&ops(
+        "{op:'create',id:65536,kind:{text:{style:{cursor:'text'},hover_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{hover_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}",
+    )))?;
     let expected = Batch {
         version: dekto_core::PROTOCOL_VERSION,
         ops: vec![
@@ -337,9 +332,7 @@ fn hidden_and_symbol_keys_are_rejected() -> TestResult {
         "Object.defineProperty({version:__dekto.startup.version,ops:[]},'hidden',{value:1})",
         "Object.assign({version:__dekto.startup.version,ops:[]},{[Symbol('extra')]:1})",
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({value})}}catch(e){{console.log(e instanceof TypeError)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(value, "error instanceof TypeError"))?;
         assert_eq!(console_text(&outputs), ["true"]);
     }
     Ok(())
@@ -372,9 +365,10 @@ fn lone_surrogates_are_rejected_in_batches_and_replaced_in_console() -> TestResu
 
 #[test]
 fn magnitude_error_reports_path_value_and_bound() -> TestResult {
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});try{__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}]})}catch(error){console.log(error.message)}",
-    )?;
+    let outputs = evaluate(&try_commit(
+        &ops("{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}"),
+        "error.message",
+    ))?;
     assert!(
         console_text(&outputs)
             .iter()
@@ -429,9 +423,7 @@ fn focus_group_columns_decode_errors_name_their_path() -> TestResult {
                 "ops[0].props.focus_group.set.",
             ),
         ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-            ))?;
+            let outputs = evaluate(&try_commit(&expression, "error.message"))?;
             let expected = format!("{path}{message}");
             assert!(
                 outputs.iter().any(
@@ -476,9 +468,7 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
             "ops[0].props.pressed_style.set.color[3]: expected nonnegative safe integer",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(expression, "error.message"))?;
         assert!(
             outputs
                 .iter()
@@ -487,9 +477,9 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
         );
     }
     // Valid overlays decode on View and Text, and an empty one decodes as none.
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{text:{style:{cursor:'text'},focus_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{focus_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}]})",
-    )?;
+    let outputs = evaluate(&commit(&ops(
+        "{op:'create',id:65536,kind:{text:{style:{cursor:'text'},focus_style:{color:[1,2,3,255]},pressed_style:{}}}},{op:'patch',id:65536,props:{focus_style:'reset',pressed_style:{set:{cursor:'pointer'}}}}",
+    )))?;
     let expected = Batch {
         version: dekto_core::PROTOCOL_VERSION,
         ops: vec![
@@ -537,14 +527,12 @@ fn focusable_live_decode_and_patch_are_exact() -> TestResult {
         "{version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{text:{focusable:1}}}]}",
         "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{focusable:{set:'true'}}}]}",
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(error){{console.log(error.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(expression, "error.message"))?;
         assert!(outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text.contains("focusable") && text.contains("expected boolean"))));
     }
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}]})",
-    )?;
+    let outputs = evaluate(&commit(&ops(
+        "{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}",
+    )))?;
     assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Create {kind: Kind::View(props), ..}) if props.focusable) && matches!(batch.ops.get(1),Some(Op::Patch {props,..}) if props.focusable == Patch::Reset && props.focus_style == Patch::Keep))));
     Ok(())
 }
@@ -559,8 +547,11 @@ fn live_list_measurements_reject_nonfinite_and_boundaries() -> TestResult {
             } else {
                 format!("{{axis:'vertical',{field}:{value}}}")
             };
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{list}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+            let outputs = evaluate(&try_commit(
+                &ops(&format!(
+                    "{{op:'create',id:65536,kind:{{view:{{list:{list}}}}}}}"
+                )),
+                "error.message",
             ))?;
             assert_eq!(
                 outputs
@@ -576,162 +567,6 @@ fn live_list_measurements_reject_nonfinite_and_boundaries() -> TestResult {
             }
         }
     }
-    Ok(())
-}
-
-#[test]
-fn input_wire_rejects_hostile_fields_before_core_application() -> TestResult {
-    for (props, field) in [
-        ("{default_value:'\\ud800'}", "default_value"),
-        ("{placeholder:'\\udfff'}", "placeholder"),
-        ("{editable:null}", "editable"),
-        ("{max_length_utf16:1.5}", "max_length_utf16"),
-        ("{change_text:1}", "change_text"),
-        ("{submit:undefined}", "submit"),
-        ("{scroll:'none'}", "scroll"),
-        ("{multiline:true}", "multiline"),
-        ("{secure:true}", "secure"),
-    ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{text_input:{props}}}}}]}})}}catch(error){{console.log(error.message)}}"
-        ))?;
-        assert!(
-            outputs
-                .iter()
-                .all(|output| !matches!(output, Output::Batch(_)))
-        );
-        assert!(
-            outputs.iter().any(
-                |output| matches!(output, Output::Console { text, .. } if text.contains(field))
-            ),
-            "{outputs:?}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn input_wire_and_core_reject_controlled_mode_atomically() -> TestResult {
-    for expression in [
-        "{op:'create',id:65536,kind:{text_input:{value:'controlled',default_value:'both'}}}",
-        "{op:'patch',id:65536,props:{value:'reset'}}",
-    ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{expression}]}})"
-        ))?;
-        let mut tree = dekto_core::Tree::new();
-        if expression.contains("patch") {
-            tree.apply(Batch {
-                version: dekto_core::PROTOCOL_VERSION,
-                ops: vec![Op::Create {
-                    id: NodeId::new(65536)?,
-                    kind: Kind::TextInput(Box::default()),
-                }],
-            })?;
-        }
-        let before = tree.clone();
-        let decoded = outputs
-            .into_iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => Some(batch),
-                _ => None,
-            })
-            .ok_or("input batch missing")?;
-        assert!(matches!(
-            tree.apply(decoded),
-            Err(dekto_core::ApplyError::Op {
-                reason: dekto_core::Reason::InputMode { .. },
-                ..
-            })
-        ));
-        assert_eq!(tree, before);
-    }
-    Ok(())
-}
-
-#[test]
-fn submit_encodes_without_payload() -> TestResult {
-    let runtime = rquickjs::Runtime::new()?;
-    let context = rquickjs::Context::full(&runtime)?;
-    context.with(|ctx| -> TestResult {
-        let event = Event {
-            node: NodeId::new(65536)?,
-            kind: dekto_core::EventKind::Submit,
-        };
-        ctx.globals().set("encoded", encode::event(&ctx, &event)?)?;
-        let json: String = ctx.eval("JSON.stringify(encoded)")?;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&json)?,
-            serde_json::json!({"node":65536,"kind":"submit","priority":"discrete"})
-        );
-        Ok(())
-    })
-}
-
-#[test]
-fn input_error_encoders_match_core_wire_shape() -> TestResult {
-    let runtime = rquickjs::Runtime::new()?;
-    let context = rquickjs::Context::full(&runtime)?;
-    context.with(|ctx| -> TestResult {
-        for reason in [
-            dekto_core::Reason::StepperRange {
-                id: NodeId::new(65536)?,
-            },
-            dekto_core::Reason::StepperMode {
-                id: NodeId::new(65536)?,
-            },
-            dekto_core::Reason::StepperRevision {
-                id: NodeId::new(65536)?,
-            },
-            dekto_core::Reason::InputMode {
-                id: NodeId::new(65536)?,
-            },
-            dekto_core::Reason::InputText {
-                id: NodeId::new(65536)?,
-            },
-        ] {
-            let error = dekto_core::ApplyError::Op { op: 1, reason };
-            ctx.globals().set("encoded", encode::apply(&ctx, &error)?)?;
-            let json: String = ctx.eval("JSON.stringify(encoded)")?;
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&json)?,
-                serde_json::to_value(&error)?
-            );
-        }
-        Ok(())
-    })
-}
-
-#[test]
-fn live_patch_decoder_boxes_input_fields_only_when_one_changes() -> TestResult {
-    let decode = |props: &str| -> Result<PropsPatch, Box<dyn std::error::Error>> {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'patch',id:65536,props:{props}}}]}})"
-        ))?;
-        outputs
-            .into_iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => batch.ops.into_iter().next(),
-                _ => None,
-            })
-            .and_then(|op| match op {
-                Op::Patch { props, .. } => Some(props),
-                _ => None,
-            })
-            .ok_or_else(|| "no patch decoded".into())
-    };
-    assert_eq!(decode("{style:'reset',focusable:{set:true}}")?.input, None);
-    assert_eq!(decode("{default_value:'keep',submit:'keep'}")?.input, None);
-    let patch = decode("{placeholder:{set:'hint'},change_text:'reset',hidden:'reset'}")?;
-    assert_eq!(
-        patch.input.as_deref(),
-        Some(&TextInputPatch {
-            placeholder: Patch::Set("hint".into()),
-            change_text: Patch::Reset,
-            ..TextInputPatch::default()
-        })
-    );
-    assert_eq!(patch.hidden, Patch::Reset);
     Ok(())
 }
 
@@ -757,9 +592,7 @@ fn shared_image_source_byte_boundaries() -> TestResult {
                 "{{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{{variant}:'a'.repeat({})}}}}}}}}}}]}}",
                 limit + excess
             );
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(error){{console.log(error instanceof TypeError)}}"
-            ))?;
+            let outputs = evaluate(&try_commit(&expression, "error instanceof TypeError"))?;
             assert_eq!(
                 outputs
                     .iter()
@@ -798,307 +631,6 @@ fn image_batch_source_budget_counts_replacements_before_later_fields() -> TestRe
 }
 
 #[test]
-fn accessibility_text_is_bounded_before_copying_and_charged_to_the_batch() -> TestResult {
-    // Sixteen raw strings leave three bytes of the batch text budget.
-    let raw = "Array.from({length:16},(_,index)=>({op:'text',id:index,text:'x'.repeat(index===15?1048573:1048576)}))";
-    for (label, accepted, message) in [
-        ("'abc'", true, ""),
-        ("'abcd'", false, "batch_text_bytes"),
-        ("'\u{e9}'.repeat(2)", false, "batch_text_bytes"),
-    ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{label:{label}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
-        ))?;
-        assert_eq!(
-            outputs
-                .iter()
-                .any(|output| matches!(output, Output::Batch(_))),
-            accepted,
-            "{label}: {outputs:?}"
-        );
-        if !accepted {
-            assert!(
-                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("ops[16].props.accessibility.set.label") && text.contains(message))),
-                "{label}: {outputs:?}"
-            );
-        }
-    }
-    for (value, path) in [
-        ("{label:'a'.repeat(4097)}", "accessibility.label"),
-        ("{hint:'\u{1F600}'.repeat(1024)+'a'}", "accessibility.hint"),
-        ("{state:{checked:'Mixed'}}", "accessibility.state.checked"),
-        ("{role:'slider'}", "accessibility.role"),
-        ("{state:{busy:null}}", "accessibility.state.busy"),
-        ("{[Symbol('extra')]:1}", "accessibility"),
-    ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{image:{{source:{{request:1,value:{{file:'a'}}}},accessibility:{value}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
-        ))?;
-        assert!(
-            outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true ops[0].kind.image.{path}")))),
-            "{value}: {outputs:?}"
-        );
-    }
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{text_input:{accessibility:{get label(){try{__dekto.commit({version:__dekto.startup.version,ops:[]})}catch(e){console.log('reentrant')}return 'Name'}}}}}]});",
-    )?;
-    assert!(
-        outputs
-            .iter()
-            .any(|output| matches!(output, Output::Console {text,..} if text == "reentrant"))
-    );
-    let batches: Vec<_> = outputs
-        .iter()
-        .filter_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .collect();
-    let [batch] = batches.as_slice() else {
-        return Err(format!("{outputs:?}").into());
-    };
-    let Some(Op::Create {
-        kind: Kind::TextInput(input),
-        ..
-    }) = batch.ops.first()
-    else {
-        return Err(format!("{batch:?}").into());
-    };
-    assert_eq!(
-        input
-            .props
-            .accessibility
-            .as_deref()
-            .and_then(|declaration| declaration.label.as_ref())
-            .map(dekto_core::AccessibilityText::as_str),
-        Some("Name")
-    );
-    // An explicit keep decodes to no accessibility change at all.
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{accessibility:'keep'}}]});",
-    )?;
-    assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Patch { props, .. }) if props.accessibility.is_none()))));
-    Ok(())
-}
-
-#[test]
-fn tooltip_text_is_bounded_before_copying_and_charged_to_the_batch() -> TestResult {
-    // Sixteen raw strings leave three bytes of the batch text budget.
-    let raw = "Array.from({length:16},(_,index)=>({op:'text',id:index,text:'x'.repeat(index===15?1048573:1048576)}))";
-    for (tooltip, accepted) in [("'abc'", true), ("'abcd'", false)] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{tooltip:{tooltip}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
-        ))?;
-        assert_eq!(
-            outputs
-                .iter()
-                .any(|output| matches!(output, Output::Batch(_))),
-            accepted,
-            "{tooltip}: {outputs:?}"
-        );
-        if !accepted {
-            assert!(
-                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("ops[16].props.accessibility.set.tooltip") && text.contains("batch_text_bytes"))),
-                "{tooltip}: {outputs:?}"
-            );
-        }
-    }
-    for value in [
-        "null",
-        "5",
-        "['x']",
-        "{}",
-        "'a'.repeat(4097)",
-        "'\u{1F600}'.repeat(1024)+'a'",
-    ] {
-        for kind in [
-            "view:{",
-            "text:{",
-            "text_input:{",
-            "image:{source:{request:1,value:{file:'a'}},",
-        ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{{kind}accessibility:{{tooltip:{value}}}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
-            ))?;
-            let name = kind.split(':').next().unwrap_or_default();
-            assert!(
-                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true ops[0].kind.{name}.accessibility.tooltip")))),
-                "{kind} {value}: {outputs:?}"
-            );
-            assert!(
-                !outputs
-                    .iter()
-                    .any(|output| matches!(output, Output::Batch(_))),
-                "{kind} {value}: {outputs:?}"
-            );
-        }
-    }
-    // A tooltip alone is a declaration; an empty one equals absence.
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{accessibility:{tooltip:'Bold'}}}},{op:'create',id:65537,kind:{view:{accessibility:{tooltip:''}}}}]});",
-    )?;
-    let batches: Vec<_> = outputs
-        .iter()
-        .filter_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .collect();
-    let [batch] = batches.as_slice() else {
-        return Err(format!("{outputs:?}").into());
-    };
-    let declarations: Vec<_> = batch
-        .ops
-        .iter()
-        .map(|op| match op {
-            Op::Create {
-                kind: Kind::View(props),
-                ..
-            } => Ok(props.accessibility.as_deref().cloned()),
-            _ => Err(format!("{op:?}")),
-        })
-        .collect::<Result<_, _>>()?;
-    assert_eq!(
-        declarations,
-        [
-            Some(dekto_core::Accessibility {
-                tooltip: dekto_core::AccessibilityText::new("Bold".into())?,
-                ..dekto_core::Accessibility::default()
-            }),
-            None,
-        ]
-    );
-    Ok(())
-}
-
-/// The one batch `outputs` holds, or an error naming what it held instead.
-fn only_batch(outputs: &[Output]) -> Result<&Batch, Box<dyn std::error::Error>> {
-    let batches: Vec<_> = outputs
-        .iter()
-        .filter_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .collect();
-    match batches.as_slice() {
-        [batch] => Ok(batch),
-        _ => Err(format!("{outputs:?}").into()),
-    }
-}
-
-/// Asserts that committing one create of `kind` (a props prefix such as `view:{`)
-/// with `props` is a `TypeError` at `path` and emits no batch.
-fn assert_create_rejected(kind: &str, props: &str, path: &str) -> TestResult {
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{{kind}{props}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
-    ))?;
-    assert!(
-        outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true {path}")))),
-        "{kind}{props}: {outputs:?}"
-    );
-    assert!(
-        !outputs
-            .iter()
-            .any(|output| matches!(output, Output::Batch(_))),
-        "{kind}{props}: {outputs:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn value_text_is_bounded_before_copying_and_charged_to_the_batch() -> TestResult {
-    // Sixteen raw strings leave three bytes of the batch text budget.
-    let raw = "Array.from({length:16},(_,index)=>({op:'text',id:index,text:'x'.repeat(index===15?1048573:1048576)}))";
-    for (value, accepted) in [("'abc'", true), ("'abcd'", false)] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[...{raw},{{op:'patch',id:65536,props:{{accessibility:{{set:{{value:{{text:{value}}}}}}}}}}}]}})}}catch(e){{console.log(e.message)}}"
-        ))?;
-        assert_eq!(
-            outputs
-                .iter()
-                .any(|output| matches!(output, Output::Batch(_))),
-            accepted,
-            "{value}: {outputs:?}"
-        );
-        if !accepted {
-            assert!(
-                outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with("ops[16].props.accessibility.set.value.text") && text.contains("batch_text_bytes"))),
-                "{value}: {outputs:?}"
-            );
-        }
-    }
-    for kind in [
-        "view:{",
-        "text:{",
-        "text_input:{",
-        "image:{source:{request:1,value:{file:'a'}},",
-    ] {
-        let name = kind.split(':').next().unwrap_or_default();
-        let at = format!("ops[0].kind.{name}.accessibility.value");
-        for value in ["null", "'x'", "5", "true", "[]", "[{text:'x'}]"] {
-            assert_create_rejected(kind, &format!("accessibility:{{value:{value}}}"), &at)?;
-        }
-        for text in [
-            "null",
-            "5",
-            "['x']",
-            "{}",
-            "'a'.repeat(4097)",
-            "'\u{1F600}'.repeat(1024)+'a'",
-        ] {
-            assert_create_rejected(
-                kind,
-                &format!("accessibility:{{value:{{text:{text}}}}}"),
-                &format!("{at}.text"),
-            )?;
-        }
-        for extra in ["{text:'x',now:1}", "{Text:'x'}"] {
-            assert_create_rejected(kind, &format!("accessibility:{{value:{extra}}}"), &at)?;
-        }
-    }
-    // A value alone is a declaration; `{}` and an empty text equal absence.
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{accessibility:{role:'combobox',value:{text:'Medium'}}}}},{op:'create',id:65537,kind:{view:{accessibility:{value:{}}}}},{op:'create',id:65538,kind:{view:{accessibility:{value:{text:''}}}}},{op:'create',id:65539,kind:{view:{accessibility:{label:'Size',value:{text:''}}}}}]});",
-    )?;
-    let declarations: Vec<_> = only_batch(&outputs)?
-        .ops
-        .iter()
-        .map(|op| match op {
-            Op::Create {
-                kind: Kind::View(props),
-                ..
-            } => Ok(props.accessibility.as_deref().cloned()),
-            _ => Err(format!("{op:?}")),
-        })
-        .collect::<Result<_, _>>()?;
-    let text = |value: &str| dekto_core::AccessibilityText::new(value.into());
-    assert_eq!(
-        declarations,
-        [
-            Some(dekto_core::Accessibility {
-                role: Some(dekto_core::AccessibilityRole::ComboBox),
-                value: text("Medium")?.map(dekto_core::AccessibilityValue::text),
-                ..dekto_core::Accessibility::default()
-            }),
-            None,
-            None,
-            Some(dekto_core::Accessibility {
-                label: text("Size")?,
-                ..dekto_core::Accessibility::default()
-            }),
-        ]
-    );
-    for role in ["'comboBox'", "'ComboBox'", "'combo_box'"] {
-        assert_create_rejected(
-            "view:{",
-            &format!("accessibility:{{role:{role}}}"),
-            "ops[0].kind.view.accessibility.role",
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
 fn popover_initial_focus_is_a_closed_enum_that_defaults_to_first() -> TestResult {
     let at = "ops[0].kind.view.layer.popover.initial_focus";
     for value in [
@@ -1117,9 +649,9 @@ fn popover_initial_focus_is_a_closed_enum_that_defaults_to_first() -> TestResult
             at,
         )?;
     }
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu'}}}}},{op:'create',id:65537,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu',initial_focus:'first'}}}}},{op:'create',id:65538,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu',initial_focus:'checked'}}}}},{op:'create',id:65539,kind:{view:{layer:{popover:{anchor:{node:65536},initial_focus:'checked'}}}}},{op:'patch',id:65536,props:{layer:{set:{popover:{anchor:{node:65536},initial_focus:'checked'}}}}}]});",
-    )?;
+    let outputs = evaluate(&commit(&ops(
+        "{op:'create',id:65536,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu'}}}}},{op:'create',id:65537,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu',initial_focus:'first'}}}}},{op:'create',id:65538,kind:{view:{layer:{popover:{anchor:{node:65536},navigation:'menu',initial_focus:'checked'}}}}},{op:'create',id:65539,kind:{view:{layer:{popover:{anchor:{node:65536},initial_focus:'checked'}}}}},{op:'patch',id:65536,props:{layer:{set:{popover:{anchor:{node:65536},initial_focus:'checked'}}}}}",
+    )))?;
     let focus: Vec<_> = only_batch(&outputs)?
         .ops
         .iter()
@@ -1150,171 +682,6 @@ fn popover_initial_focus_is_a_closed_enum_that_defaults_to_first() -> TestResult
 }
 
 #[test]
-fn set_input_state_live_decode_is_exact_and_names_the_path() -> TestResult {
-    for (op, message) in [
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0}",
-            "input state request needs text",
-        ),
-        (
-            "{op:'set_input_state',id:65536,text:'a'}",
-            "ops[0].expected_revision: missing",
-        ),
-        (
-            "{op:'set_input_state',expected_revision:0,text:'a'}",
-            "ops[0].id: missing",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0.5,text:'a'}",
-            "ops[0].expected_revision: expected nonnegative",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:-1,text:'a'}",
-            "ops[0].expected_revision: expected nonnegative",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:9007199254740992,text:'a'}",
-            "ops[0].expected_revision: expected nonnegative",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:'0',text:'a'}",
-            "ops[0].expected_revision: expected number",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,text:null}",
-            "ops[0].text: expected string",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,text:undefined}",
-            "ops[0].text: expected string",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,text:'\\ud800'}",
-            "ops[0].text",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,text:'a'.repeat(1048577)}",
-            "ops[0].text: text_bytes budget",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,selection:null}",
-            "ops[0].selection: expected object",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,selection:[0,0]}",
-            "ops[0].selection: expected object",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,selection:{anchor:0}}",
-            "ops[0].selection.head: missing",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,selection:{anchor:0,head:0,extra:1}}",
-            "ops[0].selection.extra: unknown field",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,selection:{anchor:1.5,head:0}}",
-            "ops[0].selection.anchor: expected nonnegative",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,selection:{anchor:0,head:9007199254740992}}",
-            "ops[0].selection.head: expected nonnegative",
-        ),
-        (
-            "{op:'set_input_state',id:65536,expected_revision:0,text:'a',value:'a'}",
-            "ops[0].value: unknown field",
-        ),
-    ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{op}]}})}}catch(error){{console.log(error instanceof TypeError, error.message)}}"
-        ))?;
-        assert!(
-            outputs
-                .iter()
-                .all(|output| !matches!(output, Output::Batch(_))),
-            "{op}: {outputs:?}"
-        );
-        assert!(
-            outputs.iter().any(|output| matches!(
-                output,
-                Output::Console { text, .. } if text.starts_with("true ") && text.contains(message)
-            )),
-            "{op}: {outputs:?}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn set_input_state_live_decode_copies_fields_and_charges_the_batch() -> TestResult {
-    // Absent optional fields stay absent; present ones are copied exactly, and request
-    // text is charged to the batch text budget like every other string.
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'set_input_state',id:65536,expected_revision:9007199254740991,selection:{anchor:3,head:0}},{op:'set_input_state',id:65537,expected_revision:0,text:'a\u{1F600}'}]})",
-    )?;
-    let batch = outputs
-        .into_iter()
-        .find_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .ok_or("batch missing")?;
-    let selection = dekto_core::TextSelection {
-        anchor: dekto_core::editing::Utf16Offset(3),
-        head: dekto_core::editing::Utf16Offset(0),
-    };
-    assert_eq!(
-        batch.ops,
-        [
-            Op::SetInputState(dekto_core::InputStateRequest::new(
-                NodeId::new(65536)?,
-                dekto_core::editing::MAX_EDIT_REVISION,
-                None,
-                Some(selection),
-            )?),
-            Op::SetInputState(dekto_core::InputStateRequest::new(
-                NodeId::new(65537)?,
-                0,
-                Some("a😀".into()),
-                None,
-            )?),
-        ]
-    );
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});try{__dekto.commit({version:__dekto.startup.version,ops:Array.from({length:17},(_,index)=>({op:'set_input_state',id:65536+index,expected_revision:0,text:'x'.repeat(1048576)}))})}catch(error){console.log(error.message)}",
-    )?;
-    assert!(
-        outputs.iter().any(|output| matches!(
-            output,
-            Output::Console { text, .. } if text.starts_with("ops[16].text: batch_text_bytes budget")
-        )),
-        "{outputs:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn input_revision_errors_encode_like_core() -> TestResult {
-    let runtime = rquickjs::Runtime::new()?;
-    let context = rquickjs::Context::full(&runtime)?;
-    context.with(|ctx| -> TestResult {
-        let error = dekto_core::ApplyError::Op {
-            op: 2,
-            reason: dekto_core::Reason::InputRevision {
-                id: NodeId::new(65536)?,
-            },
-        };
-        ctx.globals().set("encoded", encode::apply(&ctx, &error)?)?;
-        let json: String = ctx.eval("JSON.stringify(encoded)")?;
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&json)?,
-            serde_json::json!({"level":"op","op":2,"reason":{"code":"input_revision","id":65536}})
-        );
-        Ok(())
-    })
-}
-
-#[test]
 fn live_list_rejects_ambiguous_and_explicit_missing_extents() -> TestResult {
     for fields in [
         "",
@@ -1324,8 +691,11 @@ fn live_list_rejects_ambiguous_and_explicit_missing_extents() -> TestResult {
         "estimated_item_extent:40,unknown:1",
         "item_extent:undefined,estimated_item_extent:40",
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',{fields}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!(
+                "{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',{fields}}}}}}}}}"
+            )),
+            "error.message",
         ))?;
         assert!(
             !outputs
@@ -1356,8 +726,11 @@ fn live_transition_values_reject_nonfinite_and_fractional_numbers() -> TestResul
         "'100'",
         "true",
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{{transition_duration:{value}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!(
+                "{{op:'create',id:65536,kind:{{view:{{style:{{transition_duration:{value}}}}}}}}}"
+            )),
+            "error.message",
         ))?;
         assert!(
             outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text.contains("transition_duration"))),
@@ -1382,8 +755,11 @@ fn live_split_drag_and_inset_reject_hostile_values() -> TestResult {
         ("drag", "1"),
         ("drag", "null"),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{split:{{{field}:{value}}}}}}}}}]}})}}catch(error){{console.log(error.message)}}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!(
+                "{{op:'create',id:65536,kind:{{view:{{split:{{{field}:{value}}}}}}}}}"
+            )),
+            "error.message",
         ))?;
         assert!(
             !outputs
@@ -1398,9 +774,9 @@ fn live_split_drag_and_inset_reject_hostile_values() -> TestResult {
             "{field}: {value}: {outputs:?}"
         );
     }
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version});__dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{split:{drag:'last',divider_inset:6}}}}]})",
-    )?;
+    let outputs = evaluate(&commit(&ops(
+        "{op:'create',id:65536,kind:{view:{split:{drag:'last',divider_inset:6}}}}",
+    )))?;
     let expected: dekto_core::Batch = serde_json::from_value(serde_json::json!({
         "version": dekto_core::PROTOCOL_VERSION,
         "ops": [{"op":"create","id":65536,"kind":{"view":{"split":{"drag":"last","divider_inset":6}}}}],
@@ -1429,9 +805,8 @@ fn slider_numbers_reject_hostile_live_values() -> TestResult {
                 format!("{{op:'create',id:65536,kind:{{slider:{{{field}:{value}}}}}}}"),
                 format!("{{op:'patch',id:65536,props:{{{field}:{{set:{value}}}}}}}"),
             ] {
-                let outputs = evaluate(&format!(
-                    "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{operation}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
-                ))?;
+                let outputs =
+                    evaluate(&try_commit(&ops(&operation), "error instanceof TypeError"))?;
                 assert!(
                     !outputs
                         .iter()
@@ -1472,9 +847,7 @@ fn controlled_slider_request_rejects_nonfinite_numbers() -> TestResult {
             format!("{{op:'create',id:65536,kind:{{slider:{{value:{value}}}}}}}"),
             format!("{{op:'patch',id:65536,props:{{value:{{set:{value}}}}}}}"),
         ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{operation}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
-            ))?;
+            let outputs = evaluate(&try_commit(&ops(&operation), "error instanceof TypeError"))?;
             assert_eq!(console_text(&outputs), ["true"]);
             assert!(
                 outputs
@@ -1547,9 +920,7 @@ fn layer_decode_errors_name_their_path() -> TestResult {
             "ops[0].props.layer.set.modal.extra: unknown field",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(expression, "error.message"))?;
         assert!(
             outputs
                 .iter()
@@ -1575,9 +946,7 @@ fn a_layer_patch_decodes_beside_every_other_patch_key() -> TestResult {
             {"op": "patch", "id": 65536, "props": {"layer": "keep", "hidden": "keep"}}
         ]
     });
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({wire})"
-    ))?;
+    let outputs = evaluate(&commit(&wire.to_string()))?;
     let expected: Batch = serde_json::from_value(wire)?;
     let Some(Op::Patch { props, .. }) = expected.ops.first() else {
         return Err("missing patch".into());
@@ -1596,77 +965,6 @@ fn a_layer_patch_decodes_beside_every_other_patch_key() -> TestResult {
         outputs
             .iter()
             .any(|output| matches!(output, Output::Batch(actual) if *actual == expected)),
-        "{outputs:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn dialog_roles_decode_live() -> TestResult {
-    for (role, expected) in [
-        ("dialog", dekto_core::AccessibilityRole::Dialog),
-        ("alertdialog", dekto_core::AccessibilityRole::AlertDialog),
-    ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{accessibility:{{role:'{role}'}}}}}}}}]}})"
-        ))?;
-        assert!(
-            outputs.iter().any(|output| matches!(
-                output,
-                Output::Batch(Batch { ops, .. }) if matches!(
-                    ops.first(),
-                    Some(Op::Create { kind: Kind::View(props), .. })
-                        if props.accessibility.as_ref().and_then(|declared| declared.role)
-                            == Some(expected)
-                )
-            )),
-            "{role}: {outputs:?}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn multiline_serde_serialization_round_trips_through_live_decoder() -> TestResult {
-    let batch = Batch {
-        version: dekto_core::PROTOCOL_VERSION,
-        ops: vec![
-            Op::Create {
-                id: NodeId::new(dekto_core::FIRST_NODE_ID)?,
-                kind: Kind::TextInput(Box::new(dekto_core::TextInputProps {
-                    value: Some("a\nb".into()),
-                    multiline: Some(dekto_core::Multiline::new(
-                        dekto_core::InputEnter::Submit,
-                        2,
-                        Some(9),
-                    )?),
-                    ..dekto_core::TextInputProps::default()
-                })),
-            },
-            Op::Patch {
-                id: NodeId::new(dekto_core::FIRST_NODE_ID)?,
-                props: PropsPatch {
-                    input: Some(Box::new(TextInputPatch {
-                        multiline: Patch::Set(dekto_core::Multiline::new(
-                            dekto_core::InputEnter::Newline,
-                            1,
-                            None,
-                        )?),
-                        ..TextInputPatch::default()
-                    })),
-                    ..PropsPatch::default()
-                },
-            },
-        ],
-    };
-    let serialized = serde_json::to_string(&batch)?;
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}}); __dekto.commit({serialized});"
-    ))?;
-    assert!(
-        outputs
-            .iter()
-            .any(|output| matches!(output, Output::Batch(actual) if *actual == batch)),
         "{outputs:?}"
     );
     Ok(())
@@ -1713,8 +1011,11 @@ fn inset_and_position_decode_errors_name_their_path_and_send_nothing() -> TestRe
             "ops[0].kind.view.style.position: expected string",
         ),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{style}}}}}}}]}})}}catch(e){{console.log(e instanceof TypeError, e.message)}}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!(
+                "{{op:'create',id:65536,kind:{{view:{{style:{style}}}}}}}"
+            )),
+            "error instanceof TypeError, error.message",
         ))?;
         assert!(
             outputs.iter().any(
@@ -1758,8 +1059,11 @@ fn metadata_live_rejects_hostile_entries_and_nonfinite_values() -> TestResult {
         "[{index:0,kind:'header',sticky:undefined}]",
         "[{index:0,kind:'header'}, {index:0,kind:'header'}]",
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',item_extent:20,row_metadata:{expression}}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!(
+                "{{op:'create',id:65536,kind:{{view:{{list:{{axis:'vertical',item_extent:20,row_metadata:{expression}}}}}}}}}"
+            )),
+            "error instanceof TypeError",
         ))?;
         assert_eq!(console_text(&outputs), ["true"]);
         assert!(
@@ -1780,8 +1084,11 @@ fn popover_live_rejects_nonfinite_and_undefined_fields() -> TestResult {
             format!("{{anchor:{{node:{value}}}}}"),
             format!("{{anchor:{{node:0}},offset:{value}}}"),
         ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{layer:{{popover:{declaration}}}}}}}}}]}})}}catch(error){{console.log(error instanceof TypeError)}}"
+            let outputs = evaluate(&try_commit(
+                &ops(&format!(
+                    "{{op:'create',id:65536,kind:{{view:{{layer:{{popover:{declaration}}}}}}}}}"
+                )),
+                "error instanceof TypeError",
             ))?;
             assert!(
                 outputs
@@ -1803,8 +1110,9 @@ fn popover_live_rejects_nonfinite_and_undefined_fields() -> TestResult {
 /// Runs one commit of `ops` (a JS expression) and returns the console line its decode
 /// error logs, if any, beside every output.
 fn commit_error(ops: &str) -> Result<Vec<Output>, Box<dyn std::error::Error>> {
-    evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:{ops}}})}}catch(e){{console.log(e.message)}}"
+    evaluate(&try_commit(
+        &format!("{{version:__dekto.startup.version,ops:{ops}}}"),
+        "error.message",
     ))
 }
 
@@ -1875,9 +1183,7 @@ fn context_menu_prop_decodes_live_on_view_text_and_spans_like_serde() -> TestRes
             }}
         ]
     });
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({wire})"
-    ))?;
+    let outputs = evaluate(&commit(&wire.to_string()))?;
     let expected: Batch = serde_json::from_value(wire)?;
     let interest = |op: Option<&Op>| match op {
         Some(Op::Create {
@@ -2041,64 +1347,6 @@ fn context_menu_events_encode_their_point() -> TestResult {
 }
 
 #[test]
-fn numeric_accessibility_value_matrix() -> TestResult {
-    for (value, accepted) in [
-        ("{}", true),
-        ("{text:''}", true),
-        ("{text:'Medium'}", true),
-        ("{now:0,min:0,max:0}", true),
-        ("{text:'Uploading',now:0.4,min:0,max:1}", true),
-        (
-            "{now:-2.5,min:-9007199254740991,max:9007199254740991}",
-            true,
-        ),
-        ("null", false),
-        ("[]", false),
-        ("1", false),
-        ("{now:0}", false),
-        ("{min:0}", false),
-        ("{max:1}", false),
-        ("{now:0,min:0}", false),
-        ("{now:0,max:1}", false),
-        ("{min:0,max:1}", false),
-        ("{now:2,min:0,max:1}", false),
-        ("{now:0,min:1,max:2}", false),
-        ("{now:NaN,min:0,max:1}", false),
-        ("{now:0,min:-Infinity,max:1}", false),
-        ("{now:0,min:0,max:Infinity}", false),
-        ("{now:0,min:0,max:9007199254740992}", false),
-        ("{now:0,min:-9007199254740992,max:1}", false),
-        ("{now:null,min:0,max:1}", false),
-        ("{now:undefined,min:0,max:1}", false),
-        ("{now:'0',min:0,max:1}", false),
-        ("{now:false,min:0,max:1}", false),
-        ("{now:[],min:0,max:1}", false),
-        ("{now:0,min:0,max:1,extra:0}", false),
-    ] {
-        for op in [
-            format!(
-                "{{op:'create',id:65536,kind:{{view:{{accessibility:{{role:'progressbar',value:{value}}}}}}}}}"
-            ),
-            format!(
-                "{{op:'patch',id:65536,props:{{accessibility:{{set:{{role:'progressbar',value:{value}}}}}}}}}"
-            ),
-        ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({{version:__dekto.startup.version,ops:[{op}]}})}}catch(error){{console.log(error.message)}}"
-            ))?;
-            assert_eq!(
-                outputs
-                    .iter()
-                    .any(|output| matches!(output, Output::Batch(_))),
-                accepted,
-                "{value}: {outputs:?}"
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn selectable_prop_live_errors_name_their_path() -> TestResult {
     for (ops, message) in [
         (
@@ -2185,9 +1433,7 @@ fn selectable_prop_decodes_live_on_view_text_and_spans_like_serde() -> TestResul
             }}
         ]
     });
-    let outputs = evaluate(&format!(
-        "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({wire})"
-    ))?;
+    let outputs = evaluate(&commit(&wire.to_string()))?;
     let expected: Batch = serde_json::from_value(wire)?;
     let interest = |op: Option<&Op>| match op {
         Some(Op::Create {
@@ -2272,23 +1518,6 @@ fn overlay_values_and_set_patches_require_maps() -> TestResult {
 }
 
 #[test]
-fn searchbox_on_non_input_is_a_reported_decode_error() -> TestResult {
-    let outputs = evaluate(
-        "__dekto.acknowledge({version:__dekto.startup.version}); try { __dekto.commit({version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{accessibility:{role:'searchbox'}}}}]}); } catch(error) { console.log(error.message); }",
-    )?;
-    assert!(outputs.iter().any(|output| {
-        matches!(output, Output::Console { text, .. }
-            if text.contains("searchbox role requires TextInput"))
-    }));
-    assert!(
-        !outputs
-            .iter()
-            .any(|output| matches!(output, Output::Batch(_)))
-    );
-    Ok(())
-}
-
-#[test]
 fn outline_rejects_explicit_undefined() -> TestResult {
     for props in [
         "{outline_row:undefined}",
@@ -2297,8 +1526,9 @@ fn outline_rejects_explicit_undefined() -> TestResult {
         "{outline_row:{level:1,expandable:true,expanded:undefined}}",
         "{list:{axis:'vertical',item_extent:20,outline:undefined}}",
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}}); try {{ __dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{props}}}}}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!("{{op:'create',id:65536,kind:{{view:{props}}}}}")),
+            "error instanceof TypeError",
         ))?;
         assert!(
             outputs
@@ -2332,8 +1562,9 @@ fn table_declarations_reject_explicit_undefined() -> TestResult {
         } else {
             format!("props:{props}")
         };
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}}); try {{ __dekto.commit({{version:__dekto.startup.version,ops:[{{op:'{op}',id:65536,{field}}}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+        let outputs = evaluate(&try_commit(
+            &ops(&format!("{{op:'{op}',id:65536,{field}}}")),
+            "error instanceof TypeError",
         ))?;
         assert!(
             outputs
@@ -2355,8 +1586,11 @@ fn table_declarations_reject_explicit_undefined() -> TestResult {
 fn stepper_rejects_nonfinite_and_explicit_undefined() -> TestResult {
     for field in ["min", "max", "step", "value", "default_value"] {
         for value in ["NaN", "Infinity", "-Infinity", "undefined"] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}}); try {{ __dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{stepper:{{{field}:{value}}}}}}}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
+            let outputs = evaluate(&try_commit(
+                &ops(&format!(
+                    "{{op:'create',id:65536,kind:{{stepper:{{{field}:{value}}}}}}}"
+                )),
+                "error instanceof TypeError",
             ))?;
             assert!(
                 outputs
@@ -2382,16 +1616,9 @@ fn font_weights_decode_and_serialize_without_loss() -> TestResult {
         ("semibold", dekto_core::FontWeight::Semibold),
         ("bold", dekto_core::FontWeight::Bold),
     ] {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{text:{{style:{{font_weight:'{spelling}'}}}}}}}}]}});"
+        let decoded = decoded_ops(&format!(
+            "{{op:'create',id:65536,kind:{{text:{{style:{{font_weight:'{spelling}'}}}}}}}}"
         ))?;
-        let decoded = outputs
-            .iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => Some(batch),
-                _ => None,
-            })
-            .ok_or("missing decoded font weight batch")?;
         let Some(Op::Create {
             kind: Kind::Text(props),
             ..
@@ -2418,9 +1645,7 @@ fn date_mode_rejects_explicit_undefined_and_non_map_configs() -> TestResult {
             format!("{{op:'create',id:65536,kind:{{stepper:{{date:{date}}}}}}}"),
             format!("{{op:'patch',id:65536,props:{{date:{{set:{date}}}}}}}"),
         ] {
-            let outputs = evaluate(&format!(
-                "__dekto.acknowledge({{version:__dekto.startup.version}}); try {{ __dekto.commit({{version:__dekto.startup.version,ops:[{operation}]}}); }} catch(error) {{ console.log(error instanceof TypeError); }}"
-            ))?;
+            let outputs = evaluate(&try_commit(&ops(&operation), "error instanceof TypeError"))?;
             assert!(
                 outputs
                     .iter()

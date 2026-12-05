@@ -153,13 +153,6 @@ fn admission_requires_acknowledgement_and_sole_native_root() -> TestResult {
     Ok(())
 }
 
-fn press() -> Result<Event, dekto_core::ValueError> {
-    Ok(Event {
-        node: NodeId::new(0)?,
-        kind: dekto_core::EventKind::Press,
-    })
-}
-
 /// Blocks only inside the test sink, making the completion/queue state deterministic.
 fn completion_run(
     stop: Option<bool>,
@@ -204,9 +197,9 @@ fn completion_run(
             break id;
         }
     };
-    handle.event(press()?)?;
+    handle.event(press(0)?)?;
     assert!(matches!(
-        handle.event(press()?),
+        handle.event(press(0)?),
         Err(Error::QueueFull { .. })
     ));
     handle.alert_result(id, result)?;
@@ -560,13 +553,7 @@ fn public_facade_completes_through_real_quickjs_and_discrete_react_commit() -> T
         console_text(&outputs),
         ["submitted", "callback", "resolved button 0"]
     );
-    let batches: Vec<_> = outputs
-        .iter()
-        .filter_map(|output| match output {
-            Output::Batch(batch) => Some(batch),
-            _ => None,
-        })
-        .collect();
+    let batches = batches(&outputs);
     assert_eq!(
         batches.len(),
         2,
@@ -778,7 +765,7 @@ fn polluted_completion(
         }
     }
     if held.collect_until(is_settlement_log)? {
-        held.handle.event(press()?)?;
+        held.handle.event(press(0)?)?;
         held.collect_until(
             |output| matches!(output, Output::Console { text, .. } if text.starts_with("settled ")),
         )?;
@@ -813,7 +800,7 @@ fn ready_event_may_run_before_a_ready_completion() -> TestResult {
     held.hold_in_environment_turn()?;
     held.handle
         .alert_result(request, Ok(AlertResult::Button { index: 0 }))?;
-    held.handle.event(press()?)?;
+    held.handle.event(press(0)?)?;
     held.release.send(())?;
     held.collect_until(is_settlement_log)?;
     let outputs = held.finish()?;

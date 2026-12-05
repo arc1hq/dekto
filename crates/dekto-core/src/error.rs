@@ -38,9 +38,12 @@ pub enum Resource {
     ToolbarChildren,
 }
 
-impl std::fmt::Display for Resource {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
+impl Resource {
+    /// The resource's stable snake-case code, the one its `Display` writes and the
+    /// wire carries.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::ListMetadataEntries => "list_metadata_entries",
             Self::BatchListMetadataEntries => "batch_list_metadata_entries",
             Self::TotalListMetadataEntries => "total_list_metadata_entries",
@@ -55,7 +58,13 @@ impl std::fmt::Display for Resource {
             Self::BatchTextBytes => "batch_text_bytes",
             Self::SplitPanes => "split_panes",
             Self::ToolbarChildren => "toolbar_children",
-        })
+        }
+    }
+}
+
+impl std::fmt::Display for Resource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 

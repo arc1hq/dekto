@@ -35,7 +35,7 @@ use accessibility_values::role;
 /// The keys of one scan list that an object carries, one bit per key in list order.
 /// By convention decoders take single-key values only from `scan_list!`, which derives
 /// each bit from the key's place in the list, so no presence test names a bit by
-/// number; only the scan machinery (`scan_object`, `fields_object`) works on places.
+/// number; only the scan machinery (`scan_object`, `exact_object`) works on places.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Presence(u64);
 
@@ -246,7 +246,7 @@ fn read<'js>(
 #[cold]
 fn unread(error: rquickjs::Error, name: &'static str) -> DecodeError {
     let mut error = engine(error);
-    error.path.push(Segment::Field(name));
+    error.path.key(name);
     error
 }
 
@@ -280,36 +280,64 @@ const fn same_bytes(left: &[u8], right: &[u8]) -> bool {
     }
 }
 
+/// One step of an error path: a key, named statically for a known key or copied for
+/// an unknown one, or an array index.
 #[derive(Debug)]
 enum Segment {
-    Field(&'static str),
+    Key(std::borrow::Cow<'static, str>),
     Index(usize),
-    Key(String),
 }
 
-#[derive(Debug)]
-pub(crate) enum Budget {
-    StringBytes,
-    ImageBytes,
-    BatchImageBytes,
-    TextBytes,
-    BatchTextBytes,
-    ArrayEntries,
-    BatchListMetadataEntries,
-}
+/// Where a decode error happened, innermost segment first so each caller pushes its
+/// own step as the error unwinds. Displays outermost first, keys joined with `.` and
+/// indexes as `[n]`, followed by `: ` unless empty.
+#[derive(Debug, Default)]
+struct Path(Vec<Segment>);
 
-impl std::fmt::Display for Budget {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::ImageBytes => "image_bytes",
-            Self::BatchImageBytes => "batch_image_bytes",
-            Self::StringBytes => "string bytes",
-            Self::TextBytes => "text_bytes",
-            Self::BatchTextBytes => "batch_text_bytes",
-            Self::ArrayEntries => "array entries",
-            Self::BatchListMetadataEntries => "batch_list_metadata_entries",
-        })
+impl Path {
+    fn key(&mut self, name: impl Into<std::borrow::Cow<'static, str>>) {
+        self.0.push(Segment::Key(name.into()));
     }
+}
+
+impl std::fmt::Display for Path {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, segment) in self.0.iter().rev().enumerate() {
+            match segment {
+                Segment::Key(name) => {
+                    if index != 0 {
+                        formatter.write_str(".")?;
+                    }
+                    formatter.write_str(name)?;
+                }
+                Segment::Index(index) => write!(formatter, "[{index}]")?,
+            }
+        }
+        if !self.0.is_empty() {
+            formatter.write_str(": ")?;
+        }
+        Ok(())
+    }
+}
+
+/// The budget a string or collection exceeded. The spellings are part of the error
+/// contract pinned in docs/protocol.md and the tests, mixed as they are.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Budget {
+    #[error("string bytes")]
+    StringBytes,
+    #[error("image_bytes")]
+    ImageBytes,
+    #[error("batch_image_bytes")]
+    BatchImageBytes,
+    #[error("text_bytes")]
+    TextBytes,
+    #[error("batch_text_bytes")]
+    BatchTextBytes,
+    #[error("array entries")]
+    ArrayEntries,
+    #[error("batch_list_metadata_entries")]
+    BatchListMetadataEntries,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -348,42 +376,18 @@ pub(crate) enum Reason {
     MissingField,
 }
 
-#[derive(Debug)]
+/// A rejected input: the reason, after the path to the value that caused it. Its
+/// message is the decode error JS sees, byte for byte.
+#[derive(Debug, thiserror::Error)]
+#[error("{path}{reason}")]
 pub(crate) struct DecodeError {
-    path: Vec<Segment>,
+    path: Path,
     reason: Reason,
-}
-
-impl std::error::Error for DecodeError {}
-impl std::fmt::Display for DecodeError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, segment) in self.path.iter().rev().enumerate() {
-            match segment {
-                Segment::Field(name) => {
-                    if index != 0 {
-                        formatter.write_str(".")?;
-                    }
-                    formatter.write_str(name)?;
-                }
-                Segment::Key(name) => {
-                    if index != 0 {
-                        formatter.write_str(".")?;
-                    }
-                    formatter.write_str(name)?;
-                }
-                Segment::Index(index) => write!(formatter, "[{index}]")?,
-            }
-        }
-        if !self.path.is_empty() {
-            formatter.write_str(": ")?;
-        }
-        write!(formatter, "{}", self.reason)
-    }
 }
 
 fn fail(reason: Reason) -> DecodeError {
     DecodeError {
-        path: Vec::new(),
+        path: Path::default(),
         reason,
     }
 }
@@ -396,14 +400,14 @@ trait At<T> {
 impl<T> At<T> for Result<T, DecodeError> {
     fn field(self, name: &'static str) -> Self {
         self.map_err(|mut error| {
-            error.path.push(Segment::Field(name));
+            error.path.key(name);
             error
         })
     }
 
     fn index(self, index: usize) -> Self {
         self.map_err(|mut error| {
-            error.path.push(Segment::Index(index));
+            error.path.0.push(Segment::Index(index));
             error
         })
     }
@@ -698,15 +702,9 @@ keys! {
     blur,
 }
 
-/// Whether a props shape includes the View-only `scroll` key.
-#[derive(Clone, Copy)]
-enum Scrollable {
-    Yes,
-    No,
-}
-
-// The keys every props shape lists first, in this order: `common_props` reads these
-// bits on the presence of any shape that declares `common` as its prefix.
+// The keys every props shape lists first, in this order: `common_props` and its two
+// halves read these bits on the presence of any shape that declares `common` as its
+// prefix.
 scan_list! {
     common {
         style,
@@ -719,8 +717,7 @@ scan_list! {
     }
 }
 
-// View props. The `common` keys come first; `common_props` also reads `scroll` and
-// `list` from this list when the shape is scrollable.
+// View props. The `common` keys come first; only `view_props` reads the rest.
 scan_list! {
     view: common {
         style,
@@ -752,8 +749,8 @@ scan_list! {
     }
 }
 
-// Text props: View's shape without `scroll`, so a Text that names one fails as an
-// unknown field.
+// Text props: no `scroll`, `list` or other View-only key, so a Text that names one
+// fails as an unknown field.
 scan_list! {
     text: common {
         style,
@@ -835,6 +832,12 @@ scan_list! {
     }
 }
 
+// A run of rows: a mounted run of `list_rows` or a range of `set_list_selection`.
+scan_list! { row_run { start, count } }
+
+// A length: `"auto"` or an object with exactly one of these keys.
+scan_list! { length { points, percent } }
+
 struct Decoder<'keys> {
     keys: &'keys Keys,
     text_left: usize,
@@ -870,12 +873,9 @@ fn integer(value: Value<'_>) -> Result<u64, DecodeError> {
     Ok(number as u64)
 }
 
-fn version(value: Value<'_>) -> Result<u32, DecodeError> {
-    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
-}
-
-/// A focus group's entry position: any `u32`, like serde's.
-fn focus_entry(value: Value<'_>) -> Result<u32, DecodeError> {
+/// Any `u32`, like serde's: a protocol version, a focus group's entry position or a
+/// list row index or count.
+fn u32_integer(value: Value<'_>) -> Result<u32, DecodeError> {
     u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }
 
@@ -946,6 +946,37 @@ impl<'keys> Decoder<'keys> {
         self.scanned_object(object(value)?, allowed)
     }
 
+    /// `scanned` for an exact shape: every key of `allowed` must be present as well.
+    /// The first one missing, in list order, fails with a missing-field error at its
+    /// name before any key is read.
+    fn exact<'js>(
+        &self,
+        value: Value<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Scanned<'keys, 'js>, DecodeError> {
+        self.exact_object(object(value)?, allowed)
+    }
+
+    /// `exact` on an object already known to be one.
+    fn exact_object<'js>(
+        &self,
+        object: Object<'js>,
+        allowed: &[&Persistent<Atom<'static>>],
+    ) -> Result<Scanned<'keys, 'js>, DecodeError> {
+        let object = self.scanned_object(object, allowed)?;
+        if let Some((index, key)) = allowed
+            .iter()
+            .enumerate()
+            .find(|(index, _)| object.present.0 & (1 << index) == 0)
+        {
+            debug_assert!(index < allowed.len());
+            let mut error = fail(Reason::MissingField);
+            error.path.key(self.keys.name(key));
+            return Err(error);
+        }
+        Ok(object)
+    }
+
     /// `scan_object`, keeping the result for reads through `Field`s.
     fn scanned_object<'js>(
         &self,
@@ -982,14 +1013,6 @@ impl Decoder<'_> {
             .index(index)
     }
 
-    fn scan<'js>(
-        &self,
-        value: Value<'js>,
-        allowed: &[&Persistent<Atom<'static>>],
-    ) -> Result<(Object<'js>, Presence), DecodeError> {
-        self.scan_object(object(value)?, allowed)
-    }
-
     #[expect(clippy::unused_self, reason = "stateless, uniform with schema readers")]
     fn scan_object<'js>(
         &self,
@@ -1008,45 +1031,11 @@ impl Decoder<'_> {
             } else {
                 let atom = key.restore(object.ctx()).map_err(engine)?;
                 let mut error = fail(Reason::UnknownField);
-                error.path.push(Segment::Key(unknown_name(&atom)?));
+                error.path.key(unknown_name(&atom)?);
                 return Err(error);
             }
         }
         Ok((object, Presence(present)))
-    }
-
-    fn fields<'js>(
-        &self,
-        value: Value<'js>,
-        allowed: &[&Persistent<Atom<'static>>],
-    ) -> Result<Object<'js>, DecodeError> {
-        self.fields_object(object(value)?, allowed)
-    }
-
-    fn fields_object<'js>(
-        &self,
-        object: Object<'js>,
-        allowed: &[&Persistent<Atom<'static>>],
-    ) -> Result<Object<'js>, DecodeError> {
-        let (object, present) = self.scan_object(object, allowed)?;
-        if let Some((index, key)) = allowed
-            .iter()
-            .enumerate()
-            .find(|(index, _)| present.0 & (1 << index) == 0)
-        {
-            debug_assert!(index < allowed.len());
-            let mut error = fail(Reason::MissingField);
-            error.path.push(Segment::Key(
-                (*key)
-                    .clone()
-                    .restore(object.ctx())
-                    .map_err(engine)?
-                    .to_string()
-                    .map_err(engine)?,
-            ));
-            return Err(error);
-        }
-        Ok(object)
     }
 
     fn array_length(&self, array: &Object<'_>) -> Result<usize, DecodeError> {
@@ -1090,6 +1079,15 @@ impl Decoder<'_> {
     }
 
     fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
+        // The exact op shapes. Their tag is read through the prototype chain, but each
+        // shape then requires `op` as an own key; `append` and `remove` share one.
+        scan_list! { create_op { op, id, kind } }
+        scan_list! { patch_op { op, id, props } }
+        scan_list! { text_op { op, id, text } }
+        scan_list! { child_op { op, parent, child } }
+        scan_list! { insert_op { op, parent, child, before } }
+        scan_list! { destroy_op { op, id } }
+
         let object = object(value)?;
         let tag_value = self.get(&object, &self.keys.op)?;
         if !tag_value.is_string() {
@@ -1101,75 +1099,53 @@ impl Decoder<'_> {
         );
         match tag {
             tag if tag == self.keys.create => {
-                let object =
-                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.kind])?;
+                let object = self.exact_object(object, &create_op::keys(self.keys))?;
                 Ok(Op::Create {
-                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
-                    kind: self
-                        .kind(self.get(&object, &self.keys.kind)?)
-                        .field("kind")?,
+                    id: object.required(create_op::field::id, id)?,
+                    kind: object.required(create_op::field::kind, |value| self.kind(value))?,
                 })
             }
             tag if tag == self.keys.patch => {
-                let object =
-                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.props])?;
+                let object = self.exact_object(object, &patch_op::keys(self.keys))?;
                 Ok(Op::Patch {
-                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
-                    props: self
-                        .props_patch(self.get(&object, &self.keys.props)?)
-                        .field("props")?,
+                    id: object.required(patch_op::field::id, id)?,
+                    props: object
+                        .required(patch_op::field::props, |value| self.props_patch(value))?,
                 })
             }
             tag if tag == self.keys.text => {
-                let object =
-                    self.fields_object(object, &[&self.keys.op, &self.keys.id, &self.keys.text])?;
+                let object = self.exact_object(object, &text_op::keys(self.keys))?;
                 Ok(Op::Text {
-                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
-                    text: self
-                        .raw(self.get(&object, &self.keys.text)?)
-                        .field("text")?,
+                    id: object.required(text_op::field::id, id)?,
+                    text: object.required(text_op::field::text, |value| self.raw(value))?,
                 })
             }
             tag if tag == self.keys.append => {
-                let object = self.fields_object(
-                    object,
-                    &[&self.keys.op, &self.keys.parent, &self.keys.child],
-                )?;
+                let object = self.exact_object(object, &child_op::keys(self.keys))?;
                 Ok(Op::Append {
-                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
-                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
+                    parent: object.required(child_op::field::parent, id)?,
+                    child: object.required(child_op::field::child, id)?,
                 })
             }
             tag if tag == self.keys.insert => {
-                let object = self.fields_object(
-                    object,
-                    &[
-                        &self.keys.op,
-                        &self.keys.parent,
-                        &self.keys.child,
-                        &self.keys.before,
-                    ],
-                )?;
+                let object = self.exact_object(object, &insert_op::keys(self.keys))?;
                 Ok(Op::Insert {
-                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
-                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
-                    before: id(self.get(&object, &self.keys.before)?).field("before")?,
+                    parent: object.required(insert_op::field::parent, id)?,
+                    child: object.required(insert_op::field::child, id)?,
+                    before: object.required(insert_op::field::before, id)?,
                 })
             }
             tag if tag == self.keys.remove => {
-                let object = self.fields_object(
-                    object,
-                    &[&self.keys.op, &self.keys.parent, &self.keys.child],
-                )?;
+                let object = self.exact_object(object, &child_op::keys(self.keys))?;
                 Ok(Op::Remove {
-                    parent: id(self.get(&object, &self.keys.parent)?).field("parent")?,
-                    child: id(self.get(&object, &self.keys.child)?).field("child")?,
+                    parent: object.required(child_op::field::parent, id)?,
+                    child: object.required(child_op::field::child, id)?,
                 })
             }
             tag if tag == self.keys.destroy => {
-                let object = self.fields_object(object, &[&self.keys.op, &self.keys.id])?;
+                let object = self.exact_object(object, &destroy_op::keys(self.keys))?;
                 Ok(Op::Destroy {
-                    id: id(self.get(&object, &self.keys.id)?).field("id")?,
+                    id: object.required(destroy_op::field::id, id)?,
                 })
             }
             tag if tag == self.keys.menu_bar => self.menu_bar(object),
@@ -1178,77 +1154,73 @@ impl Decoder<'_> {
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_list_selection => self.list_selection(object),
             tag if tag == self.keys.set_split_pane => self.split_pane_request(object),
-            tag if tag == self.keys.set_stepper_value => self.stepper_value(object),
-            tag if tag == self.keys.set_slider_value => self.slider_value(object),
+            tag if tag == self.keys.set_stepper_value => self.value_request(
+                object,
+                dekto_core::StepperValueRequest::new,
+                Op::SetStepperValue,
+            ),
+            tag if tag == self.keys.set_slider_value => self.value_request(
+                object,
+                dekto_core::SliderValueRequest::new,
+                Op::SetSliderValue,
+            ),
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
     }
 
     fn window(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let object = self.fields_object(
-            object,
-            &[
-                &self.keys.op,
-                &self.keys.root,
-                &self.keys.title,
-                &self.keys.edited,
-            ],
-        )?;
+        scan_list! { window_op { op, root, title, edited } }
+
+        let object = self.exact_object(object, &window_op::keys(self.keys))?;
         Ok(Op::Window {
-            root: id(self.get(&object, &self.keys.root)?).field("root")?,
-            title: {
-                let title = self.get(&object, &self.keys.title)?;
+            root: object.required(window_op::field::root, id)?,
+            title: object.required(window_op::field::title, |title| {
                 if title.is_null() {
-                    None
+                    Ok(None)
                 } else {
-                    Some(text(title, dekto_core::MAX_WINDOW_TITLE_BYTES).field("title")?)
+                    text(title, dekto_core::MAX_WINDOW_TITLE_BYTES).map(Some)
                 }
-            },
-            edited: boolean(self.get(&object, &self.keys.edited)?).field("edited")?,
+            })?,
+            edited: object.required(window_op::field::edited, boolean)?,
         })
     }
 
     fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        let object =
-            self.fields_object(object, &[&self.keys.op, &self.keys.root, &self.keys.menu])?;
-        let root = id(self.get(&object, &self.keys.root)?).field("root")?;
-        let menu = self.get(&object, &self.keys.menu)?;
-        let menu = if menu.is_null() {
-            None
-        } else {
-            Some(Box::new(self.menus(menu).field("menu")?))
-        };
+        scan_list! { menu_bar_op { op, root, menu } }
+
+        let object = self.exact_object(object, &menu_bar_op::keys(self.keys))?;
+        let root = object.required(menu_bar_op::field::root, id)?;
+        let menu = object.required(menu_bar_op::field::menu, |menu| {
+            if menu.is_null() {
+                Ok(None)
+            } else {
+                self.menus(menu).map(|menu| Some(Box::new(menu)))
+            }
+        })?;
         Ok(Op::MenuBar { root, menu })
     }
 
     fn menus(&self, value: Value<'_>) -> Result<dekto_core::MenuBar, DecodeError> {
-        let menu = self.fields(value, &[&self.keys.app_items, &self.keys.menus])?;
+        scan_list! { menu_bar_body { app_items, menus } }
+
+        let menu = self.exact(value, &menu_bar_body::keys(self.keys))?;
         let mut count = 0;
         let mut label_bytes = 0;
-        let app_items = self
-            .menu_items(
-                self.get(&menu, &self.keys.app_items)?,
-                1,
-                &mut count,
-                &mut label_bytes,
-            )
-            .field("app_items")?;
-        let (menus, length) = self
-            .array(self.get(&menu, &self.keys.menus)?, dekto_core::MAX_MENUS)
-            .field("menus")?;
-        let mut decoded = Vec::with_capacity(length);
-        for index in 0..length {
-            decoded.push(
-                self.element(&menus, index)
-                    .and_then(|value| self.menu(value, &mut count, &mut label_bytes).index(index))
-                    .field("menus")?,
-            );
-        }
-        let menu = dekto_core::MenuBar {
-            app_items,
-            menus: decoded,
-        };
+        let app_items = menu.required(menu_bar_body::field::app_items, |value| {
+            self.menu_items(value, 1, &mut count, &mut label_bytes)
+        })?;
+        let menus = menu.required(menu_bar_body::field::menus, |value| {
+            let (menus, length) = self.array(value, dekto_core::MAX_MENUS)?;
+            let mut decoded = Vec::with_capacity(length);
+            for index in 0..length {
+                decoded.push(self.element(&menus, index).and_then(|value| {
+                    self.menu(value, &mut count, &mut label_bytes).index(index)
+                })?);
+            }
+            Ok(decoded)
+        })?;
+        let menu = dekto_core::MenuBar { app_items, menus };
         menu.validate().map_err(|error| fail(Reason::Menu(error)))?;
         Ok(menu)
     }
@@ -1261,19 +1233,20 @@ impl Decoder<'_> {
     ) -> Result<dekto_core::Menu, DecodeError> {
         scan_list! { menu_bar { standard, label, items } }
 
-        let (object, present) = self.scan(value, &menu_bar::keys(self.keys))?;
+        let object = self.scanned(value, &menu_bar::keys(self.keys))?;
+        let present = object.present;
         if present == menu_bar::standard {
             Ok(dekto_core::Menu::Standard {
-                standard: standard_menu(self.get(&object, &self.keys.standard)?)
-                    .field("standard")?,
+                standard: object.required(menu_bar::field::standard, standard_menu)?,
             })
         } else if present == menu_bar::label.union(menu_bar::items) {
             Ok(dekto_core::Menu::Custom {
-                label: menu_label(self.get(&object, &self.keys.label)?, label_bytes)
-                    .field("label")?,
-                items: self
-                    .menu_items(self.get(&object, &self.keys.items)?, 1, count, label_bytes)
-                    .field("items")?,
+                label: object.required(menu_bar::field::label, |value| {
+                    menu_label(value, label_bytes)
+                })?,
+                items: object.required(menu_bar::field::items, |value| {
+                    self.menu_items(value, 1, count, label_bytes)
+                })?,
             })
         } else {
             Err(fail(Reason::VariantCount))
@@ -1376,19 +1349,21 @@ impl Decoder<'_> {
     }
 
     fn menu_shortcut(&self, value: Value<'_>) -> Result<dekto_core::MenuShortcut, DecodeError> {
-        let object = self.fields(value, &[&self.keys.key, &self.keys.mods])?;
-        let key = text(self.get(&object, &self.keys.key)?, 16).field("key")?;
-        let (array, length) = self
-            .array(self.get(&object, &self.keys.mods)?, 4)
-            .field("mods")?;
-        let mut mods = Vec::with_capacity(length);
-        for index in 0..length {
-            mods.push(
-                self.element(&array, index)
-                    .and_then(|value| menu_modifier(value).index(index))
-                    .field("mods")?,
-            );
-        }
+        scan_list! { menu_shortcut { key, mods } }
+
+        let object = self.exact(value, &menu_shortcut::keys(self.keys))?;
+        let key = object.required(menu_shortcut::field::key, |value| text(value, 16))?;
+        let mods = object.required(menu_shortcut::field::mods, |value| {
+            let (array, length) = self.array(value, 4)?;
+            let mut mods = Vec::with_capacity(length);
+            for index in 0..length {
+                mods.push(
+                    self.element(&array, index)
+                        .and_then(|value| menu_modifier(value).index(index))?,
+                );
+            }
+            Ok(mods)
+        })?;
         Ok(dekto_core::MenuShortcut { key, mods })
     }
 
@@ -1410,7 +1385,7 @@ impl Decoder<'_> {
             return Err(fail(Reason::VariantCount));
         }
         let target = if targets == scroll_list::index {
-            let row = object.required(scroll_list::field::index, list_integer)?;
+            let row = object.required(scroll_list::field::index, u32_integer)?;
             let position = object
                 .optional(scroll_list::field::view_position, number)?
                 .unwrap_or(0.0);
@@ -1464,7 +1439,7 @@ impl Decoder<'_> {
         let target = object.required(list_rows::field::id, id)?;
         let revision = object.required(list_rows::field::revision, integer)?;
         let count = object.required(list_rows::field::count, |value| {
-            let count = list_integer(value)?;
+            let count = u32_integer(value)?;
             if count > dekto_core::MAX_LIST_COUNT {
                 return Err(fail(Reason::Range(ValueError::ListRows)));
             }
@@ -1509,24 +1484,26 @@ impl Decoder<'_> {
     }
 
     fn list_run(&self, value: Value<'_>) -> Result<dekto_core::ListRun, DecodeError> {
-        let run = self.fields(value, &[&self.keys.start, &self.keys.count])?;
-        let start = list_integer(self.get(&run, &self.keys.start)?).field("start")?;
-        let count = list_integer(self.get(&run, &self.keys.count)?).field("count")?;
-        if count == 0 {
-            return Err(fail(Reason::Range(ValueError::ListRows))).field("count");
-        }
+        let run = self.exact(value, &row_run::keys(self.keys))?;
+        let start = run.required(row_run::field::start, u32_integer)?;
+        let count = run.required(row_run::field::count, |value| {
+            let count = u32_integer(value)?;
+            if count == 0 {
+                return Err(fail(Reason::Range(ValueError::ListRows)));
+            }
+            Ok(count)
+        })?;
         Ok(dekto_core::ListRun { start, count })
     }
 
     fn list_splice(&self, value: Value<'_>) -> Result<dekto_core::ListSplice, DecodeError> {
-        let splice = self.fields(
-            value,
-            &[&self.keys.at, &self.keys.remove, &self.keys.insert],
-        )?;
+        scan_list! { list_splice { at, remove, insert } }
+
+        let splice = self.exact(value, &list_splice::keys(self.keys))?;
         Ok(dekto_core::ListSplice {
-            at: list_integer(self.get(&splice, &self.keys.at)?).field("at")?,
-            remove: list_integer(self.get(&splice, &self.keys.remove)?).field("remove")?,
-            insert: list_integer(self.get(&splice, &self.keys.insert)?).field("insert")?,
+            at: splice.required(list_splice::field::at, u32_integer)?,
+            remove: splice.required(list_splice::field::remove, u32_integer)?,
+            insert: splice.required(list_splice::field::insert, u32_integer)?,
         })
     }
 
@@ -1570,8 +1547,8 @@ impl Decoder<'_> {
             }
             Ok(ranges)
         })?;
-        let anchor = object.optional(list_selection::field::anchor, list_integer)?;
-        let cursor = object.optional(list_selection::field::cursor, list_integer)?;
+        let anchor = object.optional(list_selection::field::anchor, u32_integer)?;
+        let cursor = object.optional(list_selection::field::cursor, u32_integer)?;
         dekto_core::ListSelectionRequest::new(
             target,
             revision,
@@ -1590,9 +1567,9 @@ impl Decoder<'_> {
         value: Value<'_>,
         previous_end: Option<u64>,
     ) -> Result<dekto_core::SelectionRange, DecodeError> {
-        let range = self.fields(value, &[&self.keys.start, &self.keys.count])?;
-        let start = list_integer(self.get(&range, &self.keys.start)?).field("start")?;
-        let count = list_integer(self.get(&range, &self.keys.count)?).field("count")?;
+        let range = self.exact(value, &row_run::keys(self.keys))?;
+        let start = range.required(row_run::field::start, u32_integer)?;
+        let count = range.required(row_run::field::count, u32_integer)?;
         if count == 0 || previous_end.is_some_and(|end| u64::from(start) <= end) {
             return Err(fail(Reason::Range(ValueError::ListSelection)));
         }
@@ -1684,47 +1661,30 @@ impl Decoder<'_> {
         Ok(pane)
     }
 
-    fn slider_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
-        scan_list! { slider_value { op, id, expected_revision, value } }
+    /// Decodes `set_slider_value` or `set_stepper_value`, which share one shape: every
+    /// key is checked present, in list order, before any is read; `request` builds and
+    /// bounds the request and `op` wraps it.
+    fn value_request<R>(
+        &self,
+        object: Object<'_>,
+        request: impl FnOnce(NodeId, u64, f64) -> Result<R, ValueError>,
+        op: impl FnOnce(Box<R>) -> Op,
+    ) -> Result<Op, DecodeError> {
+        scan_list! { value_request { op, id, expected_revision, value } }
 
-        let (object, present) = self.scan_object(object, &slider_value::keys(self.keys))?;
-        for (key, name) in [
-            (slider_value::id, "id"),
-            (slider_value::expected_revision, "expected_revision"),
-            (slider_value::value, "value"),
+        let object = self.scanned_object(object, &value_request::keys(self.keys))?;
+        for field in [
+            value_request::field::id,
+            value_request::field::expected_revision,
+            value_request::field::value,
         ] {
-            if present.lacks(key) {
-                return Err(fail(Reason::MissingField)).field(name);
-            }
+            object.require(field)?;
         }
-        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let revision =
-            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
-        let value = slider_number(self.get(&object, &self.keys.value)?).field("value")?;
-        dekto_core::SliderValueRequest::new(target, revision, value)
-            .map(|request| Op::SetSliderValue(Box::new(request)))
-            .map_err(|error| fail(error.into()))
-    }
-
-    fn stepper_value(&mut self, object: Object<'_>) -> Result<Op, DecodeError> {
-        scan_list! { stepper_value { op, id, expected_revision, value } }
-
-        let (object, present) = self.scan_object(object, &stepper_value::keys(self.keys))?;
-        for (key, name) in [
-            (stepper_value::id, "id"),
-            (stepper_value::expected_revision, "expected_revision"),
-            (stepper_value::value, "value"),
-        ] {
-            if present.lacks(key) {
-                return Err(fail(Reason::MissingField)).field(name);
-            }
-        }
-        let target = id(self.get(&object, &self.keys.id)?).field("id")?;
-        let revision =
-            integer(self.get(&object, &self.keys.expected_revision)?).field("expected_revision")?;
-        let value = slider_number(self.get(&object, &self.keys.value)?).field("value")?;
-        dekto_core::StepperValueRequest::new(target, revision, value)
-            .map(|request| Op::SetStepperValue(Box::new(request)))
+        let target = object.required(value_request::field::id, id)?;
+        let revision = object.required(value_request::field::expected_revision, integer)?;
+        let value = object.required(value_request::field::value, slider_number)?;
+        request(target, revision, value)
+            .map(|request| op(Box::new(request)))
             .map_err(|error| fail(error.into()))
     }
 
@@ -1732,16 +1692,8 @@ impl Decoder<'_> {
         scan_list! { input_state { op, id, expected_revision, text, selection } }
 
         let object = self.scanned_object(object, &input_state::keys(self.keys))?;
-        let present = object.present;
-        let required = |key: Presence, name: &'static str| {
-            if present.lacks(key) {
-                Err(fail(Reason::MissingField)).field(name)
-            } else {
-                Ok(())
-            }
-        };
-        required(input_state::id, "id")?;
-        required(input_state::expected_revision, "expected_revision")?;
+        object.require(input_state::field::id)?;
+        object.require(input_state::field::expected_revision)?;
         let target = object.required(input_state::field::id, id)?;
         let expected_revision = object.required(input_state::field::expected_revision, integer)?;
         let text = object.optional(input_state::field::text, |value| self.raw(value))?;
@@ -1754,15 +1706,17 @@ impl Decoder<'_> {
     }
 
     fn text_selection(&self, value: Value<'_>) -> Result<TextSelection, DecodeError> {
-        let object = self.fields(value, &[&self.keys.anchor, &self.keys.head])?;
+        scan_list! { text_selection { anchor, head } }
+
+        let object = self.exact(value, &text_selection::keys(self.keys))?;
         let offset = |value| -> Result<Utf16Offset, DecodeError> {
             usize::try_from(integer(value)?)
                 .map(Utf16Offset)
                 .map_err(|_| fail(Reason::Integer))
         };
         Ok(TextSelection {
-            anchor: offset(self.get(&object, &self.keys.anchor)?).field("anchor")?,
-            head: offset(self.get(&object, &self.keys.head)?).field("head")?,
+            anchor: object.required(text_selection::field::anchor, offset)?,
+            head: object.required(text_selection::field::head, offset)?,
         })
     }
 
@@ -1780,39 +1734,34 @@ impl Decoder<'_> {
             }
         }
 
-        let (object, present) = self.scan(value, &kind::keys(self.keys))?;
-        let kind = match present {
-            kind::stepper => self
-                .stepper(self.get(&object, &self.keys.stepper)?)
-                .map(|stepper| Kind::Stepper(Box::new(stepper)))
-                .field("stepper"),
-            kind::slider => self
-                .slider(self.get(&object, &self.keys.slider)?)
-                .map(|slider| Kind::Slider(Box::new(slider)))
-                .field("slider"),
-            kind::activity_indicator => self
-                .indicator(self.get(&object, &self.keys.activity_indicator)?)
-                .map(|indicator| Kind::ActivityIndicator(Box::new(indicator)))
-                .field("activity_indicator"),
-            kind::image => self
-                .image(self.get(&object, &self.keys.image)?)
-                .map(|image| Kind::Image(Box::new(image)))
-                .field("image"),
-            kind::view => Ok(Kind::View(
-                self.props(self.get(&object, &self.keys.view)?, Scrollable::Yes)
-                    .field("view")?,
-            )),
-            kind::text => Ok(Kind::Text(
-                self.props(self.get(&object, &self.keys.text)?, Scrollable::No)
-                    .field("text")?,
-            )),
-            kind::text_input => self
-                .input(self.get(&object, &self.keys.text_input)?)
-                .map(|input| Kind::TextInput(Box::new(input)))
-                .field("text_input"),
-            kind::raw => Ok(Kind::Raw(
-                self.raw(self.get(&object, &self.keys.raw)?).field("raw")?,
-            )),
+        let object = self.scanned(value, &kind::keys(self.keys))?;
+        let kind = match object.present {
+            kind::stepper => object
+                .required(kind::field::stepper, |value| self.stepper(value))
+                .map(|stepper| Kind::Stepper(Box::new(stepper))),
+            kind::slider => object
+                .required(kind::field::slider, |value| self.slider(value))
+                .map(|slider| Kind::Slider(Box::new(slider))),
+            kind::activity_indicator => object
+                .required(kind::field::activity_indicator, |value| {
+                    self.indicator(value)
+                })
+                .map(|indicator| Kind::ActivityIndicator(Box::new(indicator))),
+            kind::image => object
+                .required(kind::field::image, |value| self.image(value))
+                .map(|image| Kind::Image(Box::new(image))),
+            kind::view => object
+                .required(kind::field::view, |value| self.view_props(value))
+                .map(Kind::View),
+            kind::text => object
+                .required(kind::field::text, |value| self.text_props(value))
+                .map(Kind::Text),
+            kind::text_input => object
+                .required(kind::field::text_input, |value| self.input(value))
+                .map(|input| Kind::TextInput(Box::new(input))),
+            kind::raw => object
+                .required(kind::field::raw, |value| self.raw(value))
+                .map(Kind::Raw),
             _ => Err(fail(Reason::VariantCount)),
         }?;
         let props = match &kind {
@@ -1834,102 +1783,98 @@ impl Decoder<'_> {
         Ok(kind)
     }
 
-    /// Decodes View or Text props. Text's shape has no `scroll` key, so a Text that
-    /// names one fails as an unknown field.
-    fn props(&mut self, value: Value<'_>, scrollable: Scrollable) -> Result<Props, DecodeError> {
-        let view_keys = view::keys(self.keys);
-        let text_keys = text::keys(self.keys);
-        // The keys both shapes carry, each at its own place in each shape's list.
-        let (allowed, accessibility, context_menu, inactive, selected): (
-            &[_],
-            Field,
-            Field,
-            Field,
-            Field,
-        ) = match scrollable {
-            Scrollable::Yes => (
-                &view_keys,
-                view::field::accessibility,
-                view::field::context_menu,
-                view::field::inactive_style,
-                view::field::selected_style,
-            ),
-            Scrollable::No => (
-                &text_keys,
-                text::field::accessibility,
-                text::field::context_menu,
-                text::field::inactive_style,
-                text::field::selected_style,
-            ),
-        };
-        let object = self.scanned(value, allowed)?;
-        let mut props = self.common_props(&object, scrollable, false)?;
-        props.accessibility = self.declaration(&object, accessibility)?;
-        if matches!(scrollable, Scrollable::No) {
-            if let Some(selectable) = object.optional(text::field::selectable, boolean)? {
-                props.selectable = selectable;
-            }
-            if let Some(lines) = object.optional(text::field::number_of_lines, number_of_lines)? {
-                props.number_of_lines = Some(lines);
-            }
-            if let Some(mode) = object.optional(text::field::ellipsize_mode, ellipsize_mode)? {
-                props.ellipsize_mode = mode;
-            }
+    /// Decodes View props. `scroll` sits between `hidden` and `focus_style` and `list`
+    /// after `focusable`, because the read order decides which bad field is reported
+    /// first.
+    fn view_props(&mut self, value: Value<'_>) -> Result<Props, DecodeError> {
+        let object = self.scanned(value, &view::keys(self.keys))?;
+        let mut props = Props::default();
+        self.common_head(&object, &mut props)?;
+        if let Some(scroll) = object.optional(view::field::scroll, scroll)? {
+            props.scroll = scroll;
         }
-        if let Some(context_menu) = object.optional(context_menu, boolean)? {
+        self.common_tail(&object, &mut props)?;
+        if let Some(list) = object.optional(view::field::list, |value| self.list(value))? {
+            props.list = Some(list);
+        }
+        props.accessibility = self.declaration(&object, view::field::accessibility)?;
+        if let Some(context_menu) = object.optional(view::field::context_menu, boolean)? {
             props.context_menu = context_menu;
         }
-        if matches!(scrollable, Scrollable::Yes) {
-            if let Some(layer) =
-                object.optional(view::field::layer, |value| self.layer(value).map(Box::new))?
-            {
-                props.layer = Some(layer);
-            }
-            if let Some(group) =
-                object.optional(view::field::focus_group, |value| self.focus_group(value))?
-            {
-                props.focus_group = Some(group);
-            }
-            if let Some(drop) = object.optional(view::field::drop, |value| self.drop(value))? {
-                props.drop = Some(drop);
-            }
-            if let Some(style) =
-                object.optional(view::field::drop_style, |value| self.overlay(value))?
-            {
-                props.drop_style = style;
-            }
+        if let Some(layer) =
+            object.optional(view::field::layer, |value| self.layer(value).map(Box::new))?
+        {
+            props.layer = Some(layer);
         }
-        if let Some(style) = object.optional(selected, |value| self.overlay(value))? {
+        if let Some(group) =
+            object.optional(view::field::focus_group, |value| self.focus_group(value))?
+        {
+            props.focus_group = Some(group);
+        }
+        if let Some(drop) = object.optional(view::field::drop, |value| self.drop(value))? {
+            props.drop = Some(drop);
+        }
+        if let Some(style) =
+            object.optional(view::field::drop_style, |value| self.overlay(value))?
+        {
+            props.drop_style = style;
+        }
+        if let Some(style) =
+            object.optional(view::field::selected_style, |value| self.overlay(value))?
+        {
             props.selected_style = style;
         }
-        self.inactive_style(&object, inactive, &mut props)?;
-        if matches!(scrollable, Scrollable::Yes) {
-            if let Some(window_drag) = object.optional(view::field::window_drag, true_only)? {
-                props.window_drag = window_drag;
-            }
-            self.view_declarations(&object, &mut props)?;
+        self.inactive_style(&object, view::field::inactive_style, &mut props)?;
+        if let Some(window_drag) = object.optional(view::field::window_drag, true_only)? {
+            props.window_drag = window_drag;
         }
+        self.view_declarations(&object, &mut props)?;
+        Ok(props)
+    }
+
+    /// Decodes Text props.
+    fn text_props(&mut self, value: Value<'_>) -> Result<Props, DecodeError> {
+        let object = self.scanned(value, &text::keys(self.keys))?;
+        let mut props = self.common_props(&object, false)?;
+        props.accessibility = self.declaration(&object, text::field::accessibility)?;
+        if let Some(selectable) = object.optional(text::field::selectable, boolean)? {
+            props.selectable = selectable;
+        }
+        if let Some(lines) = object.optional(text::field::number_of_lines, number_of_lines)? {
+            props.number_of_lines = Some(lines);
+        }
+        if let Some(mode) = object.optional(text::field::ellipsize_mode, ellipsize_mode)? {
+            props.ellipsize_mode = mode;
+        }
+        if let Some(context_menu) = object.optional(text::field::context_menu, boolean)? {
+            props.context_menu = context_menu;
+        }
+        if let Some(style) =
+            object.optional(text::field::selected_style, |value| self.overlay(value))?
+        {
+            props.selected_style = style;
+        }
+        self.inactive_style(&object, text::field::inactive_style, &mut props)?;
         Ok(props)
     }
 
     fn outline_row(&self, value: Value<'_>) -> Result<dekto_core::OutlineRow, DecodeError> {
-        let object = self.fields(
-            value,
-            &[&self.keys.level, &self.keys.expandable, &self.keys.expanded],
-        )?;
-        let level = list_integer(self.get(&object, &self.keys.level)?).field("level")?;
-        let expandable = boolean(self.get(&object, &self.keys.expandable)?).field("expandable")?;
-        let expanded = boolean(self.get(&object, &self.keys.expanded)?).field("expanded")?;
+        scan_list! { outline_row { level, expandable, expanded } }
+
+        let object = self.exact(value, &outline_row::keys(self.keys))?;
+        let level = object.required(outline_row::field::level, u32_integer)?;
+        let expandable = object.required(outline_row::field::expandable, boolean)?;
+        let expanded = object.required(outline_row::field::expanded, boolean)?;
         dekto_core::OutlineRow::new(level, expandable, expanded)
             .map_err(Reason::from)
             .map_err(fail)
     }
 
     fn drop(&self, value: Value<'_>) -> Result<dekto_core::Drop, DecodeError> {
-        let object = self.fields(value, &[&self.keys.files])?;
-        if !boolean(self.get(&object, &self.keys.files)?).field("files")? {
-            return Err(fail(Reason::UnknownVariant)).field("files");
-        }
+        scan_list! { drop { files } }
+
+        let object = self.exact(value, &drop::keys(self.keys))?;
+        object.required(drop::field::files, true_only)?;
         Ok(dekto_core::Drop { files: true })
     }
 
@@ -2079,70 +2024,76 @@ impl Decoder<'_> {
         AccessibilityText::new(string).map_err(|error| fail(error.into()))
     }
 
-    /// Decodes the keys every props shape shares. The `common` fields are valid on any
-    /// shape declared `: common`; `scroll` and `list` are read with `view`'s fields,
-    /// which holds because only `props` passes `Scrollable::Yes`, and it scans the
-    /// `view` list. The reads stay here, between `hidden` and `focus_style`, because
-    /// their order decides which bad field is reported first.
+    /// Decodes the `common` keys, valid on any shape declared `: common`, with
+    /// `focusable` defaulting to `focusable`.
     fn common_props(
         &mut self,
         object: &Scanned<'_, '_>,
-        scrollable: Scrollable,
         focusable: bool,
     ) -> Result<Props, DecodeError> {
-        let mut result = Props {
+        let mut props = Props {
             focusable,
             ..Props::default()
         };
+        self.common_head(object, &mut props)?;
+        self.common_tail(object, &mut props)?;
+        Ok(props)
+    }
+
+    /// The `common` keys from `style` through `hidden`; View reads `scroll` next.
+    fn common_head(
+        &mut self,
+        object: &Scanned<'_, '_>,
+        props: &mut Props,
+    ) -> Result<(), DecodeError> {
         if let Some(style) = object.optional(common::field::style, |value| {
             self.style(value).map(Into::into)
         })? {
-            result.style = style;
+            props.style = style;
         }
         if let Some(style) =
             object.optional(common::field::hover_style, |value| self.overlay(value))?
         {
-            result.hover_style = style;
+            props.hover_style = style;
         }
         if let Some(style) =
             object.optional(common::field::pressed_style, |value| self.overlay(value))?
         {
-            result.pressed_style = style;
+            props.pressed_style = style;
         }
         if let Some(press) = object.optional(common::field::press, boolean)? {
-            result.press = press;
+            props.press = press;
         }
         if let Some(hidden) = object.optional(common::field::hidden, boolean)? {
-            result.hidden = hidden;
+            props.hidden = hidden;
         }
-        if matches!(scrollable, Scrollable::Yes)
-            && let Some(scroll) = object.optional(view::field::scroll, scroll)?
-        {
-            result.scroll = scroll;
-        }
+        Ok(())
+    }
+
+    /// The `common` keys `focus_style` and `focusable`; View reads `list` next.
+    fn common_tail(
+        &mut self,
+        object: &Scanned<'_, '_>,
+        props: &mut Props,
+    ) -> Result<(), DecodeError> {
         if let Some(style) =
             object.optional(common::field::focus_style, |value| self.overlay(value))?
         {
-            result.focus_style = style;
+            props.focus_style = style;
         }
         if let Some(focusable) = object.optional(common::field::focusable, boolean)? {
-            result.focusable = focusable;
+            props.focusable = focusable;
         }
-        if matches!(scrollable, Scrollable::Yes)
-            && let Some(list) = object.optional(view::field::list, |value| self.list(value))?
-        {
-            result.list = Some(list);
-        }
-        Ok(result)
+        Ok(())
     }
 
     fn image_source(&mut self, value: Value<'_>) -> Result<dekto_core::ImageRequest, DecodeError> {
-        let object = self.fields(value, &[&self.keys.request, &self.keys.value])?;
+        scan_list! { image_request { request, value } }
+
+        let object = self.exact(value, &image_request::keys(self.keys))?;
         Ok(dekto_core::ImageRequest {
-            request: image_request_id(self.get(&object, &self.keys.request)?).field("request")?,
-            value: self
-                .image_value(self.get(&object, &self.keys.value)?)
-                .field("value")?,
+            request: object.required(image_request::field::request, image_request_id)?,
+            value: object.required(image_request::field::value, |value| self.image_value(value))?,
         })
     }
 
@@ -2151,23 +2102,26 @@ impl Decoder<'_> {
 
         use dekto_core::{ImageSource, MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES};
 
-        let (source, present) = self.scan(value, &image_source::keys(self.keys))?;
-        match present {
-            image_source::dropped => dropped_file(self.get(&source, &self.keys.dropped)?)
-                .map(ImageSource::Dropped)
-                .field("dropped"),
-            image_source::bundle => self
-                .image_text(self.get(&source, &self.keys.bundle)?, MAX_IMAGE_PATH_BYTES)
-                .map(ImageSource::Bundle)
-                .field("bundle"),
-            image_source::file => self
-                .image_text(self.get(&source, &self.keys.file)?, MAX_IMAGE_PATH_BYTES)
-                .map(ImageSource::File)
-                .field("file"),
-            image_source::data => self
-                .image_text(self.get(&source, &self.keys.data)?, MAX_IMAGE_DATA_BYTES)
-                .map(ImageSource::Data)
-                .field("data"),
+        let source = self.scanned(value, &image_source::keys(self.keys))?;
+        match source.present {
+            image_source::dropped => source
+                .required(image_source::field::dropped, dropped_file)
+                .map(ImageSource::Dropped),
+            image_source::bundle => source
+                .required(image_source::field::bundle, |value| {
+                    self.image_text(value, MAX_IMAGE_PATH_BYTES)
+                })
+                .map(ImageSource::Bundle),
+            image_source::file => source
+                .required(image_source::field::file, |value| {
+                    self.image_text(value, MAX_IMAGE_PATH_BYTES)
+                })
+                .map(ImageSource::File),
+            image_source::data => source
+                .required(image_source::field::data, |value| {
+                    self.image_text(value, MAX_IMAGE_DATA_BYTES)
+                })
+                .map(ImageSource::Data),
             _ => Err(fail(Reason::VariantCount)),
         }
     }
@@ -2226,7 +2180,7 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &slider::keys(self.keys))?;
         let mut result = dekto_core::SliderProps {
-            props: self.common_props(&object, Scrollable::No, true)?,
+            props: self.common_props(&object, true)?,
             ..Default::default()
         };
         if let Some(number) = object.optional(slider::field::value, slider_number)? {
@@ -2298,16 +2252,16 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &stepper::keys(self.keys))?;
         if object.present.has(stepper::press) {
-            return Err(fail(Reason::UnknownField)).field("press");
+            return Err(fail(Reason::UnknownField)).field(stepper::field::press.name);
         }
         let mut result = dekto_core::StepperProps {
-            props: self.common_props(&object, Scrollable::No, true)?,
+            props: self.common_props(&object, true)?,
             ..Default::default()
         };
         if let Some(date) = object.optional(stepper::field::date, |value| self.date_mode(value))? {
             result.date = Some(date);
-            result.min = -719_162.0;
-            result.max = 2_932_896.0;
+            result.min = f64::from(dekto_core::MIN_DAY);
+            result.max = f64::from(dekto_core::MAX_DAY);
         }
         if let Some(number) = object.optional(stepper::field::value, slider_number)? {
             result.value = Some(number);
@@ -2376,7 +2330,7 @@ impl Decoder<'_> {
         }
 
         let object = self.scanned(value, &indicator::keys(self.keys))?;
-        let mut props = self.common_props(&object, Scrollable::No, false)?;
+        let mut props = self.common_props(&object, false)?;
         props.accessibility = self.declaration(&object, indicator::field::accessibility)?;
         Ok(dekto_core::ActivityIndicatorProps {
             props,
@@ -2408,7 +2362,7 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &image::keys(self.keys))?;
         object.require(image::field::source)?;
-        let mut props = self.common_props(&object, Scrollable::No, false)?;
+        let mut props = self.common_props(&object, false)?;
         props.accessibility = self.declaration(&object, image::field::accessibility)?;
         self.inactive_style(&object, image::field::inactive_style, &mut props)?;
         Ok(dekto_core::ImageProps {
@@ -2456,7 +2410,7 @@ impl Decoder<'_> {
         }
 
         let object = self.scanned(value, &input::keys(self.keys))?;
-        let mut props = self.common_props(&object, Scrollable::No, true)?;
+        let mut props = self.common_props(&object, true)?;
         props.accessibility = self.declaration(&object, input::field::accessibility)?;
         self.inactive_style(&object, input::field::inactive_style, &mut props)?;
         let mut result = dekto_core::TextInputProps {
@@ -2528,20 +2482,17 @@ impl Decoder<'_> {
     fn layer(&self, value: Value<'_>) -> Result<Layer, DecodeError> {
         scan_list! { layer { modal, popover, sheet } }
 
-        let (object, present) = self.scan(value, &layer::keys(self.keys))?;
-        match present {
-            layer::modal => self
-                .modal_layer(self.get(&object, &self.keys.modal)?)
-                .map(Layer::Modal)
-                .field("modal"),
-            layer::popover => self
-                .popover_layer(self.get(&object, &self.keys.popover)?)
-                .map(Layer::Popover)
-                .field("popover"),
-            layer::sheet => self
-                .sheet_layer(self.get(&object, &self.keys.sheet)?)
-                .map(Layer::Sheet)
-                .field("sheet"),
+        let object = self.scanned(value, &layer::keys(self.keys))?;
+        match object.present {
+            layer::modal => object
+                .required(layer::field::modal, |value| self.modal_layer(value))
+                .map(Layer::Modal),
+            layer::popover => object
+                .required(layer::field::popover, |value| self.popover_layer(value))
+                .map(Layer::Popover),
+            layer::sheet => object
+                .required(layer::field::sheet, |value| self.sheet_layer(value))
+                .map(Layer::Sheet),
             _ => Err(fail(Reason::VariantCount)),
         }
     }
@@ -2549,15 +2500,16 @@ impl Decoder<'_> {
     fn popover_anchor(&self, value: Value<'_>) -> Result<PopoverAnchor, DecodeError> {
         scan_list! { popover_anchor { node, point } }
 
-        let (object, present) = self.scan(value, &popover_anchor::keys(self.keys))?;
-        match present {
-            popover_anchor::node => id(self.get(&object, &self.keys.node)?)
-                .map(PopoverAnchor::Node)
-                .field("node"),
-            popover_anchor::point => self
-                .popover_point(self.get(&object, &self.keys.point)?)
-                .map(PopoverAnchor::Point)
-                .field("point"),
+        let object = self.scanned(value, &popover_anchor::keys(self.keys))?;
+        match object.present {
+            popover_anchor::node => object
+                .required(popover_anchor::field::node, id)
+                .map(PopoverAnchor::Node),
+            popover_anchor::point => object
+                .required(popover_anchor::field::point, |value| {
+                    self.popover_point(value)
+                })
+                .map(PopoverAnchor::Point),
             _ => Err(fail(Reason::VariantCount)),
         }
     }
@@ -2715,7 +2667,7 @@ impl Decoder<'_> {
             let value = self.element(&array, position)?;
             let decode = || {
                 let object = self.scanned(value, &metadata::keys(self.keys))?;
-                let index = object.required(metadata::field::index, list_integer)?;
+                let index = object.required(metadata::field::index, u32_integer)?;
                 let kind = object.required(metadata::field::kind, list_row_kind)?;
                 let sticky = object
                     .optional(metadata::field::sticky, true_only)?
@@ -2755,6 +2707,8 @@ impl Decoder<'_> {
         value: Value<'_>,
         decode: impl FnOnce(&mut Self, Value<'_>) -> Result<T, DecodeError>,
     ) -> Result<Patch<T>, DecodeError> {
+        scan_list! { patch_set { set } }
+
         if value.is_string() {
             return match text(value, 32)?.as_str() {
                 "keep" => Ok(Patch::Keep),
@@ -2762,9 +2716,9 @@ impl Decoder<'_> {
                 _ => Err(fail(Reason::UnknownVariant)),
             };
         }
-        let object = self.fields(value, &[&self.keys.set])?;
+        let object = self.exact(value, &patch_set::keys(self.keys))?;
         Ok(Patch::Set(
-            decode(self, self.get(&object, &self.keys.set)?).field("set")?,
+            object.required(patch_set::field::set, |value| decode(self, value))?,
         ))
     }
 
@@ -2816,7 +2770,12 @@ impl Decoder<'_> {
                 })?
                 .unwrap_or_default(),
         };
-        self.slider_patch(&object, &mut result)?;
+        let (slider_value, input_value) =
+            self.number_or_text_patch(&object, props_patch::field::value)?;
+        let (slider_default, input_default) =
+            self.number_or_text_patch(&object, props_patch::field::default_value)?;
+        result.slider = self.slider_patch(&object, slider_value, slider_default)?;
+        result.input = self.input_patch(&object, input_value, input_default)?;
         if !stepper.is_keep() {
             result.slider.get_or_insert_with(Box::default).stepper = Some(Box::new(stepper));
         }
@@ -2982,15 +2941,19 @@ impl Decoder<'_> {
         Ok(result)
     }
 
+    /// The numeric fields of a props patch, with the `value` and `default_value`
+    /// numbers `number_or_text_patch` read, or `None` when nothing changes.
     fn slider_patch(
         &mut self,
         object: &Scanned<'_, '_>,
-        result: &mut PropsPatch,
-    ) -> Result<(), DecodeError> {
-        let mut slider = dekto_core::SliderPatch::default();
-        let mut input_default = Patch::Keep;
-        let input_value = self.slider_value_patch(object, &mut slider)?;
-        self.slider_default_patch(object, &mut slider, &mut input_default)?;
+        value: Patch<f64>,
+        default_value: Patch<f64>,
+    ) -> Result<Option<Box<dekto_core::SliderPatch>>, DecodeError> {
+        let mut slider = dekto_core::SliderPatch {
+            value,
+            default_value,
+            ..dekto_core::SliderPatch::default()
+        };
         if let Some(patch) = self.patch_field(object, props_patch::field::min, |_, value| {
             slider_number(value)
         })? {
@@ -3046,75 +3009,30 @@ impl Decoder<'_> {
         {
             slider.thumb_color = patch;
         }
-        result.slider = (!slider.is_keep()).then(|| Box::new(slider));
-        result.input = self.input_patch(object)?;
-        if input_value != Patch::Keep {
-            result
-                .input
-                .get_or_insert_with(|| Box::new(TextInputPatch::default()))
-                .value = input_value;
-        }
-        if input_default != Patch::Keep {
-            result
-                .input
-                .get_or_insert_with(|| Box::new(TextInputPatch::default()))
-                .default_value = input_default;
-        }
-        Ok(())
+        Ok((!slider.is_keep()).then(|| Box::new(slider)))
     }
 
-    fn slider_value_patch(
+    /// `value` or `default_value`, which a slider, a stepper and a text input share: a
+    /// number patches the numeric control and a string the input. `"reset"` resets
+    /// only the input's, as the serde wire reads it.
+    fn number_or_text_patch(
         &mut self,
         object: &Scanned<'_, '_>,
-        slider: &mut dekto_core::SliderPatch,
-    ) -> Result<Patch<String>, DecodeError> {
-        let mut input_value = Patch::Keep;
-        if let Some(update) =
-            self.patch_field(object, props_patch::field::value, |decoder, value| {
-                if value.is_number() {
-                    Ok(SliderDefault::Number(slider_number(value)?))
-                } else {
-                    decoder.raw(value).map(SliderDefault::Text)
-                }
-            })?
-        {
-            match update {
-                Patch::Keep => {}
-                Patch::Reset => input_value = Patch::Reset,
-                Patch::Set(SliderDefault::Number(number)) => slider.value = Patch::Set(number),
-                Patch::Set(SliderDefault::Text(text)) => input_value = Patch::Set(text),
+        field: Field,
+    ) -> Result<(Patch<f64>, Patch<String>), DecodeError> {
+        let update = self.patch_field(object, field, |decoder, value| {
+            if value.is_number() {
+                Ok(NumberOrText::Number(slider_number(value)?))
+            } else {
+                decoder.raw(value).map(NumberOrText::Text)
             }
-        }
-        Ok(input_value)
-    }
-
-    fn slider_default_patch(
-        &mut self,
-        object: &Scanned<'_, '_>,
-        slider: &mut dekto_core::SliderPatch,
-        input_default: &mut Patch<String>,
-    ) -> Result<(), DecodeError> {
-        if let Some(update) = self.patch_field(
-            object,
-            props_patch::field::default_value,
-            |decoder, value| {
-                if value.is_number() {
-                    Ok(SliderDefault::Number(slider_number(value)?))
-                } else {
-                    decoder.raw(value).map(SliderDefault::Text)
-                }
-            },
-        )? {
-            match update {
-                Patch::Keep => {}
-                Patch::Reset => *input_default = Patch::Reset,
-                Patch::Set(SliderDefault::Number(number)) => {
-                    slider.default_value = Patch::Set(number);
-                }
-                Patch::Set(SliderDefault::Text(text)) => *input_default = Patch::Set(text),
-            }
-        }
-        Ok(())
+        })?;
+        Ok(match update {
+            None | Some(Patch::Keep) => (Patch::Keep, Patch::Keep),
+            Some(Patch::Reset) => (Patch::Keep, Patch::Reset),
+            Some(Patch::Set(NumberOrText::Number(number))) => (Patch::Set(number), Patch::Keep),
+            Some(Patch::Set(NumberOrText::Text(text))) => (Patch::Keep, Patch::Set(text)),
+        })
     }
 
     fn image_patch(
@@ -3147,13 +3065,14 @@ impl Decoder<'_> {
         Ok((!image.is_keep()).then(|| Box::new(image)))
     }
 
-    /// Decodes the flat input-only fields of a props patch into the boxed group, or
-    /// `None` when none of them changes anything. Allocates only when one is present.
-    /// `default_value` and `value` are not read here: a number in either patches a
-    /// slider and a string an input, so `slider_patch` reads both and fills them in.
+    /// Decodes the flat input-only fields of a props patch into the boxed group, with
+    /// the `value` and `default_value` strings `number_or_text_patch` read, or `None`
+    /// when nothing changes. Allocates only when one is present.
     fn input_patch(
         &mut self,
         object: &Scanned<'_, '_>,
+        value: Patch<String>,
+        default_value: Patch<String>,
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
         const INPUT_KEYS: Presence = props_patch::placeholder
             .union(props_patch::editable)
@@ -3162,10 +3081,15 @@ impl Decoder<'_> {
             .union(props_patch::submit)
             .union(props_patch::multiline)
             .union(props_patch::combobox);
-        if object.present.lacks(INPUT_KEYS) {
+        if object.present.lacks(INPUT_KEYS)
+            && matches!(value, Patch::Keep)
+            && matches!(default_value, Patch::Keep)
+        {
             return Ok(None);
         }
         let result = TextInputPatch {
+            value,
+            default_value,
             placeholder: self
                 .patch_field(object, props_patch::field::placeholder, Decoder::raw)?
                 .unwrap_or_default(),
@@ -3195,52 +3119,53 @@ impl Decoder<'_> {
             combobox: self
                 .patch_field(object, props_patch::field::combobox, Decoder::combobox)?
                 .unwrap_or_default(),
-            ..TextInputPatch::default()
         };
         // Explicit "keep" fields mean no change; normalise as the serde wire does.
         Ok((!result.is_keep()).then(|| Box::new(result)))
     }
 
     fn length(&self, value: Value<'_>) -> Result<Length, DecodeError> {
-        scan_list! { length { points, percent } }
-
-        if value.is_string() {
-            return if text(value, 32)? == "auto" {
-                Ok(Length::Auto)
-            } else {
-                Err(fail(Reason::UnknownVariant))
-            };
-        }
-        let (object, present) = self.scan(value, &length::keys(self.keys))?;
-        match present {
-            length::points => Ok(Length::Points(
-                nonnegative(self.get(&object, &self.keys.points)?).field("points")?,
-            )),
-            length::percent => Ok(Length::Percent(
-                nonnegative(self.get(&object, &self.keys.percent)?).field("percent")?,
-            )),
-            _ => Err(fail(Reason::VariantCount)),
-        }
+        self.any_length(
+            value,
+            nonnegative,
+            Length::Auto,
+            Length::Points,
+            Length::Percent,
+        )
     }
 
     fn signed_length(&self, value: Value<'_>) -> Result<SignedLength, DecodeError> {
-        scan_list! { signed_length { points, percent } }
+        self.any_length(
+            value,
+            finite,
+            SignedLength::Auto,
+            SignedLength::Points,
+            SignedLength::Percent,
+        )
+    }
 
+    /// `"auto"`, or an object with exactly one of `points` and `percent` holding a
+    /// number that `number` accepts: `Length` takes nonnegative numbers and
+    /// `SignedLength` finite ones.
+    fn any_length<N, L>(
+        &self,
+        value: Value<'_>,
+        number: impl FnOnce(Value<'_>) -> Result<N, DecodeError>,
+        auto: L,
+        points: impl FnOnce(N) -> L,
+        percent: impl FnOnce(N) -> L,
+    ) -> Result<L, DecodeError> {
         if value.is_string() {
             return if text(value, 32)? == "auto" {
-                Ok(SignedLength::Auto)
+                Ok(auto)
             } else {
                 Err(fail(Reason::UnknownVariant))
             };
         }
-        let (object, present) = self.scan(value, &signed_length::keys(self.keys))?;
-        match present {
-            signed_length::points => Ok(SignedLength::Points(
-                finite(self.get(&object, &self.keys.points)?).field("points")?,
-            )),
-            signed_length::percent => Ok(SignedLength::Percent(
-                finite(self.get(&object, &self.keys.percent)?).field("percent")?,
-            )),
+        let object = self.scanned(value, &length::keys(self.keys))?;
+        match object.present {
+            length::points => object.required(length::field::points, number).map(points),
+            length::percent => object.required(length::field::percent, number).map(percent),
             _ => Err(fail(Reason::VariantCount)),
         }
     }
@@ -3327,42 +3252,47 @@ pub(crate) fn acknowledgement(
     value: Value<'_>,
     keys: &Keys,
 ) -> Result<Acknowledgement, DecodeError> {
+    scan_list! { acknowledgement { version } }
+
     let decoder = Decoder {
         keys,
         text_left: 0,
         image_left: 0,
         metadata_left: std::cell::Cell::new(0),
     };
-    let object = decoder
-        .fields(value, &[&keys.version])
+    let version = decoder
+        .exact(value, &acknowledgement::keys(keys))
+        .and_then(|object| object.required(acknowledgement::field::version, u32_integer))
         .field("acknowledge")?;
-    let stated = decoder.get(&object, &keys.version).field("acknowledge")?;
-    Ok(Acknowledgement {
-        version: version(stated).field("version").field("acknowledge")?,
-    })
+    Ok(Acknowledgement { version })
 }
 
 pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
+    scan_list! { batch { version, ops } }
+
     let mut decoder = Decoder {
         keys,
         text_left: MAX_BATCH_TEXT_BYTES,
         image_left: dekto_core::MAX_BATCH_IMAGE_BYTES,
         metadata_left: std::cell::Cell::new(dekto_core::MAX_BATCH_LIST_METADATA_ENTRIES),
     };
-    let object = decoder.fields(value, &[&keys.version, &keys.ops])?;
-    let version = version(decoder.get(&object, &keys.version)?).field("version")?;
-    let (array, length) = decoder
-        .array(decoder.get(&object, &keys.ops)?, MAX_OPS)
-        .field("ops")?;
-    let mut ops = Vec::with_capacity(length);
-    for index in 0..length {
-        let value = decoder.element(&array, index).field("ops")?;
-        ops.push(decoder.op(value).index(index).field("ops")?);
-    }
+    let object = decoder.exact(value, &batch::keys(keys))?;
+    let version = object.required(batch::field::version, u32_integer)?;
+    let ops = object.required(batch::field::ops, |value| {
+        let (array, length) = decoder.array(value, MAX_OPS)?;
+        let mut ops = Vec::with_capacity(length);
+        for index in 0..length {
+            let value = decoder.element(&array, index)?;
+            ops.push(decoder.op(value).index(index)?);
+        }
+        Ok(ops)
+    })?;
     Ok(Batch { version, ops })
 }
 
-enum SliderDefault {
+/// A `value` or `default_value` patch's set value: a number for a slider or stepper,
+/// a string for a text input.
+enum NumberOrText {
     Text(String),
     Number(f64),
 }
@@ -3439,10 +3369,6 @@ fn list_row_kind(value: Value<'_>) -> Result<dekto_core::ListRowKind, DecodeErro
         "decoration" => Ok(dekto_core::ListRowKind::Decoration),
         _ => Err(fail(Reason::UnknownVariant)),
     }
-}
-
-fn list_integer(value: Value<'_>) -> Result<u32, DecodeError> {
-    u32::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }
 
 // Retain engine strings during preflight: every length is bounded before any
@@ -3542,12 +3468,12 @@ pub(crate) fn alert(
         decoder.alert_buttons(value, &mut total)
     })?;
     // All input reads and aggregate bounds precede native display-string copying.
-    let title = alert_copy(&title, false).field("title")?;
+    let title = alert_copy(&title, false).field(alert::field::title.name)?;
     let message = message
         .as_ref()
         .map(|message| alert_copy(message, false))
         .transpose()
-        .field("message")?
+        .field(alert::field::message.name)?
         .filter(|message| !message.is_empty());
     if title.is_empty() && message.is_none() {
         return Err(fail(Reason::Alert(
@@ -3564,7 +3490,7 @@ pub(crate) fn alert(
             })
         })
         .collect::<Result<_, DecodeError>>()
-        .field("buttons")?;
+        .field(alert::field::buttons.name)?;
     Ok(dekto_core::AlertRequest {
         id: request_id,
         root,

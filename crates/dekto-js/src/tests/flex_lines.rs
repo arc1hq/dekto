@@ -14,16 +14,9 @@ fn line_fields_decode_in_styles_and_overlays_without_loss() -> TestResult {
         ("space_evenly", AlignContent::SpaceEvenly),
     ] {
         let style = format!("{{align_content:'{spelling}',row_gap:0,column_gap:16777216}}");
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{view:{{style:{style},pressed_style:{style}}}}}}},{{op:'create',id:65537,kind:{{text:{{style:{{align_content:'{spelling}',row_gap:0.25,column_gap:3}}}}}}}}]}});"
+        let decoded = decoded_ops(&format!(
+            "{{op:'create',id:65536,kind:{{view:{{style:{style},pressed_style:{style}}}}}}},{{op:'create',id:65537,kind:{{text:{{style:{{align_content:'{spelling}',row_gap:0.25,column_gap:3}}}}}}}}"
         ))?;
-        let decoded = outputs
-            .iter()
-            .find_map(|output| match output {
-                Output::Batch(batch) => Some(batch),
-                _ => None,
-            })
-            .ok_or("missing decoded batch")?;
         let Some(Op::Create {
             kind: Kind::View(props),
             ..
@@ -137,9 +130,7 @@ fn a_line_field_outside_its_values_is_a_decode_error_naming_its_path() -> TestRe
         "ops[0].props.style.set.align_content: unknown variant".to_owned(),
     ));
     for (expression, message) in cases {
-        let outputs = evaluate(&format!(
-            "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({expression})}}catch(e){{console.log(e.message)}}"
-        ))?;
+        let outputs = evaluate(&try_commit(&expression, "error.message"))?;
         assert!(
             outputs.iter().any(
                 |output| matches!(output, Output::Console { text, .. } if text.starts_with(&message))

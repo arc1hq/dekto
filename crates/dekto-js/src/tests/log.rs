@@ -1,17 +1,10 @@
-use super::TestResult;
+use super::{TestResult, drain, press};
 use crate::log::{AuditError, Budgets, Counter, EventLog, Tamper, Usage};
 use crate::{ENTRY_OVERHEAD_BYTES, Error, QueueFullReason, StateResource};
 use dekto_core::editing::Utf16Offset;
 use dekto_core::{
     Event, EventKind, Key, MAX_TEXT_BYTES, Modifiers, NodeId, TextChange, TextSelection,
 };
-
-fn press(node: u64) -> Result<Event, Box<dyn std::error::Error>> {
-    Ok(Event {
-        node: NodeId::new(node)?,
-        kind: EventKind::Press,
-    })
-}
 
 fn key_down(node: u64) -> Result<Event, Box<dyn std::error::Error>> {
     Ok(Event {
@@ -178,15 +171,6 @@ fn revision(event: &Event) -> Option<u64> {
         EventKind::ChangeText(change) => Some(change.revision()),
         _ => None,
     }
-}
-
-fn drain(log: &mut EventLog) -> Result<Vec<Event>, AuditError> {
-    let mut popped = Vec::new();
-    while let Some(event) = log.pop() {
-        popped.push(event);
-        log.audit()?;
-    }
-    Ok(popped)
 }
 
 /// Sorts a run of latest values whose relative order rule 4 leaves open.

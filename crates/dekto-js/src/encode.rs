@@ -1,6 +1,6 @@
 use crate::properties::define_own;
 
-use dekto_core::{ApplyError, Event, EventKind, Priority, Reason, Resource, Startup, WindowPoint};
+use dekto_core::{ApplyError, Event, EventKind, Priority, Reason, Startup, WindowPoint};
 use rquickjs::{Array, Ctx, IntoJs, Object, Value};
 
 pub(crate) enum Fatal {
@@ -326,7 +326,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             limit,
             value,
         } => {
-            define_own(&object, "resource", resource_name(*resource))?;
+            define_own(&object, "resource", resource.as_str())?;
             define_own(&object, "limit", *limit)?;
             define_own(&object, "value", *value)?;
             "limit"
@@ -338,26 +338,11 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             }
             "id"
         }
-        Reason::Missing { id } => {
-            define_own(&object, "id", id.get())?;
-            "missing"
-        }
-        Reason::InputMode { id } => {
-            define_own(&object, "id", id.get())?;
-            "input_mode"
-        }
-        Reason::InputText { id } => {
-            define_own(&object, "id", id.get())?;
-            "input_text"
-        }
-        Reason::InputRevision { id } => {
-            define_own(&object, "id", id.get())?;
-            "input_revision"
-        }
-        Reason::Kind { id } => {
-            define_own(&object, "id", id.get())?;
-            "kind"
-        }
+        Reason::Missing { id } => node_reason(&object, *id, "missing")?,
+        Reason::InputMode { id } => node_reason(&object, *id, "input_mode")?,
+        Reason::InputText { id } => node_reason(&object, *id, "input_text")?,
+        Reason::InputRevision { id } => node_reason(&object, *id, "input_revision")?,
+        Reason::Kind { id } => node_reason(&object, *id, "kind")?,
         Reason::Attached { id, parent } => {
             define_own(&object, "id", id.get())?;
             define_own(&object, "parent", parent.get())?;
@@ -384,18 +369,9 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::SliderMode { id } => node_reason(&object, *id, "slider_mode")?,
         Reason::SliderRevision { id } => node_reason(&object, *id, "slider_revision")?,
         Reason::SliderRange { id } => node_reason(&object, *id, "slider_range")?,
-        Reason::Conflict { id } => {
-            define_own(&object, "id", id.get())?;
-            "conflict"
-        }
-        Reason::ImageRequest { id } => {
-            define_own(&object, "id", id.get())?;
-            "image_request"
-        }
-        Reason::ImageSource { id } => {
-            define_own(&object, "id", id.get())?;
-            "image_source"
-        }
+        Reason::Conflict { id } => node_reason(&object, *id, "conflict")?,
+        Reason::ImageRequest { id } => node_reason(&object, *id, "image_request")?,
+        Reason::ImageSource { id } => node_reason(&object, *id, "image_source")?,
         Reason::Revision => "revision",
     };
     define_own(&object, "code", code)?;
@@ -478,25 +454,6 @@ fn node_reason<'code>(
 ) -> rquickjs::Result<&'code str> {
     define_own(object, "id", id.get())?;
     Ok(code)
-}
-
-fn resource_name(resource: Resource) -> &'static str {
-    match resource {
-        Resource::ListMetadataEntries => "list_metadata_entries",
-        Resource::BatchListMetadataEntries => "batch_list_metadata_entries",
-        Resource::TotalListMetadataEntries => "total_list_metadata_entries",
-        Resource::ImageBytes => "image_bytes",
-        Resource::BatchImageBytes => "batch_image_bytes",
-        Resource::TotalImageBytes => "total_image_bytes",
-        Resource::Depth => "depth",
-        Resource::Nodes => "nodes",
-        Resource::Ops => "ops",
-        Resource::TextBytes => "text_bytes",
-        Resource::TotalTextBytes => "total_text_bytes",
-        Resource::BatchTextBytes => "batch_text_bytes",
-        Resource::SplitPanes => "split_panes",
-        Resource::ToolbarChildren => "toolbar_children",
-    }
 }
 
 fn image_error_code(code: dekto_core::ImageErrorCode) -> &'static str {

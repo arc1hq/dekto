@@ -15,51 +15,55 @@ pub(super) enum Phase {
         fatal: Option<encode::Fatal>,
     },
 }
-struct AlertResolvers {
+/// The resolve and reject functions of one pending Promise that a host request
+/// returned: an alert, a clipboard or linking request, a native module call or an
+/// HTTP request.
+struct PromiseResolvers {
     resolve: super::Persistent<super::Function<'static>>,
     reject: super::Persistent<super::Function<'static>>,
 }
 
-// Admission inserts one pair, and only consuming a reliable result removes it.
-// Keep this invariant local rather than translating a missing resolver into an
-// unrelated engine error.
+/// The resolvers of the one request a service allows in flight at a time (alert,
+/// clipboard, linking). Admission inserts the pair, and only consuming a reliable
+/// result removes it. Keep this invariant local rather than translating a missing
+/// resolver into an unrelated engine error.
 #[derive(Default)]
-struct AlertResolversSlot(RefCell<Vec<AlertResolvers>>);
+struct PendingResolvers(RefCell<Option<PromiseResolvers>>);
 
-impl AlertResolversSlot {
+impl PendingResolvers {
     fn pending(&self) -> bool {
-        !self.0.borrow().is_empty()
+        self.0.borrow().is_some()
     }
 
-    fn insert(&self, resolvers: AlertResolvers) {
-        let mut held = self.0.borrow_mut();
+    fn insert(&self, resolvers: PromiseResolvers) {
+        let previous = self.0.borrow_mut().replace(resolvers);
         debug_assert!(
-            held.is_empty(),
+            previous.is_none(),
             "admission reserves exactly one resolver pair"
         );
-        held.push(resolvers);
     }
 
-    fn consume(&self) -> AlertResolvers {
-        let mut held = self.0.borrow_mut();
-        debug_assert_eq!(held.len(), 1, "each reliable result owns one resolver pair");
-        // Only a reserved request can produce a reliable result. Admission cannot
-        // insert another pair until this one is consumed, so index zero exists.
-        held.remove(0)
+    fn consume(&self) -> PromiseResolvers {
+        // Only a reserved request can produce a reliable result, and admission cannot
+        // insert another pair until this one is consumed.
+        let Some(resolvers) = self.0.borrow_mut().take() else {
+            unreachable!("each reliable result owns the one reserved resolver pair")
+        };
+        resolvers
     }
 
     fn clear(&self) {
-        self.0.borrow_mut().clear();
+        self.0.borrow_mut().take();
     }
 }
 
 pub(super) struct Session {
     alert_slot: Arc<super::transport::AlertSlot>,
-    alert_resolvers: AlertResolversSlot,
+    alert_resolvers: PendingResolvers,
     clipboard_slot: Arc<super::transport::ClipboardSlot>,
     linking_slot: Arc<super::transport::LinkSlot>,
-    clipboard_resolvers: AlertResolversSlot,
-    linking_resolvers: AlertResolversSlot,
+    clipboard_resolvers: PendingResolvers,
+    linking_resolvers: PendingResolvers,
     next_clipboard: super::Cell<Option<dekto_core::ClipboardRequestId>>,
     next_link: super::Cell<Option<dekto_core::LinkRequestId>>,
     next_alert: super::Cell<Option<dekto_core::AlertRequestId>>,
@@ -86,11 +90,11 @@ impl Session {
             alert_slot,
             clipboard_slot: Arc::default(),
             linking_slot: Arc::default(),
-            clipboard_resolvers: AlertResolversSlot::default(),
-            linking_resolvers: AlertResolversSlot::default(),
+            clipboard_resolvers: PendingResolvers::default(),
+            linking_resolvers: PendingResolvers::default(),
             next_clipboard: super::Cell::new(Some(dekto_core::ClipboardRequestId::FIRST)),
             next_link: super::Cell::new(Some(dekto_core::LinkRequestId::FIRST)),
-            alert_resolvers: AlertResolversSlot::default(),
+            alert_resolvers: PendingResolvers::default(),
             next_alert: super::Cell::new(Some(dekto_core::AlertRequestId::FIRST)),
             module_lane: Arc::default(),
             module_resolvers: module_calls::CallResolvers::default(),
@@ -336,7 +340,7 @@ impl Session {
         self.alert_slot
             .reserve(request_id, request.buttons.len())
             .map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
-        self.alert_resolvers.insert(AlertResolvers {
+        self.alert_resolvers.insert(PromiseResolvers {
             resolve: super::Persistent::save(ctx, resolve),
             reject: super::Persistent::save(ctx, reject),
         });
@@ -821,7 +825,7 @@ impl Session {
             }
             Err(error) => return Err(throw_service(ctx, error)),
         };
-        resolvers.insert(AlertResolvers {
+        resolvers.insert(PromiseResolvers {
             resolve: super::Persistent::save(ctx, resolve),
             reject: super::Persistent::save(ctx, reject),
         });
@@ -866,7 +870,7 @@ impl Session {
     fn complete_service<'js>(
         &self,
         ctx: &Ctx<'js>,
-        slot: &AlertResolversSlot,
+        slot: &PendingResolvers,
         result: Result<rquickjs::Result<Value<'js>>, dekto_core::HostApiError>,
     ) -> rquickjs::Result<()> {
         let resolvers = slot.consume();
@@ -884,7 +888,7 @@ impl Session {
     fn settle<'js>(
         &self,
         ctx: &Ctx<'js>,
-        resolvers: AlertResolvers,
+        resolvers: PromiseResolvers,
         success: bool,
         built: rquickjs::Result<Value<'js>>,
     ) -> rquickjs::Result<()> {

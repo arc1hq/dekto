@@ -5,7 +5,7 @@ use super::style_values::{
     text_decoration_line,
 };
 use super::{
-    At, Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, fail, finite,
+    Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, fail, finite,
     nonnegative, number, text,
 };
 use dekto_core::{
@@ -129,18 +129,16 @@ impl Decoder<'_> {
     /// A drop shadow: an object with exactly a colour, two signed offsets and a blur,
     /// each bounded by its `dekto_core` constant.
     fn shadow(&self, value: Value<'_>) -> Result<Shadow, DecodeError> {
-        let keys = self.keys;
-        let object = self.fields(
-            value,
-            &[&keys.color, &keys.offset_x, &keys.offset_y, &keys.blur],
-        )?;
+        scan_list! { shadow { color, offset_x, offset_y, blur } }
+
+        let object = self.exact(value, &shadow::keys(self.keys))?;
         let offset = |value| ShadowOffset::new(number(value)?).map_err(|error| fail(error.into()));
         let blur = |value| ShadowBlur::new(number(value)?).map_err(|error| fail(error.into()));
         Ok(Shadow {
-            color: self.color(self.get(&object, &keys.color)?).field("color")?,
-            offset_x: offset(self.get(&object, &keys.offset_x)?).field("offset_x")?,
-            offset_y: offset(self.get(&object, &keys.offset_y)?).field("offset_y")?,
-            blur: blur(self.get(&object, &keys.blur)?).field("blur")?,
+            color: object.required(shadow::field::color, |value| self.color(value))?,
+            offset_x: object.required(shadow::field::offset_x, offset)?,
+            offset_y: object.required(shadow::field::offset_y, offset)?,
+            blur: object.required(shadow::field::blur, blur)?,
         })
     }
 

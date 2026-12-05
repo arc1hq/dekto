@@ -150,6 +150,100 @@ fn manual_inbox(
     Ok((outputs.take(), reason))
 }
 
+/// A script that acknowledges the startup version and commits `batch`, a JS expression.
+fn commit(batch: &str) -> String {
+    format!("__dekto.acknowledge({{version:__dekto.startup.version}});__dekto.commit({batch});")
+}
+
+/// Like [`commit`], inside `try`: a throw logs `log`, JS arguments to `console.log` that
+/// may name the thrown `error`.
+fn try_commit(batch: &str, log: &str) -> String {
+    format!(
+        "__dekto.acknowledge({{version:__dekto.startup.version}});try{{__dekto.commit({batch})}}catch(error){{console.log({log})}}"
+    )
+}
+
+/// A batch expression at the startup version holding `ops`, comma-separated op
+/// expressions.
+fn ops(ops: &str) -> String {
+    format!("{{version:__dekto.startup.version,ops:[{ops}]}}")
+}
+
+/// The batches `outputs` holds, in order.
+fn batches(outputs: &[Output]) -> Vec<&Batch> {
+    outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Batch(batch) => Some(batch),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The one batch `outputs` holds, or an error naming what it held instead.
+fn only_batch(outputs: &[Output]) -> Result<&Batch, Box<dyn StdError>> {
+    match batches(outputs).as_slice() {
+        [batch] => Ok(batch),
+        _ => Err(format!("{outputs:?}").into()),
+    }
+}
+
+/// The batch the live decoder produced for `batch`, a commit's argument.
+fn decoded(batch: &str) -> Result<Batch, Box<dyn StdError>> {
+    evaluate(&commit(batch))?
+        .into_iter()
+        .find_map(|output| match output {
+            Output::Batch(batch) => Some(batch),
+            _ => None,
+        })
+        .ok_or_else(|| format!("no batch decoded from {batch}").into())
+}
+
+/// The batch the live decoder produced for `ops`, comma-separated op expressions.
+fn decoded_ops(ops: &str) -> Result<Batch, Box<dyn StdError>> {
+    decoded(&self::ops(ops))
+}
+
+/// Asserts that committing one create of `kind` (a props prefix such as `view:{`)
+/// with `props` is a `TypeError` at `path` and emits no batch.
+fn assert_create_rejected(kind: &str, props: &str, path: &str) -> TestResult {
+    let outputs = evaluate(&try_commit(
+        &ops(&format!(
+            "{{op:'create',id:65536,kind:{{{kind}{props}}}}}}}"
+        )),
+        "error instanceof TypeError, error.message",
+    ))?;
+    assert!(
+        outputs.iter().any(|output| matches!(output, Output::Console {text,..} if text.starts_with(&format!("true {path}")))),
+        "{kind}{props}: {outputs:?}"
+    );
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::Batch(_))),
+        "{kind}{props}: {outputs:?}"
+    );
+    Ok(())
+}
+
+/// A press on `node`.
+fn press(node: u64) -> Result<Event, Box<dyn StdError>> {
+    Ok(Event {
+        node: dekto_core::NodeId::new(node)?,
+        kind: dekto_core::EventKind::Press,
+    })
+}
+
+/// Pops every event of `log`, auditing it after each pop.
+fn drain(log: &mut crate::log::EventLog) -> Result<Vec<Event>, crate::log::AuditError> {
+    let mut popped = Vec::new();
+    while let Some(event) = log.pop() {
+        popped.push(event);
+        log.audit()?;
+    }
+    Ok(popped)
+}
+
 fn console_text(outputs: &[Output]) -> Vec<&str> {
     outputs
         .iter()
@@ -274,6 +368,8 @@ mod appearance;
 mod aspect_ratio;
 mod borders;
 mod decode;
+mod decode_accessibility;
+mod decode_input;
 mod decode_paths;
 mod delivery;
 mod encode_own;
