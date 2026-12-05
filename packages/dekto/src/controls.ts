@@ -2,14 +2,14 @@ import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import type { FocusProps } from "./focus-props.js";
 import {
   Pressable,
   type PressableProps,
   Text,
   View,
   type ViewProps,
-} from "./renderer.js";
+} from "./components.js";
+import type { FocusProps } from "./focus-props.js";
 import {
   parseColor,
   type StyleInput,

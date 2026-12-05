@@ -9,8 +9,6 @@ import {
 } from "react";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
-import type { Chevron, Toolbar as ToolbarRole } from "./protocol.js";
 import {
   Image,
   type ImageProps,
@@ -18,7 +16,9 @@ import {
   type PressableProps,
   Text,
   View,
-} from "./renderer.js";
+} from "./components.js";
+import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
+import type { Chevron, Toolbar as ToolbarRole } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 import { useTitlebar } from "./titlebar.js";

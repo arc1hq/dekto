@@ -9,12 +9,6 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
-import { IndexedList, type PopupList } from "./list.js";
-import { arrayRowSource } from "./list-diff.js";
-import type { ListSelection } from "./list-selection.js";
-import { anchorProps, usePopoverLayer } from "./menu.js";
-import { splitPlacement } from "./placement.js";
-import type { TextSelection } from "./protocol.js";
 import {
   Pressable,
   type PressableProps,
@@ -22,9 +16,20 @@ import {
   Text,
   TextInput,
   View,
-} from "./renderer.js";
+} from "./components.js";
+import { IndexedList, type PopupList } from "./list.js";
+import { arrayRowSource } from "./list-diff.js";
+import type { ListSelection } from "./list-selection.js";
+import { anchorProps, usePopoverLayer } from "./menu.js";
+import { splitPlacement } from "./placement.js";
+import type { TextSelection } from "./protocol.js";
 import { type HostProps, newAnchorToken } from "./shadow-tree.js";
-import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
+import {
+  MAX_LAYOUT_POINTS,
+  type StyleInput,
+  StyleSheet,
+  type ViewStyle,
+} from "./style.js";
 import { fieldText } from "./wire-text.js";
 
 /** An editable text field with an optional list of suggestions in a native popup. */
@@ -221,7 +226,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       Number.isInteger(rows) &&
       rows > 0 &&
       extent > 0 &&
-      rows * extent < 2 ** 24
+      rows * extent < MAX_LAYOUT_POINTS
     )
   )
     throw new TypeError(

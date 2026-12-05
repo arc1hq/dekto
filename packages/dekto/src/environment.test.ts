@@ -668,7 +668,8 @@ test("environment facades stay within their gzip budget and are dropped when unu
   // Priced against a fixed small entry that imports the defining modules, not the
   // barrel: no component module is reachable from either side, so adding one cannot
   // move the number (through the barrel, module order alone shifts it a few bytes).
-  const fixed = "export { View, render } from './renderer.ts';";
+  const fixed =
+    "export { View } from './components.ts'; export { render } from './renderer.ts';";
   const baseline = await measure(fixed, { hostPlugins: false });
   const full = await measure(
     [

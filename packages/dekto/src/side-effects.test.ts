@@ -73,8 +73,8 @@ test("the package is declared free of module side effects", () => {
 // Without `sideEffects: false`, esbuild keeps one `__toESM(require_react())`
 // wrapper, and every module-level `StyleSheet.create` or `X.Item = ...`
 // statement, for each module the entry re-exports, even when the app never
-// names one of its exports. An entry pays for the renderer and for each host API
-// module it names, here the counter's Storage.
+// names one of its exports. An entry pays for the components, the renderer and
+// each host API module it names, here the counter's Storage.
 for (const [name, entry, apis] of [
   [
     "a View and Text entry",
@@ -92,7 +92,7 @@ for (const [name, entry, apis] of [
 ] as const) {
   test(`${name} carries no byte from a module that neither the renderer nor a host API it names reaches`, async () => {
     const meta = await metafile(entry);
-    const roots = ["renderer.ts", ...apis].map(
+    const roots = ["components.ts", "renderer.ts", ...apis].map(
       (module) => `${SOURCE}${module}`,
     );
     const needed = new Set(roots.flatMap((root) => [...reachable(meta, root)]));

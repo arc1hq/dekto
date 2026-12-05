@@ -3,7 +3,6 @@ import { DefaultEventPriority } from "react-reconciler/constants.js";
 import { disabledHostConfig } from "./disabled-host-config.js";
 import type { SupportedHostConfig } from "./host-config-types.js";
 import {
-  type createEmitter,
   focusEntryOf,
   inputProps,
   normalizeFocusGroup,
@@ -15,7 +14,8 @@ import {
   validateStepper,
   validateStructure,
   validateTextLines,
-} from "./op-emitter.js";
+} from "./host-validate.js";
+import type { createEmitter } from "./op-emitter.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
   type ChildNode,

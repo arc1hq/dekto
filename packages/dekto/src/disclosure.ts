@@ -1,6 +1,6 @@
 import { createElement, type ReactNode, useState } from "react";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import { Pressable, type PressableProps, Text, View } from "./renderer.js";
+import { Pressable, type PressableProps, Text, View } from "./components.js";
 import {
   type StyleInput,
   StyleSheet,

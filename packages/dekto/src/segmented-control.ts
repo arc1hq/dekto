@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import { Pressable, type PressableProps, Text, View } from "./renderer.js";
+import { Pressable, type PressableProps, Text, View } from "./components.js";
 import {
   type StyleInput,
   StyleSheet,

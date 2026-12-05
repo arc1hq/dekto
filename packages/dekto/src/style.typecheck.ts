@@ -1,4 +1,4 @@
-import type { TextInputProps, TextProps, ViewProps } from "./renderer.js";
+import type { TextInputProps, TextProps, ViewProps } from "./components.js";
 import {
   StyleSheet,
   type TextStyle,

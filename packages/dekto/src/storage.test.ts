@@ -394,7 +394,8 @@ test("a component reads a stored value during its first render", () => {
 });
 
 test("the Storage facade stays within its gzip budget and is dropped when unused", async () => {
-  const fixed = "export { View, render } from './renderer.ts';";
+  const fixed =
+    "export { View } from './components.ts'; export { render } from './renderer.ts';";
   const baseline = await measure(fixed, { hostPlugins: false });
   const full = await measure(
     `${fixed}\nexport { AsyncStorage, Storage, useAsyncStorage } from './storage.ts';`,

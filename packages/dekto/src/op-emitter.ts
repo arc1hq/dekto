@@ -1,31 +1,52 @@
 import {
   accessibilityDeclaration,
   accessibilityEqual,
-  isRole,
-  unknownValue,
 } from "./accessibility.js";
+import {
+  bindSplitPane,
+  emitRows,
+  emitSelections,
+  emitSplitPanes,
+} from "./emitter-queues.js";
 import type { Host } from "./host.js";
 import {
-  type Chevron,
+  type CanonicalFocusGroup,
+  chevronKey,
+  equalLayer,
+  focusEntryOf,
+  inputProps,
+  isObject,
+  multilineEqual,
+  normalizeFocusGroup,
+  sameOutlineRow,
+  sameRowMetadata,
+  sameSelectionConfig,
+  sameSplit,
+  sameSplitPane,
+  sameTable,
+  sameTableCell,
+  toolbarKey,
+  validateDragDropAndContextMenu,
+  validateIndicator,
+  validateInputText,
+  validateLayer,
+  validateRole,
+  validateStepper,
+  validateStructure,
+  validateTextLines,
+} from "./host-validate.js";
+import {
   type Combobox,
-  type FocusGroup,
   type Kind,
   type Layer,
-  type Multiline,
   type Op,
-  type OutlineRow,
   PROTOCOL_VERSION,
   type Props,
   type PropsPatch,
   type SetInputStateOp,
-  type Split,
-  type SplitPane,
-  type Table,
-  type TableCell,
   type TextInputNodeProps,
   type TextNodeProps,
   type TextSelection,
-  type Toolbar,
 } from "./protocol.js";
 import type {
   AnchorToken,
@@ -90,14 +111,6 @@ function inputValue(instance: TextInputNode): string | undefined {
     memo.text = text;
   }
   return text;
-}
-
-function multilineEqual(left: Multiline, right: Multiline): boolean {
-  return (
-    left.enter === right.enter &&
-    left.min_lines === right.min_lines &&
-    left.max_lines === right.max_lines
-  );
 }
 
 /**
@@ -280,35 +293,8 @@ function warnNumeric(
   }
 }
 
-/** Every field but `columns` filled; `columns` stays absent unless declared. */
-export type CanonicalFocusGroup =
-  | {
-      orientation: "horizontal" | "vertical";
-      wrap: boolean;
-      activation: "manual" | "automatic";
-    }
-  | {
-      orientation: "both";
-      wrap: boolean;
-      activation: "manual" | "automatic";
-      columns?: number;
-    };
-
 function columnsOf(group: CanonicalFocusGroup | undefined): number | undefined {
   return group?.orientation === "both" ? group.columns : undefined;
-}
-
-/** A declared `focusEntry`, which must be on a View and a u32 as native decodes it (v52); throws otherwise. */
-export function focusEntryOf(type: string, entry: number | undefined) {
-  if (
-    entry !== undefined &&
-    (type !== "View" ||
-      !Number.isInteger(entry) ||
-      entry < 0 ||
-      entry >= 2 ** 32)
-  )
-    throw new TypeError(`Invalid focusEntry on ${type}`);
-  return entry;
 }
 
 /** The `focusable` native holds for `props`; null is absence, which each kind defaults. */
@@ -319,266 +305,9 @@ function focusableOf(type: ElementNode["type"], props: HostProps): boolean {
   );
 }
 
-/** Canonical declaration used for equality and wire emission. */
-export function normalizeFocusGroup(
-  type: string,
-  group: FocusGroup | undefined,
-): CanonicalFocusGroup | undefined {
-  if (group === undefined) return undefined;
-  if (type !== "View")
-    throw new TypeError(`${type} does not support focusGroup`);
-  if (
-    group === null ||
-    typeof group !== "object" ||
-    Array.isArray(group) ||
-    Object.keys(group).some(
-      (key) => !["orientation", "wrap", "activation", "columns"].includes(key),
-    ) ||
-    (group.orientation !== undefined &&
-      !["horizontal", "vertical", "both"].includes(group.orientation)) ||
-    (group.wrap !== undefined && typeof group.wrap !== "boolean") ||
-    (group.activation !== undefined &&
-      !["manual", "automatic"].includes(group.activation)) ||
-    (group.columns !== undefined &&
-      (!Number.isInteger(group.columns) ||
-        group.columns < 1 ||
-        group.columns > 1024 ||
-        (group.orientation ?? "both") !== "both"))
-  )
-    throw new TypeError("Invalid focusGroup declaration");
-  const wrap = group.wrap ?? true;
-  const activation = group.activation ?? "manual";
-  if (group.orientation === "horizontal" || group.orientation === "vertical")
-    return { orientation: group.orientation, wrap, activation };
-  return group.columns === undefined
-    ? { orientation: "both", wrap, activation }
-    : { orientation: "both", wrap, activation, columns: group.columns };
-}
-
-/** Props only some host kinds may carry, and the error every other kind gets. */
-interface KindRule {
-  readonly props: readonly (keyof HostProps)[];
-  readonly kinds: readonly string[];
-  /** A falsy value counts as absent; set for the two props that always tested truthiness. */
-  readonly falsyIsAbsent?: true;
-  readonly message: (type: string) => string;
-}
-
-const WINDOW_DRAG_ERROR = "windowDrag requires true on View";
-
-const VIEW: readonly string[] = ["View"];
-
-const TEXT: readonly string[] = ["Text"];
-
-/**
- * Every prop only some host kinds may carry, grouped by where it is checked. Each
- * path checks its groups at the point it always has, and each group in its order,
- * so the error that wins does not change; protocol.test.ts pins those orders. Core
- * checks the shapes these declare (an outline row's list parent, a table's cells) at
- * batch end; this only rejects the wrong kind. Value checks stay with each prop's
- * other validation.
- */
-const KIND_ONLY = {
-  /** Checked when React creates an instance, before anything commits, and on update. */
-  dragDropAndContextMenu: [
-    {
-      props: ["windowDrag"],
-      kinds: VIEW,
-      message: () => WINDOW_DRAG_ERROR,
-    },
-    {
-      props: ["onFileDrop", "dropStyle"],
-      kinds: VIEW,
-      message: (type) => `${type} does not support file drops`,
-    },
-    {
-      props: ["onContextMenu"],
-      kinds: ["View", "Text"],
-      falsyIsAbsent: true,
-      message: (type) => `${type} does not support onContextMenu`,
-    },
-  ],
-  /** Checked when React creates an instance, after its styles, and on update. */
-  structure: [
-    {
-      props: ["split", "splitPane", "splitPaneHandle"],
-      kinds: VIEW,
-      message: (type) => `${type} cannot be a split view or pane`,
-    },
-    {
-      props: ["outlineRow"],
-      kinds: VIEW,
-      message: (type) => `${type} cannot be an outline row`,
-    },
-    {
-      props: ["table", "tableCell"],
-      kinds: VIEW,
-      message: (type) => `${type} cannot be a table or a table cell`,
-    },
-    {
-      props: ["chevron"],
-      kinds: VIEW,
-      falsyIsAbsent: true,
-      message: (type) => `${type} cannot draw a chevron`,
-    },
-    {
-      props: ["toolbar", "toolbarItemHandle", "onToolbarOverflow"],
-      kinds: VIEW,
-      falsyIsAbsent: true,
-      message: (type) => `${type} cannot take part in a toolbar`,
-    },
-  ],
-  /** Checked with the line-limit values, at render and on update. */
-  textLines: [
-    {
-      props: ["numberOfLines", "ellipsizeMode"],
-      kinds: TEXT,
-      message: (type) => `${type} does not support Text line limits`,
-    },
-  ],
-} satisfies Record<string, readonly KindRule[]>;
-
-/** Throws the error of the first rule in `rules` that `type` breaks. */
-function validateKindProps(
-  type: string,
-  props: HostProps,
-  rules: readonly KindRule[],
-): void {
-  for (const rule of rules) {
-    if (rule.kinds.includes(type)) continue;
-    for (const prop of rule.props) {
-      const value = props[prop];
-      if (rule.falsyIsAbsent ? value : value !== undefined)
-        throw new TypeError(rule.message(type));
-    }
-  }
-}
-
-/** Rejects split, outline, table, chevron and toolbar declarations on kinds that cannot carry them. */
-export function validateStructure(type: string, props: HostProps): void {
-  validateKindProps(type, props, KIND_ONLY.structure);
-}
-
-// Create sends none of the declarations below for a falsy value, so these compare every
-// falsy value as absence.
-function sameOutlineRow(
-  left: OutlineRow | undefined,
-  right: OutlineRow | undefined,
-): boolean {
-  if (!left || !right) return !left === !right;
-  return (
-    left.level === right.level &&
-    left.expandable === right.expandable &&
-    left.expanded === right.expanded
-  );
-}
-
-/**
- * Components rebuild the declaration each render, so it compares by value: the
- * direction (omitted is `down`), the channels and the inactive channels, as one string.
- */
-function chevronKey(chevron: Chevron | undefined): string | undefined {
-  return (
-    chevron &&
-    `${chevron.direction ?? "down"}${chevron.color}/${chevron.inactive_color ?? ""}`
-  );
-}
-
 /** Native press interest: `onPress`, or a toolbar's » activation (`toolbar_overflow`). */
 function pressable(props: HostProps): boolean {
   return Boolean(props.onPress || props.onToolbarOverflow);
-}
-
-/** Compares by value: the role and, for an item, its priority (omitted is standard). */
-function toolbarKey(toolbar: Toolbar | undefined): string | undefined {
-  return (
-    toolbar && Object.keys(toolbar) + (toolbar.item?.priority ?? "standard")
-  );
-}
-
-/** `{}` and `{alternating: false}` are the same declaration. */
-function sameTable(left: Table | undefined, right: Table | undefined): boolean {
-  if (!left || !right) return !left === !right;
-  return (left.alternating ?? false) === (right.alternating ?? false);
-}
-
-function sameTableCell(
-  left: TableCell | undefined,
-  right: TableCell | undefined,
-): boolean {
-  if (!left || !right) return !left === !right;
-  return left.column === right.column;
-}
-
-/** Absent fields mean their native defaults, so canonical and full forms compare equal. */
-function sameSplit(left: Split | undefined, right: Split | undefined): boolean {
-  if (!left || !right) return !left === !right;
-  const leftColor = left.divider_color ?? DEFAULT_DIVIDER_COLOR;
-  const rightColor = right.divider_color ?? DEFAULT_DIVIDER_COLOR;
-  return (
-    (left.direction ?? "row") === (right.direction ?? "row") &&
-    (left.thickness ?? 1) === (right.thickness ?? 1) &&
-    leftColor.every((channel, index) => channel === rightColor[index]) &&
-    (left.split_change ?? false) === (right.split_change ?? false) &&
-    (left.drag ?? "adjacent") === (right.drag ?? "adjacent") &&
-    (left.divider_inset ?? 0) === (right.divider_inset ?? 0)
-  );
-}
-
-/** As `sameSplit`; the initial-state fields count, so a host View that changes them patches. */
-function sameSplitPane(
-  left: SplitPane | undefined,
-  right: SplitPane | undefined,
-): boolean {
-  if (!left || !right) return !left === !right;
-  return (
-    (left.min ?? 0) === (right.min ?? 0) &&
-    left.max === right.max &&
-    (left.priority ?? 250) === (right.priority ?? 250) &&
-    (left.collapsible ?? false) === (right.collapsible ?? false) &&
-    left.default_size === right.default_size &&
-    (left.default_collapsed ?? false) === (right.default_collapsed ?? false)
-  );
-}
-
-/** The wire default of `split.divider_color`. */
-const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
-
-/**
- * Rejects window drag, file drops and context menus on host kinds that cannot carry
- * them, then invalid window drag and file drop values, which only a View reaches.
- */
-export function validateDragDropAndContextMenu(
-  type: string,
-  props: HostProps,
-): void {
-  validateKindProps(type, props, KIND_ONLY.dragDropAndContextMenu);
-  if (props.windowDrag !== undefined && props.windowDrag !== true)
-    throw new TypeError(WINDOW_DRAG_ERROR);
-  if (props.onFileDrop !== undefined && typeof props.onFileDrop !== "function")
-    throw new TypeError("onFileDrop must be a function");
-}
-
-const isObject = (value: unknown): value is object =>
-  typeof value === "object" && value !== null;
-
-/**
- * Rejects a `layer` that `anchorToken` and `wireLayer` cannot read: not an object, a
- * popover whose anchor is not an object, or no popover on a host type that needs one.
- * Native checks the rest of the declaration.
- */
-export function validateLayer(
-  type: string,
-  layer: HostLayer | undefined,
-): void {
-  const popover = type === "Popover" || type === "PopoverLayer";
-  if (
-    !isObject(layer) ||
-    ("popover" in layer ? !isObject(layer.popover?.anchor) : popover)
-  )
-    throw new TypeError(
-      `${type} needs a ${popover ? "popover" : "layer"} declaration`,
-    );
 }
 
 /** The anchor token of a popover declaration, if it names its anchor by token. */
@@ -636,17 +365,6 @@ interface AnchoredLayer {
   patched: PropsPatch | null;
 }
 
-export function validateIndicator(props: HostProps): void {
-  if (props.children !== undefined && props.children !== null)
-    throw new TypeError("ActivityIndicator cannot contain children");
-  if (props.scroll !== undefined || props.list !== undefined)
-    throw new TypeError(
-      "ActivityIndicator cannot scroll or virtualize children",
-    );
-  if (props.animating !== undefined && typeof props.animating !== "boolean")
-    throw new TypeError("ActivityIndicator animating must be boolean");
-}
-
 /**
  * `declaration` without its undefined fields. Native refuses an undefined field it
  * reads, and update resets one, so create omits it as absent too.
@@ -658,20 +376,6 @@ function definedFields<Declaration extends object>(
   for (const [key, value] of Object.entries(declaration ?? {}))
     if (value !== undefined) Reflect.set(fields, key, value);
   return fields;
-}
-
-/** Native rejects press on the arrows-only leaf; report it before emission. */
-export function validateStepper(props: HostProps): void {
-  if (props.onPress) throw new TypeError("Stepper does not support onPress");
-}
-
-/** The IDs of the parents whose children `ops` edits. */
-function editedParents(ops: readonly Op[]): Set<number> {
-  const parents = new Set<number>();
-  for (const op of ops)
-    if (op.op === "append" || op.op === "insert" || op.op === "remove")
-      parents.add(op.parent);
-  return parents;
 }
 
 export function createEmitter(
@@ -705,39 +409,6 @@ export function createEmitter(
   const pendingSelections = new Map<ElementNode, ListSelectionRequest>();
   // Core rejects a second request for one pane in a batch, so commands merge here.
   const pendingSplitPanes = new Map<ElementNode, SplitPaneCommand>();
-  function bindSplitPane(instance: ElementNode): void {
-    const handle = instance.props.splitPaneHandle;
-    if (handle)
-      handle.binding = {
-        queue: (command) =>
-          pendingSplitPanes.set(instance, {
-            ...pendingSplitPanes.get(instance),
-            ...command,
-          }),
-      };
-  }
-  function emitSplitPanes(): void {
-    for (const [instance, { size, collapsed }] of pendingSplitPanes) {
-      // Bindings exist only after create, and destroy drops the entry and binding.
-      if (instance.id === null || !live.has(instance.id))
-        throw new Error(
-          "Dekto internal invariant: split pane command for a destroyed pane",
-        );
-      const id = nativeId(instance);
-      if (size !== undefined)
-        ops.push({
-          op: "set_split_pane",
-          id,
-          size,
-          ...(collapsed === undefined ? {} : { collapsed }),
-        });
-      else if (collapsed !== undefined)
-        ops.push({ op: "set_split_pane", id, collapsed });
-      else
-        throw new Error("Dekto internal invariant: empty split pane command");
-    }
-    pendingSplitPanes.clear();
-  }
   // Visited at every flush: one entry per open token-anchored menu, never per child.
   const anchored = new Map<ElementNode, AnchoredLayer>();
   // Token-anchored layers appended to a root in this commit, with their append order.
@@ -793,113 +464,6 @@ export function createEmitter(
       entry.created = null;
       entry.patched = null;
     }
-  }
-  // Defer declarations until every child mutation and list-mode patch is queued.
-  // Core validates run totals only after applying the complete atomic batch.
-  function emitRows(): void {
-    // The parents of this batch's child edits, found once and only for a refused update.
-    let edited: Set<number> | null = null;
-    for (const [instance, declared] of pendingLists) {
-      // The list native holds: the previous one when this commit's update was refused.
-      const list = instance.props.list;
-      const ownsRows = list?.windowed || list?.selection;
-      if (instance.props === declared) {
-        if (ownsRows && declared.rows) sendRows(instance, declared.rows);
-        continue;
-      }
-      // A refused update left native the list it had, which needs new rows, and may
-      // hold metadata past them, only when its children changed.
-      if (!(ownsRows || list?.row_metadata)) continue;
-      edited ??= editedParents(ops);
-      if (!edited.has(nativeId(instance))) continue;
-      if (ownsRows)
-        sendRows(
-          instance,
-          declared.rows ?? childRows(instance, committedRows.get(instance)),
-        );
-      dropMetadataPastRows(instance);
-    }
-    pendingLists.clear();
-  }
-  function sendRows(instance: ElementNode, rows: ListRows): void {
-    const previous = committedRows.get(instance);
-    if (
-      previous &&
-      previous.revision === rows.revision &&
-      previous.count === rows.count &&
-      previous.runs.length === rows.runs.length &&
-      previous.runs.every((run, index) => {
-        const next = rows.runs[index];
-        return next?.start === run.start && next.count === run.count;
-      })
-    )
-      return;
-    ops.push({
-      op: "list_rows",
-      id: nativeId(instance),
-      revision: rows.revision,
-      count: rows.count,
-      mounted: rows.runs,
-      ...((previous?.revision ?? 0) !== rows.revision && rows.splices.length > 0
-        ? { splices: [...rows.splices] }
-        : {}),
-    });
-    committedRows.set(instance, rows);
-  }
-  /**
-   * After a refused update that edited the children: the metadata native holds past
-   * the rows the list now has (the logical count of a windowed list, after this
-   * batch's rows, else its attached children) is dropped, as core requires. Nothing
-   * records the smaller table: React unmounts a list whose update threw in its next
-   * commit (a class boundary that catches deletes its children; else the root goes).
-   */
-  function dropMetadataPastRows(instance: ElementNode): void {
-    const list = instance.props.list;
-    if (!list?.row_metadata) return;
-    const { row_metadata: held, ...rest } = list;
-    let count = 0;
-    if (list.windowed) count = committedRows.get(instance)?.count ?? 0;
-    else
-      for (let child = instance.first; child; child = child.next)
-        if (child.attached) count++;
-    // Native's table is strictly increasing, so only its last entry can be past.
-    if ((held.at(-1)?.index ?? -1) < count) return;
-    const kept = held.filter((entry) => entry.index < count);
-    const repaired = kept.length > 0 ? { ...rest, row_metadata: kept } : rest;
-    ops.push({
-      op: "patch",
-      id: nativeId(instance),
-      props: { list: { set: repaired } },
-    });
-  }
-  /** The rows of a list's attached children, replacing every row `previous` had. */
-  function childRows(
-    instance: ElementNode,
-    previous: ListRows | undefined,
-  ): ListRows {
-    let count = 0;
-    for (let child = instance.first; child; child = child.next)
-      if (child.attached) count++;
-    // Without a commit since its row space started, native holds revision 0 and no rows.
-    const from = previous ?? { revision: 0, count: 0 };
-    return {
-      revision: from.revision + 1,
-      count,
-      runs: count === 0 ? [] : [{ start: 0, count }],
-      splices: [{ at: 0, remove: from.count, insert: count }],
-    };
-  }
-  function emitSelections(): void {
-    for (const [instance, request] of pendingSelections)
-      ops.push({
-        op: "set_list_selection",
-        id: nativeId(instance),
-        expected_revision: request.expected_revision,
-        ranges: request.ranges.map(({ start, count }) => ({ start, count })),
-        ...(request.anchor === undefined ? {} : { anchor: request.anchor }),
-        ...(request.cursor === undefined ? {} : { cursor: request.cursor }),
-      });
-    pendingSelections.clear();
   }
   function detach(child: ChildNode): void {
     if (child.attached) {
@@ -1160,7 +724,7 @@ export function createEmitter(
         pendingLists.set(current, current.props);
       if (current.type === "View" && current.props.listSelectionRequest)
         pendingSelections.set(current, current.props.listSelectionRequest);
-      if (current.type === "View") bindSplitPane(current);
+      if (current.type === "View") bindSplitPane(current, pendingSplitPanes);
       if (current.type === "View" && current.props.scrollMailbox) {
         current.props.scrollMailbox.binding = {
           queue: (command) => pendingScrolls.set(current, command),
@@ -1300,9 +864,9 @@ export function createEmitter(
     if (instance.type === "Stepper") validateStepper(props);
     if (instance.type === "TextInput") validateInputText(props);
     validateRole(instance.type, props);
-    focusEntryOf(instance.type, props.focusEntry);
+    const focusEntry = focusEntryOf(instance.type, props.focusEntry);
     validateDragDropAndContextMenu(instance.type, props);
-    validateKindProps(instance.type, props, KIND_ONLY.structure);
+    validateStructure(instance.type, props);
     // Only the internal layer host types carry a layer, and React never changes a
     // fiber's host type in place; `type` names the layer type, `instance.type` View.
     if ((props.layer === undefined) !== (instance.props.layer === undefined))
@@ -1338,16 +902,16 @@ export function createEmitter(
     );
     const previousHandle = instance.props.splitPaneHandle;
     const focusGroup = normalizeFocusGroup(instance.type, props.focusGroup);
-    const oldFocusGroup = normalizeFocusGroup(
-      instance.type,
-      instance.props.focusGroup,
-    );
+    // An unchanged declaration normalizes as it did, so it is checked once.
+    const oldFocusGroup =
+      props.focusGroup === instance.props.focusGroup
+        ? focusGroup
+        : normalizeFocusGroup(instance.type, instance.props.focusGroup);
     const focusGroupChanged =
       focusGroup?.orientation !== oldFocusGroup?.orientation ||
       focusGroup?.wrap !== oldFocusGroup?.wrap ||
       focusGroup?.activation !== oldFocusGroup?.activation ||
       columnsOf(focusGroup) !== columnsOf(oldFocusGroup);
-    const focusEntry = focusEntryOf(instance.type, props.focusEntry);
     const focusEntryChanged = focusEntry !== instance.props.focusEntry;
     const layerChanged = !equalLayer(props.layer, instance.props.layer);
     const baseChanged = instance.props.style !== props.style;
@@ -1616,7 +1180,7 @@ export function createEmitter(
     instance.props = props;
     if (props.splitPaneHandle !== previousHandle && instance.id !== null) {
       if (previousHandle) previousHandle.binding = null;
-      bindSplitPane(instance);
+      bindSplitPane(instance, pendingSplitPanes);
     }
     // A token-anchored layer sends its declaration at flush, with the anchor resolved.
     let entry = anchored.get(instance);
@@ -1766,9 +1330,9 @@ export function createEmitter(
     emitDeclarations(ops);
     resolveAnchors();
     resolveLinks();
-    emitRows();
-    emitSelections();
-    emitSplitPanes();
+    emitRows(ops, pendingLists, committedRows);
+    emitSelections(ops, pendingSelections);
+    emitSplitPanes(ops, pendingSplitPanes, live);
     for (const [instance, command] of pendingScrolls) {
       if (instance.id !== null && live.has(instance.id) && instance.attached)
         ops.push({ op: "scroll_list", id: nativeId(instance), ...command });
@@ -1809,135 +1373,4 @@ export function createEmitter(
         ops.push({ op: "text", id: nativeId(instance), text });
     },
   };
-}
-
-/** Absent policy fields mean their native defaults. */
-function sameSelectionConfig(
-  left: import("./protocol.js").SelectionConfig | undefined,
-  right: import("./protocol.js").SelectionConfig | undefined,
-): boolean {
-  if (left === undefined || right === undefined) return left === right;
-  return (
-    left.mode === right.mode &&
-    (left.allow_empty ?? true) === (right.allow_empty ?? true) &&
-    (left.highlight ?? "native") === (right.highlight ?? "native")
-  );
-}
-
-/** Empty metadata and absence have the same native meaning. */
-function sameRowMetadata(
-  left: import("./protocol.js").ListConfig["row_metadata"],
-  right: import("./protocol.js").ListConfig["row_metadata"],
-): boolean {
-  if (left === right) return true;
-  if ((left?.length ?? 0) !== (right?.length ?? 0)) return false;
-  return (left ?? []).every((entry, index) => {
-    const previous = right?.[index];
-    return (
-      entry.index === previous?.index &&
-      entry.kind === previous.kind &&
-      entry.sticky === previous.sticky
-    );
-  });
-}
-
-/** Compare wire declarations without making object identity a native mutation. */
-function equalLayer(
-  left: HostLayer | undefined,
-  right: HostLayer | undefined,
-): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
-  if ("modal" in left)
-    return (
-      "modal" in right &&
-      left.modal.animation === right.modal.animation &&
-      left.modal.open === right.modal.open
-    );
-  if ("sheet" in left)
-    return (
-      "sheet" in right &&
-      (left.sheet.open ?? true) === (right.sheet.open ?? true)
-    );
-  if (!("popover" in right)) return false;
-  const previous = left.popover;
-  const next = right.popover;
-  // Tokens compare by identity; the flush resolves a token's anchor ID separately.
-  const before = previous.anchor;
-  const after = next.anchor;
-  const anchorEqual =
-    before === after ||
-    ("node" in before
-      ? "node" in after && before.node === after.node
-      : "point" in before &&
-        "point" in after &&
-        before.point[0] === after.point[0] &&
-        before.point[1] === after.point[1]);
-  return (
-    anchorEqual &&
-    previous.side === next.side &&
-    previous.align === next.align &&
-    previous.offset === next.offset &&
-    previous.match_width === next.match_width &&
-    previous.navigation === next.navigation &&
-    (previous.initial_focus ?? "first") === (next.initial_focus ?? "first")
-  );
-}
-
-/**
- * Refuses an `accessibilityRole` outside native's catalogue, which only untyped code
- * can pass, and `"searchbox"` on any host but a TextInput, which native rejects; the
- * types allow it on TextInput alone. An absent role costs one read.
- */
-export function validateRole(type: string, props: HostProps): void {
-  const role = props.accessibilityRole;
-  if (role === undefined) return;
-  if (!isRole(role)) throw unknownValue("accessibilityRole", role);
-  if (role === "searchbox" && type !== "TextInput")
-    throw new TypeError(`${type} cannot be a searchbox; render a SearchField`);
-}
-
-/**
- * A TextInput's props with a null `value` (JSON's "no text") as the empty text: the
- * input is controlled and shows it, as one mounted with null always was.
- */
-export function inputProps(props: HostProps): HostProps {
-  return props.value === null ? { ...props, value: "" } : props;
-}
-
-/** The text props a TextInput declares; each is a string when present. */
-const INPUT_TEXTS = ["value", "defaultValue", "placeholder"] as const;
-
-/**
- * Rejects a TextInput text that is not a string, and an `editable` that is not a
- * boolean: native decodes both strictly, and only untyped code can pass either.
- */
-export function validateInputText(props: HostProps): void {
-  for (const name of INPUT_TEXTS) {
-    const text = props[name];
-    if (text !== undefined && typeof text !== "string")
-      throw new TypeError(`TextInput ${name} must be a string`);
-  }
-  if (props.editable !== undefined && typeof props.editable !== "boolean")
-    throw new TypeError("editable must be a boolean");
-}
-
-export function validateTextLines(type: string, props: HostProps): void {
-  validateKindProps(type, props, KIND_ONLY.textLines);
-  if (
-    props.numberOfLines !== undefined &&
-    (!Number.isInteger(props.numberOfLines) ||
-      props.numberOfLines < 1 ||
-      props.numberOfLines > 65535)
-  )
-    throw new TypeError(
-      "Text numberOfLines must be an integer from 1 through 65535",
-    );
-  if (
-    props.ellipsizeMode !== undefined &&
-    !["tail", "middle", "head", "clip"].includes(props.ellipsizeMode)
-  )
-    throw new TypeError(
-      "Text ellipsizeMode must be tail, middle, head or clip",
-    );
 }

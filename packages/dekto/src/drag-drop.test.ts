@@ -4,9 +4,9 @@ import {
   accessibilityEqual,
 } from "./accessibility.js";
 import type { DroppedFileHandle } from "./events.js";
+import { validateDragDropAndContextMenu } from "./host-validate.js";
 import { listWindowRuns, requestedListWindow } from "./list.js";
 import { mapWindow } from "./list-diff.js";
-import { validateDragDropAndContextMenu } from "./op-emitter.js";
 import {
   rendererRealm as realm,
   rendererScenario as scenario,
@@ -94,7 +94,7 @@ type Reject<Value extends false> = Value;
 export type DroppedSourceTypeChecks = [
   Reject<number extends DroppedFileHandle ? true : false>,
   Reject<
-    { source: { dropped: number } } extends import("./renderer.js").ImageProps
+    { source: { dropped: number } } extends import("./components.js").ImageProps
       ? true
       : false
   >,

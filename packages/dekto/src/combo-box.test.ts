@@ -1491,7 +1491,7 @@ test("ComboBox stays within its gzip budget and leaves nothing when unused", asy
   );
 });
 
-test("ComboBox reaches only React and the reconciler at runtime", () => {
+test("ComboBox reaches only React at runtime", () => {
   const visited = new Set<string>();
   const dependencies = new Set<string>();
   function visit(file: URL) {
@@ -1511,5 +1511,5 @@ test("ComboBox reaches only React and the reconciler at runtime", () => {
       else dependencies.add(fileName.split("/")[0] ?? fileName);
   }
   visit(new URL("./combo-box.ts", import.meta.url));
-  expect(dependencies).toEqual(new Set(["react", "react-reconciler"]));
+  expect(dependencies).toEqual(new Set(["react"]));
 });

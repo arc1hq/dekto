@@ -339,7 +339,8 @@ test("an event the module emits before its call returns reaches the listener bef
 });
 
 test("the NativeModules facade stays within its gzip budget and is dropped when unused", async () => {
-  const fixed = "export { View, render } from './renderer.ts';";
+  const fixed =
+    "export { View } from './components.ts'; export { render } from './renderer.ts';";
   const baseline = await measure(fixed, { hostPlugins: false });
   const full = await measure(
     `${fixed}\nexport { NativeModules } from './native-modules.ts';`,

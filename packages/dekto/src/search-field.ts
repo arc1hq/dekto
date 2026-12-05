@@ -1,14 +1,14 @@
 import { createElement, type ReactNode, useRef, useState } from "react";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
-import { splitPlacement } from "./placement.js";
 import {
   Pressable,
   type SingleLineTextInputProps,
   Text,
   TextInput,
   View,
-} from "./renderer.js";
+} from "./components.js";
+import { splitPlacement } from "./placement.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 
 /** A single-line search input with native editing and a decorative magnifier. */

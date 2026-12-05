@@ -9,9 +9,9 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
+import { Text, View } from "./components.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import { disabledOff, fadedLabel, toggle, toggleFill } from "./controls.js";
-import { Text, View } from "./renderer.js";
 import {
   type StyleInput,
   StyleSheet,

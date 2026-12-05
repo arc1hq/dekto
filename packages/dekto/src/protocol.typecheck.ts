@@ -18,7 +18,9 @@ export type ContractTypeChecks = [
   Reject<"split_pane" extends keyof TextNodeProps ? true : false>,
   Reject<{ op: "set_split_pane"; id: number } extends Op ? true : false>,
   Reject<
-    "focusGroup" extends keyof import("./renderer.js").TextProps ? true : false
+    "focusGroup" extends keyof import("./components.js").TextProps
+      ? true
+      : false
   >,
   Reject<"focus_entry" extends keyof TextNodeProps ? true : false>,
   // A toolbar role (v58) names exactly one role, and only `item` takes a field.
@@ -33,7 +35,9 @@ export type ContractTypeChecks = [
   Assert<{ item: { priority: "high" } } extends Toolbar ? true : false>,
   Assert<{ space: Record<string, never> } extends Toolbar ? true : false>,
   Reject<
-    "focusEntry" extends keyof import("./renderer.js").TextProps ? true : false
+    "focusEntry" extends keyof import("./components.js").TextProps
+      ? true
+      : false
   >,
   // A grid (v47) is `both`-only at the wire and View prop types.
   Reject<
@@ -44,7 +48,7 @@ export type ContractTypeChecks = [
   >,
   Reject<
     { orientation: "vertical"; columns: 7 } extends NonNullable<
-      import("./renderer.js").ViewProps["focusGroup"]
+      import("./components.js").ViewProps["focusGroup"]
     >
       ? true
       : false
@@ -558,7 +562,7 @@ export type FocusTypeChecks = [
       focusable: false;
       focusStyle: { paddingTop: number };
       onKeyDown: (event: import("./protocol.js").KeyEvent) => void;
-    } extends import("./renderer.js").PressableProps
+    } extends import("./components.js").PressableProps
       ? true
       : false
   >,
@@ -567,7 +571,7 @@ export type FocusTypeChecks = [
       onFocus: () => void;
       onBlur: () => void;
       onKeyUp: (event: import("./protocol.js").KeyUpEvent) => void;
-    } extends import("./renderer.js").TextProps
+    } extends import("./components.js").TextProps
       ? true
       : false
   >,

@@ -50,3 +50,15 @@ workload. The repetition is cheap to keep correct because a test checks every pr
   - TextInput, Slider and Stepper create focusable when `focusable` is absent, but
     `update()` compares `Boolean(focusable)`, so going from `false` to absent sends
     nothing and native stays unfocusable.
+
+## Style handlers (measured 2026-12-05)
+
+The same reasoning applies to `style.ts`. Building each handler from a factory, such as
+`scalar(wireKey, parser)` or `oneOf(wireKey, values)`, made inline style normalization
+5.3–5.5% slower on QuickJS-NG (20 rounds, text and enum styles). A computed write like
+`output[wireKey]` goes through `JS_NewAtomStr` every time, while a static `output.gap`
+write does not. So each handler writes its wire key literally. Enum handlers check
+their value with a plain `if` and then assign it, not a `switch`. For the same reason,
+the emitter's queue flushes in `emitter-queues.ts` are plain functions, not factories.
+As factories they cost 291 B raw and 107 B gzipped, because property names do not
+minify.

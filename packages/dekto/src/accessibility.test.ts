@@ -4,7 +4,6 @@ import {
   accessibilityDeclaration,
   accessibilityEqual,
 } from "./accessibility.js";
-import { accessibility as accessibilitySchema } from "./protocol.schema.js";
 import type {
   ImageProps,
   PressableProps,
@@ -12,7 +11,8 @@ import type {
   TextInputProps,
   TextProps,
   ViewProps,
-} from "./renderer.js";
+} from "./components.js";
+import { accessibility as accessibilitySchema } from "./protocol.schema.js";
 
 const everyField: AccessibilityProps = {
   accessibilityRole: "checkbox",

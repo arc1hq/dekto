@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { TextInput, type TextInputProps } from "./renderer.js";
+import { TextInput, type TextInputProps } from "./components.js";
 
 // `pnpm -r typecheck` fails if any rejected shape below starts to type-check.
 declare const flag: boolean;

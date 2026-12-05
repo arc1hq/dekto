@@ -5,7 +5,7 @@ import type {
   TextInputProps,
   TextProps,
   ViewProps,
-} from "./renderer.js";
+} from "./components.js";
 
 // `pnpm -r typecheck` fails if any rejected shape below starts to type-check.
 

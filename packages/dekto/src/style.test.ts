@@ -383,7 +383,7 @@ test("View rejects text style keys even from untyped JS", () => {
   );
 });
 
-const invalidView: import("./renderer.js").ViewProps = {
+const invalidView: import("./components.js").ViewProps = {
   // @ts-expect-error: View styles deliberately exclude text-only keys.
   style: { color: "#fff" },
 };
@@ -393,7 +393,7 @@ const invalidWire: import("./protocol.js").Props = { style: undefined };
 void invalidWire;
 
 const textVariable = { gap: 1, color: "#fff" };
-const invalidVariable: import("./renderer.js").ViewProps = {
+const invalidVariable: import("./components.js").ViewProps = {
   // @ts-expect-error: View styles also exclude text keys on previously declared objects.
   style: textVariable,
 };

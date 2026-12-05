@@ -16,6 +16,24 @@ export {
 } from "./appearance.js";
 export { Clipboard } from "./clipboard.js";
 export { ComboBox, type ComboBoxProps } from "./combo-box.js";
+export type {
+  MultilineTextInputProps,
+  PressableProps,
+  ScrollViewProps,
+  SingleLineTextInputProps,
+  TextInputProps,
+  TextProps,
+  ViewProps,
+} from "./components.js";
+export {
+  Image,
+  type ImageProps,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "./components.js";
 export {
   ActivityIndicator,
   type ActivityIndicatorProps,
@@ -120,26 +138,7 @@ export {
   type RadioGroupItemProps,
   type RadioGroupProps,
 } from "./radio-group.js";
-export type {
-  MultilineTextInputProps,
-  PressableProps,
-  ScrollViewProps,
-  SingleLineTextInputProps,
-  TextInputProps,
-  TextProps,
-  ViewProps,
-} from "./renderer.js";
-export {
-  createRoot,
-  Image,
-  type ImageProps,
-  Pressable,
-  render,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "./renderer.js";
+export { createRoot, render } from "./renderer.js";
 export { SearchField, type SearchFieldProps } from "./search-field.js";
 export {
   type ItemSeparatorProps,

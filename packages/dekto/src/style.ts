@@ -620,16 +620,8 @@ handlers.color = (output, value, component, key) => {
   output.color = parseColor(value, component, key);
 };
 handlers.flexDirection = (output, value, component, key) => {
-  switch (value) {
-    case "row":
-      output.direction = "row";
-      return;
-    case "column":
-      output.direction = "column";
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (value !== "row" && value !== "column") invalid(component, key, value);
+  output.direction = value;
 };
 /** The wire name of a `justifyContent` value, shared by `alignContent`. */
 function justify(value: unknown, component: string, key: string): Justify {
@@ -706,22 +698,14 @@ handlers.aspectRatio = (output, value, component, key) => {
   output.aspect_ratio = value;
 };
 handlers.fontWeight = (output, value, component, key) => {
-  switch (value) {
-    case "normal":
-      output.font_weight = "normal";
-      return;
-    case "medium":
-      output.font_weight = "medium";
-      return;
-    case "semibold":
-      output.font_weight = "semibold";
-      return;
-    case "bold":
-      output.font_weight = "bold";
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (
+    value !== "normal" &&
+    value !== "medium" &&
+    value !== "semibold" &&
+    value !== "bold"
+  )
+    invalid(component, key, value);
+  output.font_weight = value;
 };
 handlers.fontFamily = (output, value, component, key) => {
   if (value !== "system" && value !== "monospace")
@@ -765,58 +749,23 @@ handlers.textDecorationStyle = (_, value, component, key) => {
   if (value !== "solid") invalid(component, key, value);
 };
 handlers.textAlign = (output, value, component, key) => {
-  switch (value) {
-    case "start":
-      output.text_align = "start";
-      return;
-    case "center":
-      output.text_align = "center";
-      return;
-    case "end":
-      output.text_align = "end";
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (value !== "start" && value !== "center" && value !== "end")
+    invalid(component, key, value);
+  output.text_align = value;
 };
 handlers.position = (output, value, component, key) => {
-  switch (value) {
-    case "relative":
-      output.position = "relative";
-      return;
-    case "absolute":
-      output.position = "absolute";
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (value !== "relative" && value !== "absolute")
+    invalid(component, key, value);
+  output.position = value;
 };
 handlers.overflow = (output, value, component, key) => {
-  switch (value) {
-    case "visible":
-      output.overflow = "visible";
-      return;
-    case "hidden":
-      output.overflow = "hidden";
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (value !== "visible" && value !== "hidden") invalid(component, key, value);
+  output.overflow = value;
 };
 handlers.cursor = (output, value, component, key) => {
-  switch (value) {
-    case "default":
-      output.cursor = "default";
-      return;
-    case "pointer":
-      output.cursor = "pointer";
-      return;
-    case "text":
-      output.cursor = "text";
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (value !== "default" && value !== "pointer" && value !== "text")
+    invalid(component, key, value);
+  output.cursor = value;
 };
 handlers.transitionDuration = (output, value, component, key) => {
   const duration = numeric(value, component, key);
@@ -825,16 +774,14 @@ handlers.transitionDuration = (output, value, component, key) => {
   output.transition_duration = duration;
 };
 handlers.transitionEasing = (output, value, component, key) => {
-  switch (value) {
-    case "linear":
-    case "ease_in":
-    case "ease_out":
-    case "ease_in_out":
-      output.transition_easing = value;
-      return;
-    default:
-      invalid(component, key, value);
-  }
+  if (
+    value !== "linear" &&
+    value !== "ease_in" &&
+    value !== "ease_out" &&
+    value !== "ease_in_out"
+  )
+    invalid(component, key, value);
+  output.transition_easing = value;
 };
 handlers.opacity = (output, value, component, key) => {
   const opacity = numeric(value, component, key);

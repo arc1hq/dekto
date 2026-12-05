@@ -11,16 +11,16 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import { checkChildTypes, validateItemValue } from "./compound-children.js";
-import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
-import type { Chevron } from "./protocol.js";
 import {
   Pressable,
   type PressableProps,
   ScrollView,
   Text,
   View,
-} from "./renderer.js";
+} from "./components.js";
+import { checkChildTypes, validateItemValue } from "./compound-children.js";
+import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
+import type { Chevron } from "./protocol.js";
 import {
   normalizeStyle,
   type StyleInput,

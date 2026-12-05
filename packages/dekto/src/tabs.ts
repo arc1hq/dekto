@@ -1,5 +1,5 @@
 import { createElement, type ReactNode, useState } from "react";
-import { View } from "./renderer.js";
+import { View } from "./components.js";
 import { SegmentedControl } from "./segmented-control.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 

@@ -46,9 +46,9 @@ test("entry runtime imports stay within declared dependencies", () => {
   ).toEqual([]);
 });
 
-test("Menu reaches only React and the reconciler at runtime", () => {
+test("Menu reaches only React at runtime", () => {
   expect(runtimeDependencies(new URL("./menu.ts", import.meta.url))).toEqual(
-    new Set(["react", "react-reconciler"]),
+    new Set(["react"]),
   );
 });
 
@@ -85,16 +85,16 @@ test("DatePicker reaches only React at runtime and its helpers nothing", () => {
   ).toEqual(new Set());
 });
 
-test("Picker reaches only React and the reconciler at runtime", () => {
+test("Picker reaches only React at runtime", () => {
   expect(runtimeDependencies(new URL("./picker.ts", import.meta.url))).toEqual(
-    new Set(["react", "react-reconciler"]),
+    new Set(["react"]),
   );
 });
 
-test("Button controls reach only React and the reconciler at runtime", () => {
+test("Button controls reach only React at runtime", () => {
   expect(
     runtimeDependencies(new URL("./controls.ts", import.meta.url)),
-  ).toEqual(new Set(["react", "react-reconciler"]));
+  ).toEqual(new Set(["react"]));
 });
 
 test("window hooks reach only React at runtime", () => {
@@ -110,17 +110,17 @@ test("environment facades reach only React at runtime", () => {
     );
 });
 
-test("selection components reach only React and the reconciler at runtime", () => {
+test("selection components reach only React at runtime", () => {
   for (const component of ["./segmented-control.ts", "./radio-group.ts"])
     expect(runtimeDependencies(new URL(component, import.meta.url))).toEqual(
-      new Set(["react", "react-reconciler"]),
+      new Set(["react"]),
     );
 });
 
-test("SearchField reaches only React and the reconciler at runtime", () => {
+test("SearchField reaches only React at runtime", () => {
   expect(
     runtimeDependencies(new URL("./search-field.ts", import.meta.url)),
-  ).toEqual(new Set(["react", "react-reconciler"]));
+  ).toEqual(new Set(["react"]));
 });
 
 test("OutlineList reaches only React at runtime", () => {
@@ -139,7 +139,11 @@ test("Stepper and its emitter and renderer support reach only React and the reco
   expect(
     runtimeDependencies(new URL("./shadow-tree.ts", import.meta.url)),
   ).toEqual(new Set());
-  for (const module of ["./op-emitter.ts", "./renderer.ts"]) {
+  for (const module of [
+    "./op-emitter.ts",
+    "./renderer.ts",
+    "./components.ts",
+  ]) {
     const reached = runtimeDependencies(new URL(module, import.meta.url));
     expect(
       [...reached].filter(
