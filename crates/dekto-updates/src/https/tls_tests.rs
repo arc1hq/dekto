@@ -1,13 +1,15 @@
 //! The production client against real TLS on 127.0.0.1: certificates are verified, the
 //! request carries only what the rules allow, a redirect is not followed, and a server that
 //! stalls ends in a timeout. The server's certificate is test-only
-//! (`testdata/tls/README.md`); nothing here reaches the network.
+//! (`crates/dekto-net/testdata/tls/README.md`); nothing here reaches the network.
 
 use std::net::TcpListener;
 
+use dekto_net::testing::tls::{Reply, TlsServer};
+
 use super::*;
 use crate::files;
-use crate::testing::tls::{Reply, TlsServer, trusted};
+use crate::testing::tls::trusted;
 
 const LATEST: &[u8] = b"{\"format\":1,\"sequence\":7,\"path\":\"7\"}\n";
 

@@ -11,9 +11,9 @@ use super::{
 };
 use crate::{Outcome, session::Spawn};
 use dekto_js::Output;
+use dekto_net::testing::tls::{Reply, TlsServer};
 use dekto_updates::{
-    HttpsSource, SETTLE, STARTUP_DEADLINE, Store, StoreError,
-    testing::tls::{Reply, TlsServer, trusted},
+    HttpsSource, SETTLE, STARTUP_DEADLINE, Store, StoreError, testing::tls::trusted,
 };
 use std::{
     rc::Rc,

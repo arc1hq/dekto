@@ -1,10 +1,11 @@
 # Test-only TLS certificates
 
 TEST-ONLY. These files let the test server in `src/testing/tls.rs` (built only for tests and
-the `test-support` feature; used by `src/https/tls_tests.rs` and the runner's update-source
-tests) run HTTPS on 127.0.0.1 and prove the production HTTPS client verifies certificates:
-the client trusts the server only when a test injects `root.der`
-(`HttpsConfig::with_test_root`), and refuses it otherwise.
+the `test-support` feature; used by this crate's TLS tests, dekto-updates'
+`src/https/tls_tests.rs` and the runner's update-source tests) run HTTPS on 127.0.0.1 and
+prove the production HTTPS clients verify certificates: a client trusts the server only
+when a test injects `root.der` (`Agent::with_test_root` here, `HttpsConfig::with_test_root`
+in dekto-updates), and refuses it otherwise.
 The private keys are public. Never trust `root.der` outside a test.
 
 - `root.der`: a self-signed CA certificate ("Dekto test-only root"), X.509 v3, CA:true.

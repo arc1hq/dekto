@@ -8,12 +8,10 @@ use super::{
     updates::{Launcher, mounting, update, verdicts},
 };
 use crate::{Command, Outcome, UpdateSource};
+use dekto_net::testing::tls::{Reply, TlsServer};
 use dekto_updates::{
     HttpsConfig, HttpsSource, SETTLE, Store, StoreError,
-    testing::{
-        TEST_APP, base64, test_key,
-        tls::{Reply, TlsServer, trusted},
-    },
+    testing::{TEST_APP, base64, test_key, tls::trusted},
 };
 use std::sync::{Mutex, mpsc};
 

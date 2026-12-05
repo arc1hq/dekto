@@ -6,9 +6,9 @@ use std::net::TcpListener;
 use std::sync::Arc;
 
 use dekto_core::http::MAX_RESPONSE_HEAD_BYTES;
-use dekto_updates::testing::tls::{Reply as TlsReply, TlsServer};
 
 use super::*;
+use crate::testing::tls::{Reply as TlsReply, TlsServer};
 use crate::testing::{Reply, Server};
 
 #[test]

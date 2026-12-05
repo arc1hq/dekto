@@ -9,8 +9,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Adds `testing`, a scripted plain-HTTP server on 127.0.0.1 and the loopback core dekto-updates'
-# HTTPS test server is built on; only test builds enable it.
+# Adds `testing`: scripted plain-HTTP and HTTPS servers on 127.0.0.1, the HTTPS one's
+# test-only root, and the loopback core both are built on; only test builds enable it.
 test-support = []
 
 [dependencies]
@@ -21,15 +21,9 @@ dekto-thread = { path = "../dekto-thread" }
 # gzip is inflated here, under the body cap, never by ureq: ureq's `gzip` feature must stay
 # off because features unify and dekto-updates must see `Content-Encoding` (unit net-d).
 flate2.workspace = true
-# Only for the ring crypto provider and classifying certificate failures.
+# Only for the ring crypto provider and classifying certificate failures, and in `testing`
+# for the HTTPS test server.
 rustls.workspace = true
 ureq.workspace = true
 # The URL policy and redirect targets are judged on a parsed WHATWG URL.
 url.workspace = true
-
-[dev-dependencies]
-# Its loopback HTTPS server and test-only root, for TLS round trips and certificate failures.
-# dekto-updates depends on this crate, so this is a dev-dependency cycle: these tests link a
-# second copy of dekto-net through it, and only plain values (bytes, paths, the server's own
-# `Reply`) cross between the two.
-dekto-updates = { path = "../dekto-updates", features = ["test-support"] }

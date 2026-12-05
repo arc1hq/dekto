@@ -9,13 +9,12 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Adds `testing`, signed test packages under a public key and a loopback HTTPS server built on
-# dekto-net's; only test builds enable it.
+# Adds `testing`, signed test packages under a public key and an HTTPS configuration trusting
+# dekto-net's loopback HTTPS test server; only test builds enable it.
 test-support = ["dekto-net/test-support"]
 
 [dependencies]
 ed25519-dalek.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -37,5 +36,6 @@ rustix.workspace = true
 # Pins MAX_ASSET_BYTES to the image loader's own cap.
 dekto-assets = { path = "../dekto-assets" }
 dekto-fs = { path = "../dekto-fs", features = ["test-support"] }
-# The loopback server the TLS test server wraps, in test builds without this crate's feature.
+# The loopback HTTPS server and test-only root the TLS tests use, in test builds without this
+# crate's feature.
 dekto-net = { path = "../dekto-net", features = ["test-support"] }

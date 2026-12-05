@@ -1,7 +1,7 @@
-//! Signed packages for tests, written with a fixed, public test key, and an HTTPS test
-//! server ([`tls`]): this crate's own tests and, through the `test-support` feature, the
-//! runner's. Nothing here panics, so it
-//! is held to the production lint rules; failures are returned.
+//! Signed packages for tests, written with a fixed, public test key, and this crate's HTTPS
+//! client trusting dekto-net's loopback HTTPS test server ([`tls`](crate::testing::tls)):
+//! this crate's own tests and, through the `test-support` feature, the runner's. Nothing
+//! here panics, so it is held to the production lint rules; failures are returned.
 //!
 //! The seed is public and test-only: a runner given its key trusts anything anyone signs.
 

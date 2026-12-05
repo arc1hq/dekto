@@ -1,9 +1,10 @@
-//! A plain-HTTP server on 127.0.0.1 for this crate's tests and, through the `test-support`
-//! feature, other crates' (the runner's whole-process fetch test), and the [`Loopback`]
-//! core it shares with dekto-updates' HTTPS test server. It is scripted per request: it reads the whole request (the head, then a `Content-Length` body; chunked
-//! request bodies are not read, and this crate never sends one), records it, and answers
-//! with what the handler returns for it. Nothing here reaches the network, and nothing
-//! panics: failures are returned.
+//! Loopback test servers on 127.0.0.1 for this crate's tests and, through the
+//! `test-support` feature, other crates' (dekto-updates' and the runner's): a plain-HTTP
+//! [`Server`], an HTTPS one with a test-only root ([`tls`]), and the [`Loopback`] core both
+//! are built on. [`Server`] is scripted per request: it reads the whole request (the head,
+//! then a `Content-Length` body; chunked request bodies are not read, and this crate never
+//! sends one), records it, and answers with what the handler returns for it. Nothing here
+//! reaches the network, and nothing panics: failures are returned.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -12,6 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use dekto_core::http::{MAX_REQUEST_BODY_BYTES, MAX_REQUEST_HEADER_BYTES};
+
+pub mod tls;
 
 /// The longest request head the server reads (request line, headers and the blank line);
 /// a longer one, like a body over [`MAX_REQUEST_BODY_BYTES`], is dropped unanswered.
@@ -168,12 +171,12 @@ impl<Record> Records<Record> {
     }
 }
 
-/// The part every loopback test server shares, this crate's [`Server`] and dekto-updates'
-/// HTTPS one: a listener on `127.0.0.1:<free port>` whose thread hands each accepted
-/// connection, one at a time, to the server's handler, a count of the connections, the
-/// records the handler keeps, and a stop. On drop it shuts the connection being served
-/// down on both sides (ending a stalled reply or a read waiting on the client), wakes the
-/// accept loop and joins the thread.
+/// The part every loopback test server shares, [`Server`] and [`tls::TlsServer`]: a
+/// listener on `127.0.0.1:<free port>` whose thread hands each accepted connection, one at
+/// a time, to the server's handler, a count of the connections, the records the handler
+/// keeps, and a stop. On drop it shuts the connection being served down on both sides
+/// (ending a stalled reply or a read waiting on the client), wakes the accept loop and
+/// joins the thread.
 pub struct Loopback<Record> {
     address: SocketAddr,
     shared: Arc<Shared<Record>>,

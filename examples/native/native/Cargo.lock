@@ -1157,7 +1157,6 @@ dependencies = [
  "dekto-net",
  "ed25519-dalek",
  "rustix",
- "rustls",
  "serde",
  "serde_json",
  "sha2",

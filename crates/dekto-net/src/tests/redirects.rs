@@ -3,10 +3,9 @@
 
 use std::sync::{Arc, OnceLock};
 
-use dekto_updates::testing::tls::{Reply as TlsReply, TEST_ROOT, TlsServer};
-
 use super::*;
 use crate::Agent;
+use crate::testing::tls::{Reply as TlsReply, TEST_ROOT, TlsServer};
 use crate::testing::{Reply, Request, Server};
 
 /// Redirects `/from` to `/to` with `status`, and answers `/to` with `200 OK`.

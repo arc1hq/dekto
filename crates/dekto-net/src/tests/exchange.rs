@@ -1,8 +1,7 @@
 //! Round trips: what goes on the wire and what comes back.
 
-use dekto_updates::testing::tls::{Reply as TlsReply, TEST_ROOT, TlsServer};
-
 use super::*;
+use crate::testing::tls::{Reply as TlsReply, TEST_ROOT, TlsServer};
 use crate::testing::{Reply, Server};
 use crate::{Agent, USER_AGENT};
 
