@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import ts from "typescript";
 
 // Biome bans ignore, any and non-null assertions. Its directive rule does not
 // require explanations for expect-error, so scan comment tokens to close that gap.
+const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", "target"]);
 const files = process.argv.slice(2);
 if (files.length === 0) {
   // pnpm supplies the workspace inventory, including future package patterns.
@@ -13,15 +14,21 @@ if (files.length === 0) {
       encoding: "utf8",
     }),
   );
-  for (const workspace of workspaces) {
-    const root = new URL(`file://${workspace.path}/`);
-    for (const name of readdirSync(root, { recursive: true })) {
-      if (
-        !name.split("/").includes("node_modules") &&
-        /\.[cm]?tsx?$/.test(name)
-      ) {
-        files.push(fileURLToPath(new URL(name, root)));
-      }
+  for (const workspace of workspaces) collect(workspace.path, files);
+}
+
+/**
+ * Pushes every TypeScript file under `directory`. Dependencies, git's store and cargo's
+ * build output are never entered: `pnpm check` builds Rust beside this scan, and cargo
+ * deletes files under `target` while it runs.
+ */
+function collect(directory, into) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIPPED_DIRECTORIES.has(entry.name)) collect(path, into);
+    } else if (/\.[cm]?tsx?$/.test(entry.name)) {
+      into.push(path);
     }
   }
 }
