@@ -1,15 +1,19 @@
-//! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order.
+//! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order,
+//! and the lengths its keys hold.
 use super::{
     Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, fail, finite,
     nonnegative, number, text, variant,
 };
 use dekto_core::{
     Align, AlignContent, AlignSelf, AspectRatio, BorderStyle, Corners, Cursor, Direction, Edges,
-    FlexWrap, FontFamily, FontNumericSpacing, FontStyle, FontWeight, Justify, MarginEdge,
+    FlexWrap, FontFamily, FontNumericSpacing, FontStyle, FontWeight, Justify, Length, MarginEdge,
     NonNegative, Opacity, Overflow, Position, Shadow, ShadowBlur, ShadowOffset, SignedLength,
     Style, TextAlign, TextDecorationLine, TransitionDuration, TransitionEasing,
 };
 use rquickjs::Value;
+
+// A length: `"auto"` or an object with exactly one of these keys.
+scan_list! { length { points, percent } }
 
 impl Decoder<'_> {
     #[expect(clippy::too_many_lines, reason = "one fixed schema in scan-list order")]
@@ -169,6 +173,52 @@ impl Decoder<'_> {
     fn inset(&self, value: Value<'_>) -> Result<Edges<SignedLength>, DecodeError> {
         self.tuple(value, |edge| self.signed_length(edge))
             .map(Edges::from)
+    }
+
+    fn length(&self, value: Value<'_>) -> Result<Length, DecodeError> {
+        self.any_length(
+            value,
+            nonnegative,
+            Length::Auto,
+            Length::Points,
+            Length::Percent,
+        )
+    }
+
+    fn signed_length(&self, value: Value<'_>) -> Result<SignedLength, DecodeError> {
+        self.any_length(
+            value,
+            finite,
+            SignedLength::Auto,
+            SignedLength::Points,
+            SignedLength::Percent,
+        )
+    }
+
+    /// `"auto"`, or an object with exactly one of `points` and `percent` holding a
+    /// number that `number` accepts: `Length` takes nonnegative numbers and
+    /// `SignedLength` finite ones.
+    fn any_length<N, L>(
+        &self,
+        value: Value<'_>,
+        number: impl FnOnce(Value<'_>) -> Result<N, DecodeError>,
+        auto: L,
+        points: impl FnOnce(N) -> L,
+        percent: impl FnOnce(N) -> L,
+    ) -> Result<L, DecodeError> {
+        if value.is_string() {
+            return if text(value, 32)? == "auto" {
+                Ok(auto)
+            } else {
+                Err(fail(Reason::UnknownVariant))
+            };
+        }
+        let object = self.scanned(value, &length::keys(self.keys))?;
+        match object.present {
+            length::points => object.required(length::field::points, number).map(points),
+            length::percent => object.required(length::field::percent, number).map(percent),
+            _ => Err(fail(Reason::VariantCount)),
+        }
     }
 }
 

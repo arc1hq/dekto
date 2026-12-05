@@ -61,7 +61,7 @@ bundle, and the pin keeps that literal equal to Rust.
   numeric constant it never reads") fails when one comes back.
 - Editing a module that is in the bundle can change esbuild's minified-name assignment.
   That has moved gzip by up to about 20 B either way with no change in raw size.
-- `crates/dekto-js/src/decode.rs` decodes the window title, menus, menu depth and menu
-  items with the dekto-core names. The two menu label limits
+- `crates/dekto-js/src/decode/window_declarations.rs` decodes the window title, menus,
+  menu depth and menu items with the dekto-core names. The two menu label limits
   (`MAX_MENU_LABEL_BYTES`, `MAX_TOTAL_MENU_LABEL_BYTES`) are still literals in its
   `fn menu_label`, pinned by the tests in `tests::menu_limits`.

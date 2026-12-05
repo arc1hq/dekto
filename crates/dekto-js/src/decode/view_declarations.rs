@@ -1,8 +1,9 @@
 //! The rare View declarations and their patches: `split` through `table_cell`,
 //! `chevron`, `focus_entry` and the toolbar overflow role (v58).
+use super::split_values::{split_priority, split_thickness};
 use super::{
     Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean, fail,
-    props_patch, u32_integer, variant, view,
+    nonnegative, props_patch, u32_integer, variant, view,
 };
 use dekto_core::{Props, PropsPatch, Toolbar, ToolbarPriority};
 use rquickjs::Value;
@@ -46,6 +47,95 @@ impl Decoder<'_> {
             props.toolbar = Some(toolbar);
         }
         Ok(())
+    }
+
+    fn split(&self, value: Value<'_>) -> Result<dekto_core::Split, DecodeError> {
+        scan_list! {
+            split {
+                direction,
+                thickness,
+                divider_color,
+                split_change,
+                drag,
+                divider_inset,
+            }
+        }
+
+        let object = self.scanned(value, &split::keys(self.keys))?;
+        let mut split = dekto_core::Split::default();
+        if let Some(direction) = object.optional(
+            split::field::direction,
+            variant::<dekto_core::Direction, 32>,
+        )? {
+            split.direction = direction;
+        }
+        if let Some(thickness) = object.optional(split::field::thickness, split_thickness)? {
+            split.thickness = thickness;
+        }
+        if let Some(color) =
+            object.optional(split::field::divider_color, |value| self.color(value))?
+        {
+            split.divider_color = color;
+        }
+        if let Some(split_change) = object.optional(split::field::split_change, boolean)? {
+            split.split_change = split_change;
+        }
+        if let Some(drag) =
+            object.optional(split::field::drag, variant::<dekto_core::DividerDrag, 32>)?
+        {
+            split.drag = drag;
+        }
+        if let Some(inset) = object.optional(split::field::divider_inset, nonnegative)? {
+            split.divider_inset = inset;
+        }
+        Ok(split)
+    }
+
+    fn split_pane(&self, value: Value<'_>) -> Result<dekto_core::SplitPane, DecodeError> {
+        scan_list! {
+            split_pane {
+                min,
+                max,
+                priority,
+                collapsible,
+                default_size,
+                default_collapsed,
+            }
+        }
+
+        let object = self.scanned(value, &split_pane::keys(self.keys))?;
+        let mut pane = dekto_core::SplitPane::default();
+        if let Some(min) = object.optional(split_pane::field::min, nonnegative)? {
+            pane.min = min;
+        }
+        if let Some(max) = object.optional(split_pane::field::max, nonnegative)? {
+            pane.max = Some(max);
+        }
+        if let Some(priority) = object.optional(split_pane::field::priority, split_priority)? {
+            pane.priority = priority;
+        }
+        if let Some(collapsible) = object.optional(split_pane::field::collapsible, boolean)? {
+            pane.collapsible = collapsible;
+        }
+        if let Some(size) = object.optional(split_pane::field::default_size, nonnegative)? {
+            pane.default_size = Some(size);
+        }
+        if let Some(collapsed) = object.optional(split_pane::field::default_collapsed, boolean)? {
+            pane.default_collapsed = collapsed;
+        }
+        Ok(pane)
+    }
+
+    fn outline_row(&self, value: Value<'_>) -> Result<dekto_core::OutlineRow, DecodeError> {
+        scan_list! { outline_row { level, expandable, expanded } }
+
+        let object = self.exact(value, &outline_row::keys(self.keys))?;
+        let level = object.required(outline_row::field::level, u32_integer)?;
+        let expandable = object.required(outline_row::field::expandable, boolean)?;
+        let expanded = object.required(outline_row::field::expanded, boolean)?;
+        dekto_core::OutlineRow::new(level, expandable, expanded)
+            .map_err(Reason::from)
+            .map_err(fail)
     }
 
     fn table(&self, value: Value<'_>) -> Result<dekto_core::Table, DecodeError> {
