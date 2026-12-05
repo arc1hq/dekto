@@ -9,9 +9,8 @@ use crate::retained::Renderer;
 use crate::retained::list_binding::RowSpan;
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::nodes::Slot;
-use dekto_core::{NodeId, Tree};
+use dekto_core::{NodeId, NodeSet, Tree};
 use gpui::Window;
-use std::collections::HashSet;
 
 #[cfg(test)]
 thread_local! {
@@ -73,7 +72,7 @@ impl Renderer {
                 .row_work
                 .admitted
                 .get(&id)
-                .is_none_or(HashSet::is_empty);
+                .is_none_or(NodeSet::is_empty);
         let desired = if sticky {
             let mut desired = self.fixed_desired(id, geometry, offset, scale, MAX_ADMITTED_ROWS);
             // With room for both pins, every candidate fits: viewport-first
@@ -83,7 +82,7 @@ impl Renderer {
                 .row_work
                 .admitted
                 .get(&id)
-                .map_or(0, HashSet::len);
+                .map_or(0, NodeSet::len);
             if desired.len() + already_admitted > MAX_ADMITTED_ROWS - 2 {
                 let mut visible_geometry = geometry;
                 visible_geometry.overscan = 0.0;
@@ -134,7 +133,7 @@ impl Renderer {
                 self.release_row(tree, row);
             }
         } else {
-            let wanted: HashSet<NodeId> = desired.iter().map(|&(id, _)| id).collect();
+            let wanted: NodeSet = desired.iter().map(|&(id, _)| id).collect();
             pin_ready = pin.is_some_and(|node| wanted.contains(&node));
             for row in previous {
                 if !wanted.contains(&self.nodes.get(row).id) {

@@ -13,14 +13,14 @@
 //! reaches it only after one emptiness test while the tree has no date leaf.
 use super::{Counters, Renderer};
 use dekto_core::{
-    CivilDate, DateSegment, Kind, Locale, Modifiers, NodeId, NodeKind, PatternKind, PatternToken,
-    PendingDigits, PushOutcome, StepperDirection, StepperProps, Tree,
+    CivilDate, DateSegment, Kind, Locale, Modifiers, NodeId, NodeKind, NodeMap, PatternKind,
+    PatternToken, PendingDigits, PushOutcome, StepperDirection, StepperProps, Tree,
 };
 use gpui::{
     Bounds, DecorationRun, Font, FontWeight, Hsla, LineLayout, Pixels, Point, SharedString,
     TextRun, WindowTextSystem, point, px, size,
 };
-use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 /// `NSDatePicker`'s regular control font, the default when the leaf declares no size.
 pub(super) const DEFAULT_FONT_SIZE: f32 = 13.0;
@@ -833,7 +833,7 @@ pub(super) struct DateFields {
     text: Option<Rc<WindowTextSystem>>,
     /// Widest digit and widest text per font, for the current locale revision only.
     widths: Vec<(FontKey, Metrics)>,
-    leaves: HashMap<NodeId, Leaf>,
+    leaves: NodeMap<Leaf>,
     /// The leaf whose segment cursor is live: the focus target, once the renderer
     /// has seen it focused. At most one leaf has a cursor or a buffer.
     focused: Option<NodeId>,
@@ -855,7 +855,7 @@ impl Default for DateFields {
             format: Format::new(Arc::new(Locale::en_us()), 0),
             text: None,
             widths: Vec::new(),
-            leaves: HashMap::new(),
+            leaves: NodeMap::default(),
             focused: None,
             generation: 0,
             entry_reverse: false,

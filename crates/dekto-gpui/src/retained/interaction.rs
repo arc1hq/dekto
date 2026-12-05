@@ -16,9 +16,8 @@
 //! chain entry stores the cursor in effect at it, so appending entries resolves it too.
 use super::{Pending, Renderer, nodes::Content, props};
 use crate::overlay::{self, Activity, State};
-use dekto_core::{ChangeSet, Cursor, Kind, NodeId, NodeKind, NodeRef, Tree};
+use dekto_core::{ChangeSet, Cursor, Kind, NodeId, NodeKind, NodeMap, NodeRef, NodeSet, Tree};
 use gpui::{Pixels, Point};
-use std::collections::{HashMap, HashSet};
 
 /// The cursor hovered `node` declares: its effective style's, else the I-beam for a
 /// `TextInput`, as a browser shows over a text field. `inactive` is the window's state,
@@ -94,7 +93,7 @@ struct Entry {
 pub(super) struct Chain {
     entries: Vec<Entry>,
     /// Position of each entry's node in `entries`.
-    positions: HashMap<NodeId, usize>,
+    positions: NodeMap<usize>,
 }
 
 impl Chain {
@@ -469,7 +468,7 @@ impl Renderer {
         }
         let hovered = &self.interaction.hovered;
         left.extend(old.iter().copied().filter(|&id| !hovered.contains(id)));
-        let old: HashSet<NodeId> = old.into_iter().collect();
+        let old: NodeSet = old.into_iter().collect();
         entered.extend(hovered.ids().filter(|id| !old.contains(id)));
     }
 
@@ -517,7 +516,7 @@ impl Renderer {
             .copied()
             .filter(|&id| !pressed.contains(id))
             .collect();
-        let old: HashSet<NodeId> = old.into_iter().collect();
+        let old: NodeSet = old.into_iter().collect();
         changed.extend(pressed.ids().filter(|id| !old.contains(id)));
         if changed.is_empty() {
             return;
@@ -569,7 +568,7 @@ impl Renderer {
             || overlay.font_numeric_spacing.is_some()
             || overlay.line_height.is_some()
         {
-            self.invalidate_row_ancestry(node, &mut HashSet::new());
+            self.invalidate_row_ancestry(node, &mut NodeSet::default());
         }
         let Some(slot) = self.nodes.slot(id) else {
             // A span draws through its paragraph's runs.

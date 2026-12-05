@@ -22,7 +22,7 @@
 //! Rows realized later convert with the current boxes on their first frame.
 use super::{Renderer, layout, live, nodes::Slot, props};
 use crate::selection_colors::StripeColors;
-use dekto_core::{NodeId, NodeRef, Tree};
+use dekto_core::{NodeId, NodeMap, NodeRef, Tree};
 use std::collections::{HashMap, HashSet};
 
 /// One column's border box in device pixels from the header's content-box start.
@@ -576,7 +576,7 @@ pub(crate) struct StripeCounters {
 /// recording allocates nothing.
 #[derive(Default)]
 pub(super) struct Stripes {
-    lists: HashMap<NodeId, PreparedStripes>,
+    lists: NodeMap<PreparedStripes>,
     viewport: super::list::AccessibleRowBuffers,
     pass: u64,
     counters: StripeCounters,

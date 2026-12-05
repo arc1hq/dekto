@@ -8,9 +8,8 @@
 //! native alert sheet on macOS 26: centred, no exterior shadow, and a grey wash over
 //! the parent.
 use super::Renderer;
-use dekto_core::NodeId;
+use dekto_core::{NodeId, NodeSet};
 use gpui::{Bounds, Hsla, Pixels, Point, Size, point, size};
-use std::collections::HashSet;
 
 /// Logical points kept clear between a panel and each window edge: the size cap, and
 /// the clamp and clip of a panel whose declared minimum exceeds that cap. An in-window
@@ -21,7 +20,7 @@ pub(super) const SHEET_MARGIN: f32 = 20.0;
 #[derive(Default)]
 pub(super) struct Sheets {
     /// Every rooted sheet declaration of the latest relevant commit, open or closing.
-    ids: HashSet<NodeId>,
+    ids: NodeSet,
     /// Device-pixel content size of the window the caps were converted for, and the
     /// size paint centres in; updated by every layout before styles are converted.
     window: Size<f32>,

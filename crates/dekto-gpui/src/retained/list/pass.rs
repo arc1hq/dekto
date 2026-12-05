@@ -10,9 +10,8 @@ use crate::retained::list_anchor::{self as anchor, Configuration, Mode, Position
 use crate::retained::list_index::ExtentMode;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
-use dekto_core::Tree;
+use dekto_core::{NodeSet, Tree};
 use gpui::Window;
-use std::collections::HashSet;
 
 impl Renderer {
     /// Clamps every shown list's offset, applies a pending focus reveal by index
@@ -52,14 +51,14 @@ impl Renderer {
         } else {
             4
         };
-        let mut fixed_visited = HashSet::new();
+        let mut fixed_visited = NodeSet::default();
         for phase in 0..phases {
             self.lists.row_phase = phase;
             lists = initial
                 .iter()
                 .filter_map(|&ticket| self.nodes.redeem(ticket))
                 .collect();
-            let mut visited = HashSet::new();
+            let mut visited = NodeSet::default();
             while !lists.is_empty() {
                 // Outer lists must realize and lay out rows before nested viewports are known.
                 lists.sort_by_cached_key(|&slot| {

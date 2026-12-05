@@ -1161,6 +1161,46 @@ export function checkTestHooks(repo, allow) {
 }
 
 // ---------------------------------------------------------------------------
+// dekto-gpui keys its node tables with dekto-core's NodeMap and NodeSet, whose hash
+// costs the same whether or not LLVM inlines it; std's SipHash once made a 5,000-row
+// mount 25% slower when its inlining flipped (crates/dekto-core/src/node_hash.rs). Only
+// a spelled-out key is seen: a table whose key type is inferred is not. accesskit's
+// NodeId is another type, so only a bare or `dekto_core::` path counts. dekto-core and
+// dekto-js hold no std table keyed by node identity today, so they are not scanned.
+
+const NODE_KEYED_STD_TABLE =
+  /(?<![\w$])Hash(?:Map|Set)\s*(?:::\s*)?<\s*(?:(?:::\s*)?dekto_core\s*::\s*)?NodeId(?![\w$])/g;
+
+export function checkNodeTables(repo) {
+  const result = {
+    name: "dekto-gpui node tables",
+    errors: [],
+    notices: [],
+    summary: "",
+  };
+  const files = repo.paths.filter(
+    (path) =>
+      GPUI_SOURCE.test(path) && !TEST_FILE.test(path) && !isSkipped(path),
+  );
+  if (files.length === 0) {
+    result.errors.push(
+      "no dekto-gpui production files found; is --root the repository?",
+    );
+    return result;
+  }
+  for (const path of files) {
+    const code = rustCode(repo.read(path));
+    for (const match of code.matchAll(NODE_KEYED_STD_TABLE)) {
+      result.errors.push(
+        `${path}:${lineAt(code, match.index)}: ${match[0].replace(/\s+/g, "")} keys a std table by node identity; use dekto_core::NodeMap or NodeSet (crates/dekto-core/src/node_hash.rs)`,
+      );
+    }
+  }
+  result.summary = `${files.length} production files`;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // Integration test crate roots are test code (AGENTS.md "Test code may panic").
 
 const TEST_CRATE_ROOT = /^crates\/[^/]+\/tests\/(?:[^/]+\.rs|[^/]+\/main\.rs)$/;
@@ -1634,6 +1674,7 @@ export const CHECKS = [
   checkFsDependencies,
   checkFileSizes,
   checkTestHooks,
+  checkNodeTables,
   checkTestCrateRoots,
   checkFixtureVersions,
   checkDuplicateHelpers,

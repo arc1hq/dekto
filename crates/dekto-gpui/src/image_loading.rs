@@ -1,7 +1,8 @@
 //! Commit-driven admission, independent of visibility and executor timing.
 use dekto_assets::{DecodedImage, LoadError, Roots, Source};
 use dekto_core::{
-    Event, EventKind, ImageErrorCode, ImageProps, ImageRequest, Kind, NodeId, NodeKind, Tree,
+    Event, EventKind, ImageErrorCode, ImageProps, ImageRequest, Kind, NodeId, NodeKind, NodeMap,
+    Tree,
 };
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -87,7 +88,7 @@ pub(crate) type Outcome = Result<CachedImage, ImageErrorCode>;
 
 struct Entry {
     key: Key,
-    users: HashMap<NodeId, Job>,
+    users: NodeMap<Job>,
     result: Option<Outcome>,
     running: bool,
     dispatched: bool,
@@ -106,10 +107,10 @@ pub(crate) struct Scheduler {
     pub(crate) drops: std::rc::Rc<std::cell::Cell<usize>>,
     #[cfg(test)]
     pub(crate) bookkeeping: usize,
-    known: HashMap<NodeId, Arc<ImageRequest>>,
+    known: NodeMap<Arc<ImageRequest>>,
     entries: HashMap<Key, usize>,
     slots: HashMap<usize, Entry>,
-    membership: HashMap<NodeId, usize>,
+    membership: NodeMap<usize>,
     lru: BTreeSet<(u64, usize)>,
     pending: VecDeque<Job>,
     executing: usize,
@@ -131,10 +132,10 @@ impl Default for Scheduler {
             drops: std::rc::Rc::default(),
             #[cfg(test)]
             bookkeeping: 0,
-            known: HashMap::new(),
+            known: NodeMap::default(),
             entries: HashMap::new(),
             slots: HashMap::new(),
-            membership: HashMap::new(),
+            membership: NodeMap::default(),
             lru: BTreeSet::new(),
             pending: VecDeque::new(),
             executing: 0,
@@ -323,7 +324,7 @@ impl Scheduler {
             index,
             Entry {
                 key,
-                users: HashMap::from([(job.node, job.clone())]),
+                users: [(job.node, job.clone())].into_iter().collect(),
                 result: None,
                 running,
                 dispatched: false,

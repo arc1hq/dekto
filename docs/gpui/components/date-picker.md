@@ -16,7 +16,7 @@ Nothing changes for a numeric Stepper or any other node. Style conversion reache
 date code only from the Stepper kind match, paint only from `nodes::Interest::STEPPER`
 and one `date.is_some()` branch in `record_stepper`, and key routing only after one
 emptiness test while the tree has no date leaf. Date leaves have no `NodeState` field:
-their state is a `HashMap<NodeId, _>` in `DateFields`, filled at restyle and emptied in
+their state is a `NodeMap` in `DateFields`, filled at restyle and emptied in
 `retire_resources`.
 
 ## Locale and text

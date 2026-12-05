@@ -8,8 +8,8 @@ use crate::retained::list_logical::Splice;
 use crate::retained::nodes::{Content, Slot};
 use crate::retained::scroll::LogicalAxes;
 use crate::retained::{Pending, Renderer, Role, live, props};
-use dekto_core::{NodeId, NodeRef, Tree};
-use std::collections::{HashMap, HashSet};
+use dekto_core::{NodeId, NodeMap, NodeRef, NodeSet, Tree};
+use std::collections::HashSet;
 
 impl Renderer {
     pub(in crate::retained) fn is_list(&self, slot: Slot) -> bool {
@@ -183,7 +183,7 @@ impl Renderer {
         {
             return;
         }
-        let splice_sets: HashMap<_, Vec<_>> = changes
+        let splice_sets: NodeMap<Vec<_>> = changes
             .list_splices
             .iter()
             .map(|(id, splices)| {
@@ -200,14 +200,14 @@ impl Renderer {
                 )
             })
             .collect();
-        let hidden_parents: HashSet<_> = live_changes
+        let hidden_parents: NodeSet = live_changes
             .iter()
             .filter(|(change, _)| change.hidden)
             .filter_map(|(_, node)| node.parent().map(NodeRef::id))
             .filter(|id| self.lists.windowed.contains_key(id))
             .collect();
-        let retired: HashSet<_> = changes.retired_channels.iter().copied().collect();
-        let mut updated = HashSet::new();
+        let retired: NodeSet = changes.retired_channels.iter().copied().collect();
+        let mut updated = NodeSet::default();
         for &(change, node) in live_changes {
             if !self.lists.contains(change.id) {
                 continue;
@@ -316,7 +316,7 @@ impl Renderer {
         self.invalidate_placements(|renderer| renderer.row_list(root));
         let mut slots = Vec::new();
         let mut stack = vec![self.nodes.get(root).id];
-        let mut seen = HashSet::new();
+        let mut seen = NodeSet::default();
         while let Some(id) = stack.pop() {
             if !seen.insert(id) {
                 continue;

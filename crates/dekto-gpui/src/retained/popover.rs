@@ -1,8 +1,7 @@
 //! Layer-only anchor state and constant-time paint placement.
 use super::{Renderer, props};
-use dekto_core::{NodeId, PopoverAnchor, PopoverLayer, PopoverSide, Tree};
+use dekto_core::{NodeId, NodeMap, PopoverAnchor, PopoverLayer, PopoverSide, Tree};
 use gpui::{Bounds, Pixels, Size, point, px, size};
-use std::collections::HashMap;
 
 /// The root's layers: every root child that declares a popover, modal or sheet layer.
 /// `Renderer::refresh_layers` rebuilds `open`, `order`, `popovers`, `passive`, `sheets`
@@ -15,11 +14,11 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Layers {
     /// Root layer count and last committed open state, independent of visibility.
-    pub(super) open: HashMap<NodeId, bool>,
+    pub(super) open: NodeMap<bool>,
     /// Root child order of popover layers, rebuilt only on relevant commits.
-    pub(super) order: HashMap<NodeId, usize>,
+    pub(super) order: NodeMap<usize>,
     /// Every rooted popover declaration and the inputs of its last layout.
-    pub(super) popovers: HashMap<NodeId, State>,
+    pub(super) popovers: NodeMap<State>,
     /// Passive popovers in root order, rebuilt on commits; empty windows add no press
     /// ancestry work.
     pub(super) passive: Vec<NodeId>,

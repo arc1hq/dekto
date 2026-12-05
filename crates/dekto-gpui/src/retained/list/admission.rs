@@ -6,8 +6,7 @@ use super::{RowIndex, list_row_of};
 use crate::retained::list_index::WindowKey;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
-use dekto_core::{NodeId, Tree};
-use std::collections::{HashMap, HashSet};
+use dekto_core::{NodeId, NodeMap, NodeSet, Tree};
 
 /// Row island computations shared by every estimated list in one surface frame.
 pub(super) const ROW_COMPUTATIONS_PER_FRAME: usize = 32;
@@ -20,7 +19,7 @@ pub(super) const MAX_ADMITTED_ROWS: usize = 512;
 pub(in crate::retained) struct RowWorkBudget {
     pub(super) remaining: usize,
     pub(super) sticky_phase: bool,
-    pub(super) admitted: HashMap<NodeId, HashSet<NodeId>>,
+    pub(super) admitted: NodeMap<NodeSet>,
     #[cfg(test)]
     pub(super) computations: Vec<NodeId>,
     #[cfg(test)]
@@ -32,7 +31,7 @@ impl Default for RowWorkBudget {
         Self {
             remaining: ROW_COMPUTATIONS_PER_FRAME,
             sticky_phase: false,
-            admitted: HashMap::new(),
+            admitted: NodeMap::default(),
             #[cfg(test)]
             computations: Vec::new(),
             #[cfg(test)]
@@ -117,12 +116,12 @@ impl RowWorkBudget {
 /// moved row's former parent is already retired, so no parent chain is read there.
 #[derive(Default)]
 pub(in crate::retained) struct PlacementMemo {
-    pub(super) placed: HashMap<NodeId, Placed>,
+    pub(super) placed: NodeMap<Placed>,
     /// A `layout_list_set` pass is running.
     pub(super) in_pass: bool,
     /// Nearest enclosing list of each list that row work touched in this pass. The
     /// tree is immutable during a pass, so a list's enclosing list is too.
-    pub(super) enclosing: HashMap<NodeId, Option<NodeId>>,
+    pub(super) enclosing: NodeMap<Option<NodeId>>,
     /// Placements skipped (and verified as no-ops) so far.
     #[cfg(test)]
     pub(super) skipped: usize,

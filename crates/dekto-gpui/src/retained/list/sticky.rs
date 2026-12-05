@@ -10,8 +10,7 @@ use super::{RowIndex, core_invariant, list_config, list_row_of, row_props, row_u
 use crate::retained::layout::{self};
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::{Renderer, live};
-use dekto_core::{NodeId, Tree};
-use std::collections::HashSet;
+use dekto_core::{NodeId, NodeSet, Tree};
 
 /// How a reveal moves one list along its main axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,7 +175,7 @@ impl Renderer {
             .row_work
             .admitted
             .get(&id)
-            .map_or(0, HashSet::len);
+            .map_or(0, NodeSet::len);
         if desired.len() + already_admitted <= MAX_ADMITTED_ROWS - 2 {
             // fixed_desired is already unique and in core order. Only the two
             // priority pins can duplicate it; avoid a second deduplication set
@@ -229,7 +228,7 @@ impl Renderer {
             .and_then(|placement| placement.node);
         let focus = list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed));
         let mut admitted = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = NodeSet::default();
         for row in focus.into_iter().chain(pin) {
             if seen.insert(row) && self.lists.row_work.admit(id, row) {
                 let position = self.mounted_row_start(id, row, index, geometry);

@@ -27,8 +27,8 @@
 //! `SetValue` move it as a drag would, without collapsing either pane.
 use super::{Pending, Renderer, concealed, layout, live, nodes::Slot, props};
 use dekto_core::{
-    ChangeSet, Direction, DividerDrag, Event, EventKind, NodeId, NodeRef, NonNegative, PaneState,
-    Position, SplitChange, SplitPane, SplitPaneSnapshot, Tree,
+    ChangeSet, Direction, DividerDrag, Event, EventKind, NodeId, NodeMap, NodeRef, NodeSet,
+    NonNegative, PaneState, Position, SplitChange, SplitPane, SplitPaneSnapshot, Tree,
 };
 use gpui::{Bounds, CursorStyle, Hsla, Pixels, Point, Window};
 use std::collections::{HashMap, HashSet};
@@ -52,7 +52,7 @@ pub(super) struct Splits {
     /// Panes that hold the top tier in the next split layout, so their siblings absorb
     /// the change: commit split requests, panes shown again and accessibility divider
     /// moves. Cleared after each split layout.
-    pub(super) pins: HashSet<NodeId>,
+    pub(super) pins: NodeSet,
     /// The viewport split bases were last resolved for; a change rebases every split.
     viewport: Option<Viewport>,
     /// Promotion passes run in this measurement frame, shared by every nested split and
@@ -84,7 +84,7 @@ struct Pane {
 #[derive(Default)]
 pub(super) struct SplitLayout {
     dirty: bool,
-    panes: HashMap<NodeId, Pane>,
+    panes: NodeMap<Pane>,
     children: Vec<NodeId>,
     tier: u16,
     continuing: bool,
@@ -611,7 +611,7 @@ impl Renderer {
         self.splits
             .pins
             .extend(changes.split_requests.iter().copied());
-        let mut affected = std::collections::HashSet::new();
+        let mut affected = NodeSet::default();
         for change in &changes.live {
             if change.children || change.split() || change.style {
                 affected.insert(change.id);

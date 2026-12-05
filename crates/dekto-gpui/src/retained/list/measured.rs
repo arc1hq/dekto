@@ -16,9 +16,9 @@ use crate::retained::list_index::{Constraints, ExtentMode, RowMetrics};
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
-use dekto_core::{NodeId, Tree};
+use dekto_core::{NodeId, NodeIdState, NodeSet, Tree};
 use gpui::Window;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 pub(super) struct MeasuredPlacement {
     pub(super) row: NodeId,
@@ -114,7 +114,8 @@ impl Renderer {
             .map_or(0.0, |(_, extent)| extent);
         let mut candidates: VecDeque<_> = self.window_candidates(tree, id, geometry, offset).into();
         let mut measured_any = false;
-        let mut processed = HashSet::with_capacity(candidates.len());
+        let mut processed =
+            NodeSet::with_capacity_and_hasher(candidates.len(), NodeIdState::default());
         while let Some((row_id, priority)) = candidates.pop_front() {
             if priority != self.lists.row_phase || !processed.insert(row_id) {
                 continue;
@@ -322,7 +323,7 @@ impl Renderer {
             return Vec::new();
         }
         let mut candidates = Vec::new();
-        let mut selected = HashSet::new();
+        let mut selected = NodeSet::default();
         let focus_row = self.measurement_destination(tree, id, None);
         let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
         let center = anchor.or_else(|| index.select(bounds.start));
@@ -538,7 +539,7 @@ impl Renderer {
         window: &Window,
     ) -> bool {
         let mut settled = true;
-        let mut wanted = HashSet::with_capacity(ready.len());
+        let mut wanted = NodeSet::with_capacity_and_hasher(ready.len(), NodeIdState::default());
         wanted.extend(ready.iter().map(|placement| placement.row));
         for row in std::mem::take(&mut self.nodes.get_mut(slot).children) {
             if !wanted.contains(&self.nodes.get(row).id) {
@@ -595,7 +596,7 @@ struct AdmittedWindow {
 /// distinct, so the keys are totally ordered and the order matches the comparator's.
 fn admitted_order(
     index: &RowIndex,
-    admitted: &HashSet<NodeId>,
+    admitted: &NodeSet,
     window: &AdmittedWindow,
 ) -> Vec<(NodeId, u8)> {
     let geometry = window.geometry;

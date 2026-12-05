@@ -17,7 +17,9 @@ use crate::retained::{
     list_logical::LogicalRow,
     props,
 };
-use dekto_core::{Accessibility, MAX_ACCESSIBILITY_TEXT_BYTES, NodeId, NodeRef, OutlineRow, Tree};
+use dekto_core::{
+    Accessibility, MAX_ACCESSIBILITY_TEXT_BYTES, NodeId, NodeMap, NodeRef, OutlineRow, Tree,
+};
 use gpui::accesskit::Role;
 
 /// Most core nodes one row summary visits. With the byte cap, this bounds the work a
@@ -1041,7 +1043,7 @@ pub(super) struct TableNames {
 
 #[derive(Clone, Default)]
 struct TableTitleCache {
-    by_table: std::collections::HashMap<NodeId, Vec<String>>,
+    by_table: NodeMap<Vec<String>>,
 }
 
 impl TableNames {

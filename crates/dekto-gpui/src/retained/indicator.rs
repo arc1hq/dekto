@@ -17,12 +17,9 @@
 //! `NSScrollerImpPair` asks for the knob alpha 1 with duration 0 when content scrolls,
 //! asks for alpha 0 with duration 0.25 s 0.5 s after the last scroll (or after a scroll
 //! gesture ends). The sampled fade is S-shaped, about half way at its midpoint.
-use dekto_core::NodeId;
+use dekto_core::{NodeId, NodeMap};
 use gpui::{Bounds, Pixels, Point};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// How long an indicator stays fully shown after the latest scroll.
 const HOLD: Duration = Duration::from_millis(500);
@@ -104,7 +101,7 @@ pub(super) struct Indicators {
     /// The system shows overlay scrollers. Otherwise (legacy scrollers, or a platform
     /// that reports nothing) every indicator is always shown, as before this existed.
     overlay: bool,
-    shown: HashMap<NodeId, Shown>,
+    shown: NodeMap<Shown>,
 }
 
 impl Indicators {

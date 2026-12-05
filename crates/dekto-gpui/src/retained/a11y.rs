@@ -7,8 +7,8 @@ use super::{
     props,
 };
 use dekto_core::{
-    Accessibility, AccessibilityLive, AccessibilityRole, AccessibilityText, Checked, NodeId, Props,
-    Tree,
+    Accessibility, AccessibilityLive, AccessibilityRole, AccessibilityText, Checked, NodeId,
+    NodeMap, Props, Tree,
 };
 use gpui::{
     A11ySubtreeBuilder, Bounds, Pixels,
@@ -18,7 +18,6 @@ use gpui::{
 use std::collections::HashSet;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     rc::Rc,
 };
 
@@ -66,7 +65,7 @@ pub(super) struct Cache {
 #[derive(Default)]
 struct ContentNames {
     revision: Option<u64>,
-    names: HashMap<NodeId, Box<str>>,
+    names: NodeMap<Box<str>>,
 }
 
 impl Cache {

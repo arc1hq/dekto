@@ -1,7 +1,8 @@
 //! Focus-owned popup resolution and native keys; no JS responder is involved.
 use super::{Renderer, props};
 use dekto_core::{
-    ChangeSet, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, RowAction, SelectionMode, Tree,
+    ChangeSet, Event, EventKind, Kind, Modifiers, NodeId, NodeKind, NodeMap, NodeSet, RowAction,
+    SelectionMode, Tree,
 };
 
 #[derive(Clone, Copy)]
@@ -15,8 +16,8 @@ pub(super) struct Resolved {
 #[derive(Default)]
 /// Only declared buttons occupy this registry; duplicate links resolve by input ID.
 pub(super) struct Buttons {
-    inputs: std::collections::HashMap<NodeId, NodeId>,
-    owners: std::collections::HashMap<NodeId, std::collections::BTreeSet<NodeId>>,
+    inputs: NodeMap<NodeId>,
+    owners: NodeMap<std::collections::BTreeSet<NodeId>>,
 }
 
 impl Buttons {
@@ -45,7 +46,7 @@ pub(super) struct Comboboxes {
     /// Ordered ancestor paths of the focused combobox input, list and popover anchor.
     path: Vec<NodeId>,
     /// The same IDs as `path`, for per-change membership tests.
-    members: std::collections::HashSet<NodeId>,
+    members: NodeSet,
 }
 
 impl Renderer {

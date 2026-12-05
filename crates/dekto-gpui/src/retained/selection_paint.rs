@@ -2,9 +2,8 @@
 //! out-of-line list paint hook. The per-node loop gains no branch or callee.
 use super::{ClippedQuad, Context, Decoration, Scratch, Traversal, background, layout};
 use crate::retained::{Renderer, list::RowGeometry, nodes::Slot, props};
-use dekto_core::{ListRowKind, NodeId, SelectionHighlight, SelectionRange, Tree};
+use dekto_core::{ListRowKind, NodeId, NodeMap, SelectionHighlight, SelectionRange, Tree};
 use gpui::{Hsla, px};
-use std::collections::HashMap;
 
 struct Highlight {
     placement: layout::Placement,
@@ -34,7 +33,7 @@ struct Stamp {
 /// All viewport storage survives recordings; only newly larger windows grow it.
 #[derive(Default)]
 pub(in crate::retained) struct Buffers {
-    highlights: HashMap<NodeId, Prepared>,
+    highlights: NodeMap<Prepared>,
     viewport: crate::retained::list::AccessibleRowBuffers,
 }
 

@@ -10,10 +10,9 @@
 use super::{Renderer, hit::PaintedDisclosure, list_logical::LogicalRow, props};
 use dekto_core::{
     ChangeSet, Disclosure, DisclosureAction, DisclosureInput, Event, EventKind, Modifiers, NodeId,
-    OutlineRow, Tree,
+    NodeMap, OutlineRow, Tree,
 };
 use gpui::{Bounds, Path, Pixels, Point, point, px};
-use std::collections::HashMap;
 
 /// Indentation per level below the first, in points.
 pub(super) const INDENT: f32 = 16.0;
@@ -116,7 +115,7 @@ pub(super) fn chevron(slot: Bounds<Pixels>, expanded: bool, scale: f32) -> Path<
 /// Identity-keyed mounted view; the list's existing binding owns logical coordinates.
 #[derive(Default)]
 pub(super) struct OutlineRows {
-    rows: HashMap<NodeId, OutlineRow>,
+    rows: NodeMap<OutlineRow>,
 }
 
 impl Renderer {

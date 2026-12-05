@@ -4,7 +4,7 @@ use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
 use dekto_core::{
     Event, EventKind, FocusGroup, FocusGroupActivation, FocusGroupOrientation, Key, Modifiers,
-    NodeId, NodeRef, Props, Tree,
+    NodeId, NodeIdState, NodeMap, NodeRef, Props, Tree,
 };
 use std::collections::HashMap;
 
@@ -73,8 +73,8 @@ pub(super) struct ReturnTarget {
 /// batch. Links point to older records, so the chain is acyclic by construction.
 fn resolve_return(
     mut returned: ReturnTarget,
-    closed: &HashMap<NodeId, ReturnTarget>,
-    resolved: &mut HashMap<NodeId, ReturnTarget>,
+    closed: &NodeMap<ReturnTarget>,
+    resolved: &mut NodeMap<ReturnTarget>,
 ) -> ReturnTarget {
     let mut path = Vec::new();
     while let Some(scope) = returned.scope {
@@ -149,8 +149,8 @@ pub(super) struct Focus {
     pub(super) traversal: Option<PendingTraversal>,
     /// Measured lists settling a programmatic scroll, at most one hold per list. Like
     /// `revealed`, any newer navigation or user scroll ends every hold.
-    pub(super) scroll_holds: HashMap<NodeId, ScrollHold>,
-    pub(super) returns: HashMap<NodeId, ReturnTarget>,
+    pub(super) scroll_holds: NodeMap<ScrollHold>,
+    pub(super) returns: NodeMap<ReturnTarget>,
     reorder_reveal: Option<ReorderReveal>,
     transition: Option<ModalTransition>,
     keys: HashMap<String, NodeId>,
@@ -341,7 +341,7 @@ impl Renderer {
                         .is_some_and(|popover| !popover.valid)
             })
             .collect();
-        let mut closed = HashMap::with_capacity(closing.len());
+        let mut closed = NodeMap::with_capacity_and_hasher(closing.len(), NodeIdState::default());
         for id in closing {
             let returned = self
                 .focus
@@ -350,7 +350,7 @@ impl Renderer {
                 .unwrap_or_else(|| unreachable!("closing records were collected from the map"));
             closed.insert(id, returned);
         }
-        let mut resolved = HashMap::with_capacity(closed.len());
+        let mut resolved = NodeMap::with_capacity_and_hasher(closed.len(), NodeIdState::default());
         let restore = previous
             .and_then(|id| closed.get(&id).or_else(|| self.focus.returns.get(&id)))
             .copied()

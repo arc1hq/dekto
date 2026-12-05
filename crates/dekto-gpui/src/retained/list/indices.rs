@@ -12,8 +12,7 @@ use super::{list_row_of, main_axis};
 use crate::retained::list_index::ExtentMode;
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::{Renderer, live, props};
-use dekto_core::{NodeId, NodeRef, Tree};
-use std::collections::HashSet;
+use dekto_core::{NodeId, NodeRef, NodeSet, Tree};
 
 impl Renderer {
     pub(in crate::retained) fn initialize_list_indices(&mut self, tree: &Tree) {
@@ -120,7 +119,7 @@ impl Renderer {
         if self.lists.estimated.is_empty() {
             return;
         }
-        let mut visited = HashSet::new();
+        let mut visited = NodeSet::default();
         for &(change, node) in changes {
             // Core classifies the net change of the style and of every overlay, active
             // or not, so paint-only edits keep off-window measurements without a
@@ -147,7 +146,7 @@ impl Renderer {
     pub(in crate::retained) fn invalidate_row_ancestry(
         &mut self,
         mut node: NodeRef<'_>,
-        visited: &mut HashSet<NodeId>,
+        visited: &mut NodeSet,
     ) {
         if self.lists.estimated.is_empty() {
             return;
@@ -175,7 +174,7 @@ impl Renderer {
         if self.lists.measurement.resized_images.is_empty() {
             return;
         }
-        let mut visited = HashSet::new();
+        let mut visited = NodeSet::default();
         for id in std::mem::take(&mut self.lists.measurement.resized_images) {
             // A commit removes destroyed Images from the queue, so each one is live.
             self.invalidate_row_ancestry(live(tree, id), &mut visited);
@@ -204,7 +203,7 @@ impl Renderer {
                 .row_work
                 .admitted
                 .values()
-                .map(HashSet::len)
+                .map(NodeSet::len)
                 .max()
                 .unwrap_or(0),
         }

@@ -1,6 +1,6 @@
 //! Core-order row summaries. Fixed lists use counts; measured geometry uses f64 sums.
 use dekto_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeIdState, NodeMap, Style};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 /// Native extent interpretation selected by the exclusive wire config.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,7 +27,7 @@ struct ExtentDiagnostics {
     // Last signature reported per row, so a row reports once per signature. Keys are
     // live rows of the owning index (rebuilds keep only survivors), so it never
     // outgrows the list.
-    reported: HashMap<NodeId, Signature>,
+    reported: NodeMap<Signature>,
 }
 
 impl ExtentDiagnostics {
@@ -49,7 +49,7 @@ impl ExtentDiagnostics {
             .copied()
             .filter(|&ExtentDiagnostic::InvalidExtent { row }| positions.contains_key(&row))
             .collect();
-        let reported: HashMap<_, _> = self
+        let reported: NodeMap<_> = self
             .reported
             .iter()
             .filter(|(row, _)| positions.contains_key(row))

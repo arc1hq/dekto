@@ -98,7 +98,7 @@ use layout::{LayoutTree, TextLeaf};
 use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
 pub(crate) use scroll::LogicalAxes;
 use scroll::{Axes, ScrollState};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use table::TableCounters;
 use text::{ParagraphState, Rebuild};
@@ -386,7 +386,7 @@ pub(crate) struct Renderer {
     /// `lists` because paint borrows it by this field name.
     list_indices: list::ListIndices,
     /// User scroll positions survive eviction of layout and shaped text.
-    dormant_scroll: HashMap<NodeId, Box<ScrollState>>,
+    dormant_scroll: dekto_core::NodeMap<Box<ScrollState>>,
     interaction: Interaction,
     tooltip: Option<Box<interaction::Tooltip>>,
     text_selection: Option<Box<selection::TextSelection>>,
@@ -411,7 +411,7 @@ pub(crate) struct Renderer {
     date_fields: date_field::DateFields,
     // Decoded pixels outlive culling of derived layout nodes and are never decoded twice
     // merely because visibility changes. Source replacement and destruction release them.
-    ready_images: HashMap<NodeId, image::ReadyImage>,
+    ready_images: dekto_core::NodeMap<image::ReadyImage>,
     // Nodes whose props declare a non-empty `inactive_style` (v53), kept at commit from
     // the shared change bit: the only nodes an activation change restyles, so a window
     // that declares none does no per-node work when it gains or loses key status.
@@ -460,7 +460,7 @@ impl Renderer {
             toolbars: toolbar::Toolbars::default(),
             lists: list::Lists::default(),
             list_indices: list::ListIndices::default(),
-            dormant_scroll: HashMap::new(),
+            dormant_scroll: dekto_core::NodeMap::default(),
             interaction: Interaction::default(),
             tooltip: None,
             text_selection: None,
@@ -476,7 +476,7 @@ impl Renderer {
             slider_drag: None,
             steppers: stepper::Steppers::default(),
             date_fields: date_field::DateFields::default(),
-            ready_images: HashMap::new(),
+            ready_images: dekto_core::NodeMap::default(),
             inactive_styled: NodeSet::default(),
         };
         debug_assert!(

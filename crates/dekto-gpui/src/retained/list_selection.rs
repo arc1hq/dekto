@@ -2,11 +2,11 @@
 use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
 use super::{Renderer, list::row_u32, nodes::RowOwner, props};
 use dekto_core::{
-    AccessibilityRole, ChangeSet, Event, EventKind, ListConfig, NodeId, NodeRef, RowAction,
-    SelectionMode, SelectionRange, Tree,
+    AccessibilityRole, ChangeSet, Event, EventKind, ListConfig, NodeId, NodeMap, NodeRef, NodeSet,
+    RowAction, SelectionMode, SelectionRange, Tree,
 };
 use gpui::{Pixels, Point};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 /// Out-of-line enabled-list registry and bounded state of the current pointer gesture.
@@ -73,8 +73,8 @@ fn config(tree: &Tree, list: NodeId) -> Option<&ListConfig> {
 
 // Commit-wide grouping is independent of how many selectable lists were edited.
 struct SelectionChanges<'a> {
-    splices: HashMap<NodeId, &'a [dekto_core::ListSplice]>,
-    edges: HashMap<NodeId, Vec<NodeId>>,
+    splices: NodeMap<&'a [dekto_core::ListSplice]>,
+    edges: NodeMap<Vec<NodeId>>,
 }
 
 impl<'a> SelectionChanges<'a> {
@@ -87,7 +87,7 @@ impl<'a> SelectionChanges<'a> {
                 (*list, splices.as_ref())
             })
             .collect();
-        let mut edges = HashMap::<NodeId, Vec<NodeId>>::new();
+        let mut edges = NodeMap::<Vec<NodeId>>::default();
         for edge in &changes.selection_edges {
             test_count!(COMMIT_VISITS);
             edges.entry(edge.list).or_default().push(edge.row);
@@ -960,7 +960,7 @@ fn inserted_visibility(
     // A same-parent move has no parent invalidation. Core records the touched
     // sibling edges, including neighbours, even when row identity survives.
     // Check those final edges against the splice map without walking survivors.
-    let inserted_positions: HashMap<_, _> = inserted
+    let inserted_positions: NodeMap<_> = inserted
         .into_iter()
         .map(|(index, id)| (id, index))
         .collect();
@@ -1208,7 +1208,6 @@ impl Renderer {
     /// Rebuilds overlay ownership only for rows touched by a commit. Stored ancestor
     /// paths find the old row when a subtree moved or was destroyed.
     pub(super) fn commit_selection_styles(&mut self, tree: &Tree, changes: &ChangeSet) {
-        use std::collections::HashSet;
         if !self.interaction.selection_styles.declared {
             // Until some node declares the overlay no row can exist, so nothing else
             // here has work to do.
@@ -1219,15 +1218,15 @@ impl Renderer {
             }
             self.interaction.selection_styles.declared = true;
         }
-        let mut touched = HashSet::new();
-        let structural: HashSet<_> = changes
+        let mut touched = NodeSet::default();
+        let structural: NodeSet = changes
             .live
             .iter()
             .filter(|change| change.parent || change.hidden || change.list || change.focus_group())
             .map(|change| change.id)
             .chain(changes.destroyed.iter().copied())
             .collect();
-        let modified_ids: HashSet<_> = changes
+        let modified_ids: NodeSet = changes
             .live
             .iter()
             .map(|change| change.id)

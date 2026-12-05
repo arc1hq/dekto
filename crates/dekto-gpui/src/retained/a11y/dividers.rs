@@ -13,12 +13,11 @@ use crate::retained::{
     layout::Origin,
     split::{self, DividerSemantics},
 };
-use dekto_core::{Direction, NodeId, Tree};
+use dekto_core::{Direction, NodeId, NodeMap, Tree};
 use gpui::{
     Bounds, Pixels,
     accesskit::{Node, Orientation, Role},
 };
-use std::collections::HashMap;
 
 /// One divider queued under the published ancestor of its split's panes.
 #[derive(Clone, Copy)]
@@ -33,7 +32,7 @@ pub(super) struct DividerRow {
 
 /// The current semantics of each split whose dividers a snapshot published, keyed by
 /// split.
-pub(super) type DividerValues = HashMap<NodeId, Vec<DividerSemantics>>;
+pub(super) type DividerValues = NodeMap<Vec<DividerSemantics>>;
 
 /// Whether `slot` is a split whose bands layout has prepared, so its children queue
 /// through `queue_split`. Free without splits.
@@ -157,7 +156,7 @@ impl Snapshot {
     /// registered split, a pane lost native state, or it has fewer dividers now. The
     /// snapshot is then rebuilt. O(published dividers).
     pub(super) fn divider_values(&self, tree: &Tree, renderer: &Renderer) -> Option<DividerValues> {
-        let mut values = DividerValues::new();
+        let mut values = DividerValues::default();
         for index in &self.dividers {
             let Some(Entry {
                 target: ActionTarget::Divider { split, index },

@@ -94,7 +94,7 @@ impl Renderer {
             buffers.saved.clear();
             save_subtree(nodes, row, &mut buffers.saved);
             buffers.hits.begin(window.content_mask().bounds);
-            let none = std::collections::HashMap::new();
+            let none = dekto_core::NodeMap::default();
             let sheets = super::super::sheet::Sheets::default();
             let context = Context {
                 parent: Origin {

@@ -10,13 +10,10 @@
 //! target from then on.
 use super::nodes::Decoration;
 use dekto_core::{
-    Color, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeRef, TransitionEasing,
+    Color, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef, TransitionEasing,
 };
 use gpui::{App, Bounds, Hsla, Path, PathBuilder, Pixels, Rgba, Window, point, px};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 enum Running {
     Loop { color: Hsla },
@@ -215,10 +212,10 @@ pub(super) fn same_paint(previous: &Decoration, next: &Decoration) -> bool {
 
 #[derive(Default)]
 pub(super) struct Animations {
-    modals: HashMap<NodeId, ModalMotion>,
+    modals: NodeMap<ModalMotion>,
     commit_time: Option<Instant>,
-    running: HashMap<NodeId, Running>,
-    transitions: HashMap<NodeId, Transition>,
+    running: NodeMap<Running>,
+    transitions: NodeMap<Transition>,
     #[cfg(test)]
     margin_queries: std::cell::Cell<usize>,
     epoch: Option<Instant>,
@@ -781,7 +778,7 @@ impl Animations {
     }
 
     /// Detached layers have no visual lifetime or pending dismissal.
-    pub(super) fn retain_modals(&mut self, layers: &HashMap<NodeId, bool>) {
+    pub(super) fn retain_modals(&mut self, layers: &NodeMap<bool>) {
         self.modals.retain(|id, _| layers.contains_key(id));
     }
 

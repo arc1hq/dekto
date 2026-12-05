@@ -23,8 +23,8 @@ needs have passed and runs the rest side by side:
 - `check:repo`: crate boundaries (invariants 4 and 5, HTTP/TLS only in `dekto-updates`
   and `dekto-net`, the dependencies of `dekto-module`, `dekto-net` and `dekto-storage`),
   docs/code consistency (links, stage IDs, the Layout block in AGENTS.md), a 2,000-line
-  file-size limit, test-hook limits in `dekto-gpui`, `#![cfg(test)]` on test crate
-  roots, and fixture versions.
+  file-size limit, test-hook limits and `NodeMap`/`NodeSet` for node-keyed tables in
+  `dekto-gpui`, `#![cfg(test)]` on test crate roots, and fixture versions.
 - TypeScript: `pnpm build` (the example bundles and `dekto-cli`'s `dist/`),
   `biome check --error-on-warnings .`, `lint:directives`, `pnpm -r typecheck`, and
   `vitest run` after the Rust test binaries, whose build links the runners its
@@ -57,6 +57,7 @@ backtraces show file and line but a debugger shows no local variables. Build wit
 | `examples/native/native` fails with `--locked` | A workspace crate's dependencies changed. Run `cargo update --offline --workspace --manifest-path examples/native/native/Cargo.toml` and include the lock in the change. |
 | check:repo file-size limit                     | Split the file along a real seam. Raising the allowlist is the manager's call.                                                                                           |
 | check:repo test-hook limit in dekto-gpui       | Move the test code into the module's test file. A count below the limit asks you to lower it, so lower it.                                                               |
+| check:repo dekto-gpui node tables              | Key the table with `dekto_core::NodeMap` or `NodeSet`; build it with `default()` or `with_capacity_and_hasher(n, NodeIdState::default())`.                               |
 | AGENTS.md Layout                               | Add a one-line entry for the new crate or top-level docs file.                                                                                                           |
 | A stage ID cited in code but explained nowhere | Add it to its component doc, a decision record, or the glossary in `docs/decisions/README.md`.                                                                           |
 | A bundle budget                                | Measure, then decide. Shrink the code, or raise the number in `bundle-budgets.json` and give the reason in your report.                                                  |

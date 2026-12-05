@@ -2,7 +2,7 @@
 //! window root, every `View`, and every `Text` whose parent is a `View` or the root (a
 //! paragraph). Nested spans and raw strings belong to their paragraph and own nothing.
 use super::{input::InputState, layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
-use dekto_core::{NodeId, NodeMap, Style};
+use dekto_core::{NodeId, NodeMap, NodeSet, Style};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, Pixels};
 use std::collections::HashMap;
 
@@ -755,8 +755,8 @@ mod tests {
 #[derive(Default)]
 pub(super) struct SelectionStyles {
     /// Keyed by the row: a list row, or a cell (direct child) of a focus group.
-    pub(super) rows: HashMap<NodeId, SelectionRow>,
-    pub(super) active: std::collections::HashSet<NodeId>,
+    pub(super) rows: NodeMap<SelectionRow>,
+    pub(super) active: NodeSet,
     pub(super) observed: HashMap<RowOwner, SelectionStamp>,
     pub(super) owners: std::collections::BTreeSet<RowOwner>,
     /// Some commit has declared `selected_style`. Until then commits skip ownership

@@ -9,7 +9,6 @@ use super::admission::{PlacementMemo, RowWorkBudget};
 use super::restore::{Presented, Restore};
 use super::windowed::Windowed;
 use dekto_core::{NodeId, NodeMap, NodeSet};
-use std::collections::{HashMap, HashSet};
 
 /// Row order and visibility of each declared list whose index has been built.
 ///
@@ -84,20 +83,20 @@ impl std::ops::Deref for ListIndices {
 pub(in crate::retained) struct Lists {
     /// Every live node whose props declare `list`, realized or not. Empty means no list
     /// work at all, which keeps list checks off the ordinary paths (`is_empty`).
-    pub(in crate::retained) declared: HashSet<NodeId>,
+    pub(in crate::retained) declared: NodeSet,
     /// Logical geometry and mounted binding for fixed windowed lists only.
     pub(in crate::retained) windowed: NodeMap<Windowed>,
     /// Declared mode, including estimated lists awaiting C7.
-    pub(in crate::retained) windowed_configs: HashSet<NodeId>,
+    pub(in crate::retained) windowed_configs: NodeSet,
     /// Main-axis geometry each list was last laid out with: what the user sees, and
     /// so what the next commit that changes the list's rows or geometry anchors to.
-    pub(in crate::retained) presented: HashMap<NodeId, Presented>,
+    pub(in crate::retained) presented: NodeMap<Presented>,
     /// Anchors captured by commits since the list's last layout, restored by its next
     /// layout against the final geometry of every such commit. Hidden lists keep theirs.
     pub(in crate::retained) restores: NodeMap<Restore>,
     /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
     /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
-    pub(in crate::retained) scrolls: HashMap<NodeId, dekto_core::ScrollTarget>,
+    pub(in crate::retained) scrolls: NodeMap<dekto_core::ScrollTarget>,
     /// Lists in estimated mode; empty means no measurement bookkeeping runs at all.
     pub(in crate::retained) estimated: NodeSet,
     /// Row computation tokens and per-list admission of the current surface frame.
@@ -132,7 +131,7 @@ pub(in crate::retained) struct Measurement {
     pub(in crate::retained) continuation: Option<u64>,
     /// Images whose natural size changed since the last layout; their owning estimated
     /// rows become stale there. Filled only while some list is estimated.
-    pub(in crate::retained) resized_images: HashSet<NodeId>,
+    pub(in crate::retained) resized_images: NodeSet,
 }
 
 impl Measurement {

@@ -23,6 +23,7 @@ import {
   checkLinks,
   checkModuleDependencies,
   checkNetDependencies,
+  checkNodeTables,
   checkProtocolVersion,
   checkStageIdsResolve,
   checkStorageDependencies,
@@ -165,6 +166,7 @@ describe("the good tree", () => {
       "dekto-fs dependencies",
       "file sizes",
       "dekto-gpui test hooks",
+      "dekto-gpui node tables",
       "test crate roots",
       "fixture versions",
       "duplicate test helpers",
@@ -994,6 +996,59 @@ describe("dekto-gpui test hooks", () => {
       "scripts/check-repo.allow.json: gpuiTestHooks.cfgTest must be the ceiling for #[cfg(test)] attributes in dekto-gpui production files (0 today)",
       "scripts/check-repo.allow.json: gpuiTestHooks.testCount must be the ceiling for test_count! call sites in dekto-gpui production files (0 today)",
     ]);
+  });
+});
+
+describe("dekto-gpui node tables", () => {
+  const nodes = "crates/dekto-gpui/src/retained/nodes.rs";
+  const advice =
+    "keys a std table by node identity; use dekto_core::NodeMap or NodeSet (crates/dekto-core/src/node_hash.rs)";
+
+  it("fails on a std map or set keyed by NodeId, however its path is spelled", () => {
+    const repo = withFiles({
+      [nodes]: [
+        "struct Rows {",
+        "    rows: HashMap<NodeId, Row>,",
+        "    live: std::collections::HashSet<dekto_core::NodeId>,",
+        "    seen: HashSet<",
+        "        NodeId,",
+        "    >,",
+        "}",
+        "fn edges() { let _ = HashMap::<::dekto_core::NodeId, u8>::new(); }",
+        "",
+      ].join("\n"),
+    });
+    expect(checkNodeTables(repo).errors).toEqual([
+      `${nodes}:2: HashMap<NodeId ${advice}`,
+      `${nodes}:3: HashSet<dekto_core::NodeId ${advice}`,
+      `${nodes}:4: HashSet<NodeId ${advice}`,
+      `${nodes}:8: HashMap::<::dekto_core::NodeId ${advice}`,
+    ]);
+  });
+
+  it("allows node tables, other keys, accesskit ids, comments, strings and test files", () => {
+    const repo = withFiles({
+      [nodes]: [
+        "// Not a HashMap<NodeId, Row>: see node_hash.rs.",
+        'const NOTE: &str = "HashSet<NodeId>";',
+        "struct Rows {",
+        "    rows: NodeMap<Row>,",
+        "    live: NodeSet,",
+        "    slots: HashMap<Slot, NodeId>,",
+        "    owners: HashMap<RowOwner, u8>,",
+        "    ids: HashSet<NodeIdRange>,",
+        "    a11y: HashMap<accesskit::NodeId, u8>,",
+        "}",
+        "",
+      ].join("\n"),
+      "crates/dekto-gpui/src/retained/nodes/tests.rs":
+        "fn rows() -> HashMap<NodeId, u8> { HashMap::new() }\n",
+      "crates/dekto-gpui/src/test_support/shapes.rs":
+        "fn rows() -> HashSet<NodeId> { HashSet::new() }\n",
+      "crates/dekto-core/src/tree.rs":
+        "fn rows() -> HashSet<NodeId> { HashSet::new() }\n",
+    });
+    expect(checkNodeTables(repo).errors).toEqual([]);
   });
 });
 

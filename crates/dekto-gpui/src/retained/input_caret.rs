@@ -24,7 +24,7 @@
 //! settings are read only where the palette is (`selection_colors`), never per frame.
 
 use super::{Renderer, Slot};
-use dekto_core::{Kind, NodeId, NodeKind, Tree};
+use dekto_core::{Kind, NodeId, NodeKind, NodeSet, Tree};
 use gpui::Hsla;
 use std::time::{Duration, Instant};
 
@@ -185,7 +185,7 @@ pub(super) struct Inputs {
     pub(super) drag: Option<NodeId>,
     /// Inputs realized with a `multiline` declaration; `sync_multiline` drops those no
     /// longer realized.
-    pub(super) multiline: std::collections::HashSet<NodeId>,
+    pub(super) multiline: NodeSet,
     /// The focused editable input's caret blink, written once per frame.
     blink: Blink,
 }

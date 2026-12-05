@@ -711,7 +711,7 @@ impl std::ops::Deref for ListPaint<'_> {
 
 struct Traversal<'a> {
     topmost_blocking: Option<dekto_core::NodeId>,
-    popovers: &'a std::collections::HashMap<dekto_core::NodeId, super::popover::State>,
+    popovers: &'a dekto_core::NodeMap<super::popover::State>,
     /// Rooted sheet layers; empty unless a root child declares one.
     sheets: &'a super::sheet::Sheets,
     /// The root's layers in paint order, the tail of its child slot list; empty when it

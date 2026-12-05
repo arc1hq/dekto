@@ -12,9 +12,8 @@ use crate::retained::list_anchor::{self as anchor, Position};
 use crate::retained::list_binding::RowSpan;
 use crate::retained::list_logical::{LogicalRow, SURFACE_REMEMBERED_BYTES};
 use crate::retained::nodes::Slot;
-use dekto_core::{NodeId, Tree};
+use dekto_core::{NodeId, NodeIdState, NodeSet, Tree};
 use gpui::Window;
-use std::collections::HashSet;
 
 #[cfg(test)]
 thread_local! {
@@ -139,7 +138,8 @@ impl Renderer {
             self.lists.row_work.sticky_phase,
         );
         let mut measured = Vec::new();
-        let mut processed = HashSet::with_capacity(candidates.len());
+        let mut processed =
+            NodeSet::with_capacity_and_hasher(candidates.len(), NodeIdState::default());
         for candidate in candidates {
             if candidate.priority != self.lists.row_phase || !processed.insert(candidate.id) {
                 continue;
