@@ -1,7 +1,12 @@
 //! Test-build oracles for list layout: reference implementations and no-op checks
 //! that production paths call under `cfg(test)`, one line at each call site.
 
+use super::admission::{CandidateOrderWork, MAX_ADMITTED_ROWS};
+use super::geometry::{ListGeometry, measured_bounds, row_extent, row_start};
 use super::*;
+use crate::retained::Renderer;
+use gpui::Window;
+use std::collections::HashSet;
 
 impl Renderer {
     /// `measured_candidates` as first written, querying the index for both cursors

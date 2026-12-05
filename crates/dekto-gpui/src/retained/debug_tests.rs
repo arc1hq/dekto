@@ -159,14 +159,6 @@ impl Renderer {
         !self.focus.inactive
     }
 
-    /// Length of the visibility undo log of list `id`'s pending anchor restore.
-    pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
-        self.lists
-            .restores
-            .get(&id)
-            .map(list::Restore::visibility_edits)
-    }
-
     /// The committed state of rooted popover `id`; `None` when `id` is not one. Its only
     /// readers, the popover tests, need test-support.
     #[cfg(feature = "test-support")]

@@ -1,0 +1,526 @@
+//! Windowed lists' logical state: the row store and mounted binding, commit-time
+//! updates with keyed restore, and the coalesced range requests JS answers.
+
+use super::geometry::{ListGeometry, list_cross, row_start};
+use super::{along, core_invariant, list_row_of, live_axis, main_axis, measured_extent};
+use crate::retained::list_anchor::{self as anchor, Position, Shape};
+use crate::retained::list_binding::{MountedSlot, RunBinding};
+use crate::retained::list_logical::{
+    LIST_REMEMBERED_BYTES, LogicalRow, LogicalRows, Mapped, Splice, SpliceMap,
+};
+use crate::retained::scroll::LogicalAxes;
+use crate::retained::{Renderer, live, props};
+use dekto_core::{ListAxis, NodeId, NodeMap, NodeRef, Tree};
+
+/// Logical rows are independent of the mounted reservoir. In measured mode `rows`
+/// remembers every accepted measurement, mounted or not, until a splice removes the
+/// row, an axis change or mode switch resets the list, or the remembered-extent caps
+/// evict it; measurement validity (signature, attempted frame) lives in the
+/// mounted-only `RowIndex`, so it costs nothing per unmounted row.
+pub(in crate::retained) struct Windowed {
+    pub(super) axis: ListAxis,
+    pub(in crate::retained) rows: LogicalRows,
+    /// Remembered-extent cap of this list: `LIST_REMEMBERED_BYTES` outside tests.
+    pub(super) remembered_cap: usize,
+    /// Leading row of the latest measurement pass, which surface-cap eviction keeps
+    /// nearest. Splices do not remap it: it only orders what to forget first.
+    pub(super) leading: LogicalRow,
+    pub(super) binding: RunBinding,
+    /// Bounded by mounted children, for focus/hit coordinate conversion only.
+    pub(super) identities: NodeMap<LogicalRow>,
+    pub(super) geometry: Option<anchor::Geometry>,
+    config: WindowedConfig,
+    pub(super) direction: i8,
+    shown: bool,
+    request_viewport: f64,
+    pub(super) last_posted: Option<PostedRange>,
+}
+
+// Reservoir range history tracks geometry; sparse metadata identity lives on RowIndex.
+#[derive(Clone, Copy, PartialEq)]
+struct WindowedConfig {
+    axis: ListAxis,
+    extent: dekto_core::ListExtent,
+    overscan: Option<dekto_core::Overscan>,
+}
+
+impl From<&dekto_core::ListConfig> for WindowedConfig {
+    fn from(config: &dekto_core::ListConfig) -> Self {
+        Self {
+            axis: config.axis,
+            extent: config.extent,
+            overscan: config.overscan,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PostedRange {
+    range: dekto_core::ListRange,
+    offset: f64,
+    lead: f64,
+}
+
+impl Windowed {
+    fn new(config: WindowedConfig, count: u32) -> Self {
+        Self {
+            axis: config.axis,
+            rows: core_invariant(LogicalRows::new(count, config.extent.get())),
+            remembered_cap: LIST_REMEMBERED_BYTES,
+            leading: LogicalRow(0),
+            binding: core_invariant(RunBinding::new(0, &[], [])),
+            identities: NodeMap::default(),
+            geometry: None,
+            config,
+            direction: 0,
+            shown: false,
+            request_viewport: 0.0,
+            last_posted: None,
+        }
+    }
+
+    pub(super) fn point_range(
+        &self,
+        geometry: ListGeometry,
+        lower: f64,
+        upper: f64,
+    ) -> std::ops::Range<u32> {
+        let count = self.rows.count();
+        let first = self
+            .rows
+            .seek(lower.max(0.0), geometry.gap, f64::from(geometry.start))
+            .map_or(count, |row| row.0);
+        let end = self
+            .rows
+            .seek(upper.max(0.0), geometry.gap, f64::from(geometry.start))
+            .map_or(count, |row| {
+                row.0 + u32::from(row_start(&self.rows, row, geometry) < upper)
+            });
+        first..end.max(first)
+    }
+
+    fn request(
+        &mut self,
+        geometry: ListGeometry,
+        offset: f64,
+        pins: RequestPins,
+        declaration: &dekto_core::ListRowsState,
+        destination: Option<LogicalRow>,
+        sticky: Option<&crate::retained::list_sticky::StickyIndex>,
+    ) -> Option<dekto_core::ListRange> {
+        let viewport = f64::from(geometry.viewport);
+        let ahead = (3.0 * viewport).max(geometry.overscan + viewport);
+        let behind = (1.5 * viewport).max(geometry.overscan + 0.5 * viewport);
+        let (before, after) = match self.direction {
+            1 => (behind, ahead),
+            -1 => (ahead, behind),
+            _ => (2.25 * viewport, 2.25 * viewport),
+        };
+        let target = self.point_range(geometry, offset - before, offset + viewport + after);
+        let visible = self.point_range(geometry, offset, offset + viewport);
+        let governing = sticky.and_then(|index| index.active(LogicalRow(visible.start)));
+        let mut start = visible.start;
+        let mut end = visible.end.min(start + dekto_core::MAX_REQUEST_ROWS);
+        let remaining = dekto_core::MAX_REQUEST_ROWS - (end - start);
+        // Viewport first, then ahead, then behind. No work is proportional to N.
+        if self.direction < 0 {
+            start = start.saturating_sub(remaining).max(target.start);
+            end = (end + dekto_core::MAX_REQUEST_ROWS - (end - start)).min(target.end);
+        } else {
+            end = (end + remaining).min(target.end);
+            start = start
+                .saturating_sub(dekto_core::MAX_REQUEST_ROWS - (end - start))
+                .max(target.start);
+        }
+        let std::ops::Range { start, end } =
+            include_destination(start..end, destination, visible.start);
+        let focus = pin_outside(pins.focus, start..end);
+        let range = core_invariant(
+            dekto_core::ListRange::new(declaration.revision(), start, end, focus)
+                .and_then(|range| range.with_drag(pin_outside(pins.drag, start..end))),
+        );
+        let (trigger_before, trigger_after) = match self.direction {
+            -1 => (1.5 * viewport, geometry.overscan),
+            1 => (geometry.overscan, 1.5 * viewport),
+            _ => (1.5 * viewport, 1.5 * viewport),
+        };
+        let coverage = self.point_range(
+            geometry,
+            offset - trigger_before,
+            offset + viewport + trigger_after,
+        );
+        let layout = self.point_range(
+            geometry,
+            offset - geometry.overscan,
+            offset + viewport + geometry.overscan,
+        );
+        let missing = |range: std::ops::Range<u32>| {
+            let mut covered = range.start;
+            // At most sixteen wire runs, even for a million tiny mounted rows.
+            for run in declaration.mounted() {
+                if run.start > covered {
+                    break;
+                }
+                covered = covered.max(run.start + run.count);
+                if covered >= range.end {
+                    return false;
+                }
+            }
+            covered < range.end
+        };
+        let trim = self.point_range(
+            geometry,
+            offset - before - viewport,
+            offset + viewport + after + viewport,
+        );
+        let need = missing(coverage)
+            || missing(layout)
+            || declaration
+                .mounted()
+                .iter()
+                .any(|run| run_needs_trim(*run, &trim, pins, governing))
+            || focus.is_some_and(|row| !self.binding.is_mounted(LogicalRow(row)));
+        if !need {
+            return None;
+        }
+        let lead_row = if self.direction < 0 { start } else { end };
+        let lead = if lead_row < self.rows.count() {
+            row_start(&self.rows, LogicalRow(lead_row), geometry)
+        } else {
+            geometry.length
+        };
+        if let Some(last) = self.last_posted {
+            if last.range == range {
+                return None;
+            }
+            // Measure reservoir translation, so switching its directional margins
+            // cannot manufacture a viewport of travel on a one-point reversal.
+            if last.range.revision() == range.revision()
+                && last.range.focus() == range.focus()
+                && last.range.drag() == range.drag()
+                && ((offset - last.offset).abs() < viewport || (lead - last.lead).abs() < viewport)
+            {
+                return None;
+            }
+        }
+        self.last_posted = Some(PostedRange {
+            range,
+            offset,
+            lead,
+        });
+        Some(range)
+    }
+}
+
+/// Rows a range request keeps mounted beside its range: the row holding focus and the
+/// source row of a reorder drag.
+#[derive(Clone, Copy)]
+struct RequestPins {
+    focus: Option<LogicalRow>,
+    drag: Option<LogicalRow>,
+}
+
+/// A pinned row the request must name because its range leaves it out.
+fn pin_outside(row: Option<LogicalRow>, range: std::ops::Range<u32>) -> Option<u32> {
+    row.map(|row| row.0).filter(|row| !range.contains(row))
+}
+
+fn run_needs_trim(
+    run: dekto_core::ListRun,
+    trim: &std::ops::Range<u32>,
+    pins: RequestPins,
+    governing: Option<LogicalRow>,
+) -> bool {
+    // Deliberate singleton pins do not enlarge the reservoir. A stale pin must
+    // still trigger trimming when its ownership changes.
+    let row = Some(LogicalRow(run.start));
+    let pinned = run.count == 1 && (row == pins.focus || row == pins.drag || row == governing);
+    !pinned && (run.start < trim.start || run.start + run.count > trim.end)
+}
+
+/// Preserve the mounted focus as an independent pin by putting the placeholder in
+/// the range, even when tiny rows exhaust the viewport-first row cap.
+fn include_destination(
+    mut range: std::ops::Range<u32>,
+    destination: Option<LogicalRow>,
+    visible_start: u32,
+) -> std::ops::Range<u32> {
+    if let Some(destination) = destination {
+        range.start = range.start.min(destination.0);
+        range.end = range.end.max(destination.0 + 1);
+        if range.end - range.start > dekto_core::MAX_REQUEST_ROWS {
+            if destination.0 < visible_start {
+                range.end = range.start + dekto_core::MAX_REQUEST_ROWS;
+            } else {
+                range.start = range.end - dekto_core::MAX_REQUEST_ROWS;
+            }
+        }
+    }
+    range
+}
+
+/// How a commit's new `binding` changes collapse state, in ascending row order:
+/// rows `old` mounted that survive `map` unmounted are uncollapsed (collapse is known
+/// only while mounted), and every mounted row takes its node's hidden state. Also
+/// returns the mounted-only node identities. O(old + new mounted rows).
+fn rebind(
+    tree: &Tree,
+    old: &RunBinding,
+    binding: &RunBinding,
+    map: &SpliceMap,
+    mut sticky: Option<&mut crate::retained::list_sticky::StickyIndex>,
+) -> (Vec<(LogicalRow, bool)>, NodeMap<LogicalRow>) {
+    let mut unmounted = Vec::new();
+    for slot in 0..old.mounted() {
+        let row = old
+            .row(MountedSlot(slot))
+            .unwrap_or_else(|| unreachable!("binding slots are dense"));
+        if let Some(sticky) = &mut sticky {
+            sticky.set_collapsed(row, false);
+        }
+        if let Mapped::Kept(mapped) = map.map_row(row)
+            && !binding.is_mounted(mapped)
+        {
+            unmounted.push((mapped, false));
+        }
+    }
+    let mut unmounted = unmounted.into_iter().peekable();
+    let mut collapse_edits = Vec::new();
+    let mut identities = NodeMap::default();
+    for slot in 0..binding.mounted() {
+        let slot = MountedSlot(slot);
+        let row = binding
+            .row(slot)
+            .unwrap_or_else(|| unreachable!("binding slots are dense"));
+        let id = binding
+            .node(slot)
+            .unwrap_or_else(|| unreachable!("binding slots have children"));
+        identities.insert(id, row);
+        while unmounted
+            .peek()
+            .is_some_and(|(old_row, _)| old_row.0 < row.0)
+        {
+            collapse_edits.extend(unmounted.next());
+        }
+        let collapsed = props(live(tree, id)).is_some_and(|props| props.hidden);
+        if let Some(sticky) = &mut sticky {
+            sticky.set_collapsed(row, collapsed);
+        }
+        collapse_edits.push((row, collapsed));
+    }
+    collapse_edits.extend(unmounted);
+    (collapse_edits, identities)
+}
+
+impl Renderer {
+    /// Evaluates final frame geometry once, after paint's possible rehover layout.
+    /// The caller defers delivery until the surface lease and frame have ended.
+    pub(crate) fn list_requests(&mut self, tree: &Tree) -> Vec<dekto_core::Event> {
+        let mut lists: Vec<_> = self.lists.windowed.keys().copied().collect();
+        lists.sort_unstable();
+        let mut events = Vec::new();
+        for id in lists {
+            let mut ancestor = Some(live(tree, id));
+            let mut shown = true;
+            while let Some(node) = ancestor {
+                shown &= !props(node).is_some_and(|props| props.hidden);
+                ancestor = node.parent();
+            }
+            let geometry = self
+                .nodes
+                .slot(id)
+                .filter(|_| shown)
+                .map(|slot| self.list_geometry(tree, slot, self.scale.unwrap_or(1.0)));
+            let offset = main_axis(self.list_offset(id), live_axis(tree, id));
+            let focus_row = list_row_of(tree, id, self.focus.target);
+            let drag_row = self.reorder_source(id);
+            let state = self
+                .lists
+                .windowed
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("collected live windowed list"));
+            let Some(geometry) =
+                geometry.filter(|geometry| geometry.viewport > 0.0 && list_cross(*geometry) > 0.0)
+            else {
+                state.shown = false;
+                continue;
+            };
+            let viewport = f64::from(geometry.viewport);
+            if !state.shown
+                || (viewport - state.request_viewport).abs() > state.request_viewport / 2.0
+            {
+                state.last_posted = None;
+            }
+            state.shown = true;
+            state.request_viewport = viewport;
+            let pins = RequestPins {
+                focus: focus_row.and_then(|row| state.identities.get(&row).copied()),
+                drag: drag_row.and_then(|row| state.identities.get(&row).copied()),
+            };
+            let declaration = tree
+                .list_rows(id)
+                .unwrap_or_else(|| unreachable!("windowed declaration"));
+            let destination = self
+                .focus
+                .traversal
+                .filter(|traversal| traversal.list == id)
+                .map(|traversal| traversal.index);
+            let sticky = self
+                .list_indices
+                .find(id)
+                .and_then(|index| index.sticky.as_ref())
+                .map(|state| &state.index);
+            if let Some(range) =
+                state.request(geometry, offset, pins, declaration, destination, sticky)
+            {
+                events.push(dekto_core::Event {
+                    node: id,
+                    kind: dekto_core::EventKind::ListRange(range),
+                });
+            }
+        }
+        events
+    }
+
+    /// Restores each commit separately, so splice maps never need composition and
+    /// multiple commits before layout retain the same logical content.
+    pub(super) fn update_windowed(&mut self, tree: &Tree, node: NodeRef<'_>, splices: &[Splice]) {
+        let config = props(node).and_then(|props| props.list.as_deref());
+        let windowed = config.is_some_and(|config| config.windowed);
+        let was_windowed = self.lists.windowed_configs.contains(&node.id());
+        if windowed {
+            self.lists.windowed_configs.insert(node.id());
+        } else {
+            self.lists.windowed_configs.remove(&node.id());
+        }
+        if was_windowed != windowed {
+            self.reset_list_offset(node.id());
+        }
+        let Some(config) = config.filter(|config| config.windowed) else {
+            if self.lists.windowed.remove(&node.id()).is_some() {
+                self.reset_list_offset(node.id());
+            }
+            return;
+        };
+        // Fixed and measured logical rows mean different things, so switching discards
+        // every remembered extent and the offset, as a toggle does.
+        if self.lists.windowed.get(&node.id()).is_some_and(|state| {
+            measured_extent(state.config.extent) != measured_extent(config.extent)
+        }) {
+            self.lists.windowed.remove(&node.id());
+        }
+        let declaration = tree
+            .list_rows(node.id())
+            .unwrap_or_else(|| unreachable!("windowed lists have declarations"));
+        let binding = core_invariant(RunBinding::new(
+            declaration.count(),
+            declaration.mounted(),
+            node.children().map(NodeRef::id),
+        ));
+        let fresh = !self.lists.windowed.contains_key(&node.id());
+        let splices = if fresh { &[] } else { splices };
+        let mut state = self.lists.windowed.remove(&node.id()).unwrap_or_else(|| {
+            self.reset_list_offset(node.id());
+            Windowed::new(WindowedConfig::from(config), declaration.count())
+        });
+        debug_assert_eq!(
+            measured_extent(state.config.extent),
+            measured_extent(config.extent)
+        );
+        if state.config != WindowedConfig::from(config) {
+            state.last_posted = None;
+            state.config = WindowedConfig::from(config);
+        }
+        if state.axis != config.axis {
+            self.reset_list_offset(node.id());
+            state.geometry = None;
+            state.direction = 0;
+            state.axis = config.axis;
+            // Remembered extents were measured along the old axis; as v17 resets every
+            // hint on an axis patch, every logical row takes the estimate again. Other
+            // constraint changes (cross size, scale, inherited text) keep them as hints:
+            // they invalidate mounted rows only, which remeasure under the anchor.
+            state.rows = core_invariant(LogicalRows::new(state.rows.count(), config.extent.get()));
+        }
+        let map = core_invariant(state.rows.splice_map(splices));
+        let sticky = self
+            .list_indices
+            .find_mut(node.id())
+            .and_then(|index| index.sticky.as_mut())
+            .map(|state| &mut state.index);
+        let (collapse_edits, identities) = rebind(tree, &state.binding, &binding, &map, sticky);
+        let estimate = config.extent.get();
+        let offset = main_axis(self.list_offset(node.id()), config.axis);
+        // Every commit (range answers, hides and unhides, estimate patches, splices)
+        // edits the rows in place, and the restore reads what it needs from the old
+        // rows before the edits apply. A copy of the index would cost O(C) with two
+        // allocations per Dense chunk, twice what `apply`'s rebuild of a splice costs.
+        let restored = if let Some(geometry) = state.geometry {
+            let position = Position::capture(&state.rows, geometry, offset);
+            Some((
+                geometry,
+                core_invariant(position.restore_edited(
+                    &mut state.rows,
+                    geometry,
+                    &map,
+                    &collapse_edits,
+                    estimate,
+                    Shape::of(config.outline),
+                )),
+            ))
+        } else {
+            core_invariant(state.rows.edit(&map, &collapse_edits, estimate));
+            None
+        };
+        debug_assert_eq!(state.rows.count(), declaration.count());
+        if let Some((geometry, restored)) = restored {
+            self.place_windowed_offset(
+                node.id(),
+                config.axis,
+                &state.rows,
+                geometry,
+                restored.offset,
+            );
+        }
+        state.binding = binding;
+        state.identities = identities;
+        self.lists.windowed.insert(node.id(), state);
+    }
+
+    fn reset_list_offset(&mut self, id: NodeId) {
+        self.lists.restores.remove(&id);
+        self.lists.presented.remove(&id);
+        if let Some(scroll) = self
+            .nodes
+            .slot(id)
+            .and_then(|slot| self.nodes.get_mut(slot).scroll.as_deref_mut())
+        {
+            scroll.place_logical(LogicalAxes::ZERO);
+        }
+        if let Some(scroll) = self.dormant_scroll.get_mut(&id) {
+            scroll.place_logical(LogicalAxes::ZERO);
+        }
+    }
+
+    pub(super) fn place_windowed_offset(
+        &mut self,
+        id: NodeId,
+        axis: ListAxis,
+        rows: &LogicalRows,
+        geometry: anchor::Geometry,
+        offset: f64,
+    ) {
+        let max = (rows.total(geometry.gap, geometry.padding_start, geometry.padding_end)
+            - geometry.viewport)
+            .max(0.0);
+        let scroll = if let Some(slot) = self.nodes.slot(id) {
+            self.nodes.get_mut(slot).scroll.as_deref_mut()
+        } else {
+            self.dormant_scroll.get_mut(&id).map(Box::as_mut)
+        };
+        if let Some(scroll) = scroll {
+            scroll.clamp_logical(along(axis, max));
+            scroll.place_logical(along(axis, offset));
+        }
+    }
+}

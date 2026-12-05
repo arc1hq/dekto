@@ -2,9 +2,9 @@
 
 The native List: windowing, row placement and its per-pass memo, programmatic
 scrolling, commit-path hashing, content coordinates, the logical-row store and anchor
-restore. It lives in `retained/list.rs`
-(`Renderer::layout_list`, `PlacementMemo`, `RowWorkBudget`,
-`Renderer::place_list_scroll`), `retained/list_logical.rs` (`LogicalRows`) and
+restore. It lives in `retained/list.rs` and its modules in `retained/list/`
+(`pass.rs`: `Renderer::layout_list`; `admission.rs`: `PlacementMemo`, `RowWorkBudget`;
+`scroll.rs`: `Renderer::place_list_scroll`), `retained/list_logical.rs` (`LogicalRows`) and
 `retained/list_index.rs` (`RowIndex`). Why JS mounts only rows near the viewport:
 [LIST-WINDOW](../../decisions/LIST-WINDOW.md). Related: [sticky](sticky.md), [list selection](list-selection.md),
 [scroll indicator](scroll-indicator.md).

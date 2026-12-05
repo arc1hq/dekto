@@ -868,7 +868,7 @@ export function checkGpuiFreeModules(repo) {
       const code = rustCode(repo.read(path));
       for (const match of code.matchAll(GPUI_IN_SOURCE)) {
         result.errors.push(
-          `${path}:${lineAt(code, match.index)}: ${match[0].trim()} names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs`,
+          `${path}:${lineAt(code, match.index)}: ${match[0].trim()} names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from the list module`,
         );
       }
     }

@@ -858,8 +858,8 @@ describe("GPUI-free list modules", () => {
         "fn edge(_: gpui::Bounds<f32>) {}\n",
     });
     expect(checkGpuiFreeModules(repo).errors).toEqual([
-      "crates/dekto-gpui/src/retained/list_anchor/tests.rs:1: gpui:: names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs",
-      `${index}:2: use gpui names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from list.rs`,
+      "crates/dekto-gpui/src/retained/list_anchor/tests.rs:1: gpui:: names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from the list module",
+      `${index}:2: use gpui names GPUI in list math that must stay engine-free (GPUI_FREE_MODULES in scripts/check-repo.mjs); pass the values in from the list module`,
     ]);
   });
 

@@ -2,6 +2,8 @@
     clippy::float_cmp,
     reason = "geometry expectations use exact dyadic/whole-point inputs"
 )]
+use super::admission::{MAX_ADMITTED_ROWS, ROW_COMPUTATIONS_PER_FRAME};
+use super::measured::prioritize_measured_pin;
 use super::*;
 use crate::application::Surface;
 use crate::tests::{OpenActive, id};
@@ -10,6 +12,7 @@ use dekto_core::{
     ListRowMetadata, ListRowsRequest, ListRun, NonNegative, Op, Patch, Props, PropsPatch, Style,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::collections::HashSet;
 use std::{error::Error, rc::Rc};
 
 type TestResult = Result<(), Box<dyn Error>>;

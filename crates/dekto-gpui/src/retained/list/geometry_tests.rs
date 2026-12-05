@@ -3,7 +3,10 @@
     reason = "expected values are short dyadic sums, so float equality is exact by design"
 )]
 use super::super::list_logical::{LogicalRow, LogicalRows, LogicalRowsError};
+use super::geometry::{ListGeometry, row_extent, row_start};
+use super::sticky::sticky_placement;
 use super::*;
+use crate::retained::layout;
 
 const GAP: f64 = 4.0;
 const PADDING: f32 = 8.0;

@@ -1,5 +1,8 @@
+use super::geometry::ListGeometry;
+use super::windowed_measured::surface_remembered_bytes;
 use super::*;
 use crate::application::Surface;
+use crate::retained::Renderer;
 use crate::tests::{OpenActive, id};
 use dekto_core::{
     Batch, EstimatedItemExtent, Kind, Length, ListConfig, ListExtent, ListMetadata,

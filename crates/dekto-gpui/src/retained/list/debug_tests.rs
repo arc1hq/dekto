@@ -1,6 +1,11 @@
 //! Test-only accessors for list state, and the named-field values they return.
 
+use super::admission::CandidateOrderWork;
+use super::fixed::WINDOW_SPANS;
+use super::windowed_measured::SURFACE_CAP;
 use super::*;
+use crate::retained::Renderer;
+use std::collections::HashSet;
 
 /// The pending reveal target and the completed one whose row is still held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,14 @@ pub(crate) struct LogicalRowState {
 }
 
 impl Renderer {
+    /// Length of the visibility undo log of list `id`'s pending anchor restore.
+    pub(crate) fn pending_visibility_edits(&self, id: NodeId) -> Option<usize> {
+        self.lists
+            .restores
+            .get(&id)
+            .map(super::restore::Restore::visibility_edits)
+    }
+
     /// Takes the span-walk work since the preceding call on this test thread.
     pub(crate) fn take_windowed_span_work() -> usize {
         WINDOW_SPANS.with(|work| work.replace(0))

@@ -1,10 +1,13 @@
 //! Storage of the renderer's list state: the row indices and the per-list maps that only
-//! list code writes. The list algorithms stay in `list.rs`; this file only owns the
+//! list code writes. The list algorithms live in the other `list` modules; this file only owns the
 //! containers and the lookups whose invariants every caller shares.
 
 #[cfg(any(test, feature = "test-support"))]
 use super::MeasurementCounters;
-use super::{PlacementMemo, Presented, Restore, RowIndex, RowWorkBudget, Windowed};
+use super::RowIndex;
+use super::admission::{PlacementMemo, RowWorkBudget};
+use super::restore::{Presented, Restore};
+use super::windowed::Windowed;
 use dekto_core::{NodeId, NodeMap, NodeSet};
 use std::collections::{HashMap, HashSet};
 

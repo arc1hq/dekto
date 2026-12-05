@@ -4,8 +4,8 @@ A List with row metadata (`stickyHeaderIndices` in `packages/dekto/src/list.ts`,
 `ListMetadata`) pins the governing section header at the leading edge and pushes it up
 when the next section arrives. The interval index is `retained/list_sticky.rs`
 (`StickyIndex`, `StickyState`, `StickyPlacement`, `sticky_origin`); selection and reveal
-are in `retained/list.rs` (`sticky_placement`, `Renderer::sticky_reveal`,
-`Renderer::sticky_aligned`), paint in `retained/paint/sticky.rs` (`queue_sticky`,
+are in `retained/list/sticky.rs` (`sticky_placement`, `Renderer::sticky_reveal`) and
+`retained/list/scroll.rs` (`Renderer::sticky_aligned`), paint in `retained/paint/sticky.rs` (`queue_sticky`,
 `record_sticky`), input in `retained/hit.rs` (`HitIndex::occlude_sticky`), accessibility
 in `retained/a11y/lists.rs`. Budgets and the placement memo: [list](list.md).
 
