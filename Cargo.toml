@@ -126,6 +126,16 @@ collection_is_never_read = "deny"
 format_push_string = "deny"
 set_contains_or_insert = "deny"
 
+# Debug and test builds keep line tables only: backtraces and debuggers still show file and
+# line for every frame, dependencies included, but not local variables (build with
+# CARGO_PROFILE_DEV_DEBUG=true for those). With full debug info each linked test binary
+# carried about 750 MB of DWARF. The linker barely notices (the counter example links in
+# 1.2 s against 0.9 s), but a caching rustc wrapper that runs dsymutil and stores a dSYM
+# for every binary took 7.8 s against 3.2 s per binary, and an edit to dekto-core relinks
+# 27. The test profile inherits this; release profiles do not.
+[profile.dev]
+debug = "line-tables-only"
+
 # The model-based property test walks wide trees thousands of times; unoptimised it
 # takes 40 s. Optimise only the crates on that path so other test builds stay fast.
 [profile.test.package.dekto-core]
