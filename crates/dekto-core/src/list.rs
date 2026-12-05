@@ -286,17 +286,17 @@ pub const MAX_BATCH_LIST_METADATA_ENTRIES: usize = 262_144;
 /// Maximum sparse metadata entries retained across all live lists.
 pub const MAX_TOTAL_LIST_METADATA_ENTRIES: usize = 262_144;
 
-/// Classification of a logical row; unspecified rows are ordinary items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ListRowKind {
-    /// Ordinary item, explicitly present only when sticky.
-    Item,
-    /// Section boundary, optionally sticky.
-    Header,
-    /// Non-item content which cannot stick.
-    Decoration,
+wire_enum! {
+    /// Classification of a logical row; unspecified rows are ordinary items.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ListRowKind {
+        /// Ordinary item, explicitly present only when sticky.
+        Item = "item",
+        /// Section boundary, optionally sticky.
+        Header = "header",
+        /// Non-item content which cannot stick.
+        Decoration = "decoration",
+    }
 }
 
 /// Compact validated metadata for one logical row.
@@ -390,27 +390,27 @@ impl ListMetadata {
 /// Maximum canonical ranges in one selection snapshot or request.
 pub const MAX_SELECTION_RANGES: usize = 4096;
 
-/// Native list selection cardinality policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum SelectionMode {
-    /// At most one row.
-    Single,
-    /// Any bounded canonical set of rows.
-    Multiple,
+wire_enum! {
+    /// Native list selection cardinality policy.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SelectionMode {
+        /// At most one row.
+        Single = "single",
+        /// Any bounded canonical set of rows.
+        Multiple = "multiple",
+    }
 }
 
-/// Native highlight policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum SelectionHighlight {
-    /// Paint the platform selection highlight.
-    #[default]
-    Native,
-    /// Suppress the native highlight.
-    None,
+wire_enum! {
+    /// Native highlight policy.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum SelectionHighlight {
+        /// Paint the platform selection highlight.
+        #[default]
+        Native = "native",
+        /// Suppress the native highlight.
+        None = "none",
+    }
 }
 
 /// Exact selection declaration; omitted fields use native defaults.

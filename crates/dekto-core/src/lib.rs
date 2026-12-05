@@ -1,4 +1,8 @@
 //! Owned engine-independent protocol, validated values and transactional retained tree.
+// First, so `wire_enum!` is in textual scope for every module below.
+#[macro_use]
+mod wire_enum;
+
 pub mod civil;
 
 pub mod editing;
@@ -107,6 +111,8 @@ pub use toolbar::{
 pub use tree::*;
 
 pub use values::*;
+
+pub use wire_enum::WireEnum;
 
 /// Wire version required at startup and on every commit.
 pub const PROTOCOL_VERSION: u32 = 64;

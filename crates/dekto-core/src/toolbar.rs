@@ -21,20 +21,20 @@ pub const MAX_TOOLBAR_OVERFLOW_ITEMS: usize = 255;
 // A literal, so the TypeScript pin can read it; tied to the bar cap here.
 const _: () = assert!(MAX_TOOLBAR_OVERFLOW_ITEMS + 1 == MAX_TOOLBAR_CHILDREN);
 
-/// Which items leave a crowded bar first, as `NSToolbarItem.visibilityPriority` orders
-/// them: every `Low` item before any `Standard` one, and `High` items last. Within one
-/// priority the trailing item leaves first. `Standard` when the wire omits it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ToolbarPriority {
-    /// Leaves before every standard item.
-    Low,
-    /// The default.
-    #[default]
-    Standard,
-    /// Leaves after every standard item.
-    High,
+wire_enum! {
+    /// Which items leave a crowded bar first, as `NSToolbarItem.visibilityPriority` orders
+    /// them: every `Low` item before any `Standard` one, and `High` items last. Within one
+    /// priority the trailing item leaves first. `Standard` when the wire omits it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+    pub enum ToolbarPriority {
+        /// Leaves before every standard item.
+        Low = "low",
+        /// The default.
+        #[default]
+        Standard = "standard",
+        /// Leaves after every standard item.
+        High = "high",
+    }
 }
 
 /// View-only `toolbar` declaration: the View's role in an overflowing toolbar. On the

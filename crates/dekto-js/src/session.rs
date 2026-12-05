@@ -708,11 +708,7 @@ fn service_decode(
         if present != 7 {
             return Err(invalid());
         }
-        let op = match op.as_str() {
-            "open_url" => LinkOperation::OpenUrl,
-            "can_open_url" => LinkOperation::CanOpenUrl,
-            _ => return Err(invalid()),
-        };
+        let op = <LinkOperation as dekto_core::WireEnum>::from_wire(&op).ok_or_else(invalid)?;
         let url = service_string(
             object.get("url").map_err(|_| invalid())?,
             dekto_core::MAX_URL_BYTES,

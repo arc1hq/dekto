@@ -3,68 +3,45 @@ use crate::NodeId;
 #[cfg(feature = "serde")]
 mod wire;
 
-/// Closed resource budget catalogue, encoded with stable snake-case codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Resource {
-    /// Entries in one list metadata table.
-    ListMetadataEntries,
-    /// Submitted metadata entries, including replacements.
-    BatchListMetadataEntries,
-    /// Retained metadata entry budget.
-    TotalListMetadataEntries,
-    /// Bytes in one image source.
-    ImageBytes,
-    /// Source bytes carried by a batch.
-    BatchImageBytes,
-    /// Source bytes retained in the tree.
-    TotalImageBytes,
-    /// Root-relative nesting depth.
-    Depth,
-    /// Retained nodes.
-    Nodes,
-    /// Operations in a commit.
-    Ops,
-    /// Bytes in one raw string.
-    TextBytes,
-    /// Retained raw bytes.
-    TotalTextBytes,
-    /// Raw bytes carried by a commit.
-    BatchTextBytes,
-    /// Children of one split View.
-    SplitPanes,
-    /// Children of one toolbar bar View (v58).
-    ToolbarChildren,
-}
-
-impl Resource {
-    /// The resource's stable snake-case code, the one its `Display` writes and the
-    /// wire carries.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ListMetadataEntries => "list_metadata_entries",
-            Self::BatchListMetadataEntries => "batch_list_metadata_entries",
-            Self::TotalListMetadataEntries => "total_list_metadata_entries",
-            Self::ImageBytes => "image_bytes",
-            Self::BatchImageBytes => "batch_image_bytes",
-            Self::TotalImageBytes => "total_image_bytes",
-            Self::Depth => "depth",
-            Self::Nodes => "nodes",
-            Self::Ops => "ops",
-            Self::TextBytes => "text_bytes",
-            Self::TotalTextBytes => "total_text_bytes",
-            Self::BatchTextBytes => "batch_text_bytes",
-            Self::SplitPanes => "split_panes",
-            Self::ToolbarChildren => "toolbar_children",
-        }
+wire_enum! {
+    /// Closed resource budget catalogue, encoded with stable snake-case codes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Resource {
+        /// Entries in one list metadata table.
+        ListMetadataEntries = "list_metadata_entries",
+        /// Submitted metadata entries, including replacements.
+        BatchListMetadataEntries = "batch_list_metadata_entries",
+        /// Retained metadata entry budget.
+        TotalListMetadataEntries = "total_list_metadata_entries",
+        /// Bytes in one image source.
+        ImageBytes = "image_bytes",
+        /// Source bytes carried by a batch.
+        BatchImageBytes = "batch_image_bytes",
+        /// Source bytes retained in the tree.
+        TotalImageBytes = "total_image_bytes",
+        /// Root-relative nesting depth.
+        Depth = "depth",
+        /// Retained nodes.
+        Nodes = "nodes",
+        /// Operations in a commit.
+        Ops = "ops",
+        /// Bytes in one raw string.
+        TextBytes = "text_bytes",
+        /// Retained raw bytes.
+        TotalTextBytes = "total_text_bytes",
+        /// Raw bytes carried by a commit.
+        BatchTextBytes = "batch_text_bytes",
+        /// Children of one split View.
+        SplitPanes = "split_panes",
+        /// Children of one toolbar bar View (v58).
+        ToolbarChildren = "toolbar_children",
     }
 }
 
+/// Writes the resource's wire spelling.
 impl std::fmt::Display for Resource {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
+        formatter.write_str(crate::WireEnum::as_wire(*self))
     }
 }
 

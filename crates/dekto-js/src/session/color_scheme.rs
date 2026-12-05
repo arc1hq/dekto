@@ -5,7 +5,7 @@
 
 use std::{cell::Cell, rc::Weak};
 
-use dekto_core::ColorScheme;
+use dekto_core::{ColorScheme, WireEnum};
 use rquickjs::{Ctx, Exception, Function, Value};
 
 use super::{ServiceKeys, Session, service_string};
@@ -23,10 +23,8 @@ const NOT_A_SCHEME: &str = r#"setColorScheme requires "light", "dark" or "unspec
 fn requested(value: Value<'_>, keys: &ServiceKeys) -> Result<Option<ColorScheme>, NotAScheme> {
     let name = service_string(value, LONGEST_NAME, keys).map_err(|_| NotAScheme)?;
     match name.as_str() {
-        "light" => Ok(Some(ColorScheme::Light)),
-        "dark" => Ok(Some(ColorScheme::Dark)),
         "unspecified" => Ok(None),
-        _ => Err(NotAScheme),
+        name => ColorScheme::from_wire(name).map(Some).ok_or(NotAScheme),
     }
 }
 

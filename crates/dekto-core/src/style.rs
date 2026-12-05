@@ -6,221 +6,221 @@ use crate::{
 #[cfg(feature = "serde")]
 mod wire;
 
-/// Native transition curves; these are not CSS cubic-bezier curves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum TransitionEasing {
-    /// Constant speed.
-    Linear,
-    /// Quadratic acceleration.
-    EaseIn,
-    /// Quintic deceleration.
-    EaseOut,
-    /// Quadratic acceleration and deceleration; the protocol default.
-    #[default]
-    EaseInOut,
+wire_enum! {
+    /// Native transition curves; these are not CSS cubic-bezier curves.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum TransitionEasing {
+        /// Constant speed.
+        Linear = "linear",
+        /// Quadratic acceleration.
+        EaseIn = "ease_in",
+        /// Quintic deceleration.
+        EaseOut = "ease_out",
+        /// Quadratic acceleration and deceleration; the protocol default.
+        #[default]
+        EaseInOut = "ease_in_out",
+    }
 }
 
-/// Flex main-axis orientation.
-#[derive(Debug, Clone, PartialEq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Direction {
-    /// Lay children along the horizontal main axis.
-    Row,
-    /// Lay children along the vertical main axis.
-    Column,
+wire_enum! {
+    /// Flex main-axis orientation.
+    #[derive(Debug, Clone, PartialEq, Copy)]
+    pub enum Direction {
+        /// Lay children along the horizontal main axis.
+        Row = "row",
+        /// Lay children along the vertical main axis.
+        Column = "column",
+    }
 }
 
-/// Flex main-axis free-space distribution.
-#[derive(Debug, Clone, PartialEq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Justify {
-    /// Align to the leading edge of the relevant axis.
-    Start,
-    /// Center on the relevant axis.
-    Center,
-    /// Align to the trailing edge of the relevant axis.
-    End,
-    /// Distribute free space between items.
-    SpaceBetween,
-    /// Distribute space around items with half space at edges.
-    SpaceAround,
-    /// Distribute equal space between items and at edges.
-    SpaceEvenly,
+wire_enum! {
+    /// Flex main-axis free-space distribution.
+    #[derive(Debug, Clone, PartialEq, Copy)]
+    pub enum Justify {
+        /// Align to the leading edge of the relevant axis.
+        Start = "start",
+        /// Center on the relevant axis.
+        Center = "center",
+        /// Align to the trailing edge of the relevant axis.
+        End = "end",
+        /// Distribute free space between items.
+        SpaceBetween = "space_between",
+        /// Distribute space around items with half space at edges.
+        SpaceAround = "space_around",
+        /// Distribute equal space between items and at edges.
+        SpaceEvenly = "space_evenly",
+    }
 }
 
-/// Flex cross-axis alignment.
-#[derive(Debug, Clone, PartialEq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Align {
-    /// Align to the leading edge of the relevant axis.
-    Start,
-    /// Center on the relevant axis.
-    Center,
-    /// Align to the trailing edge of the relevant axis.
-    End,
-    /// Stretch auto-sized items across the cross axis.
-    Stretch,
+wire_enum! {
+    /// Flex cross-axis alignment.
+    #[derive(Debug, Clone, PartialEq, Copy)]
+    pub enum Align {
+        /// Align to the leading edge of the relevant axis.
+        Start = "start",
+        /// Center on the relevant axis.
+        Center = "center",
+        /// Align to the trailing edge of the relevant axis.
+        End = "end",
+        /// Stretch auto-sized items across the cross axis.
+        Stretch = "stretch",
+    }
 }
 
-/// Whether a container lays its children on one line or breaks them onto more.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FlexWrap {
-    /// Every child on one line, which may overflow the container.
-    NoWrap,
-    /// A child that would overflow the main axis starts a new line after the last one.
-    Wrap,
+wire_enum! {
+    /// Whether a container lays its children on one line or breaks them onto more.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum FlexWrap {
+        /// Every child on one line, which may overflow the container.
+        NoWrap = "no_wrap",
+        /// A child that would overflow the main axis starts a new line after the last one.
+        Wrap = "wrap",
+    }
 }
 
-/// How a wrapping container distributes its lines along its cross axis. Only a
-/// container that wraps and whose cross size leaves room beyond its lines (a declared,
-/// minimum or stretched size) has free cross space to distribute, so every other
-/// container lays out the same whatever it declares.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum AlignContent {
-    /// Pack the lines at the cross start.
-    Start,
-    /// Center the lines on the cross axis.
-    Center,
-    /// Pack the lines at the cross end.
-    End,
-    /// Share the free cross space between the lines, which grow by equal amounts.
-    Stretch,
-    /// Distribute the free space between the lines, none before the first or after the last.
-    SpaceBetween,
-    /// Distribute the free space around the lines, half a share before the first and after the last.
-    SpaceAround,
-    /// Distribute the free space in equal shares between the lines and at both ends.
-    SpaceEvenly,
+wire_enum! {
+    /// How a wrapping container distributes its lines along its cross axis. Only a
+    /// container that wraps and whose cross size leaves room beyond its lines (a declared,
+    /// minimum or stretched size) has free cross space to distribute, so every other
+    /// container lays out the same whatever it declares.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum AlignContent {
+        /// Pack the lines at the cross start.
+        Start = "start",
+        /// Center the lines on the cross axis.
+        Center = "center",
+        /// Pack the lines at the cross end.
+        End = "end",
+        /// Share the free cross space between the lines, which grow by equal amounts.
+        Stretch = "stretch",
+        /// Distribute the free space between the lines, none before the first or after the last.
+        SpaceBetween = "space_between",
+        /// Distribute the free space around the lines, half a share before the first and after the last.
+        SpaceAround = "space_around",
+        /// Distribute the free space in equal shares between the lines and at both ends.
+        SpaceEvenly = "space_evenly",
+    }
 }
 
-/// One flex item's cross-axis alignment, overriding its parent's `align`.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum AlignSelf {
-    /// The parent's `align`, as if the field were unset.
-    Auto,
-    /// Align to the leading edge of the cross axis.
-    Start,
-    /// Center on the cross axis.
-    Center,
-    /// Align to the trailing edge of the cross axis.
-    End,
-    /// Stretch across the line when the item's cross size is auto.
-    Stretch,
+wire_enum! {
+    /// One flex item's cross-axis alignment, overriding its parent's `align`.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum AlignSelf {
+        /// The parent's `align`, as if the field were unset.
+        Auto = "auto",
+        /// Align to the leading edge of the cross axis.
+        Start = "start",
+        /// Center on the cross axis.
+        Center = "center",
+        /// Align to the trailing edge of the cross axis.
+        End = "end",
+        /// Stretch across the line when the item's cross size is auto.
+        Stretch = "stretch",
+    }
 }
 
-/// Paragraph inline text alignment.
-#[derive(Debug, Clone, PartialEq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum TextAlign {
-    /// Align to the leading edge of the relevant axis.
-    Start,
-    /// Center on the relevant axis.
-    Center,
-    /// Align to the trailing edge of the relevant axis.
-    End,
+wire_enum! {
+    /// Paragraph inline text alignment.
+    #[derive(Debug, Clone, PartialEq, Copy)]
+    pub enum TextAlign {
+        /// Align to the leading edge of the relevant axis.
+        Start = "start",
+        /// Center on the relevant axis.
+        Center = "center",
+        /// Align to the trailing edge of the relevant axis.
+        End = "end",
+    }
 }
 
-/// Whether a `View` clips the painting and hit testing of its descendants.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Overflow {
-    /// Descendants paint and receive input outside the view's box.
-    Visible,
-    /// Descendants are clipped to the view's padding box.
-    Hidden,
+wire_enum! {
+    /// Whether a `View` clips the painting and hit testing of its descendants.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum Overflow {
+        /// Descendants paint and receive input outside the view's box.
+        Visible = "visible",
+        /// Descendants are clipped to the view's padding box.
+        Hidden = "hidden",
+    }
 }
 
-/// Pointer cursor shown while the pointer is over a node or its descendants.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Cursor {
-    /// The platform's ordinary arrow.
-    Default,
-    /// A pointing hand, conventional for links and buttons.
-    Pointer,
-    /// A text-selection I-beam.
-    Text,
+wire_enum! {
+    /// Pointer cursor shown while the pointer is over a node or its descendants.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum Cursor {
+        /// The platform's ordinary arrow.
+        Default = "default",
+        /// A pointing hand, conventional for links and buttons.
+        Pointer = "pointer",
+        /// A text-selection I-beam.
+        Text = "text",
+    }
 }
 
-/// Portable text weight choices.
-#[derive(Debug, Clone, PartialEq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FontWeight {
-    /// Normal text weight (400).
-    Normal,
-    /// Medium text weight (500).
-    Medium,
-    /// Semibold text weight (600).
-    Semibold,
-    /// Bold text weight (700).
-    Bold,
+wire_enum! {
+    /// Portable text weight choices.
+    #[derive(Debug, Clone, PartialEq, Copy)]
+    pub enum FontWeight {
+        /// Normal text weight (400).
+        Normal = "normal",
+        /// Medium text weight (500).
+        Medium = "medium",
+        /// Semibold text weight (600).
+        Semibold = "semibold",
+        /// Bold text weight (700).
+        Bold = "bold",
+    }
 }
 
-/// Generic text families. A font name never reaches the wire, so a bundle cannot
-/// name a font the host lacks.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FontFamily {
-    /// The platform's proportional UI font.
-    System,
-    /// The platform's monospaced UI font, every glyph one advance wide.
-    Monospace,
+wire_enum! {
+    /// Generic text families. A font name never reaches the wire, so a bundle cannot
+    /// name a font the host lacks.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum FontFamily {
+        /// The platform's proportional UI font.
+        System = "system",
+        /// The platform's monospaced UI font, every glyph one advance wide.
+        Monospace = "monospace",
+    }
 }
 
-/// Whether text takes the upright or the italic face of its family. There is no
-/// oblique: React Native has none.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FontStyle {
-    /// The upright face.
-    Normal,
-    /// The family's italic face at the same weight.
-    Italic,
+wire_enum! {
+    /// Whether text takes the upright or the italic face of its family. There is no
+    /// oblique: React Native has none.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum FontStyle {
+        /// The upright face.
+        Normal = "normal",
+        /// The family's italic face at the same weight.
+        Italic = "italic",
+    }
 }
 
-/// How wide the family's digits are. React Native names these `fontVariant` members
-/// `proportional-nums` and `tabular-nums`; no other member reaches the wire.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FontNumericSpacing {
-    /// The family's own digit advances, the default.
-    Proportional,
-    /// Every digit one advance wide (OpenType `tnum`), so columns of figures align.
-    Tabular,
+wire_enum! {
+    /// How wide the family's digits are. React Native names these `fontVariant` members
+    /// `proportional-nums` and `tabular-nums`; no other member reaches the wire.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum FontNumericSpacing {
+        /// The family's own digit advances, the default.
+        Proportional = "proportional",
+        /// Every digit one advance wide (OpenType `tnum`), so columns of figures align.
+        Tabular = "tabular",
+    }
 }
 
-/// The lines drawn across text. `None` is a value, not an absence: a nested span that
-/// declares it draws no line where its parent span draws one.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum TextDecorationLine {
-    /// No line, even where an enclosing span draws one.
-    None,
-    /// A line under the text.
-    Underline,
-    /// A line through the text.
-    LineThrough,
-    /// Both lines.
-    UnderlineLineThrough,
+wire_enum! {
+    /// The lines drawn across text. `None` is a value, not an absence: a nested span that
+    /// declares it draws no line where its parent span draws one.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum TextDecorationLine {
+        /// No line, even where an enclosing span draws one.
+        None = "none",
+        /// A line under the text.
+        Underline = "underline",
+        /// A line through the text.
+        LineThrough = "line_through",
+        /// Both lines.
+        UnderlineLineThrough = "underline_line_through",
+    }
 }
 
 /// Dimensions use points, finite nonnegative percentages, or intrinsic sizing.
@@ -268,15 +268,15 @@ impl From<Finite> for MarginEdge {
     }
 }
 
-/// How a box takes part in its parent's layout.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Position {
-    /// In flow; `inset` offsets the laid-out box without moving siblings.
-    Relative,
-    /// Out of flow, placed by `inset` against the parent's padding box.
-    Absolute,
+wire_enum! {
+    /// How a box takes part in its parent's layout.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum Position {
+        /// In flow; `inset` offsets the laid-out box without moving siblings.
+        Relative = "relative",
+        /// Out of flow, placed by `inset` against the parent's padding box.
+        Absolute = "absolute",
+    }
 }
 
 /// RGBA channels in 0..=255; alpha is also an integer channel.
@@ -408,15 +408,15 @@ impl<T> From<Corners<T>> for [T; 4] {
     }
 }
 
-/// How a border's sides are stroked.
-#[derive(Debug, Clone, PartialEq, Eq, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum BorderStyle {
-    /// A continuous stroke, the default.
-    Solid,
-    /// A stroke broken into dashes.
-    Dashed,
+wire_enum! {
+    /// How a border's sides are stroked.
+    #[derive(Debug, Clone, PartialEq, Eq, Copy)]
+    pub enum BorderStyle {
+        /// A continuous stroke, the default.
+        Solid = "solid",
+        /// A stroke broken into dashes.
+        Dashed = "dashed",
+    }
 }
 
 /// One drop shadow under a box, following its border box and corner radii. JS folds

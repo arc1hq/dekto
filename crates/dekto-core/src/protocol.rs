@@ -26,37 +26,37 @@ pub enum Patch<T> {
     Set(T),
 }
 
-/// Native ellipsis placement when a paragraph has a line limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum EllipsizeMode {
-    /// Preserve the beginning and append an ellipsis.
-    #[default]
-    Tail,
-    /// Preserve both ends of a single nonselectable line.
-    Middle,
-    /// Preserve the end of a single nonselectable line.
-    Head,
-    /// Cut overflowing text without an ellipsis.
-    Clip,
+wire_enum! {
+    /// Native ellipsis placement when a paragraph has a line limit.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum EllipsizeMode {
+        /// Preserve the beginning and append an ellipsis.
+        #[default]
+        Tail = "tail",
+        /// Preserve both ends of a single nonselectable line.
+        Middle = "middle",
+        /// Preserve the end of a single nonselectable line.
+        Head = "head",
+        /// Cut overflowing text without an ellipsis.
+        Clip = "clip",
+    }
 }
 
-/// Axes along which a `View` scrolls its content. The scroll offset itself is native
-/// state owned by the renderer, never a prop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Scroll {
-    /// Not a scroll container.
-    #[default]
-    None,
-    /// Scrolls along the vertical axis only.
-    Vertical,
-    /// Scrolls along the horizontal axis only.
-    Horizontal,
-    /// Scrolls along both axes.
-    Both,
+wire_enum! {
+    /// Axes along which a `View` scrolls its content. The scroll offset itself is native
+    /// state owned by the renderer, never a prop.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum Scroll {
+        /// Not a scroll container.
+        #[default]
+        None = "none",
+        /// Scrolls along the vertical axis only.
+        Vertical = "vertical",
+        /// Scrolls along the horizontal axis only.
+        Horizontal = "horizontal",
+        /// Scrolls along both axes.
+        Both = "both",
+    }
 }
 
 impl Scroll {
@@ -73,30 +73,30 @@ impl Scroll {
     }
 }
 
-/// Axes accepted by a declared native focus group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FocusGroupOrientation {
-    /// Accept horizontal arrow keys.
-    Horizontal,
-    /// Accept vertical arrow keys.
-    Vertical,
-    /// Accept arrows on either axis.
-    #[default]
-    Both,
+wire_enum! {
+    /// Axes accepted by a declared native focus group.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum FocusGroupOrientation {
+        /// Accept horizontal arrow keys.
+        Horizontal = "horizontal",
+        /// Accept vertical arrow keys.
+        Vertical = "vertical",
+        /// Accept arrows on either axis.
+        #[default]
+        Both = "both",
+    }
 }
 
-/// Whether moving focus within a group also requests a press.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum FocusGroupActivation {
-    /// Selection requires an explicit activation.
-    #[default]
-    Manual,
-    /// Moving focus requests activation of the destination.
-    Automatic,
+wire_enum! {
+    /// Whether moving focus within a group also requests a press.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum FocusGroupActivation {
+        /// Selection requires an explicit activation.
+        #[default]
+        Manual = "manual",
+        /// Moving focus requests activation of the destination.
+        Automatic = "automatic",
+    }
 }
 
 /// Largest `columns` a grid focus group may declare (protocol v47).
@@ -846,17 +846,17 @@ pub struct Acknowledgement {
     pub version: u32,
 }
 
-/// Event classes mapped by JS to reconciler priorities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Priority {
-    /// Synchronous user activation.
-    Discrete,
-    /// Continuous input such as pointer movement.
-    Continuous,
-    /// Ordinary asynchronous updates.
-    Default,
+wire_enum! {
+    /// Event classes mapped by JS to reconciler priorities.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Priority {
+        /// Synchronous user activation.
+        Discrete = "discrete",
+        /// Continuous input such as pointer movement.
+        Continuous = "continuous",
+        /// Ordinary asynchronous updates.
+        Default = "default",
+    }
 }
 
 /// Exact modifier state carried with native key events.
@@ -972,15 +972,15 @@ pub enum EventKind {
     ToolbarOverflow(Box<crate::ToolbarOverflow>),
 }
 
-/// Input that completed a native reorder gesture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ReorderInput {
-    /// Primary-pointer gesture.
-    Pointer,
-    /// Native keyboard command.
-    Keyboard,
+wire_enum! {
+    /// Input that completed a native reorder gesture.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ReorderInput {
+        /// Primary-pointer gesture.
+        Pointer = "pointer",
+        /// Native keyboard command.
+        Keyboard = "keyboard",
+    }
 }
 
 /// Reorder outcome; the tree itself stays unchanged until JS commits.
@@ -1347,18 +1347,18 @@ pub struct Event {
     pub kind: EventKind,
 }
 
-/// Native animation of a modal layer's appearance and disappearance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum LayerAnimation {
-    /// Appear and disappear in one frame.
-    #[default]
-    None,
-    /// Fade the layer in and out.
-    Fade,
-    /// Slide the layer in from and out to the bottom edge.
-    Slide,
+wire_enum! {
+    /// Native animation of a modal layer's appearance and disappearance.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum LayerAnimation {
+        /// Appear and disappear in one frame.
+        #[default]
+        None = "none",
+        /// Fade the layer in and out.
+        Fade = "fade",
+        /// Slide the layer in from and out to the bottom edge.
+        Slide = "slide",
+    }
 }
 
 /// A modal layer: native occludes everything beneath it while it is open.
@@ -1438,62 +1438,62 @@ pub struct PopoverLayer {
     pub initial_focus: PopoverInitialFocus,
 }
 
-/// Preferred side of an anchor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum PopoverSide {
-    /// Above the anchor.
-    Top,
-    /// Below the anchor.
-    #[default]
-    Bottom,
-    /// Left of the anchor.
-    Left,
-    /// Right of the anchor.
-    Right,
+wire_enum! {
+    /// Preferred side of an anchor.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum PopoverSide {
+        /// Above the anchor.
+        Top = "top",
+        /// Below the anchor.
+        #[default]
+        Bottom = "bottom",
+        /// Left of the anchor.
+        Left = "left",
+        /// Right of the anchor.
+        Right = "right",
+    }
 }
 
-/// Cross-axis alignment against the anchor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum PopoverAlign {
-    /// Align leading cross-axis edges.
-    #[default]
-    Start,
-    /// Center along the cross axis.
-    Center,
-    /// Align trailing cross-axis edges.
-    End,
+wire_enum! {
+    /// Cross-axis alignment against the anchor.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum PopoverAlign {
+        /// Align leading cross-axis edges.
+        #[default]
+        Start = "start",
+        /// Center along the cross axis.
+        Center = "center",
+        /// Align trailing cross-axis edges.
+        End = "end",
+    }
 }
 
-/// Native keyboard navigation policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum PopoverNavigation {
-    /// Native roving menu navigation.
-    Menu,
-    /// Passive navigation declaration; native behavior arrives in a later stage.
-    None,
-    /// Native Tab-based focus navigation.
-    #[default]
-    Tab,
+wire_enum! {
+    /// Native keyboard navigation policy.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum PopoverNavigation {
+        /// Native roving menu navigation.
+        Menu = "menu",
+        /// Passive navigation declaration; native behavior arrives in a later stage.
+        None = "none",
+        /// Native Tab-based focus navigation.
+        #[default]
+        Tab = "tab",
+    }
 }
 
-/// Item a menu-navigation popover focuses when it opens (v25).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum PopoverInitialFocus {
-    /// The menu's open rules: the first item after a keyboard open, the layer after a
-    /// pointer open.
-    #[default]
-    First,
-    /// The first focusable, shown item whose declared state is `checked: true`, after
-    /// either kind of open; the `First` rules when there is none.
-    Checked,
+wire_enum! {
+    /// Item a menu-navigation popover focuses when it opens (v25).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum PopoverInitialFocus {
+        /// The menu's open rules: the first item after a keyboard open, the layer after a
+        /// pointer open.
+        #[default]
+        First = "first",
+        /// The first focusable, shown item whose declared state is `checked: true`, after
+        /// either kind of open; the `First` rules when there is none.
+        Checked = "checked",
+    }
 }
 
 /// View-only overlay declaration. On the wire it is an object with exactly one key
@@ -1513,15 +1513,15 @@ pub enum Layer {
     Popover(PopoverLayer),
 }
 
-/// Main axis of a native fixed or measured list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ListAxis {
-    /// Rows advance downwards.
-    Vertical,
-    /// Rows advance rightwards.
-    Horizontal,
+wire_enum! {
+    /// Main axis of a native fixed or measured list.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ListAxis {
+        /// Rows advance downwards.
+        Vertical = "vertical",
+        /// Rows advance rightwards.
+        Horizontal = "horizontal",
+    }
 }
 
 /// Exactly one validated sizing mode for a native list.
@@ -1636,20 +1636,20 @@ pub struct ImageRequest {
     pub value: ImageSource,
 }
 
-/// Geometry for the later pixel painting stage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ResizeMode {
-    /// Uniform minimum scale, centered; may upscale.
-    #[default]
-    Contain,
-    /// Uniform maximum scale, centered and clipped.
-    Cover,
-    /// Nonuniform scale to fill both axes.
-    Stretch,
-    /// Center with uniform scale down only.
-    Center,
+wire_enum! {
+    /// Geometry for the later pixel painting stage.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum ResizeMode {
+        /// Uniform minimum scale, centered; may upscale.
+        #[default]
+        Contain = "contain",
+        /// Uniform maximum scale, centered and clipped.
+        Cover = "cover",
+        /// Nonuniform scale to fill both axes.
+        Stretch = "stretch",
+        /// Center with uniform scale down only.
+        Center = "center",
+    }
 }
 
 /// Image declaration; no file access or decode occurs during application.
@@ -1701,23 +1701,23 @@ impl ImagePatch {
     }
 }
 
-/// Closed, sanitized image failure catalogue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ImageErrorCode {
-    /// Native authority denied access.
-    Denied,
-    /// Source does not exist.
-    NotFound,
-    /// Source or dimensions exceed limits.
-    TooLarge,
-    /// Format is outside the allowlist.
-    UnsupportedFormat,
-    /// Malformed image data.
-    Decode,
-    /// Native admission budget exhausted.
-    ResourceLimit,
+wire_enum! {
+    /// Closed, sanitized image failure catalogue.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ImageErrorCode {
+        /// Native authority denied access.
+        Denied = "denied",
+        /// Source does not exist.
+        NotFound = "not_found",
+        /// Source or dimensions exceed limits.
+        TooLarge = "too_large",
+        /// Format is outside the allowlist.
+        UnsupportedFormat = "unsupported_format",
+        /// Malformed image data.
+        Decode = "decode",
+        /// Native admission budget exhausted.
+        ResourceLimit = "resource_limit",
+    }
 }
 
 /// Pixel dimension bounded to the loader's inclusive 1..4096 range.

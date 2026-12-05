@@ -32,15 +32,17 @@ impl AlertRequestId {
     }
 }
 
-/// Native presentation severity; critical does not imply destructive buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AlertLevel {
-    /// Informational sheet.
-    Info,
-    /// Warning sheet.
-    Warning,
-    /// Critical sheet.
-    Critical,
+wire_enum! {
+    /// Native presentation severity; critical does not imply destructive buttons.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum AlertLevel {
+        /// Informational sheet.
+        Info = "info",
+        /// Warning sheet.
+        Warning = "warning",
+        /// Critical sheet.
+        Critical = "critical",
+    }
 }
 
 /// Supported native button styles.

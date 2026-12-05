@@ -6,81 +6,81 @@ pub(crate) mod wire;
 /// Maximum UTF-8 bytes of one accessibility label, hint, tooltip or value text.
 pub const MAX_ACCESSIBILITY_TEXT_BYTES: usize = 4096;
 
-/// Closed catalogue of declared accessibility roles. Wire names are lowercase.
-///
-/// `None` is not the same as an absent role: it removes a node that would otherwise
-/// get an implicit role from the published tree, re-parenting its semantic children.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
-pub enum AccessibilityRole {
-    /// Transparent: not published even where an implicit role would apply.
-    None,
-    /// Activatable control.
-    Button,
-    /// Navigation target.
-    Link,
-    /// Static text.
-    Text,
-    /// Section heading.
-    Header,
-    /// Graphic.
-    Image,
-    /// Two- or three-state check box; see `AccessibilityState::checked`.
-    CheckBox,
-    /// On/off switch.
-    Switch,
-    /// One choice of a radio group.
-    Radio,
-    /// Container of radio buttons.
-    RadioGroup,
-    /// One tab of a tab list.
-    Tab,
-    /// Container of tabs.
-    TabList,
-    /// Content panel associated with a tab.
-    TabPanel,
-    /// Container of list items.
-    List,
-    /// Menu container.
-    Menu,
-    /// One menu entry.
-    MenuItem,
-    /// A menu entry that toggles; see `AccessibilityState::checked` (v24).
-    MenuItemCheckBox,
-    /// One choice of a group of menu entries; see `AccessibilityState::checked` (v24).
-    MenuItemRadio,
-    /// Container of tool controls.
-    Toolbar,
-    /// Important, time-sensitive message.
-    Alert,
-    /// Editable text field. `TextInput` publishes this role natively without it.
-    TextBox,
-    /// Search field; only valid on `TextInput` (v35).
-    SearchBox,
-    /// Dialog window content, such as the root View of a modal layer.
-    Dialog,
-    /// Dialog that conveys an urgent message and expects a response.
-    AlertDialog,
-    /// Closed control that opens a list of choices and shows the chosen one as its
-    /// `value` (v25). Wire `combobox`; not an editable text field.
-    ComboBox,
-    /// Read-only progress with an optional declared numeric range (v26).
-    ProgressBar,
-    /// Two-dimensional container of cells, such as a calendar's month grid (v48).
-    /// Wire `grid`; it adds no navigation of its own.
-    Grid,
+wire_enum! {
+    /// Closed catalogue of declared accessibility roles. Wire names are lowercase.
+    ///
+    /// `None` is not the same as an absent role: it removes a node that would otherwise
+    /// get an implicit role from the published tree, re-parenting its semantic children.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum AccessibilityRole {
+        /// Transparent: not published even where an implicit role would apply.
+        None = "none",
+        /// Activatable control.
+        Button = "button",
+        /// Navigation target.
+        Link = "link",
+        /// Static text.
+        Text = "text",
+        /// Section heading.
+        Header = "header",
+        /// Graphic.
+        Image = "image",
+        /// Two- or three-state check box; see `AccessibilityState::checked`.
+        CheckBox = "checkbox",
+        /// On/off switch.
+        Switch = "switch",
+        /// One choice of a radio group.
+        Radio = "radio",
+        /// Container of radio buttons.
+        RadioGroup = "radiogroup",
+        /// One tab of a tab list.
+        Tab = "tab",
+        /// Container of tabs.
+        TabList = "tablist",
+        /// Content panel associated with a tab.
+        TabPanel = "tabpanel",
+        /// Container of list items.
+        List = "list",
+        /// Menu container.
+        Menu = "menu",
+        /// One menu entry.
+        MenuItem = "menuitem",
+        /// A menu entry that toggles; see `AccessibilityState::checked` (v24).
+        MenuItemCheckBox = "menuitemcheckbox",
+        /// One choice of a group of menu entries; see `AccessibilityState::checked` (v24).
+        MenuItemRadio = "menuitemradio",
+        /// Container of tool controls.
+        Toolbar = "toolbar",
+        /// Important, time-sensitive message.
+        Alert = "alert",
+        /// Editable text field. `TextInput` publishes this role natively without it.
+        TextBox = "textbox",
+        /// Search field; only valid on `TextInput` (v35).
+        SearchBox = "searchbox",
+        /// Dialog window content, such as the root View of a modal layer.
+        Dialog = "dialog",
+        /// Dialog that conveys an urgent message and expects a response.
+        AlertDialog = "alertdialog",
+        /// Closed control that opens a list of choices and shows the chosen one as its
+        /// `value` (v25). Wire `combobox`; not an editable text field.
+        ComboBox = "combobox",
+        /// Read-only progress with an optional declared numeric range (v26).
+        ProgressBar = "progressbar",
+        /// Two-dimensional container of cells, such as a calendar's month grid (v48).
+        /// Wire `grid`; it adds no navigation of its own.
+        Grid = "grid",
+    }
 }
 
-/// Native announcement urgency; absence means announcements are off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum AccessibilityLive {
-    /// Announce after current speech.
-    Polite,
-    /// Announce immediately.
-    Assertive,
+wire_enum! {
+    /// Native announcement urgency; absence means announcements are off.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum AccessibilityLive {
+        /// Announce after current speech.
+        Polite = "polite",
+        /// Announce immediately.
+        Assertive = "assertive",
+    }
 }
 
 /// A non-empty accessibility label, hint, tooltip or value text of at most

@@ -41,98 +41,98 @@ impl From<MenuItemToken> for u64 {
     }
 }
 
-/// Closed menu declaration validation failures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum MenuBarError {
-    /// Too many menus or items.
-    #[error("count")]
-    Count,
-    /// Submenus exceed four levels.
-    #[error("depth")]
-    Depth,
-    /// A label is empty, oversized or contains controls.
-    #[error("label")]
-    Label,
-    /// Combined labels exceed 64 KiB.
-    #[error("label_budget")]
-    LabelBudget,
-    /// A shortcut is outside the closed grammar.
-    #[error("shortcut")]
-    Shortcut,
-    /// More than 128 custom shortcuts were declared.
-    #[error("shortcut_count")]
-    ShortcutCount,
-    /// A shortcut collides with another item or native binding.
-    #[error("duplicate_shortcut")]
-    DuplicateShortcut,
-    /// An item token occurs twice.
-    #[error("duplicate_item")]
-    DuplicateItem,
+wire_enum! {
+    /// Closed menu declaration validation failures. `Display` writes the wire spelling.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MenuBarError {
+        /// Too many menus or items.
+        Count = "count",
+        /// Submenus exceed four levels.
+        Depth = "depth",
+        /// A label is empty, oversized or contains controls.
+        Label = "label",
+        /// Combined labels exceed 64 KiB.
+        LabelBudget = "label_budget",
+        /// A shortcut is outside the closed grammar.
+        Shortcut = "shortcut",
+        /// More than 128 custom shortcuts were declared.
+        ShortcutCount = "shortcut_count",
+        /// A shortcut collides with another item or native binding.
+        DuplicateShortcut = "duplicate_shortcut",
+        /// An item token occurs twice.
+        DuplicateItem = "duplicate_item",
+    }
 }
 
-/// Native menu roles have fixed labels, shortcuts and behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
-pub enum MenuRole {
-    /// Native About action.
-    About,
-    /// Native Hide action.
-    Hide,
-    /// Native `HideOthers` action.
-    HideOthers,
-    /// Native `ShowAll` action.
-    ShowAll,
-    /// Native Quit action.
-    Quit,
-    /// Native Undo action.
-    Undo,
-    /// Native Redo action.
-    Redo,
-    /// Native Cut action.
-    Cut,
-    /// Native Copy action.
-    Copy,
-    /// Native Paste action.
-    Paste,
-    /// Native `SelectAll` action.
-    SelectAll,
-    /// Native Minimize action.
-    Minimize,
-    /// Native Zoom action.
-    Zoom,
-    /// Native Close action.
-    Close,
-    /// Native Services action.
-    Services,
+impl std::fmt::Display for MenuBarError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(crate::WireEnum::as_wire(*self))
+    }
 }
 
-/// Standard menus can be positioned within a custom bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum StandardMenu {
-    /// Native editing commands.
-    Edit,
-    /// Native window commands.
-    Window,
+impl std::error::Error for MenuBarError {}
+
+wire_enum! {
+    /// Native menu roles have fixed labels, shortcuts and behavior.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MenuRole {
+        /// Native About action.
+        About = "about",
+        /// Native Hide action.
+        Hide = "hide",
+        /// Native `HideOthers` action.
+        HideOthers = "hideOthers",
+        /// Native `ShowAll` action.
+        ShowAll = "showAll",
+        /// Native Quit action.
+        Quit = "quit",
+        /// Native Undo action.
+        Undo = "undo",
+        /// Native Redo action.
+        Redo = "redo",
+        /// Native Cut action.
+        Cut = "cut",
+        /// Native Copy action.
+        Copy = "copy",
+        /// Native Paste action.
+        Paste = "paste",
+        /// Native `SelectAll` action.
+        SelectAll = "selectAll",
+        /// Native Minimize action.
+        Minimize = "minimize",
+        /// Native Zoom action.
+        Zoom = "zoom",
+        /// Native Close action.
+        Close = "close",
+        /// Native Services action.
+        Services = "services",
+    }
 }
 
-/// Shortcut modifiers in canonical cmd, ctrl, alt, shift order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum MenuModifier {
-    /// Command.
-    Cmd,
-    /// Control.
-    Ctrl,
-    /// Option/Alt.
-    Alt,
-    /// Shift.
-    Shift,
+wire_enum! {
+    /// Standard menus can be positioned within a custom bar.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StandardMenu {
+        /// Native editing commands.
+        Edit = "edit",
+        /// Native window commands.
+        Window = "window",
+    }
+}
+
+wire_enum! {
+    /// Shortcut modifiers in canonical cmd, ctrl, alt, shift order.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum MenuModifier {
+        /// Command.
+        Cmd = "cmd",
+        /// Control.
+        Ctrl = "ctrl",
+        /// Option/Alt.
+        Alt = "alt",
+        /// Shift.
+        Shift = "shift",
+    }
 }
 
 /// A shortcut validated before native binding construction.

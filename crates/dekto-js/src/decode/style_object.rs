@@ -1,16 +1,13 @@
 //! The `Style` object decoder: one fixed schema of wire keys, read in scan-list order.
-use super::style_values::{
-    align, align_content, align_self, border_style, cursor, direction, flex_wrap, font_family,
-    font_numeric_spacing, font_style, font_weight, justify, overflow, position, text_align,
-    text_decoration_line,
-};
 use super::{
     Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, fail, finite,
-    nonnegative, number, text,
+    nonnegative, number, text, variant,
 };
 use dekto_core::{
-    AspectRatio, Corners, Edges, MarginEdge, NonNegative, Opacity, Shadow, ShadowBlur,
-    ShadowOffset, SignedLength, Style, TransitionDuration, TransitionEasing,
+    Align, AlignContent, AlignSelf, AspectRatio, BorderStyle, Corners, Cursor, Direction, Edges,
+    FlexWrap, FontFamily, FontNumericSpacing, FontStyle, FontWeight, Justify, MarginEdge,
+    NonNegative, Opacity, Overflow, Position, Shadow, ShadowBlur, ShadowOffset, SignedLength,
+    Style, TextAlign, TextDecorationLine, TransitionDuration, TransitionEasing,
 };
 use rquickjs::Value;
 
@@ -68,9 +65,9 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &style::keys(self.keys))?;
         Ok(Style {
-            direction: object.optional(style::field::direction, direction)?,
-            justify: object.optional(style::field::justify, justify)?,
-            align: object.optional(style::field::align, align)?,
+            direction: object.optional(style::field::direction, variant::<Direction, 32>)?,
+            justify: object.optional(style::field::justify, variant::<Justify, 32>)?,
+            align: object.optional(style::field::align, variant::<Align, 32>)?,
             gap: object.optional(style::field::gap, nonnegative)?,
             padding: object.optional(style::field::padding, |value| self.padding(value))?,
             margin: object.optional(style::field::margin, |value| self.margin(value))?,
@@ -95,33 +92,41 @@ impl Decoder<'_> {
             border_color: object.optional(style::field::border_color, |value| self.color(value))?,
             color: object.optional(style::field::color, |value| self.color(value))?,
             opacity: object.optional(style::field::opacity, opacity)?,
-            font_weight: object.optional(style::field::font_weight, font_weight)?,
-            font_family: object.optional(style::field::font_family, font_family)?,
-            text_align: object.optional(style::field::text_align, text_align)?,
-            overflow: object.optional(style::field::overflow, overflow)?,
-            cursor: object.optional(style::field::cursor, cursor)?,
+            font_weight: object.optional(style::field::font_weight, variant::<FontWeight, 32>)?,
+            font_family: object.optional(style::field::font_family, variant::<FontFamily, 32>)?,
+            text_align: object.optional(style::field::text_align, variant::<TextAlign, 32>)?,
+            overflow: object.optional(style::field::overflow, variant::<Overflow, 32>)?,
+            cursor: object.optional(style::field::cursor, variant::<Cursor, 32>)?,
             transition_duration: object
                 .optional(style::field::transition_duration, transition_duration)?,
-            transition_easing: object
-                .optional(style::field::transition_easing, transition_easing)?,
-            position: object.optional(style::field::position, position)?,
+            transition_easing: object.optional(
+                style::field::transition_easing,
+                variant::<TransitionEasing, 32>,
+            )?,
+            position: object.optional(style::field::position, variant::<Position, 32>)?,
             inset: object.optional(style::field::inset, |value| self.inset(value))?,
-            flex_wrap: object.optional(style::field::flex_wrap, flex_wrap)?,
-            align_self: object.optional(style::field::align_self, align_self)?,
+            flex_wrap: object.optional(style::field::flex_wrap, variant::<FlexWrap, 32>)?,
+            align_self: object.optional(style::field::align_self, variant::<AlignSelf, 32>)?,
             aspect_ratio: object.optional(style::field::aspect_ratio, aspect_ratio)?,
-            align_content: object.optional(style::field::align_content, align_content)?,
+            align_content: object
+                .optional(style::field::align_content, variant::<AlignContent, 32>)?,
             row_gap: object.optional(style::field::row_gap, nonnegative)?,
             column_gap: object.optional(style::field::column_gap, nonnegative)?,
-            font_style: object.optional(style::field::font_style, font_style)?,
-            text_decoration_line: object
-                .optional(style::field::text_decoration_line, text_decoration_line)?,
+            font_style: object.optional(style::field::font_style, variant::<FontStyle, 32>)?,
+            text_decoration_line: object.optional(
+                style::field::text_decoration_line,
+                variant::<TextDecorationLine, 32>,
+            )?,
             text_decoration_color: object
                 .optional(style::field::text_decoration_color, |value| {
                     self.color(value)
                 })?,
-            font_numeric_spacing: object
-                .optional(style::field::font_numeric_spacing, font_numeric_spacing)?,
-            border_style: object.optional(style::field::border_style, border_style)?,
+            font_numeric_spacing: object.optional(
+                style::field::font_numeric_spacing,
+                variant::<FontNumericSpacing, 32>,
+            )?,
+            border_style: object
+                .optional(style::field::border_style, variant::<BorderStyle, 32>)?,
             shadow: object.optional(style::field::shadow, |value| self.shadow(value))?,
         })
     }
@@ -191,14 +196,4 @@ fn aspect_ratio(value: Value<'_>) -> Result<AspectRatio, DecodeError> {
 
 fn transition_duration(value: Value<'_>) -> Result<TransitionDuration, DecodeError> {
     TransitionDuration::new(number(value)?).map_err(|error| fail(Reason::Range(error)))
-}
-
-fn transition_easing(value: Value<'_>) -> Result<TransitionEasing, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "linear" => Ok(TransitionEasing::Linear),
-        "ease_in" => Ok(TransitionEasing::EaseIn),
-        "ease_out" => Ok(TransitionEasing::EaseOut),
-        "ease_in_out" => Ok(TransitionEasing::EaseInOut),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
 }

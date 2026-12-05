@@ -94,15 +94,15 @@ pub struct ClipboardRequest {
     pub operation: ClipboardOperation,
 }
 
-/// Exact URL operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum LinkOperation {
-    /// Submit to an OS handler.
-    OpenUrl,
-    /// Query policy and installed handler without opening.
-    CanOpenUrl,
+wire_enum! {
+    /// Exact URL operation.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum LinkOperation {
+        /// Submit to an OS handler.
+        OpenUrl = "open_url",
+        /// Query policy and installed handler without opening.
+        CanOpenUrl = "can_open_url",
+    }
 }
 
 /// Owned URL request; validation precedes OS submission. Decodes from an object only.

@@ -391,11 +391,7 @@ pub(super) fn environment<'js>(
     let object = Object::new(ctx.clone())?;
     define_own(&object, "root", snapshot.root.get())?;
     define_own(&object, "revision", snapshot.revision)?;
-    let color = snapshot.color_scheme.map(|color| match color {
-        dekto_core::ColorScheme::Light => "light",
-        dekto_core::ColorScheme::Dark => "dark",
-    });
-    match color {
+    match snapshot.color_scheme.map(dekto_core::WireEnum::as_wire) {
         Some(color) => define_own(&object, "color_scheme", color)?,
         None => define_own(&object, "color_scheme", Value::new_null(ctx.clone()))?,
     }
@@ -409,10 +405,7 @@ pub(super) fn environment<'js>(
     define_own(
         &titlebar,
         "style",
-        match snapshot.titlebar.style {
-            dekto_core::TitlebarStyle::Standard => "standard",
-            dekto_core::TitlebarStyle::Transparent => "transparent",
-        },
+        dekto_core::WireEnum::as_wire(snapshot.titlebar.style),
     )?;
     define_own(&titlebar, "height", snapshot.titlebar.height)?;
     define_own(&titlebar, "leading", snapshot.titlebar.leading)?;

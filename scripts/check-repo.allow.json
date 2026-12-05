@@ -5,7 +5,7 @@
     "crates/dekto-gpui/src/retained/list.rs": 5989,
     "crates/dekto-gpui/src/retained/list_logical.rs": 2418,
     "crates/dekto-gpui/src/retained/mod.rs": 2062,
-    "crates/dekto-js/src/decode.rs": 3664
+    "crates/dekto-js/src/decode.rs": 3558
   },
   "duplicates": ["batch", "name"],
   "notStageIds": [

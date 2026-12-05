@@ -32,6 +32,8 @@ never uses `eval`.
   configuration keys of docs/dev.md to the code of both languages, read as text.
 - A Rust limit that TypeScript mirrors is a named `pub const`: an inline literal has no
   declaration to read.
+- Wire enum spellings are pinned the same way, from `wire_enum!` invocations, by
+  `wire-enums.test.ts` ([WIRE-ENUMS](WIRE-ENUMS.md)).
 
 ## Why
 

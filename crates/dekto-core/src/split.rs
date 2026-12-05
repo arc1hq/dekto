@@ -168,17 +168,17 @@ impl From<SplitPriority> for u16 {
     }
 }
 
-/// Which two panes a user drag on a divider trades size between (protocol v42).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum DividerDrag {
-    /// The panes either side of the divider trade size (v35 behaviour).
-    #[default]
-    Adjacent,
-    /// The pane before the divider trades size with the split's last in-flow pane;
-    /// panes between them keep their sizes, and a drag never collapses a pane.
-    Last,
+wire_enum! {
+    /// Which two panes a user drag on a divider trades size between (protocol v42).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum DividerDrag {
+        /// The panes either side of the divider trade size (v35 behaviour).
+        #[default]
+        Adjacent = "adjacent",
+        /// The pane before the divider trades size with the split's last in-flow pane;
+        /// panes between them keep their sizes, and a drag never collapses a pane.
+        Last = "last",
+    }
 }
 
 /// View-only `split` declaration: the container lays its in-flow children along

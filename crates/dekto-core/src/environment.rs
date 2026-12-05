@@ -6,15 +6,15 @@ use std::sync::Arc;
 #[cfg(feature = "serde")]
 mod wire;
 
-/// Effective sole-window appearance; unknown is represented by `None` on snapshots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum ColorScheme {
-    /// Effective light appearance.
-    Light,
-    /// Effective dark appearance.
-    Dark,
+wire_enum! {
+    /// Effective sole-window appearance; unknown is represented by `None` on snapshots.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ColorScheme {
+        /// Effective light appearance.
+        Light = "light",
+        /// Effective dark appearance.
+        Dark = "dark",
+    }
 }
 
 /// Logical content size, device scale and fixed v31 font scale.
@@ -32,16 +32,16 @@ pub struct WindowDimensions {
     pub font_scale: f64,
 }
 
-/// Native titlebar style fixed when the window opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum TitlebarStyle {
-    /// Ordinary system titlebar outside the content viewport.
-    #[default]
-    Standard,
-    /// Content extends beneath the native window controls.
-    Transparent,
+wire_enum! {
+    /// Native titlebar style fixed when the window opens.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum TitlebarStyle {
+        /// Ordinary system titlebar outside the content viewport.
+        #[default]
+        Standard = "standard",
+        /// Content extends beneath the native window controls.
+        Transparent = "transparent",
+    }
 }
 
 /// Native titlebar metrics in finite logical points, each in 0..=2^24.

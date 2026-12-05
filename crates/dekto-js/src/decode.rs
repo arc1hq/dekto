@@ -10,27 +10,10 @@ use dekto_core::{
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 
 // Paths the host bench resolves too: it includes this file with `#[path]`.
-#[path = "decode/style_values.rs"]
-mod style_values;
-
-use style_values::direction;
-
-#[path = "decode/layer_values.rs"]
-mod layer_values;
-
-use layer_values::{
-    layer_animation, popover_align, popover_initial_focus, popover_navigation, popover_side,
-};
-
 #[path = "decode/split_values.rs"]
 mod split_values;
 
-use split_values::{divider_drag, split_priority, split_thickness};
-
-#[path = "decode/accessibility_values.rs"]
-mod accessibility_values;
-
-use accessibility_values::role;
+use split_values::{split_priority, split_thickness};
 
 /// The keys of one scan list that an object carries, one bit per key in list order.
 /// By convention decoders take single-key values only from `scan_list!`, which derives
@@ -915,6 +898,15 @@ fn text(value: Value<'_>, limit: usize) -> Result<String, DecodeError> {
     string.to_string().map_err(engine)
 }
 
+/// A `dekto_core::wire_enum!` value: a string of at most `MAX_BYTES` UTF-8 bytes that is
+/// one of `T`'s spellings. Any other string is an unknown variant; a longer one or a
+/// non-string fails as [`text()`] does.
+fn variant<T: dekto_core::WireEnum, const MAX_BYTES: usize>(
+    value: Value<'_>,
+) -> Result<T, DecodeError> {
+    T::from_wire(&text(value, MAX_BYTES)?).ok_or_else(|| fail(Reason::UnknownVariant))
+}
+
 /// An unknown field's name for its error, cut on a scalar boundary to at most 32 bytes
 /// with `…` marking the cut: every key is named, and a hostile one cannot grow the message.
 #[cold]
@@ -1237,7 +1229,10 @@ impl Decoder<'_> {
         let present = object.present;
         if present == menu_bar::standard {
             Ok(dekto_core::Menu::Standard {
-                standard: object.required(menu_bar::field::standard, standard_menu)?,
+                standard: object.required(
+                    menu_bar::field::standard,
+                    variant::<dekto_core::StandardMenu, 16>,
+                )?,
             })
         } else if present == menu_bar::label.union(menu_bar::items) {
             Ok(dekto_core::Menu::Custom {
@@ -1311,7 +1306,8 @@ impl Decoder<'_> {
         let present = object.present;
         if present == menu_items::role {
             Ok(MenuItem::Role {
-                role: object.required(menu_items::field::role, menu_role)?,
+                role: object
+                    .required(menu_items::field::role, variant::<dekto_core::MenuRole, 16>)?,
             })
         } else if present == menu_items::separator {
             object.required(menu_items::field::separator, true_only)?;
@@ -1357,10 +1353,9 @@ impl Decoder<'_> {
             let (array, length) = self.array(value, 4)?;
             let mut mods = Vec::with_capacity(length);
             for index in 0..length {
-                mods.push(
-                    self.element(&array, index)
-                        .and_then(|value| menu_modifier(value).index(index))?,
-                );
+                mods.push(self.element(&array, index).and_then(|value| {
+                    variant::<dekto_core::MenuModifier, 8>(value).index(index)
+                })?);
             }
             Ok(mods)
         })?;
@@ -1514,12 +1509,18 @@ impl Decoder<'_> {
         scan_list! { selection_config { mode, allow_empty, highlight } }
 
         let object = self.scanned(value, &selection_config::keys(self.keys))?;
-        let mode = object.required(selection_config::field::mode, selection_mode)?;
+        let mode = object.required(
+            selection_config::field::mode,
+            variant::<dekto_core::SelectionMode, 32>,
+        )?;
         let allow_empty = object
             .optional(selection_config::field::allow_empty, boolean)?
             .unwrap_or(true);
         let highlight = object
-            .optional(selection_config::field::highlight, selection_highlight)?
+            .optional(
+                selection_config::field::highlight,
+                variant::<dekto_core::SelectionHighlight, 32>,
+            )?
             .unwrap_or(dekto_core::SelectionHighlight::Native);
         Ok(dekto_core::SelectionConfig {
             mode,
@@ -1603,7 +1604,10 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &split::keys(self.keys))?;
         let mut split = dekto_core::Split::default();
-        if let Some(direction) = object.optional(split::field::direction, direction)? {
+        if let Some(direction) = object.optional(
+            split::field::direction,
+            variant::<dekto_core::Direction, 32>,
+        )? {
             split.direction = direction;
         }
         if let Some(thickness) = object.optional(split::field::thickness, split_thickness)? {
@@ -1617,7 +1621,9 @@ impl Decoder<'_> {
         if let Some(split_change) = object.optional(split::field::split_change, boolean)? {
             split.split_change = split_change;
         }
-        if let Some(drag) = object.optional(split::field::drag, divider_drag)? {
+        if let Some(drag) =
+            object.optional(split::field::drag, variant::<dekto_core::DividerDrag, 32>)?
+        {
             split.drag = drag;
         }
         if let Some(inset) = object.optional(split::field::divider_inset, nonnegative)? {
@@ -1790,7 +1796,7 @@ impl Decoder<'_> {
         let object = self.scanned(value, &view::keys(self.keys))?;
         let mut props = Props::default();
         self.common_head(&object, &mut props)?;
-        if let Some(scroll) = object.optional(view::field::scroll, scroll)? {
+        if let Some(scroll) = object.optional(view::field::scroll, variant::<Scroll, 32>)? {
             props.scroll = scroll;
         }
         self.common_tail(&object, &mut props)?;
@@ -1843,7 +1849,10 @@ impl Decoder<'_> {
         if let Some(lines) = object.optional(text::field::number_of_lines, number_of_lines)? {
             props.number_of_lines = Some(lines);
         }
-        if let Some(mode) = object.optional(text::field::ellipsize_mode, ellipsize_mode)? {
+        if let Some(mode) = object.optional(
+            text::field::ellipsize_mode,
+            variant::<dekto_core::EllipsizeMode, 32>,
+        )? {
             props.ellipsize_mode = mode;
         }
         if let Some(context_menu) = object.optional(text::field::context_menu, boolean)? {
@@ -1883,13 +1892,19 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &focus_group::keys(self.keys))?;
         let orientation = object
-            .optional(focus_group::field::orientation, focus_group_orientation)?
+            .optional(
+                focus_group::field::orientation,
+                variant::<FocusGroupOrientation, 32>,
+            )?
             .unwrap_or_default();
         let wrap = object
             .optional(focus_group::field::wrap, boolean)?
             .unwrap_or(true);
         let activation = object
-            .optional(focus_group::field::activation, focus_group_activation)?
+            .optional(
+                focus_group::field::activation,
+                variant::<FocusGroupActivation, 32>,
+            )?
             .unwrap_or_default();
         let group = FocusGroup::new(orientation, wrap, activation);
         Ok(object
@@ -1917,7 +1932,9 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &accessibility::keys(self.keys))?;
         let mut result = Accessibility::default();
-        if let Some(role) = object.optional(accessibility::field::role, role)? {
+        if let Some(role) =
+            object.optional(accessibility::field::role, variant::<AccessibilityRole, 32>)?
+        {
             result.role = Some(role);
         }
         if let Some(label) = object.optional(accessibility::field::label, |value| {
@@ -1948,13 +1965,10 @@ impl Decoder<'_> {
         })? {
             result.value = value;
         }
-        if let Some(live) = object.optional(accessibility::field::live, |value| {
-            match text(value, 16)?.as_str() {
-                "polite" => Ok(dekto_core::AccessibilityLive::Polite),
-                "assertive" => Ok(dekto_core::AccessibilityLive::Assertive),
-                _ => Err(fail(Reason::UnknownVariant)),
-            }
-        })? {
+        if let Some(live) = object.optional(
+            accessibility::field::live,
+            variant::<dekto_core::AccessibilityLive, 16>,
+        )? {
             result.live = Some(live);
         }
         Ok(result)
@@ -2141,16 +2155,6 @@ impl Decoder<'_> {
         })?;
         self.image_left -= source.len();
         Ok(source)
-    }
-
-    fn resize_mode(value: Value<'_>) -> Result<dekto_core::ResizeMode, DecodeError> {
-        match text(value, 16)?.as_str() {
-            "contain" => Ok(dekto_core::ResizeMode::Contain),
-            "cover" => Ok(dekto_core::ResizeMode::Cover),
-            "stretch" => Ok(dekto_core::ResizeMode::Stretch),
-            "center" => Ok(dekto_core::ResizeMode::Center),
-            _ => Err(fail(Reason::UnknownVariant)),
-        }
     }
 
     fn slider(&mut self, value: Value<'_>) -> Result<dekto_core::SliderProps, DecodeError> {
@@ -2371,7 +2375,10 @@ impl Decoder<'_> {
                 object.required(image::field::source, |value| self.image_source(value))?,
             ),
             resize_mode: object
-                .optional(image::field::resize_mode, Self::resize_mode)?
+                .optional(
+                    image::field::resize_mode,
+                    variant::<dekto_core::ResizeMode, 16>,
+                )?
                 .unwrap_or_default(),
             load_start: object
                 .optional(image::field::load_start, boolean)?
@@ -2468,7 +2475,10 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &multiline::keys(self.keys))?;
         let enter = object
-            .optional(multiline::field::enter, input_enter)?
+            .optional(
+                multiline::field::enter,
+                variant::<dekto_core::InputEnter, 16>,
+            )?
             .unwrap_or(dekto_core::InputEnter::Newline);
         let minimum = object
             .optional(multiline::field::min_lines, integer)?
@@ -2549,10 +2559,14 @@ impl Decoder<'_> {
             navigation: PopoverNavigation::default(),
             initial_focus: PopoverInitialFocus::default(),
         };
-        if let Some(side) = object.optional(popover_layer::field::side, popover_side)? {
+        if let Some(side) =
+            object.optional(popover_layer::field::side, variant::<PopoverSide, 32>)?
+        {
             result.side = side;
         }
-        if let Some(align) = object.optional(popover_layer::field::align, popover_align)? {
+        if let Some(align) =
+            object.optional(popover_layer::field::align, variant::<PopoverAlign, 32>)?
+        {
             result.align = align;
         }
         if let Some(offset) = object.optional(popover_layer::field::offset, nonnegative)? {
@@ -2561,14 +2575,16 @@ impl Decoder<'_> {
         if let Some(match_width) = object.optional(popover_layer::field::match_width, boolean)? {
             result.match_width = match_width;
         }
-        if let Some(navigation) =
-            object.optional(popover_layer::field::navigation, popover_navigation)?
-        {
+        if let Some(navigation) = object.optional(
+            popover_layer::field::navigation,
+            variant::<PopoverNavigation, 32>,
+        )? {
             result.navigation = navigation;
         }
-        if let Some(focus) =
-            object.optional(popover_layer::field::initial_focus, popover_initial_focus)?
-        {
+        if let Some(focus) = object.optional(
+            popover_layer::field::initial_focus,
+            variant::<PopoverInitialFocus, 32>,
+        )? {
             result.initial_focus = focus;
         }
         Ok(result)
@@ -2590,7 +2606,10 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &modal_layer::keys(self.keys))?;
         let mut result = ModalLayer::default();
-        if let Some(animation) = object.optional(modal_layer::field::animation, layer_animation)? {
+        if let Some(animation) = object.optional(
+            modal_layer::field::animation,
+            variant::<dekto_core::LayerAnimation, 32>,
+        )? {
             result.animation = animation;
         }
         if let Some(open) = object.optional(modal_layer::field::open, boolean)? {
@@ -2616,7 +2635,7 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &list::keys(self.keys))?;
         let present = object.present;
-        let axis = object.required(list::field::axis, list_axis)?;
+        let axis = object.required(list::field::axis, variant::<ListAxis, 32>)?;
         let extent = match (
             present.has(list::item_extent),
             present.has(list::estimated_item_extent),
@@ -2668,7 +2687,10 @@ impl Decoder<'_> {
             let decode = || {
                 let object = self.scanned(value, &metadata::keys(self.keys))?;
                 let index = object.required(metadata::field::index, u32_integer)?;
-                let kind = object.required(metadata::field::kind, list_row_kind)?;
+                let kind = object.required(
+                    metadata::field::kind,
+                    variant::<dekto_core::ListRowKind, 32>,
+                )?;
                 let sticky = object
                     .optional(metadata::field::sticky, true_only)?
                     .unwrap_or(false);
@@ -2818,7 +2840,7 @@ impl Decoder<'_> {
         }
         if let Some(patch) =
             self.patch_field(&object, props_patch::field::ellipsize_mode, |_, value| {
-                ellipsize_mode(value)
+                variant::<dekto_core::EllipsizeMode, 32>(value)
             })?
         {
             result.ellipsize_mode = patch;
@@ -2897,9 +2919,9 @@ impl Decoder<'_> {
                 Patch::Set(config) => Some(Box::new(Patch::Set(*config))),
             };
         }
-        if let Some(patch) =
-            self.patch_field(object, props_patch::field::scroll, |_, value| scroll(value))?
-        {
+        if let Some(patch) = self.patch_field(object, props_patch::field::scroll, |_, value| {
+            variant::<Scroll, 32>(value)
+        })? {
             result.scroll = patch;
         }
         if let Some(patch) =
@@ -3047,7 +3069,7 @@ impl Decoder<'_> {
                 .unwrap_or_default(),
             resize_mode: self
                 .patch_field(object, props_patch::field::resize_mode, |_, value| {
-                    Self::resize_mode(value)
+                    variant::<dekto_core::ResizeMode, 16>(value)
                 })?
                 .unwrap_or_default(),
             load_start: self
@@ -3191,33 +3213,6 @@ impl Decoder<'_> {
     }
 }
 
-fn scroll(value: Value<'_>) -> Result<Scroll, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "none" => Ok(Scroll::None),
-        "vertical" => Ok(Scroll::Vertical),
-        "horizontal" => Ok(Scroll::Horizontal),
-        "both" => Ok(Scroll::Both),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn focus_group_orientation(value: Value<'_>) -> Result<FocusGroupOrientation, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "horizontal" => Ok(FocusGroupOrientation::Horizontal),
-        "vertical" => Ok(FocusGroupOrientation::Vertical),
-        "both" => Ok(FocusGroupOrientation::Both),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn focus_group_activation(value: Value<'_>) -> Result<FocusGroupActivation, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "manual" => Ok(FocusGroupActivation::Manual),
-        "automatic" => Ok(FocusGroupActivation::Automatic),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
 fn focus_group_columns(group: FocusGroup, value: Value<'_>) -> Result<FocusGroup, DecodeError> {
     // Out-of-range integers share the range error with 0 and 1025.
     let columns = u16::try_from(integer(value)?)
@@ -3236,14 +3231,6 @@ fn checked(value: Value<'_>) -> Result<Checked, DecodeError> {
     }
     match text(value, 32)?.as_str() {
         "mixed" => Ok(Checked::Mixed),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn input_enter(value: Value<'_>) -> Result<dekto_core::InputEnter, DecodeError> {
-    match text(value, 16)?.as_str() {
-        "newline" => Ok(dekto_core::InputEnter::Newline),
-        "submit" => Ok(dekto_core::InputEnter::Submit),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
@@ -3326,30 +3313,6 @@ fn slider_step(value: Value<'_>) -> Result<f64, DecodeError> {
     Ok(value)
 }
 
-fn selection_mode(value: Value<'_>) -> Result<dekto_core::SelectionMode, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "single" => Ok(dekto_core::SelectionMode::Single),
-        "multiple" => Ok(dekto_core::SelectionMode::Multiple),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn selection_highlight(value: Value<'_>) -> Result<dekto_core::SelectionHighlight, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "native" => Ok(dekto_core::SelectionHighlight::Native),
-        "none" => Ok(dekto_core::SelectionHighlight::None),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn list_axis(value: Value<'_>) -> Result<ListAxis, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "vertical" => Ok(ListAxis::Vertical),
-        "horizontal" => Ok(ListAxis::Horizontal),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
 fn item_extent(value: Value<'_>) -> Result<ItemExtent, DecodeError> {
     ItemExtent::new(number(value)?).map_err(|error| fail(error.into()))
 }
@@ -3360,15 +3323,6 @@ fn estimated_item_extent(value: Value<'_>) -> Result<dekto_core::EstimatedItemEx
 
 fn overscan(value: Value<'_>) -> Result<Overscan, DecodeError> {
     Overscan::new(number(value)?).map_err(|error| fail(error.into()))
-}
-
-fn list_row_kind(value: Value<'_>) -> Result<dekto_core::ListRowKind, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "item" => Ok(dekto_core::ListRowKind::Item),
-        "header" => Ok(dekto_core::ListRowKind::Header),
-        "decoration" => Ok(dekto_core::ListRowKind::Decoration),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
 }
 
 // Retain engine strings during preflight: every length is bounded before any
@@ -3399,15 +3353,6 @@ fn alert_copy(string: &rquickjs::String<'_>, label: bool) -> Result<String, Deco
         return Err(fail(Reason::Alert(dekto_core::AlertValidationError::Label)));
     }
     Ok(text)
-}
-
-fn alert_level(value: Value<'_>) -> Result<dekto_core::AlertLevel, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "info" => Ok(dekto_core::AlertLevel::Info),
-        "warning" => Ok(dekto_core::AlertLevel::Warning),
-        "critical" => Ok(dekto_core::AlertLevel::Critical),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
 }
 
 fn alert_button_style(
@@ -3456,7 +3401,7 @@ pub(crate) fn alert(
         object.require(field)?;
     }
     let root = object.required(alert::field::root, id)?;
-    let level = object.required(alert::field::level, alert_level)?;
+    let level = object.required(alert::field::level, variant::<dekto_core::AlertLevel, 32>)?;
     let mut total = 0;
     let title = object.required(alert::field::title, |value| {
         alert_string(value, dekto_core::MAX_ALERT_TITLE_BYTES, &mut total)
@@ -3581,48 +3526,8 @@ impl<'keys> Decoder<'keys> {
     }
 }
 
-fn standard_menu(value: Value<'_>) -> Result<dekto_core::StandardMenu, DecodeError> {
-    match text(value, 16)?.as_str() {
-        "edit" => Ok(dekto_core::StandardMenu::Edit),
-        "window" => Ok(dekto_core::StandardMenu::Window),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn menu_role(value: Value<'_>) -> Result<dekto_core::MenuRole, DecodeError> {
-    use dekto_core::MenuRole;
-    match text(value, 16)?.as_str() {
-        "about" => Ok(MenuRole::About),
-        "hide" => Ok(MenuRole::Hide),
-        "hideOthers" => Ok(MenuRole::HideOthers),
-        "showAll" => Ok(MenuRole::ShowAll),
-        "quit" => Ok(MenuRole::Quit),
-        "undo" => Ok(MenuRole::Undo),
-        "redo" => Ok(MenuRole::Redo),
-        "cut" => Ok(MenuRole::Cut),
-        "copy" => Ok(MenuRole::Copy),
-        "paste" => Ok(MenuRole::Paste),
-        "selectAll" => Ok(MenuRole::SelectAll),
-        "minimize" => Ok(MenuRole::Minimize),
-        "zoom" => Ok(MenuRole::Zoom),
-        "close" => Ok(MenuRole::Close),
-        "services" => Ok(MenuRole::Services),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
 fn menu_item_token(value: Value<'_>) -> Result<dekto_core::MenuItemToken, DecodeError> {
     dekto_core::MenuItemToken::new(integer(value)?).map_err(|error| fail(error.into()))
-}
-
-fn menu_modifier(value: Value<'_>) -> Result<dekto_core::MenuModifier, DecodeError> {
-    match text(value, 8)?.as_str() {
-        "cmd" => Ok(dekto_core::MenuModifier::Cmd),
-        "ctrl" => Ok(dekto_core::MenuModifier::Ctrl),
-        "alt" => Ok(dekto_core::MenuModifier::Alt),
-        "shift" => Ok(dekto_core::MenuModifier::Shift),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
 }
 
 fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError> {
@@ -3634,17 +3539,6 @@ fn menu_label(value: Value<'_>, bytes: &mut usize) -> Result<String, DecodeError
 fn number_of_lines(value: Value<'_>) -> Result<std::num::NonZeroU16, DecodeError> {
     let value = u16::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))?;
     std::num::NonZeroU16::new(value).ok_or_else(|| fail(Reason::Integer))
-}
-
-fn ellipsize_mode(value: Value<'_>) -> Result<dekto_core::EllipsizeMode, DecodeError> {
-    use dekto_core::EllipsizeMode;
-    match text(value, 32)?.as_str() {
-        "tail" => Ok(EllipsizeMode::Tail),
-        "middle" => Ok(EllipsizeMode::Middle),
-        "head" => Ok(EllipsizeMode::Head),
-        "clip" => Ok(EllipsizeMode::Clip),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
 }
 
 fn true_only(value: Value<'_>) -> Result<bool, DecodeError> {

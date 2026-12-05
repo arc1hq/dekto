@@ -1,6 +1,6 @@
 use crate::properties::define_own;
 
-use dekto_core::{ApplyError, Event, EventKind, Priority, Reason, Startup, WindowPoint};
+use dekto_core::{ApplyError, Event, EventKind, Reason, Startup, WindowPoint, WireEnum};
 use rquickjs::{Array, Ctx, IntoJs, Object, Value};
 
 pub(crate) enum Fatal {
@@ -56,14 +56,7 @@ fn encode_reorder(
     define_own(object, "row", reorder.row.get())?;
     define_own(object, "from", reorder.from)?;
     define_own(object, "to", reorder.to)?;
-    define_own(
-        object,
-        "input",
-        match reorder.input {
-            dekto_core::ReorderInput::Pointer => "pointer",
-            dekto_core::ReorderInput::Keyboard => "keyboard",
-        },
-    )?;
+    define_own(object, "input", reorder.input.as_wire())?;
     Ok("reorder")
 }
 
@@ -153,25 +146,8 @@ fn encode_disclosure(
     define_own(object, "rows_revision", intent.rows_revision())?;
     define_own(object, "index", intent.index())?;
     define_own(object, "recursive", intent.recursive)?;
-    define_own(
-        object,
-        "action",
-        match intent.action {
-            dekto_core::DisclosureAction::Right => "right",
-            dekto_core::DisclosureAction::Left => "left",
-            dekto_core::DisclosureAction::Expand => "expand",
-            dekto_core::DisclosureAction::Collapse => "collapse",
-        },
-    )?;
-    define_own(
-        object,
-        "input",
-        match intent.input {
-            dekto_core::DisclosureInput::Keyboard => "keyboard",
-            dekto_core::DisclosureInput::Pointer => "pointer",
-            dekto_core::DisclosureInput::Accessibility => "accessibility",
-        },
-    )?;
+    define_own(object, "action", intent.action.as_wire())?;
+    define_own(object, "input", intent.input.as_wire())?;
     Ok("disclosure")
 }
 
@@ -212,7 +188,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             }
             EventKind::ImageError { request, code } => {
                 define_own(&object, "request", request.get())?;
-                define_own(&object, "code", image_error_code(*code))?;
+                define_own(&object, "code", code.as_wire())?;
                 "image_error"
             }
             EventKind::ValueChange(change) => encode_value_change(&object, *change)?,
@@ -266,15 +242,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             }
         },
     )?;
-    define_own(
-        &object,
-        "priority",
-        match event.kind.priority() {
-            Priority::Discrete => "discrete",
-            Priority::Continuous => "continuous",
-            Priority::Default => "default",
-        },
-    )?;
+    define_own(&object, "priority", event.kind.priority().as_wire())?;
     Ok(object.into_value())
 }
 
@@ -304,7 +272,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
     let code = match reason {
         Reason::MenuBar { root, reason } => {
             define_own(&object, "root", root.get())?;
-            define_own(&object, "reason", reason.to_string())?;
+            define_own(&object, "reason", reason.as_wire())?;
             "menu_bar"
         }
         Reason::WindowTitle { root } => {
@@ -326,7 +294,7 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             limit,
             value,
         } => {
-            define_own(&object, "resource", resource.as_str())?;
+            define_own(&object, "resource", resource.as_wire())?;
             define_own(&object, "limit", *limit)?;
             define_own(&object, "value", *value)?;
             "limit"
@@ -454,17 +422,6 @@ fn node_reason<'code>(
 ) -> rquickjs::Result<&'code str> {
     define_own(object, "id", id.get())?;
     Ok(code)
-}
-
-fn image_error_code(code: dekto_core::ImageErrorCode) -> &'static str {
-    match code {
-        dekto_core::ImageErrorCode::Denied => "denied",
-        dekto_core::ImageErrorCode::NotFound => "not_found",
-        dekto_core::ImageErrorCode::TooLarge => "too_large",
-        dekto_core::ImageErrorCode::UnsupportedFormat => "unsupported_format",
-        dekto_core::ImageErrorCode::Decode => "decode",
-        dekto_core::ImageErrorCode::ResourceLimit => "resource_limit",
-    }
 }
 
 #[cfg(test)]

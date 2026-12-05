@@ -27,6 +27,7 @@ records explain why it is that way.
 | [CAL-ENTRY](CAL-ENTRY.md)               | Focus-group entry is a group-level position                                   |
 | [EMITTER-PROPS](EMITTER-PROPS.md)       | The op emitter maps every wire prop by hand, guarded by a per-prop test       |
 | [LIMIT-PINS](LIMIT-PINS.md)             | TypeScript limits and wire defaults are pinned to their Rust declarations     |
+| [WIRE-ENUMS](WIRE-ENUMS.md)             | Each wire enum's spellings are written once in Rust and pinned in TypeScript  |
 | [LINT-REASONS](LINT-REASONS.md)         | A lint suppression carries its reason in the attribute                        |
 | [APP-FETCH](APP-FETCH.md)               | Apps get a global `fetch`, served by a second HTTP crate, `dekto-net`         |
 

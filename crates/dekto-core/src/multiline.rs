@@ -3,16 +3,16 @@
 #[cfg(feature = "serde")]
 mod wire;
 
-/// Native Enter-key behavior declared once by JS.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum InputEnter {
-    /// Enter inserts LF.
-    #[default]
-    Newline,
-    /// Enter submits; native modifier handling may insert LF.
-    Submit,
+wire_enum! {
+    /// Native Enter-key behavior declared once by JS.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum InputEnter {
+        /// Enter inserts LF.
+        #[default]
+        Newline = "newline",
+        /// Enter submits; native modifier handling may insert LF.
+        Submit = "submit",
+    }
 }
 
 /// Largest `min_lines` or `max_lines` a multiline input may declare, in visible lines;

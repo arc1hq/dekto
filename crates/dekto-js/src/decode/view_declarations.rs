@@ -2,7 +2,7 @@
 //! `chevron`, `focus_entry` and the toolbar overflow role (v58).
 use super::{
     Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean, fail,
-    props_patch, text, u32_integer, view,
+    props_patch, u32_integer, variant, view,
 };
 use dekto_core::{Props, PropsPatch, Toolbar, ToolbarPriority};
 use rquickjs::Value;
@@ -77,7 +77,10 @@ impl Decoder<'_> {
         let object = self.scanned(value, &chevron::keys(self.keys))?;
         object.require(chevron::field::color)?;
         let direction = object
-            .optional(chevron::field::direction, chevron_direction)?
+            .optional(
+                chevron::field::direction,
+                variant::<dekto_core::ChevronDirection, 32>,
+            )?
             .unwrap_or(dekto_core::ChevronDirection::Down);
         let color = object.required(chevron::field::color, |value| self.color(value))?;
         let inactive_color =
@@ -184,26 +187,11 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &toolbar_item::keys(self.keys))?;
         let priority = object
-            .optional(toolbar_item::field::priority, toolbar_priority)?
+            .optional(
+                toolbar_item::field::priority,
+                variant::<ToolbarPriority, 32>,
+            )?
             .unwrap_or(ToolbarPriority::Standard);
         Ok(Toolbar::Item { priority })
-    }
-}
-
-fn chevron_direction(value: Value<'_>) -> Result<dekto_core::ChevronDirection, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "down" => Ok(dekto_core::ChevronDirection::Down),
-        "up_down" => Ok(dekto_core::ChevronDirection::UpDown),
-        "double_right" => Ok(dekto_core::ChevronDirection::DoubleRight),
-        _ => Err(fail(Reason::UnknownVariant)),
-    }
-}
-
-fn toolbar_priority(value: Value<'_>) -> Result<ToolbarPriority, DecodeError> {
-    match text(value, 32)?.as_str() {
-        "low" => Ok(ToolbarPriority::Low),
-        "standard" => Ok(ToolbarPriority::Standard),
-        "high" => Ok(ToolbarPriority::High),
-        _ => Err(fail(Reason::UnknownVariant)),
     }
 }

@@ -56,38 +56,32 @@ impl OutlineRow {
     }
 }
 
-/// Structural navigation or an idempotent desired expansion state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(rename_all = "snake_case")
-)]
-pub enum DisclosureAction {
-    /// Expand, or enter the first child if already expanded.
-    Right,
-    /// Collapse, or navigate to the parent if already collapsed.
-    Left,
-    /// Request expansion.
-    Expand,
-    /// Request collapse.
-    Collapse,
+wire_enum! {
+    /// Structural navigation or an idempotent desired expansion state.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DisclosureAction {
+        /// Expand, or enter the first child if already expanded.
+        Right = "right",
+        /// Collapse, or navigate to the parent if already collapsed.
+        Left = "left",
+        /// Request expansion.
+        Expand = "expand",
+        /// Request collapse.
+        Collapse = "collapse",
+    }
 }
 
-/// Origin of a disclosure intent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(rename_all = "snake_case")
-)]
-pub enum DisclosureInput {
-    /// Native structural key routing.
-    Keyboard,
-    /// Native triangle hit capture.
-    Pointer,
-    /// Platform accessibility action.
-    Accessibility,
+wire_enum! {
+    /// Origin of a disclosure intent.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DisclosureInput {
+        /// Native structural key routing.
+        Keyboard = "keyboard",
+        /// Native triangle hit capture.
+        Pointer = "pointer",
+        /// Platform accessibility action.
+        Accessibility = "accessibility",
+    }
 }
 
 /// Ordered intent identified by row-space revision and index, including unmounted rows.
