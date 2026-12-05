@@ -28,7 +28,7 @@ impl Renderer {
             || modifiers.function
             || modifiers.shift
             || self.focus.inactive
-            || self.reorder.is_some()
+            || self.reordering()
             || self.menu_scope().is_some()
         {
             return false;

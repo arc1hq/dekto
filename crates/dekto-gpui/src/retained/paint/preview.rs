@@ -56,7 +56,7 @@ impl Renderer {
         cx: &mut App,
     ) {
         let Self {
-            reorder,
+            pointer,
             nodes,
             layout,
             list_indices,
@@ -69,7 +69,9 @@ impl Renderer {
             date_fields,
             ..
         } = self;
-        let Some(preview) = super::super::drag::preview_frame(reorder.as_deref_mut()) else {
+        let Some(preview) = super::super::drag::preview_frame(
+            pointer.get_mut::<super::super::drag::ReorderSession>(),
+        ) else {
             return;
         };
         let scale = window.scale_factor();
@@ -181,7 +183,7 @@ impl Renderer {
     /// run colour, opacity applied. Empty without a drag.
     #[cfg(test)]
     pub(crate) fn preview_input_rows(&self) -> Vec<super::super::debug_tests::PreviewText> {
-        match self.reorder.as_deref() {
+        match self.pointer.get::<crate::retained::drag::ReorderSession>() {
             Some(super::super::drag::ReorderSession::Dragging { preview, .. }) => preview
                 .buffers
                 .scratch

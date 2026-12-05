@@ -1180,3 +1180,36 @@ fn a_disabled_box_above_a_dismissed_popover_does_not_block_its_strip() -> TestRe
     assert_eq!(harness.moves(), 1);
     Ok(())
 }
+
+/// A press whose release never arrived leaves its drag claimed; the next press's window
+/// move claim ends it, with the `slide_end` it owes, and only the window follows the
+/// pointer.
+#[test]
+fn a_claim_ends_a_drag_whose_release_never_arrived() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut harness = harness(&mut app, created(slider()))?;
+    let value = |harness: &mut Harness| {
+        harness.read(|surface| {
+            surface
+                .tree
+                .slider_state(id(ITEM))
+                .map(dekto_core::SliderState::value)
+        })
+    };
+    harness.press((10.0, 10.0));
+    assert!(harness.posted().contains(&"slide_start:65537".to_owned()));
+    let pressed = value(&mut harness);
+    harness.press((300.0, 20.0));
+    assert!(harness.armed());
+    assert_eq!(harness.posted(), ["SlideEnd"]);
+    harness.drag((310.0, 20.0));
+    harness.release((310.0, 20.0));
+    assert_eq!(harness.moves(), 1);
+    assert_eq!(
+        value(&mut harness),
+        pressed,
+        "the slider followed the pointer"
+    );
+    assert!(harness.posted().is_empty());
+    Ok(())
+}

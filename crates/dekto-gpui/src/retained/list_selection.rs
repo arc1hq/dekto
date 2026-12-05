@@ -399,6 +399,7 @@ impl Renderer {
     }
 
     /// Applies primary-press selection policy when this renderer has selectable lists.
+    /// The press walk cancelled any earlier list-selection press before it began.
     pub(super) fn press_list_selection(
         &mut self,
         tree: &mut Tree,
@@ -420,7 +421,6 @@ impl Renderer {
         modifiers: gpui::Modifiers,
         clicks: usize,
     ) {
-        self.cancel_selection_press();
         if modifiers.control || self.focus.inactive {
             return;
         }

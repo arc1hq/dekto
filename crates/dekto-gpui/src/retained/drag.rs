@@ -240,12 +240,12 @@ impl Renderer {
     /// Whether a reorder press is armed or dragging.
     #[inline]
     pub(crate) fn reordering(&self) -> bool {
-        self.reorder.is_some()
+        self.pointer.holds::<ReorderSession>()
     }
 
     /// The source row of a reorder drag over `list`, which its range requests pin.
     pub(super) fn reorder_source(&self, list: NodeId) -> Option<NodeId> {
-        match self.reorder.as_deref()? {
+        match self.pointer.get::<ReorderSession>()? {
             ReorderSession::Dragging { source, .. } if source.list == list => Some(source.row),
             _ => None,
         }
@@ -263,8 +263,10 @@ impl Renderer {
     #[cold]
     #[inline(never)]
     fn arm_reorder_in_list(&mut self, tree: &Tree, position: Point<Pixels>) {
-        self.reorder = None;
-        if self.inputs.drag.is_some() || self.slider_drag.is_some() {
+        self.pointer.take::<ReorderSession>();
+        if self.pointer.holds::<super::input_caret::InputDrag>()
+            || self.pointer.holds::<super::slider::Drag>()
+        {
             return;
         }
         let Some((list, Some(row))) = self.list_press_target(tree, position, false) else {
@@ -276,10 +278,13 @@ impl Renderer {
             blocking: self.layers.topmost_blocking,
         };
         if self.reorder_from(tree, source).is_some() {
-            self.reorder = Some(Box::new(ReorderSession::Armed {
-                source,
-                origin: position,
-            }));
+            self.start_claim(
+                tree,
+                ReorderSession::Armed {
+                    source,
+                    origin: position,
+                },
+            );
         }
     }
 
@@ -320,7 +325,7 @@ impl Renderer {
         position: Point<Pixels>,
         held: bool,
     ) -> bool {
-        let Some(session) = self.reorder.as_deref() else {
+        let Some(session) = self.pointer.get::<ReorderSession>() else {
             return false;
         };
         if !held {
@@ -350,7 +355,7 @@ impl Renderer {
         position: Point<Pixels>,
     ) -> bool {
         if self.reorder_from(tree, source).is_none() {
-            self.reorder = None;
+            self.pointer.take::<ReorderSession>();
             return false;
         }
         self.cancel_press(tree);
@@ -361,7 +366,7 @@ impl Renderer {
             .slot(source.row)
             .and_then(|slot| self.nodes.get(slot).painted)
             .map_or_else(Bounds::default, |painted| painted.bounds);
-        self.reorder = Some(Box::new(ReorderSession::Dragging {
+        let dragging = ReorderSession::Dragging {
             source,
             pointer: position,
             gap: self
@@ -373,7 +378,8 @@ impl Renderer {
                 buffers: Box::default(),
             },
             scroll: ReorderScroll::default(),
-        }));
+        };
+        self.start_claim(tree, dragging);
         self.track_reorder_autoscroll(tree, source.list, position);
         true
     }
@@ -394,7 +400,7 @@ impl Renderer {
             pointer,
             gap: current,
             ..
-        }) = self.reorder.as_deref_mut()
+        }) = self.pointer.get_mut::<ReorderSession>()
         else {
             unreachable!("drag_reorder runs for a dragging session");
         };
@@ -416,7 +422,9 @@ impl Renderer {
     ) -> bool {
         use super::autoscroll::{Clock, Trigger};
         let wanted = self.autoscroll_pass(tree.get(list), pointer, Trigger::Band, None);
-        let Some(ReorderSession::Dragging { scroll, .. }) = self.reorder.as_deref_mut() else {
+        let Some(ReorderSession::Dragging { scroll, .. }) =
+            self.pointer.get_mut::<ReorderSession>()
+        else {
             unreachable!("autoscroll is tracked for a dragging session");
         };
         let started = wanted && scroll.clock.is_none();
@@ -433,7 +441,7 @@ impl Renderer {
     /// finds the gap under the still pointer. One `Option` check without a session.
     #[inline]
     pub(crate) fn autoscroll_reorder(&mut self, tree: &Tree, cx: &gpui::App) {
-        if self.reorder.is_some() {
+        if self.pointer.holds::<ReorderSession>() {
             self.reorder_autoscroll_step(tree, cx);
         }
     }
@@ -445,7 +453,7 @@ impl Renderer {
     fn reorder_autoscroll_step(&mut self, tree: &Tree, cx: &gpui::App) {
         let Some(ReorderSession::Dragging {
             source, pointer, ..
-        }) = self.reorder.as_deref()
+        }) = self.pointer.get::<ReorderSession>()
         else {
             return;
         };
@@ -453,7 +461,9 @@ impl Renderer {
         if self.reorder_from(tree, source).is_none() {
             return;
         }
-        let Some(ReorderSession::Dragging { scroll, .. }) = self.reorder.as_deref_mut() else {
+        let Some(ReorderSession::Dragging { scroll, .. }) =
+            self.pointer.get_mut::<ReorderSession>()
+        else {
             unreachable!("validation keeps the session");
         };
         let Some(clock) = scroll.clock.as_mut() else {
@@ -475,7 +485,7 @@ impl Renderer {
     #[inline]
     pub(crate) fn reorder_autoscrolling(&self) -> bool {
         matches!(
-            self.reorder.as_deref(),
+            self.pointer.get::<ReorderSession>(),
             Some(ReorderSession::Dragging {
                 scroll: ReorderScroll { clock: Some(_), .. },
                 ..
@@ -493,10 +503,10 @@ impl Renderer {
         position: Point<Pixels>,
         primary: bool,
     ) -> bool {
-        let Some(session) = self.reorder.take() else {
+        let Some(session) = self.pointer.take::<ReorderSession>() else {
             return false;
         };
-        let ReorderSession::Dragging { source, .. } = *session else {
+        let ReorderSession::Dragging { source, .. } = session else {
             return false;
         };
         self.drop_reorder(tree, source, position, primary);
@@ -538,9 +548,9 @@ impl Renderer {
     /// Ends any reorder press without an event. Returns whether a drag ended, whose
     /// dimmed source and indicator need a frame to disappear.
     pub(crate) fn cancel_reorder(&mut self) -> bool {
-        self.reorder
-            .take()
-            .is_some_and(|session| matches!(*session, ReorderSession::Dragging { .. }))
+        self.pointer
+            .take::<ReorderSession>()
+            .is_some_and(|session| matches!(session, ReorderSession::Dragging { .. }))
     }
 
     /// Revalidates the session against the tree a commit may have changed and finds
@@ -549,13 +559,13 @@ impl Renderer {
     #[cold]
     #[inline(never)]
     pub(super) fn reorder_frame(&mut self, tree: &Tree) {
-        let Some(session) = self.reorder.as_deref() else {
+        let Some(session) = self.pointer.get::<ReorderSession>() else {
             return;
         };
         match *session {
             ReorderSession::Armed { source, .. } => {
                 if self.reorder_from(tree, source).is_none() {
-                    self.reorder = None;
+                    self.pointer.take::<ReorderSession>();
                 }
             }
             ReorderSession::Dragging {
@@ -570,7 +580,8 @@ impl Renderer {
     #[cold]
     #[inline(never)]
     pub(super) fn reorder_paint(&self) -> Option<ReorderPaint> {
-        let ReorderSession::Dragging { source, gap, .. } = self.reorder.as_deref()? else {
+        let ReorderSession::Dragging { source, gap, .. } = self.pointer.get::<ReorderSession>()?
+        else {
             return None;
         };
         let list = self.nodes.slot(source.list);
@@ -607,7 +618,7 @@ impl Renderer {
     /// Whether a reorder press is dragging, and the rows around its gap, while one runs.
     pub(crate) fn reorder_probe(&self) -> Option<super::debug_tests::ReorderProbe> {
         use super::debug_tests::{GapRows, ReorderProbe};
-        Some(match self.reorder.as_deref()? {
+        Some(match self.pointer.get::<ReorderSession>()? {
             ReorderSession::Armed { .. } => ReorderProbe::ARMED,
             ReorderSession::Dragging { gap, .. } => ReorderProbe {
                 dragging: true,
@@ -621,7 +632,7 @@ impl Renderer {
 
     /// Frames that stepped the running drag's autoscroll; `None` without a drag.
     pub(crate) fn reorder_autoscroll_steps(&self) -> Option<usize> {
-        match self.reorder.as_deref()? {
+        match self.pointer.get::<ReorderSession>()? {
             ReorderSession::Dragging { scroll, .. } => Some(scroll.steps),
             ReorderSession::Armed { .. } => None,
         }

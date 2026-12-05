@@ -26,12 +26,11 @@ enum Phase {
     Stopped,
 }
 
-/// The renderer's Stepper state: at most one held press, the generation of the latest
-/// press, and the diagnostics refused edits queue until the next take.
+/// The renderer's Stepper state: the generation of the latest press, and the
+/// diagnostics refused edits queue until the next take. The held press is the pointer
+/// claim.
 #[derive(Default)]
 pub(super) struct Steppers {
-    /// The pointer-owned press, while one is held or its stopped endpoint shows.
-    pub(super) hold: Option<Hold>,
     /// Session identity of the latest press, bumped by every press; the hold and its
     /// timer deadline carry it.
     generation: Generation,
@@ -39,7 +38,8 @@ pub(super) struct Steppers {
     pub(super) diagnostics: Vec<crate::RenderDiagnostic>,
 }
 
-/// One pointer-owned session; stopped endpoints retain only visual feedback.
+/// The pointer claim of a Stepper arrow press, while it is held or its stopped endpoint
+/// shows; stopped endpoints retain only visual feedback.
 pub(super) struct Hold {
     node: NodeId,
     generation: Generation,
@@ -132,26 +132,25 @@ impl Renderer {
 
     /// The held half for native paint, including a stopped endpoint until release.
     pub(crate) fn stepper_pressed_half(&self, id: NodeId) -> Option<StepperDirection> {
-        self.steppers
-            .hold
-            .as_ref()
+        self.pointer
+            .get::<Hold>()
             .filter(|hold| hold.node == id && hold.inside)
             .map(|hold| hold.direction)
     }
 
     /// The held Stepper and the half paint shows pressed, if any.
     pub(super) fn stepper_pressed(&self) -> Option<(NodeId, StepperDirection)> {
-        let id = self.steppers.hold.as_ref()?.node;
+        let id = self.pointer.get::<Hold>()?.node;
         self.stepper_pressed_half(id)
             .map(|direction| (id, direction))
     }
 
     /// Ends the owned hold; returns whether pressed feedback was removed.
     pub(crate) fn stop_stepper(&mut self, tree: &Tree) -> bool {
-        if self.steppers.hold.take().is_none() {
+        if self.pointer.take::<Hold>().is_none() {
             return false;
         }
-        self.focus.pointer_press = None;
+        self.pointer.press = None;
         let mut pending = super::Pending::default();
         let mut effect = super::interaction::Effect::default();
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
@@ -179,9 +178,8 @@ impl Renderer {
             return StepperPress::None;
         };
         if self
-            .steppers
-            .hold
-            .as_ref()
+            .pointer
+            .get::<Hold>()
             .is_some_and(|hold| hold.node == id)
         {
             return StepperPress::Consumed;
@@ -230,12 +228,12 @@ impl Renderer {
             return StepperPress::Consumed;
         };
         let repeatable = adjust.repeatable();
-        self.focus.pointer_press = Some(id);
+        self.pointer.press = Some(id);
         let mut pending = super::Pending::default();
         let mut effect = super::interaction::Effect::default();
         self.set_pressed(tree, Some(id), &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
-        self.steppers.hold = Some(Hold {
+        let hold = Hold {
             node: id,
             generation: self.steppers.generation,
             focus_target: self.focus.target,
@@ -244,7 +242,8 @@ impl Renderer {
             phase: Phase::Initial,
             deadline: (autorepeat && repeatable).then(|| now + Duration::from_millis(500)),
             inside: true,
-        });
+        };
+        self.start_claim(tree, hold);
         StepperPress::Consumed
     }
 
@@ -345,7 +344,7 @@ impl Renderer {
 
     /// Validates the single live session, including realization and current layer scope.
     pub(crate) fn revalidate_stepper(&mut self, tree: &Tree) -> bool {
-        let Some(hold) = &self.steppers.hold else {
+        let Some(hold) = self.pointer.get::<Hold>() else {
             return false;
         };
         let id = hold.node;
@@ -368,7 +367,7 @@ impl Renderer {
             .and_then(|position| self.stepper_half(tree, id, position))
             == Some(direction);
         let changed = was_inside != inside;
-        if let Some(hold) = &mut self.steppers.hold {
+        if let Some(hold) = self.pointer.get_mut::<Hold>() {
             hold.inside = inside;
             if stopped {
                 hold.deadline = None;
@@ -380,7 +379,7 @@ impl Renderer {
 
     /// Detects even equal configuration patches before core consumes the accepted batch.
     pub(crate) fn stepper_config_patch(&self, batch: &Batch) -> bool {
-        let Some(hold) = &self.steppers.hold else {
+        let Some(hold) = self.pointer.get::<Hold>() else {
             return false;
         };
         batch.ops.iter().any(|op| match op {
@@ -403,7 +402,7 @@ impl Renderer {
 
     /// The sole pending wake, tagged so a cancelled session cannot mutate a new one.
     pub(crate) fn stepper_deadline(&self) -> Option<(Generation, Instant)> {
-        let hold = self.steppers.hold.as_ref()?;
+        let hold = self.pointer.get::<Hold>()?;
         if matches!(hold.phase, Phase::Stopped) {
             return None;
         }
@@ -413,7 +412,7 @@ impl Renderer {
     /// Steps at most once, scheduling from the actual wake; exit pauses the cadence.
     pub(crate) fn expire_stepper(&mut self, now: Instant, tree: &mut Tree) -> bool {
         let feedback_changed = self.revalidate_stepper(tree);
-        let Some(hold) = &self.steppers.hold else {
+        let Some(hold) = self.pointer.get::<Hold>() else {
             return feedback_changed;
         };
         if hold.deadline.is_none_or(|deadline| now < deadline) {
@@ -428,7 +427,7 @@ impl Renderer {
             return self.stop_stepper(tree) || feedback_changed;
         }
         let repeatable = !inside || adjust.is_some_and(dekto_core::StepperAdjust::repeatable);
-        if let Some(hold) = &mut self.steppers.hold {
+        if let Some(hold) = self.pointer.get_mut::<Hold>() {
             hold.phase = if repeatable {
                 Phase::Repeating
             } else {

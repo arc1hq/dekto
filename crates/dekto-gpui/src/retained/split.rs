@@ -251,10 +251,10 @@ pub(crate) struct DividerCursor {
     pub(crate) held: bool,
 }
 
-/// A held divider drag. The panes keep `span`, their sizes plus the divider while
-/// both show, so no other pane moves.
+/// A held divider drag, the pointer claim of a press on a divider band. The panes keep
+/// `span`, their sizes plus the divider while both show, so no other pane moves.
 #[derive(Clone, Copy, Debug)]
-struct SplitDrag {
+pub(super) struct SplitDrag {
     split: NodeId,
     leading: NodeId,
     trailing: NodeId,
@@ -269,10 +269,10 @@ struct SplitDrag {
     collapse: bool,
 }
 
-/// Divider pointer state of one surface, kept with its other pointer state.
+/// Divider hover state of one surface, kept with its other pointer state; a held drag
+/// is the pointer claim.
 #[derive(Default)]
 pub(super) struct DividerInput {
-    drag: Option<SplitDrag>,
     /// The band whose region was topmost under the pointer when last resolved.
     hovered: Option<(NodeId, BandIndex)>,
 }
@@ -725,7 +725,7 @@ impl Renderer {
                 let state = tree
                     .pane_state(id)
                     .unwrap_or_else(|| unreachable!("initialized pane"));
-                let tier = if self.splits.pins.contains(&id) || self.interaction.divider.drags(id) {
+                let tier = if self.splits.pins.contains(&id) || self.divider_drags(id) {
                     1000
                 } else if state.size.is_none() {
                     0
@@ -1064,15 +1064,14 @@ pub(super) fn override_style(
     }
 }
 
-impl DividerInput {
+impl Renderer {
     /// Whether a held drag resizes pane `id`, which layout then keeps rigid.
-    fn drags(&self, id: NodeId) -> bool {
-        self.drag
+    fn divider_drags(&self, id: NodeId) -> bool {
+        self.pointer
+            .get::<SplitDrag>()
             .is_some_and(|drag| drag.leading == id || drag.trailing == id)
     }
-}
 
-impl Renderer {
     /// A primary press at `position`, before it would focus, press, select or arm a
     /// reorder: on a divider band, starts a drag and returns true, so the caller skips
     /// all of those. The press changes no size. Free without splits.
@@ -1137,17 +1136,20 @@ impl Renderer {
             BandKind::LeadingGrip => Limit::Minimum,
             BandKind::TrailingGrip => Limit::Maximum,
         };
-        self.interaction.divider.drag = Some(SplitDrag {
-            split,
-            leading: trade.leading,
-            trailing: trade.trailing,
-            row,
-            anchor,
-            span,
-            thickness,
-            limit,
-            collapse: trade.collapse,
-        });
+        self.start_claim(
+            tree,
+            SplitDrag {
+                split,
+                leading: trade.leading,
+                trailing: trade.trailing,
+                row,
+                anchor,
+                span,
+                thickness,
+                limit,
+                collapse: trade.collapse,
+            },
+        );
         let cache = self.cache_mut(slot);
         // Pins the two panes: the next layout keeps them rigid.
         cache.dirty = true;
@@ -1166,7 +1168,7 @@ impl Renderer {
         position: Point<Pixels>,
         held: bool,
     ) -> bool {
-        let Some(mut drag) = self.interaction.divider.drag else {
+        let Some(drag) = self.pointer.get_mut::<SplitDrag>() else {
             return false;
         };
         if !held {
@@ -1188,7 +1190,7 @@ impl Renderer {
         );
         let cursor = placed.limit != drag.limit;
         drag.limit = placed.limit;
-        self.interaction.divider.drag = Some(drag);
+        let drag = *drag;
         let leading = write_pane(tree, drag.leading, placed.leading);
         let trailing = write_pane(tree, drag.trailing, placed.trailing);
         if leading.concealment {
@@ -1214,9 +1216,15 @@ impl Renderer {
     /// leaves the split owing its final `active: false` snapshot; a teardown owes none.
     /// Returns whether a drag ended, which changes the cursor.
     pub(super) fn end_split_drag(&mut self, released: bool) -> bool {
-        let Some(drag) = self.interaction.divider.drag.take() else {
+        let Some(drag) = self.pointer.take::<SplitDrag>() else {
             return false;
         };
+        self.finish_split_drag(drag, released);
+        true
+    }
+
+    /// Ends `drag`, already out of the pointer claim, as `end_split_drag` does.
+    pub(super) fn finish_split_drag(&mut self, drag: SplitDrag, released: bool) {
         let cache = self
             .nodes
             .slot(drag.split)
@@ -1235,13 +1243,12 @@ impl Renderer {
             (None, true) => unreachable!("a released drag's split is registered"),
             (None, false) => {}
         }
-        true
     }
 
     /// Ends, silently, a drag whose split or panes a commit destroyed, detached, hid,
     /// unregistered or reset. O(depth) per commit while a drag is held, free otherwise.
     pub(super) fn commit_split_drag(&mut self, tree: &Tree) {
-        if let Some(drag) = self.interaction.divider.drag
+        if let Some(drag) = self.pointer.get::<SplitDrag>().copied()
             && !self.drag_valid(tree, drag.split, drag.leading, drag.trailing)
         {
             self.end_split_drag(false);
@@ -1264,7 +1271,7 @@ impl Renderer {
     /// else the hovered band's against this frame's regions. `None` leaves the declared
     /// cursor. Free without splits or a drag.
     pub(crate) fn divider_cursor(&mut self, tree: &Tree) -> Option<DividerCursor> {
-        if let Some(drag) = self.interaction.divider.drag {
+        if let Some(drag) = self.pointer.get::<SplitDrag>() {
             return Some(DividerCursor {
                 style: resize_style(drag.row, drag.limit),
                 held: true,
@@ -1517,9 +1524,8 @@ impl Renderer {
     /// The panes a held divider drag resizes.
     #[cfg(test)]
     pub(crate) fn dragged_panes(&self) -> Option<super::debug_tests::DraggedPanes> {
-        self.interaction
-            .divider
-            .drag
+        self.pointer
+            .get::<SplitDrag>()
             .map(|drag| super::debug_tests::DraggedPanes {
                 leading: drag.leading,
                 trailing: drag.trailing,

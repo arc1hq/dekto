@@ -439,7 +439,7 @@ impl Renderer {
             self.animation.ensure_clock(cx);
             self.record_frame(tree, fill, bounds, window, &text);
         }
-        if self.reorder.is_some() {
+        if self.reordering() {
             self.refresh_reorder_frame(tree, fill, bounds, window, &text);
         }
         let color = self.text_selection_color();
@@ -474,7 +474,7 @@ impl Renderer {
         // Not a paint op, so `emit` stays the same code for every frame (see
         // `tooltip.rs`); after it, so the box covers every root child and layer.
         self.paint_tooltip(tree, bounds, &text, window, cx);
-        if self.reorder.is_some() {
+        if self.reordering() {
             // Last, above every layer and the tooltip.
             self.paint_reorder_preview(tree, &text, window, cx);
         }
@@ -557,7 +557,7 @@ impl Renderer {
         text: &WindowTextSystem,
     ) {
         let scale = window.scale_factor();
-        let reorder = if self.reorder.is_some() {
+        let reorder = if self.reordering() {
             self.reorder_paint()
         } else {
             None

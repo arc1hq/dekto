@@ -142,7 +142,7 @@ pub(super) fn page_step(slider: &SliderProps) -> f64 {
     }
 }
 
-/// A pointer drag in progress.
+/// The pointer claim of a press on a slider, which moves its value until the release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Drag {
     slider: NodeId,
@@ -370,10 +370,13 @@ impl Renderer {
                 kind: EventKind::SlideStart,
             });
         }
-        self.slider_drag = Some(Drag {
-            slider: id,
-            announced,
-        });
+        self.start_claim(
+            tree,
+            Drag {
+                slider: id,
+                announced,
+            },
+        );
         self.drag_slider(tree, position)
     }
 
@@ -381,7 +384,7 @@ impl Renderer {
     /// slider's value to the pointer, clamped to the track's ends. Returns whether the
     /// value changed, which needs a frame and no layout.
     pub(crate) fn drag_slider(&mut self, tree: &mut Tree, position: Point<Pixels>) -> bool {
-        let Some(Drag { slider: id, .. }) = self.slider_drag else {
+        let Some(&Drag { slider: id, .. }) = self.pointer.get::<Drag>() else {
             return false;
         };
         // Commits end a drag whose slider is destroyed, and only commits change the tree.
@@ -467,10 +470,17 @@ impl Renderer {
 
     /// Ends a drag on release, posting `slide_end` when the drag posted `slide_start`.
     pub(super) fn end_slider_drag(&mut self, tree: &Tree) {
-        if let Some(Drag {
+        if let Some(drag) = self.pointer.take::<Drag>() {
+            self.finish_slider_drag(tree, drag);
+        }
+    }
+
+    /// Ends `drag`, already out of the pointer claim, as a release does.
+    pub(super) fn finish_slider_drag(&mut self, tree: &Tree, drag: Drag) {
+        if let Drag {
             slider,
             announced: true,
-        }) = self.slider_drag.take()
+        } = drag
         {
             debug_assert!(tree.get(slider).is_some(), "commits end a drag first");
             self.focus.post(Event {
@@ -483,10 +493,10 @@ impl Renderer {
     /// Ends, without posting, a drag whose slider a commit destroyed, detached or
     /// hid. O(depth) per commit while a drag is held, free otherwise.
     pub(super) fn commit_slider_drag(&mut self, tree: &Tree) {
-        if let Some(drag) = self.slider_drag
+        if let Some(drag) = self.pointer.get::<Drag>()
             && !self.shown(tree, drag.slider)
         {
-            self.slider_drag = None;
+            self.pointer.take::<Drag>();
         }
     }
 
@@ -506,7 +516,7 @@ impl Renderer {
     /// The slider a held press is dragging.
     #[cfg(test)]
     pub(crate) fn dragged_slider(&self) -> Option<NodeId> {
-        self.slider_drag.map(|drag| drag.slider)
+        self.pointer.get::<Drag>().map(|drag| drag.slider)
     }
 }
 

@@ -179,10 +179,10 @@ impl Renderer {
         repeat: bool,
     ) -> bool {
         let target = self.focus.target;
-        let consumed = if self.reorder.is_none() {
-            self.route_navigation(tree, input, down, repeat)
-        } else {
+        let consumed = if self.reordering() {
             self.reorder_key(tree, input, down, repeat)
+        } else {
+            self.route_navigation(tree, input, down, repeat)
         };
         if down && !consumed {
             let key = KeyDown {
@@ -331,7 +331,7 @@ impl Renderer {
     fn layer_cancel_key(&mut self, name: &str, modifiers: Modifiers, repeat: bool) -> bool {
         if layer_cancel(name, modifiers)
             && !repeat
-            && self.reorder.is_none()
+            && !self.reordering()
             && let Some(node) = self.layers.topmost_blocking
         {
             self.focus.post(Event {
@@ -395,7 +395,7 @@ impl Renderer {
         let mut effect = Effect::default();
         self.set_pressed(
             tree,
-            self.focus.pointer_press.or(self.focus.space),
+            self.pointer.press.or(self.focus.space),
             &mut pending,
             &mut effect,
         );

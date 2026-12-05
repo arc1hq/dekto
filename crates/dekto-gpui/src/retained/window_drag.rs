@@ -150,7 +150,8 @@ enum Claim {
     Strip,
 }
 
-/// A claimed press waiting for its first move or its release.
+/// A claimed press waiting for its first move or its release: the pointer claim of a
+/// window move.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DragArm {
     origin: Point<Pixels>,
@@ -222,19 +223,20 @@ impl Renderer {
         position: Point<Pixels>,
         press: Press,
     ) -> bool {
-        self.window_drag = None;
+        self.disarm_window_drag();
         if press.full_screen {
             return false;
         }
         let Some(claim) = self.resolve_claim(tree, position, press) else {
             return false;
         };
-        self.window_drag = Some(DragArm {
+        let arm = DragArm {
             origin: position,
             click_count: press.click_count,
             claim,
             active: !self.focus.inactive,
-        });
+        };
+        self.start_claim(tree, arm);
         self.focus.traversal = None;
         self.focus.cancel_reveal();
         // An earlier press whose release never arrived must not complete on this one.
@@ -305,9 +307,9 @@ impl Renderer {
         position: Point<Pixels>,
         held: bool,
     ) -> Option<WindowEffect> {
-        let arm = self.window_drag?;
+        let arm = *self.pointer.get::<DragArm>()?;
         if !held || (arm.active && self.focus.inactive) {
-            self.window_drag = None;
+            self.disarm_window_drag();
             return None;
         }
         let along = f32::from(position.x - arm.origin.x);
@@ -315,30 +317,30 @@ impl Renderer {
         if along * along + across * across < WINDOW_DRAG_THRESHOLD * WINDOW_DRAG_THRESHOLD {
             return None;
         }
-        self.window_drag = None;
+        self.disarm_window_drag();
         Some(WindowEffect::StartMove)
     }
 
     /// A button release. Disarms; the primary release of an unmoved second click
     /// returns the double-click action.
     pub(crate) fn window_drag_released(&mut self, primary: bool) -> Option<WindowEffect> {
-        let arm = self.window_drag.take()?;
+        let arm = self.pointer.take::<DragArm>()?;
         (primary && arm.click_count == 2 && !(arm.active && self.focus.inactive))
             .then_some(WindowEffect::DoubleClick)
     }
 
     /// Ends an armed press, for every press-down before it is resolved.
     pub(crate) fn disarm_window_drag(&mut self) {
-        self.window_drag = None;
+        self.pointer.take::<DragArm>();
     }
 
     /// Disarms when a commit destroyed, detached or hid the claiming View or removed
     /// its `window_drag`. One `Option` test unless armed by a View; then O(depth).
     pub(super) fn commit_window_drag(&mut self, tree: &Tree) {
-        let Some(DragArm {
+        let Some(&DragArm {
             claim: Claim::Region(region),
             ..
-        }) = self.window_drag
+        }) = self.pointer.get::<DragArm>()
         else {
             return;
         };
@@ -347,14 +349,14 @@ impl Renderer {
             .and_then(props)
             .is_some_and(dekto_core::Props::window_drag);
         if !declared || !self.shown(tree, region) {
-            self.window_drag = None;
+            self.disarm_window_drag();
         }
     }
 
     /// Whether a claimed press is armed.
     #[cfg(test)]
     pub(crate) fn window_drag_armed(&self) -> bool {
-        self.window_drag.is_some()
+        self.pointer.holds::<DragArm>()
     }
 
     /// How many disabled boxes the latest frame recorded.

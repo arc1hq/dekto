@@ -141,7 +141,6 @@ pub(super) struct Focus {
     /// ancestors, after a native edit or caret move.
     pub(super) caret: Option<NodeId>,
     pub(super) space: Option<NodeId>,
-    pub(super) pointer_press: Option<NodeId>,
     pub(super) traversal: Option<PendingTraversal>,
     /// Measured lists settling a programmatic scroll, at most one hold per list. Like
     /// `revealed`, any newer navigation or user scroll ends every hold.
@@ -431,12 +430,8 @@ impl Renderer {
     }
 
     pub(super) fn validate_focus(&mut self, tree: &Tree, changes: &dekto_core::ChangeSet) {
-        if self
-            .focus
-            .pointer_press
-            .is_some_and(|id| !self.shown(tree, id))
-        {
-            self.focus.pointer_press = None;
+        if self.pointer.press.is_some_and(|id| !self.shown(tree, id)) {
+            self.pointer.press = None;
         }
         if self.focus.target.is_some_and(|id| !self.eligible(tree, id)) {
             self.change_focus(tree, None, false);
@@ -552,7 +547,7 @@ impl Renderer {
             self.focus.traversal = None;
             self.focus.cancel_reveal();
             self.focus.space = None;
-            self.set_pressed(tree, self.focus.pointer_press, &mut pending, &mut effect);
+            self.set_pressed(tree, self.pointer.press, &mut pending, &mut effect);
             if let Some(node) = previous.filter(|&id| tree.get(id).is_some()) {
                 self.focus.events.push(Event {
                     node,

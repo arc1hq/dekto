@@ -27,6 +27,11 @@ use dekto_core::{
 use gpui::{App, Bounds, Pixels, Point, SharedString, Window, WindowTextSystem};
 use std::{ops::Range, rc::Rc};
 
+/// The pointer claim of a press on selectable Text, while it extends the window's
+/// text selection. The selection outlives it and keeps the drag's autoscroll, which
+/// the owner's paint reads.
+pub(super) struct TextDrag;
+
 /// A held drag whose pointer is beyond a scroll ancestor's viewport.
 #[derive(Clone, Copy)]
 struct Autoscroll {
@@ -125,11 +130,11 @@ pub(super) struct TextSelection {
     head: usize,
     unit: Unit,
     origin: Range<usize>,
-    dragging: bool,
     geometry: Geometry,
     content: SharedString,
     rects: RectCache,
-    /// Present only while `dragging` and the pointer is beyond a movable viewport.
+    /// Present only while a [`TextDrag`] is claimed and the pointer is beyond a movable
+    /// viewport.
     autoscroll: Option<Autoscroll>,
     /// What the latest paint of the owner drew, moved into `PaintedLines` after it.
     #[cfg(test)]
@@ -256,12 +261,18 @@ impl Renderer {
     /// Drops the owner and any active gesture together.
     pub(crate) fn clear_text_selection(&mut self) {
         self.text_selection = None;
+        self.end_text_drag();
     }
 
     /// Ends capture while retaining the owner and selected range.
     pub(crate) fn end_text_drag(&mut self) {
+        self.pointer.take::<TextDrag>();
+        self.end_text_autoscroll();
+    }
+
+    /// Stops the selection's autoscroll, for a [`TextDrag`] that just ended.
+    pub(super) fn end_text_autoscroll(&mut self) {
         if let Some(selection) = &mut self.text_selection {
-            selection.dragging = false;
             selection.autoscroll = None;
         }
     }
@@ -291,7 +302,7 @@ impl Renderer {
         if !finite(position) {
             return;
         }
-        if self.focus.pointer_press.is_some() {
+        if self.pointer.press.is_some() {
             self.clear_text_selection();
             return;
         }
@@ -339,8 +350,8 @@ impl Renderer {
             // starts extends from it and a move that stays put changes nothing.
             selection.origin = selection.anchor..selection.anchor;
             selection.extend_to(boundaries.nearest);
-            selection.dragging = true;
             selection.geometry = geometry;
+            self.start_claim(tree, TextDrag);
             return;
         }
         let Some(content) = self
@@ -363,7 +374,6 @@ impl Renderer {
             head: origin.end,
             unit,
             origin,
-            dragging: true,
             geometry,
             content,
             rects: RectCache::default(),
@@ -375,6 +385,7 @@ impl Renderer {
         });
         debug_assert!(selection.on_cluster_edges());
         self.text_selection = Some(selection);
+        self.start_claim(tree, TextDrag);
     }
 
     /// Extends a captured gesture against the owner's latest painted geometry, which
@@ -395,12 +406,12 @@ impl Renderer {
         if !finite(position) {
             return false;
         }
-        let Some(selection) = self
-            .text_selection
-            .as_mut()
-            .filter(|selection| selection.dragging)
-        else {
+        if !self.pointer.holds::<TextDrag>() {
             return false;
+        }
+        // Dropping the selection ends its drag.
+        let Some(selection) = self.text_selection.as_mut() else {
+            unreachable!("a text drag extends a selection");
         };
         let owner = selection.owner;
         let changed = selection
@@ -529,8 +540,7 @@ impl Renderer {
         selection.head = end;
         selection.unit = Unit::Grapheme;
         selection.origin = 0..end;
-        selection.dragging = false;
-        selection.autoscroll = None;
+        self.end_text_drag();
         true
     }
 

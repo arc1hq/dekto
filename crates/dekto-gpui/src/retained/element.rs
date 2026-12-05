@@ -195,8 +195,7 @@ impl Element for SurfaceElement {
                     // Wheel input never reaches JS; a moved offset only needs a repaint,
                     // whose frame also re-resolves hover under the pointer.
                     let hidden = surface.renderer.hide_tooltip(false);
-                    surface.arm_stepper_timer(cx);
-                    surface.arm_tooltip_timer(cx);
+                    surface.arm_pointer_timers(cx);
                     if hidden {
                         cx.notify();
                     }
@@ -230,9 +229,9 @@ impl Element for SurfaceElement {
                             ..
                         } = surface;
                         let repaint = if external {
-                            // A file drag over the window ends any reorder gesture.
+                            // A file drag over the window ends any reorder gesture; its
+                            // first move ends the other claims and a list-selection press.
                             renderer.cancel_reorder();
-                            renderer.cancel_selection_press();
                             // The packager's policy lives with the other host grants.
                             renderer.file_drag_moved(
                                 tree,
@@ -255,40 +254,17 @@ impl Element for SurfaceElement {
                     let selection_changed = renderer.combobox_pointer_moved(tree, event.position);
                     let mut repaint =
                         renderer.pointer_moved(tree, event.position) || hidden || selection_changed;
-                    repaint |= renderer.drag_split(
+                    let moved = renderer.move_claim(
                         tree,
                         event.position,
                         event.pressed_button == Some(MouseButton::Left),
+                        window.text_system(),
                     );
-                    if renderer.reordering() {
-                        // A reorder press claimed the gesture, so no input, slider or
-                        // text drag is running.
-                        repaint |= renderer.reorder_moved(
-                            tree,
-                            event.position,
-                            event.pressed_button == Some(MouseButton::Left),
-                        );
-                        if matches!(
-                            renderer.reorder.as_deref(),
-                            Some(super::drag::ReorderSession::Dragging { .. })
-                        ) {
-                            renderer.cancel_selection_press();
-                        }
-                    } else if event.pressed_button == Some(MouseButton::Left) {
-                        if renderer.drag_input(tree, event.position, window.text_system()) {
-                            repaint = true;
-                            window.invalidate_character_coordinates();
-                        }
-                        // A moved thumb needs a frame and no layout.
-                        repaint |= renderer.drag_slider(tree, event.position);
+                    if moved.caret_moved {
+                        window.invalidate_character_coordinates();
                     }
-                    repaint |= renderer.drag_text(
-                        tree,
-                        event.position,
-                        event.pressed_button == Some(MouseButton::Left),
-                    );
-                    surface.arm_stepper_timer(cx);
-                    surface.arm_tooltip_timer(cx);
+                    repaint |= moved.repaint;
+                    surface.arm_pointer_timers(cx);
                     if repaint {
                         cx.notify();
                     }
@@ -325,8 +301,7 @@ impl Element for SurfaceElement {
                     if repaint {
                         cx.notify();
                     }
-                    surface.arm_stepper_timer(cx);
-                    surface.arm_tooltip_timer(cx);
+                    surface.arm_pointer_timers(cx);
                 });
             }
         });
@@ -341,155 +316,22 @@ impl Element for SurfaceElement {
                     if renderer.pointer_left(tree) {
                         cx.notify();
                     }
-                    surface.arm_stepper_timer(cx);
-                    surface.arm_tooltip_timer(cx);
+                    surface.arm_pointer_timers(cx);
                 });
             }
         });
         window.on_mouse_event({
             let surface = surface.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble {
-                    let delivery = surface.update(cx, |surface, cx| {
-                        // A real press means no file drag is over the window any more,
-                        // even if its end never reached this surface.
-                        let Surface { tree, renderer, .. } = surface;
-                        renderer.end_file_drag(tree);
-                        // Any press ends a reorder gesture: a secondary press cancels a
-                        // drag, and a primary one means its release never arrived.
-                        renderer.cancel_reorder();
-                        surface.renderer.tooltip_press();
-                        surface.arm_stepper_timer(cx);
-                        surface.arm_tooltip_timer(cx);
-                        cx.notify();
-                        if matches!(event.button, MouseButton::Left | MouseButton::Right) {
-                            surface.renderer.focus.last_input = super::focus::LastInput::Pointer;
-                        }
-                        surface.renderer.disarm_window_drag();
-                        let primary = event.button == MouseButton::Left && !event.modifiers.control;
-                        if let Some(consumed) = surface.renderer.consume_layer_press(event.position)
-                        {
-                            surface.renderer.cancel_selection_press();
-                            if primary {
-                                surface.renderer.clear_text_selection();
-                            }
-                            // As with a transient NSPopover, the press that closes it
-                            // can go on to move the window (TL-0).
-                            if primary && consumed == super::LayerPress::Dismissed {
-                                let press = super::window_drag::Press::new(
-                                    surface,
-                                    window,
-                                    event.click_count,
-                                    true,
-                                );
-                                let Surface { tree, renderer, .. } = surface;
-                                renderer.claim_window_drag(tree, event.position, press);
-                            }
-                            return (surface.renderer.focus_events(), surface.event.clone());
-                        }
-                        // A context-menu press (secondary, or Control + primary as
-                        // macOS treats it) never presses, focuses or moves a caret.
-                        if event.button == MouseButton::Right
-                            || (event.button == MouseButton::Left && event.modifiers.control)
-                        {
-                            let Surface { tree, renderer, .. } = surface;
-                            renderer.cancel_selection_press();
-                            renderer.context_press(tree, event.position);
-                            return (surface.renderer.focus_events(), surface.event.clone());
-                        }
-                        if event.button != MouseButton::Left {
-                            surface.renderer.cancel_selection_press();
-                            return (Vec::new(), surface.event.clone());
-                        }
-                        // Before every press step: a claim takes no press, focus,
-                        // caret, selection or drag, and leaves a composition alone,
-                        // as a click on AppKit's titlebar does.
-                        let press = super::window_drag::Press::new(
-                            surface,
-                            window,
-                            event.click_count,
-                            false,
-                        );
-                        let Surface { tree, renderer, .. } = surface;
-                        if renderer.claim_window_drag(tree, event.position, press) {
-                            renderer.cancel_selection_press();
-                            return (renderer.focus_events(), surface.event.clone());
-                        }
-                        // A press anywhere ends a composition before it moves focus or
-                        // the caret. AppKit offers the click to the input context
-                        // first, so the input method may already have committed it.
-                        surface.commit_composition(cx);
-                        let Surface { tree, renderer, .. } = surface;
-                        // So does a date field's pending digit buffer; the early returns
-                        // below still repaint the committed segment.
-                        if renderer.press_date(tree) {
-                            cx.notify();
-                        }
-                        // A divider drag focuses, presses, selects and arms nothing; a
-                        // disclosure slot press only focuses its list and posts intent.
-                        if renderer.press_divider(tree, event.position)
-                            || renderer.press_disclosure(tree, event.position, event.modifiers.alt)
-                        {
-                            renderer.cancel_selection_press();
-                            return (renderer.focus_events(), surface.event.clone());
-                        }
-                        let stepper = renderer.press_stepper(
-                            tree,
-                            event.position,
-                            cx.background_executor().now(),
-                        );
-                        if stepper != super::stepper::StepperPress::None {
-                            renderer.cancel_selection_press();
-                            // A date field's text press focused the field and selected
-                            // a segment; it still presses its pressable ancestors, so
-                            // a `calendarOverlay` anchor opens on release. It starts no
-                            // input caret, text selection, slider, list or reorder
-                            // gesture: the field owns the pointer as a control does.
-                            if stepper == super::stepper::StepperPress::DateText {
-                                renderer.press(tree, event.position);
-                            }
-                            surface.arm_stepper_timer(cx);
-                            surface.deliver_frame_output(cx);
-                            cx.notify();
-                            return (surface.renderer.focus_events(), surface.event.clone());
-                        }
-                        renderer.press(tree, event.position);
-                        // Focus moved first, so a press focuses an input and places
-                        // its caret in one gesture.
-                        if renderer.press_input(
-                            tree,
-                            event.position,
-                            event.modifiers.shift,
-                            window.text_system(),
-                        ) {
-                            window.invalidate_character_coordinates();
-                        }
-                        renderer.press_text(
-                            tree,
-                            event.position,
-                            event.click_count,
-                            event.modifiers.shift,
-                            window.text_system(),
-                        );
-                        // After focus moved, so `slide_start` follows the focus events.
-                        renderer.press_slider(tree, event.position);
-                        renderer.press_list_selection(
-                            tree,
-                            event.position,
-                            event.modifiers,
-                            event.click_count,
-                        );
-                        // Last, so an input, slider or text selection keeps its drag.
-                        renderer.arm_reorder(tree, event.position);
-                        // The press committed any pending date digits: disarm their wake.
-                        surface.arm_date_timer(cx);
-                        cx.notify();
-                        (surface.renderer.focus_events(), surface.event.clone())
-                    });
-                    if let Ok((events, callback)) = delivery {
-                        for event in events {
-                            callback(event);
-                        }
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let delivery = surface.update(cx, |surface, cx| {
+                    (surface.press_down(event, window, cx), surface.event.clone())
+                });
+                if let Ok((events, callback)) = delivery {
+                    for event in events {
+                        callback(event);
                     }
                 }
             }

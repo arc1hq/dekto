@@ -126,12 +126,12 @@ move when the press lands on a `window_drag` View, or in the implicit titlebar s
 a transparent titlebar, and nothing on its hit path takes the press. JS sees no event,
 so a window moves while the JS thread is blocked and before the first commit.
 
-The element runs the claim after popover light dismiss and context-menu routing, and
-before the composition commit and every other press step (divider, disclosure,
-stepper, press, input, text, slider, list, reorder). The walk starts at the node hover
-resolves to (`HitIndex::drag_hit`) and goes up the whole path to the root, O(depth),
-never visiting siblings. It claims nothing when it meets a layer, or a node that some
-press step takes:
+The press walk (`retained::pointer::press`) runs the claim after popover light dismiss
+and context-menu routing, and before the composition commit and every other press step
+(divider, disclosure, stepper, press, input, text, slider, list, reorder). The walk
+starts at the node hover resolves to (`HitIndex::drag_hit`) and goes up the whole path
+to the root, O(depth), never visiting siblings. It claims nothing when it meets a
+layer, or a node that some press step takes:
 
 - `window_drag::press_interactive`: `press`, `context_menu`, `focus::can_focus`,
   TextInput, Slider, Stepper, selectable Text, and a node whose

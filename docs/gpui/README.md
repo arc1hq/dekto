@@ -83,9 +83,10 @@ feature's module and owns all of that feature's state:
 
 Left on `Renderer` on purpose:
 
-- **Pointer gestures:** `pointer_consumed`, `window_drag`, `file_drag`, `reorder` and
-  `slider_drag`, each the state of at most one gesture in flight; paint destructures
-  `reorder`.
+- **Pointer gestures:** `pointer_consumed`, `file_drag` and `pointer`
+  (`pointer::PointerSession`: the ancestor press and the one gesture that claims the
+  pointer, a window move, divider, Stepper, input caret, text, slider or reorder drag);
+  paint destructures `pointer` for the reorder preview.
 - **Cross-feature state:** `nodes`, `layout`, `root`, `frame`, `scale`, `restyle`,
   `counters`, `scrollers`, `dormant_scroll`, `a11y_dirty`, `inactive_styled`,
   `ready_images`, `selection_look`, `text_selection`, `pointer_selection` and

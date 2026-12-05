@@ -259,7 +259,7 @@ impl Renderer {
         let effect = self.hover(tree, None);
         self.hide_tooltip(false);
         let disclosure = self.hover_disclosure(None, false);
-        let stepper = self.steppers.hold.is_some();
+        let stepper = self.pointer.holds::<super::stepper::Hold>();
         self.revalidate_stepper(tree);
         let indicator = self.animation.hover_indicators(None);
         effect.repaint || shown || disclosure || stepper || indicator
@@ -280,7 +280,7 @@ impl Renderer {
         let hit = self.hits.hover_target(position);
         self.pointer_focus(tree, hit);
         let target = self.hits.press(position);
-        self.focus.pointer_press = target;
+        self.pointer.press = target;
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.set_pressed(tree, target, &mut pending, &mut effect);
@@ -289,8 +289,9 @@ impl Renderer {
     }
 
     /// Button release at `position`. Any release ends the press, as it clears every
-    /// press mark, and any slider drag, queueing its `slide_end`; a primary release
-    /// also returns the press target it completes.
+    /// press mark, and the held claim, queueing a slider's `slide_end`; a primary
+    /// release also returns the press target it completes. The surface's release
+    /// listener ends a window move or a reorder before this runs.
     pub(crate) fn release(
         &mut self,
         tree: &Tree,
@@ -302,25 +303,22 @@ impl Renderer {
         let target = self.hits.release(position, primary);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
-        self.focus.pointer_press = None;
-        self.inputs.drag = None;
-        self.end_text_drag();
-        let stepper = self.stop_stepper(tree);
-        self.end_slider_drag(tree);
-        let divider = self.end_split_drag(true);
+        self.pointer.press = None;
+        let claim = self.end_held_claim(tree);
         self.set_pressed(tree, self.focus.space, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
         Release {
             target,
-            repaint: effect.repaint || divider || stepper,
+            repaint: effect.repaint || claim,
         }
     }
 
     /// Ends a held press without completing it, for a release this surface will not
     /// see: an alert sheet or another window takes the input. Clears every press mark,
     /// so no later release completes it, the pressed chain of a pointer or Space press,
-    /// and an input drag, keeping its selection; ends a slider drag as `release` does,
-    /// queueing its `slide_end`. Posts no `press`. Returns whether a frame must be
+    /// a list-selection press, and the held claim as `release` does: an input or text
+    /// drag keeps its selection, a slider queues its `slide_end`. A window move or a
+    /// reorder stays (see `Claim`). Posts no `press`. Returns whether a frame must be
     /// drawn; with nothing held it changes nothing and returns false.
     pub(crate) fn cancel_press(&mut self, tree: &Tree) -> bool {
         self.hits.cancel_presses();
@@ -328,19 +326,15 @@ impl Renderer {
         self.interaction.button_held = false;
         // The consumed press's release will not arrive, so it must not swallow the next.
         self.pointer_consumed = false;
-        self.focus.pointer_press = None;
+        self.pointer.press = None;
         // The Space key-up goes elsewhere too; a later one finds no press to complete.
         self.focus.space = None;
-        self.inputs.drag = None;
-        self.end_text_drag();
-        let stepper = self.stop_stepper(tree);
-        self.end_slider_drag(tree);
-        let divider = self.end_split_drag(true);
+        let claim = self.end_held_claim(tree);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.set_pressed(tree, None, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
-        effect.repaint || divider || stepper
+        effect.repaint || claim
     }
 
     /// The cursor the latest state resolves to: the arrow over a disclosure slot.

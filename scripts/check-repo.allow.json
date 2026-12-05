@@ -2,7 +2,7 @@
   "fileSize": {
     "crates/dekto-gpui/src/retained/input.rs": 2949,
     "crates/dekto-gpui/src/retained/list_logical.rs": 2418,
-    "crates/dekto-gpui/src/retained/mod.rs": 2062,
+    "crates/dekto-gpui/src/retained/mod.rs": 2059,
     "crates/dekto-js/src/decode.rs": 3558
   },
   "duplicates": ["batch", "name"],

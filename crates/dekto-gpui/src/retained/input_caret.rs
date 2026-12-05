@@ -176,13 +176,14 @@ struct Restart {
     at: Instant,
 }
 
-/// The renderer's text input state that outlives one event: the held caret press, the
-/// multiline inputs and the focused input's caret blink. A window without inputs never
-/// sets `drag` or fills `multiline`.
+/// The pointer claim of a press that placed the caret in the focused input, which
+/// extends the input's selection while the press is held.
+pub(super) struct InputDrag(pub(super) NodeId);
+
+/// The renderer's text input state that outlives one event: the multiline inputs and
+/// the focused input's caret blink. A window without inputs never fills `multiline`.
 #[derive(Default)]
 pub(super) struct Inputs {
-    /// The input a primary press placed the caret in, while that press is held.
-    pub(super) drag: Option<NodeId>,
     /// Inputs realized with a `multiline` declaration; `sync_multiline` drops those no
     /// longer realized.
     pub(super) multiline: NodeSet,

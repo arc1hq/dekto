@@ -47,6 +47,7 @@ mod list_sticky;
 mod nodes;
 mod outline;
 mod paint;
+mod pointer;
 mod popover;
 mod scroll;
 mod selection;
@@ -358,8 +359,8 @@ pub(crate) struct Renderer {
     /// blocking scope and the openings awaiting their first drawn frame.
     layers: popover::Layers,
     pointer_consumed: bool,
-    /// A press that claimed a window move, until its move, release or disarm.
-    window_drag: Option<window_drag::DragArm>,
+    /// The ancestor press and the one gesture that claims the pointer.
+    pointer: pointer::PointerSession,
     /// The focused combobox link, its declared buttons and the paths that revalidate it.
     comboboxes: combobox::Comboboxes,
     /// Nodes whose Taffy style must be converted at the next frame, which knows the scale.
@@ -393,19 +394,16 @@ pub(crate) struct Renderer {
     selection_look: SelectionLook,
     /// The file drag from another app over this window, while one is.
     file_drag: Option<drag::FileDrag>,
-    /// The reorder press or drag in a list, while one is.
-    reorder: Option<Box<drag::ReorderSession>>,
     pointer_selection: Option<Box<list_selection::PointerSelection>>,
     outline_rows: Option<Box<outline::OutlineRows>>,
     /// The executor clock tooltips and the caret blink read; tests advance it.
     tooltip_clock: Option<gpui::BackgroundExecutor>,
     counters: Counters,
     focus: focus::Focus,
-    /// The held caret press, the multiline inputs and the focused caret's blink.
+    /// The multiline inputs and the focused caret's blink.
     inputs: input_caret::Inputs,
-    /// The slider a primary press is dragging, while that press is held.
-    slider_drag: Option<slider::Drag>,
-    /// The held Stepper press and the diagnostics refused Stepper edits queue.
+    /// The latest Stepper press's generation and the diagnostics refused Stepper edits
+    /// queue.
     steppers: stepper::Steppers,
     /// Date-mode Stepper fields: the parsed locale and per-leaf shaping.
     date_fields: date_field::DateFields,
@@ -446,7 +444,7 @@ impl Renderer {
             root: root_slot,
             layers: popover::Layers::default(),
             pointer_consumed: false,
-            window_drag: None,
+            pointer: pointer::PointerSession::default(),
             comboboxes: combobox::Comboboxes::default(),
             restyle: Vec::new(),
             scale: None,
@@ -466,14 +464,12 @@ impl Renderer {
             text_selection: None,
             selection_look: SelectionLook::INITIAL,
             file_drag: None,
-            reorder: None,
             pointer_selection: None,
             outline_rows: None,
             tooltip_clock: None,
             counters: Counters::default(),
             focus: focus::Focus::default(),
             inputs: input_caret::Inputs::default(),
-            slider_drag: None,
             steppers: stepper::Steppers::default(),
             date_fields: date_field::DateFields::default(),
             ready_images: dekto_core::NodeMap::default(),
@@ -1595,6 +1591,7 @@ impl Renderer {
         }) == Rebuild::Remeasure;
         if old_content.is_some_and(|old| old.as_ref() != paragraph.content()) {
             self.text_selection = None;
+            self.pointer.take::<selection::TextDrag>();
         }
         if remeasure && layout.mark_dirty(paragraph.leaf) {
             counters.layout_writes += 1;

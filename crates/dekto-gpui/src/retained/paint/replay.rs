@@ -71,7 +71,10 @@ impl Renderer {
         emit(nodes, counters, paint, marks, scale, window, cx);
         let text = window.text_system().clone();
         self.paint_tooltip(tree, bounds, &text, window, cx);
-        if let Some(preview) = crate::retained::drag::preview_frame(self.reorder.as_deref_mut()) {
+        if let Some(preview) = crate::retained::drag::preview_frame(
+            self.pointer
+                .get_mut::<crate::retained::drag::ReorderSession>(),
+        ) {
             let marks = Marks {
                 selection: None,
                 caret: Caret::NONE,

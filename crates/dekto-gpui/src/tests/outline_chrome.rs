@@ -475,7 +475,7 @@ fn a_slot_press_posts_one_pointer_intent_and_keeps_selection() -> TestResult {
         )?]
     );
     assert!(window.read(|surface| surface.renderer.pressed().is_empty()));
-    assert!(window.read(|surface| surface.renderer.reorder.is_none()));
+    assert!(window.read(|surface| !surface.renderer.reordering()));
     window.release(slot_centre(0, 1));
     assert!(window.take_events().is_empty(), "the release posts nothing");
     assert_eq!(window.selection(), selection);

@@ -158,7 +158,7 @@ impl Renderer {
     pub(super) fn key_outline(&mut self, tree: &Tree, name: &str, modifiers: Modifiers) -> bool {
         if self.focus.inactive
             || self.menu_scope().is_some()
-            || self.reorder.is_some()
+            || self.reordering()
             || modifiers.platform
             || modifiers.shift
             || modifiers.control

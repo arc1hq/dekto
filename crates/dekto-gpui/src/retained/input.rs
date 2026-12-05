@@ -16,7 +16,7 @@
 //! A multiline input scrolls vertically through its node's ordinary scroll state, so
 //! wheel routing and indicators are the containers' own; its extent comes from the
 //! text model, and only rows inside the scrolled viewport are shaped and painted.
-use super::{Counters, Renderer, layout, text::Metrics};
+use super::{Counters, Renderer, input_caret::InputDrag, layout, text::Metrics};
 use crate::{
     overlay::{self, Activity},
     selection_colors::TextInks,
@@ -1336,7 +1336,7 @@ impl Renderer {
         extend: bool,
         text: &WindowTextSystem,
     ) -> bool {
-        self.inputs.drag = None;
+        self.pointer.take::<InputDrag>();
         let Some(id) = self
             .focus
             .target
@@ -1351,7 +1351,7 @@ impl Renderer {
         let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
             return false;
         };
-        self.inputs.drag = Some(id);
+        self.start_claim(tree, InputDrag(id));
         let anchor = if extend {
             current.anchor
         } else {
@@ -1376,11 +1376,11 @@ impl Renderer {
         position: Point<Pixels>,
         text: &WindowTextSystem,
     ) -> bool {
-        let Some(id) = self.inputs.drag else {
+        let Some(&InputDrag(id)) = self.pointer.get::<InputDrag>() else {
             return false;
         };
         if self.focus.target != Some(id) {
-            self.inputs.drag = None;
+            self.pointer.take::<InputDrag>();
             return false;
         }
         let Some((offset, row_end, current)) = self.input_offset(tree, id, position, text) else {
