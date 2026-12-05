@@ -259,6 +259,21 @@ struct Pending<S: Service> {
 
 /// Holds the one admitted request of a service and its completion until JS takes it.
 /// Completion never blocks on JS or on event capacity.
+///
+/// A poisoned `pending` lock fails every operation that takes it with `Error::Thread`,
+/// except `clear`, as the event log and `EnvironmentSlot` do, where `crate::lane::Lane`
+/// recovers instead. A poisoned lock means a thread panicked while holding it, a Rust
+/// bug that no input can cause (invariant 6 keeps input away from panics), so the slot's
+/// state can no longer be trusted to match what JS was promised. Here every caller can
+/// say so: the native completer gets the error from `Reply::complete`, admission turns a
+/// failed `reserve` into a JS exception, and the JS thread's `take` and `ready` (through
+/// `park`) return it out of `runtime::run`, whose thread then reports it as an
+/// `Output::Exception` and stops with `StopReason::Engine` rather than serve a request
+/// it may have lost. A lane cannot: its replies complete from `Drop` and from methods
+/// with no error to return, and a completion lost there would leave a JS promise pending
+/// forever, so it keeps going on state each critical section leaves well formed. `clear`
+/// runs while the session closes and skips a poisoned slot; anything that touches the
+/// slot later still fails with `Error::Thread`.
 pub(super) struct ReplySlot<S: Service> {
     pending: Mutex<Option<Pending<S>>>,
     // Installed by `connect` only when `S::WAKES`; stays empty otherwise.

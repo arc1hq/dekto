@@ -195,3 +195,23 @@ fn poisoned_log_returns_typed_errors() -> Result<(), Box<dyn std::error::Error>>
     ));
     Ok(())
 }
+
+#[test]
+fn a_poisoned_reply_slot_fails_each_operation_on_that_lock_with_thread_but_clear() {
+    let slot = ClipboardSlot::default();
+    let id = dekto_core::ClipboardRequestId::FIRST;
+    slot.reserve(id, false).unwrap();
+    let poisoned = std::panic::catch_unwind(|| {
+        let _guard = slot.pending.lock();
+        // Deliberately unwind while locked to test the poison error path.
+        panic!("test poison");
+    });
+    assert!(poisoned.is_err());
+    let written = Ok(dekto_core::ClipboardResult::Written);
+    assert!(matches!(slot.complete(id, written), Err(Error::Thread)));
+    assert!(matches!(slot.ready(), Err(Error::Thread)));
+    assert!(matches!(slot.take(), Err(Error::Thread)));
+    assert!(matches!(slot.reserve(id, false), Err(Error::Thread)));
+    // Closing skips the poisoned slot instead of failing.
+    slot.clear();
+}

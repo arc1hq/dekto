@@ -1,11 +1,11 @@
 //! The HTTP lane, replies and tokens, without an engine; and the response and lease
 //! helpers the engine tests share.
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
 
 use dekto_core::http::{HeaderList, HttpStatus, HttpUrl, ResponseBody};
 
 use super::*;
+use crate::lane::tests::connected;
 
 /// A response with `status` and `body`, no headers, from `https://example.test/`.
 pub(crate) fn response(status: u16, body: &[u8]) -> HttpResponse {
@@ -27,13 +27,6 @@ impl Drop for Lease {
     }
 }
 
-fn connected() -> (Arc<HttpLane>, mpsc::Receiver<Message>) {
-    let lane = Arc::new(HttpLane::default());
-    let (sender, receiver) = mpsc::sync_channel(4);
-    lane.connect(&sender);
-    (lane, receiver)
-}
-
 /// A reply for `token`, admitted in `lane`.
 fn admitted(lane: &Arc<HttpLane>, token: u64) -> HttpReply {
     assert!(lane.admit(HttpToken(token)));
@@ -49,9 +42,10 @@ fn taken(lane: &HttpLane) -> Option<(u64, Result<u16, HttpError>)> {
     })
 }
 
-fn sizes(lane: &HttpLane) -> (usize, usize) {
-    let state = lane.lock();
-    (state.waiting.len(), state.ready.len())
+/// How many requests wait for their reply and how many completions wait for JS, or
+/// `None` once the lane is closed, which holds nothing.
+fn sizes(lane: &HttpLane) -> Option<(usize, usize)> {
+    lane.with_open(|waiting, ready| (waiting.0.len(), ready.len()))
 }
 
 #[test]
@@ -98,7 +92,7 @@ fn completions_reach_the_lane_in_completion_order_and_each_wakes() {
     assert_eq!(taken(&lane), Some((2, Ok(201))));
     assert_eq!(taken(&lane), Some((1, Err(HttpError::Timeout))));
     assert_eq!(taken(&lane), None);
-    assert_eq!(sizes(&lane), (0, 0));
+    assert_eq!(sizes(&lane), Some((0, 0)));
 }
 
 #[test]
@@ -120,12 +114,12 @@ fn a_forgotten_request_s_completion_is_dropped_at_once_with_its_lease_and_wakes_
     reply.complete(Ok(response(200, b"body")), Box::new(Lease(leases.clone())));
     assert_eq!(leases.load(Ordering::SeqCst), 1);
     assert_eq!(wakes.try_iter().count(), 0);
-    assert_eq!(sizes(&lane), (0, 0));
+    assert_eq!(sizes(&lane), Some((0, 0)));
     // Lost after it was forgotten: dropped as well.
     let lost = admitted(&lane, 2);
     drop(lane.forget(HttpToken(2)));
     drop(lost);
-    assert_eq!(sizes(&lane), (0, 0));
+    assert_eq!(sizes(&lane), Some((0, 0)));
 }
 
 #[test]
@@ -159,7 +153,7 @@ fn sending_and_cancelling_in_a_loop_never_grows_the_lane() {
             drop(lane.forget(HttpToken(token)));
             drop(reply);
         }
-        assert_eq!(sizes(&lane), (0, 0));
+        assert_eq!(sizes(&lane), Some((0, 0)));
     }
     assert_eq!(leases.load(Ordering::SeqCst), 5_000);
 }
@@ -178,7 +172,7 @@ fn a_closed_lane_drops_what_waits_and_every_later_completion_and_admits_nothing(
     assert_eq!(leases.load(Ordering::SeqCst), 2);
     assert_eq!(taken(&lane), None);
     assert!(!lane.admit(HttpToken(3)));
-    assert_eq!(sizes(&lane), (0, 0));
+    assert_eq!(sizes(&lane), None);
     assert_eq!(wakes.try_iter().count(), 0);
 }
 

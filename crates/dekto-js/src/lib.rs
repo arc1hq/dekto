@@ -9,6 +9,7 @@ mod diagnostics;
 mod heap_probe;
 mod host;
 mod http;
+mod lane;
 mod log;
 mod module;
 mod reserve;

@@ -1,7 +1,8 @@
 //! The registry, the reply endpoint, the event endpoint and the lane, without an engine.
 use super::*;
+use crate::lane::tests::connected;
 use dekto_module::{Context, EmitError, Emitter, MAX_EVENT_BYTES, MAX_RESULT_BYTES, NameError};
-use std::sync::mpsc;
+use std::sync::Mutex;
 
 /// A module that is only a listing: its calls are never run here.
 pub(crate) struct Listing {
@@ -44,13 +45,6 @@ fn registry(modules: &[Listing]) -> Result<NativeModules, RegistryError> {
         let host: Arc<dyn ModuleHost> = Arc::new(Keeping::default());
         (module as &dyn Module, host)
     }))
-}
-
-fn connected() -> (Arc<Lane>, mpsc::Receiver<Message>) {
-    let (sender, receiver) = mpsc::sync_channel(4);
-    let lane = Arc::new(Lane::default());
-    lane.connect(&sender);
-    (lane, receiver)
 }
 
 /// The emitter of module `probe`, whose events go to `lane`.

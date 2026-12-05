@@ -8,16 +8,16 @@
 //! checked [`Event`]. Promise resolvers stay on the JS thread, keyed by the call's token,
 //! and never cross threads.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::SyncSender};
+use std::sync::Arc;
 
 use dekto_module::{
     Arguments, Budget, Event, EventSink, MAX_QUEUED_EVENT_BYTES, MAX_QUEUED_EVENTS, Module,
     ModuleError, PostError, RegistryError, Value, check_registry,
 };
 
-use super::Message;
+use crate::lane::{self, Armed, Crash, Ledger, Unqueued};
 
 /// The native modules one session's JS can call, and where their calls go.
 ///
@@ -274,56 +274,34 @@ pub(crate) enum Outcome {
 /// take it by value, and dropping it uncompleted completes it as `module_crashed`, so no
 /// call stays pending in JS because its endpoint was lost. A completion for a session that
 /// has ended is dropped.
-pub struct ModuleReply {
-    lane: Arc<Lane>,
-    id: CallId,
-    /// False once completed or disarmed, so `Drop` posts nothing.
-    armed: bool,
-}
+pub struct ModuleReply(Armed<Delivery, EventCaps>);
 
 impl ModuleReply {
     pub(crate) fn new(lane: Arc<Lane>, id: CallId) -> Self {
-        Self {
-            lane,
-            id,
-            armed: true,
-        }
+        Self(Armed::new(lane, id))
     }
 
     /// Completes the call with the module's result. A value over [`Budget::result`] is
     /// refused here, on the calling thread, and JS receives `too_large` instead; an
     /// `Err` reaches JS as `module_failed` with the error's code as `reason`.
-    pub fn complete(mut self, result: Result<Value, ModuleError>) {
+    pub fn complete(self, result: Result<Value, ModuleError>) {
         let outcome = match result {
             Ok(value) if value.check(&mut Budget::result()).is_ok() => Outcome::Value(value),
             Ok(_) => Outcome::TooLarge,
             Err(error) => Outcome::Failed(error),
         };
-        self.finish(outcome);
+        self.0.complete(|id| Delivery::Completion(id, outcome));
     }
 
     /// Completes the call as `module_crashed`: the module panicked in this call or an
     /// earlier one.
-    pub fn crashed(mut self) {
-        self.finish(Outcome::Crashed);
+    pub fn crashed(self) {
+        self.0.complete(Delivery::crashed);
     }
 
     /// Drops the endpoint without completing it, for a call JS no longer waits for.
-    pub(crate) fn disarm(mut self) {
-        self.armed = false;
-    }
-
-    fn finish(&mut self, outcome: Outcome) {
-        self.armed = false;
-        self.lane.complete(self.id, outcome);
-    }
-}
-
-impl Drop for ModuleReply {
-    fn drop(&mut self) {
-        if self.armed {
-            self.finish(Outcome::Crashed);
-        }
+    pub(crate) fn disarm(self) {
+        self.0.disarm();
     }
 }
 
@@ -331,7 +309,7 @@ impl fmt::Debug for ModuleReply {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ModuleReply")
-            .field("id", &self.id)
+            .field("id", &self.0.token())
             .finish_non_exhaustive()
     }
 }
@@ -350,7 +328,12 @@ pub struct ModuleEvents(pub(crate) Arc<Lane>);
 
 impl EventSink for ModuleEvents {
     fn post(&self, event: Event) -> Result<(), PostError> {
-        self.0.post_event(event)
+        // A refused event may be large; it is dropped here, after the lock is released.
+        match self.0.offer(Delivery::Event(event)) {
+            Ok(()) => Ok(()),
+            Err(Unqueued::Closed(_)) => Err(PostError::NoSession),
+            Err(Unqueued::Refused(_, error)) => Err(error),
+        }
     }
 }
 
@@ -371,122 +354,59 @@ pub(crate) enum Delivery {
     Event(Event),
 }
 
+impl Crash for Delivery {
+    type Token = CallId;
+
+    fn crashed(id: CallId) -> Self {
+        Self::Completion(id, Outcome::Crashed)
+    }
+}
+
 /// One session's module queue: call completions and events, in the order they were
-/// posted, until JS takes them.
+/// posted, until JS takes them. One queue holds both, so an event emitted before a call
+/// completes reaches JS before that completion.
 ///
 /// Completions are bounded by the calls in flight: each admitted call has one reply,
 /// which completes at most once, and JS admits at most
 /// [`MAX_PENDING_CALLS`](dekto_module::MAX_PENDING_CALLS) at a time. Events are bounded by
-/// [`MAX_QUEUED_EVENTS`] and [`MAX_QUEUED_EVENT_BYTES`], which never refuse a completion.
-#[derive(Default)]
-pub(crate) struct Lane(Mutex<LaneState>);
+/// [`MAX_QUEUED_EVENTS`] and [`MAX_QUEUED_EVENT_BYTES`] ([`EventCaps`]), which never refuse
+/// a completion.
+pub(crate) type Lane = lane::Lane<Delivery, EventCaps>;
 
+/// The events a module queue holds, against their caps. Completions pass uncounted.
 #[derive(Default)]
-struct LaneState {
-    ready: VecDeque<Delivery>,
-    /// The events in `ready`, at most [`MAX_QUEUED_EVENTS`].
+pub(crate) struct EventCaps {
+    /// The events queued, at most [`MAX_QUEUED_EVENTS`].
     events: usize,
     /// The sum of their [`Event::bytes`], at most [`MAX_QUEUED_EVENT_BYTES`].
     event_bytes: usize,
-    /// The session ended: completions and events are dropped.
-    closed: bool,
-    /// Wakes the runtime the lane belongs to, once it is spawned.
-    wake: Option<SyncSender<Message>>,
 }
 
-impl Lane {
-    /// Lets later completions and events wake the runtime behind `wake`.
-    pub(crate) fn connect(&self, wake: &SyncSender<Message>) {
-        let mut state = self.lock();
-        if !state.closed {
-            state.wake = Some(wake.clone());
-        }
-    }
+impl Ledger<Delivery> for EventCaps {
+    /// Only [`PostError::Full`]: the lane itself reports a closed session.
+    type Refusal = PostError;
 
-    fn complete(&self, id: CallId, outcome: Outcome) {
-        let (wake, dropped) = {
-            let mut state = self.lock();
-            if state.closed {
-                (None, Some(outcome))
-            } else {
-                state.ready.push_back(Delivery::Completion(id, outcome));
-                (state.wake.clone(), None)
-            }
+    fn admit(&mut self, delivery: &Delivery) -> Result<(), PostError> {
+        let Delivery::Event(event) = delivery else {
+            return Ok(());
         };
-        // A refused result may be large; free it after the lock is released.
-        drop(dropped);
-        Self::wake(wake);
-    }
-
-    fn post_event(&self, event: Event) -> Result<(), PostError> {
-        let (wake, refused) = {
-            let mut state = self.lock();
-            if state.closed {
-                (None, Some((event, PostError::NoSession)))
-            } else if state.events == MAX_QUEUED_EVENTS
-                // `event_bytes` never passes the cap: it grows only by at most what is left.
-                || event.bytes() > MAX_QUEUED_EVENT_BYTES - state.event_bytes
-            {
-                (None, Some((event, PostError::Full)))
-            } else {
-                state.events += 1;
-                state.event_bytes += event.bytes();
-                state.ready.push_back(Delivery::Event(event));
-                (state.wake.clone(), None)
-            }
-        };
-        Self::wake(wake);
-        // A refused value may be large; free it after the lock is released.
-        match refused {
-            None => Ok(()),
-            Some((event, error)) => {
-                drop(event);
-                Err(error)
-            }
+        if self.events == MAX_QUEUED_EVENTS
+            // `event_bytes` never passes the cap: it grows only by at most what is left.
+            || event.bytes() > MAX_QUEUED_EVENT_BYTES - self.event_bytes
+        {
+            return Err(PostError::Full);
         }
+        self.events += 1;
+        self.event_bytes += event.bytes();
+        Ok(())
     }
 
-    fn wake(wake: Option<SyncSender<Message>>) {
-        if let Some(wake) = wake {
-            // Full means a wake is already pending, and JS looks at the lane again.
-            let _ = wake.try_send(Message::Wake);
+    fn taken(&mut self, delivery: &Delivery) {
+        if let Delivery::Event(event) = delivery {
+            debug_assert!(self.events > 0 && self.event_bytes >= event.bytes());
+            self.events -= 1;
+            self.event_bytes -= event.bytes();
         }
-    }
-
-    /// The oldest completion or event JS has not taken.
-    pub(crate) fn take(&self) -> Option<Delivery> {
-        let mut state = self.lock();
-        let taken = state.ready.pop_front();
-        if let Some(Delivery::Event(event)) = &taken {
-            debug_assert!(state.events > 0 && state.event_bytes >= event.bytes());
-            state.events -= 1;
-            state.event_bytes -= event.bytes();
-        }
-        taken
-    }
-
-    pub(crate) fn ready(&self) -> bool {
-        !self.lock().ready.is_empty()
-    }
-
-    /// Ends the session's lane: what waits is dropped, and so is every later completion
-    /// and event.
-    pub(crate) fn close(&self) {
-        let ready = {
-            let mut state = self.lock();
-            state.closed = true;
-            state.wake = None;
-            state.events = 0;
-            state.event_bytes = 0;
-            std::mem::take(&mut state.ready)
-        };
-        drop(ready);
-    }
-
-    /// Every critical section is one queue operation with its counts, or a flag write, so
-    /// a panic elsewhere while the lock was held cannot leave the state half written.
-    fn lock(&self) -> MutexGuard<'_, LaneState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

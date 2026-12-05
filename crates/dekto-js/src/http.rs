@@ -7,13 +7,13 @@
 //! endpoint any thread can complete. Promise resolvers stay on the JS thread, keyed by
 //! the request's token, and never cross threads.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::SyncSender};
+use std::sync::Arc;
 
 use dekto_core::http::{HttpError, HttpRequest, HttpResponse, MAX_IN_FLIGHT};
 
-use super::Message;
+use crate::lane::{self, Armed, Crash, Ledger};
 
 /// The HTTP client one session's `fetch` submits to, or none.
 ///
@@ -155,6 +155,18 @@ pub(crate) struct Completion {
     pub(crate) lease: Box<dyn Send>,
 }
 
+impl Crash for Completion {
+    type Token = HttpToken;
+
+    fn crashed(token: HttpToken) -> Self {
+        Self {
+            token,
+            result: Err(HttpError::Crashed),
+            lease: Box::new(()),
+        }
+    }
+}
+
 /// The completion endpoint of one request. Completing it never waits for JS: the result
 /// waits in its session's lane until JS takes it in a later native turn.
 ///
@@ -162,50 +174,28 @@ pub(crate) struct Completion {
 /// it uncompleted completes it as `crashed`, so no request stays pending in JS because its
 /// endpoint was lost. A completion for a request JS cancelled, or for a session that has
 /// ended, is dropped at once, lease included.
-pub struct HttpReply {
-    lane: Arc<HttpLane>,
-    token: HttpToken,
-    /// False once completed or disarmed, so `Drop` posts nothing.
-    armed: bool,
-}
+pub struct HttpReply(Armed<Completion, Waiting>);
 
 impl HttpReply {
     pub(crate) fn new(lane: Arc<HttpLane>, token: HttpToken) -> Self {
-        Self {
-            lane,
-            token,
-            armed: true,
-        }
+        Self(Armed::new(lane, token))
     }
 
     /// Completes the request with `result`. `lease` is the client's hold on the response's
     /// bytes: it is dropped once JS has copied the body into the engine heap, or as soon
     /// as the completion is dropped (the request was cancelled or the session ended). A
     /// client that accounts for nothing passes `Box::new(())`.
-    pub fn complete(mut self, result: Result<HttpResponse, HttpError>, lease: Box<dyn Send>) {
-        self.armed = false;
-        self.lane.complete(Completion {
-            token: self.token,
+    pub fn complete(self, result: Result<HttpResponse, HttpError>, lease: Box<dyn Send>) {
+        self.0.complete(|token| Completion {
+            token,
             result,
             lease,
         });
     }
 
     /// Drops the endpoint without completing it, for a request JS never admitted.
-    pub(crate) fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for HttpReply {
-    fn drop(&mut self) {
-        if self.armed {
-            self.lane.complete(Completion {
-                token: self.token,
-                result: Err(HttpError::Crashed),
-                lease: Box::new(()),
-            });
-        }
+    pub(crate) fn disarm(self) {
+        self.0.disarm();
     }
 }
 
@@ -213,7 +203,7 @@ impl fmt::Debug for HttpReply {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("HttpReply")
-            .field("token", &self.token)
+            .field("token", &self.0.token())
             .finish_non_exhaustive()
     }
 }
@@ -225,104 +215,61 @@ impl fmt::Debug for HttpReply {
 /// a time. A request JS forgets (it cancelled it, or the host refused it) leaves both at
 /// once, so a completion that arrives for it later is dropped instead of queued: a bundle
 /// that sends and cancels in a loop cannot grow the lane.
-#[derive(Default)]
-pub(crate) struct HttpLane(Mutex<LaneState>);
+pub(crate) type HttpLane = lane::Lane<Completion, Waiting>;
 
+/// Admitted requests whose reply has not completed. The lane queues a completion only for
+/// a token in this set, and removes the token as it queues it.
 #[derive(Default)]
-struct LaneState {
-    /// Admitted requests whose reply has not completed.
-    waiting: HashSet<HttpToken>,
-    ready: VecDeque<Completion>,
-    /// The session ended: what waits is dropped, and so is every later completion.
-    closed: bool,
-    /// Wakes the runtime the lane belongs to, once it is spawned.
-    wake: Option<SyncSender<Message>>,
+pub(crate) struct Waiting(HashSet<HttpToken>);
+
+/// The ledger's refusal: the completion's request is not waiting, because JS forgot it.
+#[derive(Debug)]
+pub(crate) struct NotWaiting;
+
+impl Ledger<Completion> for Waiting {
+    type Refusal = NotWaiting;
+
+    fn admit(&mut self, completion: &Completion) -> Result<(), NotWaiting> {
+        if self.0.remove(&completion.token) {
+            Ok(())
+        } else {
+            Err(NotWaiting)
+        }
+    }
+
+    fn taken(&mut self, _: &Completion) {}
 }
 
 impl HttpLane {
-    /// Lets later completions wake the runtime behind `wake`.
-    pub(crate) fn connect(&self, wake: &SyncSender<Message>) {
-        let mut state = self.lock();
-        if !state.closed {
-            state.wake = Some(wake.clone());
-        }
-    }
-
     /// Expects one completion for `token`. False, changing nothing, once the lane is
     /// closed: the session has ended and nothing may be submitted.
     pub(crate) fn admit(&self, token: HttpToken) -> bool {
-        let mut state = self.lock();
-        if state.closed {
-            return false;
-        }
-        debug_assert!(
-            state.waiting.len() + state.ready.len() < MAX_IN_FLIGHT,
-            "JS admits at most MAX_IN_FLIGHT requests"
-        );
-        let inserted = state.waiting.insert(token);
-        debug_assert!(inserted, "tokens are never reused");
-        true
-    }
-
-    fn complete(&self, completion: Completion) {
-        let (wake, dropped) = {
-            let mut state = self.lock();
-            if !state.closed && state.waiting.remove(&completion.token) {
-                state.ready.push_back(completion);
-                (state.wake.clone(), None)
-            } else {
-                (None, Some(completion))
-            }
-        };
-        // A dropped body may be large and a lease may run client code; both go after the
-        // lock is released.
-        drop(dropped);
-        if let Some(wake) = wake {
-            // Full means a wake is already pending, and JS looks at the lane again.
-            let _ = wake.try_send(Message::Wake);
-        }
+        self.with_open(|waiting, ready| {
+            debug_assert!(
+                waiting.0.len() + ready.len() < MAX_IN_FLIGHT,
+                "JS admits at most MAX_IN_FLIGHT requests"
+            );
+            let inserted = waiting.0.insert(token);
+            debug_assert!(inserted, "tokens are never reused");
+        })
+        .is_some()
     }
 
     /// Stops expecting `token`'s completion: a later one is dropped, and one already
     /// waiting is handed back for the caller to drop outside the lock.
     pub(crate) fn forget(&self, token: HttpToken) -> Option<Completion> {
-        let mut state = self.lock();
-        if state.waiting.remove(&token) {
-            return None;
-        }
-        // At most MAX_IN_FLIGHT entries to scan.
-        let position = state
-            .ready
-            .iter()
-            .position(|completion| completion.token == token)?;
-        state.ready.remove(position)
-    }
-
-    /// The oldest completion JS has not taken.
-    pub(crate) fn take(&self) -> Option<Completion> {
-        self.lock().ready.pop_front()
-    }
-
-    pub(crate) fn ready(&self) -> bool {
-        !self.lock().ready.is_empty()
-    }
-
-    /// Ends the session's lane: what waits is dropped, and so is every later completion.
-    pub(crate) fn close(&self) {
-        let ready = {
-            let mut state = self.lock();
-            state.closed = true;
-            state.wake = None;
-            state.waiting.clear();
-            std::mem::take(&mut state.ready)
-        };
-        drop(ready);
-    }
-
-    /// Every critical section is one set or queue operation, or a flag write, so a panic
-    /// elsewhere while the lock was held cannot leave the state half written.
-    fn lock(&self) -> MutexGuard<'_, LaneState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.with_open(|waiting, ready| {
+            if waiting.0.remove(&token) {
+                return None;
+            }
+            // At most MAX_IN_FLIGHT entries to scan. `Waiting` records nothing on a take,
+            // so removing a ready completion needs no ledger update.
+            let position = ready
+                .iter()
+                .position(|completion| completion.token == token)?;
+            ready.remove(position)
+        })
+        .flatten()
     }
 }
 
