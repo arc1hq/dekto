@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { boundarySource, reportedMessage } from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Op } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -136,11 +138,7 @@ describe("overlays", () => {
 const source = `
 import { Activity, Component, createElement as h, useState } from "react";
 import { render, Text, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 let pressed = 0;
 function App({ first }) {
@@ -182,20 +180,9 @@ function play(first: State, ...next: State[]) {
   return { realm, api };
 }
 
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
-}
-
 /** The ops of each batch after the first (the create). */
 function later(batches: readonly Batch[]): Op[][] {
   return batches.slice(1).map((batch) => batch.ops);
-}
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
 }
 
 const ID = 65536;
@@ -291,7 +278,7 @@ describe("the reconciler", () => {
 
   test("display in an overlay throws at render", () => {
     const { realm } = play({ hover: { display: "none" } });
-    expect(realm.errors.map(([, error]) => message(error))).toEqual([
+    expect(realm.errors.map(([, error]) => reportedMessage(error))).toEqual([
       "View hoverStyle.display: unsupported in hoverStyle",
     ]);
   });

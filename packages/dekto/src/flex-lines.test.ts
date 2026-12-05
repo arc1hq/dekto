@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
+import { compile } from "./realm.test-helper.js";
 
 // `rowGap`, `columnGap` and `alignContent` through the real reconciler and op emitter:
 // the create declarations of a View, a Text and an overlay, the patch a change sends,
@@ -8,11 +13,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [lines, change] = useState(first);
@@ -30,38 +31,14 @@ globalThis.api = {
 };`;
 const bundle = await compile(source);
 
-interface Api {
-  mount(first: unknown): void;
-  set(next: unknown): void;
-}
-
-function play(first: unknown, ...next: unknown[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
-}
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
-
 const base = { flex_wrap: "wrap", height: { points: 120 }, gap: 4 };
 
 test("the line keys reach the create declarations of a View, a Text and an overlay", () => {
-  const realm = play({ rowGap: 8, columnGap: 0, alignContent: "flex-end" });
+  const realm = mountAndSet(bundle, {
+    rowGap: 8,
+    columnGap: 0,
+    alignContent: "flex-end",
+  });
   expect(realm.errors).toEqual([]);
   const created = ops(realm.batches).flatMap((op): unknown[] => {
     if (op.op !== "create") return [];
@@ -83,7 +60,8 @@ test("the line keys reach the create declarations of a View, a Text and an overl
 });
 
 test("a change sends one style patch, and removing a key resets its field", () => {
-  const realm = play(
+  const realm = mountAndSet(
+    bundle,
     { rowGap: 8, alignContent: "stretch" },
     { rowGap: 8, columnGap: 6, alignContent: "space-between" },
     { columnGap: 6 },
@@ -117,10 +95,10 @@ test.each([
 ])(
   "%s %s throws at render, so only the boundary's fallback is sent",
   (key, value) => {
-    const realm = play({ [key]: value });
+    const realm = mountAndSet(bundle, { [key]: value });
     expect(JSON.stringify(realm.batches)).toContain("fallback");
     expect(JSON.stringify(realm.batches)).not.toContain("flex_wrap");
-    expect(realm.errors.flat().map(message)).toContain(
+    expect(realm.errors.flat().map(reportedMessage)).toContain(
       `View style.${key}: invalid value ${String(value)}`,
     );
   },

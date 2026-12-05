@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Host, ServiceHost } from "./host.js";
 import { createHostConfig } from "./host-config.js";
+import { onlyLayer } from "./layer.test-helper.js";
 import { createEmitter } from "./op-emitter.js";
 import {
   type Batch,
@@ -103,12 +104,6 @@ function layers(batch: Batch | undefined) {
     if (op.op === "create" && "view" in op.kind && op.kind.view.layer)
       found.push({ id: op.id, props: op.kind.view });
   return found;
-}
-
-function onlyLayer(batch: Batch | undefined) {
-  const [layer, ...rest] = layers(batch);
-  if (!layer || rest.length) throw new Error("expected exactly one layer");
-  return layer;
 }
 
 /** Ops that attach `child` anywhere. */

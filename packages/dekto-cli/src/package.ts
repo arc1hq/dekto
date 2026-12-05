@@ -1,14 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  type Stats,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -29,6 +27,12 @@ import {
 } from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
 import { checkEmbeddedModules, readEmbedded } from "./embed.js";
+import {
+  errorCode,
+  lstatOrNull,
+  programFailure,
+  refuseFailure,
+} from "./fs-errors.js";
 import {
   type CheckedIcon,
   checkIcon,
@@ -82,7 +86,6 @@ import { MAX_FILES, MAX_MANIFEST_BYTES } from "./update-limits.js";
 import {
   ASSETS_DIR,
   BUNDLE_PATH,
-  errorCode,
   type Manifest,
   UpdateError,
 } from "./update-manifest.js";
@@ -447,7 +450,7 @@ function askVersions(run: Run, path: string): RunnerReport {
     output = run(path, ["--version", "--json"]);
   } catch (error) {
     throw new PackageError(
-      `the runner ${path} --version --json failed: ${reason(error)}`,
+      `the runner ${path} --version --json failed: ${programFailure(error)}`,
     );
   }
   let value: unknown;
@@ -801,7 +804,7 @@ function sign(
     description = runOutput(program, args).stderr;
   } catch (error) {
     throw new PackageError(
-      `${program} ${flags} failed for ${subject}: ${reason(error)}`,
+      `${program} ${flags} failed for ${subject}: ${programFailure(error)}`,
     );
   }
   if (!hasHardenedRuntime(description))
@@ -904,44 +907,19 @@ export function runStep(
     return run(program, args);
   } catch (error) {
     throw new PackageError(
-      `${program} ${flags} failed for ${subject}: ${reason(error)}`,
+      `${program} ${flags} failed for ${subject}: ${programFailure(error)}`,
     );
   }
 }
 
-/** The first line a failed program wrote to stderr, else the error's message. */
-export function reason(error: unknown): string {
-  const stderr =
-    error instanceof Error && "stderr" in error ? `${error.stderr}` : "";
-  const line = stderr
-    .split("\n")
-    .map((text) => text.trim())
-    .find((text) => text !== "");
-  return line ?? (error instanceof Error ? error.message : `${error}`);
-}
-
 /** Runs `step`; a filesystem error becomes a {@link PackageError} saying what was done. */
 export function onDisk<Result>(doing: string, step: () => Result): Result {
-  try {
-    return step();
-  } catch (error) {
-    if (
+  return refuseFailure(
+    step,
+    (error) => new PackageError(`${doing} failed (${errorCode(error)})`),
+    (error) =>
       error instanceof PackageError ||
       error instanceof ConfigError ||
-      error instanceof UpdateError
-    )
-      throw error;
-    throw new PackageError(`${doing} failed (${errorCode(error)})`);
-  }
-}
-
-/** `lstat`, or `null` when `path` or a directory on the way to it does not exist. */
-export function lstatOrNull(path: string): Stats | null {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false }) ?? null;
-  } catch (error) {
-    // A file where a directory should be: nothing is at `path`.
-    if (errorCode(error) === "ENOTDIR") return null;
-    throw error;
-  }
+      error instanceof UpdateError,
+  );
 }

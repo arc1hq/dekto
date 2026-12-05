@@ -5,11 +5,11 @@ import { AppSources } from "./app-sources.js";
 import { bundleOptions } from "./bundler.js";
 import { ConfigError, type DevSettings } from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
+import { errorCode } from "./fs-errors.js";
 import { type MappedError, mapBuildMessage } from "./mapped-error.js";
 import {
   ASSETS_DIR,
   BUNDLE_PATH,
-  errorCode,
   type Manifest,
   UpdateError,
 } from "./update-manifest.js";

@@ -6,6 +6,7 @@ import {
 } from "./bundle.test-helper.js";
 import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
+import { onlyLayer } from "./layer.test-helper.js";
 import type { Batch, Op, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -76,12 +77,6 @@ function layers(batch: Batch | undefined) {
     if (op.op === "create" && "view" in op.kind && op.kind.view.layer)
       found.push({ id: op.id, props: op.kind.view });
   return found;
-}
-
-function onlyLayer(batch: Batch | undefined) {
-  const [layer, ...rest] = layers(batch);
-  if (!layer || rest.length) throw new Error("expected exactly one layer");
-  return layer;
 }
 
 /** Ops that attach `child` anywhere. */

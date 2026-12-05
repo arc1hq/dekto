@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { boundarySource, reportedMessage } from "./app-source.test-helper.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 // The v58 `toolbar` host prop through the real reconciler and op emitter: a View sends
@@ -8,11 +9,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? null : this.props.children }
-}
+${boundarySource("null")}
 let set;
 function App({ first }) {
   const [node, change] = useState(first);
@@ -28,13 +25,6 @@ const bundle = await compile(source);
 interface Api {
   mount(first: unknown): void;
   set(next: unknown): void;
-}
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
 }
 
 test("a View sends its role in the wire shape and a priority change patches it", () => {
@@ -72,7 +62,7 @@ test.each(["Text", "TextInput"])("%s cannot take part in a toolbar", (type) => {
   const api = realm.globals.api as Api;
   api.mount({ type, toolbar: { space: {} } });
   realm.drain();
-  expect(realm.errors.flat().map(message)).toContain(
+  expect(realm.errors.flat().map(reportedMessage)).toContain(
     `${type} cannot take part in a toolbar`,
   );
   expect(JSON.stringify(realm.batches)).not.toMatch(/toolbar/);

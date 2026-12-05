@@ -1,7 +1,13 @@
 import { expect, test } from "vitest";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Op } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import type { Batch } from "./protocol.js";
+import { compile } from "./realm.test-helper.js";
 
 // `fontStyle` and the text decoration keys (v61) through the real reconciler and op
 // emitter: the create declarations of a paragraph, a nested span that cancels its
@@ -10,11 +16,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, TextInput, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [style, change] = useState(first);
@@ -36,27 +38,6 @@ interface Declared {
   text?: unknown;
   input?: unknown;
   view?: unknown;
-}
-
-interface Api {
-  mount(first: Declared): void;
-  set(next: Declared): void;
-}
-
-function play(first: Declared, ...next: Declared[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
 }
 
 /** The style each created Text and TextInput declared, in creation order. */
@@ -83,7 +64,7 @@ const emphasised: Declared = {
 };
 
 test("the four keys reach the create declarations of Text, its spans, its overlay and TextInput", () => {
-  const realm = play(emphasised);
+  const realm = mountAndSet<Declared>(bundle, emphasised);
   expect(realm.errors).toEqual([]);
   expect(created(realm.batches)).toEqual([
     {
@@ -104,7 +85,8 @@ test("the four keys reach the create declarations of Text, its spans, its overla
 });
 
 test("a change of line sends one style patch, and the same style again sends nothing", () => {
-  const realm = play(
+  const realm = mountAndSet(
+    bundle,
     emphasised,
     { ...emphasised, text: { textDecorationLine: "line-through" } },
     { ...emphasised, text: { textDecorationLine: "line-through" } },
@@ -120,13 +102,6 @@ test("a change of line sends one style patch, and the same style again sends not
     },
   ]);
 });
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
 
 test.each<[string, Declared, string]>([
   [
@@ -157,11 +132,11 @@ test.each<[string, Declared, string]>([
 ])(
   "%s throws at render, so only the boundary's fallback is sent",
   (_, declared, error) => {
-    const realm = play(declared);
+    const realm = mountAndSet<Declared>(bundle, declared);
     const sent = JSON.stringify(realm.batches);
     expect(sent).not.toContain("font_style");
     expect(sent).not.toContain("text_decoration");
     expect(sent).toContain("fallback");
-    expect(realm.errors.flat().map(message)).toContain(error);
+    expect(realm.errors.flat().map(reportedMessage)).toContain(error);
   },
 );

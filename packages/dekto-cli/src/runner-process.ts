@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { errorMessage } from "./fs-errors.js";
 import { formatCommand, LineSplitter, type RunnerCommand } from "./lines.js";
 import type { SessionInput } from "./session.js";
 
@@ -23,7 +24,7 @@ export function startRunner(
   const failed = (error: unknown) =>
     report({
       type: "runner_failed",
-      message: error instanceof Error ? error.message : `${error}`,
+      message: errorMessage(error),
     });
   let child: ReturnType<typeof spawnRunner>;
   try {

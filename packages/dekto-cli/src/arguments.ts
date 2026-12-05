@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { errorMessage } from "./fs-errors.js";
 import { isBundleVersion, VERSION_RULE } from "./macos-bundle.js";
 
 /** What `dekto --help` prints. */
@@ -489,7 +490,7 @@ function parse(argv: readonly string[], options: Options) {
     });
   } catch (error) {
     // Node reports an unknown flag or a missing value as an error with a readable message.
-    throw new UsageError(error instanceof Error ? error.message : `${error}`);
+    throw new UsageError(errorMessage(error));
   }
   const seen = new Set<string>();
   for (const token of parsed.tokens ?? []) {

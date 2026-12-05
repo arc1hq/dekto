@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
+import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   AlertRequest,
   AlertResult,
 } from "../../../packages/dekto/src/host.js";
-import type { Batch, Op } from "../../../packages/dekto/src/protocol.js";
+import type { Batch } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery();
@@ -40,15 +41,6 @@ function realm(scheme: "light" | "dark" | null = null) {
 }
 
 type Runtime = ReturnType<typeof realm>;
-
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
-}
 
 function allCreates(runtime: Runtime) {
   return runtime.batches.flatMap((batch) => opsOf(batch, "create"));

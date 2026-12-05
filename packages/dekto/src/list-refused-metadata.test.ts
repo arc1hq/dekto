@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { REPORTING_BOUNDARY_SOURCE } from "./app-source.test-helper.js";
 import type { Batch, ListRowMetadata } from "./protocol.js";
 import {
   compile,
@@ -14,13 +15,7 @@ import {
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { List, render, SectionList, Text, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: null };
-  static getDerivedStateFromError(error) { return { failed: String(error) } }
-  render() {
-    return this.state.failed === null ? this.props.children : h(Text, null, "fallback " + this.state.failed);
-  }
-}
+${REPORTING_BOUNDARY_SOURCE}
 // Catches without changing what it shows.
 class Keeper extends Component {
   componentDidCatch() {}

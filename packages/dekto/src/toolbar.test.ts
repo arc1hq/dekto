@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Plugin } from "esbuild";
 import { expect, test } from "vitest";
-import { created } from "./batch-styles.test-helper.js";
+import { created, withRole } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -101,12 +101,6 @@ function realm(
       this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
     },
   };
-}
-
-function withRole(batches: (Batch | undefined)[], role: string) {
-  return created(batches).filter(
-    (node) => node.props.accessibility?.role === role,
-  );
 }
 
 for (const style of ["standard", "transparent"] as const)

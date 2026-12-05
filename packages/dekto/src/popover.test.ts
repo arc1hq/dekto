@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
+import { lastParentOf } from "./batch-ops.test-helper.js";
 import { type Creation, createdViews } from "./batch-styles.test-helper.js";
 import { contrast, over } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
+import { anchorNode, onlyLayer } from "./layer.test-helper.js";
 import { createEmitter } from "./op-emitter.js";
-import { type Batch, PROTOCOL_VERSION, type Props } from "./protocol.js";
+import { type Batch, PROTOCOL_VERSION } from "./protocol.js";
 import {
   compile,
   createRealm,
@@ -104,31 +106,6 @@ function layers(batches: (Batch | undefined)[]): Creation[] {
   return createdViews(batches).filter((node) => node.props.layer);
 }
 
-function onlyLayer(batch: Batch | undefined): Creation {
-  const [layer, ...rest] = layers([batch]);
-  if (!layer || rest.length) throw new Error("expected exactly one layer");
-  return layer;
-}
-
-/** The node ID a popover layer declaration anchors to. */
-function anchorNode(props: Props | undefined): number {
-  const layer = props?.layer;
-  if (!layer || !("popover" in layer) || !("node" in layer.popover.anchor))
-    throw new Error("expected a node-anchored popover");
-  return layer.popover.anchor.node;
-}
-
-/** The parent `child` was last attached to in `batches`. */
-function parentOf(batches: (Batch | undefined)[], child: number): number {
-  let parent: number | undefined;
-  for (const batch of batches)
-    for (const op of batch?.ops ?? [])
-      if ((op.op === "append" || op.op === "insert") && op.child === child)
-        parent = op.parent;
-  if (parent === undefined) throw new Error(`node ${child} was never attached`);
-  return parent;
-}
-
 /** The created View with `label`, such as a Pressable. */
 function labelled(batches: (Batch | undefined)[], label: string): number {
   const found = createdViews(batches).filter(
@@ -174,7 +151,7 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
     accessibility: { label: "Rename" },
     layer: {
       popover: {
-        anchor: { node: parentOf(runtime.batches, trigger) },
+        anchor: { node: lastParentOf(runtime.batches, trigger) },
         side: "bottom",
         align: "start",
         offset: 0,
@@ -188,7 +165,7 @@ test("an element anchor opens a tab popover on the anchor View in one batch", ()
   expect(
     createdViews(runtime.batches).find((node) => node.id === wrapper),
   ).toEqual({ id: wrapper, props: {} });
-  expect(parentOf(runtime.batches, wrapper)).not.toBe(layer.id);
+  expect(lastParentOf(runtime.batches, wrapper)).not.toBe(layer.id);
   expect(runtime.errors).toEqual([]);
 });
 
@@ -376,9 +353,9 @@ test("a remounted anchor element keeps the anchor View; a new anchor View rebind
   expect(remount.some((op) => op.op === "patch" && op.id === layer.id)).toBe(
     false,
   );
-  expect(parentOf(runtime.batches, labelled(runtime.batches, "Reopen"))).toBe(
-    wrapper,
-  );
+  expect(
+    lastParentOf(runtime.batches, labelled(runtime.batches, "Reopen")),
+  ).toBe(wrapper);
   // A point drops the anchor View and patches the layer in the same batch.
   runtime.page({ ...spec, point: { x: 10, y: 20 } });
   const toPoint = runtime.batches[2]?.ops ?? [];
@@ -404,7 +381,7 @@ test("a remounted anchor element keeps the anchor View; a new anchor View rebind
   // An element again: a new anchor View, which the layer names from that batch on.
   runtime.page({ ...spec, trigger: "Open" });
   const back = runtime.batches[3];
-  const fresh = parentOf([back], labelled([back], "Open"));
+  const fresh = lastParentOf([back], labelled([back], "Open"));
   expect(fresh).not.toBe(wrapper);
   expect(back?.ops).toContainEqual({
     op: "patch",
@@ -453,15 +430,19 @@ test("a Popover inside a Popover anchors inside the outer layer and paints after
   });
   // Its anchor View is the More trigger's wrapper, inside the outer layer.
   const anchor = anchorNode(innerLayer.props);
-  expect(parentOf(runtime.batches, labelled(runtime.batches, "More"))).toBe(
+  expect(lastParentOf(runtime.batches, labelled(runtime.batches, "More"))).toBe(
     anchor,
   );
   const ancestors: number[] = [];
-  for (let node = anchor; node !== 0; node = parentOf(runtime.batches, node))
+  for (
+    let node = anchor;
+    node !== 0;
+    node = lastParentOf(runtime.batches, node)
+  )
     ancestors.push(node);
   expect(ancestors.at(-1)).toBe(outerLayer.id);
   // The outer layer kept its own anchor in the page.
-  expect(parentOf(runtime.batches, anchorNode(outerLayer.props))).not.toBe(
+  expect(lastParentOf(runtime.batches, anchorNode(outerLayer.props))).not.toBe(
     outerLayer.id,
   );
   expect(runtime.errors).toEqual([]);
@@ -500,8 +481,8 @@ function rootOps(batch: Batch | undefined) {
 /** The root child that holds `node`. */
 function rootChildOf(batches: (Batch | undefined)[], node: number): number {
   let current = node;
-  for (let parent = parentOf(batches, current); parent !== 0; )
-    [current, parent] = [parent, parentOf(batches, parent)];
+  for (let parent = lastParentOf(batches, current); parent !== 0; )
+    [current, parent] = [parent, lastParentOf(batches, parent)];
   return current;
 }
 

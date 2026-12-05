@@ -7,17 +7,16 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isObject } from "./config.js";
+import { lstatOrNull, programFailure } from "./fs-errors.js";
 import type { ToolStep } from "./icon.js";
 import { LAUNCH_SETTINGS_FILE } from "./launch-settings.js";
 import { PackageError } from "./macos-bundle.js";
 import {
-  lstatOrNull,
   MAX_ZIP_DIRECTORY_BYTES,
   onDisk,
   type Rename,
   type Run,
   type RunOutput,
-  reason,
   runStep,
   zip,
   zipMarker,
@@ -188,7 +187,7 @@ function checkSignature(
     run("codesign", ["--verify", "--strict", app]);
   } catch (error) {
     throw new PackageError(
-      `${subject} is not signed, or its signature does not verify (codesign --verify --strict: ${reason(error)}); ${SIGN_IT}`,
+      `${subject} is not signed, or its signature does not verify (codesign --verify --strict: ${programFailure(error)}); ${SIGN_IT}`,
     );
   }
   const { program, args, flags } = authorityStep(app, subject);
@@ -197,7 +196,7 @@ function checkSignature(
     description = runOutput(program, args).stderr;
   } catch (error) {
     throw new PackageError(
-      `${program} ${flags} failed for ${subject}: ${reason(error)}`,
+      `${program} ${flags} failed for ${subject}: ${programFailure(error)}`,
     );
   }
   if (isSignedAdHoc(description))
@@ -285,7 +284,7 @@ function submit(
         : null;
     if (answered === null || answered.status === ACCEPTED)
       throw new PackageError(
-        `xcrun notarytool submit failed for ${subject}, so nothing was stapled: ${reason(error)}`,
+        `xcrun notarytool submit failed for ${subject}, so nothing was stapled: ${programFailure(error)}`,
       );
     throw refusedSubmission(run, answered, profile, subject);
   }
@@ -319,7 +318,7 @@ function refusedSubmission(
     );
   } catch (error) {
     return new PackageError(
-      `${refused} for submission ${id}, so nothing was stapled; its log could not be fetched (${reason(error)}): ${fetch} shows it`,
+      `${refused} for submission ${id}, so nothing was stapled; its log could not be fetched (${programFailure(error)}): ${fetch} shows it`,
     );
   }
   if (issues === null)

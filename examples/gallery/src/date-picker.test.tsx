@@ -1,11 +1,12 @@
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import { isoToDays } from "../../../packages/dekto/src/date-iso.js";
-import type {
-  Op,
-  StepperNodeProps,
-} from "../../../packages/dekto/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import type { StepperNodeProps } from "../../../packages/dekto/src/protocol.js";
+import {
+  compileGallery,
+  createGalleryRealm,
+  creates,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });
 
@@ -26,14 +27,6 @@ function realm() {
 type Runtime = ReturnType<typeof realm>;
 
 const days = (iso: string) => isoToDays(iso, "Test");
-
-function creates(runtime: Runtime) {
-  return runtime.batches.flatMap((batch) =>
-    batch.ops.filter(
-      (op): op is Extract<Op, { op: "create" }> => op.op === "create",
-    ),
-  );
-}
 
 /** The created date field named `label`, with its declaration. */
 function field(

@@ -1,7 +1,13 @@
 import { expect, test } from "vitest";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Op } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import type { Batch } from "./protocol.js";
+import { compile } from "./realm.test-helper.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 
 // `fontVariant` (v62) through the real reconciler and op emitter: the create
@@ -11,11 +17,7 @@ import { normalizeOverlay, normalizeStyle } from "./style.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, TextInput, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [style, change] = useState(first);
@@ -37,27 +39,6 @@ interface Declared {
   text?: unknown;
   input?: unknown;
   view?: unknown;
-}
-
-interface Api {
-  mount(first: Declared): void;
-  set(next: Declared): void;
-}
-
-function play(first: Declared, ...next: Declared[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
 }
 
 /**
@@ -85,7 +66,7 @@ const tabular: Declared = {
 };
 
 test("fontVariant reaches the create declarations of Text, its spans, its overlay and TextInput", () => {
-  const realm = play(tabular);
+  const realm = mountAndSet<Declared>(bundle, tabular);
   expect(realm.errors).toEqual([]);
   expect(created(realm.batches)).toEqual([
     // The overlay's empty list is a declaration: it sends proportional, overriding the
@@ -103,7 +84,7 @@ test("fontVariant reaches the create declarations of Text, its spans, its overla
 });
 
 test("an undeclared fontVariant sends nothing, and a change to it sends one style patch", () => {
-  const realm = play({}, tabular, tabular, {
+  const realm = mountAndSet<Declared>(bundle, {}, tabular, tabular, {
     ...tabular,
     text: { fontVariant: ["proportional-nums"] },
   });
@@ -121,13 +102,6 @@ test("an undeclared fontVariant sends nothing, and a change to it sends one styl
     },
   ]);
 });
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
 
 test.each<[string, Declared, string]>([
   [
@@ -153,11 +127,11 @@ test.each<[string, Declared, string]>([
 ])(
   "%s throws at render, so only the boundary's fallback is sent",
   (_, declared, error) => {
-    const realm = play(declared);
+    const realm = mountAndSet<Declared>(bundle, declared);
     const sent = JSON.stringify(realm.batches);
     expect(sent).not.toContain("font_numeric_spacing");
     expect(sent).toContain("fallback");
-    expect(realm.errors.flat().map(message)).toContain(error);
+    expect(realm.errors.flat().map(reportedMessage)).toContain(error);
   },
 );
 

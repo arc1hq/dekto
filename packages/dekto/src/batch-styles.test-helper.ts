@@ -55,3 +55,13 @@ export function currentStyles(
     }
   return found;
 }
+
+/** Created Views and Texts of `batches` whose accessibility role is `role`, in creation order. */
+export function withRole(
+  batches: (Batch | undefined)[],
+  role: string,
+): Creation[] {
+  return created(batches).filter(
+    (node) => node.props.accessibility?.role === role,
+  );
+}

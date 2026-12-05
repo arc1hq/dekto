@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { boundarySource } from "./app-source.test-helper.js";
 import type { Batch, ListConfig, MenuBar, MenuItem } from "./protocol.js";
 import {
   compile,
@@ -15,11 +16,7 @@ import {
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { List, render, SectionList, Text, useMenuBar, useWindowTitle, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 function Title({ value }) { useWindowTitle(value); return null }
 function commands(entries) {
   return entries.map((entry) => "items" in entry

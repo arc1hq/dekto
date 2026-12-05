@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
+import type { Batch } from "./protocol.js";
+import { compile } from "./realm.test-helper.js";
 
 // `flexWrap` and `alignSelf` through the real reconciler and op emitter: the create
 // declarations of a View, its child and its overlay, the patch a change sends, the
@@ -8,11 +14,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, TextInput, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [style, change] = useState(first);
@@ -36,27 +38,6 @@ interface Declared {
   align?: unknown;
 }
 
-interface Api {
-  mount(first: Declared): void;
-  set(next: Declared): void;
-}
-
-function play(first: Declared, ...next: Declared[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
-}
-
 /** The style and hover style of each created View, in creation order. */
 function views(batches: readonly Batch[]): unknown[] {
   return ops(batches).flatMap((op): unknown[] =>
@@ -66,15 +47,11 @@ function views(batches: readonly Batch[]): unknown[] {
   );
 }
 
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
-
 test("flexWrap and alignSelf reach the create declarations and the overlay", () => {
-  const realm = play({ wrap: "nowrap", align: "flex-end" });
+  const realm = mountAndSet<Declared>(bundle, {
+    wrap: "nowrap",
+    align: "flex-end",
+  });
   expect(realm.errors).toEqual([]);
   expect(views(realm.batches)).toEqual([
     { style: { direction: "row", flex_wrap: "wrap" }, hover: null },
@@ -86,7 +63,8 @@ test("flexWrap and alignSelf reach the create declarations and the overlay", () 
 });
 
 test("a change sends one style patch with only the wire fields", () => {
-  const realm = play(
+  const realm = mountAndSet(
+    bundle,
     { wrap: "nowrap", align: "flex-end" },
     { wrap: "wrap", align: "auto" },
   );
@@ -101,7 +79,7 @@ test("a change sends one style patch with only the wire fields", () => {
 
 test("Text and TextInput take alignSelf", () => {
   for (const kind of ["text", "input"] as const) {
-    const realm = play({ kind, align: "center" });
+    const realm = mountAndSet<Declared>(bundle, { kind, align: "center" });
     expect(realm.errors).toEqual([]);
     expect(JSON.stringify(realm.batches)).toContain('"align_self":"center"');
   }
@@ -113,10 +91,10 @@ test.each([
 ] as const)(
   "flexWrap on %s throws at render, unsupported on %s",
   (kind, name) => {
-    const realm = play({ kind, wrap: "wrap" });
+    const realm = mountAndSet<Declared>(bundle, { kind, wrap: "wrap" });
     expect(JSON.stringify(realm.batches)).not.toContain("flex_wrap");
     expect(JSON.stringify(realm.batches)).toContain("fallback");
-    expect(realm.errors.flat().map(message)).toContain(
+    expect(realm.errors.flat().map(reportedMessage)).toContain(
       `${name} style.flexWrap: unsupported on ${name}`,
     );
   },
@@ -132,13 +110,13 @@ test.each([
 ] as const)(
   "%s %s throws at render, so only the boundary's fallback is sent",
   (key, value) => {
-    const realm = play({ [key]: value });
+    const realm = mountAndSet<Declared>(bundle, { [key]: value });
     const name = key === "wrap" ? "flexWrap" : "alignSelf";
     expect(JSON.stringify(realm.batches)).toContain("fallback");
     expect(JSON.stringify(realm.batches)).not.toContain(
       key === "wrap" ? "no_wrap" : "align_self",
     );
-    expect(realm.errors.flat().map(message)).toContain(
+    expect(realm.errors.flat().map(reportedMessage)).toContain(
       `View style.${name}: invalid value ${String(value)}`,
     );
   },

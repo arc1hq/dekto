@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { Batch, Op } from "./protocol.js";
+import { ops } from "./batch-ops.test-helper.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 
@@ -146,10 +146,6 @@ const bundle = await compile(source);
 interface Api {
   mount(first: unknown): void;
   set(next: unknown): void;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
 }
 
 describe("the reconciler", () => {

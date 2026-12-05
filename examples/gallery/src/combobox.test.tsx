@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "../../../packages/dekto/src/protocol.js";
+import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import type { Realm } from "../../../packages/dekto/src/realm.test-helper.js";
 import {
   compileGallery,
   createGalleryRealm,
@@ -9,20 +10,6 @@ import {
 
 const script = await compileGallery();
 
-function realm(now: () => number = () => 0) {
-  const realm = createGalleryRealm(script, { now });
-  return { batches: realm.batches, caught: realm.caught, event: realm.event };
-}
-
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
-}
-
 const NONE = {
   control: false,
   alt: false,
@@ -31,12 +18,12 @@ const NONE = {
   function: false,
 };
 
-function field(runtime: ReturnType<typeof realm>, label: string): number {
+function field(runtime: Realm, label: string): number {
   return textInputNamed(runtime.batches, label);
 }
 
 /** The popup list created in the latest batch. */
-function popupList(runtime: ReturnType<typeof realm>) {
+function popupList(runtime: Realm) {
   const list = opsOf(runtime.batches.at(-1), "create").find(
     (op) => op.kind.view?.list?.selection !== undefined,
   );
@@ -45,7 +32,7 @@ function popupList(runtime: ReturnType<typeof realm>) {
 }
 
 test("ComboBox card: Down opens the fruit popup and a click commits", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   expect(JSON.stringify(runtime.batches[0])).toContain("41 · ComboBox");
   const fruit = field(runtime, "Fruit");
   runtime.event({ node: fruit, kind: "focus", priority: "discrete" });
@@ -91,7 +78,7 @@ test("ComboBox card: Down opens the fruit popup and a click commits", () => {
 });
 
 test("ComboBox card: the 1,000-entry catalogue filters in one batch per keystroke", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const catalogue = field(runtime, "Catalogue");
   runtime.event({ node: catalogue, kind: "focus", priority: "discrete" });
   let revision = 0;
@@ -123,7 +110,7 @@ test("ComboBox card: the 1,000-entry catalogue filters in one batch per keystrok
 });
 
 test("ComboBox card: the completes-off field keeps typed text and commits its own status", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const plain = field(runtime, "Fruit, no completion");
   expect(plain).not.toBe(field(runtime, "Fruit"));
   runtime.event({ node: plain, kind: "focus", priority: "discrete" });

@@ -17,6 +17,7 @@ import {
 } from "node:path";
 import type { DektoSource } from "./arguments.js";
 import { isObject } from "./config.js";
+import { errorMessage, refuseFailure } from "./fs-errors.js";
 import { insideApp } from "./runner.js";
 
 // `dekto native init`: the app's own runner crate, which `dekto dev` and `dekto package`
@@ -67,7 +68,7 @@ export function readBuildSettings(packageRoot: string): BuildSettings {
       return readFileSync(path, "utf8");
     } catch (error) {
       throw new NativeInitError(
-        `cannot read Dekto's build settings ${path} (${reason(error)}); reinstall dekto-cli`,
+        `cannot read Dekto's build settings ${path} (${errorMessage(error)}); reinstall dekto-cli`,
       );
     }
   };
@@ -295,7 +296,7 @@ function dektoSource(dekto: DektoSource, directory: string): Source {
     checkout = realpathSync(dekto.directory);
   } catch (error) {
     throw new NativeInitError(
-      `--dekto-path ${dekto.directory} cannot be resolved (${reason(error)}); name a checkout of Dekto`,
+      `--dekto-path ${dekto.directory} cannot be resolved (${errorMessage(error)}); name a checkout of Dekto`,
     );
   }
   for (const file of [
@@ -380,7 +381,7 @@ function packageManifest(text: string, path: string): Record<string, unknown> {
     manifest = JSON.parse(text);
   } catch (error) {
     throw new NativeInitError(
-      `${path} is not valid JSON (${reason(error)}), so "dekto".native cannot be added to it`,
+      `${path} is not valid JSON (${errorMessage(error)}), so "dekto".native cannot be added to it`,
     );
   }
   if (!isObject(manifest))
@@ -394,13 +395,8 @@ function readText(path: string): string {
 
 /** Runs `work`, turning a file system failure into a refusal that says what was done. */
 function onDisk<T>(doing: string, work: () => T): T {
-  try {
-    return work();
-  } catch (error) {
-    throw new NativeInitError(`failed ${doing}: ${reason(error)}`);
-  }
-}
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : `${error}`;
+  return refuseFailure(
+    work,
+    (error) => new NativeInitError(`failed ${doing}: ${errorMessage(error)}`),
+  );
 }

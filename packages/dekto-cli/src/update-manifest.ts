@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { APP_ID_RULE, isAppId } from "./app-id.js";
 import { isObject } from "./config.js";
+import { errorCode, refuseFailure } from "./fs-errors.js";
 import { MAX_MODULES } from "./module-limits.js";
 import {
   isMinimumVersion,
@@ -26,24 +27,16 @@ export class UpdateError extends Error {
   override readonly name = "UpdateError";
 }
 
-/** The `code` of a Node system error, or the error as text. */
-export function errorCode(error: unknown): string {
-  return error instanceof Error && "code" in error
-    ? `${error.code}`
-    : `${error}`;
-}
-
 /**
  * Runs `step`; a filesystem error (EACCES, ENOSPC, …) becomes an {@link UpdateError} that
  * says what was being done, so the command ends with one line instead of a stack.
  */
 export function onDisk<Result>(doing: string, step: () => Result): Result {
-  try {
-    return step();
-  } catch (error) {
-    if (error instanceof UpdateError) throw error;
-    throw new UpdateError(`${doing} failed (${errorCode(error)})`);
-  }
+  return refuseFailure(
+    step,
+    (error) => new UpdateError(`${doing} failed (${errorCode(error)})`),
+    (error) => error instanceof UpdateError,
+  );
 }
 
 /** The bundle's only path in a package. */

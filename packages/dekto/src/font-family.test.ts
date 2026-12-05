@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
+import type { Batch } from "./protocol.js";
+import { compile } from "./realm.test-helper.js";
 
 // `fontFamily` through the real reconciler and op emitter: the create declarations, a
 // nested span, a TextInput, an overlay, the patch a change sends, and a value outside
@@ -8,11 +14,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, TextInput, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [family, change] = useState(first);
@@ -28,27 +30,6 @@ globalThis.api = {
 };`;
 const bundle = await compile(source);
 
-interface Api {
-  mount(first: unknown): void;
-  set(next: unknown): void;
-}
-
-function play(first: unknown, ...next: unknown[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
-}
-
 /** The style each created Text and TextInput declared, in creation order. */
 function created(batches: readonly Batch[]): unknown[] {
   return ops(batches).flatMap((op): unknown[] => {
@@ -63,7 +44,7 @@ function created(batches: readonly Batch[]): unknown[] {
 }
 
 test("fontFamily reaches the create declarations of Text, its overlay and TextInput", () => {
-  const realm = play("monospace");
+  const realm = mountAndSet(bundle, "monospace");
   expect(realm.errors).toEqual([]);
   expect(created(realm.batches)).toEqual([
     { text: { font_family: "monospace" }, hover: { font_family: "system" } },
@@ -74,7 +55,7 @@ test("fontFamily reaches the create declarations of Text, its overlay and TextIn
 });
 
 test("a fontFamily change sends one style patch per node, in one batch", () => {
-  const realm = play("monospace", "system");
+  const realm = mountAndSet(bundle, "monospace", "system");
   expect(realm.errors).toEqual([]);
   const last = realm.batches.at(-1);
   expect(last?.ops.map((op) => op.op)).toEqual(["patch", "patch"]);
@@ -84,20 +65,13 @@ test("a fontFamily change sends one style patch per node, in one batch", () => {
     });
 });
 
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
-
 test.each(["Menlo", "Monospace", "serif", 1, null])(
   "fontFamily %s throws at render, so only the boundary's fallback is sent",
   (family) => {
-    const realm = play(family);
+    const realm = mountAndSet(bundle, family);
     expect(JSON.stringify(realm.batches)).not.toContain("font_family");
     expect(JSON.stringify(realm.batches)).toContain("fallback");
-    expect(realm.errors.flat().map(message)).toContain(
+    expect(realm.errors.flat().map(reportedMessage)).toContain(
       `Text style.fontFamily: invalid value ${String(family)}`,
     );
   },

@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "./protocol.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
+import { compile } from "./realm.test-helper.js";
 
 // `aspectRatio` through the real reconciler and op emitter: the create declarations
 // of a View, an Image, a Text and its overlay, the patch a change sends, and values
@@ -8,11 +13,7 @@ import { compile, createRealm } from "./realm.test-helper.js";
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { Image, render, Text, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [ratio, change] = useState(first);
@@ -31,36 +32,8 @@ globalThis.api = {
 };`;
 const bundle = await compile(source);
 
-interface Api {
-  mount(first: unknown): void;
-  set(next: unknown): void;
-}
-
-function play(first: unknown, ...next: unknown[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
-}
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
-
 test("aspectRatio reaches the create declarations of every kind and the overlay", () => {
-  const realm = play(16 / 9);
+  const realm = mountAndSet(bundle, 16 / 9);
   expect(realm.errors).toEqual([]);
   const created = ops(realm.batches).flatMap((op): unknown[] => {
     if (op.op !== "create") return [];
@@ -87,7 +60,7 @@ test("aspectRatio reaches the create declarations of every kind and the overlay"
 });
 
 test("a changed ratio sends one style patch, and removing it resets the field", () => {
-  const realm = play(16 / 9, 0.5, undefined);
+  const realm = mountAndSet(bundle, 16 / 9, 0.5, undefined);
   expect(realm.errors).toEqual([]);
   const patches = realm.batches.slice(-2).map((batch) => batch.ops);
   expect(patches).toEqual([
@@ -123,10 +96,10 @@ test.each([
 ])(
   "aspectRatio %s throws at render, so only the boundary's fallback is sent",
   (value) => {
-    const realm = play(value);
+    const realm = mountAndSet(bundle, value);
     expect(JSON.stringify(realm.batches)).toContain("fallback");
     expect(JSON.stringify(realm.batches)).not.toContain("aspect_ratio");
-    expect(realm.errors.flat().map(message)).toContain(
+    expect(realm.errors.flat().map(reportedMessage)).toContain(
       `View style.aspectRatio: invalid value ${String(value)}`,
     );
   },

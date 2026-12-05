@@ -3,6 +3,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { opsOf } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import { List } from "./list.js";
 import { remapRanges, remapRow } from "./list-diff.js";
@@ -12,7 +13,7 @@ import {
   RowSpace,
   resolveSelection,
 } from "./list-selection.js";
-import type { Batch, Event, Op, SelectionRange } from "./protocol.js";
+import type { Batch, Event, SelectionRange } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { normalizeStyle } from "./style.js";
 
@@ -106,15 +107,6 @@ function realm(script = productionScript) {
       });
     },
   };
-}
-
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
 }
 
 /** IDs of the row wrappers appended to the list, in order. */

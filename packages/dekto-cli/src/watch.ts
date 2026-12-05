@@ -11,6 +11,7 @@ import { listAssets } from "./assets.js";
 import type { BundleFiles } from "./bundle-files.js";
 import { bundleOptions } from "./bundler.js";
 import type { DevSettings } from "./config.js";
+import { errorMessage } from "./fs-errors.js";
 import {
   buildFailure,
   type MappedError,
@@ -92,7 +93,7 @@ type Built = Pick<BuildResult, "errors" | "warnings"> & {
 function failedBuild(error: unknown): Built {
   if (isBuildFailure(error)) return error;
   // esbuild itself is gone.
-  const text = error instanceof Error ? error.message : `${error}`;
+  const text = errorMessage(error);
   const none = { id: "", pluginName: "", notes: [], detail: undefined };
   return { errors: [{ ...none, text, location: null }], warnings: [] };
 }
@@ -138,7 +139,7 @@ function buildReport(
   try {
     bundle = files.write(build, script.contents, map.text);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : `${error}`;
+    const reason = errorMessage(error);
     return failed([buildFailure(`cannot write the bundle: ${reason}`)]);
   }
   return {

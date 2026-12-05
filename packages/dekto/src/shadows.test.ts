@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { ops } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Op } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { normalizeOverlay, normalizeStyle, StyleSheet } from "./style.js";
 
@@ -245,10 +245,6 @@ interface Declared {
 interface Api {
   mount(first: Declared): void;
   set(next: Declared): void;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
 }
 
 const first: Declared = {

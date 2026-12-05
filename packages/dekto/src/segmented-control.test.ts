@@ -3,10 +3,11 @@ import {
   created,
   createdViews,
   currentStyles,
+  withRole,
 } from "./batch-styles.test-helper.js";
 import { over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Event } from "./protocol.js";
+import type { Event } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 const source = `import React from 'react';
@@ -70,12 +71,6 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
       this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
     },
   };
-}
-
-function withRole(batches: (Batch | undefined)[], role: string) {
-  return created(batches).filter(
-    (node) => node.props.accessibility?.role === role,
-  );
 }
 
 const values = [

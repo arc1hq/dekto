@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
-import { type Creation, created } from "./batch-styles.test-helper.js";
+import { parentOf } from "./batch-ops.test-helper.js";
+import { created, withRole } from "./batch-styles.test-helper.js";
 import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
+import { anchorNode, onlyLayer } from "./layer.test-helper.js";
 import type { PickerProps } from "./picker.js";
 import type { Batch, Event, Modifiers, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -112,27 +114,6 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
       this.post({ node, kind: "context_menu", x, y, priority: "discrete" });
     },
   };
-}
-
-function onlyLayer(batch: Batch | undefined): Creation {
-  const layers = created([batch]).filter((node) => node.props.layer);
-  const [layer, ...rest] = layers;
-  if (!layer || rest.length) throw new Error("expected exactly one layer");
-  return layer;
-}
-
-/** The node ID a popover layer declaration anchors to. */
-function anchorNode(props: Props | undefined): number {
-  const layer = props?.layer;
-  if (!layer || !("popover" in layer) || !("node" in layer.popover.anchor))
-    throw new Error("expected a node-anchored popover");
-  return layer.popover.anchor.node;
-}
-
-function withRole(batches: (Batch | undefined)[], role: string) {
-  return created(batches).filter(
-    (node) => node.props.accessibility?.role === role,
-  );
 }
 
 /** IDs of created Raw text nodes holding `text`. */
@@ -1448,15 +1429,6 @@ test.each(["light", "dark"] as const)(
     expect(runtime.errors).toEqual([]);
   },
 );
-
-/** The node that appends `child`, after replaying `batches`. */
-function parentOf(batches: (Batch | undefined)[], child: number): number {
-  for (const batch of batches)
-    for (const op of batch?.ops ?? [])
-      if ((op.op === "append" || op.op === "insert") && op.child === child)
-        return op.parent;
-  throw new Error(`no parent of ${child}`);
-}
 
 // A disabled NSPopUpButton (look-4's headless probe): the disabled push button's face,
 // black (aqua) or white (darkAqua) at 10/255 with no stroke, 245 on white and 38.8 on

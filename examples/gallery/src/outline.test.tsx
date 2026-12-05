@@ -1,30 +1,17 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "../../../packages/dekto/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import {
+  opsOf,
+  texts,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import type { Batch } from "../../../packages/dekto/src/protocol.js";
+import type { Realm } from "../../../packages/dekto/src/realm.test-helper.js";
+import {
+  compileGallery,
+  createGalleryRealm,
+  labelled,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery();
-
-function realm(now: () => number = () => 0) {
-  const realm = createGalleryRealm(script, { now });
-  return { batches: realm.batches, caught: realm.caught, event: realm.event };
-}
-
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
-}
-
-function labelled(batch: Batch | undefined, label: string): number {
-  const node = opsOf(batch, "create").find(
-    (op) => op.kind.view?.accessibility?.label === label,
-  );
-  if (!node) throw new Error(`Missing gallery node: ${label}`);
-  return node.id;
-}
 
 /** The Project files outline list's node. */
 function outlineList(batch: Batch | undefined): number {
@@ -40,12 +27,6 @@ function rowCount(batch: Batch | undefined, list: number): number | undefined {
   return opsOf(batch, "list_rows").find((op) => op.id === list)?.count;
 }
 
-function texts(batch: Batch | undefined): string[] {
-  return opsOf(batch, "create").flatMap((op) =>
-    "raw" in op.kind ? [op.kind.raw] : [],
-  );
-}
-
 /** Every created row declaration in a batch, as level, expandable and expanded. */
 function declarations(batch: Batch | undefined): string[] {
   return opsOf(batch, "create").flatMap((op) => {
@@ -54,12 +35,12 @@ function declarations(batch: Batch | undefined): string[] {
   });
 }
 
-function press(runtime: ReturnType<typeof realm>, node: number): void {
+function press(runtime: Realm, node: number): void {
   runtime.event({ node, kind: "press", priority: "discrete" });
 }
 
 test("Outline card mounts collapsed with native row declarations and readout", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const first = runtime.batches[0];
   expect(runtime.caught).toEqual([]);
   expect(JSON.stringify(first)).toContain("37 · Outline");
@@ -82,7 +63,7 @@ test("Outline card mounts collapsed with native row declarations and readout", (
 });
 
 test("Expand all reveals the deep items in one batch and Collapse all hides them", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const first = runtime.batches[0];
   const list = outlineList(first);
   const before = runtime.batches.length;
@@ -111,7 +92,7 @@ test("Expand all reveals the deep items in one batch and Collapse all hides them
 });
 
 test("a stale key after removing a folder is ignored and expands it again on restore", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const first = runtime.batches[0];
   const list = outlineList(first);
   const removal = labelled(first, "Remove tests/");

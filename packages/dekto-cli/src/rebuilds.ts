@@ -1,6 +1,7 @@
 import { statSync, watch } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { listAssets } from "./assets.js";
+import { errorMessage } from "./fs-errors.js";
 
 /** What a build was made of. */
 export interface BuildOutcome {
@@ -179,7 +180,7 @@ export class Rebuilds {
   }
 
   #failed(error: unknown): void {
-    this.#options.failed(error instanceof Error ? error.message : `${error}`);
+    this.#options.failed(errorMessage(error));
   }
 
   /** Whether the build that has ended may have read a file before it changed. */

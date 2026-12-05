@@ -1,5 +1,6 @@
 import { build } from "esbuild";
-import type { Batch, Event } from "../../../packages/dekto/src/protocol.js";
+import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import type { Batch, Event, Op } from "../../../packages/dekto/src/protocol.js";
 import {
   createRealm,
   type Realm,
@@ -8,7 +9,8 @@ import {
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 
 /**
- * The production gallery bundle and the realm it runs in, for the gallery's tests.
+ * The gallery bundle (production unless a test asks for development) and the realm it
+ * runs in, for the gallery's tests.
  * Dev-only: `index.tsx` never imports this file, so no app bundle reaches it.
  */
 
@@ -16,11 +18,17 @@ import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 export interface GalleryBuildOptions {
   /** Minifies, as `scripts/bundle.mjs` does for a shipped app. */
   readonly minify?: boolean;
+  /**
+   * Defines `NODE_ENV` as development instead of production, so React's development
+   * warnings reach the realm's `warnings`.
+   */
+  readonly development?: boolean;
 }
 
 /**
- * Bundles `index.tsx` as a production IIFE with the host defines and plugins every
- * app bundle gets. Throws "Missing gallery bundle" when esbuild emits nothing.
+ * Bundles `index.tsx` as an IIFE, production unless `development` is set, with the
+ * host defines and plugins every app bundle gets. Throws "Missing gallery bundle"
+ * when esbuild emits nothing.
  */
 export async function compileGallery(
   options: GalleryBuildOptions = {},
@@ -34,7 +42,7 @@ export async function compileGallery(
     target: "es2023",
     jsx: "automatic",
     ...(options.minify === undefined ? {} : { minify: options.minify }),
-    define: hostDefines(true),
+    define: hostDefines(!(options.development ?? false)),
     plugins: hostPlugins(),
   });
   const script = compiled.outputFiles[0]?.text ?? "";
@@ -124,4 +132,27 @@ export function typed(node: number, text: string, revision: number): Event {
     composing: null,
     sync: false,
   };
+}
+
+/**
+ * The id of the first View `batch` creates whose accessibility label is `label`.
+ * Throws "Missing gallery node: <label>" when it creates none.
+ */
+export function labelled(batch: Batch | undefined, label: string): number {
+  const node = opsOf(batch, "create").find(
+    (op) => op.kind.view?.accessibility?.label === label,
+  );
+  if (!node) throw new Error(`Missing gallery node: ${label}`);
+  return node.id;
+}
+
+/** Every create op of `runtime`'s batches, in commit order. */
+export function creates(runtime: {
+  readonly batches: readonly Batch[];
+}): Extract<Op, { op: "create" }>[] {
+  return runtime.batches.flatMap((batch) =>
+    batch.ops.filter(
+      (op): op is Extract<Op, { op: "create" }> => op.op === "create",
+    ),
+  );
 }

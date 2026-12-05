@@ -8,7 +8,8 @@ import {
 } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pointClass } from "./ed25519-point.js";
-import { errorCode, UpdateError } from "./update-manifest.js";
+import { errorCode } from "./fs-errors.js";
+import { UpdateError } from "./update-manifest.js";
 import { isUpdateKey, updateKeyPointProblem } from "./update-settings.js";
 
 // Ed25519 keys and signatures with Node's own crypto. The private key lives only in its

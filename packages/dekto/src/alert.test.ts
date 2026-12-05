@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { compileGallery } from "../../../examples/gallery/src/gallery.test-helper.js";
 import { hostDefines, hostPlugins } from "../../../scripts/bundle.mjs";
 import type { AlertButton, AlertOptions } from "./alert.js";
 import type { AlertRequest, AlertResult } from "./host.js";
@@ -290,10 +291,8 @@ test("forced facade bundle reaches only declared runtime modules", async () => {
 });
 
 test("gallery Alert card sends all three specimens to the host and displays the last result", async () => {
-  const gallery = await compile(
-    `import '../../examples/gallery/src/index.tsx';`,
-  );
-  const runtime = realm(gallery.outputFiles[0]?.text);
+  // The shipped gallery: production and minified, as compile() builds the test app.
+  const runtime = realm(await compileGallery({ minify: true }));
   const operations = runtime.batches.flatMap((batch) => batch.ops);
   const parents = new Map<number, number>();
   for (const operation of operations) {

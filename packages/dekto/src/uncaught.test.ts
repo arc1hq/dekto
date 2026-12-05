@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { boundarySource } from "./app-source.test-helper.js";
 import type { Fatal } from "./host.js";
 import {
   compile,
@@ -18,11 +19,7 @@ function Switch() {
   setFailing = set;
   return h(View, null, failing ? h(Thrower) : h(Text, null, "fine"));
 }
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "caught") : this.props.children }
-}
+${boundarySource('h(Text, null, "caught")')}
 globalThis.api = {
   error(value) { state.thrown = value; render(h(View, null, h(Thrower))) },
   siblings(value) { state.thrown = value; render(h(View, null, h(Thrower), h(Thrower))) },

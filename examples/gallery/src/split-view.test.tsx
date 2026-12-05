@@ -1,37 +1,16 @@
 import { expect, test } from "vitest";
-import type { Batch, Op } from "../../../packages/dekto/src/protocol.js";
+import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import {
   cardSubtree,
   compileGallery,
   createGalleryRealm,
+  labelled,
 } from "./gallery.test-helper.js";
 
 const script = await compileGallery();
 
-function realm(now: () => number = () => 0) {
-  const realm = createGalleryRealm(script, { now });
-  return { batches: realm.batches, caught: realm.caught, event: realm.event };
-}
-
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
-}
-
-function labelled(batch: Batch | undefined, label: string): number {
-  const node = opsOf(batch, "create").find(
-    (op) => op.kind.view?.accessibility?.label === label,
-  );
-  if (!node) throw new Error(`Missing gallery node: ${label}`);
-  return node.id;
-}
-
 test("SplitView card mounts nested splits and toggles the sidebar in one batch", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const first = runtime.batches[0];
   expect(runtime.caught).toEqual([]);
   expect(JSON.stringify(first)).toContain("36 · SplitView");

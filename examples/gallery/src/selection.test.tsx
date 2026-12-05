@@ -1,34 +1,14 @@
 import { expect, test } from "vitest";
-import type { Batch, Event, Op } from "../../../packages/dekto/src/protocol.js";
+import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import type { Batch, Event } from "../../../packages/dekto/src/protocol.js";
 import {
   cardSubtree,
   compileGallery,
   createGalleryRealm,
+  labelled,
 } from "./gallery.test-helper.js";
 
 const script = await compileGallery();
-
-function realm(now: () => number = () => 0) {
-  const realm = createGalleryRealm(script, { now });
-  return { batches: realm.batches, caught: realm.caught, event: realm.event };
-}
-
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
-}
-
-function labelled(batch: Batch | undefined, label: string): number {
-  const node = opsOf(batch, "create").find(
-    (op) => op.kind.view?.accessibility?.label === label,
-  );
-  if (!node) throw new Error(`Missing gallery node: ${label}`);
-  return node.id;
-}
 
 /** Card 34's list with selection `mode`, found inside the card wherever it sits. */
 function selectable(
@@ -63,7 +43,7 @@ function snapshot(
 }
 
 test("Selection card declares a controlled section sidebar and 100k windowed uncontrolled mail", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const first = runtime.batches[0];
   expect(runtime.caught).toEqual([]);
   expect(JSON.stringify(first)).toContain("34 · Selection");
@@ -121,7 +101,7 @@ test("Selection card declares a controlled section sidebar and 100k windowed unc
 });
 
 test("Selection mail uses native text overlays, opens mounted rows and ignores stale actions", () => {
-  const runtime = realm();
+  const runtime = createGalleryRealm(script);
   const first = runtime.batches[0];
   const mail = selectable(first, "multiple");
   const row = opsOf(first, "append").find((op) => op.parent === mail)?.child;
@@ -183,7 +163,7 @@ test("Selection mail uses native text overlays, opens mounted rows and ignores s
 
 test("Busy JS button completes the shared two-second loop with a deterministic clock", () => {
   let milliseconds = 0;
-  const runtime = realm(() => milliseconds++);
+  const runtime = createGalleryRealm(script, { now: () => milliseconds++ });
   const button = labelled(runtime.batches[0], "Busy JS 2 s");
   const before = milliseconds;
   runtime.event({ node: button, kind: "press", priority: "discrete" });

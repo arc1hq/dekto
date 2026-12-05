@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
-import type {
-  Op,
-  StepperNodeProps,
-} from "../../../packages/dekto/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import type { StepperNodeProps } from "../../../packages/dekto/src/protocol.js";
+import {
+  compileGallery,
+  createGalleryRealm,
+  creates,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery({ minify: true });
 
@@ -24,14 +25,6 @@ function realm() {
 }
 
 type Runtime = ReturnType<typeof realm>;
-
-function creates(runtime: Runtime) {
-  return runtime.batches.flatMap((batch) =>
-    batch.ops.filter(
-      (op): op is Extract<Op, { op: "create" }> => op.op === "create",
-    ),
-  );
-}
 
 /** The created stepper named `label`, with its declaration. */
 function stepper(

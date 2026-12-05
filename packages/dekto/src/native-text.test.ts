@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { boundarySource } from "./app-source.test-helper.js";
 import type { Batch } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
@@ -12,11 +13,7 @@ import {
   Button, ComboBox, List, Modal, Picker, RadioGroup, render, SearchField, SegmentedControl,
   Table, Tabs, Text, TextInput, ToolbarItem, View,
 } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 const column = (title) => [{ key: "c", title, renderCell: () => null }];
 const show = {
   text: (value) => h(Text, null, value),

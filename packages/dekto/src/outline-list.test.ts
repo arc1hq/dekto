@@ -1,11 +1,11 @@
 import { build } from "esbuild";
 import { expect, test } from "vitest";
+import { opsOf, texts } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type {
   Batch,
   Disclosure,
   Event,
-  Op,
   OutlineRow,
   SelectionRange,
 } from "./protocol.js";
@@ -192,28 +192,12 @@ function realm(script = productionScript) {
   };
 }
 
-function opsOf<K extends Op["op"]>(
-  batch: Batch | undefined,
-  kind: K,
-): Extract<Op, { op: K }>[] {
-  return (batch?.ops ?? []).filter(
-    (op): op is Extract<Op, { op: K }> => op.op === kind,
-  );
-}
-
 /** Row declarations created in a batch, in creation order. */
 function createdRows(batch: Batch | undefined): OutlineRow[] {
   return opsOf(batch, "create").flatMap((op) =>
     "view" in op.kind && op.kind.view.outline_row
       ? [op.kind.view.outline_row]
       : [],
-  );
-}
-
-/** Texts created in a batch: each row's `key:level` label, in creation order. */
-function texts(batch: Batch | undefined): string[] {
-  return opsOf(batch, "create").flatMap((op) =>
-    "raw" in op.kind ? [op.kind.raw] : [],
   );
 }
 

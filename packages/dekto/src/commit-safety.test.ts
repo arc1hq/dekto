@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { REPORTING_BOUNDARY_SOURCE } from "./app-source.test-helper.js";
 import type { Batch, Op } from "./protocol.js";
 import { batchSchema } from "./protocol.schema.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -13,13 +14,7 @@ import * as dekto from "./src/index.ts";
 import { RootPortalContext } from "./src/modal.ts";
 const { render, Text, View } = dekto;
 const tokens = [{ target: null }, { target: null }];
-class Boundary extends Component {
-  state = { failed: null };
-  static getDerivedStateFromError(error) { return { failed: String(error) } }
-  render() {
-    return this.state.failed === null ? this.props.children : h(Text, null, "fallback " + this.state.failed);
-  }
-}
+${REPORTING_BOUNDARY_SOURCE}
 function Portal(props) {
   return useContext(RootPortalContext)(h("Layer", { accessibilityLabel: "l", ...props }));
 }

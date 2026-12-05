@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BundleMap } from "./bundle-map.js";
+import { errorCode } from "./fs-errors.js";
 
 /** The directory of one run, named after its process. */
 const RUN_DIRECTORY = /^run-([1-9]\d{0,9})$/;
@@ -108,10 +109,4 @@ function processIsRunning(pid: number): boolean {
     // Another user's process may not be signalled, but it is there.
     return errorCode(error) === "EPERM";
   }
-}
-
-function errorCode(error: unknown): string {
-  return error instanceof Error && "code" in error
-    ? `${error.code}`
-    : `${error}`;
 }

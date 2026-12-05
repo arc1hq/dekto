@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { errorCode, strictLstatOrNull } from "./fs-errors.js";
 import type { ModuleVersions } from "./native-modules.js";
 import { MAX_SIGNATURE_BYTES, signatureVerifies } from "./update-keys.js";
 import {
@@ -31,7 +32,6 @@ import {
   checkTotal,
   type Entry,
   entryFor,
-  errorCode,
   isPathSegment,
   MANIFEST_FILE,
   type Manifest,
@@ -68,7 +68,7 @@ export function findAssets(directory: string): FoundFile[] {
 }
 
 function find(directory: string): FoundFile[] {
-  const top = lstatOrNull(directory);
+  const top = strictLstatOrNull(directory);
   if (top === null) return [];
   if (!top.isDirectory() || top.isSymbolicLink())
     throw new UpdateError(
@@ -139,7 +139,7 @@ export function writePackage(out: string, contents: PackageContents): Manifest {
 }
 
 function write(out: string, contents: PackageContents): Manifest {
-  const existing = lstatOrNull(out);
+  const existing = strictLstatOrNull(out);
   if (
     existing !== null &&
     !(existing.isDirectory() && readdirSync(out).length === 0)
@@ -444,10 +444,6 @@ function readRegularFile(
   } finally {
     closeSync(descriptor);
   }
-}
-
-function lstatOrNull(path: string): Stats | null {
-  return lstatSync(path, { throwIfNoEntry: false }) ?? null;
 }
 
 function statOrNull(path: string): Stats | null {

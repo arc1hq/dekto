@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { APP_ID_RULE, isAppId } from "./app-id.js";
 import type { DevFlags } from "./arguments.js";
+import { errorMessage } from "./fs-errors.js";
 import { ICON_RULE, iconKind } from "./icon.js";
 import { APP_NAME_RULE, appNameProblem } from "./macos-bundle.js";
 import { MAX_MODULES } from "./module-limits.js";
@@ -135,7 +136,7 @@ export function readManifest(path: string): Record<string, unknown> {
   try {
     manifest = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    const reason = error instanceof Error ? error.message : `${error}`;
+    const reason = errorMessage(error);
     throw new ConfigError(`cannot read ${path}: ${reason}`);
   }
   if (!isObject(manifest))

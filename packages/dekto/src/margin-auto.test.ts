@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
-import type { Batch, Op } from "./protocol.js";
+import {
+  boundarySource,
+  mountAndSet,
+  reportedMessage,
+} from "./app-source.test-helper.js";
+import { ops } from "./batch-ops.test-helper.js";
 import { marginSchema, styleSchema } from "./protocol.schema.js";
-import { compile, createRealm } from "./realm.test-helper.js";
+import { compile } from "./realm.test-helper.js";
 import { normalizeOverlay, normalizeStyle } from "./style.js";
 
 // `"auto"` margin edges (v60): every margin key takes "auto", the shorthands resolve it
@@ -111,11 +116,7 @@ describe("the wire schema", () => {
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, View } from "./src/index.ts";
-class Boundary extends Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true } }
-  render() { return this.state.failed ? h(Text, null, "fallback") : this.props.children }
-}
+${boundarySource()}
 let set;
 function App({ first }) {
   const [margins, change] = useState(first);
@@ -129,39 +130,11 @@ globalThis.api = {
 };`;
 const bundle = await compile(source);
 
-interface Api {
-  mount(first: unknown): void;
-  set(next: unknown): void;
-}
-
-function play(first: unknown, ...next: unknown[]) {
-  const realm = createRealm(bundle);
-  const api = realm.globals.api as Api;
-  api.mount(first);
-  realm.drain();
-  for (const value of next) {
-    api.set(value);
-    realm.drain();
-  }
-  return realm;
-}
-
-function ops(batches: readonly Batch[]): Op[] {
-  return batches.flatMap((batch) => batch.ops);
-}
-
-/** The message of what the realm reported; its errors come from another realm. */
-function message(reported: unknown): string {
-  return typeof reported === "object" && reported !== null
-    ? String(Reflect.get(reported, "message"))
-    : String(reported);
-}
-
 const sized = { width: { points: 20 }, height: { points: 20 } };
 
 describe("the reconciler", () => {
   test("a create declares auto edges in the style and completes the hover overlay", () => {
-    const realm = play({ marginLeft: "auto" });
+    const realm = mountAndSet(bundle, { marginLeft: "auto" });
     expect(realm.errors).toEqual([]);
     const created = ops(realm.batches).flatMap((op): unknown[] =>
       op.op === "create" && "view" in op.kind
@@ -175,7 +148,8 @@ describe("the reconciler", () => {
   });
 
   test("points to auto and back each send one style patch", () => {
-    const realm = play(
+    const realm = mountAndSet(
+      bundle,
       { marginLeft: 8 },
       { marginLeft: "auto" },
       { marginLeft: "auto" },
@@ -202,9 +176,9 @@ describe("the reconciler", () => {
   ])(
     "%s %s throws at render, so only the boundary's fallback is sent",
     (key, value) => {
-      const realm = play({ [key]: value });
+      const realm = mountAndSet(bundle, { [key]: value });
       expect(JSON.stringify(realm.batches)).toContain("fallback");
-      expect(realm.errors.flat().map(message)).toContain(
+      expect(realm.errors.flat().map(reportedMessage)).toContain(
         `View style.${key}: invalid value ${String(value)}`,
       );
     },

@@ -4,6 +4,7 @@ import { type BuildContext, context, type Plugin } from "esbuild";
 import { bundleOptions } from "./bundler.js";
 import type { DevSettings } from "./config.js";
 import type { ScreenData } from "./error-screen/data.js";
+import { errorMessage } from "./fs-errors.js";
 
 /** The screen's sources, beside this module in the repository and in `dist`. */
 const SOURCES = fileURLToPath(new URL("./error-screen/", import.meta.url));
@@ -110,7 +111,7 @@ export function screenFailure(error: unknown): string {
     typeof error === "object" && error !== null && "errors" in error
       ? firstMessage(error.errors)
       : undefined;
-  return message ?? (error instanceof Error ? error.message : `${error}`);
+  return message ?? errorMessage(error);
 }
 
 function firstMessage(errors: unknown): string | undefined {

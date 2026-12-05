@@ -10,9 +10,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { isObject } from "./config.js";
+import { errorCode } from "./fs-errors.js";
 import { publicKeyText, signatureText } from "./update-keys.js";
 import {
-  errorCode,
   isPackagePath,
   isSequence,
   MANIFEST_FILE,

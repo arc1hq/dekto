@@ -1,11 +1,22 @@
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
+import { opsOf } from "./batch-ops.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
-import { FIRST_DAY, isoToDays, LAST_DAY } from "./date-iso.js";
+import {
+  type CalendarRuntime,
+  calendarRealm,
+  days,
+  expectClean,
+  headerButton,
+  NONE,
+  spoken,
+  title,
+} from "./date-calendar.test-helper.js";
+import { FIRST_DAY, LAST_DAY } from "./date-iso.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { DateMode, Event, Op } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -106,7 +117,6 @@ function realm() {
   return runtime;
 }
 
-const days = (iso: string) => isoToDays(iso, "Test");
 const LABEL = { accessibilityLabel: "Due" };
 
 test("DatePicker mounts one date-mode Stepper with epoch-day bounds and value", () => {
@@ -511,4 +521,273 @@ test("DatePicker's field and the calendar paths stay within their gzip budgets a
   expect(without.bytesFrom(...DATE_MODULES)).toBe(0);
   await expectUnused(both, DATE_MODULES, "DatePicker needs minimumDate");
   await expectUnused(both, DATE_MODULES, "DateCalendar needs minimumDate");
+});
+
+// The calendar overlay (calendarOverlay) runs in the DateCalendar app of
+// date-calendar.test-helper.ts, whose realm mirrors the native tree.
+
+/** The overlay field: its Stepper, its anchor View and its layer. */
+function overlay(runtime: CalendarRuntime) {
+  const [stepper] = runtime.find((entry) => entry.kind === "stepper");
+  if (stepper === undefined) throw new Error("Missing field");
+  const anchor = runtime.node(stepper).parent ?? 0;
+  const layers = () =>
+    runtime.find(
+      (entry) => typeof entry.props.layer === "object" && entry.parent === 0,
+    );
+  return { stepper, anchor, layers };
+}
+
+test("the overlay opens on Return and on a press on the field, never on Alt or Cmd Down", () => {
+  const runtime = calendarRealm();
+  runtime.render("picker", {
+    calendarOverlay: true,
+    defaultValue: "2026-11-17",
+    accessibilityLabel: "Due",
+  });
+  const { stepper, anchor, layers } = overlay(runtime);
+  expect(runtime.node(stepper).props).toMatchObject({
+    value: days("2026-11-17"),
+    value_change: true,
+    date: { arrows: true },
+  });
+  expect(runtime.node(stepper).props).not.toHaveProperty("default_value");
+  expect(runtime.node(anchor).props).toMatchObject({
+    press: true,
+    accessibility: { role: "none" },
+  });
+  // No calendar while closed, so no "today" timer either.
+  expect(runtime.timers.size).toBe(0);
+  const settled = runtime.batches.length;
+  runtime.focus(stepper);
+  for (const modifiers of [{ alt: true }, { platform: true }])
+    runtime.key(stepper, "down", modifiers);
+  runtime.key(stepper, "enter", { shift: true });
+  expect(runtime.batches).toHaveLength(settled);
+  runtime.key(stepper, "enter");
+  expect(runtime.batches).toHaveLength(settled + 1);
+  const [layer] = layers();
+  expect(runtime.node(layer ?? 0).props.layer).toEqual({
+    popover: {
+      anchor: { node: anchor },
+      side: "bottom",
+      align: "start",
+      offset: 2,
+      match_width: false,
+      navigation: "none",
+    },
+  });
+  expect(runtime.timers.size).toBe(1);
+  // Focus never enters the overlay: its cells are not focusable.
+  expect(
+    runtime.cells().every((id) => runtime.node(id).props.focusable !== true),
+  ).toBe(true);
+  expect(runtime.state(runtime.cell(spoken("2026-11-17")))).toEqual({
+    selected: true,
+  });
+  // Focus never enters the overlay's grid, so native never emphasizes it: the
+  // selected day shows the grey form, with today's accent ink.
+  const today = runtime.cell(spoken("2026-11-17"));
+  const selected = runtime.node(today).props;
+  const digits = runtime.node(runtime.digits(today)).props;
+  expect(selected.style).toMatchObject({ background: [220, 220, 220, 255] });
+  expect(digits.style).toMatchObject({ color: [41, 98, 217, 255] });
+  expect(selected.selected_style).toEqual({ background: [41, 98, 217, 255] });
+  expect(digits.selected_style).toEqual({ color: [255, 255, 255, 255] });
+  // A second press keeps it open; Return toggles it, as AppKit's does (C3-6).
+  runtime.press(anchor);
+  expect(runtime.batches).toHaveLength(settled + 1);
+  runtime.key(stepper, "enter");
+  expect(layers()).toEqual([]);
+  runtime.key(stepper, "enter");
+  expect(layers()).toHaveLength(1);
+  // A held Return repeats nothing.
+  runtime.event({
+    node: stepper,
+    kind: "key_down",
+    key: "enter",
+    modifiers: NONE,
+    repeat: true,
+    priority: "discrete",
+  });
+  expect(layers()).toHaveLength(1);
+  // A press opens it again after Escape closed it, as a new layer.
+  runtime.key(stepper, "escape");
+  expect(layers()).toEqual([]);
+  expect(runtime.timers.size).toBe(0);
+  runtime.press(anchor);
+  expect(layers()).toHaveLength(1);
+  expect(layers()[0]).not.toBe(layer);
+  expectClean(runtime);
+});
+
+test("a day click sets the value in one batch and the overlay stays open (R5)", () => {
+  const runtime = calendarRealm();
+  const calls: string[] = [];
+  runtime.render("picker", {
+    calendarOverlay: true,
+    defaultValue: "2026-11-17",
+    accessibilityLabel: "Due",
+    onChange: (iso: string) => calls.push(iso),
+  });
+  const { stepper, anchor, layers } = overlay(runtime);
+  runtime.focus(stepper);
+  runtime.press(anchor);
+  const [layer] = layers();
+  const before = runtime.batches.length;
+  runtime.press(runtime.cell(spoken("2026-11-24")));
+  expect(runtime.batches).toHaveLength(before + 1);
+  const batch = runtime.batches.at(-1);
+  expect(opsOf(batch, "set_stepper_value")).toEqual([
+    {
+      op: "set_stepper_value",
+      id: stepper,
+      expected_revision: 0,
+      value: days("2026-11-24"),
+    },
+  ]);
+  expect(opsOf(batch, "remove")).toEqual([]);
+  expect(calls).toEqual(["2026-11-24"]);
+  expect(layers()).toEqual([layer]);
+  expect(runtime.state(runtime.cell(spoken("2026-11-24")))).toEqual({
+    selected: true,
+  });
+  // A click on the selected day sends nothing.
+  const again = runtime.batches.length;
+  runtime.press(runtime.cell(spoken("2026-11-24")));
+  expect(runtime.batches).toHaveLength(again);
+  // The header pages the overlay's month only: no request, still open.
+  runtime.press(headerButton(runtime, "Next month"));
+  expect(runtime.batches).toHaveLength(again + 1);
+  expect(opsOf(runtime.batches.at(-1), "set_stepper_value")).toEqual([]);
+  expect(title(runtime)).toBe("Dec 2026");
+  expect(layers()).toEqual([layer]);
+  // A field edit while paged shows the new value's month again.
+  runtime.event({
+    node: stepper,
+    kind: "value_change",
+    value: days("2026-11-25"),
+    revision: 1,
+    sync: false,
+    priority: "discrete",
+  });
+  expect(title(runtime)).toBe("Nov 2026");
+  runtime.event({
+    node: stepper,
+    kind: "value_change",
+    value: days("2026-11-24"),
+    revision: 2,
+    sync: false,
+    priority: "discrete",
+  });
+  expect(title(runtime)).toBe("Nov 2026");
+  expect(calls).toEqual(["2026-11-24", "2026-11-25", "2026-11-24"]);
+  // A click on a day's tile outside its fill picks it too (C3-9).
+  runtime.press(runtime.digits(runtime.cell(spoken("2026-11-26"))));
+  expect(calls.at(-1)).toBe("2026-11-26");
+  expect(layers()).toEqual([layer]);
+  // After a day click Return closes it, as AppKit's does (C3-6), and reopens it.
+  runtime.key(stepper, "enter");
+  expect(layers()).toEqual([]);
+  runtime.key(stepper, "enter");
+  expect(layers()).toHaveLength(1);
+  // Escape still closes it.
+  runtime.key(stepper, "escape");
+  expect(layers()).toEqual([]);
+  expectClean(runtime);
+});
+
+test("Escape, blur and native light dismiss close the overlay without changing the value", () => {
+  for (const close of ["escape", "blur", "request_close"] as const) {
+    const runtime = calendarRealm();
+    const calls: string[] = [];
+    runtime.render("accepting", {
+      component: "picker",
+      calendarOverlay: true,
+      record: (iso: string) => calls.push(iso),
+      initial: "2026-11-17",
+      accessibilityLabel: "Due",
+    });
+    const { stepper, layers } = overlay(runtime);
+    runtime.focus(stepper);
+    runtime.key(stepper, "enter");
+    const [layer] = layers();
+    // While open, a native edit keeps its field meaning; the calendar follows it.
+    runtime.event({
+      node: stepper,
+      kind: "value_change",
+      value: days("2026-12-25"),
+      revision: 1,
+      sync: false,
+      priority: "discrete",
+    });
+    expect(calls).toEqual(["2026-12-25"]);
+    expect(runtime.state(runtime.cell(spoken("2026-12-25")))).toEqual({
+      selected: true,
+    });
+    const before = runtime.batches.length;
+    if (close === "escape") runtime.key(stepper, "escape");
+    else if (close === "blur") runtime.blur(stepper);
+    else
+      runtime.event({
+        node: layer ?? 0,
+        kind: "request_close",
+        priority: "discrete",
+      });
+    expect(runtime.batches).toHaveLength(before + 1);
+    expect(opsOf(runtime.batches.at(-1), "set_stepper_value")).toEqual([]);
+    expect(layers()).toEqual([]);
+    expect(calls).toEqual(["2026-12-25"]);
+    expectClean(runtime);
+  }
+});
+
+test("a disabled overlay field never opens; calendarOverlay must be a boolean fixed at mount", () => {
+  const runtime = calendarRealm();
+  runtime.render("picker", {
+    calendarOverlay: true,
+    defaultValue: "2026-11-17",
+    disabled: true,
+    accessibilityLabel: "Due",
+  });
+  const { anchor, layers } = overlay(runtime);
+  runtime.press(anchor);
+  expect(layers()).toEqual([]);
+  const message = "boolean disabled and calendarOverlay";
+  for (const props of [{ calendarOverlay: "yes" }, { calendarOverlay: null }]) {
+    const invalid = calendarRealm();
+    invalid.render("picker", { ...props, accessibilityLabel: "Due" });
+    expect(invalid.batches).toEqual([]);
+    expect(String(invalid.errors.flat())).toContain(message);
+  }
+  const switched = calendarRealm();
+  switched.render("picker", { defaultValue: "2026-11-17" });
+  switched.render("picker", {
+    defaultValue: "2026-11-17",
+    calendarOverlay: true,
+  });
+  expect(String(switched.errors.flat())).toContain(message);
+  expect(JSON.stringify(switched.batches)).not.toContain('"role":"none"');
+});
+
+test("golden date-picker-overlay", () => {
+  const runtime = calendarRealm();
+  runtime.render("accepting", {
+    component: "picker",
+    calendarOverlay: true,
+    initial: "2026-11-17",
+    minimumDate: "2026-01-01",
+    maximumDate: "2026-12-31",
+    accessibilityLabel: "Due",
+    record() {},
+  });
+  const { stepper, anchor } = overlay(runtime);
+  runtime.focus(stepper);
+  runtime.press(anchor);
+  // The app accepts the click: one batch updates its readout and requests the day;
+  // the overlay stays open (R5) until the unmount removes it.
+  runtime.press(runtime.cell(spoken("2026-11-24")));
+  runtime.render("picker", {}, "unmount");
+  expectGolden("date-picker-overlay", runtime.batches);
+  expectClean(runtime);
 });
