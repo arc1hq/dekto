@@ -505,9 +505,10 @@ fn kept_changes_past_their_limit_become_a_copy_of_the_store() {
     let storage = app.handle();
     set(&storage, "keep", "1");
     assert_eq!(hand.attempt(), changes(false, &[("keep", Some("1"))]));
-    hand.end(true);
     // Each turn removes a thousand 1 KiB keys it set, so the kept removals grow by about
-    // a megabyte a turn while the store stays small.
+    // a megabyte a turn while the store stays small. The turn's two calls are made while
+    // the writer is held inside the write before, so it takes them as one batch: a writer
+    // left free could take the set alone, and every later write would fall a turn behind.
     let mut turn = 0;
     let copy = loop {
         let keys: Vec<String> = (0..1000)
@@ -516,8 +517,8 @@ fn kept_changes_past_their_limit_become_a_copy_of_the_store() {
         let entries: Vec<Entry<'_>> = keys.iter().map(|key| Entry { key, value: "" }).collect();
         storage.set(&entries, || false).unwrap();
         storage.remove(&keys, || false).unwrap();
-        let batch = hand.attempt();
         hand.end(true);
+        let batch = hand.attempt();
         turn += 1;
         if let Batch::Rewrite(_) = batch {
             break batch;
@@ -530,6 +531,7 @@ fn kept_changes_past_their_limit_become_a_copy_of_the_store() {
     assert_eq!(copy, Batch::Rewrite(map(&[("keep", "1")])));
     assert_eq!(turn, MAX_PENDING_BYTES / (1000 * 1088) + 1);
     set(&storage, "x", "2");
+    hand.end(true);
     assert_eq!(
         hand.attempt(),
         Batch::Rewrite(map(&[("keep", "1"), ("x", "2")]))

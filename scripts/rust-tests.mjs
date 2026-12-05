@@ -162,7 +162,7 @@ function runBinary(binary, context) {
 }
 
 /**
- * A binary's key in `slowFirst` and `alone`: `<package>:<kind>:<target>`, for example
+ * A binary's key in `slowFirst`: `<package>:<kind>:<target>`, for example
  * `dekto-runner:lib:dekto_runner`.
  *
  * @param {TestBinary} binary
@@ -172,56 +172,45 @@ export function binaryKey(binary) {
 }
 
 /**
- * The order binaries run in: `shared` runs first, several at once, those named in
- * `slowFirst` at its head in that order; `alone` runs after them, one at a time.
+ * The order binaries start in: those named in `slowFirst` first, in that order, then the
+ * rest in the order given.
  *
  * @param {TestBinary[]} binaries
- * @param {{ slowFirst?: string[], alone?: string[] }} options
+ * @param {{ slowFirst?: string[] }} options
  */
 export function testSchedule(binaries, options) {
   const rank = (binary) => {
     const index = (options.slowFirst ?? []).indexOf(binaryKey(binary));
     return index === -1 ? Number.POSITIVE_INFINITY : index;
   };
-  const alone = new Set(options.alone ?? []);
-  const isAlone = (binary) => alone.has(binaryKey(binary));
-  return {
-    shared: binaries
-      .filter((binary) => !isAlone(binary))
-      .sort((left, right) => rank(left) - rank(right)),
-    alone: binaries.filter(isAlone),
-  };
+  return binaries.slice().sort((left, right) => rank(left) - rank(right));
 }
 
 /**
- * Runs every binary in the order `testSchedule` gives, at most `concurrency` at a time
- * and the `alone` ones by themselves, and never stops early: one failing binary does not
- * hide another's failures.
+ * Runs every binary in the order `testSchedule` gives, at most `concurrency` at a time,
+ * and never stops early: one failing binary does not hide another's failures.
  *
  * @param {TestBinary[]} binaries
  * @param {{
  *   concurrency: number,
  *   slowFirst?: string[],
- *   alone?: string[],
  *   track: (child: import("node:child_process").ChildProcess) => () => void,
  * }} options
  * @returns {Promise<BinaryResult[]>}
  */
 export async function runTestBinaries(binaries, options) {
-  const { shared, alone } = testSchedule(binaries, options);
+  const queue = testSchedule(binaries, options);
   /** @type {BinaryResult[]} */
   const results = [];
-  const runQueue = async (queue, concurrency) => {
-    const worker = async () => {
-      for (let binary = queue.shift(); binary; binary = queue.shift()) {
-        const result = await runBinary(binary, options);
-        results.push(result);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
+  const worker = async () => {
+    for (let binary = queue.shift(); binary; binary = queue.shift()) {
+      const result = await runBinary(binary, options);
+      results.push(result);
+    }
   };
-  await runQueue(shared, options.concurrency);
-  await runQueue(alone, 1);
+  await Promise.all(
+    Array.from({ length: Math.max(1, options.concurrency) }, worker),
+  );
   return results;
 }
 

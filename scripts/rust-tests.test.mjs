@@ -158,7 +158,6 @@ test("binaries run in their package directory with cargo's package variables, an
   const results = await runTestBinaries([passing, failing, crashing], {
     concurrency: 2,
     slowFirst: ["dekto-fake:test:crashing"],
-    alone: ["dekto-fake:test:passing"],
     track: (child) => {
       tracked.push(child.pid);
       return () => {};
@@ -198,7 +197,7 @@ test("a binary that cannot start is a failure, not a pass", async () => {
   expect(results[0]?.output).toContain("could not start");
 });
 
-test("binaries named alone run after the shared pool, one at a time; slow ones head the pool", () => {
+test("slow binaries start first, in the order named; the rest keep their order", () => {
   const binary = (packageName, kind, name) => ({
     name,
     kind,
@@ -214,15 +213,12 @@ test("binaries named alone run after the shared pool, one at a time; slow ones h
       binary("dekto-runner", "bin", "dekto_runner"),
       binary("dekto-gpui", "test", "memory"),
     ],
-    {
-      slowFirst: ["dekto-gpui:test:memory"],
-      alone: ["dekto-runner:lib:dekto_runner"],
-    },
+    { slowFirst: ["dekto-gpui:test:memory", "dekto-runner:lib:dekto_runner"] },
   );
-  expect(schedule.shared.map((entry) => `${entry.kind}:${entry.name}`)).toEqual(
-    ["test:memory", "lib:dekto_core", "bin:dekto_runner"],
-  );
-  expect(schedule.alone.map((entry) => `${entry.kind}:${entry.name}`)).toEqual([
+  expect(schedule.map((entry) => `${entry.kind}:${entry.name}`)).toEqual([
+    "test:memory",
     "lib:dekto_runner",
+    "lib:dekto_core",
+    "bin:dekto_runner",
   ]);
 });

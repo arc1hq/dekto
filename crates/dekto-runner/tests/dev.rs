@@ -346,23 +346,28 @@ fn a_bundle_that_cannot_be_read_leaves_the_running_session_alone() -> TestResult
 #[test]
 fn a_bundle_that_never_ends_is_replaced() -> TestResult {
     let mut runner = Runner::start(&[])?;
+    // Each bundle commits before it spins, and the test waits for its `applied`, a line
+    // the runner never drops. Two of them flood the command with console and exception
+    // lines, which may be dropped while the test reads slowly, and a console line of the
+    // next session can be dropped with them.
     let endless = [
-        "console.log('spinning');for(;;){}".to_owned(),
-        "for(;;)console.log('spinning');".to_owned(),
-        "console.log('spinning');for(;;){try{for(;;){}}catch{}}".to_owned(),
-        format!("console.log('spinning');for(;;){{{EMPTY_COMMIT}}}"),
-        "console.log('spinning');const next=()=>Promise.resolve().then(next);next();".to_owned(),
-        "console.log('spinning');setInterval(()=>{throw Error('again')});".to_owned(),
+        "for(;;){}",
+        "for(;;)console.log('spinning');",
+        "for(;;){try{for(;;){}}catch{}}",
+        &format!("for(;;){{{EMPTY_COMMIT}}}"),
+        "const next=()=>Promise.resolve().then(next);next();",
+        "setInterval(()=>{throw Error('again')});",
     ];
     let mut session = 0;
     for source in endless {
         session += 1;
-        runner.load(session, &source);
-        runner.console(session, "spinning");
+        runner.load(session, &format!("{EMPTY_COMMIT}{source}"));
+        runner.wait("applied", session);
     }
+    // A session after them still runs to its end.
     session += 1;
-    runner.load(session, "console.log('done');");
-    runner.console(session, "done");
+    runner.load(session, "");
+    runner.wait("loaded", session);
     runner.quit();
     Ok(())
 }

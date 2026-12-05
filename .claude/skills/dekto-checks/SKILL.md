@@ -13,10 +13,7 @@ needs have passed and runs the rest side by side:
 - Rust tests: `cargo test --workspace --all-features --no-run` builds every test target,
   then the script runs the test binaries three at once, each in its package directory
   with cargo's package variables, as `cargo test` would (`DEKTO_CHECK_TEST_JOBS` changes
-  the three). dekto-runner's unit tests and `tests/dev.rs` then run by themselves: each
-  holds a test that races other threads and failed beside other binaries
-  (`ALONE_TEST_BINARIES` in `scripts/check.mjs` names them and why).
-  `cargo test --workspace --all-features --doc` runs the doctests.
+  the three). `cargo test --workspace --all-features --doc` runs the doctests.
 - Rust lints: `cargo fmt --check`, then clippy three ways: all targets with all features,
   the plain libs, and `dekto-gpui`'s tests without features. Then
   `cargo doc --workspace --no-deps --document-private-items`, with rustdoc lints denied

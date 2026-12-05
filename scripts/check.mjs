@@ -49,19 +49,6 @@ const SLOW_TEST_BINARIES = [
 ];
 
 /**
- * Rust test binaries that run after the others, by themselves, as every binary did under
- * `cargo test`. Each holds a test that races other threads and failed in the parallel
- * pool: tests::storage::kept_changes_past_their_limit_become_a_copy_of_the_store in
- * dekto-runner's unit tests (31 of 593 runs beside the old check; it failed 5 of about 50
- * checks in the pool), and dev.rs's a_bundle_that_never_ends_is_replaced, which misses a console line
- * the runner drops when its reader falls behind. Remove an entry once its test is fixed.
- */
-const ALONE_TEST_BINARIES = [
-  "dekto-runner:lib:dekto_runner",
-  "dekto-runner:test:dev",
-];
-
-/**
  * @typedef {{ passed: number, failed: number, ignored: number }} TestCounts
  * @typedef {{ ok: boolean, output: string, summary?: string, counts?: TestCounts, data?: unknown }} StepOutcome
  * @typedef {{
@@ -376,7 +363,6 @@ async function runRustTests(context) {
   const results = await runTestBinaries(binaries, {
     concurrency: rustTestConcurrency(),
     slowFirst: SLOW_TEST_BINARIES,
-    alone: ALONE_TEST_BINARIES,
     track: context.track,
   });
   const failed = results.filter((result) => !result.ok);
@@ -406,7 +392,7 @@ async function runRustTests(context) {
 
 /**
  * Binaries run at once. libtest already runs each binary's tests on every core, and three
- * at once measured the same wall time as six with less contention for the racy tests.
+ * at once measured the same wall time as six with less contention between binaries.
  */
 function rustTestConcurrency() {
   const configured = Number(process.env.DEKTO_CHECK_TEST_JOBS);
