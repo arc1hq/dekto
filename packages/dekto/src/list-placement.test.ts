@@ -1,54 +1,13 @@
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import type { Plugin } from "esbuild";
 import { beforeAll, expect, test } from "vitest";
+import { countHostSiblingSteps } from "./host-sibling-steps.test-helper.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
-// How many steps React's commit spends finding where each placed child goes. React's
-// getHostSibling skips every later sibling still waiting for placement, so n rows each
-// placed alone cost n(n+1)/2 steps; rows placed under one new Fragment cost one search.
-// The count comes from the pinned reconciler itself, with one counter added to that loop.
+// How many steps React's commit spends finding where each placed child goes
+// (host-sibling-steps.test-helper.ts). Rows placed under one new Fragment cost one
+// search; rows placed one by one cost one search plus a hand-over each with Dekto's
+// reconciler patch, and n(n+1)/2 steps without it.
 
-const COUNTED = "?counted";
-const SEARCH_LOOP = /function getHostSibling\(fiber\) \{\s*a: for \(;;\) \{/g;
-
-function countHostSiblingSteps(): Plugin {
-  return {
-    name: "count-host-sibling-steps",
-    setup(builder) {
-      // The host plugins load every react-reconciler file whose path ends in `.js`, in
-      // any namespace; the suffix keeps the production build out of their filter.
-      builder.onResolve(
-        { filter: /react-reconciler\.production\.js$/ },
-        ({ path, resolveDir }) => ({
-          path: `${resolve(resolveDir, path)}${COUNTED}`,
-          namespace: "counted",
-        }),
-      );
-      builder.onLoad({ filter: /.*/, namespace: "counted" }, async (args) => {
-        const path = args.path.slice(0, -COUNTED.length);
-        const source = await readFile(path, "utf8");
-        // A pattern that stopped matching would make every bound below pass vacuously.
-        const matches = source.match(SEARCH_LOOP)?.length ?? 0;
-        if (matches !== 1)
-          throw new Error(`getHostSibling's loop matched ${matches} times`);
-        return {
-          contents: source.replace(
-            SEARCH_LOOP,
-            (loop) => `${loop} globalThis.hostSiblingSteps++;`,
-          ),
-          loader: "js",
-          resolveDir: dirname(path),
-        };
-      });
-    },
-  };
-}
-
-let code = "";
-beforeAll(async () => {
-  code = await compile(
-    `import React from 'react';
+const SOURCE = `import React from 'react';
 import {createRoot, List, Text} from './src/index.ts';
 globalThis.hostSiblingSteps = 0;
 const root = createRoot(0);
@@ -60,17 +19,27 @@ globalThis.api = {
       renderItem: ({item}) => h(Text, null, String(item)),
       ...(windowed ? {windowed: true, initialNumToRender: end - start} : {})}));
   },
-};`,
-    { production: true, plugins: [countHostSiblingSteps()] },
-  );
+};`;
+
+let code = "";
+let unpatched = "";
+beforeAll(async () => {
+  code = await compile(SOURCE, {
+    production: true,
+    plugins: [countHostSiblingSteps()],
+  });
+  unpatched = await compile(SOURCE, {
+    production: true,
+    plugins: [countHostSiblingSteps({ patched: false })],
+  });
 });
 
 interface PlacementApi {
   list(start: number, end: number, windowed: boolean): void;
 }
 
-function realm() {
-  const runtime = createRealm(code);
+function realm(bundle = code) {
+  const runtime = createRealm(bundle);
   const api = runtime.globals.api as PlacementApi;
   /** Renders rows [start, end), drains, and returns the search steps it took. */
   const render = (start: number, end: number, windowed = false): number => {
@@ -105,13 +74,16 @@ for (const windowed of [false, true]) {
   });
 }
 
-// The positive control: rows added beside mounted rows are still placed one by one, so
-// the counter is live. If React stops walking pending siblings, this fails, and the
-// Fragment in list.ts's renderList can go.
-test("List rows appended beside mounted rows still pay React's walk", () => {
+// Rows added beside mounted rows are still placed one by one. The patched reconciler
+// searches once and hands the result along the run; React's own walks every later new
+// row from each one, which also shows the counter is live.
+test("List rows appended beside mounted rows cost one search across the run", () => {
   const { render } = realm();
   render(0, ROWS);
-  expect(render(0, 2 * ROWS)).toBe((ROWS * (ROWS + 1)) / 2);
+  expect(render(0, 2 * ROWS)).toBeLessThanOrEqual(ROWS);
+  const { render: unpatchedRender } = realm(unpatched);
+  unpatchedRender(0, ROWS);
+  expect(unpatchedRender(0, 2 * ROWS)).toBe((ROWS * (ROWS + 1)) / 2);
 });
 
 test("rows arriving into an empty List emit what they emitted before the Fragment", () => {

@@ -5,14 +5,19 @@ import { context } from "esbuild";
 import { expect, onTestFinished, test } from "vitest";
 import { AppSources } from "./app-sources.js";
 import { BundleMap } from "./bundle-map.js";
-import { bundle, bundleOptions, hostPlugins } from "./bundler.js";
+import {
+  bundle,
+  bundleOptions,
+  hostPlugins,
+  patchReconciler,
+} from "./bundler.js";
 import { formatError } from "./error-text.js";
 import { mapFailure } from "./mapped-error.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { styleFor } from "./terminal.js";
 
 // React's files are rewritten on their way into a bundle (`hostPlugins`), and the map has to
-// lead to the files as they are on disk.
+// lead to the files as they are on disk: the same files, at the same line numbers.
 
 const APP = fileURLToPath(
   new URL("../../../examples/counter", import.meta.url),
@@ -56,12 +61,20 @@ function placeOf(code: string, text: string) {
 }
 
 test.each([true, false])(
-  "the map holds React's files as they are (production: %s)",
+  "the map holds React's files as they run, line for line as on disk (production: %s)",
   async (production) => {
     const { map, react } = await counter(production);
     expect(react.length).toBeGreaterThanOrEqual(3);
-    for (const file of react)
-      expect(map.sourceText(file) === readFileSync(file, "utf8")).toBe(true);
+    // The reconciler build carries Dekto's patch, which keeps every line's number.
+    const reconciler = /[/]react-reconciler\.(?:production|development)\.js$/;
+    expect(react.filter((file) => reconciler.test(file))).toHaveLength(1);
+    for (const file of react) {
+      const disk = readFileSync(file, "utf8");
+      const ran = reconciler.test(file) ? patchReconciler(disk) : disk;
+      const text = map.sourceText(file);
+      expect(text === ran).toBe(true);
+      expect(text?.split("\n").length).toBe(disk.split("\n").length);
+    }
   },
 );
 

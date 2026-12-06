@@ -12,6 +12,8 @@ test("scripts/bundle.mjs re-exports the CLI's bundler", () => {
   expect(script.bundle).toBe(bundler.bundle);
   expect(script.hostDefines).toBe(bundler.hostDefines);
   expect(script.hostPlugins).toBe(bundler.hostPlugins);
+  expect(script.patchReconciler).toBe(bundler.patchReconciler);
+  expect(script.RECONCILER_PATCH_BASE).toBe(bundler.RECONCILER_PATCH_BASE);
 });
 
 test("a development bundle differs from a production one by NODE_ENV and minification only", () => {

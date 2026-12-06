@@ -30,6 +30,7 @@ records explain why it is that way.
 | [WIRE-ENUMS](WIRE-ENUMS.md)             | Each wire enum's spellings are written once in Rust and pinned in TypeScript  |
 | [LINT-REASONS](LINT-REASONS.md)         | A lint suppression carries its reason in the attribute                        |
 | [APP-FETCH](APP-FETCH.md)               | Apps get a global `fetch`, served by a second HTTP crate, `dekto-net`         |
+| [RECONCILER-PATCH](RECONCILER-PATCH.md) | dekto-cli patches react-reconciler 0.34.0 so a run of placements is linear    |
 
 ## Stage IDs cited in code
 

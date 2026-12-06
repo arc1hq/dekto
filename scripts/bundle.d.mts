@@ -8,3 +8,5 @@ export function bundle(options: {
 }): Promise<BuildResult>;
 
 export function hostPlugins(): Plugin[];
+export function patchReconciler(source: string): string;
+export const RECONCILER_PATCH_BASE: string;

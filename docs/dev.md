@@ -167,7 +167,9 @@ In the terminal:
 - Frames of `react`, `react-reconciler`, `scheduler`, `dekto`, the host and what the bundler
   put into the bundle are one line, `… n framework frames`, unless there are no others. A package is known by the nearest
   package.json that has a name, so linked packages count too. Positions in React's files are
-  those of the files on disk.
+  those of the files on disk, except columns on the five reconciler lines that Dekto's
+  patch rewrites ([RECONCILER-PATCH](decisions/RECONCILER-PATCH.md)); their excerpts show
+  the patched code that ran.
 - Stacks in console text are mapped in place.
 
 The error screen replaces the app when a build fails, the first one too, when a session

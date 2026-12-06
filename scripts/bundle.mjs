@@ -3,9 +3,17 @@ import {
   bundle,
   hostDefines,
   hostPlugins,
+  patchReconciler,
+  RECONCILER_PATCH_BASE,
 } from "../packages/dekto-cli/src/bundler.ts";
 
-export { bundle, hostDefines, hostPlugins };
+export {
+  bundle,
+  hostDefines,
+  hostPlugins,
+  patchReconciler,
+  RECONCILER_PATCH_BASE,
+};
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const example of ["counter", "stall", "gallery"])
