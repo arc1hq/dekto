@@ -20,6 +20,7 @@ import {
 } from "vitest";
 import {
   type BuildOutcome,
+  FILE_CLOCK_LAG_MS,
   Rebuilds,
   type WatchDirectory,
   watchWithNode,
@@ -51,6 +52,8 @@ class Bench {
   settling: () => void = () => {};
   /** Events that a watch did not hear. */
   unheard = 0;
+  /** What the file clock reads; the real time if `null`. */
+  fileNow: number | null = null;
   #version = 0;
   #running: PromiseWithResolvers<BuildOutcome> | null = null;
   readonly rebuilds: Rebuilds;
@@ -70,6 +73,7 @@ class Bench {
         return this.#running.promise;
       },
       failed: (message) => this.failures.push(message),
+      fileClock: () => this.fileNow ?? realNow(),
       watcher: {
         // As on macOS, where one stream of the system serves every watch of a process and
         // starts again when one opens or closes: until then no watch hears anything.
@@ -162,10 +166,20 @@ class Bench {
 /** Everything that promises had waiting has run. */
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-/** Waits until the clock is past the last change of a file. */
+/** Waits until the clock is past the last change of a file by more than the file clock's lag. */
 async function afterNow(path: string): Promise<void> {
   const { ctimeMs } = statSync(path);
-  while (realNow() < ctimeMs + 2) await settled();
+  while (realNow() < ctimeMs + FILE_CLOCK_LAG_MS + 2) await settled();
+}
+
+/**
+ * Writes a file of the app and stamps it with one fixed time, as a coarse file clock stamps
+ * every write within one tick. A whole second survives `utimesSync` exactly.
+ */
+function writeInOneTick(bench: Bench, name: string, text: string): void {
+  const tick = new Date("2026-02-02T10:00:00Z");
+  bench.write(name, text);
+  utimesSync(bench.path(name), tick, tick);
 }
 
 /** Whether builds that start from now on start after or before every write of the test. */
@@ -201,6 +215,47 @@ describe("builds", () => {
     await bench.end(["src/a.ts", "src/b.ts"]);
     await bench.save("src/b.ts", "once more");
     expect(bench.builds).toBe(2);
+  });
+
+  test("follow a save of the same size that a coarse file clock stamps as the one before", async () => {
+    const bench = new Bench();
+    await bench.built("src/a.ts");
+    writeInOneTick(bench, "src/a.ts", "version 1");
+    // Still within the tick that stamped it, however long the test takes.
+    bench.fileNow = statSync(bench.path("src/a.ts")).ctimeMs;
+    await bench.event("src/a.ts");
+    await bench.end(["src/a.ts"]);
+    const stamp = statSync(bench.path("src/a.ts"));
+    writeInOneTick(bench, "src/a.ts", "version 2");
+    const again = statSync(bench.path("src/a.ts"));
+    expect([again.ino, again.size, again.mtimeMs]).toEqual([
+      stamp.ino,
+      stamp.size,
+      stamp.mtimeMs,
+    ]);
+    await bench.event("src/a.ts");
+    expect(bench.builds).toBe(2);
+    // Twice, or late: the content is known now.
+    await bench.event("src/a.ts");
+    await bench.end(["src/a.ts"]);
+    await bench.event("src/a.ts");
+    expect(bench.builds).toBe(2);
+  });
+
+  test("read a file's content only while another write could keep its stamp", async () => {
+    const bench = new Bench();
+    await bench.built("src/a.ts");
+    writeInOneTick(bench, "src/a.ts", "version 1");
+    const { ctimeMs } = statSync(bench.path("src/a.ts"));
+    bench.fileNow = ctimeMs;
+    await bench.event("src/a.ts");
+    await bench.end(["src/a.ts"]);
+    // Past the file clock's lag, any write stamps the file anew.
+    bench.fileNow = ctimeMs + FILE_CLOCK_LAG_MS + 1;
+    await bench.event("src/a.ts");
+    writeInOneTick(bench, "src/a.ts", "version 2");
+    await bench.event("src/a.ts");
+    expect(bench.builds).toBe(1);
   });
 
   test("follow a save that renames another file over it, however old", async () => {
@@ -427,6 +482,18 @@ describe("changes during a build", () => {
     await bench.save("src/a.ts", "changed");
     bench.write("src/b.ts", "younger");
     await bench.end(["src/a.ts", "src/b.ts", "src/c.ts"]);
+    expect(bench.builds).toBe(2);
+  });
+
+  test("count a change stamped up to the file clock's lag before the build started", async () => {
+    const bench = new Bench();
+    await bench.built("src/a.ts", "src/b.ts");
+    bench.write("src/b.ts", "stamped by a clock that trails");
+    vi.setSystemTime(
+      statSync(bench.path("src/b.ts")).ctimeMs + FILE_CLOCK_LAG_MS / 2,
+    );
+    await bench.save("src/a.ts", "changed");
+    await bench.end(["src/a.ts", "src/b.ts"]);
     expect(bench.builds).toBe(2);
   });
 

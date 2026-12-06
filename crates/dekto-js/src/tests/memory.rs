@@ -902,15 +902,18 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 }
 
 #[test]
-fn production_gallery_retained_heap_stays_below_24_mib() -> TestResult {
-    // The peak sample is 22,453,224 allocator bytes (PL-1: card 42's inline calendar
-    // now mounted; 22,191,016 without it); 24 MiB leaves 2,712,600 bytes (11%) of
-    // headroom, enough for a few more small cards while catching multi-megabyte
-    // regressions early. History: 25,962,520 (SEC-14a) grew to 32,850,200 with cards
-    // 18-23 under a 32 MiB gate; GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000
-    // eager rows with shared styles, one shared 100,000-row source, hoisted static
-    // rows); the bound then tightened; it was 19,375,432 with cards 24-28.
-    gallery_presses("gallery.js", Limits::default(), Some(24 * 1024 * 1024))
+fn production_gallery_retained_heap_stays_below_21_mib() -> TestResult {
+    // The gate reads the engine's own count of the bytes it uses, which is the same on
+    // every platform: the peak sample is 21,094,400 bytes on macOS and on Linux alike.
+    // The allocator bytes of that sample are not: 24,551,624 on macOS, 25,964,200 under
+    // glibc, which hands out larger blocks for the same 196,429 allocations. 21 MiB
+    // leaves 925,696 bytes (4.4%) of headroom. History, in allocator bytes on macOS:
+    // 25,962,520 (SEC-14a) grew to 32,850,200 with cards 18-23 under a 32 MiB gate;
+    // GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000 eager rows with shared styles,
+    // one shared 100,000-row source, hoisted static rows); it was 19,375,432 with cards
+    // 24-28, 22,453,224 once card 42's calendar mounted (PL-1), and 24,551,624, 2.4%
+    // under the old 24 MiB allocator-byte gate, when this one replaced it.
+    gallery_presses("gallery.js", Limits::default(), Some(21 * 1024 * 1024))
 }
 
 fn gallery_next_batch(receiver: &Receiver<Output>) -> Result<Batch, Box<dyn StdError>> {
@@ -996,9 +999,15 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
         );
         let check_heap = || -> TestResult {
             let usage = handle.collected_heap()?.recv_timeout(DEADLINE)?;
-            eprintln!("{bundle} retained allocator bytes: {}", usage.malloc_size);
+            eprintln!(
+                "{bundle} retained: {} engine bytes, {} allocator bytes",
+                usage.memory_used_size, usage.malloc_size
+            );
             if let Some(bound) = heap_bound {
-                assert!(usize::try_from(usage.malloc_size)? < bound, "{usage:?}");
+                assert!(
+                    usize::try_from(usage.memory_used_size)? < bound,
+                    "{usage:?}"
+                );
             }
             Ok(())
         };

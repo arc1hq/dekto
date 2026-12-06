@@ -1,4 +1,5 @@
-import { statSync, watch } from "node:fs";
+import { hash } from "node:crypto";
+import { readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { listAssets } from "./assets.js";
 import { errorMessage } from "./fs-errors.js";
@@ -45,6 +46,12 @@ export interface RebuildOptions {
   readonly failed: (message: string) => void;
   /** Node's, by default. */
   readonly watcher?: Watcher;
+  /**
+   * The time now, in milliseconds since the epoch, as the clock that stamps files would
+   * read it; whether another write could keep a file's stamp is judged by it. `Date.now`,
+   * by default.
+   */
+  readonly fileClock?: () => number;
 }
 
 /** What a file is, as far as a build can tell. */
@@ -58,25 +65,45 @@ interface Stamp {
 const GONE: Stamp = { key: "", time: Number.NEGATIVE_INFINITY };
 
 /**
+ * How far a file's timestamps may trail the clock. Some kernels stamp files from a coarse
+ * clock: on Docker Desktop's Linux 6.10 kernel a file written just after a clock read was
+ * stamped before it in 1,999 of 2,000 writes, by up to 1.4 ms, and a rewrite of the same size
+ * kept its stamp in 1,862 of 2,000. 20 ms covers one tick of a 100 Hz kernel clock; a volume
+ * that keeps whole seconds, such as FAT or HFS+, is not covered.
+ */
+export const FILE_CLOCK_LAG_MS = 20;
+
+/** What the last build found of a file, or the changes that made it due. */
+interface Known {
+  readonly key: string;
+  /**
+   * Its content, while another write could still leave its stamp as it is: a write within
+   * the file clock's tick keeps the time, and one of the same size keeps the key.
+   */
+  readonly digest?: string;
+}
+
+/**
  * Builds now, and again when a file the newest build read has changed, or an asset, the app's
  * package.json or its tsconfig.json. While builds fail any file of the app may hold the fix,
  * except below directories whose names start with a dot. There is one build at a time, and
  * changes that arrive meanwhile are one more after it if it can have missed them.
  *
  * The system's events only say where to look. What decides is whether a file is another than
- * the last build found, so an event that comes late or twice builds nothing.
+ * the last build found, so an event that comes late or twice builds nothing. Its stamp tells,
+ * or its content while the stamp is too recent to (`FILE_CLOCK_LAG_MS`).
  */
 export class Rebuilds {
   readonly #options: RebuildOptions;
   readonly #watcher: Watcher;
+  readonly #fileClock: () => number;
   readonly #assets: string;
   readonly #configuration: readonly string[];
   /** By directory. */
   readonly #watches = new Map<string, Watch>();
   /** What the newest build read, and while builds fail the last good one too. */
   #read: ReadonlySet<string> = new Set();
-  /** The keys the last build found, or the changes that made it due. */
-  readonly #known = new Map<string, string>();
+  readonly #known = new Map<string, Known>();
   #failing = false;
   #startedAt = 0;
   #building = false;
@@ -89,6 +116,7 @@ export class Rebuilds {
     const { app } = options;
     this.#options = options;
     this.#watcher = options.watcher ?? watchWithNode(app);
+    this.#fileClock = options.fileClock ?? Date.now;
     this.#assets = join(app, "assets");
     this.#configuration = ["package.json", "tsconfig.json"].map((name) =>
       join(app, name),
@@ -193,11 +221,11 @@ export class Rebuilds {
       ...(assets?.directories ?? []),
       ...(assets?.files ?? []),
     ]) {
-      const { key, time } = stampOf(path);
+      const stamp = stampOf(path);
       // Removed meanwhile: there is, or will be, an event.
-      if (key === GONE.key || key === this.#known.get(path)) continue;
-      this.#known.set(path, key);
-      missed ||= time >= this.#startedAt;
+      if (stamp.key === GONE.key || this.#isKnown(path, stamp)) continue;
+      this.#remember(path, stamp);
+      missed ||= this.#isAfterStart(stamp);
     }
     return missed;
   }
@@ -229,17 +257,62 @@ export class Rebuilds {
   /** Whether `path` became something the last build did not find and this one may miss. */
   #isNews(path: string): boolean {
     const known = this.#known.get(path);
-    const { key } = stampOf(path);
-    if (key === known) return false;
-    this.#known.set(path, key);
+    const stamp = stampOf(path);
+    if (this.#isKnown(path, stamp)) return false;
+    this.#remember(path, stamp);
     // Nothing is known of some files, so an event for one may be old.
     if (known === undefined) return this.#isNew(path);
-    return !this.#building || key === GONE.key || this.#isNew(path);
+    return !this.#building || stamp.key === GONE.key || this.#isNew(path);
   }
 
   /** Whether `path` became what it is after the last build started. */
   #isNew(path: string): boolean {
-    return stampOf(path).time >= this.#startedAt;
+    return this.#isAfterStart(stampOf(path));
+  }
+
+  /** Whether a file stamped so may have changed after the last build started. */
+  #isAfterStart({ time }: Stamp): boolean {
+    return time >= this.#startedAt - FILE_CLOCK_LAG_MS;
+  }
+
+  /** Whether `path`, stamped so, is what is known of it. */
+  #isKnown(path: string, stamp: Stamp): boolean {
+    const known = this.#known.get(path);
+    if (known === undefined || known.key !== stamp.key) return false;
+    if (known.digest === undefined) return true;
+    if (known.digest !== digestOf(path)) return false;
+    // A write from now on stamps it anew, so the key alone tells from here.
+    if (!this.#mayKeepStamp(stamp)) this.#known.set(path, { key: stamp.key });
+    return true;
+  }
+
+  #remember(path: string, stamp: Stamp): void {
+    if (stamp.key === GONE.key || !this.#mayKeepStamp(stamp)) {
+      this.#known.set(path, { key: stamp.key });
+      return;
+    }
+    // The content first and the stamp after it, so that a write in between is a stamp
+    // filed with older content: one build too many, never one too few.
+    const digest = digestOf(path);
+    this.#known.set(path, { key: stampOf(path).key, digest });
+  }
+
+  /** Whether another write to a file stamped so could leave the stamp as it is. */
+  #mayKeepStamp({ time }: Stamp): boolean {
+    return time >= this.#fileClock() - FILE_CLOCK_LAG_MS;
+  }
+}
+
+/** A file's bytes, or a directory's names, as a digest; "" if neither can be read. */
+function digestOf(path: string): string {
+  try {
+    return hash("sha256", readFileSync(path));
+  } catch {
+    try {
+      return hash("sha256", readdirSync(path).sort().join("\0"));
+    } catch {
+      return "";
+    }
   }
 }
 
