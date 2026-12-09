@@ -161,6 +161,24 @@ fn a_face_the_text_system_does_not_resolve_by_its_name_fails() {
 }
 
 #[test]
+fn refused_bytes_count_toward_the_limit() {
+    let text_system = text_system();
+    let inter = renamed_face(INTER);
+    let refused = b"not a font";
+    // Room for Inter only if the refused bytes were not counted.
+    let limit = refused.len() + inter.len() - 1;
+    let mut registry = FontRegistry::default();
+    assert_eq!(
+        registry.register(&text_system, &face_name(FIRA_MONO), refused, limit),
+        Outcome::Failed(Failure::Refused)
+    );
+    assert_eq!(
+        registry.register(&text_system, &face_name(INTER), &inter, limit),
+        Outcome::Failed(Failure::ProcessLimit)
+    );
+}
+
+#[test]
 fn a_face_counts_its_bytes_once_and_one_that_exactly_fills_the_limit_registers() {
     let set = mixed_and_inter();
     // Inter is in both families; counted twice, Garamond would not fit.

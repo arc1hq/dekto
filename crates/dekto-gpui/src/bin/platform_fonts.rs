@@ -11,7 +11,10 @@
 //!
 //! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each that
 //! does not, and exits with failure if any failed.
-use dekto_assets::{AssetRoot, fonts::FontSet};
+use dekto_assets::{
+    AssetRoot,
+    fonts::{self, FontSet},
+};
 use dekto_core::{FamilyName, FontStyle, FontWeight};
 use dekto_gpui::headless::{Headless, RegisteredFonts};
 use gpui::{Font, SharedString, TextRun, px};
@@ -200,6 +203,7 @@ fn run(root: &Path, gate: &mut Gate) {
         width(&mut headless, &system, SAMPLE, 14.0),
         width(&mut headless, &monospace, SAMPLE, 14.0),
     ];
+    check_claims(gate, &registered);
     gate.check(
         "system and monospace text are unchanged",
         if before.map(f32::to_bits) == after.map(f32::to_bits)
@@ -216,6 +220,30 @@ fn run(root: &Path, gate: &mut Gate) {
             Err("resolved".to_owned())
         } else {
             Ok(())
+        },
+    );
+}
+
+/// The `Claims` face's own names claim Apple's private system font, so the system text
+/// check that follows tests a face that tries to take it over; renamed, it is a face of
+/// its own.
+fn check_claims(gate: &mut Gate, registered: &RegisteredFonts) {
+    let claims = fonts::check(&claiming_system_names(INTER));
+    let claims_face = font(registered, CLAIMS, None, None);
+    let inter_face = font(registered, "Inter", None, None);
+    gate.check(
+        "the Claims file names itself .SFNS and registers as a face of its own",
+        match &claims {
+            Ok(info)
+                if info.family() == ".SFNS"
+                    && info.postscript_name() == ".SFNS-Regular"
+                    && claims_face.is_some()
+                    && claims_face.as_ref().map(|font| &font.family)
+                        != inter_face.as_ref().map(|font| &font.family) =>
+            {
+                Ok(())
+            }
+            other => Err(format!("{other:?}, {claims_face:?}")),
         },
     );
 }

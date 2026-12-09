@@ -12,7 +12,7 @@
 use std::process::Command;
 
 /// Every check the process makes; a process that skipped one fails here.
-const CHECKS: [&str; 16] = [
+const CHECKS: [&str; 17] = [
     "every face registers",
     "Inter resolves under its face name",
     "Inter shapes with its own advances",
@@ -27,6 +27,7 @@ const CHECKS: [&str; 16] = [
     "Mixed Some(Bold) None draws FiraMono-Medium.ttf",
     "Mixed None Some(Italic) draws EBGaramond12-Italic.otf",
     "Mixed Some(Bold) Some(Italic) draws EBGaramond12-Italic.otf",
+    "the Claims file names itself .SFNS and registers as a face of its own",
     "system and monospace text are unchanged",
     "a name the text system lacks fails verification",
 ];
