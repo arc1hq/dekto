@@ -1,6 +1,6 @@
 use super::*;
 use crate::watchdog::{self, STARVED_CALLS_LIMIT, STARVED_ENTRIES_LIMIT};
-use dekto_core::{EventKind, Kind, NodeId, Op};
+use dekto_core::{EventKind, HostApiError, Kind, NodeId, Op};
 
 /// Small heaps keep exhaustion fast; React and the renderer need a few MiB.
 const SMALL_HEAP: usize = 16 * 1024 * 1024;
@@ -980,11 +980,27 @@ fn gallery_presses(bundle: &str, limits: Limits, heap_bound: Option<usize>) -> T
     config.limits = limits;
     config.startup.roots = vec![NodeId::new(0)?];
     let (sender, receiver) = mpsc::channel();
-    let handle = spawn(config, move |output| {
-        let _ = sender.send(output);
+    // Card 47 reads the notification permission and sends listen on mount. Native
+    // answers both as a runner outside a .app does, so listen stays silent and the card
+    // commits one batch that says unavailable.
+    let handle = spawn(config, move |output| match output {
+        Output::NotificationRequest { reply, .. } => {
+            reply.complete(Err(HostApiError::Unavailable)).unwrap();
+        }
+        output => {
+            let _ = sender.send(output);
+        }
     })?;
     let result = (|| -> TestResult {
         let first = gallery_next_batch(&receiver)?;
+        let permission = gallery_next_batch(&receiver)?;
+        assert!(
+            permission
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::Text { text, .. } if text == "Permission: unavailable")),
+            "card 47 did not show its unavailable permission: {permission:?}"
+        );
         // Card 42's inline calendar is mounted from the start, with its midnight timer.
         let calendar = gallery_label(&first, "Day")?;
         assert!(
