@@ -3691,7 +3691,11 @@ Clipboard write success means best-effort submission, never persistence.
 Stable own Error.code values are invalid_argument, too_large, invalid_utf8, busy,
 rate_limited, not_ready, invalid_root, reentrant, stopped, window_closed, unavailable,
 permission_denied, submission, open_failed, token_exhausted and denied
-(`HostApiError::code`; meanings in [host-apis.md](host-apis.md)). Native module calls
+(`HostApiError::code`; meanings in [host-apis.md](host-apis.md)). Open and save dialogs
+and `Files` (host interface 9, [DLG-1](decisions/DLG-1.md)) add three: not_found (the
+file handle is unknown or evicted, or its file is gone), not_a_file (a read or write
+found a folder, symlink or special file, or a list found a file) and io_failed (any
+other OS error, never naming the path). Native module calls
 (host interface 5) add no_module, module_failed (whose Error also carries the module's own
 code as `reason`) and module_crashed
 ([host.md](host.md#native-modules-host-interface-5)). Key-value storage adds

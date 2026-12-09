@@ -4,8 +4,10 @@
 accepts files dragged in from other apps. Native resolves the target, applies the
 overlay and builds the payload; JS gets one `drop_files` event per drop and no move
 events. Session: `dekto_gpui::retained::drag` (`FileDrag`, `file_drag_moved`,
-`end_file_drag`). Payload and handles: `dekto_gpui::dropped_files` (`Table`,
-`payload`, `finish_file_drop`). Caps: `dekto_core::protocol` (`MAX_DROP_*`).
+`end_file_drag`). Payload: `dekto_gpui::dropped_files` (`DropPayload::payload`,
+`finish_file_drop`). Handles: `dekto_core::files::Grants` (`admit_drop`), the table
+drops share with picked files ([DLG-1](../../decisions/DLG-1.md)). Caps:
+`dekto_core::protocol` (`MAX_DROP_*`).
 
 ## Session
 
@@ -53,15 +55,18 @@ authority memory. Paths are null unless the packager grants `reveal_dropped_path
 
 ## Handles and images
 
-Each entry carries an opaque handle. A window session keeps at most
-`MAX_DROP_HANDLES` (4,096) and evicts whole drops, oldest first. Handles only increase
-and are never reused; u32 exhaustion stops admission.
+Each entry carries an opaque handle with the read right. A window session keeps at most
+`MAX_FILE_HANDLES` (4,096; `MAX_DROP_HANDLES` is the same number) across drops and
+picked files and evicts whole groups, oldest first. Handles only increase and are never
+reused; u32 exhaustion stops admission.
 
-`Image` takes `source={{ dropped: file.handle }}`. Only the background image worker
-resolves the path: it grants the canonical parent and uses the bounded,
+`Image` takes `source={{ dropped: file.handle }}`. The handle needs the read right: an
+unknown or evicted one fails `not_found`, one without read fails `denied`. Only the
+background image worker resolves the path: it grants the canonical parent and uses the bounded,
 descriptor-relative regular-file PNG/JPEG loader. Unknown or evicted handles report the
 sanitized `not_found` error. Cache admission checks membership without resolving, so a
-request cannot reuse an evicted handle or cache a failure for an unissued one. Eviction
+request cannot reuse an evicted handle or cache a failure for an unissued one or for a
+handle that may not be read yet. Eviction
 keeps already decoded pixels. There is no JS file reader or host function.
 
 ## Invariants

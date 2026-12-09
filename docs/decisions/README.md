@@ -34,6 +34,7 @@ records explain why it is that way.
 | [MW-1](MW-1.md)                         | Several native windows in one app, as roots of one tree                       |
 | [FONTS-1](FONTS-1.md)                   | Dekto checks app fonts and renames them in memory before CoreText reads them  |
 | [TYPED-MODULES](TYPED-MODULES.md)       | Native modules are typed from their Rust, and checked on their worker         |
+| [DLG-1](DLG-1.md)                       | Picked files are handles with rights, in the table drops already use          |
 
 ## Stage IDs cited in code
 
@@ -90,6 +91,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | DARK-POLISH   | [appearance](../gpui/components/appearance.md), [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md), [popover](../gpui/components/popover.md)                                            |
 | DARK-TEXT-1   | [appearance](../gpui/components/appearance.md), [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md), [text](../gpui/components/text.md)                                                  |
 | DARK-TEXT-2   | [appearance](../gpui/components/appearance.md)                                                                                                                                                                  |
+| DLG-1         | [ADR DLG-1](DLG-1.md)                                                                                                                                                                                           |
 | DND-F3        | [file-drop](../gpui/components/file-drop.md)                                                                                                                                                                    |
 | DND-R4        | [reorder-dnd](../gpui/components/reorder-dnd.md)                                                                                                                                                                |
 | DND-R5        | [reorder-dnd](../gpui/components/reorder-dnd.md)                                                                                                                                                                |

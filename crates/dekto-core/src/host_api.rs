@@ -175,6 +175,12 @@ pub struct HostApiPolicy {
     pub file_drops: bool,
     /// Reveal absolute dropped paths only under an explicit native grant.
     pub reveal_dropped_paths: bool,
+    /// Permit open and save dialogs; false refuses them `permission_denied` before any
+    /// panel shows.
+    pub file_dialogs: bool,
+    /// Reveal absolute paths of picks, save targets and listing entries only under an
+    /// explicit native grant; drops keep their own grant.
+    pub reveal_picked_paths: bool,
     /// Explicit read grant; does not lift the bounded-backend release gate.
     pub read_clipboard: bool,
     /// Permit bounded explicit writes.
@@ -192,6 +198,8 @@ impl Default for HostApiPolicy {
         Self {
             file_drops: true,
             reveal_dropped_paths: false,
+            file_dialogs: true,
+            reveal_picked_paths: false,
             read_clipboard: false,
             write_clipboard: true,
             allow_https: true,
@@ -252,6 +260,17 @@ pub enum HostApiError {
     /// Stable `denied` failure.
     #[error("host API: denied")]
     Denied,
+    /// Stable `not_found` failure: the file handle is unknown or evicted, or its file is
+    /// gone.
+    #[error("host API: not_found")]
+    NotFound,
+    /// Stable `not_a_file` failure: a read or write found a folder, symlink or special
+    /// file, or a list found a file.
+    #[error("host API: not_a_file")]
+    NotAFile,
+    /// Stable `io_failed` failure: any other OS error; never names the path.
+    #[error("host API: io_failed")]
+    IoFailed,
 }
 
 impl HostApiError {
@@ -275,6 +294,9 @@ impl HostApiError {
             Self::OpenFailed => "open_failed",
             Self::TokenExhausted => "token_exhausted",
             Self::Denied => "denied",
+            Self::NotFound => "not_found",
+            Self::NotAFile => "not_a_file",
+            Self::IoFailed => "io_failed",
         }
     }
 }

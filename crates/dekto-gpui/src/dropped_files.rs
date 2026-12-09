@@ -1,56 +1,37 @@
-//! Bounded, window-session file authority. Building payloads never touches the disk.
-use dekto_core::{
-    DropFiles, DroppedFile, DroppedFileHandle, Finite, HostApiPolicy, MAX_DROP_BYTES,
-    MAX_DROP_FILES, MAX_DROP_HANDLES, MAX_DROP_NAME_BYTES, MAX_DROP_PATH_BYTES,
-};
+//! The drop path's side of the session's file grants: GPUI's drop position and the
+//! `drop_files` payload. Building payloads never touches the disk.
+use dekto_core::{DropFiles, Finite, HostApiPolicy};
 use gpui::{Pixels, Point};
-use std::{
-    collections::{HashMap, VecDeque},
-    path::PathBuf,
-    sync::{Arc, RwLock},
-};
+use std::path::PathBuf;
 
-/// Shared only with image workers; no lock is held during filesystem I/O.
-pub(crate) type Shared = Arc<RwLock<Table>>;
+/// The session's file handle table, shared with image workers; no lock is held during
+/// filesystem I/O.
+pub(crate) type Shared = dekto_core::files::SharedGrants;
 
-/// Handles never repeat, even after an entire older drop has been evicted.
-pub(crate) struct Table {
-    next: Option<u32>,
-    paths: HashMap<DroppedFileHandle, PathBuf>,
-    drops: VecDeque<Vec<DroppedFileHandle>>,
+/// The session's file handle table (DLG-1).
+pub(crate) type Table = dekto_core::files::Grants;
+
+/// Builds a drop's payload from the table.
+pub(crate) trait DropPayload {
+    /// Admits a pasteboard prefix under every wire cap without filesystem I/O. A denied
+    /// grant, a spent handle space or a position outside the wire's coordinate range
+    /// admits nothing and returns `None`.
+    fn payload(
+        &mut self,
+        entries: &[PathBuf],
+        position: Point<Pixels>,
+        policy: &HostApiPolicy,
+    ) -> Option<DropFiles>;
 }
 
-impl Default for Table {
-    fn default() -> Self {
-        Self {
-            next: Some(1),
-            paths: HashMap::new(),
-            drops: VecDeque::new(),
-        }
-    }
-}
-
-impl Table {
-    /// Tests authority for cache admission without copying or exposing the path.
-    pub(crate) fn contains(&self, handle: DroppedFileHandle) -> bool {
-        self.paths.contains_key(&handle)
-    }
-
-    /// Copies native authority without exposing paths to JavaScript.
-    pub(crate) fn resolve(&self, handle: DroppedFileHandle) -> Option<PathBuf> {
-        self.paths.get(&handle).cloned()
-    }
-
-    /// Admits a pasteboard prefix under every wire cap without filesystem I/O.
-    /// Invalid entries stop the prefix just like an exceeded cap. Exhaustion of the
-    /// identity space rejects subsequent drops rather than reusing an old handle.
-    pub(crate) fn payload(
+impl DropPayload for Table {
+    fn payload(
         &mut self,
         entries: &[PathBuf],
         position: Point<Pixels>,
         policy: &HostApiPolicy,
     ) -> Option<DropFiles> {
-        if !policy.file_drops || self.next.is_none() {
+        if !policy.file_drops {
             return None;
         }
         let coordinate = |value: Pixels| {
@@ -59,58 +40,12 @@ impl Table {
                 .then(|| Finite::new(value).ok())
                 .flatten()
         };
-        let mut payload = DropFiles {
+        let payload = DropFiles {
             x: coordinate(position.x)?,
             y: coordinate(position.y)?,
-            files: Vec::new(),
+            files: self.admit_drop(entries, policy.reveal_dropped_paths)?,
             total: u32::try_from(entries.len()).unwrap_or(u32::MAX),
         };
-        let mut admitted = Vec::new();
-        let mut bytes = 0;
-        for path in entries.iter().take(MAX_DROP_FILES) {
-            let Some(name) = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-            else {
-                break;
-            };
-            if name.is_empty() || name.len() > MAX_DROP_NAME_BYTES || name.contains(['/', '\0']) {
-                break;
-            }
-            // Even undisclosed paths are bounded so table memory has a fixed ceiling.
-            let raw = path.to_string_lossy();
-            if !path.is_absolute() || raw.len() > MAX_DROP_PATH_BYTES || raw.contains('\0') {
-                break;
-            }
-            let revealed = policy.reveal_dropped_paths.then(|| raw.into_owned());
-            let entry_bytes = name.len() + revealed.as_ref().map_or(0, String::len);
-            if bytes + entry_bytes > MAX_DROP_BYTES {
-                break;
-            }
-            let Some(handle) = self.next.and_then(DroppedFileHandle::new) else {
-                break;
-            };
-            self.next = handle.get().checked_add(1);
-            bytes += entry_bytes;
-            admitted.push(handle);
-            self.paths.insert(handle, path.clone());
-            payload.files.push(DroppedFile {
-                name,
-                handle,
-                path: revealed,
-            });
-        }
-        if !admitted.is_empty() {
-            self.drops.push_back(admitted);
-        }
-        while self.paths.len() > MAX_DROP_HANDLES {
-            let Some(oldest) = self.drops.pop_front() else {
-                unreachable!("every retained path belongs to a drop");
-            };
-            for handle in oldest {
-                self.paths.remove(&handle);
-            }
-        }
         debug_assert!(payload.is_valid());
         Some(payload)
     }

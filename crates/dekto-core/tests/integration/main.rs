@@ -25,6 +25,8 @@ mod controlled_input;
 
 mod drag_drop;
 
+mod files;
+
 mod focus_entry;
 
 mod focus_group;

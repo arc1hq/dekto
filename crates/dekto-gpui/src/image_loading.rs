@@ -1,8 +1,8 @@
 //! Commit-driven admission, independent of visibility and executor timing.
 use dekto_assets::{DecodedImage, LoadError, Roots, Source};
 use dekto_core::{
-    Event, EventKind, ImageErrorCode, ImageProps, ImageRequest, Kind, NodeId, NodeKind, NodeMap,
-    Tree,
+    Event, EventKind, HostApiError, ImageErrorCode, ImageProps, ImageRequest, Kind, NodeId,
+    NodeKind, NodeMap, Tree, files::Right,
 };
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -276,20 +276,21 @@ impl Scheduler {
         }
     }
 
-    /// Checks handle membership before cache reuse without resolving a native path.
-    /// Unknown handles never seed negative cache entries for future issued identities.
+    /// Checks the handle's read right before cache reuse without resolving a native
+    /// path. A refused handle never seeds a negative cache entry, so neither a future
+    /// issued identity nor a save target that later becomes readable inherits it.
     pub(crate) fn admit_with_dropped(
         &mut self,
         job: Job,
         dropped: &dropped_files::Shared,
     ) -> Result<Admission, Job> {
         if let dekto_core::ImageSource::Dropped(handle) = job.source.value
-            && !dropped
+            && let Err(error) = dropped
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains(handle)
+                .check(handle, Right::Read)
         {
-            return Ok(Admission::Hit(job, Err(ImageErrorCode::NotFound)));
+            return Ok(Admission::Hit(job, Err(error_code(&refused(error)))));
         }
         self.admit(job)
     }
@@ -437,8 +438,8 @@ pub(crate) fn load_with_dropped(
     let path = dropped
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .resolve(handle)
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        .resolve_for(handle, Right::Read)
+        .map_err(refused)?;
     // Grant only this file's canonical parent; the existing loader retains secure
     // descriptor-relative opens, nonblocking regular-file checks and decode budgets.
     let path = path.canonicalize()?;
@@ -449,6 +450,17 @@ pub(crate) fn load_with_dropped(
         files: Some(dekto_assets::FileRoot::new(parent)?),
     };
     dekto_assets::load(&Source::File { path: name.into() }, &roots)
+}
+
+/// An image needs the handle's read right (DLG-1). An unknown or evicted handle is
+/// `not_found`; a handle that may not be read, such as a save target before its first
+/// write, is `denied`. Neither names the path.
+fn refused(error: HostApiError) -> LoadError {
+    let kind = match error {
+        HostApiError::NotFound => std::io::ErrorKind::NotFound,
+        _ => std::io::ErrorKind::PermissionDenied,
+    };
+    LoadError::Io(std::io::Error::from(kind))
 }
 
 pub(crate) fn load(job: &Job, roots: Option<&Roots>) -> Result<DecodedImage, LoadError> {

@@ -1,8 +1,11 @@
 //! Controlled completions exercise the production commit and completion paths.
 use super::{fixtures::*, *};
-use crate::image_loading::{Job, load};
+use crate::dropped_files::DropPayload;
+use crate::image_loading::{Admission, Job, Scheduler, error_code, load, load_with_dropped};
 use dekto_assets::{AssetRoot, DecodedImage, LoadError, Roots};
-use dekto_core::{ImageProps, ImageRequest, ImageRequestId, ImageSource, Patch, PropsPatch};
+use dekto_core::{
+    ImageErrorCode, ImageProps, ImageRequest, ImageRequestId, ImageSource, Patch, PropsPatch,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -848,5 +851,44 @@ fn production_worker_loads_dropped_image_without_file_roots() -> TestResult {
         Some(EventKind::ImageLoad { .. })
     ));
     cx.update(|window, _| assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1));
+    Ok(())
+}
+
+#[test]
+fn an_image_needs_its_handles_read_right() -> TestResult {
+    let root = TestRoot::new()?;
+    let path = root.0.join("saved.png");
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255])).save(&path)?;
+    let grants = crate::dropped_files::Shared::default();
+    let target = grants
+        .write()
+        .expect("test table lock")
+        .admit_save(&path, false)
+        .expect("fixture admitted")
+        .handle;
+    let job = Job {
+        node: id(65536),
+        source: Arc::new(source(1, ImageSource::Dropped(target))),
+    };
+    let mut scheduler = Scheduler::default();
+    // A save target is write only until a write to it succeeds (DLG-1).
+    assert!(matches!(
+        scheduler.admit_with_dropped(job.clone(), &grants),
+        Ok(Admission::Hit(_, Err(ImageErrorCode::Denied)))
+    ));
+    let refused = load_with_dropped(&job, None, &grants).expect_err("write only");
+    assert_eq!(error_code(&refused), ImageErrorCode::Denied);
+    assert!(!refused.to_string().contains("saved"));
+    // The refusal was not cached, so the handle loads once it may be read.
+    grants
+        .write()
+        .expect("test table lock")
+        .record_write(target);
+    assert!(matches!(
+        scheduler.admit_with_dropped(job.clone(), &grants),
+        Ok(Admission::Work(_))
+    ));
+    let decoded = load_with_dropped(&job, None, &grants)?;
+    assert_eq!((decoded.width, decoded.height), (1, 1));
     Ok(())
 }

@@ -1,7 +1,11 @@
 use super::*;
 use crate::image_loading::{Job, error_code, load_with_dropped};
-use dekto_core::{ImageErrorCode, ImageRequest, ImageRequestId, ImageSource, NodeId};
+use dekto_core::{
+    DroppedFileHandle, ImageErrorCode, ImageRequest, ImageRequestId, ImageSource, MAX_DROP_BYTES,
+    MAX_DROP_FILES, MAX_DROP_HANDLES, MAX_DROP_NAME_BYTES, MAX_DROP_PATH_BYTES, NodeId,
+};
 use gpui::{point, px};
+use std::sync::Arc;
 
 fn paths(count: usize) -> Vec<PathBuf> {
     (0..count)
@@ -75,35 +79,13 @@ fn handles_are_monotonic_and_eviction_removes_whole_drops() {
         payload(&mut table, &paths(256), false);
     }
     let middle = payload(&mut table, &paths(253), false);
-    assert_eq!(table.paths.len(), MAX_DROP_HANDLES);
+    assert_eq!(table.len(), MAX_DROP_HANDLES);
     let newest = payload(&mut table, &paths(1), false);
     assert_eq!(newest.files[0].handle.get(), 4097);
-    assert!(
-        oldest
-            .files
-            .iter()
-            .all(|file| table.resolve(file.handle).is_none())
-    );
-    assert!(
-        middle
-            .files
-            .iter()
-            .all(|file| table.resolve(file.handle).is_some())
-    );
-    assert_eq!(table.paths.len(), MAX_DROP_HANDLES - 2);
-    table.next = Some(u32::MAX);
-    let final_drop = payload(&mut table, &paths(2), false);
-    assert_eq!(final_drop.files.len(), 1);
-    assert_eq!(final_drop.files[0].handle.get(), u32::MAX);
-    assert!(
-        table
-            .payload(
-                &paths(1),
-                point(px(0.0), px(0.0)),
-                &HostApiPolicy::default()
-            )
-            .is_none()
-    );
+    assert!(oldest.files.iter().all(|file| !table.contains(file.handle)));
+    assert!(middle.files.iter().all(|file| table.contains(file.handle)));
+    assert_eq!(table.len(), MAX_DROP_HANDLES - 2);
+    // A spent handle space is tested on dekto_core::files::Grants, which owns the counter.
 }
 
 #[test]
@@ -129,8 +111,11 @@ fn policy_and_invalid_coordinates_admit_no_authority() {
                 .is_none()
         );
     }
-    assert!(table.paths.is_empty());
-    assert_eq!(table.next, Some(1));
+    assert!(table.is_empty());
+    assert_eq!(
+        payload(&mut table, &paths(1), false).files[0].handle.get(),
+        1
+    );
 }
 
 #[test]
