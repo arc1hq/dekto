@@ -229,12 +229,15 @@ pub enum Reason {
         /// Attempted value.
         value: usize,
     },
-    /// Allocation is reserved, duplicate, or below the high-water mark.
+    /// Allocation is reserved, duplicate, or below the high-water mark. For
+    /// `open_window` the identity is a window root and the mark is the window
+    /// high-water (MW-1).
     #[error("invalid allocation {id:?}, high water {high_water:?}")]
     Id {
         /// Attempted identity.
         id: NodeId,
-        /// Last accepted JS allocation.
+        /// Last accepted JS allocation of the same kind: the last created node, or for
+        /// `open_window` the last window root it opened; absent before the first.
         #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
         high_water: Option<NodeId>,
     },

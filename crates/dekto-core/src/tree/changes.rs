@@ -9,13 +9,15 @@ use crate::{FIRST_NODE_ID, Kind, NodeId, Props};
 mod tests;
 
 /// Owned invalidations from one successful commit. IDs in each collection are unique;
-/// collection order is unspecified. `live` and `destroyed` are disjoint.
+/// collection order is unspecified unless a field states it. `live` and `destroyed` are
+/// disjoint.
 ///
 /// Read only the indicated live nodes in the post-commit tree. Initialize created nodes
 /// in full, then refresh flagged fields. Re-read each flagged parent's children once,
 /// after allocating all created nodes and before retiring destroyed derived state.
 /// Descendant invalidation (inheritance, layout, measurement) is consumer policy.
-/// Native root registration is separate: initialize roots when registering them.
+/// Native root registration is separate: initialize roots when registering them. Roots
+/// `open_window` opened or closed are reported in `windows` (MW-1).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeSet {
     /// At least one root's final menu differs from its pre-commit declaration.

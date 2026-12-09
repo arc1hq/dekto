@@ -51,11 +51,13 @@ pub const MAX_TOTAL_SELECTION_RANGES: usize = 262_144;
 /// Maximum raw UTF-8 bytes carried in one commit.
 pub const MAX_BATCH_TEXT_BYTES: usize = 16_777_216;
 
-/// Explicit retained content; native roots cannot occur in a Create operation.
+/// Explicit retained content; roots cannot occur in a Create operation. Native code
+/// registers roots, and `open_window` opens window roots (MW-1).
 #[derive(Debug, Clone, PartialEq)]
 // Keeping content inline avoids a heap allocation and pointer chase per rendered node.
 pub enum NodeKind {
-    /// Immutable native window attachment point without props.
+    /// Immutable window attachment point without props: a native root or a root
+    /// `open_window` opened.
     Root,
     /// JS-created view, text span/paragraph, or raw text.
     Element(Kind),
@@ -886,7 +888,8 @@ impl Tree {
         Some(self.handle(*self.ids.get(&id)?))
     }
 
-    /// Returns borrowed native roots in registration order.
+    /// Returns borrowed roots in registration order: native roots and the open windows
+    /// `open_window` registered (MW-1). A closed window leaves the sequence.
     pub fn roots(&self) -> impl Iterator<Item = NodeRef<'_>> {
         self.roots.iter().map(|&slot| self.handle(slot))
     }

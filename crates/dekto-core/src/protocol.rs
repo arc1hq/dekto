@@ -598,7 +598,8 @@ impl Default for TextInputProps {
     }
 }
 
-/// A created node'value content; roots can only be registered by native code.
+/// A created node'value content; roots are registered by native code or opened by
+/// `Op::OpenWindow`, never created.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -645,9 +646,9 @@ pub enum Op {
         #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::decode_menu"))]
         menu: Option<Box<crate::MenuBar>>,
     },
-    /// Replace a native root's title and edited indicator.
+    /// Replace a root's title and edited indicator: a native root or an open window.
     Window {
-        /// Native root identity.
+        /// Root identity.
         root: NodeId,
         /// UTF-8 title without controls, or null to restore the launch title.
         #[cfg_attr(

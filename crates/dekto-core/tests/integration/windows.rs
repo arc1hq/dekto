@@ -232,6 +232,60 @@ fn open_counts_its_root_against_the_node_limit() {
 }
 
 #[test]
+fn open_and_close_refusals_come_in_check_order() {
+    // Sixteen roots and a full node arena: the window limit is reported, not the nodes.
+    let mut tree = startup();
+    tree.apply(batch((1..=15).map(open).collect())).unwrap();
+    let first = FIRST_NODE_ID;
+    let last = first + u64::try_from(MAX_NODES - MAX_WINDOWS).unwrap() - 1;
+    tree.apply(batch(
+        (first..=last)
+            .map(|node| Op::Create {
+                id: id(node),
+                kind: Kind::Raw(String::new()),
+            })
+            .collect(),
+    ))
+    .unwrap();
+    let mut oversized = spec(480.0, 360.0);
+    oversized.min_height = Some(extent(361.0));
+    let open_oversized = |root: u64| Op::OpenWindow {
+        root: id(root),
+        window: oversized,
+    };
+    refuses(
+        &mut tree,
+        vec![open_oversized(16)],
+        0,
+        Reason::Limit {
+            resource: Resource::Windows,
+            limit: MAX_WINDOWS,
+            value: MAX_WINDOWS + 1,
+        },
+    );
+    // Fifteen roots and a full arena: the node limit comes before the minimum size.
+    tree.apply(batch(vec![close(3), view(last + 1)])).unwrap();
+    refuses(
+        &mut tree,
+        vec![open_oversized(16)],
+        0,
+        Reason::Limit {
+            resource: Resource::Nodes,
+            limit: MAX_NODES,
+            value: MAX_NODES + 1,
+        },
+    );
+    // A native root is refused as native before its children are counted.
+    tree.apply(batch(vec![append(0, last + 1)])).unwrap();
+    refuses(
+        &mut tree,
+        vec![close(0)],
+        0,
+        window_error(0, WindowReason::Native),
+    );
+}
+
+#[test]
 fn a_minimum_above_the_initial_size_is_refused_on_either_axis() {
     let mut tree = startup();
     let mut wide = spec(480.0, 360.0);
