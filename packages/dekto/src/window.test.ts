@@ -5,18 +5,19 @@ import {
   measure,
 } from "./bundle.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, Op } from "./protocol.js";
+import type { Batch, EnvironmentSnapshot, Op } from "./protocol.js";
 import {
   compile,
   createRealm,
   type RealmOptions,
+  startupEnvironment,
 } from "./realm.test-helper.js";
 
 // The real reconciler and emitter run in a bare realm, so these tests see exactly the
 // batches native would receive; native events are posted directly.
 const source = `import React, {Activity, StrictMode, startTransition, Suspense, useState} from 'react';
-import {Modal, render, Text, useMenuBar, useWindowTitle, View, Window} from './src/index.ts';
-import {WindowContext} from './src/window.ts';
+import {Dimensions, Modal, render, Text, useIsKeyWindow, useMenuBar, useTitlebar, useWindowDimensions, useWindowTitle, View, Window} from './src/index.ts';
+import {WindowContext, windowEnvironmentCount} from './src/environment.ts';
 import {dispatchServiceCallback} from './src/renderer.ts';
 const h = React.createElement;
 const log = [];
@@ -36,11 +37,18 @@ function Menu() {
 function Title({title}) { useWindowTitle(title); return null; }
 function Probe() {
   const container = React.useContext(WindowContext);
-  React.useLayoutEffect(() => { log.push(['context', container === null ? null : container.id]); });
+  React.useLayoutEffect(() => { log.push(['context', container === null ? null : container.container.id]); });
+  return null;
+}
+// Every value each named Environment probe rendered, in order.
+const seen = {};
+function Environment({name}) {
+  const size = useWindowDimensions(), titlebar = useTitlebar(), key = useIsKeyWindow();
+  (seen[name] ??= []).push({size, titlebar, key});
   return null;
 }
 function child(item) {
-  if (typeof item !== 'string') return item.window ? win(item.window) : h(Title, {title: item.title});
+  if (typeof item !== 'string') return item.window ? win(item.window) : item.environment ? h(Environment, {name: item.environment}) : h(Title, {title: item.title});
   if (item === 'text') return h(View, null, h(Text, null, 'content'));
   if (item === 'modal') return h(Modal, {accessibilityLabel: 'Dialog'}, h(Text, null, 'in a modal'));
   if (item === 'menu') return h(Menu);
@@ -57,11 +65,14 @@ function page(windows, options) {
   const inner = options.documents ? h(Documents, {initial: windows}) : windows.map(win);
   const suspended = options.suspense ? h(Suspense, {fallback: null}, inner, h(Suspend)) : inner;
   const shown = options.activity ? h(Activity, {mode: options.activity}, suspended) : suspended;
-  const tree = h(Boundary, {key: options.reset ? ++boundary : boundary}, h(View, null, h(Text, null, 'main')), shown, options.mainProbe ? h(Probe) : null);
+  const tree = h(Boundary, {key: options.reset ? ++boundary : boundary}, h(View, null, h(Text, null, 'main')), shown, options.mainProbe ? h(Probe) : null, options.mainEnvironment ? h(Environment, {name: 'main'}) : null);
   return options.strict ? h(StrictMode, null, tree) : tree;
 }
 globalThis.api = {
   log,
+  seen,
+  dimensions: () => Dimensions.get('window'),
+  windowEnvironments: windowEnvironmentCount,
   render(windows, options = {}) {
     if (options.ready !== undefined) ready = options.ready;
     const tree = page(windows, options);
@@ -97,6 +108,7 @@ type Content =
   | "probe"
   | "suspend"
   | { window: WindowSpec }
+  | { environment: string }
   | { title: string };
 interface RenderOptions {
   /** Whether the Suspend children render (they suspend while false). */
@@ -111,13 +123,24 @@ interface RenderOptions {
   documents?: boolean;
   /** A context probe in the main window. */
   mainProbe?: boolean;
+  /** An Environment probe named "main" in the main window. */
+  mainEnvironment?: boolean;
   /** Wraps the windows in an Activity of this mode. */
   activity?: "visible" | "hidden";
   /** Wraps the page in StrictMode. */
   strict?: boolean;
 }
+/** What an Environment probe read in one render. */
+interface Seen {
+  size: { width: number; height: number; scale: number; fontScale: number };
+  titlebar: EnvironmentSnapshot["titlebar"];
+  key: boolean;
+}
 interface Api {
   readonly log: unknown[][];
+  readonly seen: Record<string, Seen[]>;
+  dimensions(): Seen["size"];
+  windowEnvironments(): number;
   render(windows: readonly WindowSpec[], options?: RenderOptions): void;
   commitEach(pages: readonly (readonly WindowSpec[])[]): void;
 }
@@ -131,6 +154,8 @@ function realm(code = script, options: RealmOptions = {}) {
     errors: realm.errors,
     warnings: realm.warnings,
     log: api.log,
+    api,
+    drain: realm.drain,
     render(windows: readonly WindowSpec[], options?: RenderOptions) {
       api.render(windows, options);
       realm.drain();
@@ -672,4 +697,260 @@ test("public package gzip delta and unused Window leaves 0 B", async () => {
     `gzip full=${full.gzip} without=${baseline.gzip}`,
   );
   await expectUnused(full, ["window.ts"], "Window must be rendered");
+});
+
+/** The window roots host.js keeps besides the startup root (MW-1). */
+const HELD_WINDOW_ROOTS = 31;
+
+/**
+ * A realm whose host keeps the environment as host.js does under host interface 8: the
+ * startup root's snapshot plus at most 31 window roots' (the lowest forgotten first),
+ * per-root revisions, `getEnvironment(root)` throwing `invalid_argument` for a root it
+ * does not hold, and one listener for every root. It counts window-root reads.
+ */
+function laneRealm() {
+  let main = startupEnvironment();
+  const held = new Map<number, EnvironmentSnapshot>();
+  const reads = new Map<number, number>();
+  /** Native's own revision counter per root, which outlives the host cache. */
+  const revisions = new Map<number, number>();
+  let listener: ((snapshot: EnvironmentSnapshot) => void) | undefined;
+  const runtime = realm(script, {
+    services: () => ({
+      getEnvironment(root?: number) {
+        if (root === undefined || root === main.root) return main;
+        reads.set(root, (reads.get(root) ?? 0) + 1);
+        const snapshot = held.get(root);
+        if (snapshot === undefined)
+          throw Object.assign(new Error("host API: invalid_argument"), {
+            code: "invalid_argument",
+          });
+        return snapshot;
+      },
+      listenEnvironment(callback: (snapshot: EnvironmentSnapshot) => void) {
+        listener = callback;
+      },
+    }),
+  });
+  return {
+    ...runtime,
+    reads: (root: number) => reads.get(root) ?? 0,
+    holds: (root: number) => held.has(root),
+    /** Native samples `root`: one engine turn, cache first, then the listener. */
+    sample(root: number, change: Partial<EnvironmentSnapshot> = {}) {
+      const previous = root === main.root ? main : held.get(root);
+      const revision = change.revision ?? (revisions.get(root) ?? 0) + 1;
+      revisions.set(root, revision);
+      const snapshot: EnvironmentSnapshot = {
+        ...(previous ?? startupEnvironment({ root })),
+        ...change,
+        root,
+        revision,
+      };
+      if (previous !== undefined && revision <= previous.revision) return;
+      if (root === main.root) main = snapshot;
+      else {
+        if (previous === undefined && held.size >= HELD_WINDOW_ROOTS)
+          held.delete(Math.min(...held.keys()));
+        held.set(root, snapshot);
+      }
+      listener?.(snapshot);
+      runtime.drain();
+    },
+  };
+}
+
+const latest = (runtime: { api: Api }, name: string) =>
+  runtime.api.seen[name]?.at(-1);
+const size = (width: number, height: number, scale: number) => ({
+  width,
+  height,
+  scale,
+  fontScale: 1,
+});
+const windowOf = (width: number, height: number, scale: number) => ({
+  window: { width, height, scale, font_scale: 1 as const },
+});
+
+test("until its first snapshot a window's hooks read its declared size and titlebar with the main window's scale", () => {
+  const runtime = laneRealm();
+  runtime.render(
+    [
+      win("a", {
+        width: 480,
+        height: 360,
+        titlebar: { transparent: true, height: 40 },
+        content: [{ environment: "a" }],
+      }),
+      win("b", { width: 300, height: 200, content: [{ environment: "b" }] }),
+    ],
+    { mainEnvironment: true },
+  );
+  expect(runtime.api.seen.a?.[0]).toEqual({
+    size: size(480, 360, 1),
+    titlebar: { style: "transparent", height: 40, leading: 0 },
+    key: true,
+  });
+  expect(latest(runtime, "b")?.size).toEqual(size(300, 200, 1));
+  expect(latest(runtime, "b")?.titlebar).toEqual({
+    style: "standard",
+    height: 0,
+    leading: 0,
+  });
+  expect(latest(runtime, "main")?.size).toEqual(size(800, 600, 1));
+  // The main window's scale reaches a window that has no snapshot of its own yet.
+  runtime.sample(0, windowOf(800, 600, 2));
+  expect(latest(runtime, "a")?.size).toEqual(size(480, 360, 2));
+  expect(latest(runtime, "main")?.size).toEqual(size(800, 600, 2));
+  expect(runtime.reads(1)).toBe(0);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("after its first snapshot a window's hooks follow its root only, and the main window's never see it", () => {
+  const runtime = laneRealm();
+  runtime.render([win("a", { content: [{ environment: "a" }] })], {
+    mainEnvironment: true,
+  });
+  const mainRenders = runtime.api.seen.main?.length;
+  runtime.sample(1, {
+    ...windowOf(500, 400, 2),
+    titlebar: { style: "transparent", height: 52, leading: 78 },
+    // Revisions count per root: far ahead of the main root's.
+    revision: 50,
+  });
+  expect(latest(runtime, "a")?.size).toEqual(size(500, 400, 2));
+  expect(latest(runtime, "a")?.titlebar).toEqual({
+    style: "transparent",
+    height: 52,
+    leading: 78,
+  });
+  expect(runtime.api.seen.main).toHaveLength(mainRenders ?? 0);
+  expect(runtime.api.dimensions()).toEqual(size(800, 600, 1));
+  // The main window changes; the window keeps its own numbers.
+  runtime.sample(0, windowOf(1024, 768, 3));
+  expect(latest(runtime, "main")?.size).toEqual(size(1024, 768, 3));
+  expect(runtime.api.dimensions()).toEqual(size(1024, 768, 3));
+  expect(latest(runtime, "a")?.size).toEqual(size(500, 400, 2));
+  // A stale revision of the window's root changes nothing.
+  const renders = runtime.api.seen.a?.length;
+  runtime.sample(1, { ...windowOf(10, 10, 1), revision: 51 });
+  runtime.sample(0, { revision: 52 });
+  expect(latest(runtime, "a")?.size).toEqual(size(10, 10, 1));
+  expect(runtime.api.seen.a).toHaveLength((renders ?? 0) + 1);
+  expect(runtime.reads(1)).toBe(0);
+});
+
+test("a window holds its environment from the commit that opens it, before any hook in it reads it", () => {
+  const runtime = laneRealm();
+  runtime.render([win("a", { content: ["text"] })]);
+  expect(runtime.api.windowEnvironments()).toBe(1);
+  runtime.sample(1, windowOf(640, 480, 2));
+  runtime.render([win("a", { content: ["text", { environment: "late" }] })]);
+  expect(runtime.api.seen.late).toEqual([
+    {
+      size: size(640, 480, 2),
+      titlebar: { style: "standard", height: 0, leading: 0 },
+      key: true,
+    },
+  ]);
+  expect(runtime.reads(1)).toBe(0);
+});
+
+test("closing a window drops its environment, and later snapshots of its root are ignored", () => {
+  const runtime = laneRealm();
+  runtime.render([win("a", { content: [{ environment: "a" }] })], {
+    mainEnvironment: true,
+  });
+  runtime.sample(1, windowOf(500, 400, 2));
+  expect(runtime.api.windowEnvironments()).toBe(1);
+  runtime.render([], { mainEnvironment: true });
+  expect(runtime.api.windowEnvironments()).toBe(0);
+  const mainRenders = runtime.api.seen.main?.length;
+  runtime.sample(1, windowOf(900, 900, 4));
+  expect(runtime.api.windowEnvironments()).toBe(0);
+  expect(runtime.api.seen.main).toHaveLength(mainRenders ?? 0);
+  expect(runtime.api.dimensions()).toEqual(size(800, 600, 1));
+  expect(runtime.errors).toEqual([]);
+});
+
+test("a long-open window keeps its environment while 40 others open and close, after the host cache forgot it", () => {
+  const runtime = laneRealm();
+  const long = win("long", { content: [{ environment: "long" }] });
+  runtime.render([long]);
+  runtime.sample(1, windowOf(700, 500, 2));
+  for (let cycle = 0; cycle < 40; cycle++) {
+    const root = cycle + 2;
+    const other = win(`w${root}`, { content: [{ environment: "other" }] });
+    runtime.render([long, other]);
+    expect(runtime.api.windowEnvironments()).toBe(2);
+    runtime.sample(root, windowOf(100 + cycle, 100, 1));
+    expect(latest(runtime, "other")?.size).toEqual(size(100 + cycle, 100, 1));
+    runtime.render([long]);
+  }
+  // The host cache keeps 31 window roots, so it forgot root 1 long ago.
+  expect(runtime.holds(1)).toBe(false);
+  expect(runtime.api.windowEnvironments()).toBe(1);
+  expect(latest(runtime, "long")?.size).toEqual(size(700, 500, 2));
+  // A later sample of the long-open window still reaches its hooks.
+  runtime.sample(1, windowOf(720, 520, 2));
+  expect(latest(runtime, "long")?.size).toEqual(size(720, 520, 2));
+  // A hook mounted now reads that sample, not the declared size.
+  runtime.render([
+    win("long", {
+      content: [{ environment: "long" }, { environment: "late" }],
+    }),
+  ]);
+  expect(latest(runtime, "late")?.size).toEqual(size(720, 520, 2));
+  expect(runtime.reads(1)).toBeLessThanOrEqual(1);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("useIsKeyWindow follows the window native made key, starting with the main one", () => {
+  const runtime = laneRealm();
+  const key = (name: string) => latest(runtime, name)?.key;
+  runtime.render([], { mainEnvironment: true });
+  expect(key("main")).toBe(true);
+  // A window is key from the commit that opens it: native makes it key.
+  const a = win("a", { content: [{ environment: "a" }] });
+  runtime.render([a], { mainEnvironment: true });
+  expect(runtime.api.seen.a?.map((entry) => entry.key)).toEqual([true]);
+  expect(key("main")).toBe(false);
+  runtime.event({ node: 0, kind: "window_key", priority: "discrete" });
+  expect([key("main"), key("a")]).toEqual([true, false]);
+  runtime.event({ node: 1, kind: "window_key", priority: "discrete" });
+  expect([key("main"), key("a")]).toEqual([false, true]);
+  // Of two windows opened in one commit, native opens the second last.
+  const b = win("b", { content: [{ environment: "b" }] });
+  const c = win("c", { content: [{ environment: "c" }] });
+  runtime.render([a, b, c], { mainEnvironment: true });
+  expect([key("main"), key("a"), key("b"), key("c")]).toEqual([
+    false,
+    false,
+    false,
+    true,
+  ]);
+  // Closing the key window leaves no window key until native says which is.
+  runtime.render([a, b], { mainEnvironment: true });
+  expect([key("main"), key("a"), key("b")]).toEqual([false, false, false]);
+  runtime.event({ node: 2, kind: "window_key", priority: "discrete" });
+  expect([key("main"), key("a"), key("b")]).toEqual([false, false, true]);
+  // A closed root's late window_key is ignored.
+  runtime.event({ node: 3, kind: "window_key", priority: "discrete" });
+  expect([key("main"), key("a"), key("b")]).toEqual([false, false, true]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("useIsKeyWindow rerenders only the windows whose answer changed", () => {
+  const runtime = laneRealm();
+  const a = win("a", { content: [{ environment: "a" }] });
+  const b = win("b", { content: [{ environment: "b" }] });
+  runtime.render([a, b], { mainEnvironment: true });
+  const renders = () =>
+    ["main", "a", "b"].map((name) => runtime.api.seen[name]?.length);
+  const before = renders();
+  runtime.event({ node: 1, kind: "window_key", priority: "discrete" });
+  const [main, first, second] = before;
+  expect(renders()).toEqual([main, (first ?? 0) + 1, (second ?? 0) + 1]);
+  runtime.event({ node: 1, kind: "window_key", priority: "discrete" });
+  expect(renders()).toEqual([main, (first ?? 0) + 1, (second ?? 0) + 1]);
 });

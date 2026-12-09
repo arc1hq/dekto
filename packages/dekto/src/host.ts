@@ -100,7 +100,14 @@ export interface ServiceHost extends Host {
     op: "can_open_url";
     url: string;
   }): Promise<boolean>;
-  getEnvironment(): EnvironmentSnapshot;
+  /**
+   * The frozen latest snapshot of `root`, the startup root when absent (host
+   * interface 8). Throws an Error with `code: "invalid_argument"` for a window root
+   * whose first snapshot has not arrived, and for a window root the cache forgot: it
+   * keeps at most 31, the lowest going first.
+   */
+  getEnvironment(root?: number): EnvironmentSnapshot;
+  /** Replaces the one callback that hears each later snapshot, of every root. */
   listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
   /** The frozen update status cache (host interface 4); native fills it before the bundle runs. */
   getUpdates(): UpdateStatus;

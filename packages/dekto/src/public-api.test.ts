@@ -56,6 +56,7 @@ const VALUES = [
   "Updates",
   "useColorScheme",
   "useAsyncStorage",
+  "useIsKeyWindow",
   "useLocale",
   "useMenuBar",
   "useTitlebar",

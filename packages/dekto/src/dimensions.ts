@@ -1,9 +1,10 @@
-import { useSyncExternalStore } from "react";
+import { useContext, useSyncExternalStore } from "react";
 import {
   checkListener,
   createEnvironmentStore,
   type EnvironmentSubscription,
   environmentError,
+  WindowContext,
 } from "./environment.js";
 import type { EnvironmentSnapshot } from "./protocol.js";
 
@@ -39,10 +40,8 @@ function windowSize(
   return Object.freeze({ width, height, scale, fontScale: font_scale });
 }
 
-const store = /* @__PURE__ */ createEnvironmentStore(
-  windowSize,
-  "Dekto Dimensions listener failed",
-);
+const report = "Dekto Dimensions listener failed";
+const store = /* @__PURE__ */ createEnvironmentStore(windowSize, report);
 
 function checkName(name: unknown): void {
   if (name === "window") return;
@@ -58,7 +57,8 @@ function checkName(name: unknown): void {
 }
 
 /**
- * Content size of the sole startup window, excluding title bar and chrome.
+ * Content size of the main window, excluding title bar and chrome, wherever it is
+ * called: a static API cannot see which `<Window>` calls it.
  * Native layout follows a resize immediately; JS receives coarse, eventually
  * current samples, so lay out with flex rather than with these numbers where
  * precision matters.
@@ -95,13 +95,17 @@ export const Dimensions = {
 };
 
 /**
- * The window's dimensions; rerenders only the calling component, and only when
- * a dimension changes. Keep it out of components that render a large List:
- * List calls renderItem for every mounted row whenever it renders, so a
- * subscribing parent that passes new List props re-renders every row on each
- * resize sample. Subscribe in a small sibling (a toolbar) and put the List
- * behind a memoized boundary with stable props instead.
+ * The dimensions of the window the calling component renders in: its `<Window>`'s,
+ * or the main window's outside any. Until a `<Window>`'s first native sample arrives
+ * they are its `width` and `height` props with the main window's scale. Rerenders
+ * only the calling component, and only when a dimension changes. Keep it out of
+ * components that render a large List: List calls renderItem for every mounted row
+ * whenever it renders, so a subscribing parent that passes new List props
+ * re-renders every row on each resize sample. Subscribe in a small sibling (a
+ * toolbar) and put the List behind a memoized boundary with stable props instead.
  */
 export function useWindowDimensions(): ScaledSize {
-  return useSyncExternalStore(store.subscribe, store.get, store.get);
+  const window = useContext(WindowContext);
+  const { subscribe, get } = window ? window.store(windowSize, report) : store;
+  return useSyncExternalStore(subscribe, get, get);
 }

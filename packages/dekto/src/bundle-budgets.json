@@ -4,7 +4,7 @@
   "datePickerAndCalendar": 4600,
   "datePickerField": 1060,
   "datePickerOverlay": 4420,
-  "environmentFacades": 1200,
+  "environmentFacades": 1340,
   "locale": 360,
   "minimalApp": 63390,
   "nativeModulesFacade": 500,
@@ -17,6 +17,6 @@
   "toolbar": 1510,
   "toolbarApp": 3440,
   "updatesFacade": 440,
-  "window": 1250,
+  "window": 1680,
   "windowHooks": 1760
 }

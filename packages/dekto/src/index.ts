@@ -204,4 +204,4 @@ export {
   Updates,
   useUpdateStatus,
 } from "./updates.js";
-export { Window, type WindowProps } from "./window.js";
+export { useIsKeyWindow, Window, type WindowProps } from "./window.js";
