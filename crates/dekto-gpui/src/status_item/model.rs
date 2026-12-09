@@ -13,12 +13,16 @@
 //! A menu item's tag packs the build of its menu in the high 47 bits and its row in the
 //! low 16, so it stays a non-negative `NSInteger`. Every rebuilt menu gets a new build, so
 //! a choice made in a replaced or removed menu resolves to nothing.
+//!
+//! An item's bundle icon is part of its chrome once the session has loaded it
+//! ([`StatusModel::show_icons`]), so the icon arriving is a chrome change like any other.
 
 use crate::stopped::STOPPED_TEXT;
 use dekto_core::{
     MAX_STATUS_MENU_ITEMS, MenuItemToken, StatusIcon, StatusItem, StatusItems, StatusMenuItem,
     StatusRole,
 };
+use std::sync::Arc;
 
 /// Bits of a tag that carry the row.
 const ROW_BITS: u32 = 16;
@@ -37,11 +41,66 @@ pub(crate) enum SessionState {
     Stopped,
 }
 
+/// A bundle icon's pixels as dekto-assets checked them, shared by the session's icon
+/// cache and every item showing them. Two are equal only when they are the same load, so
+/// comparing chrome never compares pixels.
+#[derive(Clone)]
+pub(crate) struct IconPixels(Arc<dekto_assets::DecodedImage>);
+
+impl IconPixels {
+    /// Pixels `image` holds, within the icon limits `dekto_assets::load_icon` checked.
+    pub(crate) fn new(image: dekto_assets::DecodedImage) -> Self {
+        Self(Arc::new(image))
+    }
+
+    /// The width in pixels, never zero.
+    pub(crate) fn width(&self) -> u32 {
+        self.0.width
+    }
+
+    /// The height in pixels, never zero.
+    pub(crate) fn height(&self) -> u32 {
+        self.0.height
+    }
+
+    /// Row-major straight-alpha BGRA, exactly width × height × 4 bytes.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(dead_code, reason = "only AppKit draws an icon's pixels")
+    )]
+    pub(crate) fn bgra(&self) -> &[u8] {
+        &self.0.bgra
+    }
+}
+
+impl PartialEq for IconPixels {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for IconPixels {}
+
+impl std::fmt::Debug for IconPixels {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "IconPixels({} x {})",
+            self.width(),
+            self.height()
+        )
+    }
+}
+
 /// What an item shows in the menu bar itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Chrome {
     /// The declared icon, shown before the title.
     pub(crate) icon: Option<StatusIcon>,
+    /// A bundle icon's pixels once the session has loaded them. `None` for a symbol or no
+    /// icon, and for a bundle icon still loading or one that failed, which shows the
+    /// fallback text instead.
+    pub(crate) pixels: Option<IconPixels>,
     /// The declared title.
     pub(crate) title: Option<String>,
     /// The declared hover text.
@@ -243,6 +302,7 @@ impl<'name> MenuBuilder<'name> {
 fn slot(item: &StatusItem, app_name: &str, state: SessionState) -> Slot {
     let chrome = Chrome {
         icon: item.icon.clone(),
+        pixels: None,
         title: item.title.clone(),
         tooltip: item.tooltip.clone(),
         label: item.label.clone(),
@@ -299,6 +359,16 @@ impl StatusModel {
     )]
     pub(crate) fn slots(&self) -> &[Slot] {
         &self.slots
+    }
+
+    /// Gives every slot whose icon is a bundle PNG the pixels `loaded` has for its path;
+    /// a slot `loaded` has none for keeps showing its text.
+    pub(crate) fn show_icons(&mut self, mut loaded: impl FnMut(&str) -> Option<IconPixels>) {
+        for slot in &mut self.slots {
+            if let Some(StatusIcon::Bundle { bundle, .. }) = &slot.chrome.icon {
+                slot.chrome.pixels = loaded(bundle);
+            }
+        }
     }
 }
 

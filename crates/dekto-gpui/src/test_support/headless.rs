@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use crate::status_item::recorded::{StatusCall, StatusItemShown, StatusRow, StatusTag};
+pub use crate::status_item::recorded::{
+    StatusCall, StatusImage, StatusItemShown, StatusRow, StatusTag, UNKNOWN_SYMBOL_PREFIX,
+};
 pub use sessions::Sessions;
 
 /// Makes a test window key through the platform path and delivers the change before it
@@ -504,6 +506,16 @@ impl Headless {
     #[must_use]
     pub fn status_items(&self) -> Vec<StatusItemShown> {
         self.status_items.shown()
+    }
+
+    /// Grants the session's image and status icon loads `roots`.
+    pub fn set_image_roots(&mut self, roots: std::sync::Arc<dekto_assets::Roots>) {
+        let view = self.main.view.clone();
+        view.update(&mut self.main.context, |surface, cx| {
+            surface
+                .core
+                .update(cx, |core, _| core.image_roots = Some(roots));
+        });
     }
 
     /// The platform calls the status items took since the previous call.

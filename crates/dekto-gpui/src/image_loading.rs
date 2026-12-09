@@ -504,6 +504,7 @@ pub(crate) fn error_code(error: &LoadError) -> ImageErrorCode {
         | E::EncodedTooLarge
         | E::DataUriTooLarge
         | E::Dimensions
+        | E::IconTooLarge
         | E::Decode(image::ImageError::Limits(_)) => ImageErrorCode::TooLarge,
         E::UnsupportedScheme
         | E::UnsupportedMediaType

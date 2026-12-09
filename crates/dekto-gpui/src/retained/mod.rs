@@ -1815,7 +1815,8 @@ impl Renderer {
             crate::RenderDiagnostic::MenuBudget
             | crate::RenderDiagnostic::MenuShortcut
             | crate::RenderDiagnostic::StepperRevision { .. }
-            | crate::RenderDiagnostic::WindowOpen { .. } => None,
+            | crate::RenderDiagnostic::WindowOpen { .. }
+            | crate::RenderDiagnostic::StatusIcon { .. } => None,
         });
         diagnostics.append(&mut self.steppers.diagnostics);
         diagnostics

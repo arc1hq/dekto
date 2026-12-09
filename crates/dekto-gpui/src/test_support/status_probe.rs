@@ -4,8 +4,8 @@
 //! runs, so `dekto-gpui-platform-status-menu` uses this from its own `main`.
 
 use crate::headless::{StatusRow, StatusTag};
-use crate::status_item::model::{Installed, SessionState, SlotIndex, StatusModel};
-use crate::status_item::{STATUS_SELECTION_QUEUE, native, queue, recorded};
+use crate::status_item::model::{IconPixels, Installed, SessionState, SlotIndex, StatusModel};
+use crate::status_item::{ChromeShown, STATUS_SELECTION_QUEUE, native, queue, recorded};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSButton, NSMenu};
 
@@ -26,8 +26,31 @@ impl StatusItemProbe {
     /// runs.
     #[must_use]
     pub fn new(items: &dekto_core::StatusItems, app_name: &str, mtm: MainThreadMarker) -> Self {
+        Self::with_icons(items, app_name, Vec::new(), mtm)
+    }
+
+    /// Installs `items` as [`StatusItemProbe::new`] does, with `icons` loaded: each
+    /// bundle icon whose path is listed shows those pixels.
+    #[must_use]
+    pub fn with_icons(
+        items: &dekto_core::StatusItems,
+        app_name: &str,
+        icons: Vec<(String, dekto_assets::DecodedImage)>,
+        mtm: MainThreadMarker,
+    ) -> Self {
+        let loaded: Vec<(String, IconPixels)> = icons
+            .into_iter()
+            .map(|(path, image)| (path, IconPixels::new(image)))
+            .collect();
+        let mut model = StatusModel::new(items, app_name, SessionState::Running);
+        model.show_icons(|path| {
+            loaded
+                .iter()
+                .find(|(loaded, _)| loaded == path)
+                .map(|(_, pixels)| pixels.clone())
+        });
         let mut installed = Installed::default();
-        installed.update(StatusModel::new(items, app_name, SessionState::Running));
+        installed.update(model);
         let (offers, chosen) = queue();
         Self {
             installed,
@@ -52,13 +75,11 @@ impl StatusItemProbe {
     }
 
     /// Shows item `slot`'s chrome on `button` as the platform shows it on a status item's
-    /// button, replacing what it showed; `false` past the last item.
-    pub fn apply_chrome(&self, slot: usize, button: &NSButton) -> bool {
-        let Some(slot) = self.installed.slot(SlotIndex(slot)) else {
-            return false;
-        };
-        native::apply_chrome(button, slot.chrome());
-        true
+    /// button, replacing what it showed. `Some(false)` when the system has no symbol of
+    /// the declared name, `Some(true)` otherwise, and `None` past the last item.
+    pub fn apply_chrome(&self, slot: usize, button: &NSButton) -> Option<bool> {
+        let slot = self.installed.slot(SlotIndex(slot))?;
+        Some(native::apply_chrome(button, slot.chrome()) == ChromeShown::AsDeclared)
     }
 
     /// The tags the menu target offered since the last take, in order.

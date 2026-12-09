@@ -7,7 +7,9 @@
 //! `tests/session_status_items.rs`.
 use super::windows::{SECOND, second_window};
 use super::{apply, id};
-use crate::headless::{Headless, MenuEffects, StatusCall, StatusItemShown, StatusRow, StatusTag};
+use crate::headless::{
+    Headless, MenuEffects, StatusCall, StatusImage, StatusItemShown, StatusRow, StatusTag,
+};
 use crate::status_item::model::{SessionState, StatusModel};
 use crate::status_item::{STATUS_SELECTION_QUEUE, recorded::Recorded};
 use dekto_core::{
@@ -43,7 +45,7 @@ fn titled_item(title: &str, menu: Vec<StatusMenuItem>) -> StatusItem {
 }
 
 /// The main root's declaration of `items`.
-fn declare(items: Vec<StatusItem>) -> Op {
+pub(super) fn declare(items: Vec<StatusItem>) -> Op {
     Op::StatusItems {
         root: id(0),
         items: Box::new(StatusItems { items }),
@@ -175,6 +177,7 @@ fn a_commit_shows_its_declaration_from_a_task_after_the_commit() {
             icon: Some(StatusIcon::Symbol {
                 symbol: "star.fill".into()
             }),
+            image: Some(StatusImage::Symbol("star.fill".into())),
             title: None,
             tooltip: Some("Starred".into()),
             label: Some("Star".into()),

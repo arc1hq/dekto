@@ -11,19 +11,24 @@
 //! session's root, activating the app first when it `activates`, and the `open` and `quit`
 //! roles act natively without JS.
 //!
+//! A bundle icon is loaded by its session off the main thread ([`icons`]) and shown once
+//! loaded; until then, and when it fails or its SF Symbol is unknown, the item shows its
+//! title or the app's name, and the session reports it once.
+//!
 //! The items belong to the process, not to a session. A replacement leaves them shown and
 //! inert: the ended session's commands post nothing, while its roles still work. The new
 //! session takes them over with a sync after its first applied batch, so the same items
 //! are updated in place and never removed and created again; one that stops first gives
 //! them the stopped menu.
 
+pub(crate) mod icons;
 pub(crate) mod model;
 #[cfg(target_os = "macos")]
 pub(crate) mod native;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod recorded;
 
-use dekto_core::StatusRole;
+use dekto_core::{StatusIcon, StatusRole};
 use gpui::BorrowAppContext as _;
 use model::{Chrome, Installed, InstalledSlot, Selection, SlotChange, SlotIndex, StatusModel, Tag};
 use std::rc::Rc;
@@ -37,15 +42,34 @@ pub(crate) const STATUS_SELECTION_QUEUE: usize = 16;
 /// the latest declaration is shown.
 pub(crate) const STATUS_SYNC_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Whether a platform could show the SF Symbol an item's chrome declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum ChromeShown {
+    /// The chrome shows as declared: its symbol, if it declares one, exists.
+    AsDeclared,
+    /// The system has no symbol of the declared name; the item shows its text instead.
+    UnknownSymbol,
+}
+
+/// An item whose declared SF Symbol the platform does not have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnknownSymbol {
+    /// The item's position in the declaration.
+    pub(crate) slot: usize,
+    /// The declared name.
+    pub(crate) symbol: String,
+}
+
 /// The calls that show status items. The bar makes them on the GPUI main thread, in the
 /// order [`Installed::update`] returns its changes, and never with a slot it has not
 /// created first.
 pub(crate) trait StatusPlatform {
     /// Shows a new item after the others, with its chrome and menu.
-    fn create(&self, index: SlotIndex, slot: &InstalledSlot);
+    fn create(&self, index: SlotIndex, slot: &InstalledSlot) -> ChromeShown;
 
     /// Shows an item's new chrome; its menu stays.
-    fn set_chrome(&self, index: SlotIndex, chrome: &Chrome);
+    fn set_chrome(&self, index: SlotIndex, chrome: &Chrome) -> ChromeShown;
 
     /// Replaces an item's menu with one of its rows under its new build.
     fn set_menu(&self, index: SlotIndex, slot: &InstalledSlot);
@@ -61,9 +85,13 @@ pub(crate) struct Unsupported;
 
 #[cfg(not(target_os = "macos"))]
 impl StatusPlatform for Unsupported {
-    fn create(&self, _: SlotIndex, _: &InstalledSlot) {}
+    fn create(&self, _: SlotIndex, _: &InstalledSlot) -> ChromeShown {
+        ChromeShown::AsDeclared
+    }
 
-    fn set_chrome(&self, _: SlotIndex, _: &Chrome) {}
+    fn set_chrome(&self, _: SlotIndex, _: &Chrome) -> ChromeShown {
+        ChromeShown::AsDeclared
+    }
 
     fn set_menu(&self, _: SlotIndex, _: &InstalledSlot) {}
 
@@ -74,6 +102,9 @@ impl StatusPlatform for Unsupported {
 /// it is, and the queue chosen items arrive on.
 pub(crate) struct StatusBar {
     installed: Installed,
+    /// Per installed item, whether the platform lacked its SF Symbol when its chrome was
+    /// last shown.
+    unknown_symbols: Vec<bool>,
     /// The main surface of the session whose declaration is installed, while it runs;
     /// its commands post only while that session is the app's command target. `None`
     /// once that session ended, so the items are inert until another takes them over.
@@ -100,19 +131,49 @@ impl StatusBar {
     }
 
     /// Shows `model` as the declaration of `session`, making only the platform calls
-    /// its difference from the installed items asks for.
-    fn show(&mut self, model: StatusModel, session: gpui::EntityId) {
+    /// its difference from the installed items asks for. Returns every shown item whose
+    /// SF Symbol the platform did not have when its chrome was last shown, so a session
+    /// that takes over unchanged items still learns of them.
+    fn show(&mut self, model: StatusModel, session: gpui::EntityId) -> Vec<UnknownSymbol> {
         self.session = Some(session);
         for change in self.installed.update(model) {
-            match change {
-                SlotChange::Create(index) => self.platform.create(index, self.slot(index)),
-                SlotChange::Chrome(index) => {
-                    self.platform.set_chrome(index, self.slot(index).chrome());
+            let (index, shown) = match change {
+                SlotChange::Create(index) => (index, self.platform.create(index, self.slot(index))),
+                SlotChange::Chrome(index) => (
+                    index,
+                    self.platform.set_chrome(index, self.slot(index).chrome()),
+                ),
+                SlotChange::Menu(index) => {
+                    self.platform.set_menu(index, self.slot(index));
+                    continue;
                 }
-                SlotChange::Menu(index) => self.platform.set_menu(index, self.slot(index)),
-                SlotChange::Remove(index) => self.platform.remove(index),
+                SlotChange::Remove(index) => {
+                    self.platform.remove(index);
+                    self.unknown_symbols.truncate(index.0);
+                    continue;
+                }
+            };
+            if self.unknown_symbols.len() <= index.0 {
+                self.unknown_symbols.resize(index.0 + 1, false);
+            }
+            if let Some(unknown) = self.unknown_symbols.get_mut(index.0) {
+                *unknown = shown == ChromeShown::UnknownSymbol;
             }
         }
+        self.unknown_symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, unknown)| **unknown)
+            .filter_map(
+                |(slot, _)| match &self.installed.slot(SlotIndex(slot))?.chrome().icon {
+                    Some(StatusIcon::Symbol { symbol }) => Some(UnknownSymbol {
+                        slot,
+                        symbol: symbol.clone(),
+                    }),
+                    Some(StatusIcon::Bundle { .. }) | None => None,
+                },
+            )
+            .collect()
     }
 
     fn slot(&self, index: SlotIndex) -> &InstalledSlot {
@@ -170,6 +231,7 @@ pub(crate) fn install(
     });
     cx.set_global(StatusBar {
         installed: Installed::default(),
+        unknown_symbols: Vec::new(),
         session: None,
         main,
         platform,
@@ -195,11 +257,18 @@ pub(crate) fn install_native(main: gpui::AnyWindowHandle, cx: &mut gpui::App) {
 }
 
 /// Shows `model`, the declaration of the session whose main surface is `session`, on
-/// the process's status bar; without one (a harness that installed none) it does
+/// the process's status bar, and returns the items whose newly shown SF Symbol the
+/// platform does not have; without a bar (a harness that installed none) it does
 /// nothing.
-pub(crate) fn sync(model: StatusModel, session: gpui::EntityId, cx: &mut gpui::App) {
+pub(crate) fn sync(
+    model: StatusModel,
+    session: gpui::EntityId,
+    cx: &mut gpui::App,
+) -> Vec<UnknownSymbol> {
     if cx.has_global::<StatusBar>() {
-        cx.update_global::<StatusBar, _>(|bar, _| bar.show(model, session));
+        cx.update_global::<StatusBar, _>(|bar, _| bar.show(model, session))
+    } else {
+        Vec::new()
     }
 }
 

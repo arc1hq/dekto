@@ -1,15 +1,18 @@
-//! The `AppKit` status items' plain rules: which symbol shows, what text a button shows
-//! and where its image goes. Building menus and buttons needs the main thread, so
+//! The `AppKit` status items' plain rules: which symbol shows, what text a button shows,
+//! where its image goes and how large a bundle icon is drawn. Building menus and buttons needs the main thread, so
 //! `tests/platform_status_menu.rs` checks them through `dekto-gpui-platform-status-menu`.
 
 use crate::status_item::model::Chrome;
-use crate::status_item::native::{LAST_RESORT_TITLE, image_position, shown_title, symbol_name};
+use crate::status_item::native::{
+    LAST_RESORT_TITLE, icon_points, image_position, shown_title, symbol_name,
+};
 use dekto_core::StatusIcon;
 use objc2_app_kit::NSCellImagePosition;
 
 fn chrome(title: Option<&str>, fallback_title: &str) -> Chrome {
     Chrome {
         icon: None,
+        pixels: None,
         title: title.map(str::to_owned),
         tooltip: None,
         label: None,
@@ -62,4 +65,18 @@ fn the_image_goes_before_a_title_alone_without_one_and_nowhere_without_an_image(
     );
     assert_eq!(image_position(true, false), NSCellImagePosition::ImageOnly);
     assert_eq!(image_position(false, true), NSCellImagePosition::NoImage);
+}
+
+#[test]
+fn an_icon_is_drawn_18_points_tall_and_as_wide_as_its_aspect() {
+    for (pixels, points) in [
+        ((36, 36), (18.0, 18.0)),
+        ((18, 18), (18.0, 18.0)),
+        ((72, 36), (36.0, 18.0)),
+        ((144, 36), (72.0, 18.0)),
+        ((9, 36), (4.5, 18.0)),
+    ] {
+        let size = icon_points(pixels.0, pixels.1);
+        assert_eq!((size.width, size.height), points, "{pixels:?}");
+    }
 }

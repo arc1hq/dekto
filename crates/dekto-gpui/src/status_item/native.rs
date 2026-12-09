@@ -10,32 +10,40 @@
 //! The bar's foreground task resolves the tag, and a tag of a replaced menu resolves to
 //! nothing.
 //!
+//! A bundle icon's image is built from the pixels dekto-assets checked, never from the
+//! file's bytes, so `AppKit`'s image decoders never parse bundle data: an
+//! `NSBitmapImageRep` with planes `AppKit` allocates, filled row by row, tagged sRGB as a
+//! PNG's colours are, and drawn [`STATUS_ICON_POINTS`] tall so a 36 px icon is sharp at 2×.
+//!
 //! What a button shows follows plain rules ([`shown_title`], [`image_position`],
-//! [`symbol_name`]) tested without `AppKit`; menus and buttons are checked on the main
-//! thread by `dekto-gpui-platform-status-menu`, which builds an unattached menu and never
-//! touches the status bar.
+//! [`symbol_name`], [`icon_points`]) tested without `AppKit`; menus and buttons are
+//! checked on the main thread by `dekto-gpui-platform-status-menu`, which builds an
+//! unattached menu and never touches the status bar.
 
 #![expect(
     unsafe_code,
-    reason = "a menu target needs a defined class and the unsafe setTarget/setAction"
+    reason = "a menu target needs a defined class and the unsafe setTarget/setAction, and an icon's bitmap the unsafe rep initialiser and pixel copy"
 )]
 
-use super::model::{Chrome, InstalledSlot, Row, SlotIndex, Tag};
-use super::{Offers, StatusPlatform};
+use super::model::{Chrome, IconPixels, InstalledSlot, Row, SlotIndex, Tag};
+use super::{ChromeShown, Offers, StatusPlatform};
 use dekto_core::StatusIcon;
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    AllocAnyThread as _, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject},
     sel,
 };
 use objc2_app_kit::{
-    NSAccessibility as _, NSButton, NSCellImagePosition, NSControlStateValueOff,
-    NSControlStateValueOn, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSAccessibility as _, NSBitmapFormat, NSBitmapImageRep, NSButton, NSCellImagePosition,
+    NSColorSpace, NSControlStateValueOff, NSControlStateValueOn, NSDeviceRGBColorSpace, NSImage,
+    NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSSize, NSString};
 use std::cell::RefCell;
+
+/// The height every icon is drawn at in the menu bar, in points (TRAY-1).
+pub(crate) const STATUS_ICON_POINTS: f64 = 18.0;
 
 /// What an item shows when neither an image nor any text would: only an empty app name
 /// leads there, and an empty item has no width, so its menu could never open.
@@ -87,8 +95,8 @@ impl Target {
     }
 }
 
-/// The SF Symbols name an icon shows now, or `None`. An asset icon shows no image yet,
-/// so the item shows its text instead (TRAY-1's fallback).
+/// The SF Symbols name an icon shows, or `None`: an asset icon shows its loaded pixels
+/// instead, or its item's text until they load (TRAY-1's fallback).
 pub(crate) fn symbol_name(icon: Option<&StatusIcon>) -> Option<&str> {
     match icon {
         Some(StatusIcon::Symbol { symbol }) => Some(symbol),
@@ -120,6 +128,85 @@ pub(crate) fn image_position(has_image: bool, has_title: bool) -> NSCellImagePos
     }
 }
 
+/// The size in points a `width` × `height` px icon is drawn at: [`STATUS_ICON_POINTS`]
+/// tall, as wide as its aspect ratio makes it.
+pub(crate) fn icon_points(width: u32, height: u32) -> NSSize {
+    debug_assert!(width > 0 && height > 0, "a decoded icon is never empty");
+    NSSize::new(
+        STATUS_ICON_POINTS * f64::from(width) / f64::from(height.max(1)),
+        STATUS_ICON_POINTS,
+    )
+}
+
+/// The image of `pixels`, a template drawn in the menu bar's own ink when `template`;
+/// `None` when `AppKit` refuses the bitmap.
+pub(crate) fn icon_image(pixels: &IconPixels, template: bool) -> Option<Retained<NSImage>> {
+    let wide = isize::try_from(pixels.width()).ok()?;
+    let high = isize::try_from(pixels.height()).ok()?;
+    let format = NSBitmapFormat::AlphaNonpremultiplied;
+    // SAFETY: a null `planes` asks `AppKit` to allocate the bitmap itself (the
+    // initialiser's documented contract), so no pointer of ours is retained. The
+    // geometry is 8-bit RGBA with straight alpha, meshed: one plane of 32-bit pixels.
+    // `NSDeviceRGBColorSpace` is `AppKit`'s own constant string, valid for the process.
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            wide,
+            high,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            format,
+            0,
+            32,
+        )
+    }?;
+    let row_bytes = usize::try_from(pixels.width()).ok()?.checked_mul(4)?;
+    let rows = usize::try_from(pixels.height()).ok()?;
+    let stride = usize::try_from(rep.bytesPerRow()).ok()?;
+    let data = rep.bitmapData();
+    if rep.pixelsWide() != wide
+        || rep.pixelsHigh() != high
+        || rep.isPlanar()
+        || rep.samplesPerPixel() != 4
+        || rep.bitsPerPixel() != 32
+        || rep.bitmapFormat() != format
+        || stride < row_bytes
+        || data.is_null()
+    {
+        return None;
+    }
+    // SAFETY: `AppKit` allocated this meshed rep's one plane at `data`, `bytesPerRow`
+    // bytes for each of its `pixelsHigh` rows, the geometry checked above. The rep is
+    // ours alone until it is added to an image below, so nothing reads or frees the
+    // plane while this slice lives.
+    let plane = unsafe { std::slice::from_raw_parts_mut(data, stride.checked_mul(rows)?) };
+    for (target, source) in plane
+        .chunks_exact_mut(stride)
+        .zip(pixels.bgra().chunks_exact(row_bytes))
+    {
+        for (target, bgra) in target
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(source.as_chunks::<4>().0)
+        {
+            *target = [bgra[2], bgra[1], bgra[0], bgra[3]];
+        }
+    }
+    // A PNG's colours are sRGB; the device space would shift them on a wide-gamut display.
+    let rep = rep.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    let size = icon_points(pixels.width(), pixels.height());
+    rep.setSize(size);
+    let image = NSImage::initWithSize(NSImage::alloc(), size);
+    image.addRepresentation(&rep);
+    image.setTemplate(template);
+    Some(image)
+}
+
 /// The `NSInteger` an item's tag becomes.
 fn native_tag(tag: Tag) -> isize {
     isize::try_from(tag.get()).unwrap_or_else(|_| {
@@ -129,21 +216,39 @@ fn native_tag(tag: Tag) -> isize {
 
 /// Shows `chrome` on `button`, replacing everything a previous chrome set: the image,
 /// the title, their positions, the tooltip and the accessibility label. A symbol image is
-/// a template, drawn in the menu bar's own ink.
-pub(crate) fn apply_chrome(button: &NSButton, chrome: &Chrome) {
+/// a template, drawn in the menu bar's own ink; a bundle icon is one unless it declares
+/// `template: false`, and shows only once its pixels are loaded. Says whether a declared
+/// symbol exists.
+pub(crate) fn apply_chrome(button: &NSButton, chrome: &Chrome) -> ChromeShown {
     let label = chrome.label.as_deref().map(NSString::from_str);
-    let image = symbol_name(chrome.icon.as_ref()).and_then(|symbol| {
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+    let mut shown = ChromeShown::AsDeclared;
+    let image = if let Some(symbol) = symbol_name(chrome.icon.as_ref()) {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             &NSString::from_str(symbol),
             label.as_deref(),
-        )
-    });
+        );
+        if image.is_none() {
+            shown = ChromeShown::UnknownSymbol;
+        }
+        image
+    } else if let (Some(StatusIcon::Bundle { template, .. }), Some(pixels)) =
+        (&chrome.icon, &chrome.pixels)
+    {
+        let image = icon_image(pixels, *template);
+        if let Some(image) = &image {
+            image.setAccessibilityDescription(label.as_deref());
+        }
+        image
+    } else {
+        None
+    };
     let title = shown_title(chrome, image.is_some());
     button.setImage(image.as_deref());
     button.setTitle(&NSString::from_str(title.unwrap_or("")));
     button.setImagePosition(image_position(image.is_some(), title.is_some()));
     button.setToolTip(chrome.tooltip.as_deref().map(NSString::from_str).as_deref());
     button.setAccessibilityLabel(label.as_deref());
+    shown
 }
 
 fn new_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
@@ -252,12 +357,13 @@ impl AppKit {
             .unwrap_or_else(|| unreachable!("the bar changes only items it created"))
     }
 
-    fn show_chrome(&self, item: &NSStatusItem, chrome: &Chrome) {
+    fn show_chrome(&self, item: &NSStatusItem, chrome: &Chrome) -> ChromeShown {
         // An item made with a length and given no custom view always has a button
         // (`NSStatusItem.h`); without one there is nothing to draw into.
-        if let Some(button) = item.button(self.mtm) {
-            apply_chrome(&button, chrome);
-        }
+        item.button(self.mtm)
+            .map_or(ChromeShown::AsDeclared, |button| {
+                apply_chrome(&button, chrome)
+            })
     }
 
     fn show_menu(&self, item: &NSStatusItem, slot: &InstalledSlot) {
@@ -266,17 +372,18 @@ impl AppKit {
 }
 
 impl StatusPlatform for AppKit {
-    fn create(&self, index: SlotIndex, slot: &InstalledSlot) {
+    fn create(&self, index: SlotIndex, slot: &InstalledSlot) -> ChromeShown {
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        self.show_chrome(&item, slot.chrome());
+        let shown = self.show_chrome(&item, slot.chrome());
         self.show_menu(&item, slot);
         let mut items = self.items.borrow_mut();
         debug_assert_eq!(index.0, items.len(), "items are created after the others");
         items.push(item);
+        shown
     }
 
-    fn set_chrome(&self, index: SlotIndex, chrome: &Chrome) {
-        self.show_chrome(&self.item(index), chrome);
+    fn set_chrome(&self, index: SlotIndex, chrome: &Chrome) -> ChromeShown {
+        self.show_chrome(&self.item(index), chrome)
     }
 
     fn set_menu(&self, index: SlotIndex, slot: &InstalledSlot) {

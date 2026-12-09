@@ -48,6 +48,17 @@ impl Root {
     }
 
     pub(crate) fn read(&self, relative: &Path) -> Result<Vec<u8>, LoadError> {
+        self.read_within(relative, MAX_ENCODED_BYTES, LoadError::EncodedTooLarge)
+    }
+
+    /// Reads the confined regular file at `relative`, refusing with `too_large` when its
+    /// metadata or its bytes go past `limit`.
+    pub(crate) fn read_within(
+        &self,
+        relative: &Path,
+        limit: u64,
+        too_large: LoadError,
+    ) -> Result<Vec<u8>, LoadError> {
         validate_path(relative)?;
         let canonical = self.path.join(relative).canonicalize()?;
         let confined = canonical
@@ -58,10 +69,10 @@ impl Root {
         if !metadata.is_file() {
             return Err(LoadError::NotRegularFile);
         }
-        if metadata.len() > MAX_ENCODED_BYTES {
-            return Err(LoadError::EncodedTooLarge);
+        if metadata.len() > limit {
+            return Err(too_large);
         }
-        read_bounded(file)
+        read_bounded(file, limit, too_large)
     }
 
     /// The root's retained directory handle, for scans that open entries relative to it

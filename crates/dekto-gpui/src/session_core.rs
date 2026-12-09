@@ -51,6 +51,8 @@ pub(crate) struct SessionCore {
     /// does, the items it shows are those of the session it replaced, and a stop gives
     /// those the stopped menu.
     status_declared: bool,
+    /// The session's status item icon loads, cache and reports (TRAY-1).
+    status_icons: crate::status_item::icons::Icons,
     /// Splits each commit's changes by window (mw-5).
     pub(crate) router: crate::window_router::WindowRouter,
     /// The windows the session opened beside its main window and what the commit being
@@ -95,6 +97,7 @@ impl SessionCore {
             status_timer: None,
             status_synced: None,
             status_declared: false,
+            status_icons: crate::status_item::icons::Icons::default(),
             router: crate::window_router::WindowRouter::new(root),
             windows: crate::windows::SessionWindows::default(),
             fonts: crate::fonts::SessionFonts::default(),
@@ -146,7 +149,8 @@ impl SessionCore {
         }
     }
 
-    fn menu_diagnostic(&self, diagnostic: crate::RenderDiagnostic, cx: &mut App) {
+    /// Reports `diagnostic` after the current entity lease ends.
+    fn defer_diagnostic(&self, diagnostic: crate::RenderDiagnostic, cx: &mut App) {
         let callback = self.diagnostic.clone();
         cx.defer(move |_| callback(diagnostic));
     }
@@ -181,7 +185,7 @@ impl SessionCore {
         debug_assert!(result.is_ok(), "validated menu shortcuts must load");
         let Ok((mut menus, mut bindings)) = result else {
             self.menu_budget.exhausted = true;
-            self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
+            self.defer_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
             return;
         };
         let mut declared = self.tree.menu_bar(self.root).is_some();
@@ -189,13 +193,13 @@ impl SessionCore {
             self.menu_budget.exhausted = true;
             // One fixed-cost final rebuild removes commands whose JS tokens are stale.
             let defaults = crate::app_menu::declared_menus(None, app_name, cx);
-            self.menu_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
+            self.defer_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
             if !self.menu_budget.declared {
                 return;
             }
             debug_assert!(defaults.is_ok(), "default shortcuts must load");
             let Ok(defaults) = defaults else {
-                self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
+                self.defer_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
                 return;
             };
             (menus, bindings) = defaults;
@@ -224,15 +228,19 @@ impl SessionCore {
     /// `session`, unless one is armed: it runs from a task, outside this lease, at once
     /// when the last sync was [`STATUS_SYNC_INTERVAL`] ago or more and otherwise when it
     /// is, and shows the declaration retained then, so changes in between are coalesced.
-    /// A failed session's armed sync shows nothing, unless it stopped; an ended
-    /// session's was dropped.
+    /// It first starts the loads the declaration's bundle icons need and waits for them,
+    /// at most [`STATUS_ICON_WAIT`], so an item shows its icon at once. A failed
+    /// session's armed sync shows nothing, unless it stopped; an ended session's was
+    /// dropped.
     ///
     /// [`STATUS_SYNC_INTERVAL`]: crate::status_item::STATUS_SYNC_INTERVAL
+    /// [`STATUS_ICON_WAIT`]: crate::status_item::icons::STATUS_ICON_WAIT
     pub(crate) fn update_status_items(&mut self, session: EntityId, cx: &mut Context<Self>) {
+        use gpui::FutureExt as _;
         if self.status_timer.is_some() {
             return;
         }
-        let executor = cx.background_executor();
+        let executor = cx.background_executor().clone();
         let now = executor.now();
         let due = self
             .status_synced
@@ -242,10 +250,111 @@ impl SessionCore {
             if let Some(timer) = timer {
                 timer.await;
             }
+            if let Ok(Some(settled)) =
+                core.update(cx, |core, cx| core.load_status_icons(session, cx))
+            {
+                // Closed once no load runs; a slow file only delays the items this long.
+                let _ = settled
+                    .recv()
+                    .with_timeout(crate::status_item::icons::STATUS_ICON_WAIT, &executor)
+                    .await;
+            }
             if let Ok(Some(model)) = core.update(cx, |core, cx| core.status_model(cx)) {
-                cx.update(|cx| crate::status_item::sync(model, session, cx));
+                let unknown = cx.update(|cx| crate::status_item::sync(model, session, cx));
+                let _ = core.update(cx, |core, cx| core.report_unknown_symbols(unknown, cx));
             }
         }));
+    }
+
+    /// Starts the loads the retained declaration's bundle icons need, each on the
+    /// background executor, and returns what closes once none runs; `None` when none
+    /// does, or when the session failed or has not declared items of its own.
+    fn load_status_icons(
+        &mut self,
+        session: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<()>> {
+        if self.failed || !self.status_declared {
+            return None;
+        }
+        let none = dekto_core::StatusItems::default();
+        let items = self.tree.status_items(self.root).unwrap_or(&none);
+        for load in self.status_icons.request(items) {
+            let roots = self.image_roots.clone();
+            let path = load.path.clone();
+            let worker = cx.background_executor().spawn(async move {
+                match roots {
+                    Some(roots) => dekto_assets::load_icon(&path, &roots),
+                    None => Err(dekto_assets::LoadError::BundleDenied),
+                }
+            });
+            cx.spawn(async move |core, cx| {
+                let outcome = worker.await;
+                let _ = core.update(cx, |core, cx| {
+                    core.status_icon_landed(load, outcome, session, cx);
+                });
+            })
+            .detach();
+        }
+        self.status_icons.settled()
+    }
+
+    /// Takes a finished icon load: reports a failure the item still declares, and arms
+    /// a sync so the item shows the outcome, or its next load starts.
+    fn status_icon_landed(
+        &mut self,
+        load: crate::status_item::icons::Load,
+        outcome: Result<dekto_assets::DecodedImage, dekto_assets::LoadError>,
+        session: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::status_item::icons::{IconSource, Landed};
+        let (slot, path) = (load.slot, load.path.clone());
+        if let Landed::Failed(code) = self.status_icons.land(load, outcome) {
+            self.report_status_icon(
+                slot,
+                IconSource::Bundle(path),
+                crate::StatusIconProblem::Asset(code),
+                cx,
+            );
+        }
+        self.update_status_items(session, cx);
+    }
+
+    /// Reports each newly shown SF Symbol the platform does not have.
+    fn report_unknown_symbols(
+        &mut self,
+        unknown: Vec<crate::status_item::UnknownSymbol>,
+        cx: &mut App,
+    ) {
+        for symbol in unknown {
+            self.report_status_icon(
+                symbol.slot,
+                crate::status_item::icons::IconSource::Symbol(symbol.symbol),
+                crate::StatusIconProblem::UnknownSymbol,
+                cx,
+            );
+        }
+    }
+
+    /// Reports that item `slot`'s icon, `source`, cannot show, the first time `source`
+    /// fails in this session.
+    fn report_status_icon(
+        &mut self,
+        slot: usize,
+        source: crate::status_item::icons::IconSource,
+        problem: crate::StatusIconProblem,
+        cx: &mut App,
+    ) {
+        if self.status_icons.first_report(source) {
+            self.defer_diagnostic(
+                crate::RenderDiagnostic::StatusIcon {
+                    item: slot,
+                    problem,
+                },
+                cx,
+            );
+        }
     }
 
     /// The model of the status items to show now, ending the armed sync. Once the
@@ -271,11 +380,13 @@ impl SessionCore {
             return crate::status_item::stopped(app_name, cx);
         }
         let none = dekto_core::StatusItems::default();
-        Some(StatusModel::new(
+        let mut model = StatusModel::new(
             self.tree.status_items(self.root).unwrap_or(&none),
             app_name,
             state,
-        ))
+        );
+        self.status_icons.show(&mut model);
+        Some(model)
     }
 
     /// Installs the default menu bar if a session's declaration is installed.

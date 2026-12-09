@@ -208,6 +208,7 @@ fn the_chrome_is_the_declaration_and_the_fallback_title_is_the_title_else_the_ap
         model.slots()[0].chrome(),
         &Chrome {
             icon: Some(symbol.clone()),
+            pixels: None,
             title: None,
             tooltip: Some("3 files waiting".to_owned()),
             label: Some("Sync".to_owned()),
@@ -218,6 +219,7 @@ fn the_chrome_is_the_declaration_and_the_fallback_title_is_the_title_else_the_ap
         model.slots()[1].chrome(),
         &Chrome {
             icon: Some(symbol),
+            pixels: None,
             title: Some("3".to_owned()),
             tooltip: None,
             label: None,

@@ -7,7 +7,9 @@
 //! bar. It checks each menu against the model's rows (titles, checkmarks, enabled
 //! states, tags and nesting), chooses every row with `performActionForItemAtIndex:` and
 //! reads what the menu target offered, overfills the selection queue, and reads back the
-//! image, title, image position, tooltip and accessibility label a button shows.
+//! image, title, image position, tooltip and accessibility label a button shows. It loads
+//! dekto-assets' fixture icons with `load_icon` and reads back the size, template flag and
+//! pixels of the image a button builds from them, and which symbols it finds unknown.
 //!
 //! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each
 //! that does not, and exits with failure if any failed.
@@ -36,8 +38,8 @@ mod checks {
     use dekto_gpui::status_probe::{SELECTION_QUEUE, StatusItemProbe};
     use objc2::{MainThreadMarker, rc::Retained};
     use objc2_app_kit::{
-        NSAccessibility as _, NSApplication, NSButton, NSCellImagePosition, NSControlStateValueOn,
-        NSMenu,
+        NSAccessibility as _, NSApplication, NSBitmapImageRep, NSButton, NSCellImagePosition,
+        NSControlStateValueOn, NSImage, NSMenu,
     };
 
     const APP: &str = "Probe";
@@ -350,7 +352,7 @@ mod checks {
     fn check_buttons(report: &mut Report, items: &StatusItems, mtm: MainThreadMarker) {
         let probe = StatusItemProbe::new(items, APP, mtm);
         let applied = |slot: usize, button: &NSButton| {
-            if probe.apply_chrome(slot, button) {
+            if probe.apply_chrome(slot, button).is_some() {
                 Ok(chrome(button))
             } else {
                 Err(format!("no item {slot}"))
@@ -389,7 +391,7 @@ mod checks {
         let button = NSButton::new(mtm);
         report.expect(
             "without an app name a button is never empty",
-            if nameless.apply_chrome(1, &button) {
+            if nameless.apply_chrome(1, &button).is_some() {
                 equal(&chrome(&button).title, &"Dekto".to_owned())
             } else {
                 Err("no item 1".to_owned())
@@ -407,7 +409,10 @@ mod checks {
         let button = NSButton::new(mtm);
         report.expect(
             "a symbol without a title shows the image alone",
-            if StatusItemProbe::new(&symbol_only, APP, mtm).apply_chrome(0, &button) {
+            if StatusItemProbe::new(&symbol_only, APP, mtm)
+                .apply_chrome(0, &button)
+                .is_some()
+            {
                 let shown = chrome(&button);
                 equal(
                     &(shown.image, shown.title, shown.position),
@@ -416,6 +421,175 @@ mod checks {
             } else {
                 Err("no item 0".to_owned())
             },
+        );
+    }
+
+    /// An item showing only the bundle icon at `path`.
+    fn bundle_item(path: &str, template: bool) -> StatusItem {
+        StatusItem {
+            icon: Some(StatusIcon::Bundle {
+                bundle: path.to_owned(),
+                template,
+            }),
+            title: None,
+            tooltip: None,
+            label: Some("Sync".to_owned()),
+            menu: Vec::new(),
+        }
+    }
+
+    /// The fixture icon `name`, loaded from dekto-assets' fixtures as the session loads an
+    /// app's icons.
+    fn fixture(name: &str) -> Result<(String, dekto_assets::DecodedImage), String> {
+        let roots = dekto_assets::Roots {
+            assets: Some(
+                dekto_assets::AssetRoot::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../dekto-assets/tests/fixtures"
+                ))
+                .map_err(|error| error.to_string())?,
+            ),
+            files: None,
+        };
+        let image = dekto_assets::load_icon(name, &roots).map_err(|error| error.to_string())?;
+        Ok((name.to_owned(), image))
+    }
+
+    /// What a button's bundle icon image is, read back from `AppKit`.
+    #[derive(Debug, PartialEq)]
+    struct Icon {
+        points: (f64, f64),
+        pixels: (isize, isize),
+        template: bool,
+        label: Option<String>,
+    }
+
+    fn icon(image: &NSImage) -> Result<(Icon, Retained<NSBitmapImageRep>), String> {
+        let reps = image.representations();
+        let rep = reps.firstObject().ok_or("no representation")?;
+        let bitmap = rep
+            .downcast::<NSBitmapImageRep>()
+            .map_err(|_| "not a bitmap".to_owned())?;
+        let size = image.size();
+        Ok((
+            Icon {
+                points: (size.width, size.height),
+                pixels: (bitmap.pixelsWide(), bitmap.pixelsHigh()),
+                template: image.isTemplate(),
+                label: image
+                    .accessibilityDescription()
+                    .map(|text| text.to_string()),
+            },
+            bitmap,
+        ))
+    }
+
+    /// Whether `bitmap`'s pixel at `x`, `y` is `expected`, straight RGBA, within rounding.
+    fn pixel(
+        bitmap: &NSBitmapImageRep,
+        (x, y): (isize, isize),
+        expected: [u8; 4],
+    ) -> Result<(), String> {
+        let colour = bitmap
+            .colorAtX_y(x, y)
+            .ok_or_else(|| format!("no colour at {x}, {y}"))?;
+        let actual = [
+            colour.redComponent(),
+            colour.greenComponent(),
+            colour.blueComponent(),
+            colour.alphaComponent(),
+        ];
+        let close = actual
+            .iter()
+            .zip(expected)
+            .all(|(actual, expected)| (actual - f64::from(expected) / 255.0).abs() < 0.5 / 255.0);
+        if close {
+            Ok(())
+        } else {
+            Err(format!("{x}, {y}: {actual:?} is not {expected:?}"))
+        }
+    }
+
+    fn check_icons(report: &mut Report, mtm: MainThreadMarker) {
+        let items = StatusItems {
+            items: vec![
+                bundle_item("status-template-36.png", true),
+                bundle_item("status-colour-72x36.png", false),
+                StatusItem {
+                    icon: Some(symbol("star.fill")),
+                    ..bundle_item("unused.png", true)
+                },
+                StatusItem {
+                    icon: Some(symbol("dekto.no.such.symbol")),
+                    ..bundle_item("unused.png", true)
+                },
+            ],
+        };
+        let probe = match (
+            fixture("status-template-36.png"),
+            fixture("status-colour-72x36.png"),
+        ) {
+            (Ok(template), Ok(colour)) => {
+                StatusItemProbe::with_icons(&items, APP, vec![template, colour], mtm)
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                report.expect("the fixture icons load", Err(error));
+                return;
+            }
+        };
+        let shown = |slot: usize| {
+            let button = NSButton::new(mtm);
+            match probe.apply_chrome(slot, &button) {
+                Some(true) => {}
+                Some(false) => return Err(format!("item {slot}'s symbol is unknown")),
+                None => return Err(format!("no item {slot}")),
+            }
+            let image = button.image().ok_or("no image")?;
+            equal(&button.imagePosition(), &NSCellImagePosition::ImageOnly)?;
+            icon(&image)
+        };
+        report.expect(
+            "a 36 px template icon is an 18-point template image of its pixels, 2x sharp",
+            shown(0).and_then(|(icon, bitmap)| {
+                equal(
+                    &icon,
+                    &Icon {
+                        points: (18.0, 18.0),
+                        pixels: (36, 36),
+                        template: true,
+                        label: Some("Sync".to_owned()),
+                    },
+                )?;
+                pixel(&bitmap, (17, 4), [0, 0, 0, 255])?;
+                pixel(&bitmap, (17, 17), [0, 0, 0, 0])
+            }),
+        );
+        report.expect(
+            "an icon with template false keeps its colours, as wide as its aspect",
+            shown(1).and_then(|(icon, bitmap)| {
+                equal(
+                    &icon,
+                    &Icon {
+                        points: (36.0, 18.0),
+                        pixels: (72, 36),
+                        template: false,
+                        label: Some("Sync".to_owned()),
+                    },
+                )?;
+                pixel(&bitmap, (0, 0), [255, 128, 0, 255])?;
+                pixel(&bitmap, (71, 35), [0, 64, 255, 255])
+            }),
+        );
+        let button = NSButton::new(mtm);
+        report.expect(
+            "an unknown symbol is reported and a known one is not",
+            equal(
+                &(
+                    probe.apply_chrome(2, &button),
+                    probe.apply_chrome(3, &button),
+                ),
+                &(Some(true), Some(false)),
+            ),
         );
     }
 
@@ -432,6 +606,7 @@ mod checks {
             Ok(items) => {
                 check_menu(&mut report, &StatusItemProbe::new(&items, APP, mtm), mtm);
                 check_buttons(&mut report, &items, mtm);
+                check_icons(&mut report, mtm);
             }
             Err(error) => report.expect("the declaration validates", Err(error)),
         }

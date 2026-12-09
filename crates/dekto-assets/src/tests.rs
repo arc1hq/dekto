@@ -259,15 +259,16 @@ fn reads_stop_at_cap_plus_one_even_with_no_metadata() {
     }
     let mut reader = CountingReader { read: 0 };
     assert!(matches!(
-        read_bounded(&mut reader),
+        read_bounded(&mut reader, MAX_ENCODED_BYTES, LoadError::EncodedTooLarge),
         Err(LoadError::EncodedTooLarge)
     ));
     assert_eq!(reader.read, MAX_ENCODED_BYTES + 1);
     assert_eq!(
-        read_bounded(Cursor::new(vec![
-            0;
-            usize::try_from(MAX_ENCODED_BYTES).unwrap()
-        ]))
+        read_bounded(
+            Cursor::new(vec![0; usize::try_from(MAX_ENCODED_BYTES).unwrap()]),
+            MAX_ENCODED_BYTES,
+            LoadError::EncodedTooLarge
+        )
         .unwrap()
         .len() as u64,
         MAX_ENCODED_BYTES
@@ -522,4 +523,151 @@ fn absent_grants_deny_paths_but_allow_data_uris() {
     let uri = format!("data:image/png;base64,{}", base64(&png(2, 2)));
     let decoded = load(&Source::DataUri(uri), &roots).unwrap();
     assert_eq!((decoded.width, decoded.height), (2, 2));
+}
+
+/// A 36 px template icon: an opaque black ring, transparent inside and out.
+const TEMPLATE_ICON: &[u8] = include_bytes!("../tests/fixtures/status-template-36.png");
+/// A 72 × 36 px colour icon: opaque orange on the left half, opaque blue on the right.
+const COLOUR_ICON: &[u8] = include_bytes!("../tests/fixtures/status-colour-72x36.png");
+
+/// The straight BGRA of `image`'s pixel at `x`, `y`.
+fn pixel(image: &DecodedImage, x: u32, y: u32) -> [u8; 4] {
+    let start = usize::try_from((y * image.width + x) * 4).unwrap();
+    image.bgra[start..start + 4].try_into().unwrap()
+}
+
+#[test]
+fn icons_load_the_fixture_pngs_as_straight_bgra() {
+    let directory = TestDirectory::new();
+    std::fs::create_dir(directory.path().join("icons")).unwrap();
+    std::fs::write(directory.path().join("icons/ring.png"), TEMPLATE_ICON).unwrap();
+    std::fs::write(directory.path().join("colour.png"), COLOUR_ICON).unwrap();
+    let roots = directory.roots();
+
+    let ring = load_icon("icons/ring.png", &roots).unwrap();
+    assert_eq!((ring.width, ring.height), (36, 36));
+    assert_eq!(pixel(&ring, 17, 4), [0, 0, 0, 255]);
+    assert_eq!(pixel(&ring, 17, 17), [0, 0, 0, 0]);
+    let colour = load_icon("colour.png", &roots).unwrap();
+    assert_eq!((colour.width, colour.height), (72, 36));
+    assert_eq!(pixel(&colour, 0, 0), [0, 128, 255, 255]);
+    assert_eq!(pixel(&colour, 71, 35), [255, 64, 0, 255]);
+}
+
+#[test]
+fn icons_at_their_limits_load_and_one_past_is_icon_too_large() {
+    let directory = TestDirectory::new();
+    let roots = directory.roots();
+    let side = MAX_STATUS_ICON_DIMENSION;
+    let aspect = MAX_STATUS_ICON_ASPECT;
+    for (width, height, fits) in [
+        (side, side / aspect, true),
+        (side, side, true),
+        (side + 1, side, false),
+        (side, side + 1, false),
+        (10 * aspect, 10, true),
+        (10 * aspect + 1, 10, false),
+        // Only the width is bounded by the height.
+        (10, 10 * aspect + 1, true),
+    ] {
+        std::fs::write(directory.path().join("icon.png"), png(width, height)).unwrap();
+        let loaded = load_icon("icon.png", &roots);
+        if fits {
+            let loaded = loaded.unwrap();
+            assert_eq!((loaded.width, loaded.height), (width, height));
+        } else {
+            assert!(
+                matches!(loaded, Err(LoadError::IconTooLarge)),
+                "{width} x {height}: {loaded:?}"
+            );
+        }
+    }
+    // The size in the header is refused before the pixel data, which is not even valid,
+    // is decoded.
+    let mut oversized = header(side + 1, side);
+    oversized.extend(chunk(*b"IDAT", &[0; 4]));
+    oversized.extend(chunk(*b"IEND", &[]));
+    std::fs::write(directory.path().join("icon.png"), oversized).unwrap();
+    assert!(matches!(
+        load_icon("icon.png", &roots),
+        Err(LoadError::IconTooLarge)
+    ));
+}
+
+#[test]
+fn icon_files_past_the_byte_limit_are_refused_before_decoding() {
+    let directory = TestDirectory::new();
+    let roots = directory.roots();
+    let limit = usize::try_from(MAX_STATUS_ICON_BYTES).unwrap();
+    let mut bytes = header(2, 2);
+    bytes.resize(limit, 0);
+    std::fs::write(directory.path().join("at.png"), &bytes).unwrap();
+    // At the limit the bytes are read and only the decoder refuses them.
+    assert!(matches!(
+        load_icon("at.png", &roots),
+        Err(LoadError::Decode(_))
+    ));
+    bytes.push(0);
+    std::fs::write(directory.path().join("past.png"), &bytes).unwrap();
+    assert!(matches!(
+        load_icon("past.png", &roots),
+        Err(LoadError::IconTooLarge)
+    ));
+}
+
+#[test]
+fn icons_are_png_only() {
+    let directory = TestDirectory::new();
+    let mut jpeg = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(2, 2)
+        .write_to(&mut jpeg, ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::write(directory.path().join("icon.png"), jpeg.get_ref()).unwrap();
+    std::fs::write(directory.path().join("icon.svg"), b"<svg/>").unwrap();
+    for path in ["icon.png", "icon.svg"] {
+        assert!(matches!(
+            load_icon(path, &directory.roots()),
+            Err(LoadError::UnsupportedFormat)
+        ));
+    }
+}
+
+#[test]
+fn icons_take_the_bundle_path_rules_and_need_the_assets_grant() {
+    let directory = TestDirectory::new();
+    std::fs::write(directory.path().join("icon.png"), png(2, 2)).unwrap();
+    for path in [
+        "../icon.png",
+        "/icon.png",
+        "C:\\icon.png",
+        "a\0b",
+        "",
+        "a\\b",
+    ] {
+        let error = load_icon(path, &directory.roots()).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                LoadError::ParentTraversal
+                    | LoadError::AbsolutePath
+                    | LoadError::WindowsPrefix
+                    | LoadError::NulPath
+                    | LoadError::EmptyPath
+                    | LoadError::BackslashPath
+            ),
+            "{path:?}: {error:?}"
+        );
+    }
+    assert!(matches!(
+        load_icon("missing.png", &directory.roots()),
+        Err(LoadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+    ));
+    let files_only = Roots {
+        assets: None,
+        files: Some(FileRoot::new(directory.path()).unwrap()),
+    };
+    assert!(matches!(
+        load_icon("icon.png", &files_only),
+        Err(LoadError::BundleDenied)
+    ));
 }

@@ -1,6 +1,7 @@
 //! The `AppKit` status item code on the main thread (TRAY-1): menus built from the model
-//! carry its rows and tags, every choice offers its tag through the bounded queue, and a
-//! button shows the chrome's image, text, tooltip and label, never empty.
+//! carry its rows and tags, every choice offers its tag through the bounded queue, a
+//! button shows the chrome's image, text, tooltip and label, never empty, and a bundle
+//! icon's image is its checked pixels, 18 points tall.
 //!
 //! `AppKit` objects live on the main thread, and libtest runs every test on another, so
 //! `dekto-gpui-platform-status-menu` does the checks as its own `main` and this test reads
@@ -12,7 +13,7 @@
 use std::process::Command;
 
 /// Every check the process makes; a process that skipped one fails here.
-const CHECKS: [&str; 12] = [
+const CHECKS: [&str; 15] = [
     "the menu has the model's rows",
     "every menu leaves enabling to the declaration",
     "choosing each enabled row offers its tag once",
@@ -25,6 +26,9 @@ const CHECKS: [&str; 12] = [
     "an asset icon shows the app's name until it loads",
     "without an app name a button is never empty",
     "a symbol without a title shows the image alone",
+    "a 36 px template icon is an 18-point template image of its pixels, 2x sharp",
+    "an icon with template false keeps its colours, as wide as its aspect",
+    "an unknown symbol is reported and a known one is not",
 ];
 
 #[test]

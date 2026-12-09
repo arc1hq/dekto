@@ -1,5 +1,6 @@
-//! Synchronous, bounded PNG/JPEG loading, and TrueType/OpenType face checks ([`fonts`]),
-//! without a UI or JavaScript dependency.
+//! Synchronous, bounded PNG/JPEG loading, the smaller PNG-only bounds of a status item's
+//! icon ([`load_icon`]), and TrueType/OpenType face checks ([`fonts`]), without a UI or
+//! JavaScript dependency.
 //!
 //! Call on a background thread. EXIF orientation is ignored. Animated PNG uses only
 //! its default image (the first frame when the default image participates in animation).
@@ -39,6 +40,15 @@ const DATA_URI_HEADER_BYTES: usize = "data:image/jpeg;base64,".len();
 const ENCODED_BASE64_BYTES: usize = (MAX_ENCODED_BYTES as usize).div_ceil(3) * 4;
 /// Maximum relative source path size in bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
+
+/// Maximum encoded size of a status item icon (TRAY-1): a menu bar icon is drawn 18
+/// points tall, so even its 2× pixels are a few kilobytes.
+pub const MAX_STATUS_ICON_BYTES: u64 = 256 * 1024;
+/// Maximum width or height of a status item icon in pixels (TRAY-1).
+pub const MAX_STATUS_ICON_DIMENSION: u32 = 256;
+/// Maximum width of a status item icon as a multiple of its height (TRAY-1): it is drawn
+/// at a fixed height in a bar the person's other items share.
+pub const MAX_STATUS_ICON_ASPECT: u32 = 4;
 
 /// Explicit source authority; no network or SVG source is supported.
 #[derive(Debug, Clone)]
@@ -158,6 +168,11 @@ pub enum LoadError {
     /// Recoverable decoder panic is reported rather than unwound into the host.
     #[error("image decoder panicked")]
     DecoderPanic,
+    /// A status item icon is over [`MAX_STATUS_ICON_BYTES`], over
+    /// [`MAX_STATUS_ICON_DIMENSION`] on a side, or wider than [`MAX_STATUS_ICON_ASPECT`]
+    /// times its height.
+    #[error("status item icon exceeds the icon limits")]
+    IconTooLarge,
 }
 
 /// Loads one PNG/JPEG default frame synchronously, enforcing source and pixel budgets.
@@ -197,9 +212,33 @@ pub fn load(source: &Source, roots: &Roots) -> Result<DecodedImage, LoadError> {
     std::panic::catch_unwind(|| decode(&bytes, declared)).map_err(|_| LoadError::DecoderPanic)?
 }
 
-fn read_bounded(reader: impl Read) -> Result<Vec<u8>, LoadError> {
-    dekto_fs::read_within(reader, MAX_ENCODED_BYTES).map_err(|error| match error {
-        dekto_fs::ReadWithinError::TooLarge => LoadError::EncodedTooLarge,
+/// Loads a status item's icon (TRAY-1): a PNG at `relative` in the bundle's assets, by the
+/// same confined path as [`Source::Bundle`], within the icon limits. PNG only, because an
+/// icon drawn in the menu bar's own ink needs alpha. Reads at most
+/// [`MAX_STATUS_ICON_BYTES`] and checks the size in the PNG header before decoding any
+/// pixel.
+///
+/// Performs filesystem I/O and decoding; call it off the main thread. Recoverable codec
+/// panics become typed errors, as in [`load`].
+///
+/// # Errors
+/// Returns [`LoadError::BundleDenied`] without an assets grant, a path or filesystem
+/// failure, [`LoadError::IconTooLarge`] over the icon limits,
+/// [`LoadError::UnsupportedFormat`] for anything but a PNG, or a decoding failure.
+pub fn load_icon(relative: &str, roots: &Roots) -> Result<DecodedImage, LoadError> {
+    let assets = roots.assets.as_ref().ok_or(LoadError::BundleDenied)?;
+    let bytes = assets.0.read_within(
+        relative.as_ref(),
+        MAX_STATUS_ICON_BYTES,
+        LoadError::IconTooLarge,
+    )?;
+    std::panic::catch_unwind(|| decode_icon(&bytes)).map_err(|_| LoadError::DecoderPanic)?
+}
+
+/// Reads `reader` to its end, refusing with `too_large` past `limit` bytes.
+fn read_bounded(reader: impl Read, limit: u64, too_large: LoadError) -> Result<Vec<u8>, LoadError> {
+    dekto_fs::read_within(reader, limit).map_err(|error| match error {
+        dekto_fs::ReadWithinError::TooLarge => too_large,
         dekto_fs::ReadWithinError::Io(error) => LoadError::Io(error),
     })
 }
@@ -212,6 +251,23 @@ fn decode(bytes: &[u8], declared: Option<ImageFormat>) -> Result<DecodedImage, L
     if declared.is_some_and(|declared| declared != format) {
         return Err(LoadError::MediaTypeMismatch);
     }
+    decode_frame(bytes, format, validate_dimensions)
+}
+
+fn decode_icon(bytes: &[u8]) -> Result<DecodedImage, LoadError> {
+    if image::guess_format(bytes).ok() != Some(ImageFormat::Png) {
+        return Err(LoadError::UnsupportedFormat);
+    }
+    decode_frame(bytes, ImageFormat::Png, validate_icon_dimensions)
+}
+
+/// Decodes the default frame of `bytes` as `format` once `check` accepts the size its
+/// header gives, so no pixel is decoded for a refused size.
+fn decode_frame(
+    bytes: &[u8],
+    format: ImageFormat,
+    check: fn(u32, u32) -> Result<(), LoadError>,
+) -> Result<DecodedImage, LoadError> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
@@ -221,6 +277,7 @@ fn decode(bytes: &[u8], declared: Option<ImageFormat>) -> Result<DecodedImage, L
     let decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
     validate_dimensions(width, height)?;
+    check(width, height)?;
     if decoder.total_bytes() > MAX_DECODED_BYTES {
         return Err(LoadError::Dimensions);
     }
@@ -248,6 +305,16 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), LoadError> {
         || area * 4 > MAX_DECODED_BYTES
     {
         return Err(LoadError::Dimensions);
+    }
+    Ok(())
+}
+
+fn validate_icon_dimensions(width: u32, height: u32) -> Result<(), LoadError> {
+    if width > MAX_STATUS_ICON_DIMENSION
+        || height > MAX_STATUS_ICON_DIMENSION
+        || u64::from(width) > u64::from(height) * u64::from(MAX_STATUS_ICON_ASPECT)
+    {
+        return Err(LoadError::IconTooLarge);
     }
     Ok(())
 }

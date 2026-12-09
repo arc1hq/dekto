@@ -224,7 +224,8 @@ pub type Alert = Box<dyn Fn(AlertRequestId, Result<AlertResult, AlertServiceErro
 /// opening a window it declares.
 ///
 /// Diagnostics never reject a commit and never stop the session: the renderer has
-/// already recovered when one is delivered. Menu failures report once per session.
+/// already recovered when one is delivered. Menu failures report once per session, and a
+/// status item icon once per failing source and session.
 /// List failures report at most once per row and measurement signature (width, scale
 /// and inherited text metrics), so a row reports again only after one changes.
 /// Delivery order across lists is by list id.
@@ -266,6 +267,51 @@ pub enum RenderDiagnostic {
         /// The window root the commit opened.
         root: dekto_core::NodeId,
     },
+    /// A status item's icon cannot show (TRAY-1): its SF Symbol is unknown on this
+    /// system, or its PNG is missing, outside the app's assets, not a PNG, over the icon
+    /// limits or undecodable. The item shows its title, or the app's name without one.
+    /// Neither the symbol nor the path is echoed: both come from the bundle.
+    #[error("status item {item}: {problem}; showing its title or the app's name")]
+    StatusIcon {
+        /// The item's position in the declaration, from 0.
+        item: usize,
+        /// Why the icon cannot show.
+        problem: StatusIconProblem,
+    },
+}
+
+/// Why a status item's icon cannot show ([`RenderDiagnostic::StatusIcon`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusIconProblem {
+    /// The SF Symbols name is not one this system has.
+    UnknownSymbol,
+    /// The bundle PNG failed to load, for the reason an Image's load failure gives:
+    /// `TooLarge` covers the icon limits.
+    Asset(dekto_core::ImageErrorCode),
+}
+
+impl std::fmt::Display for StatusIconProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use dekto_core::ImageErrorCode as Code;
+        let text = match self {
+            Self::UnknownSymbol => "its icon names no SF Symbol this system has",
+            Self::Asset(Code::NotFound) => "its icon file is missing",
+            Self::Asset(Code::Denied) => "its icon file is outside the app's assets or unreadable",
+            Self::Asset(Code::TooLarge) => {
+                return write!(
+                    formatter,
+                    "its icon is over {} KiB, over {} px on a side or wider than {}:1",
+                    dekto_assets::MAX_STATUS_ICON_BYTES / 1024,
+                    dekto_assets::MAX_STATUS_ICON_DIMENSION,
+                    dekto_assets::MAX_STATUS_ICON_ASPECT,
+                );
+            }
+            Self::Asset(Code::UnsupportedFormat) => "its icon file is not a PNG",
+            Self::Asset(Code::Decode) => "its icon PNG cannot be decoded",
+            Self::Asset(Code::ResourceLimit) => "its icon could not load within the image budget",
+        };
+        formatter.write_str(text)
+    }
 }
 
 /// Nonblocking submission failure. The rejected batch remains available to retry.

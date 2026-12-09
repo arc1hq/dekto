@@ -13,10 +13,11 @@ use std::sync::{
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 
-struct TestRoot(std::path::PathBuf);
+/// A fresh directory under the system temp dir, removed on drop, granted as an assets root.
+pub(super) struct TestRoot(pub(super) std::path::PathBuf);
 
 impl TestRoot {
-    fn new() -> Result<Self, Box<dyn Error>> {
+    pub(super) fn new() -> Result<Self, Box<dyn Error>> {
         let path = std::env::temp_dir().join(format!(
             "dekto-image-root-{}-{}",
             std::process::id(),
@@ -26,7 +27,7 @@ impl TestRoot {
         Ok(Self(path))
     }
 
-    fn roots(&self) -> Result<Arc<Roots>, LoadError> {
+    pub(super) fn roots(&self) -> Result<Arc<Roots>, LoadError> {
         Ok(Arc::new(Roots {
             assets: Some(AssetRoot::new(&self.0)?),
             files: None,
