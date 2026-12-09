@@ -163,6 +163,10 @@ const NO_LIST: Readonly<Record<string, string>> = {
     "core retains status_items before the wire carries it (TRAY-1); the schema lists it with the wire bump",
   StatusRole:
     "core retains status_items before the wire carries it (TRAY-1); the schema lists it with the wire bump",
+  NotificationOp:
+    "no TypeScript list yet: the notifications host member and its types arrive with the facade (NTF-1)",
+  NotificationPermission:
+    "no TypeScript list yet: the notifications host member and its types arrive with the facade (NTF-1)",
 };
 
 /** Schema `z.enum`s that are tags of a tagged union, not a `wire_enum!` table. */

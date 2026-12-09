@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use super::{
     HOST_API_OPEN_BURST, HOST_API_OPEN_RATE, HOST_API_QUERY_BURST, HOST_API_QUERY_RATE,
-    HostApiError, MAX_SESSION_URL_OPENS,
+    HostApiError, MAX_SESSION_URL_OPENS, NOTIFICATION_POST_BURST, NOTIFICATION_POST_INTERVAL,
+    NOTIFICATION_QUERY_BURST, NOTIFICATION_QUERY_RATE,
 };
 
 /// Independent native admission buckets; Clipboard read and write share one bucket.
@@ -14,24 +15,48 @@ pub enum HostApiRateKind {
     CanOpenUrl,
     /// URL opens, one per second with burst one and a session cap.
     OpenUrl,
+    /// Notification posts, one per three seconds with burst ten (NTF-1).
+    NotificationPost,
+    /// Notification permission reads and requests, ten per second with burst two
+    /// (NTF-1). `listen` takes no token.
+    NotificationQuery,
 }
 
 #[derive(Debug)]
 struct Bucket {
     updated: Duration,
+    /// Accumulated refill time in nanoseconds; one token costs `period`.
     credit: u128,
-    rate: u32,
+    /// Nanoseconds that refill one token.
+    period: u128,
     burst: u32,
 }
 
-const TOKEN: u128 = 1_000_000_000;
+/// The refill period of `rate` tokens per second. Evaluated only in the constants below,
+/// so a rate that is zero or does not divide a second fails to compile.
+const fn per_second(rate: u32) -> Duration {
+    const NANOS_PER_SECOND: u32 = 1_000_000_000;
+    assert!(
+        rate > 0 && NANOS_PER_SECOND.is_multiple_of(rate),
+        "a per-second rate divides a second into whole nanoseconds"
+    );
+    Duration::new(0, NANOS_PER_SECOND / rate)
+}
+
+const QUERY_PERIOD: Duration = per_second(HOST_API_QUERY_RATE);
+const OPEN_PERIOD: Duration = per_second(HOST_API_OPEN_RATE);
+const NOTIFICATION_QUERY_PERIOD: Duration = per_second(NOTIFICATION_QUERY_RATE);
+// A zero period would admit every post.
+const _: () = assert!(!NOTIFICATION_POST_INTERVAL.is_zero());
 
 impl Bucket {
-    fn new(now: Duration, rate: u32, burst: u32) -> Self {
+    /// A full bucket refilling one token per `period`.
+    fn new(now: Duration, period: Duration, burst: u32) -> Self {
+        let period = period.as_nanos();
         Self {
             updated: now,
-            credit: u128::from(burst) * TOKEN,
-            rate,
+            credit: u128::from(burst).saturating_mul(period),
+            period,
             burst,
         }
     }
@@ -42,17 +67,20 @@ impl Bucket {
         self.updated = self.updated.max(now);
         self.credit = self
             .credit
-            .saturating_add(elapsed.saturating_mul(u128::from(self.rate)))
-            .min(u128::from(self.burst) * TOKEN);
-        if self.credit < TOKEN {
+            .saturating_add(elapsed)
+            .min(u128::from(self.burst).saturating_mul(self.period));
+        if self.credit < self.period {
             return Err(HostApiError::RateLimited);
         }
-        self.credit -= TOKEN;
+        self.credit -= self.period;
         Ok(())
     }
 }
 
-/// Fixed-size per-session native token buckets driven only by injected elapsed time.
+/// Fixed-size native token buckets driven only by injected elapsed time.
+///
+/// Clipboard and linking keep one limiter per session. Notifications keep one for the
+/// whole process, so a reload or an update apply never refills their buckets (NTF-1).
 ///
 /// Call admission after reservation/submission can succeed, passing any Busy, invalid,
 /// policy, or lifecycle failure as `prerequisites`. Such failures consume no tokens.
@@ -62,6 +90,8 @@ pub struct HostApiRateLimiter {
     clipboard: Bucket,
     query: Bucket,
     open: Bucket,
+    notification_post: Bucket,
+    notification_query: Bucket,
     accepted_opens: u32,
 }
 
@@ -70,9 +100,19 @@ impl HostApiRateLimiter {
     #[must_use]
     pub fn new(now: Duration) -> Self {
         Self {
-            clipboard: Bucket::new(now, HOST_API_QUERY_RATE, HOST_API_QUERY_BURST),
-            query: Bucket::new(now, HOST_API_QUERY_RATE, HOST_API_QUERY_BURST),
-            open: Bucket::new(now, HOST_API_OPEN_RATE, HOST_API_OPEN_BURST),
+            clipboard: Bucket::new(now, QUERY_PERIOD, HOST_API_QUERY_BURST),
+            query: Bucket::new(now, QUERY_PERIOD, HOST_API_QUERY_BURST),
+            open: Bucket::new(now, OPEN_PERIOD, HOST_API_OPEN_BURST),
+            notification_post: Bucket::new(
+                now,
+                NOTIFICATION_POST_INTERVAL,
+                NOTIFICATION_POST_BURST,
+            ),
+            notification_query: Bucket::new(
+                now,
+                NOTIFICATION_QUERY_PERIOD,
+                NOTIFICATION_QUERY_BURST,
+            ),
             accepted_opens: 0,
         }
     }
@@ -97,6 +137,8 @@ impl HostApiRateLimiter {
                 self.accepted_opens += 1;
                 Ok(())
             }
+            HostApiRateKind::NotificationPost => self.notification_post.admit(now),
+            HostApiRateKind::NotificationQuery => self.notification_query.admit(now),
         }
     }
 

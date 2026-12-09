@@ -36,6 +36,7 @@ records explain why it is that way.
 | [TYPED-MODULES](TYPED-MODULES.md)       | Native modules are typed from their Rust, and checked on their worker         |
 | [DLG-1](DLG-1.md)                       | Picked files are handles with rights, in the table drops already use          |
 | [TRAY-1](TRAY-1.md)                     | Status items: one main-root declaration, shown by process-owned native items  |
+| [NTF-1](NTF-1.md)                       | Notifications use Dekto's own adapter, only inside a `.app`, from first use   |
 
 ## Stage IDs cited in code
 
@@ -127,6 +128,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | MTI-6         | [text-input](../gpui/components/text-input.md), [workarounds](../gpui/workarounds.md)                                                                                                                           |
 | MW-1          | [ADR MW-1](MW-1.md)                                                                                                                                                                                             |
 | NP-1          | [combobox](../gpui/components/combobox.md), [date-picker](../gpui/components/date-picker.md)                                                                                                                    |
+| NTF-1         | [ADR NTF-1](NTF-1.md)                                                                                                                                                                                           |
 | O-A1          | [outline](../gpui/components/outline.md)                                                                                                                                                                        |
 | O-N1          | [outline](../gpui/components/outline.md)                                                                                                                                                                        |
 | O-N2          | [outline](../gpui/components/outline.md)                                                                                                                                                                        |

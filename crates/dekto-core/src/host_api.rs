@@ -1,8 +1,10 @@
 //! Owned host service requests, policy and pure bounded validation.
 
+mod notification;
 mod rate_limit;
 mod url_policy;
 
+pub use notification::*;
 pub use rate_limit::*;
 pub use url_policy::*;
 
@@ -191,6 +193,10 @@ pub struct HostApiPolicy {
     pub allow_http: bool,
     /// Optional native mailto grant (address only).
     pub allow_mailto: bool,
+    /// Permit system notifications (NTF-1); false answers every notification call
+    /// `unavailable` before the notification centre is touched. The person's own consent
+    /// prompt still gates every post.
+    pub notifications: bool,
 }
 
 impl Default for HostApiPolicy {
@@ -205,6 +211,7 @@ impl Default for HostApiPolicy {
             allow_https: true,
             allow_http: false,
             allow_mailto: false,
+            notifications: true,
         }
     }
 }
@@ -271,6 +278,14 @@ pub enum HostApiError {
     /// Stable `io_failed` failure: any other OS error; never names the path.
     #[error("host API: io_failed")]
     IoFailed,
+    /// Stable `not_allowed` failure: a notification post while the person has not
+    /// granted permission, or the system's own refusal of this app.
+    #[error("host API: not_allowed")]
+    NotAllowed,
+    /// Stable `notification_failed` failure: the system refused an allowed notification
+    /// call for another reason.
+    #[error("host API: notification_failed")]
+    NotificationFailed,
 }
 
 impl HostApiError {
@@ -297,6 +312,8 @@ impl HostApiError {
             Self::NotFound => "not_found",
             Self::NotAFile => "not_a_file",
             Self::IoFailed => "io_failed",
+            Self::NotAllowed => "not_allowed",
+            Self::NotificationFailed => "notification_failed",
         }
     }
 }
@@ -543,7 +560,7 @@ mod tests {
         assert_ne!(LinkRequestId::FIRST.next(), Some(LinkRequestId::FIRST));
         let policy = HostApiPolicy::default();
         assert!(!policy.read_clipboard && policy.write_clipboard && policy.allow_https);
-        assert!(!policy.allow_http && !policy.allow_mailto);
+        assert!(!policy.allow_http && !policy.allow_mailto && policy.notifications);
         let text = "😀".repeat(MAX_CLIPBOARD_BYTES / 4);
         assert_eq!(validate_clipboard_text(&text), Ok(()));
         assert_eq!(
