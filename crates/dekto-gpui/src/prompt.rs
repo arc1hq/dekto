@@ -7,8 +7,8 @@
 //! a task of its own, outside every update, and it delivers exactly one completion per
 //! request it is handed. Native answers, receiver cancellation and window closure all
 //! race through [`Controller::finish`], which accepts only the pending token, so a late
-//! or duplicate answer is a no-op; a panel's answer is accepted only while its own
-//! request is pending.
+//! or duplicate answer is a no-op. A panel's answer is awaited by a task its request
+//! owns, so taking the request for any reason also ends the wait for its answer.
 //!
 //! `AppKit` neither terminates the app nor lets a closed window go while a sheet is
 //! attached, so every runner quit goes through [`Controller::tear_down`] first: it
@@ -146,12 +146,10 @@ struct Pending {
 
 /// The open or save panel a request is showing.
 struct Dialog {
-    /// This request's identity, which its own task compares; every request gets a new
-    /// one.
-    ticket: Rc<()>,
     kind: DialogKind,
     complete: file_dialog::Completion,
-    /// Owns the panel's showing and the wait for its answer; dropping it cancels both.
+    /// Owns the panel's showing and the wait for its answer; dropping it cancels both,
+    /// so a running wait always belongs to the pending request.
     wait: Option<gpui::Task<()>>,
 }
 
@@ -356,9 +354,7 @@ impl Controller {
             complete(Err(refusal));
             return;
         }
-        let ticket = Rc::new(());
         self.state.borrow_mut().dialog = Some(Dialog {
-            ticket: ticket.clone(),
             kind: request.kind.clone(),
             complete,
             wait: None,
@@ -370,7 +366,7 @@ impl Controller {
             panel.prepare(window)
         });
         let Ok(Prepared { begin, end_sheet }) = prepared else {
-            self.close_dialog(&ticket, HostApiError::WindowClosed);
+            self.close_dialog(HostApiError::WindowClosed);
             return;
         };
         let replaced = {
@@ -383,7 +379,6 @@ impl Controller {
         };
         drop(replaced);
         let controller = self.clone();
-        let own = ticket.clone();
         let kind = request.kind;
         let wait = cx.spawn(async move |cx| {
             let answer = begin(kind, cx);
@@ -391,33 +386,25 @@ impl Controller {
             // The platform answered, so it has ended its sheet itself.
             let answered = controller.state.borrow_mut().sheet.take();
             drop(answered);
-            cx.update(|cx| controller.answer_dialog(&own, outcome, cx));
+            cx.update(|cx| controller.answer_dialog(outcome, cx));
             cx.update(|cx| controller.notify(cx));
         });
-        let mut state = self.state.borrow_mut();
-        if let Some(dialog) = state
-            .dialog
-            .as_mut()
-            .filter(|dialog| Rc::ptr_eq(&dialog.ticket, &ticket))
-        {
+        // Nothing ran between taking the request and here, so it is still pending; were
+        // it not, the dropped wait would never be polled.
+        if let Some(dialog) = self.state.borrow_mut().dialog.as_mut() {
             dialog.wait = Some(wait);
         }
     }
 
-    /// Takes the panel request `ticket` names, if it is still pending.
-    fn take_dialog(&self, ticket: &Rc<()>) -> Option<Dialog> {
-        let mut state = self.state.borrow_mut();
-        let current = state
-            .dialog
-            .as_ref()
-            .is_some_and(|dialog| Rc::ptr_eq(&dialog.ticket, ticket));
-        current.then(|| state.dialog.take()).flatten()
+    /// Takes the pending panel request, if any.
+    fn take_dialog(&self) -> Option<Dialog> {
+        self.state.borrow_mut().dialog.take()
     }
 
-    /// Completes the panel request `ticket` names with the panel's `outcome`, admitting
-    /// its choice under the session's file handles. A stale ticket delivers nothing.
-    fn answer_dialog(&self, ticket: &Rc<()>, outcome: Outcome, cx: &App) {
-        let Some(dialog) = self.take_dialog(ticket) else {
+    /// Completes the pending panel request with the panel's `outcome`, admitting its
+    /// choice under the session's file handles. Only that request's own wait calls it.
+    fn answer_dialog(&self, outcome: Outcome, cx: &App) {
+        let Some(dialog) = self.take_dialog() else {
             return;
         };
         self.sheet_open.set(false);
@@ -441,9 +428,9 @@ impl Controller {
         drop(dialog.wait);
     }
 
-    /// Completes the panel request `ticket` names with `error`, admitting nothing.
-    fn close_dialog(&self, ticket: &Rc<()>, error: HostApiError) {
-        if let Some(dialog) = self.take_dialog(ticket) {
+    /// Completes the pending panel request, if any, with `error`, admitting nothing.
+    fn close_dialog(&self, error: HostApiError) {
+        if let Some(dialog) = self.take_dialog() {
             self.sheet_open.set(false);
             (dialog.complete)(Err(error));
             drop(dialog.wait);
@@ -452,15 +439,7 @@ impl Controller {
 
     /// Completes the pending panel request, if any, `window_closed`.
     fn close_pending_dialog(&self) {
-        let ticket = self
-            .state
-            .borrow()
-            .dialog
-            .as_ref()
-            .map(|dialog| dialog.ticket.clone());
-        if let Some(ticket) = ticket {
-            self.close_dialog(&ticket, HostApiError::WindowClosed);
-        }
+        self.close_dialog(HostApiError::WindowClosed);
     }
 
     /// Presents a native-owned About sheet without allocating a JS request token.

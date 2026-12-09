@@ -510,6 +510,23 @@ fn closing_the_main_window_resolves_the_panel_and_ends_its_sheet_before_quitting
     assert_eq!(*shown.log.borrow(), ["show panel", "end panel", "quit"]);
 }
 
+#[gpui::test]
+fn closing_the_window_without_a_quit_resolves_the_panel(cx: &mut TestAppContext) {
+    let shown = Panelled::new(cx);
+    shown.show(cx, on_main(open_dialog(false, false)));
+    shown
+        .window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(taken(&shown.results), [Err(HostApiError::WindowClosed)]);
+    // Its wait was dropped with the request, so the panel's answer finds nobody.
+    assert!(!shown.panel.answer(0, Outcome::Chosen(vec![file("/a.txt")])));
+    cx.run_until_parked();
+    assert!(taken(&shown.results).is_empty());
+    assert_eq!(*shown.log.borrow(), ["show panel"]);
+}
+
 fn dialog(stage: &Stage, request: DialogRequest, results: &Results) {
     let results = results.clone();
     stage
@@ -639,5 +656,53 @@ fn headless_opens_queued_panels_in_order_through_the_platform_panel() -> TestRes
     handle.close_submissions();
     handle.dialog(on_main(save_dialog()), Arc::default(), push(&results));
     assert_eq!(taken(&results), [Err(HostApiError::Stopped)]);
+    Ok(())
+}
+
+#[test]
+fn a_panel_request_queued_before_its_session_stopped_is_refused_without_a_panel() -> TestResult {
+    let mut stage = Stage::open()?;
+    stage.commit(first_batch().ops);
+    let results = Results::default();
+    dialog(&stage, on_main(open_dialog(false, false)), &results);
+    stage.handle().close_submissions();
+    stage.park();
+    assert_eq!(taken(&results), [Err(HostApiError::Stopped)]);
+    assert!(stage.shared.panel.shown.borrow().is_empty());
+    assert!(!stage.read_with(|surface, cx| surface.core.read(cx).sheet_open.get()));
+    Ok(())
+}
+
+#[test]
+fn showing_a_panel_dismisses_a_shown_tooltip() -> TestResult {
+    let mut native = crate::headless::Headless::new()?;
+    native.handle().submit(batch(vec![
+        fixtures::view(
+            NODE,
+            Props {
+                style: fixtures::sized(100.0, 40.0).into(),
+                accessibility: Some(Box::new(dekto_core::Accessibility {
+                    tooltip: dekto_core::AccessibilityText::new("native text".to_owned())?,
+                    ..dekto_core::Accessibility::default()
+                })),
+                ..Props::default()
+            },
+        ),
+        fixtures::append(0, NODE),
+    ]))?;
+    native.apply_next()?;
+    native.move_pointer((10.0, 10.0));
+    native.advance_clock(500);
+    assert_eq!(native.tooltip(), Some((id(NODE), "native text".to_owned())));
+    let results = Results::default();
+    let pushed = results.clone();
+    native
+        .handle()
+        .dialog(on_main(save_dialog()), Arc::default(), move |result| {
+            pushed.lock().unwrap().push(result);
+        });
+    native.apply_pending()?;
+    assert_eq!(taken(&results), [Err(HostApiError::Unavailable)]);
+    assert_eq!(native.tooltip(), None);
     Ok(())
 }
