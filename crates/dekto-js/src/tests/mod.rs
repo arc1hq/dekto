@@ -385,6 +385,7 @@ mod decode_accessibility;
 mod decode_input;
 mod decode_paths;
 mod delivery;
+mod dialogs;
 mod encode_own;
 mod environment;
 mod flex_lines;

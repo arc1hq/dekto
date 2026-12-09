@@ -109,8 +109,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "commit", commit)?;
         define_own(&session, "caught", caught)?;
         define_own(&session, "alert", alert)?;
-        define_own(&session, "clipboard", services.clipboard)?;
-        define_own(&session, "linking", services.linking)?;
+        services.define(&session)?;
         define_own(&session, "applyUpdate", apply_update)?;
         define_own(&session, "module", module)?;
         define_own(&session, "modules", modules)?;
@@ -563,7 +562,17 @@ fn listed_modules<'js>(
 struct ServiceFunctions<'js> {
     clipboard: Function<'js>,
     linking: Function<'js>,
+    dialog: Function<'js>,
     keys: Rc<crate::session::ServiceKeys>,
+}
+
+impl<'js> ServiceFunctions<'js> {
+    /// Defines `clipboard`, `linking` and `dialog` on the session object.
+    fn define(&self, session: &Object<'js>) -> rquickjs::Result<()> {
+        define_own(session, "clipboard", self.clipboard.clone())?;
+        define_own(session, "linking", self.linking.clone())?;
+        define_own(session, "dialog", self.dialog.clone())
+    }
 }
 
 fn services<'js>(
@@ -589,9 +598,12 @@ fn services<'js>(
         roots.to_vec(),
         false,
     )?;
+    let dialog =
+        crate::session::dialog::function(ctx, state.clone(), sink.clone(), Rc::downgrade(&keys))?;
     Ok(ServiceFunctions {
         clipboard,
         linking,
+        dialog,
         keys,
     })
 }

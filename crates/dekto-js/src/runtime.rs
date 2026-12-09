@@ -32,11 +32,12 @@ impl Drop for DeliveryGuard<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeSource {
     Alert,
     Clipboard,
     Link,
+    Dialog,
     Environment,
     Updates,
     Module,
@@ -45,11 +46,15 @@ enum NativeSource {
 }
 
 impl NativeSource {
+    /// How many sources the rotation visits: one turn looks at each at most once.
+    const COUNT: usize = 9;
+
     fn next(self) -> Self {
         match self {
             Self::Alert => Self::Clipboard,
             Self::Clipboard => Self::Link,
-            Self::Link => Self::Environment,
+            Self::Link => Self::Dialog,
+            Self::Dialog => Self::Environment,
             Self::Environment => Self::Updates,
             Self::Updates => Self::Module,
             Self::Module => Self::Http,
@@ -65,7 +70,7 @@ impl NativeSource {
         control: &super::host::Control,
     ) -> Result<bool, super::Error> {
         let mut worked = false;
-        for _ in 0..8 {
+        for _ in 0..Self::COUNT {
             if entries.state.stopped() {
                 break;
             }
@@ -88,6 +93,12 @@ impl NativeSource {
                     if let Some(result) = inbox.linking.take()? {
                         worked = true;
                         entries.turn(|ctx| entries.state.complete_link(ctx, result));
+                    }
+                }
+                NativeSource::Dialog => {
+                    if let Some(result) = inbox.dialog.take()? {
+                        worked = true;
+                        entries.turn(|ctx| entries.state.complete_dialog(ctx, result));
                     }
                 }
                 NativeSource::Environment => {
@@ -275,6 +286,7 @@ fn session(
         inbox.alerts.clone(),
     )
     .with_services(inbox.clipboard.clone(), inbox.linking.clone())
+    .with_dialogs(inbox.dialog.clone())
     .with_modules(inbox.modules.clone())
     .with_http(inbox.http.clone())
 }
@@ -419,4 +431,24 @@ fn has_headroom(ctx: &Ctx<'_>, bytes: NonZeroUsize) -> bool {
         let _ = ctx.catch();
     }
     fits
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::NativeSource;
+
+    /// One turn looks at every source once and comes back to where it started, so a
+    /// source added to the rotation is also counted.
+    #[test]
+    fn a_turn_visits_every_source_once() {
+        let mut visited = Vec::new();
+        let mut source = NativeSource::Alert;
+        for _ in 0..NativeSource::COUNT {
+            assert!(!visited.contains(&source), "{source:?} twice");
+            visited.push(source);
+            source = source.next();
+        }
+        assert_eq!(source, NativeSource::Alert);
+        assert!(visited.contains(&NativeSource::Dialog));
+    }
 }

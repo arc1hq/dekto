@@ -45,7 +45,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-pub use transport::{ClipboardReply, Handle, LinkReply, spawn};
+pub use transport::{ClipboardReply, DialogReply, Handle, LinkReply, spawn};
 use transport::{Clock, Message};
 pub use updates::{
     Apply, MAX_STATUS_SEQUENCE, PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus,
@@ -67,7 +67,12 @@ use watchdog::Watchdog;
 /// takes an optional root, defaulting to the startup root and throwing `invalid_argument`
 /// for a root no snapshot has reached, and the environment listener receives the
 /// snapshots of every root.
-pub const HOST_INTERFACE_VERSION: u32 = 8;
+///
+/// Version 9 is version 8 plus `__dekto.dialog` (DLG-1): one open or save panel per
+/// session at a time, as a sheet on the window of the request's root, answered with file
+/// handles, never paths unless native grants them. Every batch-2 member (dialogs, files,
+/// notifications) lands under this one number.
+pub const HOST_INTERFACE_VERSION: u32 = 9;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
@@ -229,6 +234,15 @@ pub enum Output {
         /// Complete with submission on queue refusal, or with the backend result.
         reply: LinkReply,
     },
+    /// Owned open or save dialog command and its reliable completion endpoint; emits no
+    /// batch. The root is any identity below `dekto_core::FIRST_NODE_ID`: whether its
+    /// window is open is native's question.
+    DialogRequest {
+        /// Validated native-owned command.
+        command: DialogCommand,
+        /// Complete with submission on queue refusal, or with the panel's outcome.
+        reply: DialogReply,
+    },
     /// The app's own appearance, from `__dekto.setColorScheme`: `Some` forces light or
     /// dark, `None` follows the system again. Sent only when it differs from the
     /// session's previous request, and never acknowledged: the effective appearance
@@ -257,6 +271,15 @@ pub enum Output {
     Ready,
     /// Final runtime notification, emitted once.
     Stopped(StopReason),
+}
+
+/// Owned native dialog command; its identity never enters the JS payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogCommand {
+    /// Native session routing identity, the one [`DialogReply`] completes.
+    pub id: dekto_core::files::DialogRequestId,
+    /// Request that passed [`dekto_core::files::DialogRequest::validate`].
+    pub request: dekto_core::files::DialogRequest,
 }
 
 /// Typed thread creation, transport and joining failures.

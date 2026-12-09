@@ -1,4 +1,4 @@
-# Dekto host interface version 8
+# Dekto host interface version 9
 
 This is the contract between the JS engine crate (`dekto-js`) and the JavaScript that
 runs inside it (`packages/dekto` and app bundles). `docs/protocol.md` defines the data
@@ -137,7 +137,7 @@ operate while the sheet is up. Slot release precedes Promise settlement so react
 can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
-Native turns rotate through Alert, Clipboard, Linking, environment, update status, native
+Native turns rotate through Alert, Clipboard, Linking, Dialog, environment, update status, native
 module replies and events (one queue, in the order they were posted), HTTP completions
 (in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
@@ -592,6 +592,88 @@ storage emits no output, op or event.
 
 The runner passes the process's one store to every session; where it lives and how it
 reaches the disk is [storage.md](storage.md).
+
+### Dialogs (host interface 9)
+
+Host interface 9 is host interface 8 plus one immutable member, `dialog`, which shows an
+open or save panel (DLG-1). Host interface 9 is shared by open and save dialogs, file
+access and notifications: the members those features add land under the same number.
+A runner older than 9 has no `dialog` member, so the `dekto` facade feature-detects it
+and rejects `unavailable` when it is missing.
+
+```ts
+dialog(request: OpenRequest): Promise<PickedFile[] | null>;
+dialog(request: SaveRequest): Promise<SaveTarget | null>;
+```
+
+| Request (exactly these own keys; `?` marks an optional one)                                                                             | Resolves                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `{ root, op: "open", files: boolean, folders: boolean, multiple: boolean, types: string[], message?, buttonLabel?, writable: boolean }` | the picks in the panel's order, or `null` (cancel) |
+| `{ root, op: "save", defaultName?, types: string[], message?, buttonLabel? }`                                                           | where to save, or `null` (cancel)                  |
+
+A pick is `{ handle, name, kind, path }` with `kind` `"file"` or `"directory"`; a save
+target is `{ handle, name, path }`. `handle` is a nonzero session file handle, the
+dropped-file handle space; `name` is the basename, with invalid UTF-8 shown as U+FFFD;
+`path` is `null` unless native grants `reveal_picked_paths`. Every field is an own data
+property, so no inherited setter runs. A save target names where to save and writes
+nothing.
+
+**Admission** throws synchronously, with the services' own enumerable `code`, before any
+member of the request is read: `not_ready` before `acknowledge`, `reentrant` while a
+request (any service's, or an acknowledgement) is being decoded, `stopped` once the
+session has stopped or its interrupt is raised, `busy` while a dialog is in flight (from
+admission until JS takes its result, as for Alert) and `token_exhausted` when the
+session's dialog identities are used up. There is no queue: a second dialog is refused,
+not held.
+
+**Decoding** follows the services' rules, as storage does. A proxy, an array, a function
+or a primitive (a missing request included) is `invalid_argument` before any trap or
+getter runs. The own keys, symbols and non-enumerable keys included, must be exactly
+those of one row: an unknown key, a missing required one, a key of the other op, or an
+optional key whose value is `undefined` is `invalid_argument`. Members are read once with
+`[[Get]]`, `root` and `op` first and then in the order of the row, so a getter runs once;
+one that throws makes the request `invalid_argument` and its own exception is discarded.
+`root` is any integer below `FIRST_NODE_ID` (65,536), the startup root or a `<Window>`
+root, and anything else is `invalid_root`; whether that window is open is native's
+question. The four flags are booleans, and `files` and `folders` cannot both be false.
+`types` is a genuine array with the captured `Array.prototype`, never a proxy; past 64
+entries (`MAX_DIALOG_TYPES`) it is `too_large` before any element is read, and a hole
+reads as `undefined`, which is refused. Each type is a file extension of 1 to 32 ASCII
+bytes matching `[A-Za-z0-9][A-Za-z0-9_+-]*`: no dot, so `".png"` is `invalid_argument`.
+`message` is at most 4,096 bytes without NUL, `buttonLabel` 1 to 256 bytes without CR, LF
+or NUL, and `defaultName` 1 to 255 bytes, not starting with `.` and without `/` or NUL.
+Every string must be well formed; its UTF-16 length is checked against its cap before it
+is converted, and its exact UTF-8 length after. Over a cap is `too_large`, any other
+rule `invalid_argument`. These are `dekto_core::files`' limits and
+`DialogRequest::validate`'s rules. A refused request reserves nothing, and the session
+goes on; heap exhaustion while decoding stops it, as for every service.
+
+**Submission.** An admitted request reserves the dialog reply and its Promise resolvers,
+then the engine emits `Output::DialogRequest { command, reply }` through the output sink,
+synchronously, in admission order. `command` is a `DialogCommand { id, request }`: a
+native identity that never reaches JS and never wraps, and the validated
+`dekto_core::files::DialogRequest`. The sink try-submits it to the native FIFO shared with
+commits, alerts, clipboard and linking, so the panel shows after every earlier commit
+applied, and completes `reply` with `Err(HostApiError::Submission)` when the FIFO refuses
+it. `reply` (`DialogReply`) completes without a `Handle` and wakes JS itself; it holds
+owned transport state only. It refuses a stale or second completion (`Token`), an answer
+of the other panel (`Kind`), and more picks than the request allows (one without
+`multiple`, else 256, `MAX_PICKED_FILES`) or picks over 256 KiB of names and paths
+(`TooLarge`), and the request stays pending.
+
+**Settlement** happens in a later native turn, after the current task and its microtasks.
+The dialog slot is released before the Promise settles, so a reaction can open the next
+dialog. A service error rejects with an `Error` whose `message` and `code` are own
+enumerable data properties, built as every service's (the rquickjs `message` setter
+caveat included): `submission`, `unavailable`, `busy` (another native sheet is up),
+`window_closed` (the window closed, or the app quit, while the panel was up),
+`permission_denied` (the packager turned `file_dialogs` off), `invalid_root` and the
+other catalogue codes. Fatal, shutdown and heap exhaustion clear the resolvers and any
+reply waiting for JS without running JS, as for the other services.
+
+A runner that shows no panel completes every request `unavailable` at once; that is the
+answer of the `dekto-runner` session until its dialog controller is wired. The wire is
+unchanged: a dialog emits no batch, op or event.
 
 ## Heap exhaustion
 

@@ -174,6 +174,7 @@
     applyUpdate: session.applyUpdate,
     setColorScheme: session.setColorScheme,
     storage: session.storage,
+    dialog: session.dialog,
     modules,
     module: session.module,
     listenModules(listener) {

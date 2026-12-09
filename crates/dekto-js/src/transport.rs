@@ -29,6 +29,7 @@ pub(super) struct Inbox {
     pub(super) alerts: Arc<AlertSlot>,
     pub(super) clipboard: Arc<ClipboardSlot>,
     pub(super) linking: Arc<LinkSlot>,
+    pub(super) dialog: Arc<DialogSlot>,
     pub(super) environment: EnvironmentSlot,
     pub(super) updates: crate::UpdateFeed,
     /// Native module replies, which any thread completes.
@@ -313,6 +314,39 @@ impl Service for Link {
     }
 }
 
+/// Open and save dialogs: completed through a [`DialogReply`] endpoint.
+pub struct Dialog;
+
+impl Service for Dialog {
+    type Id = dekto_core::files::DialogRequestId;
+
+    /// The panel the request asked for, which its completion must answer.
+    type Operation = dekto_core::files::DialogKind;
+
+    type Outcome = Result<dekto_core::files::DialogResult, dekto_core::HostApiError>;
+
+    type Rejection = dekto_core::HostApiReplyError;
+
+    const STALE: Self::Rejection = dekto_core::HostApiReplyError::Token;
+
+    // The endpoint is used without a `Handle`, so the slot must wake JS.
+    const WAKES: bool = true;
+
+    const NAME: &'static str = "Dialog";
+
+    // The native backend is told: an answer of the other panel, or more picks than the
+    // request allows, is its own bug.
+    fn admit(
+        kind: &dekto_core::files::DialogKind,
+        outcome: &mut Self::Outcome,
+    ) -> Result<(), Self::Rejection> {
+        match outcome {
+            Ok(result) => result.validate(kind),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
 struct Pending<S: Service> {
     id: S::Id,
     operation: S::Operation,
@@ -347,6 +381,8 @@ pub(super) type AlertSlot = ReplySlot<Alert>;
 pub(super) type ClipboardSlot = ReplySlot<Clipboard>;
 
 pub(super) type LinkSlot = ReplySlot<Link>;
+
+pub(super) type DialogSlot = ReplySlot<Dialog>;
 
 impl<S: Service> Default for ReplySlot<S> {
     fn default() -> Self {
@@ -442,6 +478,10 @@ pub type ClipboardReply = Reply<Clipboard>;
 /// `Result<LinkResult, HostApiError>`.
 pub type LinkReply = Reply<Link>;
 
+/// Completion endpoint of one admitted open or save dialog. `complete` takes a
+/// `Result<DialogResult, HostApiError>`.
+pub type DialogReply = Reply<Dialog>;
+
 impl<S: Service> Clone for Reply<S> {
     fn clone(&self) -> Self {
         Self {
@@ -453,7 +493,8 @@ impl<S: Service> Clone for Reply<S> {
 
 impl<S: Service> std::fmt::Debug for Reply<S> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Prints `ClipboardReply { .. }` and `LinkReply { .. }`, the alias names hosts use.
+        // Prints `ClipboardReply { .. }`, `LinkReply { .. }` and `DialogReply { .. }`, the
+        // alias names hosts use.
         formatter.write_str(S::NAME)?;
         formatter
             .debug_struct("Reply")
@@ -486,6 +527,7 @@ impl Inbox {
             alerts: Arc::default(),
             clipboard: Arc::default(),
             linking: Arc::default(),
+            dialog: Arc::default(),
             environment: EnvironmentSlot::default(),
             updates,
             modules: Arc::default(),
@@ -500,6 +542,7 @@ impl Inbox {
             alerts: Arc::default(),
             clipboard: Arc::default(),
             linking: Arc::default(),
+            dialog: Arc::default(),
             environment: EnvironmentSlot::default(),
             updates: crate::UpdateFeed::default(),
             modules: Arc::default(),
@@ -562,6 +605,7 @@ impl Inbox {
             || self.alerts.ready()?
             || self.clipboard.ready()?
             || self.linking.ready()?
+            || self.dialog.ready()?
             || self.modules.ready()
             || self.http.ready()
         {
@@ -807,6 +851,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.alerts.connect(&sender)?;
     inbox.clipboard.connect(&sender)?;
     inbox.linking.connect(&sender)?;
+    inbox.dialog.connect(&sender)?;
     inbox.modules.connect(&sender);
     inbox.http.connect(&sender);
     let thread_inbox = inbox.clone();

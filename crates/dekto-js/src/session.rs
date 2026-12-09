@@ -16,15 +16,15 @@ pub(super) enum Phase {
     },
 }
 /// The resolve and reject functions of one pending Promise that a host request
-/// returned: an alert, a clipboard or linking request, a native module call or an
-/// HTTP request.
+/// returned: an alert, a clipboard, linking or dialog request, a native module call or
+/// an HTTP request.
 struct PromiseResolvers {
     resolve: super::Persistent<super::Function<'static>>,
     reject: super::Persistent<super::Function<'static>>,
 }
 
 /// The resolvers of the one request a service allows in flight at a time (alert,
-/// clipboard, linking). Admission inserts the pair, and only consuming a reliable
+/// clipboard, linking, dialog). Admission inserts the pair, and only consuming a reliable
 /// result removes it. Keep this invariant local rather than translating a missing
 /// resolver into an unrelated engine error.
 #[derive(Default)]
@@ -67,6 +67,9 @@ pub(super) struct Session {
     next_clipboard: super::Cell<Option<dekto_core::ClipboardRequestId>>,
     next_link: super::Cell<Option<dekto_core::LinkRequestId>>,
     next_alert: super::Cell<Option<dekto_core::AlertRequestId>>,
+    dialog_slot: Arc<super::transport::DialogSlot>,
+    dialog_resolvers: PendingResolvers,
+    next_dialog: super::Cell<Option<dekto_core::files::DialogRequestId>>,
     module_lane: Arc<crate::module::Lane>,
     module_resolvers: module_calls::CallResolvers,
     next_call: super::Cell<Option<crate::module::CallId>>,
@@ -96,6 +99,9 @@ impl Session {
             next_link: super::Cell::new(Some(dekto_core::LinkRequestId::FIRST)),
             alert_resolvers: PendingResolvers::default(),
             next_alert: super::Cell::new(Some(dekto_core::AlertRequestId::FIRST)),
+            dialog_slot: Arc::default(),
+            dialog_resolvers: PendingResolvers::default(),
+            next_dialog: super::Cell::new(Some(dekto_core::files::DialogRequestId::FIRST)),
             module_lane: Arc::default(),
             module_resolvers: module_calls::CallResolvers::default(),
             next_call: super::Cell::new(Some(crate::module::CallId::FIRST)),
@@ -113,6 +119,12 @@ impl Session {
     ) -> Self {
         self.clipboard_slot = clipboard;
         self.linking_slot = linking;
+        self
+    }
+
+    /// Dialog replies arrive in `dialog`.
+    pub(super) fn with_dialogs(mut self, dialog: Arc<super::transport::DialogSlot>) -> Self {
+        self.dialog_slot = dialog;
         self
     }
 
@@ -276,6 +288,8 @@ impl Session {
         self.linking_slot.clear();
         self.alert_resolvers.clear();
         self.alert_slot.clear();
+        self.dialog_resolvers.clear();
+        self.dialog_slot.clear();
         self.module_resolvers.clear();
         self.module_lane.close();
         self.http.clear();
@@ -525,6 +539,8 @@ pub(super) struct ServiceKeys {
     /// A storage request's `keys` and `values`.
     storage_keys: super::Persistent<rquickjs::Atom<'static>>,
     storage_values: super::Persistent<rquickjs::Atom<'static>>,
+    /// A dialog request's option names.
+    dialog: dialog_request::Keys,
     /// The prototypes a module argument's arrays and objects must have.
     array_prototype: super::Persistent<super::Object<'static>>,
     object_prototype: super::Persistent<super::Object<'static>>,
@@ -567,6 +583,7 @@ impl ServiceKeys {
                 ctx,
                 rquickjs::Atom::from_str(ctx.clone(), "values")?,
             ),
+            dialog: dialog_request::Keys::new(ctx)?,
             array_prototype: super::Persistent::save(
                 ctx,
                 ctx.eval::<super::Object, _>("Array.prototype")?,
@@ -908,6 +925,13 @@ impl Session {
 }
 
 pub(crate) mod color_scheme;
+
+pub(crate) mod dialog;
+
+mod dialog_request;
+
+#[cfg(test)]
+mod dialog_tests;
 
 pub(crate) mod http_calls;
 
