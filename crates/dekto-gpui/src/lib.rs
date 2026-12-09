@@ -63,6 +63,7 @@ mod appearance;
 mod appkit;
 mod application;
 mod clipboard;
+mod commit;
 mod dropped_files;
 #[cfg_attr(
     not(any(test, feature = "test-support")),
