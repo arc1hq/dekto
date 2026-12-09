@@ -44,7 +44,7 @@
 ///     }
 /// }
 ///
-/// use dekto_module::{Finite, Map, Native, Path, Value};
+/// use dekto_module::{Map, Native, Path, Value};
 ///
 /// let mut members = Map::new();
 /// members.insert("encoding".to_owned(), Value::String("utf8".to_owned()))?;
