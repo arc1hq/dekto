@@ -94,10 +94,17 @@ input has since been destroyed changes nothing.
 ## Window menu
 
 Minimize and Zoom use window listeners and `PlatformEffects`, so tests never call
-GPUI's unimplemented test-platform methods. Close Window removes the window; the
-last-window observer then quits through `application::Exit`, including the alert
-sheet teardown. Close Window is withdrawn while a Dekto sheet is presented
-([sheet](sheet.md#close-window-gate)).
+GPUI's unimplemented test-platform methods. Close Window goes to the key window's
+`Surface`. In the main window it removes the window, and the main-window observer then
+quits through `application::Exit`, including the alert sheet teardown. In a window the
+bundle opened beside it, it asks `windows::close_requested`: while the session runs JS it
+posts `request_close` on the window's root (or does nothing for a window opened with
+`closable: false`), and once the session failed, stopped or was replaced it removes the
+window natively, which never quits ([window](window.md#several-windows)). Close Window is
+withdrawn in a window while a Dekto sheet is presented in it
+([sheet](sheet.md#close-window-gate)), and in every window while the session's alert is
+up. Custom commands keep posting `menu_select` on the main root whichever window is key;
+apps read `useIsKeyWindow()` to act on the front window.
 
 ## Native-sheet gate
 

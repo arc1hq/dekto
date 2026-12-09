@@ -1,6 +1,7 @@
 # Alert
 
-`Alert` shows a native AppKit alert as a window-modal sheet on the app's one window,
+`Alert` shows a native AppKit alert as a window-modal sheet on the app's main window
+(a window the bundle opens beside it never carries one; [window](window.md#several-windows)),
 through GPUI's `Window::prompt`. The JS facade is `packages/dekto/src/alert.ts`
 (`Alert`), the command queue `dekto_gpui::transport` (`Handle::alert_blocking`,
 `Command`), the per-window controller `dekto_gpui::prompt::Controller`, and quit and
@@ -67,6 +68,8 @@ with no `cancel` button stays open on Escape. Return answers the first button.
 While an alert or the About sheet is up, the shared `alert_open` flag withdraws menu
 items ([menu bar](menu-bar.md#native-sheet-gate)) and AppKit owns the red close button
 ([sheet](sheet.md#close-button)).
+The alert controller is the session's, so while an alert is up Close Window is withdrawn
+in every window of the session, not only the main one.
 
 ## Answers
 

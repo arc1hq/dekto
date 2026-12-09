@@ -172,8 +172,9 @@ function sessionWindows(host: Host): Windows {
       };
     });
     const batch = opens.concat(ops, windows.closes);
-    // Native orders each window it opens to the front, so the last one becomes key and
-    // native posts `window_key` for it; the hooks follow at once, after the commit.
+    // Native orders each window it opens to the front, so the last one becomes key; native
+    // counts it key from its open too and posts no `window_key` for it. The hooks follow
+    // at once, after the commit.
     for (const instance of windows.opening)
       promote(windows, instance.container);
     if (windows.opening.length) queueMicrotask(notifyKey);

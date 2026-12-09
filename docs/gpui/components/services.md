@@ -21,15 +21,18 @@ startup. Bounds and appearance observers share a 100 ms minimum publication inte
 sample. Movement alone sends nothing; device scale changes do publish. An invalid later
 sample keeps the last good value and is reported once per invalid episode. Revision
 exhaustion is reported once and keeps the final snapshot. Window close and a fatal
-apply cancel the observers and timers. The titlebar fields (height and leading space)
-are in [window](window.md#titlebar).
+apply cancel the observers and timers. Each window the bundle opens beside the main one
+has its own controller under its own root, with its own revisions, and publishes
+through the main window's callback ([window](window.md#several-windows)). The titlebar
+fields (height and leading space) are in [window](window.md#titlebar).
 
 `RunHooks::environment` receives owned later snapshots outside rendering, and the
 runner forwards them to `dekto_js::Handle::environment`. A single retained value
 bridges the initial capture and engine attachment: after spawn the runner flushes it
 without overwriting a newer pre-attachment sample with the startup one. Later
-publications replace the engine's independent latest slot. Legacy `run` keeps its ready
-callback signature and discards the initial snapshot.
+publications replace the engine's independent latest slot. Windows beside the main one
+open only after the engine is attached, so their samples are always forwarded directly.
+Legacy `run` keeps its ready callback signature and discards the initial snapshot.
 
 ## Clipboard
 

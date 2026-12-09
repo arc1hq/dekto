@@ -28,7 +28,8 @@ impl Titlebar {
     /// Returns [`RunError::Titlebar`] for non-finite or out-of-range heights.
     pub fn validate(self) -> Result<(), RunError> {
         if let Self::Transparent { height } = self
-            && (!height.is_finite() || !(28.0..=96.0).contains(&height))
+            && !(dekto_core::MIN_TRANSPARENT_TITLEBAR..=dekto_core::MAX_TRANSPARENT_TITLEBAR)
+                .contains(&f64::from(height))
         {
             return Err(RunError::Titlebar);
         }
