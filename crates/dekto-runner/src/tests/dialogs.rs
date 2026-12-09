@@ -7,6 +7,7 @@
 //! without reaching it.
 use super::{TestResult, stage::Stage};
 use crate::Outcome;
+use std::sync::Arc;
 
 /// Asks for a save panel on `root` and logs `code <code>` or `resolved <result>`, then
 /// `answered`.
@@ -110,6 +111,27 @@ fn a_dialog_queued_before_its_session_failed_completes_stopped() -> TestResult {
     stage.wait_still(failed, "exception: late (rejection false)");
     stage.wait(failed, "log: answered");
     assert_eq!(answers(&stage, failed), ["code stopped"]);
+    assert_eq!(stage.quit(), Outcome::Success);
+    Ok(())
+}
+
+#[test]
+fn the_window_shares_the_file_table_its_runner_session_keeps() -> TestResult {
+    let mut stage = Stage::open()?;
+    let session = stage.load("__dekto.commit({version:__dekto.startup.version,ops:[]});");
+    stage.wait(session, "applied");
+    let files = stage
+        .sessions
+        .borrow()
+        .current
+        .as_ref()
+        .expect("a running session")
+        .borrow()
+        .files
+        .clone();
+    // The runner session's table, this clone and the window's: picks are admitted to the
+    // table the runner can read.
+    assert_eq!(Arc::strong_count(&files), 3);
     assert_eq!(stage.quit(), Outcome::Success);
     Ok(())
 }
