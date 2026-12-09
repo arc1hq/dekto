@@ -285,7 +285,13 @@ interface ChildLinks {
 }
 export interface RootNode extends Children {
   type: "Root";
-  id: number;
+  /**
+   * A native root's ID, or null for a `<Window>` root that no commit has named yet:
+   * it gets its ID from `identify` at the commit that first names it, so a render that
+   * never commits takes none.
+   */
+  id: number | null;
+  identify?: () => number;
 }
 /** Normalized wire styles of an element, kept to diff against the next props. */
 interface Styles {
@@ -582,9 +588,12 @@ export function makeRaw(text: string): RawNode {
   };
 }
 export function nativeId(instance: Node): number {
-  if (instance.id === null)
-    throw new Error("Dekto internal invariant: native node has no identity");
-  return instance.id;
+  if (instance.id !== null) return instance.id;
+  if (instance.type === "Root" && instance.identify) {
+    instance.id = instance.identify();
+    return instance.id;
+  }
+  throw new Error("Dekto internal invariant: native node has no identity");
 }
 export function unlink(child: ChildNode): void {
   const parent = child.parent;

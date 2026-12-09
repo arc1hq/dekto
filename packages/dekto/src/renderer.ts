@@ -120,6 +120,12 @@ function session(host: Host) {
   let stopped = false;
   const priority = { current: NoEventPriority };
   let nextMenuToken = 0;
+  const allocateMenuToken = () => {
+    if (!Number.isSafeInteger(nextMenuToken))
+      throw new Error("Menu token space exhausted; restart runtime");
+    return nextMenuToken++;
+  };
+  // Each root's declarations by root ID: startup roots here, `<Window>` roots while open.
   const declarations = new Map<
     number,
     ReturnType<typeof createWindowDeclarations>
@@ -171,8 +177,9 @@ function session(host: Host) {
     fatal,
     event(event) {
       if (stopped) return;
-      if (event.kind === "menu_select") {
-        const handler = declarations.get(event.node)?.handler(event.item);
+      const declaration = declarations.get(event.node);
+      if (declaration || event.kind === "menu_select") {
+        const handler = declaration?.route(event);
         if (handler)
           dispatchAtPriority(event.priority, priority, handler, (callback) =>
             reconciler.flushSyncFromReconciler(callback),
@@ -208,18 +215,14 @@ function session(host: Host) {
   function makeRoot(rootId: number) {
     if (!host.startup.roots.includes(rootId))
       throw new Error(`Unknown native root ${rootId}`);
-    const declaration = createWindowDeclarations(rootId, () => {
-      if (!Number.isSafeInteger(nextMenuToken))
-        throw new Error("Menu token space exhausted; restart runtime");
-      return nextMenuToken++;
-    });
-    declarations.set(rootId, declaration);
     const container: RootNode = {
       type: "Root",
       id: rootId,
       first: null,
       last: null,
     };
+    const declaration = createWindowDeclarations(container, allocateMenuToken);
+    declarations.set(rootId, declaration);
     const portal: RootPortal = (children) =>
       reconciler.createPortal(children, container, null);
     const report: OnError = (error, info) => {
@@ -278,6 +281,14 @@ function session(host: Host) {
     };
   }
   return {
+    /** What `<Window>` needs of the session; nothing here runs until one renders. */
+    windows: {
+      declarations,
+      emitter,
+      allocateMenuToken,
+      portal: (children: ReactNode, container: RootNode) =>
+        reconciler.createPortal(children, container, null),
+    },
     dispatchServiceCallback(callback: () => void): void {
       if (stopped) throw new Error("Dekto session stopped; restart runtime");
       let failed = false;
@@ -319,6 +330,9 @@ export function render(element: ReactNode): void {
     throw new Error("Dekto startup has no native roots");
   createRoot(rootId).render(element);
 }
+
+/** The running session's services for `<Window>`, or undefined before any root. */
+export const windowHost = () => current?.windows;
 
 /** Runs service callbacks with the same discrete priority and commit flush as input. */
 export function dispatchServiceCallback(callback: () => void): void {

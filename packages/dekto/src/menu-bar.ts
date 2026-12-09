@@ -10,9 +10,11 @@ import {
   type MenuModifier,
   type MenuRole,
   type MenuShortcut,
+  type Event as NativeEvent,
   type Op,
   type WindowDeclaration,
 } from "./protocol.js";
+import { nativeId, type RootNode } from "./shadow-tree.js";
 import { cutText, utf8Length, wellFormed } from "./wire-text.js";
 
 /** A custom command, native role, separator, or nested menu. IDs are application metadata. */
@@ -55,8 +57,14 @@ function owners<T>(sent: string): Owners<T> {
   return { entries: new Map(), sent, tokens: [], warned: false };
 }
 
-/** Root-local commit storage; hooks only publish through insertion effects. */
-export function createWindowDeclarations(root: number, allocate: () => number) {
+/**
+ * Root-local commit storage; hooks only publish through insertion effects. The ops
+ * name `container`'s ID, which a `<Window>` root gets at the commit that first names it.
+ */
+export function createWindowDeclarations(
+  container: RootNode,
+  allocate: () => number,
+) {
   const menu = owners<MenuBar>("null");
   const window = owners<WindowDeclaration>("");
   let handlers = new Map<number, () => void>();
@@ -93,7 +101,9 @@ export function createWindowDeclarations(root: number, allocate: () => number) {
   return {
     menu: menuBinding,
     title: titleBinding,
-    handler: (token: number) => handlers.get(token),
+    /** The handler an event posted on this root asks for: a menu item's `onSelect`. */
+    route: (event: NativeEvent): (() => void) | undefined =>
+      event.kind === "menu_select" ? handlers.get(event.item) : undefined,
     flush(ops: Op[]) {
       if (!dirty) return;
       dirty = false;
@@ -125,7 +135,7 @@ export function createWindowDeclarations(root: number, allocate: () => number) {
             }
           }
         }
-        ops.push({ op: "menu_bar", root, menu: value });
+        ops.push({ op: "menu_bar", root: nativeId(container), menu: value });
       }
       handlers = new Map();
       active?.handlers.forEach((handler, index) => {
@@ -143,7 +153,7 @@ export function createWindowDeclarations(root: number, allocate: () => number) {
       const titleCanonical = JSON.stringify(title);
       if (titleCanonical !== window.sent) {
         window.sent = titleCanonical;
-        ops.push({ op: "window", root, ...title });
+        ops.push({ op: "window", root: nativeId(container), ...title });
       }
     },
   };

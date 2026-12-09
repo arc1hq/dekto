@@ -204,3 +204,4 @@ export {
   Updates,
   useUpdateStatus,
 } from "./updates.js";
+export { Window, type WindowProps } from "./window.js";

@@ -63,6 +63,7 @@ const VALUES = [
   "useWindowDimensions",
   "useWindowTitle",
   "View",
+  "Window",
 ];
 
 /** Prop, handle, payload and error types the package itself declares. */
@@ -168,6 +169,7 @@ const TYPES = [
   "UpdateStatus",
   "ViewProps",
   "ViewStyle",
+  "WindowProps",
 ];
 
 /**

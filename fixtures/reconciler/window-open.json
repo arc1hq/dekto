@@ -1,0 +1,312 @@
+{
+  "scenario": "window-open",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "open_window",
+          "root": 1,
+          "window": {
+            "width": 480,
+            "height": 360,
+            "min_width": 320,
+            "min_height": 240
+          }
+        },
+        {
+          "op": "open_window",
+          "root": 2,
+          "window": {
+            "width": 240,
+            "height": 400,
+            "resizable": false,
+            "titlebar": {
+              "transparent": {
+                "height": 40
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255]
+              },
+              "accessibility": {
+                "role": "dialog",
+                "label": "Dialog"
+              },
+              "layer": {
+                "modal": {
+                  "animation": "none",
+                  "open": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "in a modal"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 1,
+          "child": 65536
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "raw": "content"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65540,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 1,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "raw": "content"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65542,
+          "child": 65543
+        },
+        {
+          "op": "append",
+          "parent": 2,
+          "child": 65542
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65546,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65547,
+          "kind": {
+            "raw": "main"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65546,
+          "child": 65547
+        },
+        {
+          "op": "append",
+          "parent": 65545,
+          "child": 65546
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65545
+        },
+        {
+          "op": "menu_bar",
+          "root": 0,
+          "menu": {
+            "app_items": [
+              {
+                "item": 0,
+                "label": "From a window",
+                "checked": false,
+                "disabled": false
+              }
+            ],
+            "menus": []
+          }
+        },
+        {
+          "op": "window",
+          "root": 1,
+          "title": "editor",
+          "edited": true
+        },
+        {
+          "op": "window",
+          "root": 2,
+          "title": "palette",
+          "edited": false
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 1,
+          "child": 65539
+        },
+        {
+          "op": "destroy",
+          "id": 65539
+        },
+        {
+          "op": "remove",
+          "parent": 1,
+          "child": 65536
+        },
+        {
+          "op": "destroy",
+          "id": 65536
+        },
+        {
+          "op": "menu_bar",
+          "root": 0,
+          "menu": null
+        },
+        {
+          "op": "close_window",
+          "root": 1
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65545
+        },
+        {
+          "op": "destroy",
+          "id": 65545
+        },
+        {
+          "op": "remove",
+          "parent": 2,
+          "child": 65542
+        },
+        {
+          "op": "destroy",
+          "id": 65542
+        },
+        {
+          "op": "create",
+          "id": 65548,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65549,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65550,
+          "kind": {
+            "raw": "main"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65549,
+          "child": 65550
+        },
+        {
+          "op": "append",
+          "parent": 65548,
+          "child": 65549
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65548
+        },
+        {
+          "op": "close_window",
+          "root": 2
+        }
+      ]
+    }
+  ]
+}

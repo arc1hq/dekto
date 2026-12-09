@@ -182,6 +182,7 @@ export const BUDGET_NAMES = [
   "toolbar",
   "toolbarApp",
   "updatesFacade",
+  "window",
   "windowHooks",
 ] as const;
 

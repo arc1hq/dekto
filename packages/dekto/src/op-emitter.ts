@@ -1338,7 +1338,7 @@ export function createEmitter(
         ops.push({ op: "scroll_list", id: nativeId(instance), ...command });
     }
     pendingScrolls.clear();
-    const batch = ops;
+    const batch = api.enclose ? api.enclose(ops) : ops;
     ops = [];
     if (!isStopped() && batch.length) {
       try {
@@ -1356,7 +1356,7 @@ export function createEmitter(
       }
     }
   }
-  return {
+  const api = {
     live,
     sliding,
     place,
@@ -1364,6 +1364,11 @@ export function createEmitter(
     visibility,
     update,
     flush,
+    /**
+     * Set by `<Window>` when it is first used: makes the batch of a commit out of its
+     * ops, so window opens can go first and closes last. Absent, the batch is the ops.
+     */
+    enclose: null as ((ops: Op[]) => Op[]) | null,
     updateText(instance: RawNode, value: string): void {
       // Before anything changes, so a boundary above catches a refusal: this commit's
       // other changes go out without this text, then the fallback's commit.
@@ -1373,4 +1378,5 @@ export function createEmitter(
         ops.push({ op: "text", id: nativeId(instance), text });
     },
   };
+  return api;
 }
