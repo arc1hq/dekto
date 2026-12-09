@@ -139,7 +139,8 @@ types and never the value: `argument 0: expected a number, found a string`. `len
 pub trait Module: Send + 'static {
     fn name(&self) -> &'static str;
     fn version(&self) -> u32;
-    fn functions(&self) -> &'static [&'static str];
+    fn functions(&self) -> &[&'static str];
+    fn types(&self) -> Option<&ModuleTypes> { None }
     fn call(&mut self, function: &str, arguments: Arguments, context: &Context)
         -> Result<Value, ModuleError>;
 }
@@ -150,15 +151,40 @@ A module is `Send + 'static` because it moves to a thread of its own, and `call`
 `modules` and update packages compare against their minimum; a module registered at
 version 0 serves none of them, since every minimum is at least 1.
 
+`functions` may lend a list the module owns; the runner copies it once, when it registers
+the module. A module that returns a `&'static [&'static str]` compiles unchanged. `types`
+is `None` for a module that decodes its own `Arguments`. A typed module returns what it
+declares: each function's parameters and result, its events, and the records and enums
+they refer to, with its functions exactly `functions()` in the same order.
+
 ### Names
 
 Module, function and event names are an ASCII letter, then ASCII letters, digits and `_`,
-1 to `MAX_NAME_BYTES` bytes (`validate_name`). Names compare byte for byte, so `files` and
-`Files` are two names. `check_registry` refuses more than `MAX_MODULES` modules, a module
-that lists more than `MAX_FUNCTIONS` functions, a name that breaks the rule, a module name
-used twice and a function listed twice in one module. Two modules may share a function
-name. `dekto_runner::main` runs the check before it reads the command line; an invalid
-registry prints `[fatal]` and the `RegistryError` and exits 1 before any window opens.
+1 to `MAX_NAME_BYTES` bytes (`validate_name`). A typed module's parameter names, record and
+enum names and record keys follow the same rule. Names compare byte for byte, so `files`
+and `Files` are two names. `check_registry` refuses more than `MAX_MODULES` modules, a
+module that lists more than `MAX_FUNCTIONS` functions, a name that breaks the rule, a module
+name used twice and a function listed twice in one module. Two modules may share a function
+name.
+
+For a typed module `check_registry` also refuses:
+
+- declared functions that are not exactly `functions()`, in the same order;
+- a function with more than `MAX_PARAMETERS` parameters, and more than `MAX_EVENTS` events;
+- more than `MAX_TYPE_NODES` type nodes. Every inline type of a parameter, result, event or
+  record field counts one, so `Option<Vec<u32>>` is three; every record field and every
+  enum text counts one more;
+- a parameter declared twice in one function, an event twice in one module and a key twice
+  in one record;
+- two distinct Rust types defined under one name;
+- an enum text that is empty, over `MAX_NAME_BYTES` bytes or holds a control character,
+  and a text listed twice in one enum. Enum texts need not follow the name rule, so
+  `"top-left"` is a valid text.
+
+Each kind of name has its own scope: a function and an event may share a name, and so may
+parameters of different functions. `dekto_runner::main` runs the check before it reads the
+command line; an invalid registry prints `[fatal]` and the `RegistryError` and exits 1
+before any window opens.
 
 ### `ModuleError`
 

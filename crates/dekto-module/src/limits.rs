@@ -60,15 +60,19 @@ pub const MAX_ERROR_MESSAGE_BYTES: usize = 4096;
 /// [`INVALID_ERROR_CODE`](crate::INVALID_ERROR_CODE).
 pub const MAX_ERROR_CODE_BYTES: usize = 64;
 
-/// Most parameters one typed function may declare.
+/// Most parameters one typed function may declare;
+/// [`check_registry`](crate::check_registry) refuses a module with a function that declares
+/// more.
 pub const MAX_PARAMETERS: usize = 8;
 
-/// Most events one typed module may declare.
+/// Most events one typed module may declare; [`check_registry`](crate::check_registry)
+/// refuses a module that declares more.
 pub const MAX_EVENTS: usize = 64;
 
 /// Most type nodes one typed module's declarations may hold: every inline
 /// [`Type`](crate::Type) in its function signatures, events and definitions counts one,
 /// and so does every record field and every enum text.
+/// [`check_registry`](crate::check_registry) refuses a module whose declarations hold more.
 pub const MAX_TYPE_NODES: usize = 1024;
 
 /// The largest integer a typed `i64`, `u64`, `isize` or `usize` parameter or result may

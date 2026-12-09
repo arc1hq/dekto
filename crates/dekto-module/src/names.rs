@@ -4,8 +4,11 @@ use std::collections::HashSet;
 
 use thiserror::Error;
 
-use crate::limits::{MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES};
+use crate::limits::{
+    MAX_EVENTS, MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_TYPE_NODES,
+};
 use crate::module::Module;
+use crate::types::{DefinitionKind, ModuleTypes, Type};
 
 /// Checks that `name` is a valid module, function or event name: an ASCII letter, then
 /// ASCII letters, digits and underscores, 1 to [`MAX_NAME_BYTES`] bytes in all.
@@ -57,20 +60,83 @@ pub enum NameError {
     },
 }
 
-/// Checks the modules one runner registers: at most [`MAX_MODULES`] of them, each with a
-/// valid, distinct name, and each with at most [`MAX_FUNCTIONS`] valid function names that
-/// are distinct within it.
+/// Checks that `text` is a valid enum text: 1 to [`MAX_NAME_BYTES`] bytes of UTF-8 with no
+/// control character.
+fn validate_enum_text(text: &str) -> Result<(), EnumTextError> {
+    if text.is_empty() {
+        return Err(EnumTextError::Empty);
+    }
+    if text.len() > MAX_NAME_BYTES {
+        return Err(EnumTextError::TooLong { bytes: text.len() });
+    }
+    match text
+        .char_indices()
+        .find(|(_, character)| character.is_control())
+    {
+        Some((index, _)) => Err(EnumTextError::ControlCharacter { index }),
+        None => Ok(()),
+    }
+}
+
+/// Why [`check_registry`] refused one text of a typed module's enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum EnumTextError {
+    /// The text is empty.
+    #[error("text is empty")]
+    Empty,
+    /// The text is over [`MAX_NAME_BYTES`] bytes.
+    #[error("text is {bytes} bytes; the limit is {MAX_NAME_BYTES}")]
+    TooLong {
+        /// The text's length in bytes.
+        bytes: usize,
+    },
+    /// The text holds a control character.
+    #[error("text has a control character at byte {index}")]
+    ControlCharacter {
+        /// The byte offset of the first one.
+        index: usize,
+    },
+}
+
+/// Checks the modules one runner registers. It refuses:
+///
+/// - more than [`MAX_MODULES`] modules, a module name that breaks the name rule
+///   ([`validate_name`]) and a module name used twice;
+/// - a module that lists more than [`MAX_FUNCTIONS`] functions, a function name that breaks
+///   the rule and a function listed twice in one module.
+///
+/// For a typed module, one whose [`Module::types`] is `Some`, it also refuses:
+///
+/// - declared functions that are not exactly the listed ones, in the same order;
+/// - a function with more than [`MAX_PARAMETERS`] parameters, and more than [`MAX_EVENTS`]
+///   events;
+/// - more than [`MAX_TYPE_NODES`] type nodes, counted as every inline [`Type`] of every
+///   parameter, result, event payload and record field counting one (so `Option<Vec<u32>>`
+///   is three), plus one per record field and one per enum text; a definition itself and
+///   a [`Type::Ref`]'s target count nothing more;
+/// - a parameter, event, definition or record field name that breaks the name rule, and a
+///   parameter declared twice in one function, an event twice in one module or a field
+///   twice in one record;
+/// - two distinct Rust types defined under one name ([`ModuleTypes::clash`]);
+/// - an enum text that is empty, over [`MAX_NAME_BYTES`] bytes or holds a control
+///   character, and a text listed twice in one enum.
+///
+/// Each kind of name has its own scope: a function, an event and a definition may share a
+/// name, and so may parameters of different functions or fields of different records.
 /// Names compare byte for byte, so `files` and `Files` are distinct. It runs in time linear
-/// in the number of modules and functions.
+/// in the number of modules and their declarations.
 ///
 /// # Errors
 ///
-/// The first problem found, in registration order, as a [`RegistryError`].
+/// The first problem found, in registration order, as a [`RegistryError`]. Within one
+/// typed module the counts are checked before the names.
 pub fn check_registry<'module>(
     modules: impl IntoIterator<Item = &'module dyn Module>,
 ) -> Result<(), RegistryError> {
     let mut module_names = HashSet::new();
-    let mut function_names = HashSet::new();
+    // The names of one scope at a time: one module's functions or events, one function's
+    // parameters, one record's fields or one enum's texts.
+    let mut scope = HashSet::new();
     for module in modules {
         if module_names.len() == MAX_MODULES {
             return Err(RegistryError::TooManyModules { limit: MAX_MODULES });
@@ -89,22 +155,238 @@ pub fn check_registry<'module>(
                 limit: MAX_FUNCTIONS,
             });
         }
-        function_names.clear();
+        scope.clear();
         for &function in module.functions() {
             validate_name(function).map_err(|error| RegistryError::FunctionName {
                 module: name,
                 function,
                 error,
             })?;
-            if !function_names.insert(function) {
+            if !scope.insert(function) {
                 return Err(RegistryError::DuplicateFunction {
                     module: name,
                     function,
                 });
             }
         }
+        if let Some(types) = module.types() {
+            check_types(name, module.functions(), types, &mut scope)?;
+        }
     }
     Ok(())
+}
+
+/// The typed-module part of [`check_registry`] for module `module`, whose listed functions
+/// are `functions` and have passed the name checks already.
+fn check_types(
+    module: &'static str,
+    functions: &[&'static str],
+    types: &ModuleTypes,
+    scope: &mut HashSet<&'static str>,
+) -> Result<(), RegistryError> {
+    let declared = types.functions();
+    if declared.len() != functions.len()
+        || declared
+            .iter()
+            .zip(functions)
+            .any(|(function, &listed)| function.name != listed)
+    {
+        return Err(RegistryError::FunctionTypesMismatch { module });
+    }
+    if let Some(function) = declared
+        .iter()
+        .find(|function| function.parameters.len() > MAX_PARAMETERS)
+    {
+        return Err(RegistryError::TooManyParameters {
+            module,
+            function: function.name,
+            limit: MAX_PARAMETERS,
+        });
+    }
+    if types.events().len() > MAX_EVENTS {
+        return Err(RegistryError::TooManyEvents {
+            module,
+            limit: MAX_EVENTS,
+        });
+    }
+    if !within_type_node_limit(types) {
+        return Err(RegistryError::TooManyTypeNodes {
+            module,
+            limit: MAX_TYPE_NODES,
+        });
+    }
+    check_signature_names(module, types, scope)?;
+    if let Some(definition) = types.clash() {
+        return Err(RegistryError::DefinitionClash { module, definition });
+    }
+    check_definition_names(module, types, scope)
+}
+
+/// The names of `types`' parameters and events, for [`check_types`].
+fn check_signature_names(
+    module: &'static str,
+    types: &ModuleTypes,
+    scope: &mut HashSet<&'static str>,
+) -> Result<(), RegistryError> {
+    for function in types.functions() {
+        scope.clear();
+        for parameter in &function.parameters {
+            validate_name(parameter.name).map_err(|error| RegistryError::ParameterName {
+                module,
+                function: function.name,
+                parameter: parameter.name,
+                error,
+            })?;
+            if !scope.insert(parameter.name) {
+                return Err(RegistryError::DuplicateParameter {
+                    module,
+                    function: function.name,
+                    parameter: parameter.name,
+                });
+            }
+        }
+    }
+    scope.clear();
+    for event in types.events() {
+        validate_name(event.name).map_err(|error| RegistryError::EventName {
+            module,
+            event: event.name,
+            error,
+        })?;
+        if !scope.insert(event.name) {
+            return Err(RegistryError::DuplicateEvent {
+                module,
+                event: event.name,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The names of `types`' definitions, record fields and enum texts, for [`check_types`].
+fn check_definition_names(
+    module: &'static str,
+    types: &ModuleTypes,
+    scope: &mut HashSet<&'static str>,
+) -> Result<(), RegistryError> {
+    // Definition names are distinct already: a `TypeSet` registers each name once.
+    for definition in types.definitions() {
+        validate_name(definition.name).map_err(|error| RegistryError::DefinitionName {
+            module,
+            definition: definition.name,
+            error,
+        })?;
+        scope.clear();
+        match &definition.kind {
+            DefinitionKind::Record { fields } => {
+                for field in fields {
+                    validate_name(field.key).map_err(|error| RegistryError::FieldName {
+                        module,
+                        definition: definition.name,
+                        field: field.key,
+                        error,
+                    })?;
+                    if !scope.insert(field.key) {
+                        return Err(RegistryError::DuplicateField {
+                            module,
+                            definition: definition.name,
+                            field: field.key,
+                        });
+                    }
+                }
+            }
+            DefinitionKind::Enum { values } => {
+                for &text in *values {
+                    validate_enum_text(text).map_err(|error| RegistryError::EnumText {
+                        module,
+                        definition: definition.name,
+                        text,
+                        error,
+                    })?;
+                    if !scope.insert(text) {
+                        return Err(RegistryError::DuplicateEnumText {
+                            module,
+                            definition: definition.name,
+                            text,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `types` holds at most [`MAX_TYPE_NODES`] type nodes, counted as
+/// [`check_registry`] says. Counting stops one node past the limit, so a module however
+/// large costs at most that many steps after its functions, parameters and events are
+/// bounded.
+fn within_type_node_limit(types: &ModuleTypes) -> bool {
+    let mut nodes = NodeBudget {
+        remaining: MAX_TYPE_NODES,
+    };
+    types.functions().iter().all(|function| {
+        function
+            .parameters
+            .iter()
+            .all(|parameter| nodes.charge_type(&parameter.value_type))
+            && nodes.charge_type(&function.result)
+    }) && types
+        .events()
+        .iter()
+        .all(|event| nodes.charge_type(&event.payload))
+        && types
+            .definitions()
+            .iter()
+            .all(|definition| match &definition.kind {
+                DefinitionKind::Record { fields } => fields
+                    .iter()
+                    .all(|field| nodes.charge(1) && nodes.charge_type(&field.value_type)),
+                DefinitionKind::Enum { values } => nodes.charge(values.len()),
+            })
+}
+
+/// The type nodes a module may still declare.
+struct NodeBudget {
+    remaining: usize,
+}
+
+impl NodeBudget {
+    /// Takes `nodes` from what remains; `false`, taking nothing, when fewer remain.
+    fn charge(&mut self, nodes: usize) -> bool {
+        match self.remaining.checked_sub(nodes) {
+            Some(remaining) => {
+                self.remaining = remaining;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Takes one node for `value_type` and one for each type nested in it; `false` once
+    /// none remain. Every compound [`Type`] holds exactly one inner type, so this walks a
+    /// chain without recursion.
+    fn charge_type(&mut self, value_type: &Type) -> bool {
+        let mut node = value_type;
+        loop {
+            if !self.charge(1) {
+                return false;
+            }
+            node = match node {
+                Type::Array { items: inner }
+                | Type::Optional { of: inner }
+                | Type::Map { values: inner } => inner,
+                Type::Null
+                | Type::Boolean
+                | Type::Number
+                | Type::Integer { .. }
+                | Type::String
+                | Type::Bytes
+                | Type::Ref { .. }
+                | Type::Any => return true,
+            };
+        }
+    }
 }
 
 /// Why [`check_registry`] refused a set of modules.
@@ -155,5 +437,149 @@ pub enum RegistryError {
         module: &'static str,
         /// The repeated function name.
         function: &'static str,
+    },
+    /// A typed module's declared functions are not exactly its listed functions, in order.
+    #[error("native module {module:?} declares types for functions other than those it lists")]
+    FunctionTypesMismatch {
+        /// The module's name.
+        module: &'static str,
+    },
+    /// A typed function declares more than [`MAX_PARAMETERS`] parameters.
+    #[error(
+        "function {function:?} of native module {module:?} declares more than {limit} parameters"
+    )]
+    TooManyParameters {
+        /// The module's name.
+        module: &'static str,
+        /// The function's name.
+        function: &'static str,
+        /// [`MAX_PARAMETERS`].
+        limit: usize,
+    },
+    /// A typed module declares more than [`MAX_EVENTS`] events.
+    #[error("native module {module:?} declares more than {limit} events")]
+    TooManyEvents {
+        /// The module's name.
+        module: &'static str,
+        /// [`MAX_EVENTS`].
+        limit: usize,
+    },
+    /// A typed module's declarations hold more than [`MAX_TYPE_NODES`] type nodes.
+    #[error("native module {module:?} declares more than {limit} type nodes")]
+    TooManyTypeNodes {
+        /// The module's name.
+        module: &'static str,
+        /// [`MAX_TYPE_NODES`].
+        limit: usize,
+    },
+    /// A parameter's name breaks the name rule.
+    #[error(
+        "parameter name {parameter:?} of function {function:?} of native module {module:?} is \
+         invalid: {error}"
+    )]
+    ParameterName {
+        /// The module's name.
+        module: &'static str,
+        /// The function's name.
+        function: &'static str,
+        /// The parameter's name.
+        parameter: &'static str,
+        /// The rule it breaks.
+        error: NameError,
+    },
+    /// One function declares the same parameter name twice.
+    #[error(
+        "function {function:?} of native module {module:?} declares parameter {parameter:?} twice"
+    )]
+    DuplicateParameter {
+        /// The module's name.
+        module: &'static str,
+        /// The function's name.
+        function: &'static str,
+        /// The repeated parameter name.
+        parameter: &'static str,
+    },
+    /// An event's name breaks the name rule.
+    #[error("event name {event:?} of native module {module:?} is invalid: {error}")]
+    EventName {
+        /// The module's name.
+        module: &'static str,
+        /// The event's name.
+        event: &'static str,
+        /// The rule it breaks.
+        error: NameError,
+    },
+    /// One module declares the same event twice.
+    #[error("native module {module:?} declares event {event:?} twice")]
+    DuplicateEvent {
+        /// The module's name.
+        module: &'static str,
+        /// The repeated event name.
+        event: &'static str,
+    },
+    /// Two distinct Rust types in one module are defined under the same name.
+    #[error("two distinct types of native module {module:?} are defined as {definition:?}")]
+    DefinitionClash {
+        /// The module's name.
+        module: &'static str,
+        /// The name both use.
+        definition: &'static str,
+    },
+    /// A record's or enum's name breaks the name rule.
+    #[error("definition name {definition:?} of native module {module:?} is invalid: {error}")]
+    DefinitionName {
+        /// The module's name.
+        module: &'static str,
+        /// The definition's name.
+        definition: &'static str,
+        /// The rule it breaks.
+        error: NameError,
+    },
+    /// A record field's key breaks the name rule.
+    #[error(
+        "field name {field:?} of record {definition:?} of native module {module:?} is invalid: \
+         {error}"
+    )]
+    FieldName {
+        /// The module's name.
+        module: &'static str,
+        /// The record's name.
+        definition: &'static str,
+        /// The field's key.
+        field: &'static str,
+        /// The rule it breaks.
+        error: NameError,
+    },
+    /// One record declares the same field key twice.
+    #[error("record {definition:?} of native module {module:?} declares field {field:?} twice")]
+    DuplicateField {
+        /// The module's name.
+        module: &'static str,
+        /// The record's name.
+        definition: &'static str,
+        /// The repeated key.
+        field: &'static str,
+    },
+    /// An enum text is empty, too long or holds a control character.
+    #[error("text {text:?} of enum {definition:?} of native module {module:?} is invalid: {error}")]
+    EnumText {
+        /// The module's name.
+        module: &'static str,
+        /// The enum's name.
+        definition: &'static str,
+        /// The text.
+        text: &'static str,
+        /// The rule it breaks.
+        error: EnumTextError,
+    },
+    /// One enum lists the same text twice.
+    #[error("enum {definition:?} of native module {module:?} lists text {text:?} twice")]
+    DuplicateEnumText {
+        /// The module's name.
+        module: &'static str,
+        /// The enum's name.
+        definition: &'static str,
+        /// The repeated text.
+        text: &'static str,
     },
 }

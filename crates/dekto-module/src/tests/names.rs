@@ -1,7 +1,8 @@
 use super::context;
 use crate::{
-    Arguments, Context, MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, Module, ModuleError, NameError,
-    RegistryError, Value, check_registry, validate_name,
+    Arguments, Context, EnumTextError, EventType, Field, FunctionType, MAX_EVENTS, MAX_FUNCTIONS,
+    MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_TYPE_NODES, Module, ModuleError, ModuleTypes,
+    NameError, Parameter, RegistryError, Type, TypeSet, Value, check_registry, validate_name,
 };
 
 #[test]
@@ -198,4 +199,541 @@ fn a_boxed_module_is_send_and_checks_and_calls_through_the_trait_object() {
         .unwrap_err();
     assert_eq!(unknown.code(), "unknown_function");
     assert_eq!(modules[0].version(), 1);
+}
+
+#[test]
+fn an_untyped_module_declares_no_types() {
+    assert!(module("files", &["read"]).types().is_none());
+}
+
+/// A typed module whose function list is borrowed from its declarations, as a typed
+/// adapter's is.
+struct Declared {
+    functions: Vec<&'static str>,
+    types: ModuleTypes,
+}
+
+impl Module for Declared {
+    fn name(&self) -> &'static str {
+        "typed"
+    }
+
+    fn version(&self) -> u32 {
+        1
+    }
+
+    fn functions(&self) -> &[&'static str] {
+        &self.functions
+    }
+
+    fn types(&self) -> Option<&ModuleTypes> {
+        Some(&self.types)
+    }
+
+    fn call(&mut self, _: &str, _: Arguments, _: &Context) -> Result<Value, ModuleError> {
+        Err(ModuleError::unknown_function())
+    }
+}
+
+/// A typed module that lists exactly the functions it declares.
+fn declared(functions: Vec<FunctionType>, events: Vec<EventType>, types: TypeSet) -> Declared {
+    Declared {
+        functions: functions.iter().map(|function| function.name).collect(),
+        types: ModuleTypes::new(functions, events, types),
+    }
+}
+
+fn function(name: &'static str, parameters: &[(&'static str, Type)]) -> FunctionType {
+    FunctionType {
+        name,
+        parameters: parameters
+            .iter()
+            .map(|(name, value_type)| Parameter {
+                name,
+                value_type: value_type.clone(),
+            })
+            .collect(),
+        result: Type::Null,
+    }
+}
+
+fn event(name: &'static str, payload: Type) -> EventType {
+    EventType { name, payload }
+}
+
+fn field(key: &'static str, value_type: Type) -> Field {
+    Field { key, value_type }
+}
+
+/// A type of exactly `nodes` nodes: `nodes - 1` arrays around a number.
+fn chain(nodes: usize) -> Type {
+    (1..nodes).fold(Type::Number, |inner, _| Type::Array {
+        items: Box::new(inner),
+    })
+}
+
+fn check_declared(module: &Declared) -> Result<(), RegistryError> {
+    check_registry([module as &dyn Module])
+}
+
+/// Rust types standing for distinct records and enums; only their `TypeId`s matter.
+struct First;
+struct Second;
+
+#[test]
+fn a_typed_module_with_valid_declarations_passes() {
+    let mut types = TypeSet::new();
+    let options = types.record::<First>("Options", |types| {
+        vec![
+            field(
+                "encoding",
+                types.enumeration::<Second>("Encoding", &["utf8", "top-left", "é"]),
+            ),
+            field(
+                "maxBytes",
+                Type::Optional {
+                    of: Box::new(Type::Integer { min: 0, max: 10 }),
+                },
+            ),
+        ]
+    });
+    // A function, an event, a parameter, a field and a definition may share a name: each
+    // kind of name has its own scope.
+    let module = declared(
+        vec![
+            function("read", &[("path", Type::String), ("options", options)]),
+            function("tick", &[("path", Type::Bytes)]),
+        ],
+        vec![event("tick", Type::Number), event("read", Type::Any)],
+        types,
+    );
+    check_declared(&module).unwrap();
+    let same_names = declared(
+        vec![function("Options", &[("Options", Type::Null)])],
+        vec![event("Options", Type::Null)],
+        {
+            let mut types = TypeSet::new();
+            types.record::<First>("Options", |_| vec![field("Options", Type::Null)]);
+            types
+        },
+    );
+    check_declared(&same_names).unwrap();
+}
+
+#[test]
+fn declared_functions_must_be_the_listed_functions_in_order() {
+    let mut module = declared(
+        vec![function("open", &[]), function("close", &[])],
+        Vec::new(),
+        TypeSet::new(),
+    );
+    check_declared(&module).unwrap();
+    let mismatch = Err(RegistryError::FunctionTypesMismatch { module: "typed" });
+    for listed in [
+        vec!["close", "open"],
+        vec!["open"],
+        vec!["open", "close", "flush"],
+        vec!["open", "flush"],
+    ] {
+        module.functions = listed;
+        assert_eq!(check_declared(&module), mismatch, "{:?}", module.functions);
+    }
+}
+
+#[test]
+fn parameters_at_the_limit_and_one_past() {
+    let names: Vec<&'static str> = (0..=MAX_PARAMETERS)
+        .map(|index| &*String::leak(format!("parameter{index}")))
+        .collect();
+    let parameters: Vec<(&'static str, Type)> =
+        names.iter().map(|&name| (name, Type::Null)).collect();
+    check_declared(&declared(
+        vec![function("full", &parameters[..MAX_PARAMETERS])],
+        Vec::new(),
+        TypeSet::new(),
+    ))
+    .unwrap();
+    assert_eq!(
+        check_declared(&declared(
+            vec![function("full", &[]), function("over", &parameters)],
+            Vec::new(),
+            TypeSet::new(),
+        )),
+        Err(RegistryError::TooManyParameters {
+            module: "typed",
+            function: "over",
+            limit: MAX_PARAMETERS,
+        })
+    );
+}
+
+#[test]
+fn events_at_the_limit_and_one_past() {
+    let events: Vec<EventType> = (0..=MAX_EVENTS)
+        .map(|index| event(String::leak(format!("event{index}")), Type::Null))
+        .collect();
+    check_declared(&declared(
+        Vec::new(),
+        events[..MAX_EVENTS].to_vec(),
+        TypeSet::new(),
+    ))
+    .unwrap();
+    assert_eq!(
+        check_declared(&declared(Vec::new(), events, TypeSet::new())),
+        Err(RegistryError::TooManyEvents {
+            module: "typed",
+            limit: MAX_EVENTS,
+        })
+    );
+}
+
+/// A module of exactly `nodes` type nodes, `nodes` at least 14: each kind of node at least
+/// once, then an event whose payload makes up the rest.
+fn module_of_nodes(nodes: usize) -> Declared {
+    let mut types = TypeSet::new();
+    let record = types.record::<First>("Options", |_| {
+        vec![
+            field("name", Type::String),
+            field(
+                "next",
+                Type::Optional {
+                    of: Box::new(Type::Ref { name: "Options" }),
+                },
+            ),
+        ]
+    });
+    let enumeration = types.enumeration::<Second>("Mode", &["a", "b", "c"]);
+    // The record: one per field and three for their types. The enum: one per text.
+    let definitions = 2 + 3 + 3;
+    // Two parameters, each a ref, and the result.
+    let signatures = 1 + 1 + 1;
+    // The map event's payload: the map and its values.
+    let payloads = 2;
+    let counted = definitions + signatures + payloads;
+    declared(
+        vec![FunctionType {
+            name: "run",
+            parameters: vec![
+                Parameter {
+                    name: "options",
+                    value_type: record,
+                },
+                Parameter {
+                    name: "mode",
+                    value_type: enumeration,
+                },
+            ],
+            result: Type::Null,
+        }],
+        vec![
+            event(
+                "changed",
+                Type::Map {
+                    values: Box::new(Type::Any),
+                },
+            ),
+            event("rest", chain(nodes - counted)),
+        ],
+        types,
+    )
+}
+
+#[test]
+fn type_nodes_at_the_limit_and_one_past() {
+    check_declared(&module_of_nodes(MAX_TYPE_NODES)).unwrap();
+    assert_eq!(
+        check_declared(&module_of_nodes(MAX_TYPE_NODES + 1)),
+        Err(RegistryError::TooManyTypeNodes {
+            module: "typed",
+            limit: MAX_TYPE_NODES,
+        })
+    );
+    // Record fields and enum texts count by themselves, not only through their types.
+    let mut types = TypeSet::new();
+    types.enumeration::<First>(
+        "Many",
+        Vec::leak(
+            (0..MAX_TYPE_NODES)
+                .map(|index| &*String::leak(format!("text{index}")))
+                .collect(),
+        ),
+    );
+    assert_eq!(
+        check_declared(&declared(Vec::new(), vec![event("one", Type::Null)], types)),
+        Err(RegistryError::TooManyTypeNodes {
+            module: "typed",
+            limit: MAX_TYPE_NODES,
+        })
+    );
+    let mut types = TypeSet::new();
+    types.record::<First>("Wide", |_| {
+        (0..MAX_TYPE_NODES / 2)
+            .map(|index| field(String::leak(format!("field{index}")), Type::Null))
+            .collect()
+    });
+    check_declared(&declared(Vec::new(), Vec::new(), types)).unwrap();
+}
+
+#[test]
+fn an_invalid_parameter_name_is_refused() {
+    assert_eq!(
+        check_declared(&declared(
+            vec![function(
+                "read",
+                &[("path", Type::String), ("max-bytes", Type::Number)]
+            )],
+            Vec::new(),
+            TypeSet::new(),
+        )),
+        Err(RegistryError::ParameterName {
+            module: "typed",
+            function: "read",
+            parameter: "max-bytes",
+            error: NameError::BadCharacter { index: 3 },
+        })
+    );
+}
+
+#[test]
+fn a_duplicate_parameter_name_is_refused() {
+    assert_eq!(
+        check_declared(&declared(
+            vec![
+                function("read", &[("path", Type::String)]),
+                function("copy", &[("path", Type::String), ("path", Type::String)]),
+            ],
+            Vec::new(),
+            TypeSet::new(),
+        )),
+        Err(RegistryError::DuplicateParameter {
+            module: "typed",
+            function: "copy",
+            parameter: "path",
+        })
+    );
+}
+
+#[test]
+fn an_invalid_event_name_is_refused() {
+    assert_eq!(
+        check_declared(&declared(
+            Vec::new(),
+            vec![event("tick", Type::Null), event("", Type::Null)],
+            TypeSet::new(),
+        )),
+        Err(RegistryError::EventName {
+            module: "typed",
+            event: "",
+            error: NameError::Empty,
+        })
+    );
+}
+
+#[test]
+fn a_duplicate_event_name_is_refused() {
+    assert_eq!(
+        check_declared(&declared(
+            Vec::new(),
+            vec![event("tick", Type::Null), event("tick", Type::Number)],
+            TypeSet::new(),
+        )),
+        Err(RegistryError::DuplicateEvent {
+            module: "typed",
+            event: "tick",
+        })
+    );
+}
+
+#[test]
+fn two_types_defined_under_one_name_are_refused() {
+    let mut types = TypeSet::new();
+    let first = types.record::<First>("Options", |_| Vec::new());
+    let second = types.enumeration::<Second>("Options", &["a"]);
+    assert_eq!(
+        check_declared(&declared(
+            vec![function("run", &[("first", first), ("second", second)])],
+            Vec::new(),
+            types,
+        )),
+        Err(RegistryError::DefinitionClash {
+            module: "typed",
+            definition: "Options",
+        })
+    );
+}
+
+#[test]
+fn an_invalid_definition_name_is_refused() {
+    let mut types = TypeSet::new();
+    types.record::<First>("Read_Options", |_| Vec::new());
+    types.enumeration::<Second>("2Mode", &["a"]);
+    assert_eq!(
+        check_declared(&declared(Vec::new(), Vec::new(), types)),
+        Err(RegistryError::DefinitionName {
+            module: "typed",
+            definition: "2Mode",
+            error: NameError::BadStart,
+        })
+    );
+}
+
+#[test]
+fn an_invalid_field_name_is_refused() {
+    let too_long: &'static str = String::leak("k".repeat(MAX_NAME_BYTES + 1));
+    let mut types = TypeSet::new();
+    types.record::<First>("Options", |_| {
+        vec![
+            field(String::leak("k".repeat(MAX_NAME_BYTES)), Type::Null),
+            field(too_long, Type::Null),
+        ]
+    });
+    assert_eq!(
+        check_declared(&declared(Vec::new(), Vec::new(), types)),
+        Err(RegistryError::FieldName {
+            module: "typed",
+            definition: "Options",
+            field: too_long,
+            error: NameError::TooLong {
+                bytes: MAX_NAME_BYTES + 1
+            },
+        })
+    );
+}
+
+#[test]
+fn a_duplicate_field_name_is_refused() {
+    let mut types = TypeSet::new();
+    types.record::<First>("Options", |_| {
+        vec![
+            field("path", Type::String),
+            field("size", Type::Number),
+            field("path", Type::Null),
+        ]
+    });
+    assert_eq!(
+        check_declared(&declared(Vec::new(), Vec::new(), types)),
+        Err(RegistryError::DuplicateField {
+            module: "typed",
+            definition: "Options",
+            field: "path",
+        })
+    );
+}
+
+fn check_enum(texts: &'static [&'static str]) -> Result<(), RegistryError> {
+    let mut types = TypeSet::new();
+    types.enumeration::<First>("Mode", texts);
+    check_declared(&declared(Vec::new(), Vec::new(), types))
+}
+
+#[test]
+fn enum_texts_at_the_length_limit_and_one_past() {
+    // "é" is two bytes, so the limit falls on a character boundary either way.
+    let longest: &'static str = String::leak("é".repeat(MAX_NAME_BYTES / 2));
+    let too_long: &'static str = String::leak(format!("x{longest}"));
+    check_enum(Vec::leak(vec![longest, "top-left", "a b", "-"])).unwrap();
+    assert_eq!(
+        check_enum(Vec::leak(vec!["a", too_long])),
+        Err(RegistryError::EnumText {
+            module: "typed",
+            definition: "Mode",
+            text: too_long,
+            error: EnumTextError::TooLong {
+                bytes: MAX_NAME_BYTES + 1
+            },
+        })
+    );
+}
+
+#[test]
+fn an_empty_enum_text_or_one_with_a_control_character_is_refused() {
+    let refused = |text: &'static str, error: EnumTextError| {
+        Err(RegistryError::EnumText {
+            module: "typed",
+            definition: "Mode",
+            text,
+            error,
+        })
+    };
+    assert_eq!(check_enum(&["a", ""]), refused("", EnumTextError::Empty));
+    assert_eq!(
+        check_enum(&["éa\nb"]),
+        refused("éa\nb", EnumTextError::ControlCharacter { index: 3 })
+    );
+    assert_eq!(
+        check_enum(&["a\u{7f}"]),
+        refused("a\u{7f}", EnumTextError::ControlCharacter { index: 1 })
+    );
+    assert_eq!(
+        check_enum(&["\u{85}"]),
+        refused("\u{85}", EnumTextError::ControlCharacter { index: 0 })
+    );
+}
+
+#[test]
+fn a_duplicate_enum_text_is_refused() {
+    assert_eq!(
+        check_enum(&["utf8", "latin1", "utf8"]),
+        Err(RegistryError::DuplicateEnumText {
+            module: "typed",
+            definition: "Mode",
+            text: "utf8",
+        })
+    );
+}
+
+#[test]
+fn typed_registry_errors_name_where_the_problem_is() {
+    assert_eq!(
+        RegistryError::FieldName {
+            module: "files",
+            definition: "Options",
+            field: "max-bytes",
+            error: NameError::BadCharacter { index: 3 },
+        }
+        .to_string(),
+        "field name \"max-bytes\" of record \"Options\" of native module \"files\" is invalid: \
+         name has a character other than an ASCII letter, digit or underscore at byte 3"
+    );
+    assert_eq!(
+        RegistryError::EnumText {
+            module: "files",
+            definition: "Mode",
+            text: "a\nb",
+            error: EnumTextError::ControlCharacter { index: 1 },
+        }
+        .to_string(),
+        "text \"a\\nb\" of enum \"Mode\" of native module \"files\" is invalid: text has a \
+         control character at byte 1"
+    );
+    assert_eq!(
+        RegistryError::TooManyTypeNodes {
+            module: "files",
+            limit: MAX_TYPE_NODES,
+        }
+        .to_string(),
+        "native module \"files\" declares more than 1024 type nodes"
+    );
+}
+
+#[test]
+fn a_typed_module_is_checked_after_the_modules_before_it() {
+    let bad = declared(
+        Vec::new(),
+        vec![event("tick", Type::Null), event("tick", Type::Null)],
+        TypeSet::new(),
+    );
+    let duplicate = module("typed", &[]);
+    // The untyped module of the same name comes first, so the duplicate name is found first.
+    assert_eq!(
+        check_registry([&duplicate as &dyn Module, &bad]),
+        Err(RegistryError::DuplicateModule { module: "typed" })
+    );
+    assert_eq!(
+        check_registry([&module("first", &[]) as &dyn Module, &bad]),
+        Err(RegistryError::DuplicateEvent {
+            module: "typed",
+            event: "tick",
+        })
+    );
 }

@@ -1,7 +1,10 @@
 //! The registry, the reply endpoint, the event endpoint and the lane, without an engine.
 use super::*;
 use crate::lane::tests::connected;
-use dekto_module::{Context, EmitError, Emitter, MAX_EVENT_BYTES, MAX_RESULT_BYTES, NameError};
+use dekto_module::{
+    Context, EmitError, Emitter, FunctionType, MAX_EVENT_BYTES, MAX_RESULT_BYTES, ModuleTypes,
+    NameError, Type, TypeSet,
+};
 use std::sync::Mutex;
 
 /// A module that is only a listing: its calls are never run here.
@@ -126,6 +129,89 @@ fn the_registry_lists_in_order_and_finds_only_registered_pairs() {
     assert!(modules.find("Clock", "now").is_none());
     assert!(modules.find("nothing", "now").is_none());
     assert_eq!(format!("{modules:?}"), r#"{"files": 3, "clock": 1}"#);
+}
+
+/// A module whose function list, and declarations if it has any, live in the module
+/// itself, so [`Module::functions`] lends them only while the module is borrowed.
+struct Owning {
+    functions: Vec<&'static str>,
+    types: Option<ModuleTypes>,
+}
+
+impl Module for Owning {
+    fn name(&self) -> &'static str {
+        "owning"
+    }
+
+    fn version(&self) -> u32 {
+        2
+    }
+
+    fn functions(&self) -> &[&'static str] {
+        &self.functions
+    }
+
+    fn types(&self) -> Option<&ModuleTypes> {
+        self.types.as_ref()
+    }
+
+    fn call(&mut self, _: &str, _: Arguments, _: &Context) -> Result<Value, ModuleError> {
+        Err(ModuleError::unknown_function())
+    }
+}
+
+fn register(module: &Owning) -> Result<NativeModules, RegistryError> {
+    let host: Arc<dyn ModuleHost> = Arc::new(Keeping::default());
+    NativeModules::new([(module as &dyn Module, host)])
+}
+
+#[test]
+fn the_registry_copies_a_borrowed_function_list_and_outlives_the_module() {
+    let module = Owning {
+        functions: vec!["open", "close"],
+        types: None,
+    };
+    let modules = register(&module).unwrap();
+    drop(module);
+    let listed: Vec<_> = modules.listed().collect();
+    assert_eq!(
+        listed,
+        [Listed {
+            name: "owning",
+            version: 2,
+            functions: &["open", "close"],
+        }]
+    );
+    let found = modules.find("owning", "close").unwrap();
+    assert_eq!((found.module, found.function), ("owning", "close"));
+}
+
+#[test]
+fn a_typed_module_whose_declarations_check_registry_refuses_is_refused() {
+    let types = |functions: &[&'static str]| {
+        let declared = functions
+            .iter()
+            .map(|&name| FunctionType {
+                name,
+                parameters: Vec::new(),
+                result: Type::Null,
+            })
+            .collect();
+        Some(ModuleTypes::new(declared, Vec::new(), TypeSet::new()))
+    };
+    let matching = Owning {
+        functions: vec!["open"],
+        types: types(&["open"]),
+    };
+    register(&matching).unwrap();
+    let mismatched = Owning {
+        functions: vec!["open"],
+        types: types(&["close"]),
+    };
+    assert_eq!(
+        register(&mismatched).unwrap_err(),
+        RegistryError::FunctionTypesMismatch { module: "owning" }
+    );
 }
 
 #[test]

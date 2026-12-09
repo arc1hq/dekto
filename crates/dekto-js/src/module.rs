@@ -38,18 +38,21 @@ struct Registry {
 struct Entry {
     name: &'static str,
     version: u32,
-    functions: &'static [&'static str],
+    /// The module's [`Module::functions`], copied at registration: the trait lends the
+    /// list only while the module is borrowed.
+    functions: Box<[&'static str]>,
     lookup: HashSet<&'static str>,
     /// Where this module's calls go, and only this module's.
     host: Arc<dyn ModuleHost>,
 }
 
-/// One registered module as JS reads it: its name, version and functions.
+/// One registered module as JS reads it: its name, version and functions, borrowed from
+/// the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Listed {
+pub(crate) struct Listed<'registry> {
     pub(crate) name: &'static str,
     pub(crate) version: u32,
-    pub(crate) functions: &'static [&'static str],
+    pub(crate) functions: &'registry [&'static str],
 }
 
 /// A registered module and function, and the host registered with that module.
@@ -63,12 +66,14 @@ impl NativeModules {
     /// The modules of `modules`, in that order, each with the host its calls are
     /// submitted to. A host receives only the calls of the module it is paired with, so
     /// it never has to look a call's module up. Names, versions and function lists are
-    /// read once, here.
+    /// read once, here, and the function lists copied, so the registry borrows nothing
+    /// from `modules`.
     ///
     /// # Errors
     ///
     /// The [`RegistryError`] [`check_registry`] returns: too many modules, a name that
-    /// breaks the name rule, or a module or function listed twice.
+    /// breaks the name rule, a module or function listed twice, or a typed module whose
+    /// declarations break one of its rules.
     pub fn new<'module>(
         modules: impl IntoIterator<Item = (&'module dyn Module, Arc<dyn ModuleHost>)>,
     ) -> Result<Self, RegistryError> {
@@ -82,7 +87,7 @@ impl NativeModules {
             .map(|(module, host)| Entry {
                 name: module.name(),
                 version: module.version(),
-                functions: module.functions(),
+                functions: module.functions().into(),
                 lookup: module.functions().iter().copied().collect(),
                 host,
             })
@@ -99,12 +104,12 @@ impl NativeModules {
     }
 
     /// The registered modules, in registration order.
-    pub(crate) fn listed(&self) -> impl Iterator<Item = Listed> + '_ {
+    pub(crate) fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
         self.0.iter().flat_map(|registry| {
             registry.modules.iter().map(|entry| Listed {
                 name: entry.name,
                 version: entry.version,
-                functions: entry.functions,
+                functions: &entry.functions,
             })
         })
     }

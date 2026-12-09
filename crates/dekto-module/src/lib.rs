@@ -35,7 +35,7 @@ pub use limits::{
     MAX_SAFE_INTEGER, MAX_TYPE_NODES, MAX_VALUE_DEPTH, MAX_VALUE_ENTRIES,
 };
 pub use module::Module;
-pub use names::{NameError, RegistryError, check_registry, validate_name};
+pub use names::{EnumTextError, NameError, RegistryError, check_registry, validate_name};
 pub use native::{
     Bytes, DecodeError, DecodeProblem, EncodeError, EncodeProblem, Expected, Found, Native, Path,
     RecordDecoder, RecordEncoder, decode_enum_text,

@@ -3,6 +3,7 @@
 use crate::arguments::Arguments;
 use crate::error::ModuleError;
 use crate::event::Context;
+use crate::types::ModuleTypes;
 use crate::value::Value;
 
 /// A native module: a named set of functions that JavaScript calls asynchronously.
@@ -25,7 +26,21 @@ pub trait Module: Send + 'static {
 
     /// The functions JavaScript may call, each following
     /// [`validate_name`](crate::validate_name) and listed once.
-    fn functions(&self) -> &'static [&'static str];
+    ///
+    /// The list may borrow from the module; the runner copies it once, when it registers
+    /// the module, so it must not change afterwards. An impl that returns a
+    /// `&'static [&'static str]` satisfies this signature unchanged.
+    fn functions(&self) -> &[&'static str];
+
+    /// What a typed module declares about its functions and events, or `None` (the
+    /// default) for a module that decodes its own [`Arguments`].
+    ///
+    /// When it is `Some`, its functions are exactly [`functions`](Self::functions), in the
+    /// same order, and [`check_registry`](crate::check_registry) refuses the module unless
+    /// its declarations keep every rule listed there.
+    fn types(&self) -> Option<&ModuleTypes> {
+        None
+    }
 
     /// Runs `function` with `arguments`. `context` gives the module its
     /// [`Emitter`](crate::Emitter), which it may use during the call or keep and use later
