@@ -1,8 +1,11 @@
 import { expect, test } from "vitest";
-import type { Kind } from "../../../packages/dekto/src/protocol.js";
 import {
+  cardBody,
   compileGallery,
   createGalleryRealm,
+  galleryCard,
+  pressCardButton,
+  settleGallery,
   textInputNamed,
   typed,
 } from "./gallery.test-helper.js";
@@ -39,81 +42,23 @@ function realm() {
   return {
     realm,
     calls,
-    /**
-     * Lets settled promises run their callbacks, then commits what they rendered.
-     * The stub's promises settle in Node's microtask queue, which one host turn
-     * empties; the card's updates then run as the realm's tasks. A turn that commits
-     * nothing ends it, and 10 turns that keep committing fail the test.
-     */
-    async settle() {
-      for (let turn = 0; turn < 10; turn++) {
-        const before = realm.batches.length;
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        realm.drain();
-        if (realm.batches.length === before) return;
-      }
-      throw new Error("The card kept committing");
-    },
+    settle: () => settleGallery(realm),
   };
 }
 
 type Runtime = ReturnType<typeof realm>;
 
-/** The card's live nodes, after every batch so far: kind and current text by id. */
 function card(runtime: Runtime) {
-  const kinds = new Map<number, Kind>();
-  const texts = new Map<number, string>();
-  const parents = new Map<number, number>();
-  const children = new Map<number, number[]>();
-  for (const op of runtime.realm.batches.flatMap((batch) => batch.ops)) {
-    if (op.op === "create") {
-      kinds.set(op.id, op.kind);
-      if (op.kind.raw !== undefined) texts.set(op.id, op.kind.raw);
-    } else if (op.op === "text") texts.set(op.id, op.text);
-    else if (op.op === "append" || op.op === "insert") {
-      parents.set(op.child, op.parent);
-      const siblings = children.get(op.parent) ?? [];
-      const before = op.op === "insert" ? siblings.indexOf(op.before) : -1;
-      siblings.splice(before < 0 ? siblings.length : before, 0, op.child);
-      children.set(op.parent, siblings);
-    } else if (op.op === "remove") {
-      parents.delete(op.child);
-      const siblings = children.get(op.parent) ?? [];
-      siblings.splice(siblings.indexOf(op.child), 1);
-    }
-  }
-  const title = [...texts].find(([, text]) => text === TITLE)?.[0];
-  const root = parents.get(parents.get(title ?? -1) ?? -1);
-  if (root === undefined) throw new Error(`Missing gallery card: ${TITLE}`);
-  const order: number[] = [];
-  // A labelled View is a button: its title is not one of the card's texts.
-  const visit = (id: number) => {
-    order.push(id);
-    if (kinds.get(id)?.view?.accessibility?.label !== undefined) return;
-    for (const child of children.get(id) ?? []) visit(child);
-  };
-  visit(root);
-  return {
-    /** The card's texts but its buttons' titles, top to bottom, its title first. */
-    texts: order.flatMap((id) => texts.get(id) ?? []),
-    /** The card's button labelled `label`, if one is mounted. */
-    button(label: string): number | undefined {
-      return order.find(
-        (id) => kinds.get(id)?.view?.accessibility?.label === label,
-      );
-    },
-  };
+  return galleryCard(runtime.realm.batches, TITLE);
 }
 
 /** The card's texts below its title and caption. */
 function shown(runtime: Runtime): string[] {
-  return card(runtime).texts.slice(2);
+  return cardBody(runtime.realm.batches, TITLE);
 }
 
 function press(runtime: Runtime, label: string) {
-  const node = card(runtime).button(label);
-  if (node === undefined) throw new Error(`Missing ${label} button`);
-  runtime.realm.event({ node, kind: "press", priority: "discrete" });
+  pressCardButton(runtime.realm, TITLE, label);
 }
 
 /** The latest call to the stub; throws when the card made none. */

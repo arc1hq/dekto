@@ -1,6 +1,11 @@
 import { build } from "esbuild";
 import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
-import type { Batch, Event, Op } from "../../../packages/dekto/src/protocol.js";
+import type {
+  Batch,
+  Event,
+  Kind,
+  Op,
+} from "../../../packages/dekto/src/protocol.js";
 import {
   createRealm,
   type Realm,
@@ -155,4 +160,91 @@ export function creates(runtime: {
       (op): op is Extract<Op, { op: "create" }> => op.op === "create",
     ),
   );
+}
+
+/** A gallery card's live content, read from every batch committed so far. */
+export interface GalleryCard {
+  /** The card's texts but its buttons' titles, top to bottom, its title first. */
+  readonly texts: readonly string[];
+  /** The card's button labelled `label`, if one is mounted. */
+  button(label: string): number | undefined;
+}
+
+/**
+ * The card titled `title` after every batch of `batches`: each node's kind and current
+ * text by id, so texts reflect later `text` ops and removed nodes are gone. Throws
+ * "Missing gallery card" when no card has that title.
+ */
+export function galleryCard(
+  batches: readonly Batch[],
+  title: string,
+): GalleryCard {
+  const kinds = new Map<number, Kind>();
+  const texts = new Map<number, string>();
+  const parents = new Map<number, number>();
+  const children = new Map<number, number[]>();
+  for (const op of batches.flatMap((batch) => batch.ops)) {
+    if (op.op === "create") {
+      kinds.set(op.id, op.kind);
+      if (op.kind.raw !== undefined) texts.set(op.id, op.kind.raw);
+    } else if (op.op === "text") texts.set(op.id, op.text);
+    else if (op.op === "append" || op.op === "insert") {
+      parents.set(op.child, op.parent);
+      const siblings = children.get(op.parent) ?? [];
+      const before = op.op === "insert" ? siblings.indexOf(op.before) : -1;
+      siblings.splice(before < 0 ? siblings.length : before, 0, op.child);
+      children.set(op.parent, siblings);
+    } else if (op.op === "remove") {
+      parents.delete(op.child);
+      const siblings = children.get(op.parent) ?? [];
+      siblings.splice(siblings.indexOf(op.child), 1);
+    }
+  }
+  const titleId = [...texts].find(([, text]) => text === title)?.[0];
+  const root = parents.get(parents.get(titleId ?? -1) ?? -1);
+  if (root === undefined) throw new Error(`Missing gallery card: ${title}`);
+  const order: number[] = [];
+  // A labelled View is a button: its title is not one of the card's texts.
+  const visit = (id: number) => {
+    order.push(id);
+    if (kinds.get(id)?.view?.accessibility?.label !== undefined) return;
+    for (const child of children.get(id) ?? []) visit(child);
+  };
+  visit(root);
+  return {
+    texts: order.flatMap((id) => texts.get(id) ?? []),
+    button: (label) =>
+      order.find((id) => kinds.get(id)?.view?.accessibility?.label === label),
+  };
+}
+
+/** The texts of the card titled `title` below its title and its one caption. */
+export function cardBody(batches: readonly Batch[], title: string): string[] {
+  return galleryCard(batches, title).texts.slice(2);
+}
+
+/**
+ * Presses the button labelled `label` in the card titled `title`. Throws "Missing
+ * <label> button" when the card has none mounted.
+ */
+export function pressCardButton(realm: Realm, title: string, label: string) {
+  const node = galleryCard(realm.batches, title).button(label);
+  if (node === undefined) throw new Error(`Missing ${label} button`);
+  realm.event({ node, kind: "press", priority: "discrete" });
+}
+
+/**
+ * Lets settled host promises run their callbacks, then commits what they rendered.
+ * A host stub's promises settle in Node's microtask queue, which one host turn empties;
+ * the card's updates then run as the realm's tasks. A turn that commits nothing ends it,
+ * and 10 turns that keep committing throw "The card kept committing".
+ */
+export async function settleGallery(realm: Realm): Promise<void> {
+  for (let turn = 0; turn < 10; turn++) {
+    const before = realm.batches.length;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    realm.drain();
+    if (realm.batches.length === before) return;
+  }
+  throw new Error("The card kept committing");
 }
