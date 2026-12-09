@@ -198,7 +198,7 @@ fn open_alert(stage: &mut Stage) -> Setup {
         .alert_blocking(alert())
         .expect("open transport");
     stage.park();
-    assert!(stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
+    assert!(stage.read_with(|surface, cx| surface.core.read(cx).sheet_open.get()));
     let ended = stage.shared.log.borrow().len();
     let applied = stage.shared.close_button.borrow().len();
     settled_then(move |stage| {
@@ -214,7 +214,7 @@ fn open_alert(stage: &mut Stage) -> Setup {
             assert!(answer.try_send(0).is_err());
         }
         stage.park();
-        assert!(!stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
+        assert!(!stage.read_with(|surface, cx| surface.core.read(cx).sheet_open.get()));
         assert_eq!(stage.shared.close_button.borrow().last(), Some(&true));
     })
 }
@@ -232,7 +232,7 @@ fn about_with_a_deferred_alert(stage: &mut Stage) -> Setup {
     settled_then(move |stage| {
         assert_eq!(stage.shared.log.borrow().len(), ended + 1);
         assert_eq!(stage.shared.answers.borrow().len(), prompts);
-        assert!(!stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
+        assert!(!stage.read_with(|surface, cx| surface.core.read(cx).sheet_open.get()));
     })
 }
 

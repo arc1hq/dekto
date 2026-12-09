@@ -677,7 +677,7 @@ fn close_button_defers_to_alert_then_reconciles_the_remaining_sheet() -> TestRes
     let mut app = TestAppContext::single();
     let MenuWindow { entity, cx, .. } = menu_window(&mut app)?;
     let calls = record_close_button(&entity, cx);
-    let alert = entity.read_with(cx, |surface, cx| surface.core.read(cx).alert_open.clone());
+    let alert = entity.read_with(cx, |surface, cx| surface.core.read(cx).sheet_open.clone());
     commit(
         cx,
         &entity,

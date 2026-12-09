@@ -2,6 +2,7 @@
 //! starts the first session on it and replaces it there, from requests.
 use super::{fixtures::*, support::Position, *};
 use crate::application::environment::NativeLocale;
+use crate::file_dialog::{Outcome, Panel, Prepared};
 use crate::input_method::Discard;
 use crate::prompt::{Answer, Presented, Presenter, Spec};
 use crate::retained::LastFrame;
@@ -64,6 +65,61 @@ pub(crate) struct Call {
     pub(crate) what: String,
 }
 
+/// A file panel that shows nothing: it records each request it was asked to show, in
+/// order, and hands its answer to the test. Showing appends "show panel" to `log`, or
+/// panics when it runs inside an app update; ending its sheet appends "end panel".
+/// Clones share everything.
+#[derive(Clone, Default)]
+pub(crate) struct RecordingPanel {
+    pub(crate) shown: Rc<RefCell<Vec<dekto_core::files::DialogKind>>>,
+    answers: Rc<RefCell<Vec<async_channel::Sender<Outcome>>>>,
+    pub(crate) log: Log,
+}
+
+impl RecordingPanel {
+    /// This panel's records, logging into `log` instead.
+    pub(crate) fn logging(&self, log: &Log) -> Self {
+        Self {
+            log: log.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// The seam form a controller takes.
+    pub(crate) fn seam(&self) -> Rc<dyn Panel> {
+        Rc::new(self.clone())
+    }
+
+    /// Answers the `index`th panel shown; false when it was not shown or its answer is
+    /// no longer awaited.
+    pub(crate) fn answer(&self, index: usize, outcome: Outcome) -> bool {
+        self.answers
+            .borrow()
+            .get(index)
+            .is_some_and(|sender| sender.try_send(outcome).is_ok())
+    }
+}
+
+impl Panel for RecordingPanel {
+    fn prepare(&self, window: &mut gpui::Window) -> Prepared {
+        let target = window.window_handle();
+        let (shown, answers, log) = (self.shown.clone(), self.answers.clone(), self.log.clone());
+        let ended = self.log.clone();
+        Prepared {
+            begin: Box::new(move |kind, cx| {
+                // Borrowing the app panics inside an update, as AppKit's call back would.
+                cx.update(|cx| target.update(cx, |_, _, _| ()).unwrap());
+                log.borrow_mut().push("show panel");
+                shown.borrow_mut().push(kind);
+                let (sender, receiver) = async_channel::bounded(1);
+                answers.borrow_mut().push(sender);
+                Box::pin(async move { receiver.recv().await.unwrap_or(Outcome::Cancelled) })
+            }),
+            end_sheet: Some(Box::new(move || ended.borrow_mut().push("end panel"))),
+        }
+    }
+}
+
 /// Work a test does inside a session's `ready` callback.
 pub(crate) type OnReady = Box<dyn FnOnce(&Handle)>;
 
@@ -91,6 +147,8 @@ pub(crate) struct Shared {
     /// The fonts each numbered session brings. A session not listed brings none, and its
     /// `registered` callback is absent.
     pub(crate) fonts: RefCell<std::collections::HashMap<u32, dekto_assets::fonts::FontSet>>,
+    /// The file panel every session shows; it logs into `log`.
+    pub(crate) panel: RecordingPanel,
 }
 
 impl Shared {
@@ -257,6 +315,7 @@ impl Stage {
                     ..NativeLocale::fixed(crate::locale::Captured::en_us())
                 },
                 presenter: shared.presenter(),
+                panel: shared.panel.logging(&shared.log).seam(),
             },
         ));
         let (view, link) = shared.session(1).split();

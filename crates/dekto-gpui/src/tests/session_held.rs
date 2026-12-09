@@ -157,12 +157,12 @@ fn an_alert_before_the_first_commit_shows_its_session_first() -> TestResult {
     stage.handle().submit(first_batch())?;
     stage.park();
     assert!(frame.upgrade().is_none());
-    assert!(stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
+    assert!(stage.read_with(|surface, cx| surface.core.read(cx).sheet_open.get()));
     assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     let answer = stage.shared.answers.borrow().last().cloned();
     answer.expect("the alert was presented").try_send(0)?;
     stage.park();
-    assert!(!stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
+    assert!(!stage.read_with(|surface, cx| surface.core.read(cx).sheet_open.get()));
     assert_eq!(stage.calls_of(number).len(), 2, "applied and answered");
     Ok(())
 }

@@ -72,6 +72,7 @@ impl Sessions {
                 live: false,
             },
             presenter: crate::prompt::native(),
+            panel: crate::file_dialog::native(),
         };
         let launch = Rc::new(Launch::new(options, platform));
         let (view, link) = first.split();

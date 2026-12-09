@@ -37,7 +37,8 @@ pub(crate) struct SessionCore {
     pub(crate) images: crate::image_loading::Scheduler,
     pub(crate) dropped_files: crate::dropped_files::Shared,
     pub(crate) image_roots: Option<Arc<dekto_assets::Roots>>,
-    pub(crate) alert_open: Rc<Cell<bool>>,
+    /// Set while the session's native sheet is up: an alert, About or a file panel.
+    pub(crate) sheet_open: Rc<Cell<bool>>,
     pub(crate) alerts: RefCell<Option<crate::prompt::Controller>>,
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
     pub(crate) menu_timer: Option<gpui::Task<()>>,
@@ -75,7 +76,7 @@ impl SessionCore {
             images: crate::image_loading::Scheduler::default(),
             dropped_files: Arc::default(),
             image_roots: None,
-            alert_open: Rc::default(),
+            sheet_open: Rc::default(),
             alerts: RefCell::default(),
             menu_budget: crate::app_menu::RebuildBudget {
                 last: Some(cx.background_executor().now()),

@@ -378,7 +378,7 @@ impl CommitWakes<'_> {
             App::notify(host.cx, self.surface_id);
         }
         Surface::arm_date_wake(self.date, renderer.date_deadline(), host);
-        if core.failed || core.alert_open.get() {
+        if core.failed || core.sheet_open.get() {
             renderer.stop_stepper(&core.tree);
         }
         if renderer.revalidate_stepper(&core.tree) {

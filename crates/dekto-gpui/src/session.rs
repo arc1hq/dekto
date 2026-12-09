@@ -216,6 +216,7 @@ pub(crate) struct Platform {
     pub(crate) scroller: fn() -> crate::scroller::Preference,
     pub(crate) locale: fn() -> environment::NativeLocale,
     pub(crate) presenter: crate::prompt::Presenter,
+    pub(crate) panel: Rc<dyn crate::file_dialog::Panel>,
 }
 
 impl Platform {
@@ -225,6 +226,7 @@ impl Platform {
             scroller: crate::scroller::Preference::platform,
             locale: environment::NativeLocale::live,
             presenter: crate::prompt::native(),
+            panel: crate::file_dialog::native(),
         }
     }
 }
@@ -446,11 +448,12 @@ impl Process {
             sheets,
             held,
         } = start;
-        let alerts = crate::prompt::Controller::install(
+        let alerts = crate::prompt::Controller::install_with(
             cx,
             self.window,
             root,
             self.launch.platform.presenter.clone(),
+            self.launch.platform.panel.clone(),
             link.alert,
         );
         // AppKit has the close button while a sheet is up. The task that ends these runs
@@ -519,7 +522,7 @@ impl Process {
         let (mut view, mut link) = session.split();
         let callback = link.environment.take();
         let diagnostic = link.environment_error.take();
-        let (first, stopped, beside) = cx
+        let (first, mut stopped, beside) = cx
             .update_window(self.window.into(), |root_view, window, cx| {
                 let forced = crate::appearance::force(cx, None);
                 let first =
@@ -556,7 +559,7 @@ impl Process {
         stopped.refuse_queued();
         let start = Start {
             initial: first.snapshot().clone(),
-            sheets: stopped.sheets,
+            sheets: stopped.retired.sheets,
             held: Some(Held {
                 launch: self.launch.clone(),
                 root,
@@ -582,7 +585,13 @@ impl Process {
         let live = self.live.take();
         Stopped {
             queued,
-            sheets: live.map_or_else(Vec::new, |live| live.alerts.retire()),
+            retired: live.map_or_else(
+                || crate::prompt::Retired {
+                    sheets: Vec::new(),
+                    dialog: None,
+                },
+                |live| live.alerts.retire(),
+            ),
         }
     }
 }
@@ -645,6 +654,10 @@ impl Commands {
                 return opened;
             }
             Command::Alert(request) => cx.update(|cx| self.alerts.open(request, cx)),
+            Command::Dialog(pending) => match self.submissions.refusal(&self.receiver) {
+                Some(refusal) => (pending.complete)(Err(refusal)),
+                None => cx.update(|cx| self.alerts.open_dialog(pending, cx)),
+            },
             Command::Stopped => {
                 let _ = self
                     .window
@@ -743,7 +756,7 @@ struct Held {
 
 impl Held {
     /// Shows the session with its first commit, or without one when it opens an alert or
-    /// says it stopped, when it takes no more work (its channel closed, the window's end
+    /// a file panel or says it stopped, when it takes no more work (its channel closed, the window's end
     /// began) or after [`HOLD`]. Host requests before that run at once; they need no
     /// surface.
     async fn until_shown(mut self, commands: &Commands, cx: &mut AsyncApp) {
@@ -785,7 +798,7 @@ impl Held {
                     commands.applied(result);
                     return;
                 }
-                Some(shown @ (Command::Alert(_) | Command::Stopped)) => {
+                Some(shown @ (Command::Alert(_) | Command::Dialog(_) | Command::Stopped)) => {
                     cx.update(|cx| self.show(commands, None, cx));
                     commands.execute(shown, cx);
                     return;
@@ -851,17 +864,23 @@ impl Held {
 struct Stopped {
     /// Its closed channel and the commands still in it.
     queued: async_channel::Receiver<Command>,
-    sheets: Vec<EndSheet>,
+    /// What its sheet controller left: sheets to end and a panel request to answer.
+    retired: crate::prompt::Retired,
 }
 
 impl Stopped {
-    /// Completes each queued clipboard and link request `Stopped`, as its endpoint is
-    /// owed one reply, and drops queued commits and alerts.
-    fn refuse_queued(&self) {
+    /// Completes the file panel request that was up `window_closed`, then each queued
+    /// clipboard, link and panel request `Stopped`, as each endpoint is owed one reply,
+    /// and drops queued commits and alerts.
+    fn refuse_queued(&mut self) {
+        if let Some(dialog) = self.retired.dialog.take() {
+            dialog(Err(HostApiError::WindowClosed));
+        }
         while let Ok(command) = self.queued.try_recv() {
             match command {
                 Command::Clipboard(pending) => (pending.complete)(Err(HostApiError::Stopped)),
                 Command::Link(pending) => (pending.complete)(Err(HostApiError::Stopped)),
+                Command::Dialog(pending) => (pending.complete)(Err(HostApiError::Stopped)),
                 Command::Commit(_) | Command::Alert(_) | Command::Stopped => {}
             }
         }

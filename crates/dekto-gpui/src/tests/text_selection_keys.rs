@@ -392,7 +392,7 @@ fn an_alert_sheet_withdraws_the_text_selection_items() -> TestResult {
             .read(cx)
             .core
             .read(cx)
-            .alert_open
+            .sheet_open
             .clone()
     });
     let redraw = |harness: &mut Harness| {

@@ -310,6 +310,8 @@ pub(crate) enum Command {
     Clipboard(crate::clipboard::Pending),
     /// Policy-checked URL work in the same ordered FIFO.
     Link(crate::linking::Pending),
+    /// One open or save panel, presented only after every earlier commit applied.
+    Dialog(crate::file_dialog::Pending),
     /// One native alert; never changes the tree or its revision.
     Alert(AlertRequest),
     /// The app stopped: the window keeps its last frame and says so over it. Never
@@ -442,6 +444,7 @@ impl Handle {
                 Command::Commit(_)
                 | Command::Clipboard(_)
                 | Command::Link(_)
+                | Command::Dialog(_)
                 | Command::Stopped => {
                     unreachable!("the alert path sends only alerts")
                 }
@@ -500,6 +503,48 @@ impl Handle {
                     (pending, self.closed())
                 }
                 _ => unreachable!("the clipboard path sends only clipboard work"),
+            };
+            (pending.complete)(Err(reason));
+        }
+    }
+
+    /// Try-submits an open or save panel request behind earlier commits without
+    /// blocking JS, so a panel on a window a commit opened is presented only after that
+    /// commit applied. `request` is one that passed
+    /// [`dekto_core::files::DialogRequest::validate`]; native checks it again.
+    ///
+    /// `complete` is called exactly once, with no native borrow held, and must return
+    /// without waiting on the JS thread: `submission` when the queue is full;
+    /// `window_closed` or `stopped` when it is closed, as for clipboard work; otherwise
+    /// the panel's result (`Cancelled` when the person cancels) or the reason none was
+    /// shown or answered: `stopped` once `stopped` is set or the session failed,
+    /// `permission_denied` without the `file_dialogs` grant, `busy` while the session's
+    /// alert, About sheet or another panel is up, `unavailable` where no panel can be
+    /// shown, and `window_closed` when the window closes, the app quits or another
+    /// session replaces this one first. Picks and save targets are admitted to the
+    /// session's file handles only when the result is delivered.
+    pub fn dialog(
+        &self,
+        request: dekto_core::files::DialogRequest,
+        stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        complete: impl FnOnce(Result<dekto_core::files::DialogResult, dekto_core::HostApiError>)
+        + Send
+        + 'static,
+    ) {
+        let pending = crate::file_dialog::Pending {
+            request,
+            stopped,
+            complete: Box::new(complete),
+        };
+        if let Err(error) = self.commands.try_send(Command::Dialog(pending)) {
+            let (pending, reason) = match error {
+                async_channel::TrySendError::Full(Command::Dialog(pending)) => {
+                    (pending, dekto_core::HostApiError::Submission)
+                }
+                async_channel::TrySendError::Closed(Command::Dialog(pending)) => {
+                    (pending, self.closed())
+                }
+                _ => unreachable!("the dialog path sends only dialog work"),
             };
             (pending.complete)(Err(reason));
         }
@@ -584,7 +629,11 @@ impl Handle {
 fn commit(command: Command) -> Batch {
     match command {
         Command::Commit(batch) => batch,
-        Command::Alert(_) | Command::Clipboard(_) | Command::Link(_) | Command::Stopped => {
+        Command::Alert(_)
+        | Command::Clipboard(_)
+        | Command::Link(_)
+        | Command::Dialog(_)
+        | Command::Stopped => {
             unreachable!("the commit path sends only commits")
         }
     }

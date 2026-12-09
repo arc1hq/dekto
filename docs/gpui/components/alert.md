@@ -65,9 +65,11 @@ a reorder drag. Escape answers only a `cancel`-style button, because the pinned 
 binds Escape to that button alone (`crates/gpui_macos/src/window.rs:1772`); an alert
 with no `cancel` button stays open on Escape. Return answers the first button.
 
-While an alert or the About sheet is up, the shared `alert_open` flag withdraws menu
-items ([menu bar](menu-bar.md#native-sheet-gate)) and AppKit owns the red close button
-([sheet](sheet.md#close-button)).
+While an alert, the About sheet or a file panel ([file dialog](file-dialog.md)) is up,
+the shared `sheet_open` flag withdraws menu items
+([menu bar](menu-bar.md#native-sheet-gate)) and AppKit owns the red close button
+([sheet](sheet.md#close-button)). The three exclude each other: while a panel is up an
+alert completes `submission` and About does nothing.
 The alert controller is the session's, so while an alert is up Close Window is withdrawn
 in every window of the session, not only the main one.
 

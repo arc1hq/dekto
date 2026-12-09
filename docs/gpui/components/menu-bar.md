@@ -108,11 +108,11 @@ apps read `useIsKeyWindow()` to act on the front window.
 
 ## Native-sheet gate
 
-The alert controller owns one shared `alert_open` flag, set while a JS alert or the
-About sheet is up. While it holds, the Surface withdraws the Edit, Close Window and
-About listeners; Minimize, Zoom and the global Quit and Hide listeners stay. The Edit
-gate wraps `edit_availability` once, and stale Edit and Close listeners also check the
-flag when dispatched. Sheet completion notifies the Surface, which restores the
+The alert controller owns one shared `sheet_open` flag, set while a JS alert, the
+About sheet or a file panel ([file dialog](file-dialog.md)) is up. While it holds, the
+Surface withdraws the Edit, Close Window and About listeners; Minimize, Zoom and the
+global Quit and Hide listeners stay. The Edit gate wraps `edit_availability` once, and
+stale Edit and Close listeners also check the flag when dispatched. Sheet completion notifies the Surface, which restores the
 listeners in its next frame.
 
 ## JS declarations

@@ -371,7 +371,7 @@ fn focus_deactivation_alert_and_fatal_stop_owned_session() -> TestResult {
                     }
                     1 => surface.renderer.window_active(surface.tree(cx), false),
                     2 => {
-                        surface.core.read(cx).alert_open.set(true);
+                        surface.core.read(cx).sheet_open.set(true);
                         surface.cancel_press(cx);
                     }
                     _ => {

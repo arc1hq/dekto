@@ -254,6 +254,9 @@ mod transport;
 
 mod alert;
 
+#[path = "file_dialog/tests.rs"]
+mod file_dialog;
+
 mod styles;
 
 mod depth;

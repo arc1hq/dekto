@@ -422,7 +422,7 @@ impl Surface {
     pub(crate) fn arm_stepper_timer(&mut self, cx: &mut Context<Self>) {
         self.arm_date_timer(cx);
         let core = self.core.read(cx);
-        if core.failed || core.alert_open.get() {
+        if core.failed || core.sheet_open.get() {
             self.renderer.stop_stepper(&core.tree);
         }
         if self.renderer.revalidate_stepper(&core.tree) {
@@ -452,7 +452,7 @@ impl Surface {
                 }
                 let now = cx.background_executor().now();
                 let changed = surface.lease(cx, |renderer, core, _| {
-                    if core.failed || core.alert_open.get() {
+                    if core.failed || core.sheet_open.get() {
                         renderer.stop_stepper(&core.tree);
                     }
                     renderer.expire_stepper(now, &mut core.tree)
@@ -1035,7 +1035,7 @@ impl Surface {
         use crate::app_menu::{Copy, Cut, Paste, Redo, SelectAll, Undo};
         use crate::retained::KeyAction;
         let core = self.core.read(cx);
-        if core.alert_open.get() {
+        if core.sheet_open.get() {
             return host;
         }
         let availability = self.renderer.edit_availability(&core.tree);
@@ -1103,7 +1103,7 @@ fn menu_edit(
         // wins, else the text selection; with neither the item does nothing, as its
         // key would.
         let core = surface.core.read(cx);
-        if !core.alert_open.get() {
+        if !core.sheet_open.get() {
             let focused = surface.renderer.focused_input(&core.tree);
             match focused {
                 Some(id) => surface.run_input_action(id, action, window, cx),
@@ -1138,7 +1138,7 @@ impl Surface {
         let core = self.core.read(cx);
         // AppKit owns this control while its native alert sheet is attached. Its
         // teardown can restore the button, invalidating our last applied value.
-        if core.alert_open.get() {
+        if core.sheet_open.get() {
             self.close_button_enabled = None;
         } else {
             // A window beside the main one that opened not closable keeps its button off
@@ -1158,7 +1158,7 @@ impl Surface {
         let host = host
             .on_action(move |_: &Minimize, window, _| minimize.minimize(window))
             .on_action(move |_: &Zoom, window, _| zoom.zoom(window));
-        if core.alert_open.get() {
+        if core.sheet_open.get() {
             return host;
         }
         // An in-window sheet withdraws only Close Window, as AppKit does while a sheet
@@ -1176,7 +1176,7 @@ impl Surface {
                 let (core, root) = (surface.core.clone(), surface.root);
                 // A commit may have opened a sheet since this listener was rendered.
                 let session = core.read(cx);
-                if session.alert_open.get() || surface.renderer.sheet_presented(&session.tree) {
+                if session.sheet_open.get() || surface.renderer.sheet_presented(&session.tree) {
                     return;
                 }
                 // A window beside the main one asks its app instead, while JS can answer.

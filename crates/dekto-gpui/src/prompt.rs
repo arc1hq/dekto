@@ -1,22 +1,26 @@
-//! Native alert presentation for one window.
+//! Native alert and file panel presentation for one window.
 //!
-//! The controller holds at most one JS alert, presented or deferred behind About.
-//! It asks GPUI for a prompt from an
-//! ordinary main-thread update, never from render, layout or paint, and it delivers
-//! exactly one completion per request it is handed. Native answers, receiver
-//! cancellation and window closure all race through [`Controller::finish`], which
-//! accepts only the pending token, so a late or duplicate answer is a no-op.
+//! The controller holds the session's one native sheet: at most one JS alert, presented
+//! or deferred behind About, or one open or save panel ([`crate::file_dialog`]). The
+//! shared `sheet_open` flag says that one is up. It asks GPUI for a prompt from an
+//! ordinary main-thread update, never from render, layout or paint, shows a panel from
+//! a task of its own, outside every update, and it delivers exactly one completion per
+//! request it is handed. Native answers, receiver cancellation and window closure all
+//! race through [`Controller::finish`], which accepts only the pending token, so a late
+//! or duplicate answer is a no-op; a panel's answer is accepted only while its own
+//! request is pending.
 //!
 //! `AppKit` neither terminates the app nor lets a closed window go while a sheet is
 //! attached, so every runner quit goes through [`Controller::tear_down`] first: it
-//! resolves the pending alert and then ends the native sheet itself. A sheet belongs to
+//! resolves the pending alert or panel and then ends the native sheet itself. A sheet belongs to
 //! the window and an alert to a session, so a replaced session's sheet passes to the
 //! next session's controller ([`Controller::retire`], [`Controller::end_inherited`]).
 
 use crate::application::Surface;
+use crate::file_dialog::{self, Outcome, Prepared};
 use dekto_core::{
     AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId, AlertResult,
-    AlertServiceError, NodeId,
+    AlertServiceError, HostApiError, NodeId, files::DialogKind,
 };
 use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle};
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
@@ -140,8 +144,20 @@ struct Pending {
     wait: Option<gpui::Task<()>>,
 }
 
+/// The open or save panel a request is showing.
+struct Dialog {
+    /// This request's identity, which its own task compares; every request gets a new
+    /// one.
+    ticket: Rc<()>,
+    kind: DialogKind,
+    complete: file_dialog::Completion,
+    /// Owns the panel's showing and the wait for its answer; dropping it cancels both.
+    wait: Option<gpui::Task<()>>,
+}
+
 struct State {
     pending: Option<Pending>,
+    dialog: Option<Dialog>,
     about: bool,
     about_wait: Option<gpui::Task<()>>,
     deferred: Option<AlertRequest>,
@@ -167,25 +183,41 @@ impl State {
         sheets.extend(self.sheet.take());
         sheets
     }
+
+    /// Whether a sheet of this session is up or being shown: an alert, About or a panel.
+    fn sheet_up(&self) -> bool {
+        self.pending.is_some() || self.about || self.dialog.is_some()
+    }
 }
 
-/// Alert controller for one session of one window. Cloning shares the same state.
+/// What a retired controller leaves to settle.
+pub(crate) struct Retired {
+    /// The work that ends the native sheets still attached, for the next session's
+    /// controller.
+    pub(crate) sheets: Vec<EndSheet>,
+    /// The completion of a panel request that was up, still owed its one answer.
+    pub(crate) dialog: Option<file_dialog::Completion>,
+}
+
+/// Native-sheet controller for one session of one window: its alerts, its About sheet
+/// and its file panels. Cloning shares the same state.
 #[derive(Clone)]
 pub(crate) struct Controller {
     window: WindowHandle<Surface>,
     root: NodeId,
     presenter: Presenter,
+    panel: Rc<dyn file_dialog::Panel>,
     completion: Completion,
     state: Rc<RefCell<State>>,
-    alert_open: Rc<std::cell::Cell<bool>>,
+    sheet_open: Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     pub(crate) invocations: Rc<std::cell::Cell<usize>>,
 }
 
 impl Controller {
-    /// A controller for `window`, whose registered native root is `root`. Observes the
-    /// window's closure so a pending alert resolves `window_closed` without waiting for
-    /// the platform.
+    /// A controller for `window`, whose registered native root is `root`, with the
+    /// platform's file panel. Observes the window's closure so a pending alert or panel
+    /// resolves `window_closed` without waiting for the platform.
     pub(crate) fn install(
         cx: &App,
         window: WindowHandle<Surface>,
@@ -193,13 +225,27 @@ impl Controller {
         presenter: Presenter,
         completion: Completion,
     ) -> Self {
+        Self::install_with(cx, window, root, presenter, file_dialog::native(), completion)
+    }
+
+    /// [`Controller::install`] showing file panels through `panel`.
+    pub(crate) fn install_with(
+        cx: &App,
+        window: WindowHandle<Surface>,
+        root: NodeId,
+        presenter: Presenter,
+        panel: Rc<dyn file_dialog::Panel>,
+        completion: Completion,
+    ) -> Self {
         let controller = Self {
             window,
             root,
             presenter,
+            panel,
             completion,
             state: Rc::new(RefCell::new(State {
                 pending: None,
+                dialog: None,
                 about: false,
                 about_wait: None,
                 deferred: None,
@@ -208,9 +254,9 @@ impl Controller {
                 closed: false,
                 closure: None,
             })),
-            alert_open: window
+            sheet_open: window
                 .read(cx)
-                .map(|surface| surface.core.read(cx).alert_open.clone())
+                .map(|surface| surface.core.read(cx).sheet_open.clone())
                 .unwrap_or_default(),
             #[cfg(test)]
             invocations: Rc::default(),
@@ -237,13 +283,14 @@ impl Controller {
     /// Makes this the controller of `session`, which its window did not have when it was
     /// installed.
     pub(crate) fn serve(&self, session: &mut crate::session_core::SessionCore) {
-        session.alert_open = self.alert_open.clone();
+        session.sheet_open = self.sheet_open.clone();
         session.alerts.replace(Some(self.clone()));
     }
 
     /// Presents `request`, or completes it at once when it cannot be presented: the
-    /// window has closed (`window_closed`), it names another root, or another alert is
-    /// still pending (`submission`). Never invokes a second prompt while one is pending.
+    /// window has closed (`window_closed`), it names another root, or another alert or
+    /// a file panel is still pending (`submission`). Never invokes a second prompt while
+    /// one is pending.
     pub(crate) fn open(&self, request: AlertRequest, cx: &mut App) {
         {
             let mut state = self.state.borrow_mut();
@@ -258,7 +305,7 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             if state.closed {
                 Some(CLOSED)
-            } else if root != self.root || state.pending.is_some() || state.about {
+            } else if root != self.root || state.sheet_up() {
                 Some(Err(AlertServiceError::Submission))
             } else {
                 state.pending = Some(Pending { id, wait: None });
@@ -269,20 +316,156 @@ impl Controller {
             (self.completion)(id, refusal);
             return;
         }
-        self.alert_open.set(true);
+        self.sheet_open.set(true);
         self.present(Some(id), spec, cx);
+    }
+
+    /// Shows the open or save panel `pending` asks for, as a sheet on the main window,
+    /// or completes it at once when it cannot be shown: `window_closed` once the window
+    /// closed or the controller was torn down, each refusal of [`file_dialog::admit`],
+    /// then `busy` while an alert, About or another panel is up. The panel is shown from
+    /// a later main-thread task, outside every GPUI update; its answer is admitted to
+    /// the session's file handles ([`file_dialog::resolve`]) only while the request is
+    /// still pending, the window open and the session running (`stopped` otherwise).
+    pub(crate) fn open_dialog(&self, pending: file_dialog::Pending, cx: &mut App) {
+        let file_dialog::Pending {
+            request,
+            stopped,
+            complete,
+        } = pending;
+        let admitted = if self.state.borrow().closed {
+            Err(HostApiError::WindowClosed)
+        } else {
+            self.window
+                .read(cx)
+                .map_or(Err(HostApiError::WindowClosed), |surface| {
+                    file_dialog::admit(surface.core.read(cx), &request, &stopped)
+                })
+        };
+        let refusal = admitted
+            .err()
+            .or_else(|| self.state.borrow().sheet_up().then_some(HostApiError::Busy));
+        if let Some(refusal) = refusal {
+            complete(Err(refusal));
+            return;
+        }
+        let ticket = Rc::new(());
+        self.state.borrow_mut().dialog = Some(Dialog {
+            ticket: ticket.clone(),
+            kind: request.kind.clone(),
+            complete,
+            wait: None,
+        });
+        self.sheet_open.set(true);
+        let panel = self.panel.clone();
+        let prepared = self.window.update(cx, |surface, window, cx| {
+            sheet_takes_input(surface, cx);
+            panel.prepare(window)
+        });
+        let Ok(Prepared { begin, end_sheet }) = prepared else {
+            self.close_dialog(&ticket, HostApiError::WindowClosed);
+            return;
+        };
+        let replaced = {
+            let mut state = self.state.borrow_mut();
+            debug_assert!(
+                state.sheet.is_none(),
+                "only a closed controller keeps an unanswered sheet, and it presents no more"
+            );
+            std::mem::replace(&mut state.sheet, end_sheet)
+        };
+        drop(replaced);
+        let controller = self.clone();
+        let own = ticket.clone();
+        let kind = request.kind;
+        let wait = cx.spawn(async move |cx| {
+            let answer = begin(kind, cx);
+            let outcome = answer.await;
+            // The platform answered, so it has ended its sheet itself.
+            let answered = controller.state.borrow_mut().sheet.take();
+            drop(answered);
+            cx.update(|cx| controller.answer_dialog(&own, outcome, cx));
+            cx.update(|cx| controller.notify(cx));
+        });
+        let mut state = self.state.borrow_mut();
+        if let Some(dialog) = state
+            .dialog
+            .as_mut()
+            .filter(|dialog| Rc::ptr_eq(&dialog.ticket, &ticket))
+        {
+            dialog.wait = Some(wait);
+        }
+    }
+
+    /// Takes the panel request `ticket` names, if it is still pending.
+    fn take_dialog(&self, ticket: &Rc<()>) -> Option<Dialog> {
+        let mut state = self.state.borrow_mut();
+        let current = state
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| Rc::ptr_eq(&dialog.ticket, ticket));
+        current.then(|| state.dialog.take()).flatten()
+    }
+
+    /// Completes the panel request `ticket` names with the panel's `outcome`, admitting
+    /// its choice under the session's file handles. A stale ticket delivers nothing.
+    fn answer_dialog(&self, ticket: &Rc<()>, outcome: Outcome, cx: &App) {
+        let Some(dialog) = self.take_dialog(ticket) else {
+            return;
+        };
+        self.sheet_open.set(false);
+        let result = match self.window.read(cx) {
+            Ok(surface) => {
+                let core = surface.core.read(cx);
+                if core.failed {
+                    Err(HostApiError::Stopped)
+                } else {
+                    let mut grants = core
+                        .dropped_files
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let reveal = core.clipboard.policy.reveal_picked_paths;
+                    file_dialog::resolve(&dialog.kind, outcome, &mut grants, reveal)
+                }
+            }
+            Err(_) => Err(HostApiError::WindowClosed),
+        };
+        (dialog.complete)(result);
+        drop(dialog.wait);
+    }
+
+    /// Completes the panel request `ticket` names with `error`, admitting nothing.
+    fn close_dialog(&self, ticket: &Rc<()>, error: HostApiError) {
+        if let Some(dialog) = self.take_dialog(ticket) {
+            self.sheet_open.set(false);
+            (dialog.complete)(Err(error));
+            drop(dialog.wait);
+        }
+    }
+
+    /// Completes the pending panel request, if any, `window_closed`.
+    fn close_pending_dialog(&self) {
+        let ticket = self
+            .state
+            .borrow()
+            .dialog
+            .as_ref()
+            .map(|dialog| dialog.ticket.clone());
+        if let Some(ticket) = ticket {
+            self.close_dialog(&ticket, HostApiError::WindowClosed);
+        }
     }
 
     /// Presents a native-owned About sheet without allocating a JS request token.
     pub(crate) fn about(&self, app_name: &str, cx: &mut App) {
         {
             let mut state = self.state.borrow_mut();
-            if state.closed || self.alert_open.get() {
+            if state.closed || self.sheet_open.get() {
                 return;
             }
             state.about = true;
         }
-        self.alert_open.set(true);
+        self.sheet_open.set(true);
         self.present(
             None,
             Spec {
@@ -305,13 +488,7 @@ impl Controller {
         #[cfg(test)]
         let invocations = self.invocations.clone();
         let answer = self.window.update(cx, |surface, window, cx| {
-            // The sheet takes the window's input, as deactivation does: dismiss a shown
-            // or pending tooltip and end held presses and drag sessions.
-            surface.renderer.hide_tooltip(false);
-            surface.cancel_press(cx);
-            surface.renderer.cancel_reorder();
-            surface.arm_tooltip_timer(cx);
-            cx.notify();
+            sheet_takes_input(surface, cx);
             test_count!(invocations);
             presenter(spec, window, cx)
         });
@@ -366,7 +543,7 @@ impl Controller {
             state.about = false;
             (state.about_wait.take(), state.deferred.take())
         };
-        self.alert_open.set(false);
+        self.sheet_open.set(false);
         drop(wait);
         if let Some(request) = deferred {
             self.open(request, cx);
@@ -396,7 +573,7 @@ impl Controller {
         let Some(pending) = taken else {
             return false;
         };
-        self.alert_open.set(false);
+        self.sheet_open.set(false);
         (self.completion)(id, result);
         // Dropped after delivery; when this runs inside the wait itself, GPUI drops the
         // future after the current poll.
@@ -404,13 +581,13 @@ impl Controller {
         true
     }
 
-    /// Ends this window's alert work so the app can quit, then runs `then`: resolves
-    /// the pending alert `window_closed`, refuses later requests the same way, and ends
-    /// a native sheet still attached. A sheet is ended in a later main-thread task,
-    /// outside every GPUI update and after GPUI's own deferred `beginSheet`, and `then`
-    /// runs after it; with no sheet to end, `then` runs before this returns. Once the
-    /// request is resolved, the native answer that ending the sheet produces is stale
-    /// and delivers nothing. Calling it again only runs `then`.
+    /// Ends this window's alert and panel work so the app can quit, then runs `then`:
+    /// resolves the pending alert or panel `window_closed`, refuses later requests the
+    /// same way, and ends a native sheet still attached. A sheet is ended in a later
+    /// main-thread task, outside every GPUI update and after GPUI's own deferred
+    /// `beginSheet`, and `then` runs after it; with no sheet to end, `then` runs before
+    /// this returns. Once the request is resolved, the native answer that ending the
+    /// sheet produces is stale and delivers nothing. Calling it again only runs `then`.
     pub(crate) fn tear_down(&self, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
         let (pending, sheets, deferred, about_wait) = {
             let mut state = self.state.borrow_mut();
@@ -426,7 +603,8 @@ impl Controller {
         if let Some(id) = pending {
             self.finish(id, CLOSED);
         }
-        self.alert_open.set(false);
+        self.close_pending_dialog();
+        self.sheet_open.set(false);
         drop(about_wait);
         if let Some(request) = deferred {
             (self.completion)(request.id, CLOSED);
@@ -446,25 +624,32 @@ impl Controller {
     }
 
     /// Ends this controller's work because its session is being replaced in the same
-    /// window: nothing more is delivered, not even for a pending, deferred or About
-    /// alert, and later requests are refused. Returns the work that ends the native
-    /// sheets still attached, for the next session's controller.
-    pub(crate) fn retire(&self) -> Vec<EndSheet> {
-        let (sheets, pending, deferred, about_wait, closure) = {
+    /// window: nothing more is delivered for a pending, deferred or About alert, and
+    /// later requests are refused. Returns the work that ends the native sheets still
+    /// attached, for the next session's controller, and the completion of a panel
+    /// request that was up, which the caller completes `window_closed` outside its
+    /// update.
+    pub(crate) fn retire(&self) -> Retired {
+        let (sheets, pending, dialog, deferred, about_wait, closure) = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
             state.about = false;
             (
                 state.take_sheets(),
                 state.pending.take(),
+                state.dialog.take(),
                 state.deferred.take(),
                 state.about_wait.take(),
                 state.closure.take(),
             )
         };
-        self.alert_open.set(false);
+        self.sheet_open.set(false);
         drop((pending, deferred, about_wait, closure));
-        sheets
+        let dialog = dialog.map(|dialog| {
+            drop(dialog.wait);
+            dialog.complete
+        });
+        Retired { sheets, dialog }
     }
 
     /// Whether this controller takes no more requests.
@@ -504,7 +689,7 @@ impl Controller {
                 state.about_wait.take(),
             )
         };
-        self.alert_open.set(false);
+        self.sheet_open.set(false);
         drop(about_wait);
         if let Some(request) = deferred {
             (self.completion)(request.id, CLOSED);
@@ -512,7 +697,18 @@ impl Controller {
         if let Some(id) = pending {
             self.finish(id, CLOSED);
         }
+        self.close_pending_dialog();
     }
+}
+
+/// A sheet takes the window's input, as deactivation does: dismisses a shown or pending
+/// tooltip and ends held presses and drag sessions.
+fn sheet_takes_input(surface: &mut Surface, cx: &mut gpui::Context<Surface>) {
+    surface.renderer.hide_tooltip(false);
+    surface.cancel_press(cx);
+    surface.renderer.cancel_reorder();
+    surface.arm_tooltip_timer(cx);
+    cx.notify();
 }
 
 #[cfg(target_os = "macos")]

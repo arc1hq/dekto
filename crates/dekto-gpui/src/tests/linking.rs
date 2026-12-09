@@ -103,7 +103,7 @@ fn fifo_query_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
     assert_eq!(results.try_recv(), Ok((Ok(LinkResult::CanOpen(true)), 2)));
     cx.read(|cx| {
         let surface = view.read(cx);
-        assert!(surface.core.read(cx).alert_open.get());
+        assert!(surface.core.read(cx).sheet_open.get());
         assert_eq!(surface.tree(cx).revision(), 2);
     });
     assert_eq!(*revisions.borrow(), [2]);

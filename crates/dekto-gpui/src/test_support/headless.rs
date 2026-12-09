@@ -552,13 +552,14 @@ impl Headless {
             .update(|_, cx| main.update(cx, Surface::show_stopped));
     }
 
-    /// Opens queued alerts, and the stop notice, in order, until a commit is found and
-    /// returns that commit.
+    /// Opens queued alerts and file panels, and the stop notice, in order, until a
+    /// commit is found and returns that commit.
     fn next_commit(&mut self) -> Result<dekto_core::Batch, ApplyNextError> {
         loop {
             match self.receiver.try_recv() {
                 Ok(Command::Commit(batch)) => return Ok(batch),
                 Ok(Command::Alert(request)) => self.open_alert(request),
+                Ok(Command::Dialog(pending)) => self.open_dialog(pending),
                 Ok(Command::Stopped) => self.show_stopped(),
                 Ok(Command::Link(pending)) => {
                     let result = self.context.update(|_, cx| {
@@ -587,6 +588,14 @@ impl Headless {
     fn open_alert(&mut self, request: dekto_core::AlertRequest) {
         let alerts = self.alerts.clone();
         self.context.cx.update(|cx| alerts.open(request, cx));
+        self.context.run_until_parked();
+    }
+
+    /// Opens a queued file panel request on the main window through the production
+    /// controller and the platform's panel, as the main window does.
+    fn open_dialog(&mut self, pending: crate::file_dialog::Pending) {
+        let alerts = self.alerts.clone();
+        self.context.cx.update(|cx| alerts.open_dialog(pending, cx));
         self.context.run_until_parked();
     }
 
@@ -869,8 +878,8 @@ impl Headless {
         self.handle.clone()
     }
 
-    /// Applies all currently queued commits and opens queued alerts, in submission
-    /// order, without drawing.
+    /// Applies all currently queued commits and opens queued alerts and file panels, in
+    /// submission order, without drawing.
     ///
     /// # Errors
     /// Returns the first rejected atomic commit and freezes the session.
@@ -879,6 +888,7 @@ impl Headless {
             match command {
                 Command::Commit(batch) => self.apply(batch)?,
                 Command::Alert(request) => self.open_alert(request),
+                Command::Dialog(pending) => self.open_dialog(pending),
                 Command::Stopped => self.show_stopped(),
                 Command::Link(pending) => {
                     let result = self.context.update(|_, cx| {

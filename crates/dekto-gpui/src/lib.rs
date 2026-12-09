@@ -65,6 +65,7 @@ mod application;
 mod clipboard;
 mod commit;
 mod dropped_files;
+mod file_dialog;
 mod fonts;
 mod image_loading;
 mod input_method;

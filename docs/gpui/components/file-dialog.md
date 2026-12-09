@@ -1,0 +1,108 @@
+# File dialog
+
+Open and save panels are sheets on a window, through which the person picks files to
+open or names a file to save ([DLG-1](../../decisions/DLG-1.md)). The native half is
+`dekto_gpui::file_dialog` (the queued request `Pending`, the `Panel` seam, the admission
+of an answer into the session's handles) and the dialog path of the session's sheet
+controller, `prompt::Controller::open_dialog`. The command queue is
+`dekto_gpui::transport` (`Handle::dialog`, `Command::Dialog`). Requests, results, limits
+and the handle table are `dekto_core::files`.
+
+This version shows panels on the **main window only**, and its platform panel shows
+none: every request that reaches it completes `unavailable`. AppKit's `NSOpenPanel` and
+`NSSavePanel` replace it in dlg-5, and panels on windows the bundle opens beside the main
+one come in dlg-6.
+
+## Ordering
+
+A request rides the same bounded FIFO as commits, alerts, clipboard and Linking work
+([services](services.md#queueing)), so it reaches the controller only after every commit
+submitted before it applied: a panel requested in the same handler that opens its window
+finds that window open. `Handle::dialog` never blocks: a full queue completes
+`submission`, and a closed one `window_closed` once the window is going and `stopped`
+otherwise, as clipboard work does. While a replacing session waits for its first commit,
+a panel request shows the session first, as an alert does
+([window](window.md#session-replacement)). A replaced session's queued requests complete
+`stopped`.
+
+## Checks before a panel
+
+In order, a request completes at once, without a panel, with:
+
+1. `window_closed` once the window closed or the controller was torn down for a quit;
+2. `stopped` when its JS session stopped or its native session failed;
+3. the request's own validation error (`dekto_core::files::DialogRequest::validate`):
+   native checks again what dekto-js checked;
+4. `permission_denied` without the packager's `file_dialogs` grant
+   (`HostApiPolicy::file_dialogs`, on by default);
+5. `unavailable` for the root of an open window beside the main one, and
+   `window_closed` for any other root that is not the main window's;
+6. `busy` while the session's alert, About sheet or another panel is up.
+
+## One native sheet per session
+
+An alert, the About sheet and a panel exclude each other. The controller's shared
+`sheet_open` flag is set while any of them is up; it withdraws the Edit items, Close
+Window and About in every window of the session and stops a held Stepper
+([menu bar](menu-bar.md#native-sheet-gate)). While a panel is up an alert completes
+`submission`, the reply a second alert gets, and About does nothing. A refusal never
+ends the sheet that is up.
+
+## Showing a panel
+
+The controller accepts the request, sets `sheet_open`, takes the window's input as for an
+alert (tooltip hidden, held press and reorder drag cancelled), and asks the `Panel` seam
+to prepare inside the window's update: the seam finds what it needs there (the
+`NSWindow` in dlg-5) and the work that ends its sheet, and shows nothing. The panel is
+shown by `Prepared::begin` in a later main-thread task, outside every GPUI update,
+because AppKit may call GPUI's window callbacks back from inside
+`beginSheetModalForWindow:` and those borrow the app; a reentrant borrow panics. A quit
+before that task runs drops it, so the panel is never shown.
+
+## Answers
+
+The panel answers with `Outcome`: the entries the person chose (`Chosen`, untrusted
+paths in the panel's order), `Cancelled` or `Unavailable`. The controller accepts an
+answer only while its own request is pending; a later answer finds nobody, because the
+wait was dropped with the request. Then, with no controller borrow held:
+
+- a cancellation, or a choice with no entry, resolves `null` (`DialogResult::Cancelled`);
+- `Unavailable` completes `unavailable`;
+- with the session failed it completes `stopped` and admits nothing;
+- otherwise `file_dialog::resolve` admits the choice into the session's
+  `dekto_core::files::Grants` under a short write lock, with no filesystem I/O. An open
+  request admits a prefix: one entry unless it allowed `multiple`, ended by the first
+  entry of a kind the request did not offer and by the table's own path and size rules.
+  Open picks read (and write when the request said `writable`), folders list, and a
+  save target writes, and reads only after a write to it succeeded. Paths reach JS only
+  under the `reveal_picked_paths` grant. A choice of which nothing could be admitted
+  completes `unavailable`.
+
+## Window close, quit and replacement
+
+A panel is the controller's sheet, so the alert's teardown ends it
+([alert](alert.md#window-close-and-quit)). `Exit::quit` and the main window's closure
+resolve the pending request `window_closed` at once, end the panel's sheet in a later
+main-thread task and only then quit. Replacing the session retires its controller: the
+pending request resolves `window_closed`, after the window's update, and the next
+session's controller ends the sheet. Nothing is admitted for a request resolved this way.
+
+## Testing
+
+`file_dialog/tests.rs` (a module of the crate's tests) drives the controller with
+`tests/session_support.rs`'s `RecordingPanel`, a seam that records each request, hands
+its answer to the test and logs "show panel" and "end panel" beside the runner's quit.
+It panics if a panel is shown inside an app update. The session tests use the production
+process wiring (`Stage`) for ordering, the sheet gate, held sessions and replacement;
+`headless::Headless` runs the platform panel of this version. The pure admission,
+`file_dialog::resolve`, is tested without a window.
+
+## Invariants
+
+- At most one native sheet per session; a panel is never requested while one is up.
+- Every queued request completes exactly once; the completion never waits on JS.
+- No panel is shown inside a GPUI update, render, layout or paint; nothing waits on JS
+  or on the file system.
+- Only an answer to the pending request admits handles, and only into its own session.
+
+Stage IDs: DLG-1
