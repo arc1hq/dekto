@@ -1,9 +1,10 @@
 //! Host interface 9 through the runner's session wiring: a `__dekto.dialog` request of a
 //! session that has not failed reaches the window's sheet controller behind earlier
-//! commits and is answered there. The production panel shows nothing until AppKit panels
-//! exist, so a request the controller lets through completes `unavailable`; the
-//! controller's own refusals (`window_closed`, `busy`, `stopped`) show that the request
-//! got that far. A failed session's request completes `stopped` without reaching it.
+//! commits and is answered there. The production panel shows nothing until the native
+//! panels of dlg-5 exist, so a request the controller lets through completes
+//! `unavailable`; the controller's own refusals (`window_closed`, `busy`, `stopped`) show
+//! that the request got that far. A failed session's request completes `stopped`
+//! without reaching it.
 use super::{TestResult, stage::Stage};
 use crate::Outcome;
 

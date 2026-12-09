@@ -68,6 +68,7 @@ fn each_session_uses_the_file_table_it_brought_until_another_replaces_it() -> Te
     let handle = admitted[0].handle;
     assert!(used(&mut stage).read().unwrap().contains(handle));
     let next = stage.replace();
+    stage.show();
     let second = brought(&stage, next);
     assert!(Arc::ptr_eq(&used(&mut stage), &second));
     assert!(!Arc::ptr_eq(&first, &second));
