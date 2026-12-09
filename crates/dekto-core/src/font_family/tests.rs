@@ -11,10 +11,13 @@ fn hash_of(family: FamilyName) -> u64 {
     hasher.finish()
 }
 
-// The grammar `^[A-Za-z][A-Za-z0-9_-]{0,31}$` spelled independently of `FamilyName::new`.
+// The grammar `^[A-Za-z][A-Za-z0-9_-]{0,31}$` spelled out byte by byte, independently of
+// `FamilyName::new`.
+const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const LATER_ONLY: &[u8] = b"0123456789-_";
+
 fn grammar_allows(byte: u8, first: bool) -> bool {
-    matches!(byte, b'A'..=b'Z' | b'a'..=b'z')
-        || (!first && matches!(byte, b'0'..=b'9' | b'-' | b'_'))
+    LETTERS.contains(&byte) || (!first && LATER_ONLY.contains(&byte))
 }
 
 #[test]
@@ -166,7 +169,7 @@ fn order_is_byte_order_not_length_order() {
     assert!(name("Lora") < name("lato"));
     assert!(name("Fira-Mono") < name("FiraMono"));
     assert!(name("Fira_Mono") > name("FiraMono"));
-    let mut names = vec![name("Zed"), name("lato"), name("Inter2"), name("Inter")];
+    let mut names = [name("Zed"), name("lato"), name("Inter2"), name("Inter")];
     names.sort();
     let sorted: Vec<&str> = names.iter().map(FamilyName::as_str).collect();
     assert_eq!(sorted, ["Inter", "Inter2", "Zed", "lato"]);
