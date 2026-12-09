@@ -12,12 +12,12 @@ use gpui::{TestAppContext, point, px, size};
 use std::rc::Rc;
 
 /// The window root the tests open beside the main window's root `0`.
-const SECOND: u64 = 1;
+pub(super) const SECOND: u64 = 1;
 /// A 60 x 30 box under [`SECOND`].
-const SECOND_BOX: u64 = 65_537;
+pub(super) const SECOND_BOX: u64 = 65_537;
 
 /// A window spec of every wire default and a 480 x 360 point content size.
-fn spec() -> WindowSpec {
+pub(super) fn spec() -> WindowSpec {
     WindowSpec::new(
         WindowExtent::new(480.0).unwrap(),
         WindowExtent::new(360.0).unwrap(),
@@ -33,7 +33,7 @@ fn open(root: u64) -> Op {
 }
 
 /// Window [`SECOND`] opened with [`SECOND_BOX`] in it.
-fn second_window() -> Vec<Op> {
+pub(super) fn second_window() -> Vec<Op> {
     vec![
         open(SECOND),
         view(
@@ -48,7 +48,7 @@ fn second_window() -> Vec<Op> {
 }
 
 /// Empties window [`SECOND`] of [`SECOND_BOX`] and closes it.
-fn close_second() -> Vec<Op> {
+pub(super) fn close_second() -> Vec<Op> {
     vec![
         Op::Remove {
             parent: id(SECOND),
@@ -59,12 +59,12 @@ fn close_second() -> Vec<Op> {
     ]
 }
 
-fn windows(app: &mut TestAppContext) -> usize {
+pub(super) fn windows(app: &mut TestAppContext) -> usize {
     app.windows().len()
 }
 
 /// The roots of the windows the session of `main` has open beside it.
-fn registered(main: &mut TestWindow) -> Vec<u64> {
+pub(super) fn registered(main: &mut TestWindow) -> Vec<u64> {
     main.read_with(|surface, cx| {
         let core = surface.core.read(cx);
         core.windows

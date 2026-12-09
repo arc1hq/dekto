@@ -438,7 +438,9 @@ impl Process {
     /// session untouched; then the running session stops for good and `session` is
     /// ready. The window keeps showing the last frame of the session it last showed
     /// until `session` has its first commit or any other reason to show
-    /// ([`Held::until_shown`]).
+    /// ([`Held::until_shown`]). The windows the stopped session opened beside its main
+    /// window close before `session` is ready, without asking it and without quitting
+    /// (mw-6b); a refusal leaves them open.
     ///
     /// Call it from a task of its own, outside every other update: then no deferred
     /// effect of the running session is pending that would call it back afterwards.
@@ -460,7 +462,7 @@ impl Process {
         let (view, mut link) = session.split();
         let callback = link.environment.take();
         let diagnostic = link.environment_error.take();
-        let (first, stopped) = cx
+        let (first, stopped, beside) = cx
             .update_window(self.window.into(), |root_view, window, cx| {
                 let forced = crate::appearance::force(cx, None);
                 let first =
@@ -469,15 +471,26 @@ impl Process {
                             crate::appearance::force(cx, forced);
                         })?;
                 let stopped = self.stop(receiver);
-                match root_view.downcast::<Surface>() {
-                    Ok(replaced) => hold_frame(replaced, window, cx),
-                    // The stopped session was still held: the frame it waited behind stays.
-                    Err(root_view) => debug_assert!(root_view.downcast::<LastFrame>().is_ok()),
-                }
-                Ok::<_, EnvironmentError>((first, stopped))
+                let beside = match root_view.downcast::<Surface>() {
+                    Ok(replaced) => {
+                        let core = replaced.read(cx).core.clone();
+                        let beside = core.update(cx, |core, _| core.windows.take_all());
+                        hold_frame(replaced, window, cx);
+                        beside
+                    }
+                    // The stopped session was still held, so it never showed a window: the
+                    // frame it waited behind stays.
+                    Err(root_view) => {
+                        debug_assert!(root_view.downcast::<LastFrame>().is_ok());
+                        Vec::new()
+                    }
+                };
+                Ok::<_, EnvironmentError>((first, stopped, beside))
             })
             .map_err(|_| RunError::WindowClosed)?
             .map_err(RunError::Environment)?;
+        // Outside the main window's update, as every window close runs (§3.4a).
+        crate::windows::remove(beside, cx);
         // The run's result was the first session's to decide; its failure ended with it.
         *self.result.borrow_mut() = Ok(());
         stopped.refuse_queued();

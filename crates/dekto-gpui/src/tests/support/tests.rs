@@ -937,9 +937,9 @@ fn moves_to_and_from_a_window_with_no_surface_keep_the_main_window_whole() {
 }
 
 /// Pins the test platform's close paths: `VisualTestContext::simulate_close` only asks
-/// the should-close handler (none is installed, so it answers false and nothing
-/// closes), and removing a window fires `on_window_closed` for that window alone while
-/// the platform still names it the active window.
+/// the should-close handler (the window beside answers false: it asks its app instead,
+/// mw-6b) and nothing closes, and removing a window fires `on_window_closed` for that
+/// window alone while the platform still names it the active window.
 #[gpui::test]
 fn the_test_platform_closes_one_window_of_several(app: &mut TestAppContext) {
     let (mut main, mut beside) = opened(app);
@@ -979,8 +979,20 @@ fn app_actions_go_to_the_key_window_until_it_closes(app: &mut TestAppContext) {
     main.redraw();
     beside.redraw();
     beside.activate();
+    main.take_events();
 
+    // Close Window reached the key window beside the main one, which asks its app
+    // (mw-6b); the platform then closes it.
     app.update(|cx| cx.dispatch_action(&CloseWindow));
+    app.run_until_parked();
+    let asked: Vec<NodeId> = main
+        .take_events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::RequestClose)
+        .map(|event| event.node)
+        .collect();
+    assert_eq!(asked, [id(SECOND)]);
+    beside.cx.update(|window, _| window.remove_window());
     app.run_until_parked();
     assert_eq!(app.windows(), vec![handle(&mut main)]);
 

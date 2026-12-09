@@ -102,13 +102,23 @@ pub(crate) fn announcement() -> accesskit::Node {
 
 impl Surface {
     /// Shows the notice from the next frame on, for as long as this surface is the
-    /// window's. Its session's earlier commits and alerts were applied first.
+    /// window's, and on every window its session opened beside it (mw-6b), which close
+    /// natively from then on. Its session's earlier commits and alerts were applied
+    /// first.
     pub(crate) fn show_stopped(&mut self, cx: &mut Context<Self>) {
-        let shown = self
-            .core
-            .update(cx, |core, _| std::mem::replace(&mut core.stopped, true));
+        let (shown, beside) = self.core.update(cx, |core, _| {
+            let beside: Vec<_> = core
+                .windows
+                .iter()
+                .map(|window| window.surface.entity_id())
+                .collect();
+            (std::mem::replace(&mut core.stopped, true), beside)
+        });
         if !shown {
             cx.notify();
+            for surface in beside {
+                App::notify(cx, surface);
+            }
         }
     }
 

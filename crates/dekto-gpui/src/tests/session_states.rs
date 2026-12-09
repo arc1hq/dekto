@@ -1014,3 +1014,52 @@ fn fifty_replacements_in_awkward_states_leave_nothing_behind() -> TestResult {
     assert!(known.iter().all(|call| (1..=last).contains(&call.session)));
     Ok(())
 }
+
+/// A replacement closes the windows the replaced session opened beside its main window,
+/// before the new session is ready, without quitting and without telling the old
+/// session, while the main window holds the old session's last frame; a refused
+/// replacement leaves them open (mw-6b).
+#[test]
+fn a_replacement_closes_the_replaced_session_s_windows_beside_the_main_one() -> TestResult {
+    use super::windows::{SECOND, second_window};
+    let mut stage = Stage::open()?;
+    stage.handle().submit(first_batch())?;
+    stage.park();
+    stage.commit(second_window());
+    assert_eq!(stage.cx.cx.windows().len(), 2);
+    let main = stage.surface();
+    let beside = stage.cx.update(|_, cx| {
+        let core = main.read(cx).core.read(cx);
+        core.windows
+            .surface(id(SECOND))
+            .map(|surface| surface.downgrade())
+    });
+    drop(main);
+    let beside = beside.ok_or("the window opened")?;
+
+    let scale = stage.cx.update(|window, _| window.scale_factor());
+    stage.cx.update(|window, _| window.set_scale_factor(0.0));
+    stage.replace();
+    assert_eq!(stage.shared.refused.borrow().len(), 1);
+    assert_eq!(stage.cx.cx.windows().len(), 2);
+    stage.cx.update(|window, _| window.set_scale_factor(scale));
+    stage.redraw();
+    stage.park();
+
+    let old = Old::of(&mut stage);
+    let picture = stage.picture();
+    let number = stage.replace();
+    assert_eq!(stage.cx.cx.windows().len(), 1);
+    assert!(beside.upgrade().is_none(), "the window's surface is gone");
+    old.assert_stopped(&stage);
+    assert_held(&mut stage, number, &picture);
+    assert!(!stage.shared.log.borrow().contains(&"quit"));
+
+    // The new session starts with its main window alone and opens its own.
+    let mut ops = first_batch().ops;
+    ops.extend(second_window());
+    stage.commit(ops);
+    old.assert_gone(&stage, false);
+    assert_eq!(stage.cx.cx.windows().len(), 2);
+    Ok(())
+}

@@ -1814,7 +1814,8 @@ impl Renderer {
             crate::RenderDiagnostic::InvalidExtent { list, .. } => Some(*list),
             crate::RenderDiagnostic::MenuBudget
             | crate::RenderDiagnostic::MenuShortcut
-            | crate::RenderDiagnostic::StepperRevision { .. } => None,
+            | crate::RenderDiagnostic::StepperRevision { .. }
+            | crate::RenderDiagnostic::WindowOpen { .. } => None,
         });
         diagnostics.append(&mut self.steppers.diagnostics);
         diagnostics

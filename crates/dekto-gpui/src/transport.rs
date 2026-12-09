@@ -202,8 +202,9 @@ pub struct Callbacks {
     pub retired: Retired,
     /// Receives the first fatal apply error; later commits are discarded.
     pub error: Box<dyn Fn(ApplyError)>,
-    /// Receives nonfatal rendering diagnostics after the frame that found them, never
-    /// from inside layout or paint. The session keeps running and accepting commits.
+    /// Receives nonfatal rendering diagnostics after the frame or the window opening
+    /// that found them, never from inside layout or paint. The session keeps running and
+    /// accepting commits.
     pub diagnostic: Box<dyn Fn(RenderDiagnostic)>,
     /// Receives exactly one completion for every alert submitted through [`Handle`] whose
     /// session is not replaced first, never from inside render, layout or paint, and
@@ -215,7 +216,8 @@ pub struct Callbacks {
 /// Exactly-once alert completion callback; see [`Callbacks::alert`].
 pub type Alert = Box<dyn Fn(AlertRequestId, Result<AlertResult, AlertServiceError>)>;
 
-/// A nonfatal rendering problem found natively while drawing accepted content.
+/// A nonfatal rendering problem found natively while drawing accepted content or
+/// opening a window it declares.
 ///
 /// Diagnostics never reject a commit and never stop the session: the renderer has
 /// already recovered when one is delivered. Menu failures report once per session.
@@ -250,6 +252,15 @@ pub enum RenderDiagnostic {
         list: dekto_core::NodeId,
         /// The row whose measurement was rejected.
         row: dekto_core::NodeId,
+    },
+    /// The platform could not open the window an accepted commit opened for `root`.
+    /// The root stays open with nothing drawing it, and the app is asked to close it
+    /// (`request_close` on `root`, after this diagnostic), as if the person had. Reported
+    /// once per refused open.
+    #[error("window {} could not open; asking the app to close it", .root.get())]
+    WindowOpen {
+        /// The window root the commit opened.
+        root: dekto_core::NodeId,
     },
 }
 

@@ -403,6 +403,7 @@ mod window_drag;
 
 mod window_router;
 mod windows;
+mod windows_close;
 
 mod text_ink;
 

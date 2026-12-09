@@ -1141,7 +1141,10 @@ impl Surface {
         if core.alert_open.get() {
             self.close_button_enabled = None;
         } else {
-            let enabled = !self.renderer.sheet_presented(&core.tree);
+            // A window beside the main one that opened not closable keeps its button off
+            // until its session runs no JS (mw-6b).
+            let enabled = !self.renderer.sheet_presented(&core.tree)
+                && crate::windows::closable(core, self.root);
             if self.close_button_enabled != Some(enabled) {
                 (self.close_button_effect)(window, enabled);
                 self.close_button_enabled = Some(enabled);
@@ -1166,13 +1169,18 @@ impl Surface {
         } else {
             let surface = cx.entity().downgrade();
             host.on_action(move |_: &CloseWindow, window, cx| {
+                let Some(entity) = surface.upgrade() else {
+                    return;
+                };
+                let surface = entity.read(cx);
+                let (core, root) = (surface.core.clone(), surface.root);
                 // A commit may have opened a sheet since this listener was rendered.
-                let can_close = surface.upgrade().is_some_and(|entity| {
-                    let surface = entity.read(cx);
-                    let core = surface.core.read(cx);
-                    !core.alert_open.get() && !surface.renderer.sheet_presented(&core.tree)
-                });
-                if can_close {
+                let session = core.read(cx);
+                if session.alert_open.get() || surface.renderer.sheet_presented(&session.tree) {
+                    return;
+                }
+                // A window beside the main one asks its app instead, while JS can answer.
+                if crate::windows::close_requested(&core, root, cx) {
                     window.remove_window();
                 }
             })

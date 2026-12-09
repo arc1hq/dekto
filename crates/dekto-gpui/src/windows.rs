@@ -10,12 +10,21 @@
 //! Each window has its own [`Surface`] on the session's one `SessionCore`. It never
 //! becomes the app's command target, which stays the main window's, and closing it never
 //! quits ([`crate::application::close_on_window_exit`]).
+//!
+//! The person closing a window (its close button, Close Window) does not close it while
+//! its session runs JS: the app is asked to (`request_close` on its root) and closes it
+//! by a commit, or, when the window is not `closable`, nothing happens (mw-6b). Once the
+//! session failed or stopped, no JS will answer, so the window closes natively. A window
+//! the platform cannot open is reported and the app is asked to close it, as if the
+//! person had; the session goes on.
 
 use crate::application::{Surface, correct_traffic_lights, titled_options};
 use crate::retained::Renderer;
 use crate::session_core::SessionCore;
 use crate::window_router::Slice;
-use dekto_core::{NodeId, Tree, WindowChange, WindowExtent, WindowSpec, WindowTitlebar};
+use dekto_core::{
+    Event, EventKind, NodeId, Tree, WindowChange, WindowExtent, WindowSpec, WindowTitlebar,
+};
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Pixels, Point, Size, WeakEntity,
     Window, WindowOptions, point, px, size,
@@ -27,7 +36,6 @@ pub(crate) const CASCADE: f32 = 22.0;
 
 /// The windows one session opened beside its main window, at most
 /// `dekto_core::MAX_WINDOWS - 1`, and the window work of the commit being applied.
-#[derive(Default)]
 pub(crate) struct SessionWindows {
     open: Vec<SecondaryWindow>,
     /// Empty outside a commit's turn: [`settle`] takes what the commit recorded.
@@ -35,6 +43,32 @@ pub(crate) struct SessionWindows {
     /// What each new window follows for reduced motion and the scroller style, as the
     /// session's launch set them for its main window; `None` follows neither.
     pub(crate) readers: Option<Readers>,
+    /// Opens each platform window: the platform's own ([`platform_open`]), or a stand-in
+    /// that refuses, because no test platform can fail to open one.
+    pub(crate) opener: Opener,
+}
+
+impl Default for SessionWindows {
+    fn default() -> Self {
+        Self {
+            open: Vec::new(),
+            pending: Pending::default(),
+            readers: None,
+            opener: platform_open,
+        }
+    }
+}
+
+/// Builds a new window's surface inside the platform's open, before its first draw.
+pub(crate) type Build<'a> = Box<dyn FnOnce(&mut Window, &mut App) -> Entity<Surface> + 'a>;
+
+/// Opens a platform window with these options and the surface the build makes, and
+/// returns whether the platform opened it. The build runs only when it did.
+pub(crate) type Opener = fn(WindowOptions, Build<'_>, &mut App) -> bool;
+
+/// The platform's opener.
+fn platform_open(options: WindowOptions, build: Build<'_>, cx: &mut App) -> bool {
+    cx.open_window(options, build).is_ok()
 }
 
 /// A window the session opened: its root, the surface that draws it and its platform
@@ -122,6 +156,75 @@ impl SessionWindows {
         let index = self.open.iter().position(|window| window.root == root)?;
         Some(self.open.remove(index).window)
     }
+
+    /// Forgets every open window and returns their platform windows, for a replacement
+    /// to [`remove`] once its own window update returns: the replaced session's windows
+    /// close with it, and nothing the closes run reaches it.
+    pub(crate) fn take_all(&mut self) -> Vec<AnyWindowHandle> {
+        self.open.drain(..).map(|window| window.window).collect()
+    }
+}
+
+/// Removes `windows` from the platform, without asking anyone. Call it with no entity
+/// lease and no window update held; a window already gone is skipped.
+pub(crate) fn remove(windows: impl IntoIterator<Item = AnyWindowHandle>, cx: &mut App) {
+    for window in windows {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// What closing a window by hand does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Closing {
+    /// It closes natively: the main window (which quits), a window whose root a commit
+    /// already closed, or any window once its session runs no JS.
+    Native,
+    /// It stays, and the app is asked to close it.
+    Ask,
+    /// Nothing happens: it opened with `closable: false`.
+    Refused,
+}
+
+/// What closing the window that draws `root` by hand does now, read from the session
+/// when it is asked, never cached.
+fn closing(core: &SessionCore, root: NodeId) -> Closing {
+    match core.tree.window_spec(root) {
+        // The main window has no spec; a closed window's spec is gone.
+        None => Closing::Native,
+        // No JS will answer once the session failed, stopped or was replaced.
+        Some(_) if core.failed || core.stopped => Closing::Native,
+        Some(spec) if spec.closable => Closing::Ask,
+        Some(_) => Closing::Refused,
+    }
+}
+
+/// Whether the window that draws `root` can be closed by hand now: its close button is
+/// enabled exactly then (an in-window sheet aside).
+pub(crate) fn closable(core: &SessionCore, root: NodeId) -> bool {
+    closing(core, root) != Closing::Refused
+}
+
+/// Asks to close the window that draws `root` as its close button or Close Window does.
+/// Returns whether it closes natively now; otherwise it stays open, and the app is
+/// asked to close it (`request_close` on `root`) unless it is not closable.
+pub(crate) fn close_requested(core: &Entity<SessionCore>, root: NodeId, cx: &mut App) -> bool {
+    match closing(core.read(cx), root) {
+        Closing::Native => true,
+        Closing::Ask => {
+            request_close(core, root, cx);
+            false
+        }
+        Closing::Refused => false,
+    }
+}
+
+/// Posts `request_close` on `root` after the current lease ends.
+fn request_close(core: &Entity<SessionCore>, root: NodeId, cx: &mut App) {
+    let event = Event {
+        node: root,
+        kind: EventKind::RequestClose,
+    };
+    core.update(cx, |core, cx| core.post_events(vec![event], cx));
 }
 
 /// Closes, then opens, the platform windows the commit just applied through the main
@@ -139,9 +242,7 @@ pub(crate) fn settle(main: &Entity<Surface>, cx: &mut App) -> bool {
         // Forgotten before the platform hears of it, so nothing the close runs can route
         // to the closing surface.
         let window = core.update(cx, |core, _| core.windows.unregister(root));
-        if let Some(window) = window {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
-        }
+        remove(window, cx);
     }
     let opened = !pending.opens.is_empty();
     for opening in pending.opens {
@@ -155,8 +256,9 @@ pub(crate) fn settle(main: &Entity<Surface>, cx: &mut App) -> bool {
 ///
 /// When the platform cannot open it, the root keeps no surface: the router keeps routing
 /// its changes to a window with nothing to draw them, and the slice's replies and events
-/// still reach JS through the main window. Reporting the failure and asking the app to
-/// close the window is mw-6b's.
+/// still reach JS through the main window. The failure is reported
+/// ([`crate::RenderDiagnostic::WindowOpen`]) and the app is asked to close the window,
+/// whether or not it is closable; the session goes on.
 fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx: &mut App) {
     let Opening { root, spec, slice } = opening;
     let (background, close_button_effect, main_window) = {
@@ -176,28 +278,42 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
     // Taken by the build; back here when the platform never calls it.
     let slice = std::cell::Cell::new(slice);
     let session = core.clone();
-    let built = cx.open_window(options, |window, cx| {
-        correct_traffic_lights(window, titlebar(spec.titlebar));
-        cx.new(|cx| {
-            let mut surface = Surface::secondary(&session, root, background, window, cx);
-            surface.close_button_effect = close_button_effect;
-            surface.launch_title = name;
-            if let Some(slice) = slice.take() {
-                surface.apply_first(slice, cx);
-            }
-            surface.update_window_declaration(cx);
-            surface
-        })
-    });
-    if built.is_err()
-        && let Some(slice) = slice.take()
-    {
-        main.update(cx, |main, cx| {
-            main.lease(cx, |renderer, core, _| {
-                crate::commit::unrendered(renderer, core, &slice.changes);
+    let opener = core.read(cx).windows.opener;
+    let built = opener(
+        options,
+        Box::new(|window, cx| {
+            correct_traffic_lights(window, titlebar(spec.titlebar));
+            cx.new(|cx| {
+                let mut surface = Surface::secondary(&session, root, background, window, cx);
+                surface.close_button_effect = close_button_effect;
+                surface.launch_title = name;
+                if let Some(slice) = slice.take() {
+                    surface.apply_first(slice, cx);
+                }
+                surface.update_window_declaration(cx);
+                surface
+            })
+        }),
+        cx,
+    );
+    if !built {
+        if let Some(slice) = slice.take() {
+            main.update(cx, |main, cx| {
+                main.lease(cx, |renderer, core, _| {
+                    crate::commit::unrendered(renderer, core, &slice.changes);
+                });
             });
-        });
+        }
+        refused(core, root, cx);
     }
+}
+
+/// Reports that the platform refused to open `root`'s window and asks the app to close
+/// it, both after the current lease ends, in that order.
+fn refused(core: &Entity<SessionCore>, root: NodeId, cx: &mut App) {
+    let diagnostic = core.read(cx).diagnostic.clone();
+    cx.defer(move |_| diagnostic(crate::RenderDiagnostic::WindowOpen { root }));
+    request_close(core, root, cx);
 }
 
 impl Surface {
@@ -221,6 +337,7 @@ impl Surface {
             )
         };
         let mut surface = Self::on_session(core.clone(), renderer, root, background, window, cx);
+        surface.ask_before_closing(window, cx);
         if let Some(readers) = readers {
             surface.follow_motion((readers.motion)(), cx);
             surface.follow_scroller_style((readers.scroller)(), cx);
@@ -240,6 +357,19 @@ impl Surface {
         };
         core.update(cx, |core, _| core.windows.register(registered));
         surface
+    }
+
+    /// Has the platform ask before it closes this window (its close button, `AppKit`'s
+    /// close), with [`close_requested`]'s answer: a window whose session runs JS stays,
+    /// and the app is asked to close it.
+    fn ask_before_closing(&self, window: &Window, cx: &App) {
+        let session = self.core.downgrade();
+        let root = self.root;
+        window.on_window_should_close(cx, move |_, cx| {
+            session
+                .upgrade()
+                .is_none_or(|core| close_requested(&core, root, cx))
+        });
     }
 
     /// Applies `slice`, the opening commit's share for this new window, as every later
