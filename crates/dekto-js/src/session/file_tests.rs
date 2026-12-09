@@ -370,6 +370,15 @@ fn malformed_requests_are_invalid_and_no_trap_runs() -> TestResult {
             ("({op:'list'})", "invalid_argument"),
             ("({handle:1})", "invalid_argument"),
             ("({op:'write',handle:1})", "invalid_argument"),
+            // A bare request's op takes no other member, not even one it inherits.
+            (
+                "({__proto__:{bytes:new Uint8Array(1)},op:'write',handle:1})",
+                "invalid_argument",
+            ),
+            (
+                "({__proto__:{text:true},op:'read',handle:1})",
+                "invalid_argument",
+            ),
             ("({op:'LIST',handle:1})", "invalid_argument"),
             ("({op:'lists',handle:1})", "invalid_argument"),
             ("({op:'list',handle:0})", "invalid_argument"),
