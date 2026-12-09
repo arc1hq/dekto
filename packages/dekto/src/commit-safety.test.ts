@@ -123,6 +123,7 @@ interface Api {
 function named(op: Op): number[] {
   switch (op.op) {
     case "create":
+    case "open_window":
       return [];
     case "append":
     case "remove":
@@ -131,19 +132,21 @@ function named(op: Op): number[] {
       return [op.parent, op.child, op.before];
     case "menu_bar":
     case "window":
+    case "close_window":
       return [op.root];
     default:
       return [op.id];
   }
 }
 
-/** Ops that name a node native was never sent a `create` for (root 0 exists). */
+/** Ops that name a node native was never sent a `create` or `open_window` for (root 0 exists). */
 function unknownIds(batches: readonly Batch[]): string[] {
   const created = new Set([0]);
   const unknown: string[] = [];
   for (const [index, { ops }] of batches.entries())
     for (const op of ops) {
       if (op.op === "create") created.add(op.id);
+      if (op.op === "open_window") created.add(op.root);
       for (const id of named(op))
         if (!created.has(id)) unknown.push(`batch ${index}: ${op.op} ${id}`);
     }

@@ -1,6 +1,6 @@
-# Dekto protocol version 64
+# Dekto protocol version 65
 
-This is the wire contract between the JS bundle and the native host at protocol version 64
+This is the wire contract between the JS bundle and the native host at protocol version 65
 (`PROTOCOL_VERSION` in `dekto_core` and `packages/dekto/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                             | Example                         |
 | -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":64}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":65}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -50,7 +50,7 @@ revision:
 
 ```json
 {
-  "version": 64,
+  "version": 65,
   "roots": [0],
   "environment": {
     "root": 0,
@@ -3566,7 +3566,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":64,"ops":[]}`. Both fields are required.
+A Batch is `{"version":65,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3596,7 +3596,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 64,
+  "version": 65,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3798,7 +3798,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":64}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":65}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3884,7 +3884,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects. The number itself is written by hand in `PROTOCOL_VERSION` (dekto-core's `lib.rs` and `protocol.ts`), in `packages/dekto/package.json` `dektoRunner.protocol`, in this document's title, version table and examples, and in the example manifest of [ota.md](ota.md); the two signed update package fixtures are written again with `DEKTO_UPDATE_GOLDENS=1` ([update fixtures](../fixtures/updates/README.md)). Tests read `PROTOCOL_VERSION`, and protocol fixtures leave the current version out for the loaders to fill in, so a bump edits neither ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3950,3 +3950,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 62      | The `font_numeric_spacing` style field ([Style values](#style-values))                                                                                                                                                                   | No                                                                                            |
 | 63      | Per-side `border_width` and per-corner `border_radius` tuples beside the bare number, and the `border_style` style field ([Style values](#style-values))                                                                                 | No                                                                                            |
 | 64      | The `shadow` style field ([Style values](#style-values))                                                                                                                                                                                 | No                                                                                            |
+| 65      | The `open_window` and `close_window` ops, the `window_key` event, the `window` apply error and the `windows` limit ([Atomicity and limits](#atomicity-and-limits))                                                                       | No                                                                                            |

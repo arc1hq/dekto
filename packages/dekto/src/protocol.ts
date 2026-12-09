@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 64 as const;
+export const PROTOCOL_VERSION = 65 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -684,6 +684,41 @@ export interface WindowDeclaration {
   title: string;
   edited: boolean;
 }
+/** Most windows open at once, the main window included (v65). */
+export const MAX_WINDOWS = 16;
+/**
+ * Largest window root ID (v65), one below the first element ID. Window roots are
+ * 1..=MAX_WINDOW_ROOT, increasing over a session and never reused.
+ */
+export const MAX_WINDOW_ROOT = 65_535;
+/** Shortest transparent titlebar, in points (v65). */
+export const MIN_TRANSPARENT_TITLEBAR = 28;
+/** Tallest transparent titlebar, in points (v65). */
+export const MAX_TRANSPARENT_TITLEBAR = 96;
+/**
+ * Height of a transparent titlebar whose app gives none, in points. The wire has no
+ * default: `{"transparent":{}}` is refused, so JS always sends a height.
+ */
+export const DEFAULT_TRANSPARENT_TITLEBAR = 52;
+/** A window's titlebar (v65): the system one, or content beneath the native controls. */
+export type WindowTitlebar = "standard" | { transparent: { height: number } };
+/**
+ * What an `open_window` window opens with (v65); nothing in it changes afterwards. Sizes
+ * are content points in 0 (exclusive)..=2^24; a minimum above the initial size on its
+ * axis fails apply. Absent fields take the wire defaults: no minimum, resizable,
+ * closable and a standard titlebar.
+ */
+export interface WindowSpec {
+  width: number;
+  height: number;
+  min_width?: number;
+  min_height?: number;
+  resizable?: boolean;
+  closable?: boolean;
+  titlebar?: WindowTitlebar;
+}
+/** Why native refused `open_window` or `close_window` (v65). */
+export type WindowReason = "size" | "native" | "not_empty";
 export type MenuBarError =
   | "count"
   | "depth"
@@ -705,6 +740,8 @@ export type Op =
       cursor?: number;
     }
   | { op: "menu_bar"; root: NodeId; menu: MenuBar | null }
+  | { op: "open_window"; root: NodeId; window: WindowSpec }
+  | { op: "close_window"; root: NodeId }
   | ({ op: "window"; root: NodeId } & (
       | WindowDeclaration
       | { title: null; edited: boolean }
@@ -953,6 +990,7 @@ export type Event =
             | "blur"
             | "submit"
             | "request_close"
+            | "window_key"
             | "show"
             | "dismiss"
             | "slide_start"
@@ -972,6 +1010,7 @@ export interface ContextMenuEvent {
 export type Reason =
   | { code: "menu_bar"; root: NodeId; reason: MenuBarError }
   | { code: "window_title"; root: NodeId }
+  | { code: "window"; root: NodeId; reason: WindowReason }
   | { code: "version"; actual: number; expected: number }
   | {
       code: "limit";

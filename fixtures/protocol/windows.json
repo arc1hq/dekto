@@ -1,0 +1,1094 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 1,
+            "child": 65536
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 1,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 1,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 2,
+            "window": {
+              "width": 800,
+              "height": 600,
+              "min_width": 400,
+              "min_height": 300,
+              "resizable": false,
+              "closable": false,
+              "titlebar": {
+                "transparent": {
+                  "height": 52
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 1,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 1,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 3,
+            "window": {
+              "width": 16777216,
+              "height": 0.5,
+              "min_width": 16777216,
+              "min_height": 0.5,
+              "resizable": true,
+              "closable": true,
+              "titlebar": "standard"
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 4,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 28
+                }
+              }
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 5,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 96
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 1,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 3,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 4,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 5,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 1,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 6,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 7,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_height": 361
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "window",
+          "root": 7,
+          "reason": "size"
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 6,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_width": 480.5
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "window",
+          "root": 6,
+          "reason": "size"
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 1,
+          "high_water": 5
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 4,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 4,
+          "high_water": 5
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 0,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 0,
+          "high_water": 5
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 65536,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 65536,
+          "high_water": 5
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 0
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "window",
+          "root": 0,
+          "reason": "native"
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 1
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "window",
+          "root": 1,
+          "reason": "not_empty"
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 65536
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 9
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 9
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "menu_bar",
+            "root": 1,
+            "menu": null
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "kind",
+          "id": 1
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "window",
+            "root": 1,
+            "title": "Inspector",
+            "edited": true
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 1,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 3,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 4,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 5,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 1,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 1,
+            "child": 65536
+          },
+          {
+            "op": "destroy",
+            "id": 65536
+          },
+          {
+            "op": "close_window",
+            "root": 1
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 3,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 4,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 5,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 1,
+          "high_water": 5
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "append",
+            "parent": 1,
+            "child": 65537
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "missing",
+          "id": 1
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 6,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "close_window",
+            "root": 6
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 3,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 4,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 5,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 6,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "id",
+          "id": 6,
+          "high_water": 6
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 7,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 8,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 9,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 10,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 11,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 12,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 13,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 14,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 15,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 16,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "open_window",
+            "root": 17,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 3,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 4,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 5,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 7,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 8,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 9,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 10,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 11,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 12,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 13,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 14,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 15,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 16,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 17,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 18,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "limit",
+          "resource": "windows",
+          "limit": 16,
+          "value": 17
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 17
+          },
+          {
+            "op": "open_window",
+            "root": 18,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 2,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 3,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 4,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 5,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 7,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 8,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 9,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 10,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 11,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 12,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 13,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 14,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 15,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 16,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 18,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "event": {
+        "node": 1,
+        "kind": "window_key",
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 65535,
+        "kind": "window_key",
+        "priority": "discrete"
+      }
+    },
+    {
+      "event": {
+        "node": 1,
+        "kind": "window_key",
+        "priority": "default"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 1,
+        "kind": "window_key"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 1,
+        "kind": "window_key",
+        "priority": "discrete",
+        "root": 1
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 1,
+        "kind": "Window_key",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 1,
+        "kind": "windowKey",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "kind": "window_key",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    },
+    {
+      "event": {
+        "node": 1.5,
+        "kind": "window_key",
+        "priority": "discrete"
+      },
+      "decode_error": true
+    }
+  ]
+}

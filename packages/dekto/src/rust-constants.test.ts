@@ -167,7 +167,24 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_ASPECT_RATIO", () => protocol.MAX_ASPECT_RATIO, "values.rs"),
   pin("MAX_SHADOW_BLUR", () => protocol.MAX_SHADOW_BLUR, "values.rs"),
   pin("MAX_SHADOW_OFFSET", () => protocol.MAX_SHADOW_OFFSET, "values.rs"),
+  pin("MAX_WINDOWS", () => protocol.MAX_WINDOWS, "window.rs"),
+  pin(
+    "MIN_TRANSPARENT_TITLEBAR",
+    () => protocol.MIN_TRANSPARENT_TITLEBAR,
+    "window.rs",
+  ),
+  pin(
+    "MAX_TRANSPARENT_TITLEBAR",
+    () => protocol.MAX_TRANSPARENT_TITLEBAR,
+    "window.rs",
+  ),
 ];
+
+/**
+ * `protocol.ts` limits whose Rust declaration names another constant, which the
+ * literal reader refuses by design. Each has its own test below.
+ */
+const DERIVED_PROTOCOL_PINS: readonly string[] = ["MAX_WINDOW_ROOT"];
 
 /**
  * Other modules' constants. Exported ones are imported; module-private ones are
@@ -177,6 +194,13 @@ const PROTOCOL_PINS: readonly Pin[] = [
 const PACKAGE_PINS: readonly Pin[] = [
   pin("date-iso FIRST_DAY", () => FIRST_DAY, "civil.rs", "MIN_DAY"),
   pin("date-iso LAST_DAY", () => LAST_DAY, "civil.rs", "MAX_DAY"),
+  // What JS sends for a transparent titlebar whose app gives no height.
+  pin(
+    "protocol DEFAULT_TRANSPARENT_TITLEBAR",
+    () => protocol.DEFAULT_TRANSPARENT_TITLEBAR,
+    "window.rs",
+    "DEFAULT_TRANSPARENT_TITLEBAR",
+  ),
   pin(
     "style MAX_LAYOUT_POINTS",
     () => MAX_LAYOUT_POINTS,
@@ -508,9 +532,21 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
         name.startsWith("MIN_") ||
         name === "PROTOCOL_VERSION",
     );
-    const pinned = PROTOCOL_PINS.map(({ typescript }) => typescript);
+    const pinned = [
+      ...PROTOCOL_PINS.map(({ typescript }) => typescript),
+      ...DERIVED_PROTOCOL_PINS,
+    ];
     expect([...pinned].sort()).toEqual([...exported].sort());
     expect(new Set(pinned).size).toBe(pinned.length);
+  });
+
+  test(`MAX_WINDOW_ROOT = MAX_WINDOW_ROOT (${CORE}/window.rs), declared as FIRST_NODE_ID - 1`, () => {
+    expect(readRepoFile(`${CORE}/window.rs`)).toMatch(
+      /^pub const MAX_WINDOW_ROOT: u64 = FIRST_NODE_ID - 1;$/m,
+    );
+    expect(protocol.MAX_WINDOW_ROOT + 1).toEqual(
+      readRustConstant(`${CORE}/lib.rs`, "FIRST_NODE_ID"),
+    );
   });
 
   test("every constant of the CLI's update limits has a pin", () => {

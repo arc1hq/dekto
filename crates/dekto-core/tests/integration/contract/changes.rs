@@ -104,7 +104,26 @@ impl Mirror {
         )
     }
 
+    /// Window roots open and close through `windows`, never `live` as created or
+    /// `destroyed` (MW-1). An opened root is read in full here, so the `children` flag
+    /// `live` may also report for it refreshes the same value.
+    fn follow_windows(&mut self, tree: &Tree, report: &ChangeSet) {
+        for change in &report.windows {
+            match *change {
+                WindowChange::Opened { root, .. } => {
+                    let node = tree.get(root).unwrap();
+                    assert!(self.0.insert(root, MirrorNode::read(node)).is_none());
+                }
+                WindowChange::Closed { root } => {
+                    assert!(tree.get(root).is_none());
+                    assert!(self.0.remove(&root).is_some());
+                }
+            }
+        }
+    }
+
     pub(super) fn update(&mut self, tree: &Tree, report: &ChangeSet) {
+        self.follow_windows(tree, report);
         let mut seen = BTreeSet::new();
         for change in &report.live {
             assert!(seen.insert(change.id), "duplicate live identity");

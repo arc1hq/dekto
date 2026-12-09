@@ -4006,6 +4006,707 @@
         ]
       },
       "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "depth": 1
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "minWidth": 100
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_width": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_height": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "resizable": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "closable": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "closable": "yes"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "resizable": 0
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 0,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": -1
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 16777217,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": "360"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_width": 0
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_height": -0.5
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "min_width": 16777217
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": null
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": "transparent"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": "Standard"
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "standard": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": [52]
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {}
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": null
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 27.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 96.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 20
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": "52"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 52
+                },
+                "standard": 1
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360,
+              "titlebar": {
+                "transparent": {
+                  "height": 52,
+                  "x": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": [480, 360]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1.5,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": -1,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": "1",
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 9007199254740992,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360
+            },
+            "title": "x"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "openWindow",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 1.5
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "close_window",
+            "root": 1,
+            "window": {}
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "closeWindow",
+            "root": 1
+          }
+        ]
+      },
+      "decode_error": true
     }
   ]
 }

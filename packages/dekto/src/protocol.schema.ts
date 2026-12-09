@@ -36,8 +36,10 @@ import {
   MAX_TOOLBAR_OVERFLOW_ITEMS,
   MAX_TOTAL_MENU_LABEL_BYTES,
   MAX_TRANSITION_DURATION_MS,
+  MAX_TRANSPARENT_TITLEBAR,
   MAX_WINDOW_TITLE_BYTES,
   MIN_ASPECT_RATIO,
+  MIN_TRANSPARENT_TITLEBAR,
   PROTOCOL_VERSION,
 } from "./protocol.js";
 import { MAX_LAYOUT_POINTS } from "./style.js";
@@ -1053,6 +1055,32 @@ export const menuBarSchema: z.ZodType<MenuBar> = z
   })
   .pipe(menuBarShape);
 
+/** A window size or minimum size (v65): finite points above 0, at most 2^24. */
+const windowExtent = z.number().positive().max(MAX_LAYOUT_POINTS);
+/** The exact `open_window` spec (v65); `null` and unknown keys are refused. */
+export const windowSpec = z
+  .strictObject({
+    width: windowExtent,
+    height: windowExtent,
+    min_width: windowExtent.optional(),
+    min_height: windowExtent.optional(),
+    resizable: z.boolean().optional(),
+    closable: z.boolean().optional(),
+    titlebar: z
+      .union([
+        z.literal("standard"),
+        z.strictObject({
+          transparent: z.strictObject({
+            height: z
+              .number()
+              .min(MIN_TRANSPARENT_TITLEBAR)
+              .max(MAX_TRANSPARENT_TITLEBAR),
+          }),
+        }),
+      ])
+      .optional(),
+  })
+  .refine((value) => Object.values(value).every((v) => v !== undefined));
 /** Multishape ops sit beside the union of operations with a single tagged shape. */
 export const op = z.union([
   scrollList,
@@ -1074,6 +1102,12 @@ export const op = z.union([
       root: id,
       menu: menuBarSchema.nullable(),
     }),
+    z.strictObject({
+      op: z.literal("open_window"),
+      root: id,
+      window: windowSpec,
+    }),
+    z.strictObject({ op: z.literal("close_window"), root: id }),
     z
       .strictObject({
         op: z.literal("window"),
@@ -1509,6 +1543,7 @@ export const eventSchema = z.union([
       "blur",
       "submit",
       "request_close",
+      "window_key",
       "show",
       "dismiss",
       "slide_start",
@@ -1566,6 +1601,11 @@ export const reasonSchema = z.union([
     ]),
   }),
   z.strictObject({ code: z.literal("window_title"), root: id }),
+  z.strictObject({
+    code: z.literal("window"),
+    root: id,
+    reason: z.enum(["size", "native", "not_empty"]),
+  }),
   z.strictObject({
     code: z.literal("version"),
     actual: z.int().nonnegative(),
