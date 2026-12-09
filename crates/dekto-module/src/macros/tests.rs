@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use crate::test_values::{decode, object, string};
+use crate::test_values::{decode, number, object, string};
 use crate::{
-    DecodeProblem, DefinitionKind, EncodeProblem, Expected, Field, Finite, Found, MAX_KEY_BYTES,
-    Native, Path, Type, TypeSet, Value, ValueKind,
+    DecodeProblem, DefinitionKind, EncodeProblem, Expected, Field, Found, MAX_KEY_BYTES, Native,
+    Path, Type, TypeSet, Value, ValueKind,
 };
 
 use declared::{Corner, Encoding, Node, ReadOptions};
@@ -78,8 +78,8 @@ mod encoding_errors {
     }
 }
 
-fn whole(number: u32) -> Value {
-    Value::Number(Finite::new(f64::from(number)).unwrap())
+fn whole(integer: u32) -> Value {
+    number(f64::from(integer))
 }
 
 /// The members of `value`, which must be an object, in order.

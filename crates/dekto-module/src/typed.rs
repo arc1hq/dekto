@@ -133,7 +133,7 @@ impl<M: 'static> Functions<M> {
     ///
     /// A trailing parameter of type `Option<T>` may be left out of a call, which passes
     /// `None`. Parameter names are checked at registration with the other names.
-    pub fn add<Arguments, H: Handler<M, Arguments>>(
+    pub fn add<Parameters, H: Handler<M, Parameters>>(
         &mut self,
         name: &'static str,
         parameters: H::Names,
@@ -278,18 +278,18 @@ impl<M: TypedModule> Module for Typed<M> {
 mod sealed {
     /// Keeps [`Handler`](super::Handler) to the impls this crate writes, so every typed
     /// function decodes its arguments before it runs.
-    pub trait Sealed<M, Arguments> {}
+    pub trait Sealed<M, Parameters> {}
 }
 
 /// A function [`Functions::add`] accepts: `Fn(&mut M, &Context, A1, …, An) -> Result<R,
 /// ModuleError>` for `n` from 0 to [`MAX_PARAMETERS`](crate::MAX_PARAMETERS), where every
-/// `A` and `R` is [`Native`]. `Arguments` is the tuple `(A1, …, An)`.
+/// `A` and `R` is [`Native`]. `Parameters` is the tuple `(A1, …, An)`.
 ///
 /// Only this crate implements it. A function of another shape is a compile error at
 /// `add`. A method that leaves out the `&Context` parameter, for example, is error E0277:
 /// "the trait `Handler<Files, _>` is not implemented for fn item `fn(&mut Files, String) ->
 /// Result<String, ModuleError> {Files::read}`".
-pub trait Handler<M, Arguments>: sealed::Sealed<M, Arguments> + Send + 'static {
+pub trait Handler<M, Parameters>: sealed::Sealed<M, Parameters> + Send + 'static {
     /// One name per parameter: `[&'static str; n]`.
     type Names: Copy + Send + 'static;
 

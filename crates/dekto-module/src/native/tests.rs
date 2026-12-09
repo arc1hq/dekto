@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use crate::test_values::{decode, object, string};
+use crate::test_values::{decode, number, object, string};
 use crate::{
     Bytes, DecodeError, DecodeProblem, DefinitionKind, EncodeError, EncodeProblem, Expected, Field,
     Finite, Found, MAX_KEY_BYTES, MAX_SAFE_INTEGER, Native, Path, RecordDecoder, RecordEncoder,
@@ -100,16 +100,12 @@ impl Native for ReadOptions {
 }
 
 /// `number` as a value; ±2^53, one past the safe range, is exact in an f64 as well.
-fn whole(number: i64) -> Value {
-    match number {
-        9_007_199_254_740_992 => real(9_007_199_254_740_992.0),
-        -9_007_199_254_740_992 => real(-9_007_199_254_740_992.0),
-        _ => Value::Number(Finite::from_safe_integer(number).unwrap()),
+fn whole(integer: i64) -> Value {
+    match integer {
+        9_007_199_254_740_992 => number(9_007_199_254_740_992.0),
+        -9_007_199_254_740_992 => number(-9_007_199_254_740_992.0),
+        _ => Value::Number(Finite::from_safe_integer(integer).unwrap()),
     }
-}
-
-fn real(number: f64) -> Value {
-    Value::Number(Finite::new(number).unwrap())
 }
 
 /// The message decoding `value` as `T` fails with, at `path`.
@@ -210,19 +206,19 @@ fn a_vec_of_u8_is_an_array_of_integers_not_bytes() {
 fn f64_reads_any_finite_number_and_keeps_negative_zero() {
     assert_eq!(describe::<f64>(), Type::Number);
     assert_eq!(describe::<Finite>(), Type::Number);
-    assert_eq!(decode::<f64>(real(2.5)), Ok(2.5));
-    let negative_zero: f64 = decode(real(-0.0)).unwrap();
+    assert_eq!(decode::<f64>(number(2.5)), Ok(2.5));
+    let negative_zero: f64 = decode(number(-0.0)).unwrap();
     assert_eq!(negative_zero.to_bits(), (-0.0_f64).to_bits());
     assert_eq!(
         refusal::<f64>(string("1"), Path::argument(0, "ratio")),
         "argument 0 (ratio): expected a number, found a string"
     );
-    assert_eq!(decode::<Finite>(real(1.5)), Ok(Finite::new(1.5).unwrap()));
+    assert_eq!(decode::<Finite>(number(1.5)), Ok(Finite::new(1.5).unwrap()));
     assert_eq!(
         refusal::<Finite>(Value::Null, Path::new()),
         "value: expected a number, found null"
     );
-    assert_eq!(Finite::new(3.0).unwrap().into_value(), Ok(real(3.0)));
+    assert_eq!(Finite::new(3.0).unwrap().into_value(), Ok(number(3.0)));
     let Value::Number(encoded) = (-0.0_f64).into_value().unwrap() else {
         panic!("a number encodes as a number");
     };
@@ -263,7 +259,7 @@ where
         );
     }
     assert_eq!(
-        decode::<T>(real(0.5)).unwrap_err().problem(),
+        decode::<T>(number(0.5)).unwrap_err().problem(),
         &mismatch(expected, Found::Fraction)
     );
     assert_eq!(
@@ -271,10 +267,10 @@ where
         &mismatch(expected, Found::Kind(ValueKind::String))
     );
     assert_eq!(
-        decode::<T>(real(1e300)).unwrap_err().problem(),
+        decode::<T>(number(1e300)).unwrap_err().problem(),
         &mismatch(expected, Found::OutOfRange)
     );
-    assert_eq!(decode::<T>(real(-0.0)), Ok(T::try_from(0).unwrap()));
+    assert_eq!(decode::<T>(number(-0.0)), Ok(T::try_from(0).unwrap()));
 }
 
 #[test]
@@ -299,7 +295,7 @@ fn pointer_sized_integers_are_clamped_to_the_safe_range() {
 #[test]
 fn integer_refusals_name_the_range_and_never_the_number() {
     assert_eq!(
-        refusal::<u32>(real(2.5), Path::argument(0, "count")),
+        refusal::<u32>(number(2.5), Path::argument(0, "count")),
         "argument 0 (count): expected an integer from 0 to 4294967295, found a number with a fraction"
     );
     assert_eq!(
@@ -311,11 +307,11 @@ fn integer_refusals_name_the_range_and_never_the_number() {
         "argument 0 (count): expected an integer from 0 to 4294967295, found a number outside that range"
     );
     assert_eq!(
-        refusal::<i64>(real(9_007_199_254_740_992.0), Path::argument(0, "id")),
+        refusal::<i64>(number(9_007_199_254_740_992.0), Path::argument(0, "id")),
         "argument 0 (id): expected an integer from -9007199254740991 to 9007199254740991, found a number outside that range"
     );
     assert_eq!(
-        refusal::<i64>(real(-9_007_199_254_740_992.0), Path::argument(0, "id")),
+        refusal::<i64>(number(-9_007_199_254_740_992.0), Path::argument(0, "id")),
         "argument 0 (id): expected an integer from -9007199254740991 to 9007199254740991, found a number outside that range"
     );
 }
@@ -733,7 +729,7 @@ fn a_record_encodes_every_field_in_declaration_order_with_null_for_none() {
         object(&[
             ("encoding", string("latin1")),
             ("maxBytes", Value::Null),
-            ("ratio", real(0.5)),
+            ("ratio", number(0.5)),
             ("next", Value::Null),
         ])
     );
@@ -798,7 +794,7 @@ fn paths_format_every_kind_of_step() {
             "SECRET",
             Value::Array(vec![object(&[
                 ("encoding", string("utf8")),
-                ("maxBytes", real(0.5)),
+                ("maxBytes", number(0.5)),
             ])]),
         )]),
     ]);
