@@ -445,7 +445,19 @@ fn inline_types(types: &ModuleTypes) -> impl Iterator<Item = &Type> {
 /// The innermost type of each of [`inline_types`], where every [`Type::Integer`] and
 /// [`Type::Ref`] stands, since neither holds another type.
 fn innermost_types(types: &ModuleTypes) -> impl Iterator<Item = &Type> {
-    inline_types(types).filter_map(|value_type| nesting(value_type).last())
+    inline_types(types).map(innermost)
+}
+
+/// The last type of [`nesting`]`(value_type)`: the one that holds no other.
+fn innermost(value_type: &Type) -> &Type {
+    let mut node = value_type;
+    while let Type::Array { items: inner }
+    | Type::Optional { of: inner }
+    | Type::Map { values: inner } = node
+    {
+        node = inner;
+    }
+    node
 }
 
 /// `value_type`, then each type nested in it, outermost first: one per level. Every
