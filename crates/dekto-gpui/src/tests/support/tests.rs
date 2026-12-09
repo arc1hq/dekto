@@ -2,10 +2,10 @@
 //! chosen window and input to a chosen window, through `TestWindow` and `Headless`.
 //! The last tests pin what GPUI's test platform does with several windows, which the
 //! on-screen checks plan around.
-use super::super::fixtures::{append, pressable, sized, view};
+use super::super::fixtures::{append, sized, view};
 use super::super::{apply, batch, id};
 use super::TestWindow;
-use dekto_core::{Event, EventKind, Op, WindowExtent, WindowSpec};
+use dekto_core::{Event, EventKind, NodeId, Op, Props, WindowExtent, WindowSpec};
 use gpui::{AnyWindowHandle, TestAppContext};
 use std::{cell::RefCell, rc::Rc};
 
@@ -16,10 +16,20 @@ const MAIN_BUTTON: u64 = 65_536;
 /// A pressable 60 x 30 box under [`SECOND`], over the same window points.
 const SECOND_BUTTON: u64 = 65_537;
 
+/// A pressable, focusable box of `width` by `height`.
+fn button(width: f64, height: f64) -> Props {
+    Props {
+        press: true,
+        focusable: true,
+        style: sized(width, height).into(),
+        ..Props::default()
+    }
+}
+
 /// [`MAIN_BUTTON`] under root `0`, committed through the main window.
 fn main_button() -> Vec<Op> {
     vec![
-        view(MAIN_BUTTON, pressable(sized(100.0, 40.0))),
+        view(MAIN_BUTTON, button(100.0, 40.0)),
         append(0, MAIN_BUTTON),
     ]
 }
@@ -34,16 +44,18 @@ fn second_window() -> Vec<Op> {
             root: id(SECOND),
             window: WindowSpec::new(extent(480.0), extent(360.0)),
         },
-        view(SECOND_BUTTON, pressable(sized(60.0, 30.0))),
+        view(SECOND_BUTTON, button(60.0, 30.0)),
         append(SECOND, SECOND_BUTTON),
     ]
 }
 
-fn press(node: u64) -> Event {
-    Event {
-        node: id(node),
-        kind: EventKind::Press,
-    }
+/// The nodes `events` pressed, in order; focus moves that a press brings are left out.
+fn presses(events: Vec<Event>) -> Vec<NodeId> {
+    events
+        .into_iter()
+        .filter(|event| event.kind == EventKind::Press)
+        .map(|event| event.node)
+        .collect()
 }
 
 /// The main window with [`main_button`] committed and [`second_window`] in the tree and the window beside it on root
@@ -103,15 +115,21 @@ fn input_reaches_only_the_window_it_is_sent_to(app: &mut TestAppContext) {
 
     // The window beside is not key: input reaches it all the same.
     beside.click((10.0, 10.0));
-    assert_eq!(main.take_events(), vec![press(SECOND_BUTTON)]);
+    assert_eq!(presses(main.take_events()), [id(SECOND_BUTTON)]);
     assert!(main.pressed().is_empty());
 
     main.click((10.0, 10.0));
-    assert_eq!(main.take_events(), vec![press(MAIN_BUTTON)]);
+    assert_eq!(presses(main.take_events()), [id(MAIN_BUTTON)]);
 
     beside.hover((10.0, 10.0));
     assert_eq!(beside.hovered(), vec![id(SECOND), id(SECOND_BUTTON)]);
     assert_eq!(main.hovered(), vec![id(0), id(MAIN_BUTTON)]);
+
+    // Keys too: the test platform sends a key to the window it is sent to, key or not.
+    let main_focus = main.focus_target();
+    beside.key("tab");
+    assert_eq!(beside.focus_target(), Some(id(SECOND_BUTTON)));
+    assert_eq!(main.focus_target(), main_focus);
 }
 
 #[gpui::test]
@@ -172,14 +190,14 @@ fn headless_opens_selects_and_activates_a_window_of_its_session() {
     assert_eq!((painted.width, painted.height), (60.0, 30.0));
     assert!(!native.read_window(gpui::Window::is_window_active));
     assert!(native.click_node(id(SECOND_BUTTON)));
-    assert_eq!(native.take_events(), vec![press(SECOND_BUTTON)]);
+    assert_eq!(presses(native.take_events()), [id(SECOND_BUTTON)]);
 
     native.activate();
     assert!(native.read_window(gpui::Window::is_window_active));
     native.select_window(id(0)).unwrap();
     assert!(!native.read_window(gpui::Window::is_window_active));
     assert!(native.click_node(id(MAIN_BUTTON)));
-    assert_eq!(native.take_events(), vec![press(MAIN_BUTTON)]);
+    assert_eq!(presses(native.take_events()), [id(MAIN_BUTTON)]);
 }
 
 #[test]
@@ -193,7 +211,7 @@ fn headless_commits_through_the_main_window_whichever_is_selected() {
     let other = MAIN_BUTTON + 2;
     apply(
         &mut native,
-        vec![view(other, pressable(sized(20.0, 20.0))), append(0, other)],
+        vec![view(other, button(20.0, 20.0)), append(0, other)],
     )
     .unwrap();
     native.select_window(id(0)).unwrap();
@@ -257,6 +275,53 @@ fn the_test_platform_closes_one_window_of_several(app: &mut TestAppContext) {
     assert_eq!(*closed.borrow(), [beside_handle.window_id()]);
     assert_eq!(app.windows(), vec![handle(&mut main)]);
     assert_eq!(app.update(|cx| cx.active_window()), Some(beside_handle));
+    // Closing the key window makes no other window key.
+    assert!(!is_active(&mut main));
     main.redraw();
     assert!(main.painted(MAIN_BUTTON).is_some());
+}
+
+/// Pins how the test platform routes an app-level action (a menu item's, as
+/// `App::dispatch_action` sends it): to `App::active_window`, the key window. Once that
+/// window is removed the platform still names it, so the next app-level action reaches
+/// no window and is dropped.
+#[gpui::test]
+fn app_actions_go_to_the_key_window_until_it_closes(app: &mut TestAppContext) {
+    use crate::app_menu::{self, CloseWindow, Recorded};
+    app.update(|cx| app_menu::install(cx, "Notes", Rc::new(Recorded::default())))
+        .unwrap();
+    let (mut main, mut beside) = opened(app);
+    main.redraw();
+    beside.redraw();
+    beside.activate();
+
+    app.update(|cx| cx.dispatch_action(&CloseWindow));
+    app.run_until_parked();
+    assert_eq!(app.windows(), vec![handle(&mut main)]);
+
+    app.update(|cx| cx.dispatch_action(&CloseWindow));
+    app.run_until_parked();
+    assert_eq!(app.windows(), vec![handle(&mut main)]);
+
+    main.activate();
+    app.update(|cx| cx.dispatch_action(&CloseWindow));
+    app.run_until_parked();
+    assert!(app.windows().is_empty());
+}
+
+#[test]
+fn headless_shows_the_stop_notice_through_the_main_window() {
+    let mut native = crate::headless::Headless::new().unwrap();
+    apply(&mut native, main_button()).unwrap();
+    native.apply_to_tree(second_window()).unwrap();
+    native.open_window(id(SECOND)).unwrap();
+    let before = native.frames();
+
+    native.select_window(id(SECOND)).unwrap();
+    native.handle().show_stopped().unwrap();
+    native.apply_pending().unwrap();
+    native.select_window(id(0)).unwrap();
+    // The main window was told to redraw with the notice and drew one frame for it.
+    assert_eq!(native.frames(), before + 1);
+    assert!(native.stop_notice().is_some());
 }

@@ -500,10 +500,10 @@ reads what the retained renderer drew. It provides:
 **Several windows** (mw-4). `TestWindow::open_beside(root)` opens a second 640x480 test
 window whose production `Surface` draws the window root `root` on the first window's
 `SessionCore`; the session's tree must already hold `root` as an open window. The two
-windows share the tree, the event callback (so one `events` recorder) and the `parking`
-setting. The new window opens inactive and the first stays key; `TestWindow::activate`
-makes a window key. Every probe and input helper reaches only the window it is called on, so input to
-window N is a call on window N's `TestWindow`.
+windows share the tree and the event callback (so one `events` recorder); the new one
+does not park. It opens inactive and the first window stays key;
+`TestWindow::activate` makes a window key. Every probe and input helper reaches only the
+window it is called on, so input to window N is a call on window N's `TestWindow`.
 `headless::Headless` does the same for a whole session: `open_window(root)` opens a
 window on the session, and `select_window(root)` sends later input, probes, draws and
 `activate` to the window that draws `root` (the main window draws `Headless::root`).
@@ -525,27 +525,35 @@ and its content in the session's tree directly (`TestWindow::update`, or
 root while it is open: only the window that applies a commit sees its changes, so a
 second window keeps drawing what it derived at open.
 
-What GPUI's test platform shows with several windows, pinned by
-`src/tests/support/tests.rs`:
+What GPUI's test platform shows with several windows. Each fact is pinned by a test in
+`src/tests/support/tests.rs`, named in brackets:
 
-- A window opens inactive, and opening one does not change which window is key
-  (GPUI's test platform window always answers `is_active` with `false`; only
-  `activate` sets the key window).
+- A window opens inactive, and opening one does not change which window is key; GPUI's
+  test platform window always answers `is_active` with `false`, and only `activate`
+  sets the key window (`activation_moves_between_the_windows_of_one_session`).
 - `activate` lands in one settle. The window losing key hears `false` before the window
-  gaining it hears `true`, and `App::active_window` names the new key window.
-- Input reaches the window it is sent to, key or not. The test platform has no
-  click-to-activate and does not send keys to the key window; each `VisualTestContext`
-  sends to its own window.
+  gaining it hears `true`, and `App::active_window` names the new key window (same
+  test).
+- Pointer and key input reach the window they are sent to, key or not. The test platform
+  has no click-to-activate and does not send keys to the key window; each
+  `VisualTestContext` sends to its own window
+  (`input_reaches_only_the_window_it_is_sent_to`).
 - `VisualTestContext::simulate_close` only asks the window's should-close handler and
   returns its answer; it never closes the window. With no handler installed it answers
-  `false`.
-- `Window::remove_window` closes one window: `on_window_closed` fires for it alone, the
-  other window keeps drawing, and `App::active_window` still names the removed window if
-  it was key (the test platform does not clear it).
-- The platform's own close path (`PlatformWindow::on_close`, which the macOS close button
-  takes) cannot be driven from this crate: GPUI's `Window::platform_window` is
-  crate-private. Should-close on the real close button, `performClose:` from Cmd-W and
-  the real key-window order are on-screen checks.
+  `false` (`the_test_platform_closes_one_window_of_several`).
+- `Window::remove_window` closes one window: `on_window_closed` fires for it alone and
+  the other window keeps drawing. No other window becomes key, and `App::active_window`
+  still names the removed window if it was key (same test).
+- An app-level action, as a menu item sends it (`App::dispatch_action`), goes to
+  `App::active_window`: Close Window closes the key window. Once the key window is
+  removed, the next app-level action reaches no window and is dropped
+  (`app_actions_go_to_the_key_window_until_it_closes`).
+
+What it cannot show, read from the pinned source: the platform's own close path
+(`PlatformWindow::on_close`, which the macOS close button takes) cannot be driven from
+this crate, because GPUI's `Window::platform_window` is crate-private. Should-close on
+the real close button, `performClose:` from Cmd-W, which window AppKit makes key after a
+close, and the real order of activation callbacks are on-screen checks.
 
 A test file keeps only its domain probes. It either uses `TestWindow` directly or
 defines a small harness struct with a field `base: TestWindow` and

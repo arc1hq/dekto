@@ -160,9 +160,9 @@ impl TestWindow {
     /// root `root`, which the session's tree must hold as an open window
     /// ([`crate::headless::open_session_window`]). The two surfaces share the session's
     /// tree and event callback, so the new window records into the same
-    /// [`TestWindow::events`] and parks as this one does. It opens inactive, and this
-    /// window stays active: [`TestWindow::activate`] makes it key. Input and probes on the
-    /// returned window reach only it.
+    /// [`TestWindow::events`]. It does not park ([`TestWindow::parking`]). It opens
+    /// inactive, and this window stays active: [`TestWindow::activate`] makes it key.
+    /// Input and probes on the returned window reach only it.
     ///
     /// At this stage no renderer takes a commit that opens a window (the main window's
     /// reaches `unreachable!` on a created root) and nothing routes a commit's changes
@@ -179,13 +179,11 @@ impl TestWindow {
         let entity = window
             .root(&mut self.cx.cx)
             .expect("new test window has a root");
-        let mut beside = Self::from_parts(
+        Self::from_parts(
             entity,
             VisualTestContext::from_window(window.into(), &self.cx.cx),
             self.events.clone(),
-        );
-        beside.parks = self.parks;
-        beside
+        )
     }
 
     /// Makes this window key through the platform path ([`super::activate`]). The
