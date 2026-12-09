@@ -113,9 +113,7 @@ impl Finite {
     pub const fn get(self) -> f64 {
         self.0
     }
-}
 
-impl Finite {
     /// `number` as a number, if it is within ±[`MAX_SAFE_INTEGER`], where an `f64` holds
     /// every integer exactly; `None` outside it.
     #[must_use]
