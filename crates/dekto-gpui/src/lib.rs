@@ -94,6 +94,7 @@ mod stopped;
 mod style;
 mod transport;
 mod window_router;
+mod windows;
 
 pub use app_menu::MenuError;
 pub use application::run;

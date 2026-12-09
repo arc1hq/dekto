@@ -402,6 +402,7 @@ mod table_a11y;
 mod window_drag;
 
 mod window_router;
+mod windows;
 
 mod text_ink;
 

@@ -16,13 +16,17 @@ use crate::retained::{Renderer, live, props};
 use dekto_core::{NodeId, NodeRef, NodeSet, Tree};
 
 impl Renderer {
-    pub(in crate::retained) fn initialize_list_indices(&mut self, tree: &Tree) {
-        for node in tree.nodes() {
+    /// Indexes every list in `root`'s subtree, and none under another root: those belong
+    /// to the renderer of the window that draws them (mw-6a). O(subtree).
+    pub(in crate::retained) fn initialize_list_indices(&mut self, tree: &Tree, root: NodeId) {
+        let mut stack = vec![live(tree, root)];
+        while let Some(node) = stack.pop() {
             if props(node).is_some_and(|props| props.list.is_some()) {
                 self.lists.declared.insert(node.id());
                 self.rebuild_list_index(node, false);
                 self.update_windowed(tree, node, &[]);
             }
+            stack.extend(node.children());
         }
     }
 

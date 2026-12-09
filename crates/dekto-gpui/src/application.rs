@@ -188,7 +188,8 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    /// A surface drawing `tree` from its registered native root `root`.
+    /// A surface drawing `tree` from its registered native root `root`, in a session of
+    /// its own whose menu commands it receives: the session's main window.
     pub(crate) fn new(
         tree: Tree,
         root: NodeId,
@@ -197,18 +198,32 @@ impl Surface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut renderer = Renderer::new(&tree, root);
-        renderer.tooltip_clock(cx.background_executor().clone());
-        let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
-        let activation_subscription =
-            cx.observe_window_activation(window, Self::activation_changed);
+        let renderer = Renderer::new(&tree, root);
         let session = cx.entity_id();
         cx.set_global(crate::app_menu::CommandTarget {
             session,
             root,
             event: event.clone(),
         });
+        let core = cx.new(|cx| crate::session_core::SessionCore::new(tree, root, event, cx));
+        Self::on_session(core, renderer, root, background, window, cx)
+    }
+
+    /// A surface drawing `root` with `renderer` for the session `core`, focused in
+    /// `window` and following its activation; it leaves the app's command target alone.
+    pub(crate) fn on_session(
+        core: gpui::Entity<SessionCore>,
+        mut renderer: Renderer,
+        root: NodeId,
+        background: Option<dekto_core::Color>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        renderer.tooltip_clock(cx.background_executor().clone());
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        let activation_subscription =
+            cx.observe_window_activation(window, Self::activation_changed);
         let stepper_owner = cx.weak_entity();
         let stepper_window = window.window_handle().window_id();
         let closed_subscription = cx.on_window_closed(move |cx, closed| {
@@ -220,7 +235,6 @@ impl Surface {
             surface.stop_stepper_timer(cx);
             async {}
         });
-        let core = cx.new(|cx| crate::session_core::SessionCore::new(tree, root, event, cx));
         let mut surface = Self {
             core,
             environment: None,
@@ -1599,10 +1613,19 @@ impl Exit {
     }
 }
 
-pub(crate) fn close_on_window_exit(cx: &mut gpui::App, submissions: Submissions, exit: Exit) {
-    cx.on_window_closed(move |cx, _| {
-        submissions.end();
-        exit.quit(cx);
+/// Quits through `exit` once the main window `main` closes. A window the session opened
+/// beside it closes without quitting (mw-6a), so the main window is always the last.
+pub(crate) fn close_on_window_exit(
+    cx: &mut gpui::App,
+    main: gpui::WindowId,
+    submissions: Submissions,
+    exit: Exit,
+) {
+    cx.on_window_closed(move |cx, closed| {
+        if closed == main {
+            submissions.end();
+            exit.quit(cx);
+        }
     })
     .detach();
 }
@@ -1686,14 +1709,31 @@ const TRAFFIC_LIGHT_HEIGHT: f32 = 14.0;
 
 /// Builds launch geometry and minimum content size without opening a platform window.
 pub(crate) fn window_options(options: &Options, bounds: Bounds<Pixels>) -> WindowOptions {
-    let transparent = matches!(options.titlebar, crate::Titlebar::Transparent { .. });
+    titled_options(
+        options.title.clone(),
+        options.titlebar,
+        options.min_content_size(),
+        bounds,
+    )
+}
+
+/// The options of a window of `bounds` titled `title`, with `titlebar` and the minimum
+/// content size `min_size`, as both the launch window and the windows a session opens
+/// beside it (mw-6a) are built.
+pub(crate) fn titled_options(
+    title: String,
+    titlebar: crate::Titlebar,
+    min_size: Option<gpui::Size<Pixels>>,
+    bounds: Bounds<Pixels>,
+) -> WindowOptions {
+    let transparent = matches!(titlebar, crate::Titlebar::Transparent { .. });
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: options.min_content_size(),
+        window_min_size: min_size,
         titlebar: Some(TitlebarOptions {
-            title: Some(options.title.clone().into()),
+            title: Some(title.into()),
             appears_transparent: transparent,
-            traffic_light_position: match options.titlebar {
+            traffic_light_position: match titlebar {
                 crate::Titlebar::Standard => None,
                 crate::Titlebar::Transparent { height } => {
                     Some(traffic_lights(height, TRAFFIC_LIGHT_HEIGHT))

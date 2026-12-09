@@ -43,19 +43,14 @@ pub(crate) struct SessionCore {
     pub(crate) menu_timer: Option<gpui::Task<()>>,
     /// Splits each commit's changes by window (mw-5).
     pub(crate) router: crate::window_router::WindowRouter,
-    /// The surfaces of the secondary windows that draw this session, by window root; a
-    /// root a commit routes to with no live surface here has its renderer work dropped.
-    pub(crate) windows: Vec<SecondaryWindow>,
+    /// The windows the session opened beside its main window and what the commit being
+    /// applied asks of them (mw-6a); a root a commit routes to with no live surface here
+    /// has its renderer work dropped.
+    pub(crate) windows: crate::windows::SessionWindows,
     /// The session's declared font families and the verified face each draws; every
     /// window adopts them before it lays out text. Empty until the session's fonts are
     /// registered, so a declared family draws as the system font.
     pub(crate) fonts: crate::fonts::SessionFonts,
-}
-
-/// A secondary window's surface, which takes its root's slice of each commit.
-pub(crate) struct SecondaryWindow {
-    pub(crate) root: NodeId,
-    pub(crate) surface: WeakEntity<Surface>,
 }
 
 impl SessionCore {
@@ -88,7 +83,7 @@ impl SessionCore {
             },
             menu_timer: None,
             router: crate::window_router::WindowRouter::new(root),
-            windows: Vec::new(),
+            windows: crate::windows::SessionWindows::default(),
             fonts: crate::fonts::SessionFonts::default(),
         }
     }

@@ -369,7 +369,12 @@ fn closing_before_presentation_dismisses_once_without_a_prompt(cx: &mut TestAppC
     let (window, controller, completions) = controlled(cx, presenter);
     let (native, receiver) = handle(64);
     cx.update(|cx| {
-        crate::application::close_on_window_exit(cx, Submissions::of(receiver.clone()), quits().0);
+        crate::application::close_on_window_exit(
+            cx,
+            window.window_id(),
+            Submissions::of(receiver.clone()),
+            quits().0,
+        );
         support::receive_commands(
             cx,
             window,
@@ -694,7 +699,10 @@ fn closing_the_window_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
     let torn = presented(cx);
     let (_, receiver) = handle(64);
     let exit = torn.exit.clone();
-    cx.update(|cx| crate::application::close_on_window_exit(cx, Submissions::of(receiver), exit));
+    cx.update(|cx| {
+        let main = torn.window.window_id();
+        crate::application::close_on_window_exit(cx, main, Submissions::of(receiver), exit);
+    });
     close(cx, torn.window);
     assert_eq!(*torn.log.borrow(), ["end sheet", "quit"]);
     assert_eq!(
@@ -814,7 +822,10 @@ fn close_during_about_dismisses_the_deferred_alert_and_ends_the_sheet(cx: &mut T
     let (window, controller, completions) = controlled(cx, presenter);
     exit.attach(controller.clone());
     let (_, receiver) = handle(1);
-    cx.update(|cx| crate::application::close_on_window_exit(cx, Submissions::of(receiver), exit));
+    cx.update(|cx| {
+        let main = window.window_id();
+        crate::application::close_on_window_exit(cx, main, Submissions::of(receiver), exit);
+    });
     cx.update(|cx| controller.about("Notes", cx));
     open(cx, &controller, request(AlertRequestId::FIRST));
     close(cx, window);

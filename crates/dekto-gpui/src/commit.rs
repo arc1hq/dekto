@@ -3,13 +3,16 @@
 //! batch's events and settles the input method, in that order. When the session has a
 //! secondary window, the session's router (mw-5) splits the batch's changes first: each
 //! other window with a surface takes its slice inside the same session lease, before
-//! the main window takes its own.
+//! the main window takes its own. A commit that opens or closes windows records that,
+//! with the slices of the windows it opens, for [`crate::windows::settle`] to act on
+//! once the commit's update returns (mw-6a).
 
 use crate::application::{Leased, Surface, Wake, settle_history};
 use crate::retained::{Renderer, stepper::Generation};
 use crate::session_core::SessionCore;
 use crate::window_router::{Routed, Slice, Split};
-use dekto_core::{ApplyError, Batch, ChangeSet, Kind, NodeId, NodeKind, Tree};
+use crate::windows::{app_name, declaration};
+use dekto_core::{ApplyError, Batch, ChangeSet, Kind, NodeId, NodeKind, Tree, WindowChange};
 use gpui::{App, Context, Entity, EntityId, WeakEntity};
 use std::time::Instant;
 
@@ -33,6 +36,10 @@ impl Surface {
         if self.core.read(cx).failed {
             return Ok(());
         }
+        debug_assert!(
+            self.core.read(cx).windows.settled(),
+            "each commit's windows are settled before the next commit applies"
+        );
         let stepper_config_patch = self.renderer.stepper_config_patch(&batch);
         let held_steppers = secondary_stepper_patches(&self.core, &batch, cx);
         let mut secondary = Vec::new();
@@ -64,12 +71,7 @@ impl Surface {
                     return Err(error);
                 }
             };
-            let changes = match core.router.route(&core.tree, changes) {
-                Routed::Main(changes) => changes,
-                Routed::Split(split) => {
-                    apply_split(split, &held_steppers, renderer, core, &mut secondary, cx)
-                }
-            };
+            let changes = route(changes, &held_steppers, renderer, core, &mut secondary, cx);
             if stepper_config_patch {
                 renderer.stop_stepper(&core.tree);
             }
@@ -77,8 +79,9 @@ impl Surface {
                 core.update_menu(cx);
             }
             if changes.window {
-                let (title, edited) = window_declaration(&core.tree, *root, launch_title);
+                let (title, edited) = declaration(&core.tree, *root, launch_title);
                 defer_window_declaration(*window, title, edited, cx);
+                retitle_secondary(core, cx);
             }
             let (jobs, events, repaint) = core.admit_images(renderer, *window, &changes, cx);
             // Replies and range re-snaps describe the state this batch left, so they
@@ -136,21 +139,22 @@ impl Surface {
         Ok(())
     }
 
-    /// Applies `slice`, this secondary window's share of a commit the main window is
-    /// applying, from inside the session lease the main window holds, so it reads the
-    /// session only through `core`. The steps are the main window's, in its order.
-    /// Returns what `settle_history` returns; the caller ends a composition the commit
-    /// ended and delivers the window's events after the lease.
-    fn apply_slice(
+    /// Applies `slice`, this secondary window's share of a commit, from inside a session
+    /// lease (the main window's, or the new window's own build), so it reads the session
+    /// only through `core`; `surface` and `surface_id` name this surface's entity. The
+    /// steps are the main window's, in its order. Returns what `settle_history` returns;
+    /// the caller ends a composition the commit ended and delivers the window's events
+    /// after the lease.
+    pub(crate) fn apply_slice(
         &mut self,
         core: &mut SessionCore,
         slice: Slice,
         stop_stepper: bool,
-        cx: &mut Context<Self>,
+        surface: &WeakEntity<Surface>,
+        surface_id: EntityId,
+        cx: &mut App,
     ) -> Option<bool> {
         let changes = slice.changes;
-        let surface = cx.weak_entity();
-        let surface_id = cx.entity_id();
         let Self {
             renderer,
             window,
@@ -180,7 +184,7 @@ impl Surface {
             App::notify(cx, surface_id);
         }
         CommitWakes {
-            surface: &surface,
+            surface,
             surface_id,
             stepper: stepper_timer,
             date: date_timer,
@@ -198,9 +202,56 @@ impl Surface {
     /// Applies the retained window state, restoring the launch state when absent.
     pub(crate) fn update_window_declaration(&self, cx: &mut Context<Self>) {
         let tree = &self.core.read(cx).tree;
-        let (title, edited) = window_declaration(tree, self.root, &self.launch_title);
+        let (title, edited) = declaration(tree, self.root, &self.launch_title);
         defer_window_declaration(self.window, title, edited, cx);
     }
+}
+
+/// Gives each window the session opened its declared title and edited state, or the
+/// app's name and a clean state: O(open windows), after a commit changed a declaration.
+#[inline(never)]
+fn retitle_secondary(core: &SessionCore, cx: &mut App) {
+    if core.windows.is_empty() {
+        return;
+    }
+    let name = app_name(cx);
+    for open in core.windows.iter() {
+        let (title, edited) = declaration(&core.tree, open.root, &name);
+        defer_window_declaration(open.window, title, edited, cx);
+    }
+}
+
+/// What a slice whose window has no surface still owes the session: its destroyed nodes'
+/// image requests retired, and the replies and events it carries posted through
+/// `renderer`, the main window's, so JS still receives them.
+pub(crate) fn unrendered(renderer: &mut Renderer, core: &mut SessionCore, changes: &ChangeSet) {
+    for &id in &changes.destroyed {
+        core.images.retire(id);
+    }
+    renderer.post_input_replies(&core.tree, changes);
+    renderer.post_slider_events(changes);
+    renderer.post_selection_events(changes);
+}
+
+/// Splits a commit's `changes` by window (mw-5), hands each other window its slice
+/// ([`apply_split`]) and records the windows the commit opened or closed, with the slices
+/// of those it opened, for [`crate::windows::settle`]. Returns the main window's slice.
+fn route(
+    changes: ChangeSet,
+    held_steppers: &[NodeId],
+    renderer: &mut Renderer,
+    core: &mut SessionCore,
+    secondary: &mut Vec<(Entity<Surface>, Option<bool>)>,
+    cx: &mut Context<SessionCore>,
+) -> ChangeSet {
+    let (changes, opened) = match core.router.route(&core.tree, changes) {
+        Routed::Main(changes) => (changes, Vec::new()),
+        Routed::Split(split) => apply_split(split, held_steppers, renderer, core, secondary, cx),
+    };
+    if !changes.windows.is_empty() {
+        core.windows.record(&changes.windows, opened);
+    }
+    changes
 }
 
 /// The secondary window roots whose renderer holds a Stepper press that `batch` patches
@@ -225,10 +276,10 @@ fn secondary_stepper_patches(core: &Entity<SessionCore>, batch: &Batch, cx: &App
 
 /// Hands each secondary window with a surface its slice of a routed commit, inside the
 /// main window's session lease, and returns the main window's slice after adopting the
-/// subtrees moved into it. A slice whose window has no surface (one the platform has
-/// not opened, or one that closed) reaches no renderer: its destroyed nodes' image
-/// requests are retired, and the replies and events it carries are posted through the
-/// main window so JS still receives them. Each surface that took a slice is pushed to
+/// subtrees moved into it, with the slices of the windows this commit opened, which
+/// their new surfaces apply once the platform opens them (mw-6a). The slice of a window
+/// the commit closed, and any slice whose window has no surface (its platform open
+/// failed, or the platform closed it), reaches no renderer ([`unrendered`]). Each surface that took a slice is pushed to
 /// `secondary` with its composition verdict, for the steps after the lease. A window
 /// in `held_steppers` that the commit gave no slice takes an empty one, so its hold ends.
 #[inline(never)]
@@ -239,7 +290,7 @@ fn apply_split(
     core: &mut SessionCore,
     secondary: &mut Vec<(Entity<Surface>, Option<bool>)>,
     cx: &mut Context<SessionCore>,
-) -> ChangeSet {
+) -> (ChangeSet, Vec<Slice>) {
     // A configuration patch core takes unchanged gives its window no slice; the window
     // still ends its hold, as the main window does, through an empty one.
     let unsliced: Vec<Slice> = held_steppers
@@ -251,31 +302,40 @@ fn apply_split(
             adopted: Vec::new(),
         })
         .collect();
+    let mut opened = Vec::new();
     for slice in split.windows.into_iter().chain(unsliced) {
-        let surface = core
+        let changed = split
+            .main
+            .changes
             .windows
             .iter()
-            .find(|window| window.root == slice.root)
-            .and_then(|window| window.surface.upgrade());
-        if let Some(surface) = surface {
+            .find(|change| match **change {
+                WindowChange::Opened { root, .. } | WindowChange::Closed { root } => {
+                    root == slice.root
+                }
+            });
+        if let Some(WindowChange::Opened { .. }) = changed {
+            opened.push(slice);
+        } else if let Some(WindowChange::Closed { .. }) = changed {
+            // The window closes once this commit settles and its renderer drops whole;
+            // its root is gone from the tree, so the renderer must not take the slice.
+            unrendered(renderer, core, &slice.changes);
+        } else if let Some(surface) = core.windows.surface(slice.root) {
             let stop_stepper = held_steppers.contains(&slice.root);
             let composing = surface.update(cx, |surface, cx| {
-                surface.apply_slice(core, slice, stop_stepper, cx)
+                let handle = cx.weak_entity();
+                let id = cx.entity_id();
+                surface.apply_slice(core, slice, stop_stepper, &handle, id, cx)
             });
             secondary.push((surface, composing));
         } else {
-            for &id in &slice.changes.destroyed {
-                core.images.retire(id);
-            }
-            renderer.post_input_replies(&core.tree, &slice.changes);
-            renderer.post_slider_events(&slice.changes);
-            renderer.post_selection_events(&slice.changes);
+            unrendered(renderer, core, &slice.changes);
         }
     }
     for &root in &split.main.adopted {
         renderer.adopt_subtree(&core.tree, root);
     }
-    split.main.changes
+    (split.main.changes, opened)
 }
 
 /// The steps after the session lease for each secondary window that took a slice, in
@@ -364,14 +424,6 @@ fn refresh_layer_motion(
     {
         motion.refresh(cx);
     }
-}
-
-/// The title and edited state `root`'s window declaration asks for, or the launch
-/// title and a clean state when it declares none.
-fn window_declaration(tree: &Tree, root: NodeId, launch_title: &str) -> (String, bool) {
-    let declaration = tree.window_declaration(root);
-    let title = declaration.map_or_else(|| launch_title.to_owned(), |value| value.title.clone());
-    (title, declaration.is_some_and(|value| value.edited))
 }
 
 /// Gives `window` `title` and `edited` after the current update.

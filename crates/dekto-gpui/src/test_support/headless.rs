@@ -28,66 +28,11 @@ pub(crate) fn activate(context: &mut VisualTestContext) {
     }
 }
 
-/// Opens a GPUI test window of `window_size` whose production [`Surface`] draws the
-/// window root `root` of the session `main` draws: the new surface holds `main`'s
-/// `SessionCore`, so the two windows share one tree, one event callback and one set of
-/// host services, and the new renderer derives `root`'s subtree as the tree holds it now.
-/// The window opens inactive, as GPUI's opener leaves it; [`activate`] makes it key.
-///
-/// The caller must hold no `Surface` or `SessionCore` lease: opening draws the window at
-/// once, and that draw reads the session. `root` must be a window root open in the
-/// session's tree ([`dekto_core::Tree::window_spec`]); [`Headless::open_window`] checks it.
-///
-/// Until production opens windows (mw-6a), this builds through [`Surface::new`], which
-/// makes a session of its own, then swaps that session for `main`'s before the first
-/// frame: the new surface is built over a copy of the shared tree, so its renderer,
-/// activation and selection colours come from the same tree it then reads. Building a
-/// surface also installs it as the app's command target; the target of the session's
-/// main window is put back, because the session keeps one target. The surface is then
-/// registered with the session, so the router (mw-5) hands it `root`'s slice of every
-/// later commit.
-pub(crate) fn open_session_window(
-    app: &mut TestAppContext,
-    main: &gpui::Entity<Surface>,
-    root: NodeId,
-    window_size: gpui::Size<gpui::Pixels>,
-) -> gpui::WindowHandle<Surface> {
-    let (core, background) = app.update(|cx| {
-        let surface = main.read(cx);
-        (surface.core.clone(), surface.background)
-    });
-    let target = app.update(|cx| {
-        cx.try_global::<crate::app_menu::CommandTarget>()
-            .map(|target| crate::app_menu::CommandTarget {
-                session: target.session,
-                root: target.root,
-                event: target.event.clone(),
-            })
-    });
-    let window = app.open_window(window_size, move |window, cx| {
-        let (tree, event) = {
-            let session = core.read(cx);
-            (session.tree.clone(), session.event.clone())
-        };
-        let mut surface = Surface::new(tree, root, background, event, window, cx);
-        let registered = crate::session_core::SecondaryWindow {
-            root,
-            surface: cx.weak_entity(),
-        };
-        core.update(cx, |core, _| core.windows.push(registered));
-        surface.core = core;
-        surface
-    });
-    if let Some(target) = target {
-        app.update(|cx| cx.set_global(target));
-    }
-    window
-}
-
-/// Why a headless session could not open or select one of its windows.
+/// Why a headless session could not take or select one of its windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum WindowError {
-    /// The node is not a window root open in the session's tree.
+    /// No platform window of the session draws this node: it is not a window root a
+    /// commit opened, or its window closed.
     #[error("node {0:?} is not an open window root")]
     NotWindowRoot(NodeId),
     /// A window of the session already draws this root.
@@ -337,7 +282,7 @@ pub struct Headless {
     /// The session's main window, which applies every commit and shows the stop notice
     /// and alerts, whichever window is selected.
     main: SessionWindow,
-    /// Windows [`Headless::open_window`] opened on the session, in open order.
+    /// The session's windows [`Headless::open_window`] took, in the order it took them.
     secondary: Vec<SessionWindow>,
     receiver: async_channel::Receiver<Command>,
     handle: Handle,
@@ -820,45 +765,55 @@ impl Headless {
         self.root
     }
 
-    /// Opens a second 640x480 window on this session that draws the window root `root`
-    /// ([`open_session_window`]), as the tree holds it now. The window opens inactive
-    /// and unselected: [`Headless::select_window`] sends later input, probes and draws
-    /// to it, and [`Headless::activate`] then makes it key. Commits still go through the
-    /// main window, whose session routes each window's share of them to the window that
-    /// draws it (mw-5).
+    /// Takes the platform window the session opened for the window root `root`, as
+    /// production opens one: the commit that opened `root` opened it, at its declared
+    /// size, with the commit's content in its first frame (mw-6a). It opens inactive and
+    /// unselected: [`Headless::select_window`] sends later input, probes and draws to it,
+    /// and [`Headless::activate`] then makes it key. Commits still go through the main
+    /// window, whose session routes each window's share of them to the window that
+    /// draws it (mw-5). A commit that closes the window lets go of it.
     ///
     /// # Errors
-    /// [`WindowError::AlreadyOpen`] when a window of the session draws `root` (the main
-    /// window draws the native root), [`WindowError::NotWindowRoot`] when `root` is not a
-    /// window root open in the tree. Nothing opens on an error.
+    /// [`WindowError::AlreadyOpen`] when this harness already took the window that draws
+    /// `root` (it always has the main window, which draws the native root),
+    /// [`WindowError::NotWindowRoot`] when no platform window of the session draws `root`.
+    /// Nothing changes on an error.
     pub fn open_window(&mut self, root: NodeId) -> Result<(), WindowError> {
         if self.window(root).is_some() {
             return Err(WindowError::AlreadyOpen(root));
         }
         let main = self.main.view.clone();
-        let open = self
-            .main
-            .context
-            .update(|_, cx| main.read(cx).tree(cx).window_spec(root).is_some());
-        if !open {
+        let opened = self.main.context.cx.update(|cx| {
+            let core = main.read(cx).core.read(cx);
+            let window = core.windows.iter().find(|window| window.root == root)?;
+            Some((window.surface.upgrade()?, window.window))
+        });
+        let Some((view, window)) = opened else {
             return Err(WindowError::NotWindowRoot(root));
-        }
-        let window = open_session_window(
-            &mut self.main.context.cx,
-            &main,
-            root,
-            gpui::size(gpui::px(640.0), gpui::px(480.0)),
-        );
-        let view = window
-            .root(&mut self.main.context.cx)
-            .unwrap_or_else(|_| unreachable!("new test window has a root"));
-        let context = VisualTestContext::from_window(window.into(), &self.main.context.cx);
+        };
+        let context = VisualTestContext::from_window(window, &self.main.context.cx);
         self.secondary.push(SessionWindow {
             root,
             view,
             context,
         });
         Ok(())
+    }
+
+    /// Lets go of every window the session no longer has, after a commit that closed
+    /// windows; the main window is selected again when the selected one is gone.
+    fn release_closed_windows(&mut self) {
+        let main = self.main.view.clone();
+        let open: Vec<NodeId> = self.main.context.cx.update(|cx| {
+            let core = main.read(cx).core.read(cx);
+            core.windows.iter().map(|window| window.root).collect()
+        });
+        self.secondary.retain(|window| open.contains(&window.root));
+        let selected = &self.view;
+        if !self.secondary.iter().any(|window| window.view == *selected) {
+            self.view = self.main.view.clone();
+            self.context = self.main.context.clone();
+        }
     }
 
     /// Sends later input, probes, draws and [`Headless::activate`] to the window that
@@ -876,6 +831,28 @@ impl Headless {
             .ok_or(WindowError::Unknown(root))?;
         self.view = view;
         self.context = context;
+        Ok(())
+    }
+
+    /// Closes the platform window that draws `root` as the user's close does, outside
+    /// any commit, and lets go of it; the session keeps the root open with no window to
+    /// draw it. Settles the executor.
+    ///
+    /// # Errors
+    /// [`WindowError::Unknown`] when this harness has not taken a window for `root`.
+    pub fn remove_platform_window(&mut self, root: NodeId) -> Result<(), WindowError> {
+        let index = self
+            .secondary
+            .iter()
+            .position(|window| window.root == root)
+            .ok_or(WindowError::Unknown(root))?;
+        let mut window = self.secondary.remove(index);
+        window.context.update(|window, _| window.remove_window());
+        window.context.run_until_parked();
+        if self.view == window.view {
+            self.view = self.main.view.clone();
+            self.context = self.main.context.clone();
+        }
         Ok(())
     }
 
@@ -927,13 +904,23 @@ impl Headless {
     }
 
     /// Applies `batch` through the main window's surface, the session's commit path,
-    /// whichever window is selected.
+    /// whichever window is selected, then opens and closes the windows it asks for as
+    /// production does, after the commit's update ([`crate::windows::settle`]).
     fn apply(&mut self, batch: dekto_core::Batch) -> Result<(), dekto_core::ApplyError> {
         let main = &self.main.view;
         let result = self
             .main
             .context
             .update(|_, cx| main.update(cx, |view, cx| view.apply_observed(batch, cx)));
+        if result.is_ok() {
+            self.main
+                .context
+                .cx
+                .update(|cx| crate::windows::settle(main, cx));
+            if !self.secondary.is_empty() {
+                self.release_closed_windows();
+            }
+        }
         super::application::observe_result(
             result.clone(),
             &*self.error,

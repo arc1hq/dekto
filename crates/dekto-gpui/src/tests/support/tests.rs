@@ -1,8 +1,8 @@
 //! The multi-window harness (mw-4): a second surface on one session, activation of a
-//! chosen window and input to a chosen window, through `TestWindow` and `Headless`.
-//! Then the router (mw-5) through the real commit path: a window's commits reach the
-//! window that draws it, never the main window's renderer, and nodes moved between
-//! windows. The last tests pin what GPUI's test platform does with several windows,
+//! chosen window and input to a chosen window, through `TestWindow` and `Headless`; a
+//! commit opens the window as production does (mw-6a). Then the router (mw-5) through
+//! the real commit path: a window's commits reach the window that draws it, never the
+//! main window's renderer, and nodes moved between windows. The last tests pin what GPUI's test platform does with several windows,
 //! which the on-screen checks plan around.
 use super::super::fixtures::{append, hide, modal, patch, sized, view};
 use super::super::{apply, id};
@@ -65,7 +65,7 @@ fn opened(app: &mut TestAppContext) -> (TestWindow, TestWindow) {
     let mut main = TestWindow::open(app);
     main.commit(main_button()).unwrap();
     main.commit(second_window()).unwrap();
-    let beside = main.open_beside(SECOND);
+    let beside = main.beside(SECOND);
     main.take_events();
     (main, beside)
 }
@@ -224,6 +224,10 @@ fn headless_refuses_windows_it_cannot_open_or_select() {
     use crate::headless::WindowError;
     let mut native = crate::headless::Headless::new().unwrap();
     apply(&mut native, main_button()).unwrap();
+    assert_eq!(
+        native.open_window(id(SECOND)),
+        Err(WindowError::NotWindowRoot(id(SECOND)))
+    );
     apply(&mut native, second_window()).unwrap();
 
     assert_eq!(
@@ -337,8 +341,8 @@ fn window_requests() -> Vec<Op> {
 
 /// What a commit that a window's renderer takes must never do: reach the main
 /// window's renderer. The router keeps a window's root and content away from it, so a
-/// window opened, filled, patched, emptied and closed by real commits, with no surface
-/// to draw it yet, leaves the main window drawing as before (invariant 6).
+/// window opened, filled, patched, emptied and closed by real commits leaves the main
+/// window drawing as before (invariant 6).
 #[test]
 fn commits_that_open_fill_patch_and_close_a_window_leave_the_main_window_alone() {
     let mut native = crate::headless::Headless::new().unwrap();
@@ -367,7 +371,7 @@ fn commits_that_open_fill_patch_and_close_a_window_leave_the_main_window_alone()
         append(65_603, 65_602),
     ]);
     apply(&mut native, ops).unwrap();
-    // The replies reach JS through the main window, the window having no surface.
+    // The replies reach JS, from the window that draws the nodes.
     let replied: Vec<NodeId> = native
         .take_events()
         .into_iter()
@@ -482,6 +486,31 @@ fn a_window_with_a_surface_takes_every_kind_and_its_close() {
     native.select_window(id(0)).unwrap();
     native.render_pass();
     assert!(native.painted_bounds(id(MAIN_BUTTON)).is_some());
+}
+
+/// A window opened with content of every kind takes the opening commit's share once,
+/// in its build: the content is drawn and the controlled replies reach JS once each.
+#[gpui::test]
+fn the_opening_commit_s_share_is_applied_once_by_the_new_window(app: &mut TestAppContext) {
+    let mut main = TestWindow::open(app);
+    main.commit(main_button()).unwrap();
+    main.take_events();
+    let mut opening = second_window();
+    opening.extend(window_kinds());
+    opening.extend(window_requests());
+    main.commit(opening).unwrap();
+    let replies = |node: u64, events: &[Event]| {
+        events
+            .iter()
+            .filter(|event| event.node == id(node) && event.kind != EventKind::Focus)
+            .count()
+    };
+    let events = main.take_events();
+    assert_eq!(replies(65_601, &events), 1);
+    assert_eq!(replies(65_602, &events), 1);
+    let mut beside = main.beside(SECOND);
+    assert!(beside.painted(65_602).is_some());
+    assert!(beside.painted(65_901).is_some());
 }
 
 /// A node that declares `inactive_style`, moved into the window beside, joins that
@@ -837,9 +866,10 @@ fn moves_into_a_list_a_paragraph_and_a_new_parent_of_another_window(app: &mut Te
     assert_eq!(main.painted(66_106), None);
 }
 
-/// The same moves against a window no surface draws: the main window releases what it
-/// sends there and adopts what comes back, detached content outlives the window's
-/// close, and destroying it afterwards panics nowhere.
+/// The same moves against a window no surface draws (its platform window closed by
+/// itself): the main window releases what it sends there and adopts what comes back,
+/// detached content outlives the window's close, and destroying it afterwards panics
+/// nowhere.
 #[test]
 fn moves_to_and_from_a_window_with_no_surface_keep_the_main_window_whole() {
     let mut native = crate::headless::Headless::new().unwrap();
@@ -847,6 +877,8 @@ fn moves_to_and_from_a_window_with_no_surface_keep_the_main_window_whole() {
     let mut opening = second_window();
     opening.extend(window_kinds());
     apply(&mut native, opening).unwrap();
+    native.open_window(id(SECOND)).unwrap();
+    native.remove_platform_window(id(SECOND)).unwrap();
     native.render_pass();
     let list = crate::shapes::scroll_list(20, id(SECOND), 200).unwrap();
     let nodes = [65_600, 65_601, 65_602, 65_603, list.viewport.get(), 65_900];

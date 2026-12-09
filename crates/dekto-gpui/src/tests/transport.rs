@@ -282,7 +282,12 @@ fn window_close_releases_blocked_sender(cx: &mut TestAppContext) {
     );
     assert!(handle.submit(batch(vec![])).is_ok());
     cx.update(|cx| {
-        crate::application::close_on_window_exit(cx, Submissions::of(receiver), quits().0);
+        crate::application::close_on_window_exit(
+            cx,
+            window.window_id(),
+            Submissions::of(receiver),
+            quits().0,
+        );
     });
     let (entered, waiting) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {

@@ -423,7 +423,10 @@ fn window_items_call_the_seam_and_close_through_the_existing_exit() -> TestResul
     let recorded = count.clone();
     let exit = crate::application::Exit::new(Rc::new(move |_| recorded.set(recorded.get() + 1)));
     let (_, receiver) = async_channel::bounded(1);
-    app.update(|cx| crate::application::close_on_window_exit(cx, Submissions::of(receiver), exit));
+    let main = cx.update(|window, _| window.window_handle().window_id());
+    app.update(|cx| {
+        crate::application::close_on_window_exit(cx, main, Submissions::of(receiver), exit);
+    });
     cx.dispatch_action(app_menu::Minimize);
     cx.dispatch_action(app_menu::Zoom);
     assert_eq!(effects.minimizes.get(), 1);

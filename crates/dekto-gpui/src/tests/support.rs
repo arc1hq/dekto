@@ -156,30 +156,31 @@ impl TestWindow {
         Self::from_parts(entity, cx.clone(), events)
     }
 
-    /// Opens a second 640x480 window on this window's session that draws the window
-    /// root `root`, which the session's tree must hold as an open window
-    /// ([`crate::headless::open_session_window`]). The two surfaces share the session's
-    /// tree and event callback, so the new window records into the same
-    /// [`TestWindow::events`]. It does not park ([`TestWindow::parking`]). It opens
-    /// inactive, and this window stays active: [`TestWindow::activate`] makes it key.
-    /// Input and probes on the returned window reach only it.
-    ///
-    /// The window is opened by a commit first ([`TestWindow::commit`] with an
-    /// `open_window` op), and the session's router (mw-5) hands this surface its root's
-    /// share of every later commit.
-    pub(crate) fn open_beside(&mut self, root: u64) -> Self {
-        let window = crate::headless::open_session_window(
-            &mut self.cx.cx,
-            &self.entity,
-            id(root),
-            size(px(640.0), px(480.0)),
-        );
-        let entity = window
-            .root(&mut self.cx.cx)
-            .expect("new test window has a root");
+    /// The window beside this one that a commit through this window opened for the
+    /// window root `root` ([`TestWindow::commit`] with an `open_window` op), as
+    /// production opens it (mw-6a). The two surfaces share the session's tree and event
+    /// callback, so the window beside records into the same [`TestWindow::events`]. It
+    /// does not park ([`TestWindow::parking`]). It opens inactive, and this window stays
+    /// active: [`TestWindow::activate`] makes it key. Input and probes on the returned
+    /// window reach only it, and the session's router (mw-5) hands its surface its root's
+    /// share of every later commit. Panics when no window of the session draws `root`.
+    pub(crate) fn beside(&mut self, root: u64) -> Self {
+        let entity = self.entity.clone();
+        let (surface, window) = self.cx.update(|_, cx| {
+            let core = entity.read(cx).core.read(cx);
+            let opened = core
+                .windows
+                .iter()
+                .find(|window| window.root == id(root))
+                .expect("a commit opened the window");
+            (
+                opened.surface.upgrade().expect("its surface is live"),
+                opened.window,
+            )
+        });
         Self::from_parts(
-            entity,
-            VisualTestContext::from_window(window.into(), &self.cx.cx),
+            surface,
+            VisualTestContext::from_window(window, &self.cx.cx),
             self.events.clone(),
         )
     }
@@ -199,12 +200,15 @@ impl TestWindow {
     }
 
     /// Applies one batch through the production surface path; GPUI's test harness
-    /// draws the window before the update returns. A parking window then settles the
-    /// executor; a rejected batch returns before that.
+    /// draws the window before the update returns. The windows the batch opens or closes
+    /// then open and close as production's do, outside the window's update
+    /// ([`crate::windows::settle`]). A parking window then settles the executor; a
+    /// rejected batch returns before that.
     pub(crate) fn commit(&mut self, ops: Vec<Op>) -> Result<(), dekto_core::ApplyError> {
         let entity = self.entity.clone();
         self.cx
             .update(|_, cx| entity.update(cx, |surface, cx| surface.apply(batch(ops), cx)))?;
+        self.cx.cx.update(|cx| crate::windows::settle(&entity, cx));
         if self.parks {
             self.cx.run_until_parked();
         }

@@ -228,6 +228,10 @@ impl Launch {
             core.retired = view.retired;
             core.diagnostic = view.diagnostic;
             core.image_roots = view.image_roots;
+            core.windows.readers = Some(crate::windows::Readers {
+                motion: self.platform.motion,
+                scroller: self.platform.scroller,
+            });
         });
         surface
     }
@@ -354,7 +358,12 @@ impl Process {
             link.environment_error.take(),
         )?;
         *self.result.borrow_mut() = Ok(());
-        close_on_window_exit(cx, self.submissions.clone(), self.exit.clone());
+        close_on_window_exit(
+            cx,
+            self.window.window_id(),
+            self.submissions.clone(),
+            self.exit.clone(),
+        );
         let failure_result = self.result.clone();
         let error = link.error;
         link.error = Box::new(move |failure| {
@@ -532,11 +541,13 @@ impl Commands {
     pub(crate) async fn run(self, cx: &mut AsyncApp) {
         let mut executed = 0;
         while let Ok(command) = self.receiver.recv().await {
-            self.execute(command, cx);
+            let opened = self.execute(command, cx);
             executed += 1;
             // JS can refill the queue as fast as this drains it, and `recv` is then always
-            // ready: input, a quit and a replacement must still get their turns.
-            if executed == QUEUED_COMMANDS {
+            // ready: input, a quit and a replacement must still get their turns. A commit
+            // that opened a window yields at once, so one turn opens at most one commit's
+            // windows (mw-6a).
+            if opened || executed == QUEUED_COMMANDS {
                 executed = 0;
                 yield_to_main_thread().await;
             }
@@ -546,14 +557,19 @@ impl Commands {
             .update(cx, |surface, _, _| surface.environment = None);
     }
 
-    /// Executes `command` on the window's surface.
-    fn execute(&self, command: Command, cx: &mut AsyncApp) {
+    /// Executes `command` on the window's surface. Returns whether a commit opened a
+    /// window.
+    fn execute(&self, command: Command, cx: &mut AsyncApp) -> bool {
         match command {
             Command::Commit(batch) => {
-                let result = self
-                    .window
-                    .update(cx, |surface, _, cx| surface.apply_observed(batch, cx));
-                self.applied(result.ok());
+                let result = self.window.update(cx, |surface, _, cx| {
+                    (surface.apply_observed(batch, cx), cx.entity())
+                });
+                let opened = result
+                    .as_ref()
+                    .is_ok_and(|(_, main)| cx.update(|cx| crate::windows::settle(main, cx)));
+                self.applied(result.ok().map(|(result, _)| result));
+                return opened;
             }
             Command::Alert(request) => cx.update(|cx| self.alerts.open(request, cx)),
             Command::Stopped => {
@@ -584,6 +600,7 @@ impl Commands {
                 (pending.complete)(result);
             }
         }
+        false
     }
 
     /// Runs a queued host request unless it must be refused by now.
@@ -683,7 +700,15 @@ impl Held {
                     (pending.complete)(result);
                 }
                 Some(Command::Commit(batch)) => {
-                    let result = cx.update(|cx| self.show(commands, Some(batch), cx));
+                    let result = cx.update(|cx| {
+                        let result = self.show(commands, Some(batch), cx);
+                        // The windows the first commit opened open after the main window
+                        // drew it, outside its update (mw-6a).
+                        if let Ok(main) = commands.window.entity(cx) {
+                            crate::windows::settle(&main, cx);
+                        }
+                        result
+                    });
                     commands.applied(result);
                     return;
                 }

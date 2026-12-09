@@ -428,13 +428,36 @@ struct SelectionLook {
 }
 
 impl Renderer {
-    /// Creates derived state for the registered native root `root`.
+    /// Creates derived state for the registered native root `root` and the subtree the
+    /// tree holds under it now; nodes under other roots get none.
     pub(crate) fn new(tree: &Tree, root: NodeId) -> Self {
+        let mut renderer = Self::underived(tree, root);
+        renderer.refresh_layers(tree);
+        renderer.initialize_list_indices(tree, root);
+        let mut pending = Pending::default();
+        let root_slot = renderer.root;
+        renderer.queue_resync(root_slot, &mut pending);
+        renderer.finish(tree, pending, &[]);
+        renderer.settle_modal_focus(tree);
+        renderer
+    }
+
+    /// A renderer for the window root `root` that the commit being applied opened
+    /// (mw-6a), with derived state for the root alone. The commit's share for the window
+    /// (its created nodes, and the root's `children` change once content is attached)
+    /// then derives the subtree, as the startup window's first commit derives its own;
+    /// deriving it here, by realisation, would skip what created changes drive.
+    pub(crate) fn opening(tree: &Tree, root: NodeId) -> Self {
+        Self::underived(tree, root)
+    }
+
+    /// Derived state for `root` alone, whatever the tree holds below it.
+    fn underived(tree: &Tree, root: NodeId) -> Self {
         let layout = LayoutTree::new();
         let node = layout.root();
         let mut nodes = Nodes::default();
         let root_slot = nodes.insert(NodeState::new(root, Content::Root, node));
-        let mut renderer = Self {
+        let renderer = Self {
             a11y_cache: a11y::Cache::default(),
             a11y_dirty: true,
             nodes,
@@ -479,12 +502,6 @@ impl Renderer {
             tree.get(root)
                 .is_some_and(|node| matches!(node.kind(), NodeKind::Root))
         );
-        renderer.refresh_layers(tree);
-        renderer.initialize_list_indices(tree);
-        let mut pending = Pending::default();
-        renderer.queue_resync(root_slot, &mut pending);
-        renderer.finish(tree, pending, &[]);
-        renderer.settle_modal_focus(tree);
         renderer
     }
 
