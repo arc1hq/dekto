@@ -519,8 +519,8 @@ the opener puts the main window's target back (mw-6a replaces this with the prod
 opener). Second, no renderer takes a commit that opens a window yet: the main window's
 renderer reaches `unreachable!` on a created root (`retained/mod.rs`, "native roots are
 registered, never created by commits"), and so does a commit that removes and destroys
-a child of a window root. Until the router (mw-5) and the opener (mw-6a), a test puts the window
-and its content in the session's tree directly (`TestWindow::update`, or
+a child of a window root. Until the router (mw-5) and the opener (mw-6a), a test puts
+the window and its content in the session's tree directly (`TestWindow::update`, or
 `Headless::apply_to_tree` under `cfg(test)`), opens it, and changes nothing under its
 root while it is open: only the window that applies a commit sees its changes, so a
 second window keeps drawing what it derived at open.
