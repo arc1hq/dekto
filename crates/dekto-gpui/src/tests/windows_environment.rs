@@ -199,6 +199,30 @@ fn a_locale_change_publishes_in_every_window(app: &mut TestAppContext) {
     assert!(changed.iter().all(|snapshot| snapshot.locale == locale));
 }
 
+/// A window opens with the locale its main window publishes now, not a fresh capture.
+#[gpui::test]
+fn a_window_opens_with_the_main_window_s_locale(app: &mut TestAppContext) {
+    let (mut main, samples) = main_window(app);
+    let mut locale = dekto_core::Locale::en_us();
+    locale.first_weekday = 2;
+    let locale = Arc::new(locale);
+    let captured = Captured {
+        locale: locale.clone(),
+        fallback: None,
+    };
+    let entity = main.entity.clone();
+    main.cx
+        .update(|_, cx| entity.update(cx, |surface, cx| surface.locale_changed(captured, cx)));
+    main.cx.run_until_parked();
+    published(&samples);
+
+    main.commit(vec![opening(BESIDE, WindowTitlebar::Standard)])
+        .unwrap();
+    let first = samples.take();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].locale, locale);
+}
+
 #[gpui::test]
 fn a_forced_appearance_publishes_in_every_window(app: &mut TestAppContext) {
     let (mut main, samples) = main_window(app);
