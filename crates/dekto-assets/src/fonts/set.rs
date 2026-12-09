@@ -140,7 +140,8 @@ impl FontSet {
     /// update package, whose signed manifest lists its files. Each path is relative to
     /// `root`, such as `fonts/Inter/Inter-Regular.ttf`; a path of any other shape is
     /// ignored, and repeats count once. A listed file that is missing gives a warning.
-    /// Given the same files, the set equals [`Self::from_directory`]'s.
+    /// Given the same files, the families and faces equal [`Self::from_directory`]'s; the
+    /// warnings can differ, as a family folder that holds no file is never listed.
     #[must_use]
     pub fn from_listed<'path>(
         root: &AssetRoot,
@@ -422,6 +423,17 @@ pub(super) fn family_of(folder: &[u8]) -> Result<FamilyName, FontWarning> {
     })
 }
 
+/// A face file's name as UTF-8, which opening it needs, or the warning that skips it.
+pub(super) fn face_file_name(family: FamilyName, file: &[u8]) -> Result<&str, FontWarning> {
+    std::str::from_utf8(file).map_err(|_| FontWarning::Unreadable {
+        file: FacePath {
+            family,
+            file: EntryName::new(file),
+        },
+        problem: ReadProblem::NameNotUtf8,
+    })
+}
+
 /// The confined walk itself. `dekto_fs`'s confined opens exist only on Unix.
 #[cfg(unix)]
 mod scan {
@@ -435,7 +447,8 @@ mod scan {
     use super::{
         BTreeMap, BTreeSet, EntryName, FONTS_FOLDER, Face, FacePath, Family, FamilyName, Folder,
         FolderProblem, FontError, FontFamilies, FontSet, FontWarning, MAX_FONT_DIRECTORY_ENTRIES,
-        MAX_FONT_FACES, MAX_FONT_FAMILIES, ReadProblem, family_of, io, is_face_file,
+        MAX_FONT_FACES, MAX_FONT_FAMILIES, ReadProblem, face_file_name, family_of, io,
+        is_face_file,
     };
 
     /// A folder entry: its name's bytes, and whether it is a folder (never a symlink to
@@ -570,6 +583,9 @@ mod scan {
         /// Sorts `entries` by name and keeps the first [`MAX_FONT_DIRECTORY_ENTRIES`].
         fn capped(&mut self, mut entries: Vec<Entry>, folder: Folder) -> Vec<Entry> {
             entries.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+            // A folder that changes while it is read could list a name twice; one entry per
+            // name keeps the families strictly ordered, which `finish` relies on.
+            entries.dedup_by(|later, earlier| later.name == earlier.name);
             if entries.len() > MAX_FONT_DIRECTORY_ENTRIES {
                 self.warn(FontWarning::TooManyEntries {
                     folder,
@@ -673,15 +689,13 @@ mod scan {
                 return None;
             }
             self.faces_reached += 1;
+            let name = match face_file_name(family, file) {
+                Ok(name) => name,
+                Err(warning) => return self.skip(warning),
+            };
             let path = FacePath {
                 family,
                 file: EntryName::new(file),
-            };
-            let Ok(name) = std::str::from_utf8(file) else {
-                return self.skip(FontWarning::Unreadable {
-                    file: path,
-                    problem: ReadProblem::NameNotUtf8,
-                });
             };
             let bytes = match self.read(folder, name) {
                 Ok(bytes) => bytes,

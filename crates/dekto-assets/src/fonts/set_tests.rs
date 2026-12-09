@@ -8,7 +8,7 @@ use std::os::unix::fs::symlink;
 use dekto_core::{FamilyName, FamilyNameError, MAX_FONT_FAMILIES, MAX_FONT_FAMILY_BYTES};
 use dekto_fs::testing::TempDirectory;
 
-use super::set::{family_of, is_face_file};
+use super::set::{face_file_name, family_of, is_face_file};
 use super::test_font::{FIRA_MONO, INTER, NOTO_HEBREW, OS2_FS_SELECTION, OS2_WEIGHT, TestFont};
 use super::*;
 use crate::AssetRoot;
@@ -271,6 +271,21 @@ fn a_folder_name_that_is_not_utf8_declares_nothing() {
         })
     );
     assert_eq!(family_of(b"Inter"), Ok(family("Inter")));
+}
+
+#[test]
+fn a_face_file_name_that_is_not_utf8_is_skipped() {
+    assert_eq!(
+        face_file_name(family("Inter"), b"Bold\xff.ttf"),
+        Err(FontWarning::Unreadable {
+            file: FacePath {
+                family: family("Inter"),
+                file: EntryName::new(b"Bold\xff.ttf"),
+            },
+            problem: ReadProblem::NameNotUtf8,
+        })
+    );
+    assert_eq!(face_file_name(family("Inter"), b"Bold.ttf"), Ok("Bold.ttf"));
 }
 
 /// APFS refuses names that are not UTF-8, so only Linux can make one.
