@@ -83,11 +83,11 @@ fn tag_of(installed: &Installed, slot: usize, label: &str) -> Tag {
     slot.tag(row_of(slot.rows(), label))
 }
 
-fn select(item: u64) -> Option<Selection> {
-    Some(Selection::Command {
+fn select(item: u64) -> Selection {
+    Selection::Command {
         item: token(item),
         activates: false,
-    })
+    }
 }
 
 #[test]
@@ -167,8 +167,8 @@ fn a_declaration_becomes_flat_rows_and_a_dense_table_in_document_order() {
     assert_eq!(
         slot.selections(),
         [
-            select(10).unwrap(),
-            select(11).unwrap(),
+            select(10),
+            select(11),
             Selection::Command {
                 item: token(13),
                 activates: true,
@@ -277,8 +277,14 @@ fn the_first_update_creates_every_slot_in_order_with_distinct_builds() {
     assert_ne!(first.build(), Build::default());
     assert_eq!(first.chrome().title.as_deref(), Some("a"));
     assert_eq!(second.rows(), [item("Two", false, Some(rows(1)[0]))]);
-    assert_eq!(installed.resolve(tag_of(&installed, 0, "One")), select(1));
-    assert_eq!(installed.resolve(tag_of(&installed, 1, "Two")), select(2));
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 0, "One")),
+        Some(select(1))
+    );
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 1, "Two")),
+        Some(select(2))
+    );
 }
 
 #[test]
@@ -305,7 +311,7 @@ fn a_chrome_change_shows_the_chrome_only_and_keeps_the_menu_build() {
     assert_eq!(slot.chrome().title.as_deref(), Some("2"));
     assert_eq!(slot.chrome().tooltip.as_deref(), Some("now 2"));
     assert_eq!(slot.tag(row_of(slot.rows(), "One")), tag);
-    assert_eq!(installed.resolve(tag), select(1));
+    assert_eq!(installed.resolve(tag), Some(select(1)));
 }
 
 #[test]
@@ -407,8 +413,14 @@ fn a_rebuilt_menu_resolves_its_new_rows() {
         "a",
         vec![command(2, "Zero"), command(3, "One")],
     )]));
-    assert_eq!(installed.resolve(tag_of(&installed, 0, "Zero")), select(2));
-    assert_eq!(installed.resolve(tag_of(&installed, 0, "One")), select(3));
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 0, "Zero")),
+        Some(select(2))
+    );
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 0, "One")),
+        Some(select(3))
+    );
 }
 
 #[test]
@@ -430,7 +442,7 @@ fn slots_change_independently() {
             SlotChange::Menu(SlotIndex(1)),
         ]
     );
-    assert_eq!(installed.resolve(first), select(1));
+    assert_eq!(installed.resolve(first), Some(select(1)));
 }
 
 #[test]
@@ -450,8 +462,11 @@ fn more_slots_are_created_after_the_kept_ones() {
             SlotChange::Create(SlotIndex(2)),
         ]
     );
-    assert_eq!(installed.resolve(kept), select(1));
-    assert_eq!(installed.resolve(tag_of(&installed, 2, "Three")), select(3));
+    assert_eq!(installed.resolve(kept), Some(select(1)));
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 2, "Three")),
+        Some(select(3))
+    );
 }
 
 #[test]
@@ -477,7 +492,10 @@ fn fewer_slots_are_removed_from_the_end_and_their_tags_resolve_nothing() {
     assert_eq!(installed.slot(SlotIndex(1)), None);
     assert_eq!(installed.resolve(second), None);
     assert_eq!(installed.resolve(third), None);
-    assert_eq!(installed.resolve(tag_of(&installed, 0, "One")), select(1));
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 0, "One")),
+        Some(select(1))
+    );
 
     assert_eq!(
         installed.update(running(vec![])),
