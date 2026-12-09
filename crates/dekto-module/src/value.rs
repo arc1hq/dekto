@@ -6,7 +6,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-use crate::limits::MAX_KEY_BYTES;
+use crate::limits::{MAX_KEY_BYTES, MAX_SAFE_INTEGER};
 
 /// A value passed between JavaScript and a native module.
 ///
@@ -115,6 +115,23 @@ impl Finite {
     }
 }
 
+impl Finite {
+    /// `number` as a number, if it is within ±[`MAX_SAFE_INTEGER`], where an `f64` holds
+    /// every integer exactly; `None` outside it.
+    #[must_use]
+    pub fn from_safe_integer(number: i64) -> Option<Self> {
+        if number.unsigned_abs() > MAX_SAFE_INTEGER.unsigned_abs() {
+            return None;
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an integer within ±(2^53 − 1) is exact in an f64"
+        )]
+        let exact = number as f64;
+        Some(Self(exact))
+    }
+}
+
 impl TryFrom<f64> for Finite {
     type Error = NonFiniteNumber;
 
@@ -146,13 +163,17 @@ pub struct NonFiniteNumber;
 /// An object's members: insertion-ordered, with distinct keys of at most
 /// [`MAX_KEY_BYTES`] bytes each.
 ///
-/// Inserting is O(1) amortised: a hash index beside the ordered entries finds a duplicate
-/// key without scanning. The index keeps its own copy of each key, so a map's keys take
-/// twice their bytes in memory.
+/// Inserting, finding and taking a member are O(1) amortised: a hash index beside the
+/// ordered members finds a key without scanning. The index keeps its own copy of each key,
+/// so a map's keys take twice their bytes in memory. A taken member leaves an empty slot
+/// behind until the map is dropped, so iterating costs every member ever inserted.
 #[derive(Clone, Default)]
 pub struct Map {
-    entries: Vec<(String, Value)>,
-    /// Each key's position in `entries`; holds exactly the keys of `entries`.
+    /// The members in insertion order. [`Map::take`] empties a slot instead of removing
+    /// it, so the slots after it keep their indices.
+    slots: Vec<Option<(String, Value)>>,
+    /// Each member's key and the index of its slot; holds exactly the keys of the filled
+    /// slots, so its length is the map's.
     positions: HashMap<String, usize>,
 }
 
@@ -169,7 +190,7 @@ impl Map {
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(capacity),
+            slots: Vec::with_capacity(capacity),
             positions: HashMap::with_capacity(capacity),
         }
     }
@@ -191,8 +212,8 @@ impl Map {
             }),
             Entry::Vacant(vacant) => {
                 let key = vacant.key().clone();
-                vacant.insert(self.entries.len());
-                self.entries.push((key, value));
+                vacant.insert(self.slots.len());
+                self.slots.push(Some((key, value)));
                 Ok(())
             }
         }
@@ -200,51 +221,101 @@ impl Map {
 
     /// The value under `key`, found in O(1).
     #[must_use]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "positions holds only indices of entries, and entries never shrink"
-    )]
     pub fn get(&self, key: &str) -> Option<&Value> {
         let position = *self.positions.get(key)?;
-        debug_assert!(position < self.entries.len());
-        Some(&self.entries[position].1)
+        Some(&self.member(position).1)
+    }
+
+    /// Removes the member under `key` and returns its value, in O(1) amortised; `None` if
+    /// the map has no such member. The other members keep their order, and
+    /// [`len`](Self::len) no longer counts the one taken.
+    pub fn take(&mut self, key: &str) -> Option<Value> {
+        let position = self.positions.remove(key)?;
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "positions holds only indices of slots, and slots never shrink"
+        )]
+        let slot = &mut self.slots[position];
+        let Some((_, value)) = slot.take() else {
+            unreachable!("positions holds only the indices of filled slots");
+        };
+        Some(value)
     }
 
     /// How many members the map has.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.positions.len()
     }
 
     /// Whether the map has no members.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.positions.is_empty()
     }
 
     /// The members in insertion order.
     #[must_use]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &Value)> {
-        self.entries
-            .iter()
-            .map(|(key, value)| (key.as_str(), value))
+        Members {
+            slots: self.slots.iter(),
+            remaining: self.len(),
+        }
+    }
+
+    /// The member in the filled slot at `position`.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "callers pass an index from positions, which holds only indices of slots, \
+                  and slots never shrink"
+    )]
+    fn member(&self, position: usize) -> &(String, Value) {
+        debug_assert!(position < self.slots.len());
+        let Some(member) = &self.slots[position] else {
+            unreachable!("positions holds only the indices of filled slots");
+        };
+        member
     }
 }
 
+/// The members of a [`Map`] in insertion order, skipping the slots [`Map::take`] emptied.
+struct Members<'map> {
+    slots: std::slice::Iter<'map, Option<(String, Value)>>,
+    /// How many filled slots are left in `slots`.
+    remaining: usize,
+}
+
+impl<'map> Iterator for Members<'map> {
+    type Item = (&'map str, &'map Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (key, value) = self.slots.by_ref().flatten().next()?;
+        debug_assert!(self.remaining > 0);
+        self.remaining -= 1;
+        Some((key.as_str(), value))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl ExactSizeIterator for Members<'_> {}
+
 impl IntoIterator for Map {
     type Item = (String, Value);
-    type IntoIter = std::vec::IntoIter<(String, Value)>;
+    type IntoIter = std::iter::Flatten<std::vec::IntoIter<Option<(String, Value)>>>;
 
     /// The members in insertion order.
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
+        self.slots.into_iter().flatten()
     }
 }
 
 impl PartialEq for Map {
     /// Two maps are equal when they hold equal members in the same order.
     fn eq(&self, other: &Self) -> bool {
-        self.entries == other.entries
+        self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 

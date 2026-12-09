@@ -94,11 +94,17 @@ pub enum Value {
   sign, because JavaScript tells `-0` from `0`. Equality is IEEE, so `-0.0 == 0.0`;
   compare `get().to_bits()` to tell them apart. `Finite::from(i32)` and
   `Finite::from(u32)` are exact.
+- `Finite::from_safe_integer(i64)` is exact within ±`MAX_SAFE_INTEGER` (2^53 − 1) and
+  `None` outside it.
 - `Map::insert(key, value)` appends a member. It refuses a key over `MAX_KEY_BYTES`
   (`MapError::KeyTooLong`) and a key already present (`MapError::DuplicateKey`), and then
-  leaves the map as it was. The empty key is allowed. `insert` and `get` take O(1)
-  amortised time. Two maps are equal when they hold equal members in the same order.
+  leaves the map as it was. The empty key is allowed. `Map::take(key)` removes a member and
+  returns its value; the others keep their order and `len()` counts what is left.
+  `insert`, `get` and `take` take O(1) amortised time. Two maps are equal when they hold
+  equal members in the same order.
 - `Value::kind()` names a value's type ("a string", "an array", …) without showing it.
+- `Bytes` wraps a `Vec<u8>` as raw bytes for typed modules (a `Uint8Array` in
+  JavaScript); a plain `Vec<u8>` is an array of integers there.
 
 `Value` itself has no size or depth bound. A value that crosses between JavaScript and a
 module is held to a `Budget`:
@@ -167,23 +173,27 @@ fixed codes. JavaScript sees the code as `error.reason` and the message as `erro
 
 Each is a `pub const` in `crates/dekto-module/src/limits.rs`.
 
-| Constant                  | Value  | Bounds                                                                  |
-| ------------------------- | ------ | ----------------------------------------------------------------------- |
-| `MAX_MODULES`             | 64     | Modules one runner registers                                            |
-| `MAX_FUNCTIONS`           | 64     | Functions one module lists                                              |
-| `MAX_NAME_BYTES`          | 64     | A module, function or event name                                        |
-| `MAX_CALL_BYTES`          | 1 MiB  | String, byte and key bytes of one call's arguments                      |
-| `MAX_VALUE_DEPTH`         | 32     | Nesting of arrays and objects in one value                              |
-| `MAX_VALUE_ENTRIES`       | 65,536 | Elements, members and arguments in one call, result or event            |
-| `MAX_KEY_BYTES`           | 256    | One object key                                                          |
-| `MAX_RESULT_BYTES`        | 16 MiB | String, byte and key bytes of one result                                |
-| `MAX_QUEUED_CALLS`        | 32     | Calls waiting for one module's thread, besides the one running          |
-| `MAX_PENDING_CALLS`       | 256    | Calls in flight in one JavaScript session                               |
-| `MAX_EVENT_BYTES`         | 1 MiB  | String, byte and key bytes of one event's value                         |
-| `MAX_QUEUED_EVENTS`       | 256    | Events emitted that JavaScript has not taken yet, per session           |
-| `MAX_QUEUED_EVENT_BYTES`  | 8 MiB  | Their bytes together, each event costing its value's bytes and its name |
-| `MAX_ERROR_MESSAGE_BYTES` | 4 KiB  | A `ModuleError` message                                                 |
-| `MAX_ERROR_CODE_BYTES`    | 64     | A `ModuleError` code                                                    |
+| Constant                  | Value    | Bounds                                                                  |
+| ------------------------- | -------- | ----------------------------------------------------------------------- |
+| `MAX_MODULES`             | 64       | Modules one runner registers                                            |
+| `MAX_FUNCTIONS`           | 64       | Functions one module lists                                              |
+| `MAX_NAME_BYTES`          | 64       | A module, function or event name                                        |
+| `MAX_CALL_BYTES`          | 1 MiB    | String, byte and key bytes of one call's arguments                      |
+| `MAX_VALUE_DEPTH`         | 32       | Nesting of arrays and objects in one value                              |
+| `MAX_VALUE_ENTRIES`       | 65,536   | Elements, members and arguments in one call, result or event            |
+| `MAX_KEY_BYTES`           | 256      | One object key                                                          |
+| `MAX_RESULT_BYTES`        | 16 MiB   | String, byte and key bytes of one result                                |
+| `MAX_QUEUED_CALLS`        | 32       | Calls waiting for one module's thread, besides the one running          |
+| `MAX_PENDING_CALLS`       | 256      | Calls in flight in one JavaScript session                               |
+| `MAX_EVENT_BYTES`         | 1 MiB    | String, byte and key bytes of one event's value                         |
+| `MAX_QUEUED_EVENTS`       | 256      | Events emitted that JavaScript has not taken yet, per session           |
+| `MAX_QUEUED_EVENT_BYTES`  | 8 MiB    | Their bytes together, each event costing its value's bytes and its name |
+| `MAX_ERROR_MESSAGE_BYTES` | 4 KiB    | A `ModuleError` message                                                 |
+| `MAX_ERROR_CODE_BYTES`    | 64       | A `ModuleError` code                                                    |
+| `MAX_PARAMETERS`          | 8        | Parameters of one typed function                                        |
+| `MAX_EVENTS`              | 64       | Events one typed module declares                                        |
+| `MAX_TYPE_NODES`          | 1,024    | Type nodes in one typed module: each inline type, field and enum text   |
+| `MAX_SAFE_INTEGER`        | 2^53 − 1 | Typed `i64`, `u64`, `isize` and `usize` values, either sign             |
 
 ## Calls
 

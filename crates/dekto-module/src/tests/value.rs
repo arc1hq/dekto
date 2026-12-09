@@ -1,7 +1,7 @@
 use super::{number, object};
 use crate::{
-    Budget, Finite, MAX_KEY_BYTES, MAX_VALUE_ENTRIES, Map, MapError, NonFiniteNumber, Value,
-    ValueKind,
+    Budget, Finite, MAX_KEY_BYTES, MAX_SAFE_INTEGER, MAX_VALUE_ENTRIES, Map, MapError,
+    NonFiniteNumber, Value, ValueKind,
 };
 
 #[test]
@@ -163,4 +163,133 @@ fn value_kinds_read_as_nouns() {
         assert_eq!(value.kind(), kind);
         assert_eq!(kind.to_string(), noun);
     }
+}
+
+#[test]
+fn finite_from_safe_integer_is_exact_within_the_safe_range() {
+    for (accepted, exact) in [
+        (0, 0.0),
+        (1, 1.0),
+        (-1, -1.0),
+        (MAX_SAFE_INTEGER, 9_007_199_254_740_991.0),
+        (-MAX_SAFE_INTEGER, -9_007_199_254_740_991.0),
+    ] {
+        let number = Finite::from_safe_integer(accepted).unwrap().get();
+        assert_eq!(number.to_bits(), f64::to_bits(exact), "{accepted}");
+    }
+    assert!(
+        Finite::from_safe_integer(0)
+            .unwrap()
+            .get()
+            .is_sign_positive()
+    );
+}
+
+#[test]
+fn finite_from_safe_integer_refuses_one_past_either_end() {
+    for refused in [
+        MAX_SAFE_INTEGER + 1,
+        -MAX_SAFE_INTEGER - 1,
+        i64::MAX,
+        i64::MIN,
+    ] {
+        assert_eq!(Finite::from_safe_integer(refused), None, "{refused}");
+    }
+}
+
+/// A map of `keys`, each holding its index as a number.
+fn numbered(keys: &[&str]) -> Map {
+    let mut map = Map::new();
+    for (index, key) in keys.iter().enumerate() {
+        let index = u32::try_from(index).unwrap();
+        map.insert((*key).to_owned(), Value::Number(Finite::from(index)))
+            .unwrap();
+    }
+    map
+}
+
+#[test]
+fn map_take_returns_the_value_and_keeps_the_others_in_order() {
+    let mut map = numbered(&["a", "b", "c", "d"]);
+    assert_eq!(map.take("b"), Some(number(1.0)));
+    assert_eq!(map.len(), 3);
+    assert!(!map.is_empty());
+    assert_eq!(map.get("b"), None);
+    assert_eq!(map.get("c"), Some(&number(2.0)));
+    let iterated = map.iter();
+    assert_eq!(iterated.len(), 3);
+    assert_eq!(
+        iterated.map(|(key, _)| key).collect::<Vec<_>>(),
+        ["a", "c", "d"]
+    );
+    let owned: Vec<String> = map.clone().into_iter().map(|(key, _)| key).collect();
+    assert_eq!(owned, ["a", "c", "d"]);
+    let mut same = numbered(&["a", "x", "c", "d"]);
+    same.take("x").unwrap();
+    assert_eq!(map, same);
+}
+
+#[test]
+fn map_take_of_a_missing_or_taken_key_is_none_and_changes_nothing() {
+    let mut map = numbered(&["a", "b"]);
+    assert_eq!(map.take("missing"), None);
+    assert_eq!(map.take("a"), Some(number(0.0)));
+    assert_eq!(map.take("a"), None);
+    assert_eq!(map.len(), 1);
+    assert_eq!(map.iter().map(|(key, _)| key).collect::<Vec<_>>(), ["b"]);
+}
+
+#[test]
+fn map_take_of_every_member_leaves_an_empty_map() {
+    let mut map = numbered(&["a", "b"]);
+    map.take("b").unwrap();
+    map.take("a").unwrap();
+    assert!(map.is_empty());
+    assert_eq!(map.len(), 0);
+    assert_eq!(map.iter().len(), 0);
+    assert_eq!(map.iter().next(), None);
+    assert_eq!(map, Map::new());
+    assert_eq!(format!("{map:?}"), "{}");
+    assert_eq!(map.into_iter().next(), None);
+}
+
+#[test]
+fn map_insert_after_take_appends_and_may_reuse_the_key() {
+    let mut map = numbered(&["a", "b"]);
+    map.take("a").unwrap();
+    map.insert("a".to_owned(), Value::Null).unwrap();
+    assert_eq!(
+        map.insert("b".to_owned(), Value::Null),
+        Err(MapError::DuplicateKey {
+            key: "b".to_owned()
+        })
+    );
+    assert_eq!(map.len(), 2);
+    assert_eq!(
+        map.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        ["b", "a"]
+    );
+    assert_eq!(map.get("a"), Some(&Value::Null));
+}
+
+#[test]
+fn map_debug_equality_and_budget_skip_taken_members() {
+    let mut map = numbered(&["a", "b", "c"]);
+    map.take("a").unwrap();
+    assert_eq!(
+        format!("{map:?}"),
+        r#"{"b": Number(Finite(1.0)), "c": Number(Finite(2.0))}"#
+    );
+    let mut other = numbered(&["z", "b", "c"]);
+    other.take("z").unwrap();
+    assert_eq!(map, other);
+    assert_ne!(map, numbered(&["a", "b", "c"]));
+    // The budget charges the two members left, as it does a map that never had a third.
+    let mut charged = Budget::call();
+    Value::Object(map).check(&mut charged).unwrap();
+    let mut untaken = Budget::call();
+    Value::Object(numbered(&["b", "c"]))
+        .check(&mut untaken)
+        .unwrap();
+    assert_eq!(format!("{charged:?}"), format!("{untaken:?}"));
 }

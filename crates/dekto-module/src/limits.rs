@@ -59,3 +59,20 @@ pub const MAX_ERROR_MESSAGE_BYTES: usize = 4096;
 /// Longest [`ModuleError`](crate::ModuleError) code in bytes; a longer one is replaced by
 /// [`INVALID_ERROR_CODE`](crate::INVALID_ERROR_CODE).
 pub const MAX_ERROR_CODE_BYTES: usize = 64;
+
+/// Most parameters one typed function may declare.
+pub const MAX_PARAMETERS: usize = 8;
+
+/// Most events one typed module may declare.
+pub const MAX_EVENTS: usize = 64;
+
+/// Most type nodes one typed module's declarations may hold: every inline
+/// [`Type`](crate::Type) in its function signatures, events and definitions counts one,
+/// and so does every record field and every enum text.
+pub const MAX_TYPE_NODES: usize = 1024;
+
+/// The largest integer a typed `i64`, `u64`, `isize` or `usize` parameter or result may
+/// hold, and the negation of the smallest: 2^53 − 1, JavaScript's
+/// `Number.MAX_SAFE_INTEGER`, the largest integer an `f64` and every integer below it hold
+/// exactly. [`Native`](crate::Native) refuses an integer outside it in either direction.
+pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
