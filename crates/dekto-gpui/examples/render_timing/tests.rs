@@ -7,7 +7,7 @@ use crate::bench::Result;
 use crate::{
     a11y, drag, existing, focus_groups, list_measured, list_scroll, list_windowed, menus_pickers,
     placement, selection, steppers_dates, sticky, sticky_focus, tables, text_input, toolbars,
-    window, wrap_grid,
+    window, window_commit, wrap_grid,
 };
 
 /// The default run: existing shapes, scroll, hover, the lists and focus siblings.
@@ -142,6 +142,11 @@ fn group_tab_only() -> Result<()> {
 #[test]
 fn window_drag_only() -> Result<()> {
     window::report_window_drag()
+}
+
+#[test]
+fn window_commit_only() -> Result<()> {
+    window_commit::report_window_commits()
 }
 
 #[test]

@@ -43,7 +43,9 @@ pub(crate) fn activate(context: &mut VisualTestContext) {
 /// frame: the new surface is built over a copy of the shared tree, so its renderer,
 /// activation and selection colours come from the same tree it then reads. Building a
 /// surface also installs it as the app's command target; the target of the session's
-/// main window is put back, because the session keeps one target.
+/// main window is put back, because the session keeps one target. The surface is then
+/// registered with the session, so the router (mw-5) hands it `root`'s slice of every
+/// later commit.
 pub(crate) fn open_session_window(
     app: &mut TestAppContext,
     main: &gpui::Entity<Surface>,
@@ -68,6 +70,11 @@ pub(crate) fn open_session_window(
             (session.tree.clone(), session.event.clone())
         };
         let mut surface = Surface::new(tree, root, background, event, window, cx);
+        let registered = crate::session_core::SecondaryWindow {
+            root,
+            surface: cx.weak_entity(),
+        };
+        core.update(cx, |core, _| core.windows.push(registered));
         surface.core = core;
         surface
     });
@@ -791,6 +798,22 @@ impl Headless {
         })
     }
 
+    /// What the session's window router (mw-5) has done since the session began: the
+    /// commits it split by window and the nodes its walks visited. A session with no
+    /// secondary window, and no node one holds, stays at zero.
+    pub fn router_work(&mut self) -> RouterWork {
+        let main = self.main.view.clone();
+        let counters = self
+            .main
+            .context
+            .update(|_, cx| main.read(cx).core.read(cx).router.counters());
+        RouterWork {
+            splits: counters.splits,
+            walk_steps: counters.walk_steps,
+            moved: counters.moved,
+        }
+    }
+
     /// Returns the already registered native root.
     #[must_use]
     pub fn root(&self) -> NodeId {
@@ -801,9 +824,8 @@ impl Headless {
     /// ([`open_session_window`]), as the tree holds it now. The window opens inactive
     /// and unselected: [`Headless::select_window`] sends later input, probes and draws
     /// to it, and [`Headless::activate`] then makes it key. Commits still go through the
-    /// main window, and at this stage nothing routes their changes to a second window's
-    /// renderer, so a test puts a window's content in the tree before it opens the
-    /// window and changes nothing under its root while it is open.
+    /// main window, whose session routes each window's share of them to the window that
+    /// draws it (mw-5).
     ///
     /// # Errors
     /// [`WindowError::AlreadyOpen`] when a window of the session draws `root` (the main
@@ -855,27 +877,6 @@ impl Headless {
         self.view = view;
         self.context = context;
         Ok(())
-    }
-
-    /// Applies `ops` to the session's tree alone, with no renderer told: the stand-in
-    /// for a commit that opens a window, which no renderer can take at this stage (the
-    /// main window's reaches `unreachable!` on a created root, and only the router,
-    /// mw-5, will send a new window's nodes to the window that draws them).
-    #[cfg(test)]
-    pub(crate) fn apply_to_tree(
-        &mut self,
-        ops: Vec<dekto_core::Op>,
-    ) -> Result<dekto_core::ChangeSet, dekto_core::ApplyError> {
-        let main = &self.main.view;
-        self.main.context.update(|_, cx| {
-            let core = main.read(cx).core.clone();
-            core.update(cx, |core, _| {
-                core.tree.apply(dekto_core::Batch {
-                    version: dekto_core::PROTOCOL_VERSION,
-                    ops,
-                })
-            })
-        })
     }
 
     fn window(&self, root: NodeId) -> Option<&SessionWindow> {
@@ -1631,6 +1632,17 @@ thread_local! {
 #[cfg(feature = "test-support")]
 pub(crate) fn record_restyle() {
     RESTYLES.with(|count| count.set(count.get() + 1));
+}
+
+/// The work a session's window router did ([`Headless::router_work`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RouterWork {
+    /// Commits split by window; the rest took the fast path, with no lookup.
+    pub splits: usize,
+    /// Nodes owner walks visited, at most one per distinct node per commit.
+    pub walk_steps: usize,
+    /// Nodes moved between windows by transplants.
+    pub moved: usize,
 }
 
 /// Pending layout request and measured settling hold for a list.

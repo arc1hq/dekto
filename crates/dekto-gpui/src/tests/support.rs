@@ -164,11 +164,9 @@ impl TestWindow {
     /// inactive, and this window stays active: [`TestWindow::activate`] makes it key.
     /// Input and probes on the returned window reach only it.
     ///
-    /// At this stage no renderer takes a commit that opens a window (the main window's
-    /// reaches `unreachable!` on a created root) and nothing routes a commit's changes
-    /// to a second window's renderer, so a test puts the window and its content in the
-    /// tree directly ([`TestWindow::update`]) before opening it, and changes nothing
-    /// under its root while it is open.
+    /// The window is opened by a commit first ([`TestWindow::commit`] with an
+    /// `open_window` op), and the session's router (mw-5) hands this surface its root's
+    /// share of every later commit.
     pub(crate) fn open_beside(&mut self, root: u64) -> Self {
         let window = crate::headless::open_session_window(
             &mut self.cx.cx,

@@ -1062,8 +1062,9 @@ describe("dekto-gpui test hooks", () => {
     });
     const result = checkTestHooks(repo, ALLOW);
     expect(result.errors).toEqual([]);
+    // The fixture's production files: lib.rs and each GPUI-free module.
     expect(result.summary).toBe(
-      "0 #[cfg(test)] attributes, 0 test_count! call sites in 6 production files",
+      `0 #[cfg(test)] attributes, 0 test_count! call sites in ${1 + GPUI_FREE_MODULES.length} production files`,
     );
   });
 

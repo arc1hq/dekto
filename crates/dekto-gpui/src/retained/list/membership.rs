@@ -348,6 +348,19 @@ impl Renderer {
         }
     }
 
+    /// Declares `node`'s list and builds its index when this renderer has none, as
+    /// `initialize_list_indices` does for each list of a new renderer's tree: for a list
+    /// another window's renderer kept until a commit moved it here (mw-5).
+    pub(in crate::retained) fn adopt_list(&mut self, tree: &Tree, node: NodeRef<'_>) {
+        if props(node).is_some_and(|props| props.list.is_some())
+            && !self.list_indices.contains_key(&node.id())
+        {
+            self.lists.declared.insert(node.id());
+            self.rebuild_list_index(node, false);
+            self.update_windowed(tree, node, &[]);
+        }
+    }
+
     pub(in crate::retained) fn realize_row(
         &mut self,
         tree: &Tree,

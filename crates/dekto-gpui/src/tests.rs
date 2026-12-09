@@ -401,6 +401,8 @@ mod table_a11y;
 
 mod window_drag;
 
+mod window_router;
+
 mod text_ink;
 
 mod inactive_style;

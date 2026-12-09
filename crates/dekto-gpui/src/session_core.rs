@@ -41,6 +41,17 @@ pub(crate) struct SessionCore {
     pub(crate) alerts: RefCell<Option<crate::prompt::Controller>>,
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
     pub(crate) menu_timer: Option<gpui::Task<()>>,
+    /// Splits each commit's changes by window (mw-5).
+    pub(crate) router: crate::window_router::WindowRouter,
+    /// The surfaces of the secondary windows that draw this session, by window root; a
+    /// root a commit routes to with no live surface here has its renderer work dropped.
+    pub(crate) windows: Vec<SecondaryWindow>,
+}
+
+/// A secondary window's surface, which takes its root's slice of each commit.
+pub(crate) struct SecondaryWindow {
+    pub(crate) root: NodeId,
+    pub(crate) surface: WeakEntity<Surface>,
 }
 
 impl SessionCore {
@@ -72,6 +83,8 @@ impl SessionCore {
                 ..Default::default()
             },
             menu_timer: None,
+            router: crate::window_router::WindowRouter::new(root),
+            windows: Vec::new(),
         }
     }
 

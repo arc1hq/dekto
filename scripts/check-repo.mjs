@@ -833,14 +833,16 @@ export function checkCrateBoundaries(repo) {
 // dekto-gpui's list math is engine-free, so it stays testable without a window and
 // could move to its own crate. That crate was priced and declined (R-GPUI-10): its
 // cfg(test) counters would need a feature and cross-crate inlining would change the
-// list hot paths. These modules, with their directories, name no GPUI item instead.
+// list hot paths. These modules, with their directories, name no GPUI item instead;
+// so does the window router (mw-5), which splits commits by window.
 export const GPUI_FREE_MODULES = [
-  "list_anchor",
-  "list_binding",
-  "list_index",
-  "list_logical",
-  "list_sticky",
-].map((name) => `crates/dekto-gpui/src/retained/${name}`);
+  "retained/list_anchor",
+  "retained/list_binding",
+  "retained/list_index",
+  "retained/list_logical",
+  "retained/list_sticky",
+  "window_router",
+].map((name) => `crates/dekto-gpui/src/${name}`);
 
 // E4's own matcher, so both checks agree on what naming GPUI means.
 const GPUI_IN_SOURCE = BOUNDARIES[0].inSource;

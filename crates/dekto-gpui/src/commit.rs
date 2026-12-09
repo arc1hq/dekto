@@ -1,12 +1,16 @@
 //! A window's commit path: [`Surface::apply`] takes one accepted batch into the
 //! session's tree and this window's renderer, then arms the window's wakes, posts the
-//! batch's events and settles the input method, in that order.
+//! batch's events and settles the input method, in that order. When the session has a
+//! secondary window, the session's router (mw-5) splits the batch's changes first: each
+//! other window with a surface takes its slice inside the same session lease, before
+//! the main window takes its own.
 
 use crate::application::{Leased, Surface, Wake, settle_history};
 use crate::retained::{Renderer, stepper::Generation};
 use crate::session_core::SessionCore;
-use dekto_core::{ApplyError, Batch, Kind, NodeId, NodeKind, Tree};
-use gpui::{App, Context, EntityId, WeakEntity};
+use crate::window_router::{Routed, Slice, Split};
+use dekto_core::{ApplyError, Batch, ChangeSet, Kind, NodeId, NodeKind, Tree};
+use gpui::{App, Context, Entity, EntityId, WeakEntity};
 use std::time::Instant;
 
 impl Surface {
@@ -30,6 +34,8 @@ impl Surface {
             return Ok(());
         }
         let stepper_config_patch = self.renderer.stepper_config_patch(&batch);
+        let held_steppers = secondary_stepper_patches(&self.core, &batch, cx);
+        let mut secondary = Vec::new();
         let surface = cx.weak_entity();
         let surface_id = cx.entity_id();
         let Self {
@@ -56,6 +62,12 @@ impl Surface {
                     core.failed = true;
                     renderer.stop_stepper(&core.tree);
                     return Err(error);
+                }
+            };
+            let changes = match core.router.route(&core.tree, changes) {
+                Routed::Main(changes) => changes,
+                Routed::Split(split) => {
+                    apply_split(split, &held_steppers, renderer, core, &mut secondary, cx)
                 }
             };
             if stepper_config_patch {
@@ -120,7 +132,67 @@ impl Surface {
         }
         self.deliver_deferred(cx);
         cx.notify();
+        finish_secondary(secondary, cx);
         Ok(())
+    }
+
+    /// Applies `slice`, this secondary window's share of a commit the main window is
+    /// applying, from inside the session lease the main window holds, so it reads the
+    /// session only through `core`. The steps are the main window's, in its order.
+    /// Returns what `settle_history` returns; the caller ends a composition the commit
+    /// ended and delivers the window's events after the lease.
+    fn apply_slice(
+        &mut self,
+        core: &mut SessionCore,
+        slice: Slice,
+        stop_stepper: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let changes = slice.changes;
+        let surface = cx.weak_entity();
+        let surface_id = cx.entity_id();
+        let Self {
+            renderer,
+            window,
+            motion,
+            history_input,
+            session,
+            stepper_timer,
+            date_timer,
+            modal_timer,
+            tooltip_timer,
+            ..
+        } = self;
+        if stop_stepper {
+            renderer.stop_stepper(&core.tree);
+        }
+        for &root in &slice.adopted {
+            renderer.adopt_subtree(&core.tree, root);
+        }
+        let (jobs, events, repaint) = core.admit_images(renderer, *window, &changes, cx);
+        renderer.post_input_replies(&core.tree, &changes);
+        renderer.post_slider_events(&changes);
+        renderer.post_selection_events(&changes);
+        refresh_layer_motion(&core.tree, motion.as_ref(), &changes, cx);
+        renderer.prepare_modal_commit(cx);
+        renderer.apply(&core.tree, &changes);
+        if repaint {
+            App::notify(cx, surface_id);
+        }
+        CommitWakes {
+            surface: &surface,
+            surface_id,
+            stepper: stepper_timer,
+            date: date_timer,
+            modal: modal_timer,
+            tooltip: tooltip_timer,
+        }
+        .arm(renderer, core, cx);
+        core.post_events(events, cx);
+        for job in jobs {
+            core.start_image(job, surface.clone(), cx);
+        }
+        settle_history(renderer, history_input, session, &mut core.tree)
     }
 
     /// Applies the retained window state, restoring the launch state when absent.
@@ -128,6 +200,96 @@ impl Surface {
         let tree = &self.core.read(cx).tree;
         let (title, edited) = window_declaration(tree, self.root, &self.launch_title);
         defer_window_declaration(self.window, title, edited, cx);
+    }
+}
+
+/// The secondary window roots whose renderer holds a Stepper press that `batch` patches
+/// in a way that ends the hold; read before the batch applies, as the main window's
+/// `stepper_config_patch` is. Empty, with no surface read, without secondary windows.
+fn secondary_stepper_patches(core: &Entity<SessionCore>, batch: &Batch, cx: &App) -> Vec<NodeId> {
+    let windows = &core.read(cx).windows;
+    if windows.is_empty() {
+        return Vec::new();
+    }
+    windows
+        .iter()
+        .filter(|window| {
+            window
+                .surface
+                .upgrade()
+                .is_some_and(|surface| surface.read(cx).renderer.stepper_config_patch(batch))
+        })
+        .map(|window| window.root)
+        .collect()
+}
+
+/// Hands each secondary window with a surface its slice of a routed commit, inside the
+/// main window's session lease, and returns the main window's slice after adopting the
+/// subtrees moved into it. A slice whose window has no surface (one the platform has
+/// not opened, or one that closed) reaches no renderer: its destroyed nodes' image
+/// requests are retired, and the replies and events it carries are posted through the
+/// main window so JS still receives them. Each surface that took a slice is pushed to
+/// `secondary` with its composition verdict, for the steps after the lease. A window
+/// in `held_steppers` that the commit gave no slice takes an empty one, so its hold ends.
+#[inline(never)]
+fn apply_split(
+    split: Split,
+    held_steppers: &[NodeId],
+    renderer: &mut Renderer,
+    core: &mut SessionCore,
+    secondary: &mut Vec<(Entity<Surface>, Option<bool>)>,
+    cx: &mut Context<SessionCore>,
+) -> ChangeSet {
+    // A configuration patch core takes unchanged gives its window no slice; the window
+    // still ends its hold, as the main window does, through an empty one.
+    let unsliced: Vec<Slice> = held_steppers
+        .iter()
+        .filter(|&&root| !split.windows.iter().any(|slice| slice.root == root))
+        .map(|&root| Slice {
+            root,
+            changes: ChangeSet::default(),
+            adopted: Vec::new(),
+        })
+        .collect();
+    for slice in split.windows.into_iter().chain(unsliced) {
+        let surface = core
+            .windows
+            .iter()
+            .find(|window| window.root == slice.root)
+            .and_then(|window| window.surface.upgrade());
+        if let Some(surface) = surface {
+            let stop_stepper = held_steppers.contains(&slice.root);
+            let composing = surface.update(cx, |surface, cx| {
+                surface.apply_slice(core, slice, stop_stepper, cx)
+            });
+            secondary.push((surface, composing));
+        } else {
+            for &id in &slice.changes.destroyed {
+                core.images.retire(id);
+            }
+            renderer.post_input_replies(&core.tree, &slice.changes);
+            renderer.post_slider_events(&slice.changes);
+            renderer.post_selection_events(&slice.changes);
+        }
+    }
+    for &root in &split.main.adopted {
+        renderer.adopt_subtree(&core.tree, root);
+    }
+    split.main.changes
+}
+
+/// The steps after the session lease for each secondary window that took a slice, in
+/// the main window's order: end a composition the commit ended, deliver the window's
+/// events, redraw.
+fn finish_secondary(secondary: Vec<(Entity<Surface>, Option<bool>)>, cx: &mut App) {
+    for (surface, composing) in secondary {
+        surface.update(cx, |surface, cx| {
+            if composing == Some(false) {
+                surface.commit_composition(cx);
+            }
+            surface.deliver_deferred(cx);
+            cx.notify();
+        });
     }
 }
 

@@ -93,6 +93,7 @@ mod session_core;
 mod stopped;
 mod style;
 mod transport;
+mod window_router;
 
 pub use app_menu::MenuError;
 pub use application::run;

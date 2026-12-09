@@ -743,6 +743,38 @@ impl Renderer {
         }
     }
 
+    /// Derives the core subtree at `id`, which another window's renderer held until the
+    /// commit about to be applied moved it here (mw-5), as a list row is realised: first
+    /// the bookkeeping a created change would have driven and realisation does not (each
+    /// list's index, each `inactive_style` declaration), then the derived state of every
+    /// node an ordinary commit would give state. The commit's own change for `id` (its
+    /// `parent` flag) then finds `id` derived and attaches it where it now is. A node
+    /// this renderer gives no state of its own (inline text, or the row of a list that
+    /// has not placed it) is left to its paragraph or list. O(subtree), once per move.
+    pub(crate) fn adopt_subtree(&mut self, tree: &Tree, id: NodeId) {
+        let root = live(tree, id);
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            self.adopt_list(tree, node);
+            if props(node).is_some_and(|props| !props.inactive_style.is_empty()) {
+                self.inactive_styled.insert(node.id());
+            }
+            stack.extend(node.children());
+        }
+        if self.nodes.slot(id).is_some() || self.active_role(root).is_none() {
+            return;
+        }
+        // The parent may be created by the same commit; attaching under it then sets
+        // the real parent, so the window root stands in until then.
+        let parent = root
+            .parent()
+            .and_then(|parent| self.nodes.slot(parent.id()))
+            .unwrap_or(self.root);
+        let mut pending = Pending::default();
+        self.queue_realize_row(tree, id, parent, &mut pending);
+        self.finish(tree, pending, &[]);
+    }
+
     /// Reads the props of every node this commit gave derived state and queues its
     /// growth and its paragraph or child list.
     fn refresh_fresh(&mut self, tree: &Tree, pending: &mut Pending) {

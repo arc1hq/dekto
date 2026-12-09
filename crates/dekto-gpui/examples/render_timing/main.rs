@@ -20,6 +20,7 @@
 //! - `--stepper-only`, `--date-keys-only`, `--calendar-keys-only`: [`steppers_dates`].
 //! - `--group-keys-only`, `--group-tab-only`: [`focus_groups`].
 //! - `--window-drag-only`: [`window`].
+//! - `--window-commit-only`: [`window_commit`].
 //! - `--selection-only`: [`selection`]; `--drag-only`: [`drag`].
 //! - `--table-only`: [`tables`].
 //! - `--wrap-grid-only`: [`wrap_grid`].
@@ -51,6 +52,7 @@ mod tables;
 mod text_input;
 mod toolbars;
 mod window;
+mod window_commit;
 mod wrap_grid;
 
 #[cfg(test)]
@@ -91,6 +93,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--calendar-keys-only") {
         return steppers_dates::report_calendar_keys();
+    }
+    if std::env::args().any(|argument| argument == "--window-commit-only") {
+        return window_commit::report_window_commits();
     }
     if std::env::args().any(|argument| argument == "--window-drag-only") {
         return window::report_window_drag();
