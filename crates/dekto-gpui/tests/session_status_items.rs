@@ -49,6 +49,7 @@ fn session(reports: &Rc<Reports>, number: u32) -> Session {
             alert: Box::new(|_, _| {}),
         },
         image_roots: None,
+        files: dekto_core::files::SharedGrants::default(),
         fonts: dekto_gpui::Fonts::default(),
         environment: None,
         environment_error: None,
