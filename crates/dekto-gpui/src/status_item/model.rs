@@ -34,13 +34,6 @@ pub(crate) enum SessionState {
     Running,
     /// The session stopped because of an error: every menu is the stop notice, "Open
     /// _App_" and "Quit _App_".
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "a stopped session's sync shows it from tray-3b (TRAY-1)"
-        )
-    )]
     Stopped,
 }
 
@@ -255,11 +248,20 @@ fn slot(item: &StatusItem, app_name: &str, state: SessionState) -> Slot {
         label: item.label.clone(),
         fallback_title: item.title.as_deref().unwrap_or(app_name).to_owned(),
     };
-    let mut menu = MenuBuilder::new(app_name);
     match state {
-        SessionState::Running => menu.declared(&item.menu),
-        SessionState::Stopped => menu.stopped(),
+        SessionState::Running => {
+            let mut menu = MenuBuilder::new(app_name);
+            menu.declared(&item.menu);
+            menu.finish(chrome)
+        }
+        SessionState::Stopped => stopped_slot(chrome, app_name),
     }
+}
+
+/// An item showing `chrome` whose menu is the stopped menu, whatever it declared.
+fn stopped_slot(chrome: Chrome, app_name: &str) -> Slot {
+    let mut menu = MenuBuilder::new(app_name);
+    menu.stopped();
     menu.finish(chrome)
 }
 
@@ -500,6 +502,23 @@ impl Installed {
     )]
     pub(crate) fn slots(&self) -> &[InstalledSlot] {
         &self.slots
+    }
+
+    /// Whether no item is installed.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// The installed items with their chrome kept and the stopped menu: what a session
+    /// that stopped before a declaration of its own took them over shows (TRAY-1).
+    pub(crate) fn stopped(&self, app_name: &str) -> StatusModel {
+        StatusModel {
+            slots: self
+                .slots
+                .iter()
+                .map(|installed| stopped_slot(installed.slot.chrome.clone(), app_name))
+                .collect(),
+        }
     }
 
     /// The installed item at `slot`, or `None` past the last.

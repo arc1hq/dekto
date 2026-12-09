@@ -252,12 +252,15 @@ fn pending_alert(context: &VisualTestContext) -> Option<PendingAlert> {
         .map(|(title, detail)| PendingAlert { title, detail })
 }
 
-/// Platform calls the default menu bar's app-level items made. A headless window
-/// counts them instead of hiding or quitting, which GPUI's test platform cannot do.
+/// Platform calls the default menu bar's app-level items and the status menus made. A
+/// headless window counts them instead of hiding, quitting or activating, which GPUI's
+/// test platform cannot do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuEffects {
     /// Quit requests.
     pub quit: usize,
+    /// App activations: a status menu's `open`, and its commands that `activate`.
+    pub activate: usize,
     /// Hide requests.
     pub hide: usize,
     /// Hide Others requests.
@@ -406,9 +409,6 @@ impl Headless {
         let effects = menu_effects.clone();
         let app_name = super::Options::default().app_name;
         context.update(|cx| crate::app_menu::install(cx, &app_name, effects))?;
-        let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
-        let platform = status_items.clone();
-        context.update(|cx| crate::status_item::install(platform, cx));
         let diagnostics = Rc::new(std::cell::RefCell::new(Vec::new()));
         let captured = diagnostics.clone();
         let events = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -438,6 +438,9 @@ impl Headless {
         let view = window
             .root(&mut context)
             .unwrap_or_else(|_| unreachable!("new test window has a root"));
+        let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
+        let platform = status_items.clone();
+        context.update(|cx| crate::status_item::install(platform, window.into(), cx));
         let alert_results = Rc::new(std::cell::RefCell::new(Vec::new()));
         let recorded_alerts = alert_results.clone();
         let alerts = context.update(|cx| {
@@ -519,7 +522,8 @@ impl Headless {
         });
     }
 
-    /// The platform calls the default menu bar's app-level items have made.
+    /// The platform calls the default menu bar's app-level items and the status menus
+    /// have made.
     #[must_use]
     pub fn menu_effects(&self) -> MenuEffects {
         self.menu_effects.counts()

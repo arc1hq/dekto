@@ -73,3 +73,7 @@ required-features = ["test-support"]
 [[test]]
 name = "mount_storage"
 required-features = ["test-support"]
+
+[[test]]
+name = "session_status_items"
+required-features = ["test-support"]

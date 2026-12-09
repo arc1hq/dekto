@@ -6,13 +6,21 @@
 //! retained declaration into a [`model::StatusModel`] and hands the platform only what
 //! changed, through the [`StatusPlatform`] seam. A chosen menu item's tag reaches the
 //! bar through a bounded channel, never as a call into the app, and one foreground task
-//! resolves it against the installed tables and posts `menu_select` on the running
-//! session's root.
+//! resolves it against the installed tables: a command posts `menu_select` on the running
+//! session's root, activating the app first when it `activates`, and the `open` and `quit`
+//! roles act natively without JS.
+//!
+//! The items belong to the process, not to a session. A replacement leaves them shown and
+//! inert: the ended session's commands post nothing, while its roles still work. The new
+//! session takes them over with a sync after its first applied batch, so the same items
+//! are updated in place and never removed and created again; one that stops first gives
+//! them the stopped menu.
 
 pub(crate) mod model;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod recorded;
 
+use dekto_core::StatusRole;
 use gpui::BorrowAppContext as _;
 use model::{Chrome, Installed, InstalledSlot, Selection, SlotChange, SlotIndex, StatusModel, Tag};
 use std::rc::Rc;
@@ -61,9 +69,12 @@ impl StatusPlatform for Unsupported {
 /// it is, and the queue chosen items arrive on.
 pub(crate) struct StatusBar {
     installed: Installed,
-    /// The main surface of the session whose declaration is installed; its commands
-    /// post only while that session is the app's command target.
+    /// The main surface of the session whose declaration is installed, while it runs;
+    /// its commands post only while that session is the app's command target. `None`
+    /// once that session ended, so the items are inert until another takes them over.
     session: Option<gpui::EntityId>,
+    /// The process's main window, which `open` shows.
+    main: gpui::AnyWindowHandle,
     platform: Rc<dyn StatusPlatform>,
     #[cfg_attr(
         not(any(test, feature = "test-support")),
@@ -118,9 +129,14 @@ impl StatusBar {
     }
 }
 
-/// Makes `platform` the process's status bar and starts the task that delivers chosen
-/// items. Call once, before the first session commits.
-pub(crate) fn install(platform: Rc<dyn StatusPlatform>, cx: &mut gpui::App) {
+/// Makes `platform` the process's status bar, with `main` the window `open` shows, and
+/// starts the task that delivers chosen items. Call once, before the first session
+/// commits.
+pub(crate) fn install(
+    platform: Rc<dyn StatusPlatform>,
+    main: gpui::AnyWindowHandle,
+    cx: &mut gpui::App,
+) {
     let (selections, chosen) = async_channel::bounded(STATUS_SELECTION_QUEUE);
     let delivery = cx.spawn(async move |cx| {
         while let Ok(tag) = chosen.recv().await {
@@ -130,6 +146,7 @@ pub(crate) fn install(platform: Rc<dyn StatusPlatform>, cx: &mut gpui::App) {
     cx.set_global(StatusBar {
         installed: Installed::default(),
         session: None,
+        main,
         platform,
         selections,
         _delivery: delivery,
@@ -145,30 +162,80 @@ pub(crate) fn sync(model: StatusModel, session: gpui::EntityId, cx: &mut gpui::A
     }
 }
 
-/// Acts on the menu item tagged `tag`: a command posts `menu_select` on the command
-/// target's root, but only while the session that declared it is that target. A tag of
-/// a replaced or removed menu resolves nothing and does nothing.
-fn deliver(tag: i64, cx: &gpui::App) {
+/// Whether the bar shows items that `session`, the main surface of a running session,
+/// did not declare: those of a session it replaced, which it takes over with its first
+/// applied batch.
+pub(crate) fn inherited(session: gpui::EntityId, cx: &gpui::App) -> bool {
+    cx.try_global::<StatusBar>()
+        .is_some_and(|bar| !bar.installed.is_empty() && bar.session != Some(session))
+}
+
+/// The installed items with their chrome kept and the stopped menu, for a session that
+/// stopped before it took them over; `None` without a bar.
+pub(crate) fn stopped(app_name: &str, cx: &gpui::App) -> Option<StatusModel> {
+    cx.try_global::<StatusBar>()
+        .map(|bar| bar.installed.stopped(app_name))
+}
+
+/// Makes the items of `session`, whose main surface ended, inert: none of their commands
+/// posts or activates again, and their roles still work.
+pub(crate) fn end(session: gpui::EntityId, cx: &mut gpui::App) {
+    if let Some(bar) = cx.try_global::<StatusBar>()
+        && bar.session == Some(session)
+    {
+        cx.update_global::<StatusBar, _>(|bar, _| bar.session = None);
+    }
+}
+
+/// Acts on the menu item tagged `tag`. A command posts `menu_select` on the command
+/// target's root, activating the app first when it `activates`, but only while the
+/// session that declared it is that target. `quit` quits as the app menu's Quit does;
+/// `open` activates the app and brings the main window to the front; both act whatever
+/// the session's state. A tag of a replaced or removed menu resolves nothing and does
+/// nothing.
+fn deliver(tag: i64, cx: &mut gpui::App) {
     let Some(bar) = cx.try_global::<StatusBar>() else {
         return;
     };
     let Some(selection) = Tag::from_native(tag).and_then(|tag| bar.installed.resolve(tag)) else {
         return;
     };
+    let (session, main) = (bar.session, bar.main);
     match selection {
-        // Activating the app before the post is tray-3b's (TRAY-1).
-        Selection::Command { item, .. } => {
-            if let Some(target) = cx.try_global::<crate::app_menu::CommandTarget>()
-                && bar.session == Some(target.session)
-            {
-                (target.event)(dekto_core::Event {
-                    node: target.root,
-                    kind: dekto_core::EventKind::MenuSelect { item },
-                });
+        Selection::Command { item, activates } => {
+            let Some(target) = cx.try_global::<crate::app_menu::CommandTarget>() else {
+                return;
+            };
+            if session != Some(target.session) {
+                return;
+            }
+            let (root, event) = (target.root, target.event.clone());
+            if activates && let Some(effects) = effects(cx) {
+                effects.activate(cx);
+            }
+            event(dekto_core::Event {
+                node: root,
+                kind: dekto_core::EventKind::MenuSelect { item },
+            });
+        }
+        Selection::Role(StatusRole::Quit) => {
+            if let Some(effects) = effects(cx) {
+                effects.quit(cx);
             }
         }
-        // The open and quit roles are tray-3b's (TRAY-1); until then choosing one does
-        // nothing.
-        Selection::Role(_) => {}
+        Selection::Role(StatusRole::Open) => {
+            if let Some(effects) = effects(cx) {
+                effects.activate(cx);
+            }
+            // A closed main window has nothing to show; the app is quitting then.
+            let _ = main.update(cx, |_, window, _| window.activate_window());
+        }
     }
+}
+
+/// The app-level platform calls the app menu makes, which the roles and `activates`
+/// share; `None` in a harness that installed no app menu.
+fn effects(cx: &gpui::App) -> Option<Rc<dyn crate::app_menu::PlatformEffects>> {
+    cx.try_global::<crate::app_menu::WindowMenu>()
+        .map(|menu| menu.effects.clone())
 }

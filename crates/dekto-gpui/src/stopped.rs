@@ -103,8 +103,8 @@ pub(crate) fn announcement() -> accesskit::Node {
 impl Surface {
     /// Shows the notice from the next frame on, for as long as this surface is the
     /// window's, and on every window its session opened beside it (mw-6b), which close
-    /// natively from then on. Its session's earlier commits and alerts were applied
-    /// first.
+    /// natively from then on, and gives the status items the stopped menu (TRAY-1). Its
+    /// session's earlier commits and alerts were applied first.
     pub(crate) fn show_stopped(&mut self, cx: &mut Context<Self>) {
         let (shown, beside) = self.core.update(cx, |core, _| {
             let beside: Vec<_> = core
@@ -119,6 +119,9 @@ impl Surface {
             for surface in beside {
                 App::notify(cx, surface);
             }
+            let session = cx.entity_id();
+            self.core
+                .update(cx, |core, cx| core.update_status_items(session, cx));
         }
     }
 

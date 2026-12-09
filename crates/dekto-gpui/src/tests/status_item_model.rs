@@ -526,6 +526,17 @@ fn a_stop_rebuilds_every_menu_and_keeps_the_chrome() {
 }
 
 #[test]
+fn the_installed_items_stopped_keep_their_chrome_and_take_the_stopped_menu() {
+    let items = vec![titled("a", vec![command(1, "One")]), titled("b", vec![])];
+    let mut installed = Installed::default();
+    assert!(installed.is_empty());
+    assert_eq!(installed.stopped(APP), running(Vec::new()));
+    installed.update(running(items.clone()));
+    assert!(!installed.is_empty());
+    assert_eq!(installed.stopped(APP), model(items, SessionState::Stopped));
+}
+
+#[test]
 fn a_tag_packs_the_build_above_the_row() {
     let tag = Tag::from_native((5 << 16) | 7).unwrap();
     assert_eq!(Tag::new(tag.build(), tag.row()), tag);

@@ -25,6 +25,8 @@ pub struct Sessions {
     /// Whether the platform was asked to quit.
     quitting: Rc<Cell<bool>>,
     stopped: bool,
+    menu_effects: Rc<crate::app_menu::Recorded>,
+    status_items: Rc<crate::status_item::recorded::Recorded>,
 }
 
 impl Sessions {
@@ -58,7 +60,8 @@ impl Sessions {
         let quitting = Rc::new(Cell::new(false));
         let quit = quitting.clone();
         let exit = Exit::new(Rc::new(move |_: &mut gpui::App| quit.set(true)));
-        let effects = Rc::new(crate::app_menu::Recorded::default());
+        let menu_effects = Rc::new(crate::app_menu::Recorded::default());
+        let effects = menu_effects.clone();
         app.update(|cx| crate::app_menu::install(cx, &options.app_name, effects))?;
         let platform = Platform {
             motion: || crate::motion::Preference::new(|| None),
@@ -85,6 +88,11 @@ impl Sessions {
                 surface
             },
         );
+        // The status items belong to the process and outlive each session, as in
+        // production.
+        let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
+        let platform = status_items.clone();
+        app.update(|cx| crate::status_item::install(platform, window.into(), cx));
         let mut context = VisualTestContext::from_window(window.into(), &app);
         activate(&mut context);
         let process = Rc::new(Process {
@@ -108,7 +116,49 @@ impl Sessions {
             process,
             quitting,
             stopped: false,
+            menu_effects,
+            status_items,
         })
+    }
+
+    /// The status items the running session's declarations show now, or the ones it
+    /// took over, as the platform was told to show them.
+    #[must_use]
+    pub fn status_items(&self) -> Vec<super::StatusItemShown> {
+        self.status_items.shown()
+    }
+
+    /// The platform calls the status items took since the previous call.
+    pub fn take_status_calls(&mut self) -> Vec<super::StatusCall> {
+        self.status_items.take_calls()
+    }
+
+    /// Chooses the status menu item tagged `tag`, as the person's click does, then
+    /// settles. A choice that finds the queue full is dropped.
+    pub fn select_status(&mut self, tag: super::StatusTag) {
+        self.context.update(|_, cx| {
+            cx.try_global::<crate::status_item::StatusBar>()
+                .unwrap_or_else(|| unreachable!("Sessions::run installs the status bar"))
+                .offer(tag.0);
+        });
+        self.settle();
+    }
+
+    /// The platform calls the default menu bar's app-level items and the status menus
+    /// have made.
+    #[must_use]
+    pub fn menu_effects(&self) -> super::MenuEffects {
+        self.menu_effects.counts()
+    }
+
+    /// Whether the main window is the active one.
+    pub fn window_active(&mut self) -> bool {
+        self.context.update(|window, _| window.is_window_active())
+    }
+
+    /// Deactivates the main window, as another app coming to the front does, unsettled.
+    pub fn deactivate(&mut self) {
+        self.context.deactivate_window();
     }
 
     /// Runs everything queued for the main thread, then, once a quit was asked for, the

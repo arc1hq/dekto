@@ -77,12 +77,17 @@ pub enum MenuError {
     },
 }
 
-/// The platform calls the default menu makes. Production uses [`Native`]; tests
-/// substitute counters, because GPUI's test platform does not implement these effects.
+/// The platform calls the default menu and the status menus make. Production uses
+/// [`Native`]; tests substitute counters, because GPUI's test platform does not implement
+/// these effects.
 pub(crate) trait PlatformEffects {
     /// Asks the platform to terminate the app. On macOS this ends in
     /// `applicationWillTerminate:`, which runs Dekto's `on_app_quit` teardown.
     fn quit(&self, cx: &mut App);
+
+    /// Makes the app the frontmost one, even while another app is active, as a status
+    /// menu's `open` and `activates` choices ask (TRAY-1).
+    fn activate(&self, cx: &mut App);
 
     /// Hides the app.
     fn hide(&self, cx: &mut App);
@@ -115,6 +120,10 @@ pub(crate) struct Native {
 impl PlatformEffects for Native {
     fn quit(&self, cx: &mut App) {
         self.exit.quit(cx);
+    }
+
+    fn activate(&self, cx: &mut App) {
+        cx.activate(true);
     }
 
     fn hide(&self, cx: &mut App) {
@@ -350,6 +359,10 @@ impl PlatformEffects for Recorded {
 
     fn quit(&self, _: &mut App) {
         self.record(|counts| counts.quit += 1);
+    }
+
+    fn activate(&self, _: &mut App) {
+        self.record(|counts| counts.activate += 1);
     }
 
     fn hide(&self, _: &mut App) {

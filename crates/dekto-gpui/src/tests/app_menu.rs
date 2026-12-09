@@ -354,6 +354,10 @@ impl PlatformEffects for Terminate {
         cx.shutdown();
     }
 
+    fn activate(&self, cx: &mut gpui::App) {
+        self.0.activate(cx);
+    }
+
     fn hide(&self, cx: &mut gpui::App) {
         self.0.hide(cx);
     }

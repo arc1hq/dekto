@@ -43,9 +43,14 @@ pub(crate) struct SessionCore {
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
     pub(crate) menu_timer: Option<gpui::Task<()>>,
     /// The armed status item sync, which reads the declaration when it runs (TRAY-1).
-    status_timer: Option<gpui::Task<()>>,
+    /// Ending the session drops it.
+    pub(crate) status_timer: Option<gpui::Task<()>>,
     /// When the session last synced its status items.
     status_synced: Option<std::time::Instant>,
+    /// Whether a commit of this session armed a sync of its own declaration. Until one
+    /// does, the items it shows are those of the session it replaced, and a stop gives
+    /// those the stopped menu.
+    status_declared: bool,
     /// Splits each commit's changes by window (mw-5).
     pub(crate) router: crate::window_router::WindowRouter,
     /// The windows the session opened beside its main window and what the commit being
@@ -89,6 +94,7 @@ impl SessionCore {
             menu_timer: None,
             status_timer: None,
             status_synced: None,
+            status_declared: false,
             router: crate::window_router::WindowRouter::new(root),
             windows: crate::windows::SessionWindows::default(),
             fonts: crate::fonts::SessionFonts::default(),
@@ -198,11 +204,28 @@ impl SessionCore {
         self.menu_budget.install(menus, bindings, declared, cx);
     }
 
+    /// Arms a sync after a commit of the session whose main surface is `session` applied:
+    /// when the commit `changed` the declaration, and when it is the session's first since
+    /// it took over items another session declared, which it then shows in their place
+    /// (TRAY-1). A held session shown without a commit takes nothing over until then.
+    pub(crate) fn status_items_committed(
+        &mut self,
+        changed: bool,
+        session: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        if changed || (!self.status_declared && crate::status_item::inherited(session, cx)) {
+            self.status_declared = true;
+            self.update_status_items(session, cx);
+        }
+    }
+
     /// Arms one sync of the retained status items for the session whose main surface is
     /// `session`, unless one is armed: it runs from a task, outside this lease, at once
     /// when the last sync was [`STATUS_SYNC_INTERVAL`] ago or more and otherwise when it
     /// is, and shows the declaration retained then, so changes in between are coalesced.
-    /// An ended or failed session's armed sync shows nothing.
+    /// A failed session's armed sync shows nothing, unless it stopped; an ended
+    /// session's was dropped.
     ///
     /// [`STATUS_SYNC_INTERVAL`]: crate::status_item::STATUS_SYNC_INTERVAL
     pub(crate) fn update_status_items(&mut self, session: EntityId, cx: &mut Context<Self>) {
@@ -225,22 +248,33 @@ impl SessionCore {
         }));
     }
 
-    /// The model of the status items retained now, ending the armed sync; `None` once
-    /// the session failed or ended, whose declaration is no longer shown.
+    /// The model of the status items to show now, ending the armed sync. Once the
+    /// session stopped, every item has the stopped menu: the items it declared, or those
+    /// it took over unchanged if it never declared its own. `None` once the session
+    /// failed without stopping, whose declaration is no longer shown.
     fn status_model(&mut self, cx: &App) -> Option<crate::status_item::model::StatusModel> {
+        use crate::status_item::model::{SessionState, StatusModel};
         self.status_timer = None;
-        if self.failed {
+        let state = if self.stopped {
+            SessionState::Stopped
+        } else if self.failed {
             return None;
-        }
+        } else {
+            SessionState::Running
+        };
         self.status_synced = Some(cx.background_executor().now());
         let app_name = cx
             .try_global::<crate::app_menu::WindowMenu>()
             .map_or("Dekto", |menu| menu.app_name.as_str());
+        if !self.status_declared {
+            debug_assert_eq!(state, SessionState::Stopped, "only a stop syncs undeclared");
+            return crate::status_item::stopped(app_name, cx);
+        }
         let none = dekto_core::StatusItems::default();
-        Some(crate::status_item::model::StatusModel::new(
+        Some(StatusModel::new(
             self.tree.status_items(self.root).unwrap_or(&none),
             app_name,
-            crate::status_item::model::SessionState::Running,
+            state,
         ))
     }
 

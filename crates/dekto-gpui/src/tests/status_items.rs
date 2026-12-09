@@ -1,10 +1,13 @@
 //! Status items through the production commit path (TRAY-1): a commit's declaration is
 //! synced to the platform from a task, at most once per `STATUS_SYNC_INTERVAL`; a chosen
 //! item comes back through the bounded queue and posts `menu_select` on the main root,
-//! only for the installed tables of the session that is the command target.
+//! only for the installed tables of the session that is the command target, activating
+//! the app first when it `activates`. The `open` and `quit` roles act natively, and a
+//! stop gives every item the stopped menu. Replacement is in
+//! `tests/session_status_items.rs`.
 use super::windows::{SECOND, second_window};
 use super::{apply, id};
-use crate::headless::{Headless, StatusCall, StatusItemShown, StatusRow, StatusTag};
+use crate::headless::{Headless, MenuEffects, StatusCall, StatusItemShown, StatusRow, StatusTag};
 use crate::status_item::model::{SessionState, StatusModel};
 use crate::status_item::{STATUS_SELECTION_QUEUE, recorded::Recorded};
 use dekto_core::{
@@ -384,8 +387,9 @@ fn a_command_posts_only_while_its_session_is_the_command_target() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = Rc::new(Recorded::default());
     let platform = recorded.clone();
+    let main = app.add_window(|_, _| gpui::EmptyView);
     let (declaring, other) = app.update(|cx| {
-        crate::status_item::install(platform, cx);
+        crate::status_item::install(platform, main.into(), cx);
         (cx.new(|_| ()).entity_id(), cx.new(|_| ()).entity_id())
     });
     let target = |session| {
@@ -430,4 +434,210 @@ fn a_command_posts_only_while_its_session_is_the_command_target() {
     app.update(|cx| cx.set_global(target(other)));
     offer(&mut app, chosen);
     assert_eq!(selections(events.take()), posted(&[]));
+}
+
+/// A command labelled `Item <value>` posting token `value` that activates the app first.
+fn activating(value: u64) -> StatusMenuItem {
+    StatusMenuItem::Command {
+        item: MenuItemToken::new(value).unwrap(),
+        label: format!("Item {value}"),
+        checked: false,
+        disabled: false,
+        activates: true,
+    }
+}
+
+fn role(role: StatusRole) -> StatusMenuItem {
+    StatusMenuItem::Role { role }
+}
+
+/// What the rows of `menu` read, without their tags.
+fn labels(menu: &[StatusRow]) -> Vec<String> {
+    menu.iter()
+        .map(|row| match row {
+            StatusRow::Item { label, .. } => label.clone(),
+            StatusRow::Separator => "-".into(),
+            StatusRow::SubmenuStart { label } => format!("{label} >"),
+            StatusRow::SubmenuEnd => "<".into(),
+        })
+        .collect()
+}
+
+/// The rows of the stopped menu of an app named Dekto.
+fn stopped_menu() -> Vec<String> {
+    vec![
+        crate::stopped::STOPPED_TEXT.to_owned(),
+        "-".into(),
+        "Open Dekto".into(),
+        "Quit Dekto".into(),
+    ]
+}
+
+/// Tells `native`'s session that its app stopped, as the JS thread does, and shows it.
+fn stop(native: &mut Headless) {
+    native.handle().try_show_stopped().unwrap();
+    native.apply_pending().unwrap();
+}
+
+#[test]
+fn a_command_that_activates_activates_the_app_before_it_posts() {
+    let mut app = gpui::TestAppContext::single();
+    let effects = Rc::new(crate::app_menu::Recorded::default());
+    let recorded = Rc::new(Recorded::default());
+    let platform = recorded.clone();
+    let main = app.add_window(|_, _| gpui::EmptyView);
+    // Each post records the activations made before it.
+    let posts = Rc::new(RefCell::new(Vec::new()));
+    let declaring = app.update(|cx| {
+        crate::app_menu::install(cx, "Dekto", effects.clone()).unwrap();
+        crate::status_item::install(platform, main.into(), cx);
+        let session = cx.new(|_| ()).entity_id();
+        let (posts, effects) = (posts.clone(), effects.clone());
+        cx.set_global(crate::app_menu::CommandTarget {
+            session,
+            root: id(0),
+            event: Rc::new(move |event: Event| {
+                posts.borrow_mut().push((event, effects.counts().activate));
+            }),
+        });
+        session
+    });
+    let model = StatusModel::new(
+        &StatusItems {
+            items: vec![titled_item("S", vec![activating(3), choice(4)])],
+        },
+        "Dekto",
+        SessionState::Running,
+    );
+    app.update(|cx| crate::status_item::sync(model, declaring, cx));
+    let offer = |app: &mut gpui::TestAppContext, row: usize| {
+        let StatusRow::Item {
+            tag: Some(StatusTag(chosen)),
+            ..
+        } = recorded.shown()[0].menu[row]
+        else {
+            panic!("row {row} is choosable");
+        };
+        app.update(|cx| cx.global::<crate::status_item::StatusBar>().offer(chosen));
+        app.run_until_parked();
+    };
+
+    offer(&mut app, 0);
+    offer(&mut app, 1);
+    let (events, activations): (Vec<Event>, Vec<usize>) = posts.take().into_iter().unzip();
+    assert_eq!(selections(events), posted(&[3, 4]));
+    // The first was posted after one activation, and the second made none.
+    assert_eq!(activations, [1, 1]);
+}
+
+#[test]
+fn quit_quits_as_the_app_menu_does_and_posts_nothing() {
+    let mut native = Headless::new().unwrap();
+    apply(
+        &mut native,
+        vec![declare(vec![titled_item(
+            "S",
+            vec![choice(1), role(StatusRole::Quit)],
+        )])],
+    )
+    .unwrap();
+    settle(&mut native);
+    assert_eq!(labels(&native.status_items()[0].menu)[1], "Quit Dekto");
+
+    native.select_status(tag(&native, 0, 1));
+    settle(&mut native);
+    assert_eq!(
+        native.menu_effects(),
+        MenuEffects {
+            quit: 1,
+            ..MenuEffects::default()
+        }
+    );
+    assert_eq!(selections(native.take_events()), posted(&[]));
+}
+
+#[test]
+fn open_activates_the_app_and_brings_the_main_window_to_the_front() {
+    let mut native = Headless::new().unwrap();
+    apply(
+        &mut native,
+        vec![declare(vec![titled_item(
+            "S",
+            vec![role(StatusRole::Open)],
+        )])],
+    )
+    .unwrap();
+    settle(&mut native);
+    assert_eq!(labels(&native.status_items()[0].menu), ["Open Dekto"]);
+    native.deactivate();
+    assert!(!native.read_window(gpui::Window::is_window_active));
+
+    native.select_status(tag(&native, 0, 0));
+    settle(&mut native);
+    assert_eq!(
+        native.menu_effects(),
+        MenuEffects {
+            activate: 1,
+            ..MenuEffects::default()
+        }
+    );
+    assert!(native.read_window(gpui::Window::is_window_active));
+    assert_eq!(selections(native.take_events()), posted(&[]));
+}
+
+#[test]
+fn a_stop_gives_every_item_the_stopped_menu_and_keeps_its_chrome() {
+    let mut native = Headless::new().unwrap();
+    let starred = StatusItem {
+        icon: Some(StatusIcon::Symbol {
+            symbol: "star.fill".into(),
+        }),
+        ..titled_item("Star", Vec::new())
+    };
+    apply(
+        &mut native,
+        vec![declare(vec![titled_item("S", vec![choice(1)]), starred])],
+    )
+    .unwrap();
+    settle(&mut native);
+    let before = native.status_items();
+    let stale = tag(&native, 0, 0);
+    native.take_status_calls();
+
+    stop(&mut native);
+    // The stop arms the sync; the platform hears nothing inside it.
+    assert_eq!(native.take_status_calls(), []);
+    native.advance_clock(INTERVAL);
+    assert_eq!(
+        native.take_status_calls(),
+        [StatusCall::Menu(0), StatusCall::Menu(1)]
+    );
+    for (shown, before) in native.status_items().iter().zip(&before) {
+        assert_eq!(labels(&shown.menu), stopped_menu());
+        assert_eq!((&shown.icon, &shown.title), (&before.icon, &before.title));
+    }
+    native.select_status(stale);
+    native.select_status(tag(&native, 1, 3));
+    settle(&mut native);
+    assert_eq!(selections(native.take_events()), posted(&[]));
+    assert_eq!(native.menu_effects().quit, 1);
+}
+
+#[test]
+fn a_stop_after_a_rejected_batch_shows_the_stopped_menu_of_the_last_declaration() {
+    let mut native = Headless::new().unwrap();
+    apply(
+        &mut native,
+        vec![declare(vec![titled_item("S", vec![choice(1)])])],
+    )
+    .unwrap();
+    settle(&mut native);
+    native.advance_clock(INTERVAL);
+    assert!(apply(&mut native, vec![Op::Destroy { id: id(999) }]).is_err());
+
+    stop(&mut native);
+    settle(&mut native);
+    let shown = native.status_items();
+    assert_eq!(shown[0].title.as_deref(), Some("S"));
+    assert_eq!(labels(&shown[0].menu), stopped_menu());
 }

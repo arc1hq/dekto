@@ -931,6 +931,7 @@ impl Surface {
             root: self.root,
             event,
         });
+        crate::status_item::end(session, cx);
         self.environment = None;
         self.selection_colors = None;
         drop(std::mem::replace(
@@ -940,6 +941,7 @@ impl Surface {
         self.core.update(cx, |core, _| {
             core.alerts.take();
             core.menu_timer = None;
+            core.status_timer = None;
             // A worker may still hold the table; emptied, it resolves no path for it.
             *core
                 .dropped_files
@@ -1216,8 +1218,6 @@ pub(crate) fn run_process(
             exit.quit(cx);
             return;
         }
-        // The AppKit platform is tray-4's (TRAY-1).
-        crate::status_item::install(Rc::new(crate::status_item::Unsupported), cx);
         // Before the window opens: the surface takes its first activation state from
         // whether the window is key when it is built, and only an active app's window is.
         cx.activate(true);
@@ -1246,6 +1246,8 @@ pub(crate) fn run_process(
                 return;
             }
         };
+        // The AppKit platform is tray-4's (TRAY-1).
+        crate::status_item::install(Rc::new(crate::status_item::Unsupported), window.into(), cx);
         let process = Rc::new(Process {
             window,
             launch,
