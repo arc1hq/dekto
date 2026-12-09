@@ -184,7 +184,12 @@ function runtime(initial: Sample = {}) {
   let registrations = 0;
   let reads = 0;
   const host: FakeHost = {
-    startup: { version: PROTOCOL_VERSION, roots: [0], environment: startup },
+    startup: {
+      version: PROTOCOL_VERSION,
+      roots: [0],
+      environment: startup,
+      fonts: [],
+    },
     acknowledge() {},
     caught(value) {
       caught.push(value);

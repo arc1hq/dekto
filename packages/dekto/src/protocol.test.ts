@@ -129,6 +129,8 @@ test("the fixture loader fills in the current version at its places only", () =>
     current,
     current,
     30,
+    // The font family cases.
+    ...Array.from({ length: 18 }, () => current),
   ]);
   const table = readFixture<{
     steps: { batch: { version: number }; error?: unknown }[];
@@ -1036,10 +1038,19 @@ describe("host interface 3", () => {
       expect(isStartup(entry.value)).toBe(entry.valid);
   });
   test("exact startup and version", () => {
-    const startup = { version: PROTOCOL_VERSION, roots: [0], environment };
+    const startup = {
+      version: PROTOCOL_VERSION,
+      roots: [0],
+      environment,
+      fonts: [],
+    };
     expect(isStartup(startup)).toBe(true);
+    expect(isStartup({ ...startup, fonts: ["Inter", "Lora"] })).toBe(true);
     for (const invalid of [
       { ...startup, version: 30 },
+      { version: PROTOCOL_VERSION, roots: [0], environment },
+      { ...startup, fonts: ["Lora", "Inter"] },
+      { ...startup, fonts: ["Monospace"] },
       { ...startup, roots: [1] },
       { ...startup, roots: [] },
       { ...startup, extra: 0 },
@@ -1368,6 +1379,7 @@ function emitter() {
       environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0],
+      fonts: [],
     },
     acknowledge() {},
     caught(error) {

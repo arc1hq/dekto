@@ -62,6 +62,7 @@ function runtime() {
       environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0, 1],
+      fonts: [],
     },
     acknowledge() {},
     caught(error) {

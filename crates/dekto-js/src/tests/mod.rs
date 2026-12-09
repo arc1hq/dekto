@@ -12,6 +12,7 @@ fn options(source: &str) -> Options {
             version: dekto_core::PROTOCOL_VERSION,
             roots: vec![dekto_core::NodeId::new(0).unwrap()],
             environment: sample_environment(),
+            fonts: dekto_core::FontFamilies::default(),
         },
         limits: Limits::default(),
         updates: crate::UpdateFeed::default(),
@@ -411,6 +412,15 @@ mod windows;
 
 mod alert;
 mod host_api;
+
+/// The declared set of `names`, which the caller gives sorted and unique.
+fn declared_fonts(names: &[&str]) -> Result<dekto_core::FontFamilies, Box<dyn StdError>> {
+    let names = names
+        .iter()
+        .map(|name| dekto_core::FamilyName::new(name))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(dekto_core::FontFamilies::new(names)?)
+}
 
 fn sample_environment() -> dekto_core::EnvironmentSnapshot {
     dekto_core::EnvironmentSnapshot {

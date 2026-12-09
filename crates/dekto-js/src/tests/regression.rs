@@ -260,6 +260,7 @@ fn check_envelope_encoders(ctx: &Ctx<'_>, parent: dekto_core::NodeId) -> TestRes
         version: dekto_core::PROTOCOL_VERSION,
         roots: vec![parent],
         environment: sample_environment(),
+        fonts: dekto_core::FontFamilies::default(),
     };
     ctx.globals()
         .set("encoded", encode::startup(ctx, &startup)?)?;

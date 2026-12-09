@@ -129,12 +129,12 @@ fn fixture_loader_fills_in_the_current_version_at_its_places_only() {
         .map(|case| case["value"]["version"].as_u64().unwrap())
         .collect();
     let current = u64::from(PROTOCOL_VERSION);
-    assert_eq!(
-        versions,
-        [
-            current, 30, 30, current, current, current, current, current, 30
-        ]
-    );
+    let mut expected = vec![
+        current, 30, 30, current, current, current, current, current, 30,
+    ];
+    // The font family cases.
+    expected.extend([current; 18]);
+    assert_eq!(versions, expected);
     let table = read("table.json");
     let refused: Vec<_> = table["steps"]
         .as_array()

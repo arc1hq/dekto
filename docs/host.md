@@ -28,7 +28,7 @@ A non-writable, non-configurable property. Its own members are non-writable.
 
 | Member        | Signature                                                              | Behaviour                                                                                                                                                                                                                                                                                                                          |
 | ------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots, environment }`. Roots are already registered.                                                                                                                                                                                                                                       |
+| `startup`     | `Startup` (frozen plain data)                                          | The native startup message: `{ version, roots, environment, fonts }`. Roots are already registered.                                                                                                                                                                                                                                |
 | `acknowledge` | `(ack: Acknowledgement) => void`                                       | Call exactly once before the first commit, with the protocol version the JS side implements. Throws `Error` if the version differs from `startup.version` or if called twice. A version mismatch stops the session.                                                                                                                |
 | `commit`      | `(batch: Batch) => void`                                               | Decodes the batch synchronously and queues it for the main thread. Returns before it is applied. Throws `TypeError` (message names the path and reason) if decoding fails; throws `Error` if called before `acknowledge`, re-entrantly from inside a decode, or after the session has stopped. A decode failure stops the session. |
 | `caught`      | `(value: unknown) => void`                                             | Hands native a value the bundle caught; the renderer passes every error React reports, before it throws an uncaught one again (see Heap exhaustion). The engine's out-of-memory values stop the session and native logs them; any other value is ignored. Never throws.                                                            |
@@ -112,8 +112,8 @@ getEnvironment(root?: number): EnvironmentSnapshot;
 listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
 ```
 
-`startup` is exactly `{version, roots, environment}` as specified in protocol.md.
-Its nested snapshot/window are frozen own data. Host 3 is a documentation revision;
+`startup` is exactly `{version, roots, environment, fonts}` as specified in protocol.md.
+Its nested snapshot/window and its `roots` and `fonts` arrays are frozen own data. Host 3 is a documentation revision;
 protocol acknowledgement remains the only compatibility handshake. Clipboard writes go
 to the platform clipboard, and macOS has a Linking adapter. Clipboard reads never reach the platform: denied by default, and `unavailable` even with a
 native read grant. On platforms without a Linking adapter, Linking requests reject

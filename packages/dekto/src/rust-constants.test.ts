@@ -119,6 +119,12 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_TABLE_COLUMN", () => protocol.MAX_TABLE_COLUMN, "table.rs"),
   pin("MAX_KEY_BYTES", () => protocol.MAX_KEY_BYTES, "lib.rs"),
   pin("MAX_TEXT_BYTES", () => protocol.MAX_TEXT_BYTES, "tree.rs"),
+  pin(
+    "MAX_FONT_FAMILY_BYTES",
+    () => protocol.MAX_FONT_FAMILY_BYTES,
+    "font_family.rs",
+  ),
+  pin("MAX_FONT_FAMILIES", () => protocol.MAX_FONT_FAMILIES, "font_family.rs"),
   pin("MAX_LIST_COUNT", () => protocol.MAX_LIST_COUNT, "list.rs"),
   pin("MAX_LIST_RUNS", () => protocol.MAX_LIST_RUNS, "list.rs"),
   pin("MAX_LIST_SPLICES", () => protocol.MAX_LIST_SPLICES, "list.rs"),

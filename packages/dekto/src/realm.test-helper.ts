@@ -425,6 +425,7 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
     environment: startupEnvironment(options.environment),
     version: options.version ?? PROTOCOL_VERSION,
     roots: options.roots ?? [0],
+    fonts: [],
   };
   let current = startup.environment;
 

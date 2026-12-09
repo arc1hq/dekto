@@ -10,7 +10,7 @@ fn pollution(throws: bool) -> String {
         for (const name of ['node','kind','text','selection','anchor','head','composing',
           'start','end','revision','sync','priority','version','roots','error','level',
           'reason','code','id','op','message','expected','actual','environment','root',
-          'color_scheme','window','width','height','scale','font_scale'])
+          'color_scheme','window','width','height','scale','font_scale','fonts'])
           Object.defineProperty(Object.prototype,name,poisoned);
         Object.defineProperty(Array.prototype,'0',poisoned);
         ",
@@ -96,6 +96,7 @@ fn native_startup_and_fatal_have_literal_descriptors_despite_prototype_setters()
                 version: dekto_core::PROTOCOL_VERSION,
                 roots: vec![NodeId::new(0)?],
                 environment: sample_environment(),
+                fonts: declared_fonts(&["Inter", "Lora"])?,
             };
             define_own(&ctx.globals(), "encoded", encode::startup(&ctx, &startup)?)?;
             // QuickJS JSON.stringify itself writes index zero on a scratch array via [[Set]].
@@ -113,7 +114,9 @@ fn native_startup_and_fatal_have_literal_descriptors_despite_prototype_setters()
                   });
                 }
                 literal(encoded) && literal(encoded.roots) && encoded.roots.length === 1 &&
-                  Object.hasOwn(encoded.roots,'0') && literal(encoded.environment) &&
+                  Object.hasOwn(encoded.roots,'0') && literal(encoded.fonts) &&
+                  encoded.fonts.length === 2 && Object.hasOwn(encoded.fonts,'1') &&
+                  literal(encoded.environment) &&
                   literal(encoded.environment.window) && setterCalls === 0
             ")?);
             for fatal in [

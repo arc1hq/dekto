@@ -108,7 +108,12 @@ function runtime() {
   let listener: ((snapshot: EnvironmentSnapshot) => void) | undefined;
   const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
     {
-      startup: { version: PROTOCOL_VERSION, roots: [0], environment: cache },
+      startup: {
+        version: PROTOCOL_VERSION,
+        roots: [0],
+        environment: cache,
+        fonts: [],
+      },
       acknowledge() {},
       caught() {},
       commit() {},

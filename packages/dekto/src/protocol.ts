@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 65 as const;
+export const PROTOCOL_VERSION = 66 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -801,6 +801,8 @@ export interface Startup {
   version: number;
   roots: NodeId[];
   environment: EnvironmentSnapshot;
+  /** The font families the app declares, sorted by UTF-16 code unit (bytes, for these ASCII names) and unique. */
+  fonts: string[];
 }
 export interface Acknowledgement {
   version: number;
@@ -1076,6 +1078,10 @@ export type ApplyError =
 export const MAX_KEY_BYTES = 32;
 /** Maximum UTF-8 byte length of one string, including event text; mirrors dekto-core. */
 export const MAX_TEXT_BYTES = 1_048_576;
+/** Maximum byte length of a declared font family name; mirrors dekto-core. */
+export const MAX_FONT_FAMILY_BYTES = 32;
+/** Maximum font families one session declares in `Startup.fonts`; mirrors dekto-core. */
+export const MAX_FONT_FAMILIES = 32;
 
 /** Maximum logical row count, independent of mounted children. */
 export const MAX_LIST_COUNT = 16_777_216; // 2^24, a literal so unused apps drop it

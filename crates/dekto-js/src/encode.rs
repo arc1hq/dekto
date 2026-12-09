@@ -22,6 +22,11 @@ pub(crate) fn startup<'js>(ctx: &Ctx<'js>, startup: &Startup) -> rquickjs::Resul
         "environment",
         crate::host::environment(ctx, &startup.environment)?,
     )?;
+    let fonts = Array::new(ctx.clone())?;
+    for (index, family) in startup.fonts.as_slice().iter().enumerate() {
+        define_own(fonts.as_object(), index.to_string(), family.as_str())?;
+    }
+    define_own(&object, "fonts", fonts)?;
     Ok(object.into_value())
 }
 

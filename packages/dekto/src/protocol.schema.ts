@@ -9,6 +9,8 @@ import {
   MAX_DROP_FILES,
   MAX_DROP_NAME_BYTES,
   MAX_DROP_PATH_BYTES,
+  MAX_FONT_FAMILIES,
+  MAX_FONT_FAMILY_BYTES,
   MAX_IMAGE_DATA_BYTES,
   MAX_IMAGE_PATH_BYTES,
   MAX_KEY_BYTES,
@@ -1258,6 +1260,17 @@ export const environmentSchema = exactHostObject({
     font_scale: z.literal(1),
   }),
 });
+/**
+ * A declared font family name: an ASCII letter, then ASCII letters, digits, `-` or `_`, at
+ * most `MAX_FONT_FAMILY_BYTES` in all, and never `system` or `monospace` in any case.
+ */
+export const fontFamilyName = z
+  .string()
+  .regex(new RegExp(`^[A-Za-z][A-Za-z0-9_-]{0,${MAX_FONT_FAMILY_BYTES - 1}}$`))
+  .refine((name) => {
+    const lower = name.toLowerCase();
+    return lower !== "system" && lower !== "monospace";
+  });
 export const startupSchema = exactHostObject({
   version: z
     .number()
@@ -1265,6 +1278,16 @@ export const startupSchema = exactHostObject({
     .refine((version) => version === PROTOCOL_VERSION),
   roots: z.array(id).length(1),
   environment: environmentSchema,
+  // ASCII names, so `<` is byte order: strictly increasing means sorted and unique.
+  fonts: z
+    .array(fontFamilyName)
+    .max(MAX_FONT_FAMILIES)
+    .refine((fonts) =>
+      fonts.every((name, index) => {
+        const previous = fonts[index - 1];
+        return previous === undefined || previous < name;
+      }),
+    ),
 }).refine((value) => value.roots[0] === value.environment.root);
 export const acknowledgementSchema = exactHostObject({
   version: z.number().int().min(0).max(4294967295),

@@ -38,16 +38,15 @@ fn struct_shaped_values_require_maps() -> Result<(), Box<dyn std::error::Error>>
 
     let window = json!({"width": 1000, "height": 700, "scale": 2, "font_scale": 1});
     let environment = json!({"root": 0, "revision": 0, "color_scheme": "dark", "titlebar": {"style":"standard","height":0,"leading":0}, "locale": crate::Locale::en_us(), "window": window});
-    let startup =
-        json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": environment});
+    let startup = json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": environment, "fonts": []});
     serde_json::from_value::<super::Startup>(startup.clone())?;
     serde_json::from_value::<crate::ClipboardRequest>(json!({"root": 0, "op": "get_string"}))?;
     for startup in [
-        json!([crate::PROTOCOL_VERSION, [0], environment]),
-        json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": [0, 0, "dark", window]}),
+        json!([crate::PROTOCOL_VERSION, [0], environment, []]),
+        json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": [0, 0, "dark", window], "fonts": []}),
         json!({"version": crate::PROTOCOL_VERSION, "roots": [0], "environment": {
             "root": 0, "revision": 0, "color_scheme": "dark", "window": [1000, 700, 2, 1]
-        }}),
+        }, "fonts": []}),
     ] {
         assert!(
             serde_json::from_value::<super::Startup>(startup.clone()).is_err(),

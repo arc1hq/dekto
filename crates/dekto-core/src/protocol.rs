@@ -850,6 +850,10 @@ pub struct Startup {
     pub roots: Vec<NodeId>,
     /// Initial sole-window environment, validated before evaluation.
     pub environment: crate::EnvironmentSnapshot,
+    /// The font families the app declares in `assets/fonts/<Family>/`, whether or not their
+    /// faces later load: sorted by bytes, unique and at most [`crate::MAX_FONT_FAMILIES`],
+    /// which [`crate::FontFamilies`] guarantees. Empty when the app declares none.
+    pub fonts: crate::FontFamilies,
 }
 
 /// JS acknowledgement; native checks the version before accepting commits. Decodes

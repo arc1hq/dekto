@@ -1,6 +1,6 @@
-# Dekto protocol version 65
+# Dekto protocol version 66
 
-This is the wire contract between the JS bundle and the native host at protocol version 65
+This is the wire contract between the JS bundle and the native host at protocol version 66
 (`PROTOCOL_VERSION` in `dekto_core` and `packages/dekto/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -33,15 +33,16 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 
 ## Startup
 
-| Message                                | Required fields                                             | Example                         |
-| -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
-| Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                | `{"version":65}`                |
+| Message                                | Required fields                                                              | Example                         |
+| -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------- |
+| Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot; fonts: string[] | See [Environment](#environment) |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                                 | `{"version":66}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
 - The protocol requires host interface 8 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 added the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate); host interface 5 added native module calls and events (modules, module, listenModules); host interface 6 added the app's own appearance (setColorScheme); host interface 7 added the app's key-value storage (storage) and the web globals, fetch among them; host interface 8 adds an environment per window root (getEnvironment(root)). None changes a wire type.
 - Startup has exactly one root, with its environment snapshot. Decoding `Startup` validates the snapshot against `roots`, so invalid initial samples fail startup.
+- `fonts` lists the font families the app declares, one per folder `assets/fonts/<Family>/` that holds a face file, whether or not its faces later load; it is `[]` when the app declares none. Each name is an ASCII letter, then ASCII letters, digits, `-` or `_`, at most `MAX_FONT_FAMILY_BYTES` (32) bytes, and never `system` or `monospace` in any case. Names compare case-sensitively. The list is sorted by bytes, holds no name twice and at most `MAX_FONT_FAMILIES` (32) names. Native builds it from names it has already checked; decoding a `Startup` (the serde mirror and the TypeScript schema) refuses a missing or `null` list, a name that breaks the grammar, an unsorted or repeated list and one over the cap. The bundle reads it as `__dekto.startup.fonts`, a frozen array.
 
 ### Environment
 
@@ -50,8 +51,9 @@ revision:
 
 ```json
 {
-  "version": 65,
+  "version": 66,
   "roots": [0],
+  "fonts": ["Inter", "Lora"],
   "environment": {
     "root": 0,
     "revision": 0,
@@ -3566,7 +3568,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":65,"ops":[]}`. Both fields are required.
+A Batch is `{"version":66,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3596,7 +3598,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 65,
+  "version": 66,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3773,6 +3775,7 @@ The other bounds are not `limit` resources. Each is specified in the section nam
 | `MAX_SPLIT_THICKNESS`, `MIN_SPLIT_PRIORITY`, `MAX_SPLIT_PRIORITY`                                                              | 64, 1, 999                                 | [Split views](#split-views)                                             |
 | `MAX_TABLE_COLUMN`                                                                                                             | 255                                        | [Tables](#tables)                                                       |
 | `MAX_KEY_BYTES`                                                                                                                | 32                                         | [Focus and keyboard](#focus-and-keyboard)                               |
+| `MAX_FONT_FAMILY_BYTES`, `MAX_FONT_FAMILIES`                                                                                   | 32, 32                                     | [Startup](#startup)                                                     |
 | `MAX_FOCUS_GROUP_COLUMNS`                                                                                                      | 1024                                       | [Focus groups](#focus-groups)                                           |
 | `MAX_WINDOW_TITLE_BYTES`, `MAX_MENU_LABEL_BYTES`, `MAX_TOTAL_MENU_LABEL_BYTES`                                                 | 1024, 256, 65536                           | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
 | `MAX_MENUS`, `MAX_MENU_ITEMS`, `MAX_MENU_DEPTH`, `MAX_MENU_SHORTCUTS`                                                          | 16, 1000, 4, 128                           | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
@@ -3798,7 +3801,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":65}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":66}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3884,7 +3887,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects. The number itself is written by hand in `PROTOCOL_VERSION` (dekto-core's `lib.rs` and `protocol.ts`), in `packages/dekto/package.json` `dektoRunner.protocol`, in this document's title, version table and examples, and in the example manifest of [ota.md](ota.md); the two signed update package fixtures are written again with `DEKTO_UPDATE_GOLDENS=1` ([update fixtures](../fixtures/updates/README.md)). Tests read `PROTOCOL_VERSION`, and protocol fixtures leave the current version out for the loaders to fill in, so a bump edits neither ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Version 66 runs with host interface 8.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3951,3 +3954,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 63      | Per-side `border_width` and per-corner `border_radius` tuples beside the bare number, and the `border_style` style field ([Style values](#style-values))                                                                                 | No                                                                                            |
 | 64      | The `shadow` style field ([Style values](#style-values))                                                                                                                                                                                 | No                                                                                            |
 | 65      | The `open_window` and `close_window` ops, the `window_key` event, the `window` apply error and the `windows` limit ([Atomicity and limits](#atomicity-and-limits))                                                                       | No                                                                                            |
+| 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                              | Yes: startup requires `fonts`                                                                 |

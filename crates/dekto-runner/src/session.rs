@@ -155,6 +155,7 @@ impl Session {
                 version: dekto_core::PROTOCOL_VERSION,
                 roots: vec![root],
                 environment,
+                fonts: dekto_core::FontFamilies::default(),
             },
             limits: self.limits.clone(),
             updates,

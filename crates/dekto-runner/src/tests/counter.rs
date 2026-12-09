@@ -37,6 +37,7 @@ fn production_and_development_counter() -> Result {
                     version: dekto_core::PROTOCOL_VERSION,
                     roots: vec![renderer.root()],
                     environment: crate::initial_environment(renderer.root(), 640.0, 480.0),
+                    fonts: dekto_core::FontFamilies::default(),
                 },
                 limits: dekto_js::Limits::default(),
                 updates: dekto_js::UpdateFeed::default(),

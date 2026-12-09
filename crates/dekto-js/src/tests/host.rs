@@ -34,6 +34,24 @@ fn session_and_attributes() -> TestResult {
 }
 
 #[test]
+fn the_bundle_reads_the_declared_fonts_in_order_frozen() -> TestResult {
+    let mut config = options(
+        "const fonts = __dekto.startup.fonts;
+        console.log(JSON.stringify(fonts), Object.isFrozen(fonts));
+        try { fonts.push('Mono'); } catch (error) { console.log(error instanceof TypeError); }",
+    );
+    config.startup.fonts = declared_fonts(&["Inter", "Lora", "lora"])?;
+    let outputs = evaluate_options(config)?;
+    assert_eq!(
+        console_text(&outputs),
+        [r#"["Inter","Lora","lora"] true"#, "true"]
+    );
+    let outputs = evaluate("console.log(JSON.stringify(__dekto.startup.fonts))")?;
+    assert_eq!(console_text(&outputs), ["[]"]);
+    Ok(())
+}
+
+#[test]
 fn shutdown_interrupts_running_script_and_last_drop_joins() -> TestResult {
     let (sender, receiver) = mpsc::channel();
     let handle = spawn(

@@ -203,6 +203,7 @@ impl<'de> serde::Deserialize<'de> for Startup {
             version: u32,
             roots: Vec<NodeId>,
             environment: crate::EnvironmentSnapshot,
+            fonts: crate::FontFamilies,
         }
         let MapOnly(wire) = MapOnly::<Wire>::deserialize(deserializer)?;
         if wire.version != crate::PROTOCOL_VERSION {
@@ -215,6 +216,7 @@ impl<'de> serde::Deserialize<'de> for Startup {
             version: wire.version,
             roots: wire.roots,
             environment: wire.environment,
+            fonts: wire.fonts,
         })
     }
 }

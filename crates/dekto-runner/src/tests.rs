@@ -61,6 +61,7 @@ fn options(source: &str) -> dekto_js::Options {
                 640.0,
                 480.0,
             ),
+            fonts: dekto_core::FontFamilies::default(),
         },
         limits: dekto_js::Limits::default(),
         updates: dekto_js::UpdateFeed::default(),

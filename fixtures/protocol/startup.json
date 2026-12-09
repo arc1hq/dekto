@@ -1,5 +1,6 @@
 {
   "startup": {
+    "fonts": [],
     "roots": [0],
     "environment": {
       "root": 0,

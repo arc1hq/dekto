@@ -137,6 +137,7 @@ fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::e
                     font_scale: 1.0,
                 },
             },
+            fonts: dekto_core::FontFamilies::default(),
         },
         limits: crate::Limits::default(),
         updates: crate::UpdateFeed::default(),

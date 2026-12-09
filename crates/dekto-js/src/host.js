@@ -114,6 +114,7 @@
   freezeLocale(startup.environment.locale);
   freeze(startup.environment);
   freeze(startup.roots);
+  freeze(startup.fonts);
   freeze(startup);
   const freezeUpdates = (status) => {
     freeze(status.running);

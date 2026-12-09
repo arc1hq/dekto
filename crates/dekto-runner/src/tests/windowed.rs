@@ -249,6 +249,7 @@ impl Harness {
                     version: dekto_core::PROTOCOL_VERSION,
                     roots: vec![native.root()],
                     environment: crate::initial_environment(native.root(), 640.0, 480.0),
+                    fonts: dekto_core::FontFamilies::default(),
                 },
                 limits: dekto_js::Limits::default(),
                 updates: dekto_js::UpdateFeed::default(),

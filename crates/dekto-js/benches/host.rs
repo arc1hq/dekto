@@ -28,6 +28,7 @@ fn options(source: String) -> Options {
                     font_scale: 1.0,
                 },
             },
+            fonts: dekto_core::FontFamilies::default(),
         },
         limits: Limits::default(),
         updates: dekto_js::UpdateFeed::default(),

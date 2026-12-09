@@ -6,6 +6,9 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroU8;
 
+#[cfg(feature = "serde")]
+mod wire;
+
 /// Maximum UTF-8 byte length of a declared family name, and of a `font_family` wire string.
 pub const MAX_FONT_FAMILY_BYTES: usize = 32;
 
@@ -226,3 +229,6 @@ impl FontFamilies {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod wire_tests;

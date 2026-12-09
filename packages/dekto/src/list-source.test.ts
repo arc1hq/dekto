@@ -81,6 +81,7 @@ async function runtime(sectioned: boolean, windowed: boolean) {
       environment: startupEnvironment(),
       version: PROTOCOL_VERSION,
       roots: [0],
+      fonts: [],
     },
     acknowledge() {},
     commit(batch: Batch) {
