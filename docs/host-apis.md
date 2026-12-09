@@ -352,6 +352,11 @@ replaces the package's types instead of adding to them. Typing costs no bundle b
 because `get` returns the same object either way. The runner still checks every argument,
 so a call the types allow but the module refuses rejects as described above.
 
+`dekto dev` writes this file from the app's runner (`"dekto".native.types`, default
+`src/native-modules.d.ts`; [dev.md](dev.md#module-types-on-start)), and the app's
+tsconfig.json must include it. How a module declares its types, and how they map to
+TypeScript, is in [native-modules.md](native-modules.md#typed-modules).
+
 ## Storage
 
 ```ts

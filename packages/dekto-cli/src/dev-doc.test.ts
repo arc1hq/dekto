@@ -254,7 +254,11 @@ test("the options and the configuration are the CLI's", () => {
     titlebar: "standard",
     updates: { key: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=" },
     signing: { identity: "Developer ID Application: Jane Doe (ABCDE12345)" },
-    native: { crate: "native", modules: { files: 1 } },
+    native: {
+      crate: "native",
+      modules: { files: 1 },
+      types: "src/native.d.ts",
+    },
   };
   expect([...keys].sort()).toEqual(Object.keys(example).sort());
   const { app, native, ...rest } = example;
@@ -262,7 +266,11 @@ test("the options and the configuration are the CLI's", () => {
   expect(parseConfig(example)).toEqual({
     ...rest,
     appId: app,
-    native: { crate: native.crate, modules: new Map([["files", 1]]) },
+    native: {
+      crate: native.crate,
+      modules: new Map([["files", 1]]),
+      types: native.types,
+    },
   });
   expect(doc).toContain(
     `from ${TITLEBAR_HEIGHT.min} to ${TITLEBAR_HEIGHT.max} points`,
