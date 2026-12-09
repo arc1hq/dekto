@@ -13,7 +13,10 @@
 //! typed module declares ([`ModuleTypes`], [`Type`], [`Definition`], collected in a
 //! [`TypeSet`]). Two macros write a [`Native`] type for the author: [`record!`] for a struct
 //! that crosses as an object, and [`string_enum!`] for a unit enum that crosses as one of a
-//! set of strings.
+//! set of strings. A [`TypedModule`] declares its functions with typed Rust handlers and
+//! its events as [`EventName`]s, and [`Typed`] makes it a [`Module`] that decodes every
+//! argument before a handler runs; its emitter sends a declared event with
+//! [`Emitter::send`].
 
 mod arguments;
 mod budget;
@@ -24,13 +27,16 @@ mod macros;
 mod module;
 mod names;
 mod native;
+#[cfg(test)]
+mod test_values;
+mod typed;
 mod types;
 mod value;
 
 pub use arguments::Arguments;
 pub use budget::{Budget, BudgetKind, LimitError};
 pub use error::{INVALID_ERROR_CODE, ModuleError};
-pub use event::{Context, EmitError, Emitter, Event, EventSink, PostError};
+pub use event::{Context, EmitError, Emitter, Event, EventName, EventSink, PostError, SendError};
 pub use limits::{
     MAX_CALL_BYTES, MAX_ERROR_CODE_BYTES, MAX_ERROR_MESSAGE_BYTES, MAX_EVENT_BYTES, MAX_EVENTS,
     MAX_FUNCTIONS, MAX_KEY_BYTES, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_PENDING_CALLS,
@@ -43,6 +49,7 @@ pub use native::{
     Bytes, DecodeError, DecodeProblem, EncodeError, EncodeProblem, Expected, Found, Native, Path,
     RecordDecoder, RecordEncoder, decode_enum_text,
 };
+pub use typed::{Events, Functions, Handler, Typed, TypedModule};
 pub use types::{
     Definition, DefinitionKind, EventType, Field, FunctionType, ModuleTypes, Parameter, Type,
     TypeSet,

@@ -2,12 +2,14 @@
 //! any thread, through an [`Emitter`] it takes from its call's [`Context`].
 
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::budget::{Budget, LimitError};
 use crate::names::{NameError, validate_name};
+use crate::native::{EncodeError, Native};
 use crate::value::Value;
 
 /// What a module's [`call`](crate::Module::call) is given besides its arguments.
@@ -81,6 +83,71 @@ impl Emitter {
             value,
         };
         self.sink.post(event).map_err(EmitError::from)
+    }
+
+    /// Sends `payload` as the typed event `event`: it encodes the payload, then
+    /// [`emit`](Self::emit)s it. Never blocks.
+    ///
+    /// # Errors
+    ///
+    /// [`SendError::Encode`] when the payload has no JavaScript form (a NaN, an integer
+    /// outside ±[`MAX_SAFE_INTEGER`](crate::MAX_SAFE_INTEGER), a map key over
+    /// [`MAX_KEY_BYTES`](crate::MAX_KEY_BYTES)), before the sink sees anything; otherwise
+    /// what [`emit`](Self::emit) refuses, as [`SendError::Emit`].
+    pub fn send<T: Native>(&self, event: EventName<T>, payload: T) -> Result<(), SendError> {
+        let value = payload.into_value().map_err(SendError::Encode)?;
+        self.emit(event.name, value).map_err(SendError::Emit)
+    }
+}
+
+/// The name of an event whose payload is a `T`, which a typed module declares with
+/// [`Events::add`](crate::Events::add) and sends with [`Emitter::send`].
+///
+/// ```
+/// use dekto_module::EventName;
+///
+/// pub const TICK: EventName<u32> = EventName::new("tick");
+/// assert_eq!(TICK.name(), "tick");
+/// ```
+pub struct EventName<T> {
+    name: &'static str,
+    payload: PhantomData<fn(T)>,
+}
+
+impl<T> EventName<T> {
+    /// The event `name`. Nothing checks it here: the registry check refuses a declared
+    /// event whose name breaks [`validate_name`], and [`Emitter::emit`] any other.
+    #[must_use]
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            payload: PhantomData,
+        }
+    }
+
+    /// The event's name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+}
+
+// Written by hand: a derive would ask the payload type to be `Clone` and `Copy` as well.
+impl<T> Clone for EventName<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for EventName<T> {}
+
+impl<T> fmt::Debug for EventName<T> {
+    /// Shows the name.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("EventName")
+            .field(&self.name)
+            .finish()
     }
 }
 
@@ -191,6 +258,17 @@ pub enum EmitError {
     /// is quitting, or the receiving session's JavaScript has stopped.
     #[error("no session receives events")]
     NoSession,
+}
+
+/// Why [`Emitter::send`] did not send a typed event.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SendError {
+    /// [`Emitter::emit`] refused the encoded event.
+    #[error(transparent)]
+    Emit(EmitError),
+    /// The payload has no JavaScript form; the error names where, never the value.
+    #[error("event value has no JavaScript form: {0}")]
+    Encode(EncodeError),
 }
 
 impl From<PostError> for EmitError {

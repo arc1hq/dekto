@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
+use crate::test_values::{decode, object, string};
 use crate::{
     Bytes, DecodeError, DecodeProblem, DefinitionKind, EncodeError, EncodeProblem, Expected, Field,
-    Finite, Found, MAX_KEY_BYTES, MAX_SAFE_INTEGER, Map, Native, Path, RecordDecoder,
-    RecordEncoder, Type, TypeSet, Value, ValueKind, decode_enum_text,
+    Finite, Found, MAX_KEY_BYTES, MAX_SAFE_INTEGER, Native, Path, RecordDecoder, RecordEncoder,
+    Type, TypeSet, Value, ValueKind, decode_enum_text,
 };
 
 /// A string enum written by hand, the way `string_enum!` is to expand: only public items.
@@ -98,15 +99,6 @@ impl Native for ReadOptions {
     }
 }
 
-/// An object holding `members` in order. Keys are the test's own, so they may be anything.
-fn members(members: Vec<(&str, Value)>) -> Value {
-    let mut map = Map::with_capacity(members.len());
-    for (key, value) in members {
-        map.insert(key.to_owned(), value).unwrap();
-    }
-    Value::Object(map)
-}
-
 /// `number` as a value; ±2^53, one past the safe range, is exact in an f64 as well.
 fn whole(number: i64) -> Value {
     match number {
@@ -118,14 +110,6 @@ fn whole(number: i64) -> Value {
 
 fn real(number: f64) -> Value {
     Value::Number(Finite::new(number).unwrap())
-}
-
-fn string(text: &str) -> Value {
-    Value::String(text.to_owned())
-}
-
-fn decode<T: Native>(value: Value) -> Result<T, DecodeError> {
-    T::from_value(value, &mut Path::new())
 }
 
 /// The message decoding `value` as `T` fails with, at `path`.
@@ -482,16 +466,13 @@ fn a_btreemap_decodes_each_member_and_names_it_by_position_only() {
         }
     );
     let decoded: BTreeMap<String, u8> =
-        decode(members(vec![("b", whole(2)), ("a", whole(1))])).unwrap();
+        decode(object(&[("b", whole(2)), ("a", whole(1))])).unwrap();
     assert_eq!(
         decoded.into_iter().collect::<Vec<_>>(),
         [("a".to_owned(), 1), ("b".to_owned(), 2)]
     );
     let error = BTreeMap::<String, u8>::from_value(
-        members(vec![
-            ("SECRET_A", whole(1)),
-            ("SECRET_B", string("SECRET_VALUE")),
-        ]),
+        object(&[("SECRET_A", whole(1)), ("SECRET_B", string("SECRET_VALUE"))]),
         &mut Path::argument(0, "headers"),
     )
     .unwrap_err();
@@ -514,7 +495,7 @@ fn a_btreemap_encodes_in_key_order_and_refuses_a_long_key_by_position() {
     let map = BTreeMap::from([("b".to_owned(), 2_u8), ("a".to_owned(), 1)]);
     assert_eq!(
         map.into_value(),
-        Ok(members(vec![("a", whole(1)), ("b", whole(2))]))
+        Ok(object(&[("a", whole(1)), ("b", whole(2))]))
     );
     let at_limit = BTreeMap::from([("k".repeat(MAX_KEY_BYTES), true)]);
     assert!(at_limit.into_value().is_ok());
@@ -545,7 +526,7 @@ fn a_btreemap_encodes_in_key_order_and_refuses_a_long_key_by_position() {
 #[test]
 fn value_is_any_and_passes_through() {
     assert_eq!(describe::<Value>(), Type::Any);
-    let value = members(vec![("a", Value::Bytes(vec![1]))]);
+    let value = object(&[("a", Value::Bytes(vec![1]))]);
     assert_eq!(decode::<Value>(value.clone()), Ok(value.clone()));
     assert_eq!(value.clone().into_value(), Ok(value));
 }
@@ -615,11 +596,11 @@ fn a_record_describes_itself_once_and_refers_to_itself() {
 
 #[test]
 fn a_record_decodes_renamed_absent_null_and_nested_fields() {
-    let decoded: ReadOptions = decode(members(vec![
+    let decoded: ReadOptions = decode(object(&[
         ("maxBytes", whole(10)),
         ("encoding", string("latin1")),
         ("ratio", Value::Null),
-        ("next", members(options("utf8"))),
+        ("next", object(&options("utf8"))),
     ]))
     .unwrap();
     assert_eq!(
@@ -641,8 +622,7 @@ fn a_record_decodes_renamed_absent_null_and_nested_fields() {
 #[test]
 fn a_record_refuses_a_missing_required_field() {
     let mut path = Path::argument(1, "options");
-    let error =
-        ReadOptions::from_value(members(vec![("maxBytes", whole(1))]), &mut path).unwrap_err();
+    let error = ReadOptions::from_value(object(&[("maxBytes", whole(1))]), &mut path).unwrap_err();
     assert_eq!(
         error.problem(),
         &DecodeProblem::MissingField { key: "encoding" }
@@ -656,7 +636,7 @@ fn a_record_refuses_unknown_members_by_count_never_by_key() {
     let mut one = options("utf8");
     one.push(("SECRET_KEY", string("SECRET_VALUE")));
     let error =
-        ReadOptions::from_value(members(one), &mut Path::argument(1, "options")).unwrap_err();
+        ReadOptions::from_value(object(&one), &mut Path::argument(1, "options")).unwrap_err();
     assert_eq!(
         error.problem(),
         &DecodeProblem::UnknownMembers {
@@ -673,14 +653,14 @@ fn a_record_refuses_unknown_members_by_count_never_by_key() {
     let mut two = options("utf8");
     two.extend([("SECRET_A", Value::Null), ("SECRET_B", Value::Null)]);
     assert_eq!(
-        refusal::<ReadOptions>(members(two), Path::argument(1, "options")),
+        refusal::<ReadOptions>(object(&two), Path::argument(1, "options")),
         "argument 1 (options): has 2 members that are not fields of ReadOptions"
     );
 }
 
 #[test]
 fn a_field_error_comes_before_unknown_members() {
-    let value = members(vec![
+    let value = object(&[
         ("extra", Value::Null),
         ("encoding", string("utf8")),
         ("maxBytes", string("ten")),
@@ -694,9 +674,9 @@ fn a_field_error_comes_before_unknown_members() {
 #[test]
 fn a_record_field_error_names_the_field_and_the_path_is_restored() {
     let mut path = Path::argument(1, "options");
-    let value = members(vec![
+    let value = object(&[
         ("encoding", string("utf8")),
-        ("next", members(vec![("encoding", string("SECRET_TEXT"))])),
+        ("next", object(&[("encoding", string("SECRET_TEXT"))])),
     ]);
     let error = ReadOptions::from_value(value, &mut path).unwrap_err();
     assert_eq!(
@@ -750,7 +730,7 @@ fn a_record_encodes_every_field_in_declaration_order_with_null_for_none() {
     .unwrap();
     assert_eq!(
         encoded,
-        members(vec![
+        object(&[
             ("encoding", string("latin1")),
             ("maxBytes", Value::Null),
             ("ratio", real(0.5)),
@@ -805,7 +785,7 @@ fn a_record_encoder_refuses_a_long_or_repeated_key() {
         error.to_string(),
         r#"value: the record has two fields keyed "a""#
     );
-    assert_eq!(record.finish(), members(vec![("a", whole(1))]));
+    assert_eq!(record.finish(), object(&[("a", whole(1))]));
 }
 
 #[test]
@@ -814,9 +794,9 @@ fn paths_format_every_kind_of_step() {
     assert_eq!(Path::argument(3, "name").to_string(), "argument 3 (name)");
     let value = Value::Array(vec![
         Value::Null,
-        members(vec![(
+        object(&[(
             "SECRET",
-            Value::Array(vec![members(vec![
+            Value::Array(vec![object(&[
                 ("encoding", string("utf8")),
                 ("maxBytes", real(0.5)),
             ])]),
@@ -836,7 +816,7 @@ fn paths_format_every_kind_of_step() {
         "argument 2 (batches)[1]{member 0}[0].maxBytes"
     );
     let error = refusal::<Vec<ReadOptions>>(
-        Value::Array(vec![members(vec![("maxBytes", whole(1))])]),
+        Value::Array(vec![object(&[("maxBytes", whole(1))])]),
         Path::new(),
     );
     assert_eq!(error, "value[0]: missing encoding");

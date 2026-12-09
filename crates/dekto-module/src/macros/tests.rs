@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
+use crate::test_values::{decode, object, string};
 use crate::{
-    DecodeError, DecodeProblem, DefinitionKind, EncodeProblem, Expected, Field, Finite, Found,
-    MAX_KEY_BYTES, Map, Native, Path, Type, TypeSet, Value, ValueKind,
+    DecodeProblem, DefinitionKind, EncodeProblem, Expected, Field, Finite, Found, MAX_KEY_BYTES,
+    Native, Path, Type, TypeSet, Value, ValueKind,
 };
 
 use declared::{Corner, Encoding, Node, ReadOptions};
@@ -77,19 +78,6 @@ mod encoding_errors {
     }
 }
 
-/// An object holding `members` in order. Keys are the test's own, so they may be anything.
-fn object(members: Vec<(&str, Value)>) -> Value {
-    let mut map = Map::with_capacity(members.len());
-    for (key, value) in members {
-        map.insert(key.to_owned(), value).unwrap();
-    }
-    Value::Object(map)
-}
-
-fn string(text: &str) -> Value {
-    Value::String(text.to_owned())
-}
-
 fn whole(number: u32) -> Value {
     Value::Number(Finite::new(f64::from(number)).unwrap())
 }
@@ -100,10 +88,6 @@ fn members(value: Value) -> Vec<(String, Value)> {
         panic!("expected an object, found {:?}", value.kind());
     };
     map.into_iter().collect()
-}
-
-fn decode<T: Native>(value: Value) -> Result<T, DecodeError> {
-    T::from_value(value, &mut Path::new())
 }
 
 fn options(encoding: Encoding) -> ReadOptions {
@@ -232,7 +216,7 @@ fn records_of_two_rust_types_with_one_name_are_a_clash() {
 
 #[test]
 fn a_record_decodes_renamed_present_null_and_absent_optional_fields() {
-    let decoded: ReadOptions = decode(object(vec![
+    let decoded: ReadOptions = decode(object(&[
         ("corner", string("bottom-right")),
         ("maxBytes", whole(10)),
         ("label", Value::Null),
@@ -249,7 +233,7 @@ fn a_record_decodes_renamed_present_null_and_absent_optional_fields() {
         }
     );
 
-    let decoded: ReadOptions = decode(object(vec![
+    let decoded: ReadOptions = decode(object(&[
         ("encoding", string("utf8")),
         ("corner", string("top-left")),
         ("label", string("notes")),
@@ -267,7 +251,7 @@ fn a_record_decodes_renamed_present_null_and_absent_optional_fields() {
 #[test]
 fn a_record_refuses_a_missing_required_field() {
     let error = ReadOptions::from_value(
-        object(vec![("encoding", string("utf8"))]),
+        object(&[("encoding", string("utf8"))]),
         &mut Path::argument(1, "options"),
     )
     .unwrap_err();
@@ -281,7 +265,7 @@ fn a_record_refuses_a_missing_required_field() {
 #[test]
 fn a_record_refuses_unknown_members_by_count_never_by_key() {
     let error = ReadOptions::from_value(
-        object(vec![
+        object(&[
             ("encoding", string("utf8")),
             ("corner", string("top-left")),
             ("SECRET_KEY", string("SECRET_VALUE")),
@@ -305,7 +289,7 @@ fn a_record_refuses_unknown_members_by_count_never_by_key() {
 
 #[test]
 fn a_renamed_field_is_unknown_under_its_rust_name() {
-    let error = decode::<ReadOptions>(object(vec![
+    let error = decode::<ReadOptions>(object(&[
         ("encoding", string("utf8")),
         ("corner", string("top-left")),
         ("max_bytes", whole(10)),
@@ -323,7 +307,7 @@ fn a_renamed_field_is_unknown_under_its_rust_name() {
 #[test]
 fn a_record_reports_a_field_error_before_unknown_members() {
     let error = ReadOptions::from_value(
-        object(vec![
+        object(&[
             ("extra", Value::Null),
             ("encoding", string("utf8")),
             ("corner", string("top-left")),
@@ -404,18 +388,18 @@ fn two_fields_under_one_key_do_not_encode() {
 
 #[test]
 fn a_recursive_record_decodes_and_encodes_through_vec_and_box() {
-    let value = object(vec![
+    let value = object(&[
         ("name", string("root")),
         (
             "children",
-            Value::Array(vec![object(vec![
+            Value::Array(vec![object(&[
                 ("name", string("child")),
                 ("children", Value::Array(Vec::new())),
             ])]),
         ),
         (
             "linkedTo",
-            object(vec![
+            object(&[
                 ("name", string("other")),
                 ("children", Value::Array(Vec::new())),
                 ("linkedTo", Value::Null),
@@ -449,14 +433,14 @@ fn a_recursive_record_decodes_and_encodes_through_vec_and_box() {
 #[test]
 fn a_nested_record_error_names_the_whole_path_and_leaves_it_as_it_was() {
     let mut path = Path::argument(0, "tree");
-    let value = object(vec![
+    let value = object(&[
         ("name", string("root")),
         (
             "children",
-            Value::Array(vec![object(vec![
+            Value::Array(vec![object(&[
                 ("name", string("child")),
                 ("children", Value::Array(Vec::new())),
-                ("linkedTo", object(vec![("name", Value::Bool(true))])),
+                ("linkedTo", object(&[("name", Value::Bool(true))])),
             ])]),
         ),
     ]);
@@ -526,7 +510,7 @@ fn a_string_enum_refuses_a_value_that_is_not_a_string() {
 
 #[test]
 fn a_string_enum_field_error_is_under_the_field_key() {
-    let error = decode::<ReadOptions>(object(vec![
+    let error = decode::<ReadOptions>(object(&[
         ("encoding", string("utf8")),
         ("corner", string("middle")),
     ]))
