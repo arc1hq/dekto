@@ -86,7 +86,10 @@ fn an_open_choice_is_admitted_read_only_unless_the_request_said_writable() {
         panic!("{read:?}")
     };
     assert_eq!(
-        picks.iter().map(|pick| pick.name.as_str()).collect::<Vec<_>>(),
+        picks
+            .iter()
+            .map(|pick| pick.name.as_str())
+            .collect::<Vec<_>>(),
         ["a.txt", "b.txt"]
     );
     assert!(picks.iter().all(|pick| pick.path.is_none()));
@@ -112,7 +115,8 @@ fn an_open_choice_is_admitted_read_only_unless_the_request_said_writable() {
 fn an_open_choice_keeps_one_entry_without_multiple_and_ends_at_a_kind_not_offered() {
     let mut grants = Grants::default();
     let chosen = Outcome::Chosen(vec![file("/a.txt"), file("/b.txt")]);
-    let Ok(DialogResult::Opened(one)) = resolve(&open_dialog(false, false), chosen, &mut grants, false)
+    let Ok(DialogResult::Opened(one)) =
+        resolve(&open_dialog(false, false), chosen, &mut grants, false)
     else {
         panic!("the first pick is admitted")
     };
@@ -244,7 +248,9 @@ impl Panelled {
 
     fn grants(&self, cx: &mut TestAppContext) -> dekto_core::files::SharedGrants {
         self.window
-            .read_with(cx, |surface, cx| surface.core.read(cx).dropped_files.clone())
+            .read_with(cx, |surface, cx| {
+                surface.core.read(cx).dropped_files.clone()
+            })
             .unwrap()
     }
 
@@ -276,13 +282,17 @@ fn a_panel_shows_from_a_later_task_and_a_cancel_resolves_null(cx: &mut TestAppCo
 fn a_choice_is_admitted_to_the_session_s_handles(cx: &mut TestAppContext) {
     let shown = Panelled::new(cx);
     shown.show(cx, on_main(open_dialog(true, false)));
-    assert!(shown.panel.answer(0, Outcome::Chosen(vec![file("/notes/a.txt")])));
+    assert!(
+        shown
+            .panel
+            .answer(0, Outcome::Chosen(vec![file("/notes/a.txt")]))
+    );
     cx.run_until_parked();
     let grants = shown.grants(cx);
-    let handle = grants.read().unwrap().resolve_for(
-        dekto_core::files::FileHandle::new(1).unwrap(),
-        Right::Read,
-    );
+    let handle = grants
+        .read()
+        .unwrap()
+        .resolve_for(dekto_core::files::FileHandle::new(1).unwrap(), Right::Read);
     assert_eq!(handle, Ok(PathBuf::from("/notes/a.txt")));
     assert_eq!(
         taken(&shown.results),
@@ -296,13 +306,17 @@ fn a_choice_is_admitted_to_the_session_s_handles(cx: &mut TestAppContext) {
     shown
         .window
         .update(cx, |surface, _, cx| {
-            surface
-                .core
-                .update(cx, |core, _| core.clipboard.policy.reveal_picked_paths = true);
+            surface.core.update(cx, |core, _| {
+                core.clipboard.policy.reveal_picked_paths = true
+            });
         })
         .unwrap();
     shown.show(cx, on_main(save_dialog()));
-    assert!(shown.panel.answer(1, Outcome::Chosen(vec![file("/notes/out.txt")])));
+    assert!(
+        shown
+            .panel
+            .answer(1, Outcome::Chosen(vec![file("/notes/out.txt")]))
+    );
     cx.run_until_parked();
     let target = dekto_core::files::FileHandle::new(2).unwrap();
     assert_eq!(
@@ -409,15 +423,14 @@ fn a_request_its_session_does_not_allow_is_refused_before_any_panel(cx: &mut Tes
     let set = |cx: &mut TestAppContext, change: fn(&mut crate::session_core::SessionCore)| {
         shown
             .window
-            .update(cx, |surface, _, cx| surface.core.update(cx, |core, _| change(core)))
+            .update(cx, |surface, _, cx| {
+                surface.core.update(cx, |core, _| change(core))
+            })
             .unwrap();
     };
     set(cx, |core| core.clipboard.policy.file_dialogs = false);
     shown.show(cx, on_main(open_dialog(false, false)));
-    assert_eq!(
-        taken(&shown.results),
-        [Err(HostApiError::PermissionDenied)]
-    );
+    assert_eq!(taken(&shown.results), [Err(HostApiError::PermissionDenied)]);
     set(cx, |core| core.failed = true);
     shown.show(cx, on_main(open_dialog(false, false)));
     assert_eq!(taken(&shown.results), [Err(HostApiError::Stopped)]);
@@ -543,9 +556,8 @@ fn a_panel_withdraws_close_window_and_about_until_it_is_answered() -> TestResult
         stage.park();
         // Outside the window's update, which hides its listeners.
         stage.cx.cx.update(|cx| {
-            [&CloseWindow as &dyn gpui::Action, &About, &Quit].map(|action| {
-                cx.is_action_available(action)
-            })
+            [&CloseWindow as &dyn gpui::Action, &About, &Quit]
+                .map(|action| cx.is_action_available(action))
         })
     };
     assert_eq!(available(&mut stage), [true, true, true]);

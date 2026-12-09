@@ -24,8 +24,7 @@ use std::{
 
 /// Receives exactly one completion per queued request. It is the runner's reply and
 /// must return without waiting on the JS thread.
-pub(crate) type Completion =
-    Box<dyn FnOnce(Result<DialogResult, HostApiError>) + Send + 'static>;
+pub(crate) type Completion = Box<dyn FnOnce(Result<DialogResult, HostApiError>) + Send + 'static>;
 
 /// One dialog request on the session's commit FIFO.
 pub(crate) struct Pending {
@@ -40,7 +39,10 @@ pub(crate) struct Pending {
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "only the AppKit panels of dlg-5 answer with a choice")
+    expect(
+        dead_code,
+        reason = "only the AppKit panels of dlg-5 answer with a choice"
+    )
 )]
 pub(crate) enum Outcome {
     /// The person confirmed: the entries the panel returned, in its order. A save

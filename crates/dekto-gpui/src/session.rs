@@ -756,9 +756,9 @@ struct Held {
 
 impl Held {
     /// Shows the session with its first commit, or without one when it opens an alert or
-    /// a file panel or says it stopped, when it takes no more work (its channel closed, the window's end
-    /// began) or after [`HOLD`]. Host requests before that run at once; they need no
-    /// surface.
+    /// a file panel or says it stopped, when it takes no more work (its channel closed,
+    /// the window's end began) or after [`HOLD`]. Host requests before that run at once;
+    /// they need no surface.
     async fn until_shown(mut self, commands: &Commands, cx: &mut AsyncApp) {
         let executor = cx.background_executor().clone();
         let deadline = executor.now() + HOLD;

@@ -225,7 +225,14 @@ impl Controller {
         presenter: Presenter,
         completion: Completion,
     ) -> Self {
-        Self::install_with(cx, window, root, presenter, file_dialog::native(), completion)
+        Self::install_with(
+            cx,
+            window,
+            root,
+            presenter,
+            file_dialog::native(),
+            completion,
+        )
     }
 
     /// [`Controller::install`] showing file panels through `panel`.
