@@ -131,6 +131,13 @@ pub(crate) struct Offers(async_channel::Sender<i64>);
 impl Offers {
     /// Queues `tag` for the bar's foreground task and returns at once. A full queue drops
     /// it.
+    #[cfg_attr(
+        not(any(test, feature = "test-support", target_os = "macos")),
+        expect(
+            dead_code,
+            reason = "only a platform that shows menus offers: AppKit, and the harnesses in tests"
+        )
+    )]
     pub(crate) fn offer(&self, tag: i64) {
         // A full queue is the bound working: the click is dropped. The receiver lives as
         // long as the bar, and a closed queue (the bar is gone) has no one to tell.

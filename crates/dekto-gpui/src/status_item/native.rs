@@ -24,7 +24,7 @@ use super::model::{Chrome, InstalledSlot, Row, SlotIndex, Tag};
 use super::{Offers, StatusPlatform};
 use dekto_core::StatusIcon;
 use objc2::{
-    AllocAnyThread, DefinedClass, MainThreadMarker, define_class, msg_send,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject},
     sel,
@@ -49,10 +49,11 @@ pub(crate) struct TargetIvars {
 define_class!(
     // SAFETY: `NSObject` has no subclassing requirements, and this class does not
     // implement `Drop`; objc2 drops its ivars when the object is deallocated. The class
-    // may be used from any thread (`AppKit` sends menu actions on the main thread): its
-    // only ivar wraps an `async_channel::Sender`, which is `Send + Sync`, and its method
-    // touches nothing else.
+    // is main-thread-only, as the `NSMenuItem`s it reads are: it is made with a
+    // `MainThreadMarker` and is only the target of menu items, whose actions `AppKit`
+    // sends on the main thread.
     #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
     #[name = "DektoStatusMenuTarget"]
     #[ivars = TargetIvars]
     pub(crate) struct Target;
@@ -78,8 +79,8 @@ define_class!(
 
 impl Target {
     /// A target that offers every chosen item's tag to `offers`.
-    pub(crate) fn new(offers: Offers) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(TargetIvars { offers });
+    pub(crate) fn new(offers: Offers, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(TargetIvars { offers });
         // SAFETY: `init` is `NSObject`'s designated initializer and returns the object
         // it was sent to, fully initialized; the ivars are already set.
         unsafe { msg_send![super(this), init] }
@@ -239,7 +240,7 @@ impl AppKit {
         Self {
             mtm,
             items: RefCell::default(),
-            target: Target::new(offers),
+            target: Target::new(offers, mtm),
         }
     }
 

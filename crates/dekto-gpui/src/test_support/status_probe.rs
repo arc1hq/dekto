@@ -25,13 +25,13 @@ impl StatusItemProbe {
     /// [`dekto_core::StatusItems::validate`], for an app named `app_name` whose session
     /// runs.
     #[must_use]
-    pub fn new(items: &dekto_core::StatusItems, app_name: &str) -> Self {
+    pub fn new(items: &dekto_core::StatusItems, app_name: &str, mtm: MainThreadMarker) -> Self {
         let mut installed = Installed::default();
         installed.update(StatusModel::new(items, app_name, SessionState::Running));
         let (offers, chosen) = queue();
         Self {
             installed,
-            target: native::Target::new(offers),
+            target: native::Target::new(offers, mtm),
             chosen,
         }
     }

@@ -348,7 +348,7 @@ mod checks {
     }
 
     fn check_buttons(report: &mut Report, items: &StatusItems, mtm: MainThreadMarker) {
-        let probe = StatusItemProbe::new(items, APP);
+        let probe = StatusItemProbe::new(items, APP, mtm);
         let applied = |slot: usize, button: &NSButton| {
             if probe.apply_chrome(slot, button) {
                 Ok(chrome(button))
@@ -385,7 +385,7 @@ mod checks {
             "an asset icon shows the app's name until it loads",
             applied(2, &NSButton::new(mtm)).and_then(|shown| equal(&shown, &text_only(APP))),
         );
-        let nameless = StatusItemProbe::new(items, "");
+        let nameless = StatusItemProbe::new(items, "", mtm);
         let button = NSButton::new(mtm);
         report.expect(
             "without an app name a button is never empty",
@@ -407,7 +407,7 @@ mod checks {
         let button = NSButton::new(mtm);
         report.expect(
             "a symbol without a title shows the image alone",
-            if StatusItemProbe::new(&symbol_only, APP).apply_chrome(0, &button) {
+            if StatusItemProbe::new(&symbol_only, APP, mtm).apply_chrome(0, &button) {
                 let shown = chrome(&button);
                 equal(
                     &(shown.image, shown.title, shown.position),
@@ -430,7 +430,7 @@ mod checks {
         let _app = NSApplication::sharedApplication(mtm);
         match declaration() {
             Ok(items) => {
-                check_menu(&mut report, &StatusItemProbe::new(&items, APP), mtm);
+                check_menu(&mut report, &StatusItemProbe::new(&items, APP, mtm), mtm);
                 check_buttons(&mut report, &items, mtm);
             }
             Err(error) => report.expect("the declaration validates", Err(error)),
