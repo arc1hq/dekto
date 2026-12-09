@@ -106,6 +106,40 @@ fn a_window_opens_at_its_declared_size_cascaded_from_the_key_window(app: &mut Te
     assert_eq!(opened.origin, origin + point(px(22.0), px(22.0)));
 }
 
+/// A window cascades from the key window, not always from the main one: one opened
+/// while the window beside is key sits right of and below that window.
+#[gpui::test]
+fn a_window_opened_while_another_window_is_key_cascades_from_that_window(app: &mut TestAppContext) {
+    let mut main = TestWindow::open(app);
+    main.commit(second_window()).unwrap();
+    let mut beside = main.beside(SECOND);
+    beside.activate();
+    let key = beside.cx.update(|window, _| window.bounds().origin);
+
+    main.commit(vec![open(SECOND + 1)]).unwrap();
+    let mut third = main.beside(SECOND + 1);
+    let opened = third.cx.update(|window, _| window.bounds().origin);
+    assert_eq!(opened, key + point(px(22.0), px(22.0)));
+}
+
+/// A window a commit opens and closes again never reaches the platform: the core reports
+/// no change for it, and its share of the commit only replies through the main window.
+#[gpui::test]
+fn a_window_opened_and_closed_in_one_commit_never_opens(app: &mut TestAppContext) {
+    let mut main = TestWindow::open(app);
+    let mut ops = second_window();
+    ops.extend(close_second());
+    main.commit(ops).unwrap();
+    main.cx.run_until_parked();
+    assert_eq!(windows(app), 1);
+    assert!(registered(&mut main).is_empty());
+
+    // Its root is spent; the next window opens as usual.
+    main.commit(vec![open(SECOND + 1)]).unwrap();
+    assert_eq!(windows(app), 2);
+    assert_eq!(registered(&mut main), [SECOND + 1]);
+}
+
 #[gpui::test]
 fn a_window_is_titled_by_its_declaration_else_by_the_app(app: &mut TestAppContext) {
     use crate::app_menu::{self, Recorded};
