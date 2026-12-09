@@ -23,8 +23,8 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-/// Closes the environment, update status, module, HTTP and notification lanes however the
-/// run ends.
+/// Closes the environment, update status, module, HTTP, notification and file lanes
+/// however the run ends.
 struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
 impl Drop for DeliveryGuard<'_> {
@@ -44,13 +44,14 @@ enum NativeSource {
     Module,
     NotificationReply,
     NotificationResponse,
+    Files,
     Http,
     Event,
 }
 
 impl NativeSource {
     /// How many sources the rotation visits: one turn looks at each at most once.
-    const COUNT: usize = 11;
+    const COUNT: usize = 12;
 
     fn next(self) -> Self {
         match self {
@@ -62,7 +63,8 @@ impl NativeSource {
             Self::Updates => Self::Module,
             Self::Module => Self::NotificationReply,
             Self::NotificationReply => Self::NotificationResponse,
-            Self::NotificationResponse => Self::Http,
+            Self::NotificationResponse => Self::Files,
+            Self::Files => Self::Http,
             Self::Http => Self::Event,
             Self::Event => Self::Alert,
         }
@@ -147,6 +149,7 @@ impl NativeSource {
                 NativeSource::NotificationResponse => {
                     worked = notification_response(entries, inbox, control);
                 }
+                NativeSource::Files => worked = file_reply(entries, inbox),
                 NativeSource::Http => {
                     if let Some(completion) = inbox.http.take() {
                         worked = true;
@@ -175,6 +178,15 @@ fn notification_reply(entries: &Entries<'_>, inbox: &super::transport::Inbox) ->
         return false;
     };
     entries.turn(|ctx| entries.state.complete_notification(ctx, completion));
+    true
+}
+
+/// Settles the oldest file call completion JS has not taken; false when none waits.
+fn file_reply(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
+    let Some(completion) = inbox.files.take() else {
+        return false;
+    };
+    entries.turn(|ctx| entries.state.complete_file(ctx, completion));
     true
 }
 
@@ -307,8 +319,8 @@ pub(super) fn run(
     Ok(state.reason())
 }
 
-/// The run's session, whose service, module, notification and HTTP replies arrive in
-/// `inbox`.
+/// The run's session, whose service, module, notification, file and HTTP replies arrive
+/// in `inbox`.
 fn session(
     memory_bytes: usize,
     shutdown: &Arc<AtomicBool>,
@@ -328,6 +340,7 @@ fn session(
         inbox.notification_replies.clone(),
         inbox.notification_responses.clone(),
     )
+    .with_files(inbox.files.clone())
     .with_http(inbox.http.clone())
 }
 
@@ -492,5 +505,6 @@ mod rotation_tests {
         assert!(visited.contains(&NativeSource::Dialog));
         assert!(visited.contains(&NativeSource::NotificationReply));
         assert!(visited.contains(&NativeSource::NotificationResponse));
+        assert!(visited.contains(&NativeSource::Files));
     }
 }

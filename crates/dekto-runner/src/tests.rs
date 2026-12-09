@@ -68,6 +68,7 @@ fn options(source: &str) -> dekto_js::Options {
         updates: dekto_js::UpdateFeed::default(),
         modules: dekto_js::NativeModules::default(),
         http: dekto_js::NativeHttp::default(),
+        files: dekto_js::NativeFiles::default(),
         storage: dekto_js::Options::memory_storage(),
     }
 }
@@ -510,6 +511,9 @@ mod appearance;
 mod counter;
 
 mod dialogs;
+
+#[cfg(unix)]
+mod files;
 
 mod notifications;
 

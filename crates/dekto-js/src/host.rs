@@ -18,6 +18,8 @@ pub(super) struct Control {
     _web_keys: Rc<crate::web::Keys>,
     // What fetch's request primitive was built with, held the same way.
     _http_keys: Rc<crate::session::http_calls::HttpKeys>,
+    // What `files` decodes requests with, held the same way.
+    _file_keys: Rc<crate::session::file_calls::FileKeys>,
 }
 
 /// What the host is installed from, before the bundle runs.
@@ -67,7 +69,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             Rc::downgrade(keys),
             options.startup.roots.clone(),
         )?;
-        let services = services(&ctx, state, sink, &options.startup.roots)?;
+        let services = services(&ctx, state, sink, &options.startup.roots, &options.files)?;
         let module = module_function(
             &ctx,
             state.clone(),
@@ -133,6 +135,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             _service_keys: services.keys,
             _web_keys: web.keys,
             _http_keys: web.http_keys,
+            _file_keys: services.file_keys,
         })
     })
 }
@@ -564,16 +567,20 @@ struct ServiceFunctions<'js> {
     linking: Function<'js>,
     dialog: Function<'js>,
     notifications: Function<'js>,
+    files: Function<'js>,
     keys: Rc<crate::session::ServiceKeys>,
+    file_keys: Rc<crate::session::file_calls::FileKeys>,
 }
 
 impl<'js> ServiceFunctions<'js> {
-    /// Defines `clipboard`, `linking`, `dialog` and `notifications` on the session object.
+    /// Defines `clipboard`, `linking`, `dialog`, `notifications` and `files` on the session
+    /// object.
     fn define(&self, session: &Object<'js>) -> rquickjs::Result<()> {
         define_own(session, "clipboard", self.clipboard.clone())?;
         define_own(session, "linking", self.linking.clone())?;
         define_own(session, "dialog", self.dialog.clone())?;
-        define_own(session, "notifications", self.notifications.clone())
+        define_own(session, "notifications", self.notifications.clone())?;
+        define_own(session, "files", self.files.clone())
     }
 }
 
@@ -582,6 +589,7 @@ fn services<'js>(
     state: &Rc<Session>,
     sink: &Rc<dyn Fn(Output)>,
     roots: &[dekto_core::NodeId],
+    files: &crate::NativeFiles,
 ) -> rquickjs::Result<ServiceFunctions<'js>> {
     let keys = Rc::new(crate::session::ServiceKeys::new(ctx)?);
     let clipboard = service_function(
@@ -608,11 +616,21 @@ fn services<'js>(
         sink.clone(),
         Rc::downgrade(&keys),
     )?;
+    let file_keys = Rc::new(crate::session::file_calls::FileKeys::new(ctx)?);
+    let files = crate::session::file_calls::function(
+        ctx,
+        state.clone(),
+        Rc::downgrade(&keys),
+        Rc::downgrade(&file_keys),
+        files,
+    )?;
     Ok(ServiceFunctions {
         clipboard,
         linking,
         dialog,
         notifications,
+        files,
         keys,
+        file_keys,
     })
 }

@@ -176,6 +176,7 @@
     storage: session.storage,
     dialog: session.dialog,
     notifications: session.notifications,
+    files: session.files,
     listenNotifications(listener) {
       if (typeof listener !== "function")
         throw new TypeErrorType("listenNotifications requires a function");

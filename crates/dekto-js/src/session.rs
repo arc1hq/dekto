@@ -16,8 +16,8 @@ pub(super) enum Phase {
     },
 }
 /// The resolve and reject functions of one pending Promise that a host request
-/// returned: an alert, a clipboard, linking or dialog request, a native module or
-/// notification call, or an HTTP request.
+/// returned: an alert, a clipboard, linking or dialog request, a native module,
+/// notification or file call, or an HTTP request.
 struct PromiseResolvers {
     resolve: super::Persistent<super::Function<'static>>,
     reject: super::Persistent<super::Function<'static>>,
@@ -77,6 +77,9 @@ pub(super) struct Session {
     notification_responses: Arc<crate::notification::ResponseLane>,
     notification_resolvers: module_calls::CallResolvers<crate::notification::CallId>,
     next_notification: super::Cell<Option<crate::notification::CallId>>,
+    file_replies: Arc<crate::files::ReplyLane>,
+    file_resolvers: module_calls::CallResolvers<crate::files::CallId>,
+    next_file: super::Cell<Option<crate::files::CallId>>,
     http: http_calls::HttpCalls,
 
     phase: RefCell<Phase>,
@@ -113,6 +116,9 @@ impl Session {
             notification_responses: Arc::default(),
             notification_resolvers: module_calls::CallResolvers::default(),
             next_notification: super::Cell::new(Some(crate::notification::CallId::FIRST)),
+            file_replies: Arc::default(),
+            file_resolvers: module_calls::CallResolvers::default(),
+            next_file: super::Cell::new(Some(crate::files::CallId::FIRST)),
             http: http_calls::HttpCalls::default(),
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
@@ -315,6 +321,8 @@ impl Session {
         self.notification_resolvers.clear();
         self.notification_replies.close();
         self.notification_responses.close();
+        self.file_resolvers.clear();
+        self.file_replies.close();
         self.http.clear();
     }
 
@@ -985,6 +993,11 @@ mod dialog_request;
 
 #[cfg(test)]
 mod dialog_tests;
+
+pub(crate) mod file_calls;
+
+#[cfg(test)]
+mod file_tests;
 
 pub(crate) mod http_calls;
 

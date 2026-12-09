@@ -1,7 +1,9 @@
 //! A process's app sessions, one after another in one window: the loads that ask for
 //! them from any thread, and the main-thread state that replaces and ends them.
 use crate::{
-    Error, Outcome, bundle_image_roots, image_roots,
+    Error, Outcome, bundle_image_roots,
+    files::{AppFiles, FILES_STOP_WAIT},
+    image_roots,
     modules::Running,
     net::AppNet,
     notice::HeldNotice,
@@ -265,6 +267,7 @@ impl Settings {
             modules: Rc::new(Running::none()),
             storage: Rc::new(AppStorage::memory()),
             net: Rc::new(AppNet::new(dekto_net::Config::default())),
+            files: Rc::new(AppFiles::new(FILES_STOP_WAIT)),
         }
     }
 }
@@ -469,7 +472,8 @@ impl Sessions {
     /// Ends the running session, waiting for its JS thread and for no replaced one's:
     /// an older JS thread that still runs ends with the process. Then stops the native
     /// modules, waiting for their workers at most for the stop wait, the HTTP client, whose
-    /// running requests it interrupts, waiting for its workers at most for its own, and the
+    /// running requests it interrupts, waiting for its workers at most for its own, the file
+    /// worker, whose queued calls complete `stopped`, waiting at most for its own, and the
     /// storage writer, which writes and flushes the last changes, waiting at most for its
     /// own.
     pub(crate) fn finish(&mut self, result: Result<(), RunError>) -> Outcome {
@@ -496,6 +500,9 @@ impl Sessions {
         // After the session's JS thread, which sends no more requests; the session closed
         // its own on the way.
         self.settings.net.stop();
+        // After the session's JS thread, which queues no more calls; the session closed its
+        // own on the way.
+        self.settings.files.stop();
         // After the session's JS thread, so its last changes are in the batch the writer
         // takes. A replaced session's JS thread that still runs is interrupted, which
         // refuses its storage calls.

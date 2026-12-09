@@ -599,7 +599,8 @@ Host interface 9 is host interface 8 plus one immutable member, `dialog`, which 
 open or save panel (DLG-1). Host interface 9 is shared by open and save dialogs, file
 access and notifications: the members those features add land under the same number, so
 version 9 also has `notifications` and `listenNotifications`
-([Notifications](#notifications-host-interface-9)).
+([Notifications](#notifications-host-interface-9)) and `files`
+([Files](#files-host-interface-9)).
 A runner older than 9 has no `dialog` member, so the `dekto` facade feature-detects it
 and rejects `unavailable` when it is missing.
 
@@ -775,6 +776,98 @@ running JS: replies completed later, or not yet taken, and queued clicks are dro
 A runner without a notification centre completes every call `unavailable` at once; that
 is the answer of the `dekto-runner` session until its notification centre is wired. The
 wire is unchanged: a notification emits no batch, op or event.
+
+### Files (host interface 9)
+
+Host interface 9 also has one immutable member, `files`, which reads and replaces the
+files a session's handles name (DLG-1): picks from an open panel, save targets and
+dropped files. A runner older than 9 has no `files` member, so the `dekto` facade
+feature-detects it.
+
+```ts
+files(request:
+  | { op: "read"; handle: number; text: boolean }
+  | { op: "write"; handle: number; text: string }
+  | { op: "write"; handle: number; bytes: Uint8Array }
+): Promise<string | Uint8Array | undefined>;
+```
+
+A read with `text: true` resolves the whole file as a string, decoded as strict UTF-8;
+with `text: false` it resolves a `Uint8Array` whose bytes are a copy on the engine heap,
+so the heap limit bounds what JS keeps. A write replaces the whole file and resolves
+`undefined`. Listing a folder is not a member of this version.
+
+**Admission** throws synchronously, with the services' own enumerable `code`, before any
+member of the request is read: `not_ready` before `acknowledge`, `reentrant` while a
+request (any service's, or an acknowledgement) is being decoded, `stopped` once the
+session has stopped or its interrupt is raised, `busy` while `MAX_FILE_CALLS` (8) calls
+are in flight, `unavailable` when the runner gave the engine no file host
+(`dekto_js::Options::files`), and `token_exhausted` when the session's call tokens, which
+never wrap, are used up. A call is in flight from admission until JS takes its result, so
+a completion still waiting for JS holds its slot.
+
+**Decoding** follows the services' rules, as notifications do. A proxy, an array, a
+function or a primitive (a missing request included) is `invalid_argument` before any
+trap or getter runs. The own keys, symbols and non-enumerable keys included, must be
+exactly `op`, `handle` and `text`, or exactly `op`, `handle` and `bytes`, checked before
+any member is read: an unknown key, a missing one, or `text` beside `bytes` is
+`invalid_argument`. Members are read once with `[[Get]]`, `op`, then `handle`, then
+`text` or `bytes`, so a getter runs once; one that throws makes the request
+`invalid_argument` and its own exception is discarded. `op` is `"read"` or `"write"`, and
+a read takes `text`, never `bytes`. `handle` is an integral number from 1 to 2^32 - 1;
+whether it names a live handle is native's question. A read's `text` is a boolean. A
+written `text` is a well-formed string whose UTF-16 length is checked against
+`MAX_FILE_WRITE_BYTES` (16 MiB) before it is converted, and its exact UTF-8 length after.
+A written `bytes` is a `Uint8Array`, never a proxy, an `ArrayBuffer` or another typed
+array; past `MAX_FILE_WRITE_BYTES` it is `too_large` before its bytes are copied, and
+the bytes it views when the call is made are copied once, so a later change to the array
+does not reach the file. Over a cap is `too_large`, any other rule `invalid_argument`. A
+refused request reserves nothing and the session goes on; heap exhaustion while decoding
+stops it, as for every service.
+
+**Submission.** An admitted call stores its Promise resolvers under its token and hands
+the validated `dekto_core::files::FileRequest` to the session's `dekto_js::FileHost`,
+which returns at once and never runs JS. With the request goes a `dekto_js::FileReply`,
+an owned endpoint any thread completes once, without waiting for JS, and which wakes JS
+itself. A host that holds `MAX_FILE_CALLS` of the session's calls already hands the
+reply back, and the call throws `busy` holding nothing. `complete` checks the result
+against the call's operation (`FileResult::validate`): a result of another kind (`Kind`)
+or one over `MAX_FILE_READ_BYTES` (`TooLarge`) is returned to the completer as a
+`HostApiReplyError`, and JS sees the call rejected `io_failed`. A reply dropped
+uncompleted rejects `io_failed` too, so a lost endpoint never leaves JS waiting or holds
+a slot for good.
+
+**Settlement** happens in a later native turn, after the current task and its microtasks,
+in the order replies were completed. A call's resolvers are released before its Promise
+settles, so a reaction can call again. A service error rejects with an `Error` whose
+`message` and `code` are own enumerable data properties, built as every service's (the
+rquickjs `message` setter caveat included): `not_found` (an unknown or evicted handle, or
+a file that is gone), `permission_denied` (the handle's rights do not allow the call),
+`not_a_file` (a folder, a special file, or a symlink at a write's name), `too_large` (a
+file over `MAX_FILE_READ_BYTES`, 16 MiB), `invalid_utf8` (a text read of bytes that are
+not UTF-8), `io_failed` (any other OS error; its message names the error kind, such as
+`host API: io_failed (permission denied)`, never the path), `stopped`, `unavailable` and
+the other catalogue codes. Fatal, shutdown and heap exhaustion clear the resolvers and
+close the completion queue without running JS: replies completed later, or not yet
+taken, are dropped.
+
+The `dekto-runner` process runs every call on one worker thread, started with the first
+call any session makes, so no file I/O runs on the JS or main thread (invariant 1). Its
+queue holds at most `MAX_FILE_CALLS` calls per session. The worker resolves a handle in
+the session's handle table, holding the table's lock only to copy the path and check the
+right, never across I/O. A read follows the path to its target and opens it as a regular
+file, refuses it `too_large` by the size its metadata gives before reading anything, and
+bounds the read itself, so a file that grows meanwhile is refused too. A write replaces
+the file atomically in its canonical folder (`dekto_fs::replace_at`): the file's own
+name is never followed, for a writable pick as for a save target, and a failed write
+leaves the old file. Once the new content has taken the name, the write is recorded, so
+a save target becomes readable; a failed flush of the folder after the rename rejects
+`io_failed` and is still recorded. A replaced session's queued calls complete `stopped`,
+and at quit the worker stops: queued and later calls complete `stopped`, and a call
+still running is given one second (`FILES_STOP_WAIT`) before the process ends without
+it. The runner answers no folder listing yet; on a platform without file access it
+completes every call on a live handle `unavailable`. The wire is unchanged: a file call
+emits no batch, op or event.
 
 ## Heap exhaustion
 

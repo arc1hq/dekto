@@ -129,9 +129,9 @@ fn the_window_shares_the_file_table_its_runner_session_keeps() -> TestResult {
         .borrow()
         .files
         .clone();
-    // The runner session's table, this clone and the window's: picks are admitted to the
-    // table the runner can read.
-    assert_eq!(Arc::strong_count(&files), 3);
+    // The runner session's table, its file worker's, this clone and the window's: picks
+    // are admitted to the table the runner reads and writes through.
+    assert_eq!(Arc::strong_count(&files), 4);
     assert_eq!(stage.quit(), Outcome::Success);
     Ok(())
 }

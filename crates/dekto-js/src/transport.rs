@@ -40,6 +40,8 @@ pub(super) struct Inbox {
     pub(super) notification_replies: Arc<crate::notification::ReplyLane>,
     /// Clicks on the app's notifications, which any thread posts.
     pub(super) notification_responses: Arc<crate::notification::ResponseLane>,
+    /// File call completions, which any thread completes.
+    pub(super) files: Arc<crate::files::ReplyLane>,
 }
 
 /// Most roots whose latest environment the lane keeps at once (MW-1): room for every open
@@ -538,6 +540,7 @@ impl Inbox {
             http: Arc::default(),
             notification_replies: Arc::default(),
             notification_responses: Arc::default(),
+            files: Arc::default(),
         }
     }
 
@@ -555,6 +558,7 @@ impl Inbox {
             http: Arc::default(),
             notification_replies: Arc::default(),
             notification_responses: Arc::default(),
+            files: Arc::default(),
         }
     }
 
@@ -596,10 +600,10 @@ impl Inbox {
         Ok(self.log.lock().map_err(|_| Error::Thread)?.pop())
     }
 
-    /// Ends delivery of the environment, the update status, module replies and events and
-    /// HTTP completions, which no fatal, shutdown or ended runtime takes any more: an emit
-    /// after it is refused as no session at once, and a completion is dropped, before JS
-    /// has stopped.
+    /// Ends delivery of the environment, the update status, module replies and events,
+    /// HTTP, notification and file completions and notification clicks, which no fatal,
+    /// shutdown or ended runtime takes any more: an emit after it is refused as no session
+    /// at once, and a completion is dropped, before JS has stopped.
     pub(super) fn close_deliveries(&self) {
         self.environment.close();
         self.updates.close();
@@ -607,6 +611,7 @@ impl Inbox {
         self.http.close();
         self.notification_replies.close();
         self.notification_responses.close();
+        self.files.close();
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
@@ -620,6 +625,7 @@ impl Inbox {
             || self.http.ready()
             || self.notification_replies.ready()
             || self.notification_responses.ready()
+            || self.files.ready()
         {
             return Ok(false);
         }
@@ -876,6 +882,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.http.connect(&sender);
     inbox.notification_replies.connect(&sender);
     inbox.notification_responses.connect(&sender);
+    inbox.files.connect(&sender);
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();

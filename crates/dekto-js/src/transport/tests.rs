@@ -143,6 +143,7 @@ fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::e
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
         http: crate::NativeHttp::default(),
+        files: crate::NativeFiles::default(),
         storage: crate::Options::memory_storage(),
     };
     let handle = spawn(options, move |output| {
@@ -215,4 +216,25 @@ fn a_poisoned_reply_slot_fails_each_operation_on_that_lock_with_thread_but_clear
     assert!(matches!(slot.reserve(id, false), Err(Error::Thread)));
     // Closing skips the poisoned slot instead of failing.
     slot.clear();
+}
+
+#[test]
+fn a_file_completion_keeps_js_awake_until_deliveries_close()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::files::{CallId, FileReply};
+    use dekto_core::files::{FileOperation, FileResult};
+
+    let inbox = Inbox::new(1);
+    let reply = |id| FileReply::new(inbox.files.clone(), id, &FileOperation::ReadText);
+    reply(CallId::FIRST).complete(Ok(FileResult::Text("a".into())))?;
+    // A completion waiting for JS keeps it from parking.
+    assert!(!inbox.park()?);
+    assert!(inbox.files.take().is_some());
+    inbox.close_deliveries();
+    let later = CallId::FIRST.next().ok_or("no second call")?;
+    reply(later).complete(Ok(FileResult::Text("b".into())))?;
+    // Once deliveries close, a completion is dropped and leaves JS free to park.
+    assert!(inbox.files.take().is_none());
+    assert!(inbox.park()?);
+    Ok(())
 }

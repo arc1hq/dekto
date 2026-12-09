@@ -2,6 +2,7 @@
 //! owns it; its JS thread holds only the latches and the reporter in [`Outputs`].
 use crate::{
     Outcome,
+    files::{AppFiles, SessionFiles},
     modules::Running,
     net::{AppNet, SessionHttp},
     notice::HeldNotice,
@@ -51,6 +52,9 @@ pub(crate) struct Settings {
     /// The HTTP client behind `fetch`, which every session submits to through an owner of
     /// its own and none ends.
     pub(crate) net: Rc<AppNet>,
+    /// The worker behind `__dekto.files`, which every session queues on through a host of
+    /// its own and none ends.
+    pub(crate) files: Rc<AppFiles>,
 }
 
 /// What a session's JS thread starts from, apart from the window's side of it.
@@ -90,6 +94,9 @@ pub(crate) struct Session {
     /// The session's file handles, one table per session: its window admits drops and
     /// panel choices to it, and native empties it when the session ends.
     pub(crate) files: dekto_core::files::SharedGrants,
+    /// The session's file calls over [`Session::files`], closed in the turn that ends or
+    /// replaces the session, whether or not its JS thread ever ends.
+    file_calls: SessionFiles,
     /// The newest environment sample taken before the engine was attached.
     retained: Option<EnvironmentSnapshot>,
 }
@@ -102,6 +109,7 @@ impl Session {
         settings: &Settings,
         measurement: Option<Timings>,
     ) -> Self {
+        let files = dekto_core::files::SharedGrants::default();
         Self {
             phase: Phase::Starting,
             outputs: Outputs {
@@ -120,7 +128,8 @@ impl Session {
             modules: settings.modules.native(),
             storage: settings.storage.handle(),
             http: settings.net.session(),
-            files: dekto_core::files::SharedGrants::default(),
+            files: files.clone(),
+            file_calls: settings.files.session(files),
             retained: None,
         }
     }
@@ -167,6 +176,7 @@ impl Session {
             updates,
             modules: self.modules.clone(),
             http: self.http.native(),
+            files: self.file_calls.native(),
             storage: self.storage.clone(),
         };
         self.start(options, renderer);
@@ -342,6 +352,7 @@ impl Session {
                 // Here, not when the JS thread ends, which it may never do; after the
                 // shutdown, which closed its lane, so no reply the close drops reaches JS.
                 self.http.close();
+                self.file_calls.close();
                 Some(Retired {
                     runtime: live.runtime,
                     reporter: self.outputs.reporter.clone(),
@@ -381,6 +392,7 @@ impl Session {
                 // the shutdown, which closed its lane, so no reply the close drops reaches
                 // JS.
                 self.http.close();
+                self.file_calls.close();
                 if let Err(error) = runtime.join() {
                     outputs.failed.store(true, Ordering::Release);
                     outputs

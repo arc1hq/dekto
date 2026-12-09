@@ -18,6 +18,7 @@ fn options(source: &str) -> Options {
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
         http: crate::NativeHttp::default(),
+        files: crate::NativeFiles::default(),
         storage: Options::memory_storage(),
     }
 }
@@ -388,6 +389,7 @@ mod delivery;
 mod dialogs;
 mod encode_own;
 mod environment;
+mod files;
 mod flex_lines;
 mod flex_wrap;
 mod font_family;

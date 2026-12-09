@@ -2,6 +2,7 @@
 mod args;
 mod dev;
 mod entry;
+mod files;
 mod modules;
 mod net;
 mod notice;

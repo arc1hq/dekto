@@ -1,6 +1,7 @@
 //! Dedicated JavaScript thread with engine-independent, owned native transport.
 mod decode;
 mod encode;
+mod files;
 mod properties;
 mod scheduler;
 use scheduler::{Scheduler, Source};
@@ -22,6 +23,7 @@ mod watchdog;
 mod web;
 use dekto_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
+pub use files::{FileBusy, FileError, FileHost, FileReply, NativeFiles};
 use host::{deliver, install};
 pub use http::{HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
 pub use log::{
@@ -76,7 +78,9 @@ use watchdog::Watchdog;
 /// notifications) lands under this one number: version 9 also has
 /// `__dekto.notifications` and `__dekto.listenNotifications` (NTF-1), up to
 /// `MAX_PENDING_NOTIFICATION_REQUESTS` notification calls in flight per session and the
-/// clicks native posts through [`Handle::notification_responses`].
+/// clicks native posts through [`Handle::notification_responses`]; and `__dekto.files`
+/// (DLG-1), up to `MAX_FILE_CALLS` reads and whole-file replaces in flight per session on
+/// handles the person picked, saved to or dropped, through [`Options::files`].
 pub const HOST_INTERFACE_VERSION: u32 = 9;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
@@ -144,6 +148,9 @@ pub struct Options {
     /// The HTTP client app `fetch` submits to; the default has none, and every request is
     /// refused `unavailable`.
     pub http: NativeHttp,
+    /// The file worker `__dekto.files` submits to, holding the session's handle table; the
+    /// default has none, and every call is refused `unavailable`.
+    pub files: NativeFiles,
     /// The app's key-value store, which `__dekto.storage` reads and changes; the runner
     /// passes one handle to every session of the process. [`Options::memory_storage`] gives
     /// one for a run that cannot persist.

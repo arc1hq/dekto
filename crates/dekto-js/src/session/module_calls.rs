@@ -74,9 +74,10 @@ impl CallError {
 
 /// The Promise resolvers of the calls in flight, keyed by token `K`; they never leave the
 /// JS thread. A call is in flight from admission until JS takes its reply, so the count
-/// here is what [`MAX_PENDING_CALLS`] bounds for module calls, and
+/// here is what [`MAX_PENDING_CALLS`] bounds for module calls,
 /// [`MAX_PENDING_NOTIFICATION_REQUESTS`](dekto_core::MAX_PENDING_NOTIFICATION_REQUESTS)
-/// for notification calls.
+/// for notification calls, and [`MAX_FILE_CALLS`](dekto_core::files::MAX_FILE_CALLS) for
+/// file calls.
 pub(super) struct CallResolvers<K>(std::cell::RefCell<HashMap<K, PromiseResolvers>>);
 
 impl<K> Default for CallResolvers<K> {
