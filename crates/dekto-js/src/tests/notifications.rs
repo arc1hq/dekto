@@ -335,6 +335,9 @@ fn the_click_lane_is_bounded_and_delivers_in_order() -> TestResult {
             let _ = blocked.lock().map(|receiver| receiver.recv());
         }
     })?;
+    // Bound after `running`, so a failing assertion drops it first: the held JS
+    // thread is released before dropping `running` joins it.
+    let release = resume;
     loop {
         if let Output::Console { text, .. } = receiver.recv_timeout(Duration::from_secs(10))?
             && text == "blocked"
@@ -352,7 +355,7 @@ fn the_click_lane_is_bounded_and_delivers_in_order() -> TestResult {
         responses.post(click("over", None)?),
         Err(crate::NotificationResponseError::Full)
     );
-    resume.send(())?;
+    release.send(())?;
     let expected = format!(
         "seen {}",
         (0..MAX_QUEUED_NOTIFICATION_RESPONSES)
@@ -473,6 +476,9 @@ fn fatal_and_shutdown_drop_ready_replies_and_clicks() -> TestResult {
                 let _ = blocked.lock().map(|receiver| receiver.recv());
             }
         })?;
+        // Bound after `running`, so a failing assertion drops it first: the held JS
+        // thread is released before dropping `running` joins it.
+        let release = resume;
         loop {
             if let Output::Console { text, .. } = receiver.recv_timeout(Duration::from_secs(10))?
                 && text == "blocked"
@@ -493,7 +499,7 @@ fn fatal_and_shutdown_drop_ready_replies_and_clicks() -> TestResult {
             responses.post(click("late", None)?),
             Err(crate::NotificationResponseError::NoSession)
         );
-        resume.send(())?;
+        release.send(())?;
         running.join()?;
         let outputs: Vec<_> = receiver.try_iter().collect();
         assert!(!console_text(&outputs).contains(&"BAD"), "{outputs:?}");
