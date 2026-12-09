@@ -11,6 +11,9 @@ publish = false
 [workspace.dependencies]
 # Bounded PNG/JPEG decoding reuses the exact image version already locked by GPUI.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+# dekto-assets checks app font files before CoreText sees them (FONTS-1); this reuses the
+# exact ttf-parser version already locked by GPUI. Members pick the features they need.
+ttf-parser = { version = "=0.25.1", default-features = false }
 # Runner validates the Unix main-thread stack; dekto-fs opens confined files without following symlinks.
 rustix = { version = "=1.1.6", features = ["process", "fs"] }
 # Bounded owned commit transport between JS workers and the UI thread.

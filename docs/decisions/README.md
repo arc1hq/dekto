@@ -32,6 +32,7 @@ records explain why it is that way.
 | [APP-FETCH](APP-FETCH.md)               | Apps get a global `fetch`, served by a second HTTP crate, `dekto-net`         |
 | [RECONCILER-PATCH](RECONCILER-PATCH.md) | dekto-cli patches react-reconciler 0.34.0 so a run of placements is linear    |
 | [MW-1](MW-1.md)                         | Several native windows in one app, as roots of one tree                       |
+| [FONTS-1](FONTS-1.md)                   | Dekto checks app fonts and renames them in memory before CoreText reads them  |
 
 ## Stage IDs cited in code
 
@@ -106,6 +107,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | DP-FIX-4      | [date-picker](../gpui/components/date-picker.md)                                                                                                                                                                |
 | DP-FIX-6      | [date-picker](../gpui/components/date-picker.md)                                                                                                                                                                |
 | DP-FIX-7      | [chevron](../gpui/components/chevron.md), [date-picker](../gpui/components/date-picker.md), [stepper](../gpui/components/stepper.md)                                                                            |
+| FONTS-1       | [ADR FONTS-1](FONTS-1.md)                                                                                                                                                                                       |
 | GALLERY-HEAP  | [host](../host.md)                                                                                                                                                                                              |
 | JSP-1         | [disclosure-group](../gpui/components/disclosure-group.md), [search-field](../gpui/components/search-field.md)                                                                                                  |
 | LAYER-ORDER   | [window](../gpui/components/window.md)                                                                                                                                                                          |

@@ -12,7 +12,11 @@ workspace = true
 # Confined opens and the bounded read, shared with the update store and app storage.
 dekto-fs = { path = "../dekto-fs" }
 image.workspace = true
+# Font face names are a SHA-256 prefix of the face's bytes (FONTS-1).
+sha2.workspace = true
 thiserror.workspace = true
+# Font checks: `variable-fonts` so `fvar` parses, `std` for the parser's error type.
+ttf-parser = { workspace = true, features = ["std", "variable-fonts"] }
 
 [dev-dependencies]
 dekto-fs = { path = "../dekto-fs", features = ["test-support"] }

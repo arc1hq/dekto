@@ -1249,7 +1249,9 @@ version = "0.0.0"
 dependencies = [
  "dekto-fs",
  "image",
+ "sha2",
  "thiserror 2.0.21",
+ "ttf-parser",
 ]
 
 [[package]]

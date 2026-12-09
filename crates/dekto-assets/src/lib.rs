@@ -1,4 +1,5 @@
-//! Synchronous, bounded PNG/JPEG loading without a UI or JavaScript dependency.
+//! Synchronous, bounded PNG/JPEG loading, and TrueType/OpenType face checks ([`fonts`]),
+//! without a UI or JavaScript dependency.
 //!
 //! Call on a background thread. EXIF orientation is ignored. Animated PNG uses only
 //! its default image (the first frame when the default image participates in animation).
@@ -6,6 +7,7 @@
 //! Native roots should be local, trusted directories: filesystem I/O has no deadline.
 
 mod data;
+pub mod fonts;
 mod roots;
 
 use std::io::{Cursor, Read};

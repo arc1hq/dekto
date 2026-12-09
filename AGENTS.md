@@ -40,7 +40,7 @@ crates/dekto-core     node arena, style and prop schema, op protocol, events
 crates/dekto-gpui     the only crate that depends on gpui
 crates/dekto-js       the only crate that depends on rquickjs; owns the JS thread
 crates/dekto-runner   the runner binary; dekto_runner::main(Modules) is the whole entry an app's own runner calls
-crates/dekto-assets   bounded PNG/JPEG loading for image sources; no UI or JS dependency
+crates/dekto-assets   bounded PNG/JPEG and TTF/OTF loading for asset sources; no UI or JS dependency
 crates/dekto-updates  signed update packages, the update store, launch choice and trials; with dekto-net, the only crates that name an HTTP or TLS crate
 crates/dekto-net      the HTTP client behind `fetch`: policy, limits, worker threads and cancellation; no UI or JS dependency; its ureq transport also carries dekto-updates
 crates/dekto-module   the Module trait, values, Context, Emitter and limits for native modules; no engine, GPUI or dekto-core dependency
