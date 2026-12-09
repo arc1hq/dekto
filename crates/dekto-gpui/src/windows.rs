@@ -9,7 +9,9 @@
 //!
 //! Each window has its own [`Surface`] on the session's one `SessionCore`. It never
 //! becomes the app's command target, which stays the main window's, and closing it never
-//! quits ([`crate::application::close_on_window_exit`]).
+//! quits ([`crate::application::close_on_window_exit`]). It samples its own environment
+//! under its root from the moment it opens, through the main window's delivery (mw-7),
+//! and the session posts `window_key` when key status moves between its windows.
 //!
 //! The person closing a window (its close button, Close Window) does not close it while
 //! its session runs JS: the app is asked to (`request_close` on its root) and closes it
@@ -46,6 +48,8 @@ pub(crate) struct SessionWindows {
     /// Opens each platform window: the platform's own ([`platform_open`]), or a stand-in
     /// that refuses, because no test platform can fail to open one.
     pub(crate) opener: Opener,
+    /// The key window ([`Surface::key_changed`]).
+    key: Key,
 }
 
 impl Default for SessionWindows {
@@ -55,6 +59,7 @@ impl Default for SessionWindows {
             pending: Pending::default(),
             readers: None,
             opener: platform_open,
+            key: Key::default(),
         }
     }
 }
@@ -69,6 +74,17 @@ pub(crate) type Opener = fn(WindowOptions, Build<'_>, &mut App) -> bool;
 /// The platform's opener.
 fn platform_open(options: WindowOptions, build: Build<'_>, cx: &mut App) -> bool {
     cx.open_window(options, build).is_ok()
+}
+
+/// Which of the session's windows last became key, and the main window's watch, which
+/// starts when the session opens its first window beside it (mw-7).
+#[derive(Default)]
+struct Key {
+    /// The root of the window that last became key; `None` for the main window, key
+    /// before any window opens beside it. A window that closes stays named here, so the
+    /// next window to become key is announced.
+    root: Option<NodeId>,
+    main_watch: Option<gpui::Subscription>,
 }
 
 /// A window the session opened: its root, the surface that draws it and its platform
@@ -238,6 +254,9 @@ pub(crate) fn settle(main: &Entity<Surface>, cx: &mut App) -> bool {
         return false;
     }
     let pending = core.update(cx, |core, _| std::mem::take(&mut core.windows.pending));
+    if !pending.opens.is_empty() {
+        watch_main_key(main, &core, cx);
+    }
     for root in pending.closes {
         // Forgotten before the platform hears of it, so nothing the close runs can route
         // to the closing surface.
@@ -275,6 +294,7 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
     let name = app_name(cx);
     let (title, _) = declaration(&core.read(cx).tree, root, &name);
     let options = window_options(&spec, title, bounds);
+    let lent = crate::application::environment::lend(main, cx);
     // Taken by the build; back here when the platform never calls it.
     let slice = std::cell::Cell::new(slice);
     let session = core.clone();
@@ -291,6 +311,9 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
                     surface.apply_first(slice, cx);
                 }
                 surface.update_window_declaration(cx);
+                if let Some(lent) = lent {
+                    surface.install_beside(window, cx, lent, titlebar(spec.titlebar));
+                }
                 surface
             })
         }),
@@ -350,6 +373,11 @@ impl Surface {
             });
         })
         .detach();
+        let key = cx.observe_window_activation(window, Self::key_changed);
+        surface.subscriptions = gpui::Subscription::join(
+            std::mem::replace(&mut surface.subscriptions, gpui::Subscription::new(|| {})),
+            key,
+        );
         let registered = SecondaryWindow {
             root,
             surface: cx.weak_entity(),
@@ -372,6 +400,32 @@ impl Surface {
         });
     }
 
+    /// Posts `window_key` on this window's root when the window becomes key and the
+    /// session's key window was another of its windows (mw-7): not when the app comes
+    /// back from another app with this window key, not when a window resigns key, never
+    /// in a session with no window beside its main one, and never once it failed.
+    fn key_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() {
+            return;
+        }
+        let root = self.root;
+        self.core.update(cx, |core, cx| {
+            if core.failed {
+                return;
+            }
+            let previous = core.windows.key.root.replace(root).unwrap_or(core.root);
+            if previous != root {
+                core.post_events(
+                    vec![Event {
+                        node: root,
+                        kind: EventKind::WindowKey,
+                    }],
+                    cx,
+                );
+            }
+        });
+    }
+
     /// Applies `slice`, the opening commit's share for this new window, as every later
     /// commit's share is applied ([`Surface::apply_slice`]), then posts the focus events
     /// it derived.
@@ -384,6 +438,25 @@ impl Surface {
         });
         debug_assert!(composing.is_none(), "a new window has no composition");
         self.deliver_deferred(cx);
+    }
+}
+
+/// Watches the main window `main` of the session `core` become key, from the first time
+/// the session opens a window beside it: until then key status cannot move between the
+/// session's windows.
+fn watch_main_key(main: &Entity<Surface>, core: &Entity<SessionCore>, cx: &mut App) {
+    if core.read(cx).windows.key.main_watch.is_some() {
+        return;
+    }
+    let window = main.read(cx).window;
+    let watch = window.update(cx, |_, window, cx| {
+        main.update(cx, |_, cx| {
+            cx.observe_window_activation(window, Surface::key_changed)
+        })
+    });
+    // A main window already gone has no key status left to watch.
+    if let Ok(watch) = watch {
+        core.update(cx, |core, _| core.windows.key.main_watch = Some(watch));
     }
 }
 

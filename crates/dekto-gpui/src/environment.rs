@@ -1,9 +1,9 @@
 //! Constant-space native environment sampling, independent of rendering and JS.
 use crate::application::Surface;
 use dekto_core::{EnvironmentError, EnvironmentSnapshot, Locale, NodeId, WindowDimensions};
-use gpui::{Context, Window, WindowAppearance};
+use gpui::{AnyWindowHandle, App, Context, Entity, WeakEntity, Window, WindowAppearance};
 use std::{
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -165,14 +165,18 @@ pub(crate) struct Controller {
     titlebar: crate::Titlebar,
     callback: Rc<dyn Fn(EnvironmentSnapshot)>,
     diagnostic: Rc<dyn Fn(EnvironmentError)>,
+    /// The main window's callback, for a window beside it that borrows its delivery: once
+    /// it is gone, the session's delivery has ended and this window's ends too (mw-7).
+    lender: Option<Weak<dyn Fn(EnvironmentSnapshot)>>,
     timer: Option<gpui::Task<()>>,
     armed: Option<Instant>,
     /// The fallback last reported, so an unchanged one is reported once.
     reported: Option<crate::locale::Fallback>,
     /// The system time zone the published locale was read under.
     time_zone: String,
-    /// Re-reads the locale and time zone when the window becomes active.
-    _locale_watch: Option<gpui::Subscription>,
+    /// Re-reads the locale and time zone when the window becomes active: the main
+    /// window itself, for its session; a window beside it, by asking the main window.
+    locale_watch: Option<gpui::Subscription>,
     _subscriptions: [gpui::Subscription; 3],
 }
 
@@ -224,6 +228,53 @@ impl FirstSample {
     }
 }
 
+/// A window the session opened beside its main window, as its environment reaches it.
+struct Beside {
+    surface: WeakEntity<Surface>,
+    window: AnyWindowHandle,
+}
+
+/// Where a window's snapshots and diagnostics go.
+struct Delivery {
+    callback: Rc<dyn Fn(EnvironmentSnapshot)>,
+    diagnostic: Rc<dyn Fn(EnvironmentError)>,
+    /// What a window beside the main window borrows from it; `None` for the main window.
+    lender: Option<Lender>,
+}
+
+/// The main window a window beside it borrows its delivery and locale from.
+struct Lender {
+    callback: Weak<dyn Fn(EnvironmentSnapshot)>,
+    main: WeakEntity<Surface>,
+}
+
+/// What a session's main window lends a window the session opens beside it (mw-7): its
+/// delivery, held weakly so it ends with the main window's (a closed window, a rejected
+/// batch, an ended or replaced session), and the locale it publishes, captured once for
+/// the session.
+pub(crate) struct Lent {
+    callback: Weak<dyn Fn(EnvironmentSnapshot)>,
+    diagnostic: Weak<dyn Fn(EnvironmentError)>,
+    locale: Arc<Locale>,
+    /// Whether the main window re-reads the locale when it becomes active; then a window
+    /// beside it asks the main window to re-read when it becomes active.
+    live: bool,
+    main: WeakEntity<Surface>,
+}
+
+/// What a window opened beside `main`, a session's main window, borrows of its
+/// environment: `None` while `main` follows none, and then the window follows none either.
+pub(crate) fn lend(main: &Entity<Surface>, cx: &App) -> Option<Lent> {
+    let controller = main.read(cx).environment.as_ref()?;
+    Some(Lent {
+        callback: Rc::downgrade(&controller.callback),
+        diagnostic: Rc::downgrade(&controller.diagnostic),
+        locale: controller.state.locale().clone(),
+        live: controller.locale_watch.is_some(),
+        main: main.downgrade(),
+    })
+}
+
 impl Surface {
     pub(crate) fn install_environment(
         &mut self,
@@ -248,11 +299,93 @@ impl Surface {
         diagnostic: Rc<dyn Fn(EnvironmentError)>,
         first: FirstSample,
     ) -> EnvironmentSnapshot {
+        let delivery = Delivery {
+            callback,
+            diagnostic,
+            lender: None,
+        };
+        self.follow(window, cx, delivery, first)
+    }
+
+    /// Follows this window, which its session opened beside its main window, under its
+    /// own root, with its own revisions and `titlebar`, and publishes its first sample at
+    /// once (mw-7). Called as the window opens, after the commit that opened it applied,
+    /// so JS already keeps a copy for the root. An invalid first sample is reported, and
+    /// the window then follows nothing.
+    pub(crate) fn install_beside(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        lent: Lent,
+        titlebar: crate::Titlebar,
+    ) {
+        let Lent {
+            callback,
+            diagnostic,
+            locale,
+            live,
+            main,
+        } = lent;
+        let lender = Lender {
+            callback: callback.clone(),
+            main,
+        };
+        let delivery = Delivery {
+            callback: Rc::new(move |snapshot| {
+                if let Some(callback) = callback.upgrade() {
+                    callback(snapshot);
+                }
+            }),
+            diagnostic: Rc::new(move |error| {
+                if let Some(diagnostic) = diagnostic.upgrade() {
+                    diagnostic(error);
+                }
+            }),
+            lender: Some(lender),
+        };
+        let appearance = crate::appearance::effective(cx);
+        let now = cx.background_executor().now();
+        let initial = capture(self.root, window, appearance, titlebar, &locale);
+        let state = match State::new(initial, now) {
+            Ok(state) => state,
+            Err(error) => return (delivery.diagnostic)(error),
+        };
+        let first = FirstSample {
+            state,
+            titlebar,
+            locale: NativeLocale {
+                current: crate::locale::Captured {
+                    locale,
+                    // The main window reports the session's locale fallbacks.
+                    fallback: None,
+                },
+                time_zone: String::new(),
+                live,
+            },
+        };
+        let callback = delivery.callback.clone();
+        callback(self.follow(window, cx, delivery, first));
+    }
+
+    /// Follows this window from `first` on, publishing through `delivery`; returns
+    /// `first`'s snapshot.
+    fn follow(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        delivery: Delivery,
+        first: FirstSample,
+    ) -> EnvironmentSnapshot {
         let FirstSample {
             state,
             titlebar,
             locale,
         } = first;
+        let Delivery {
+            callback,
+            diagnostic,
+            lender,
+        } = delivery;
         let initial = state.published.clone();
         debug_assert_eq!(initial.root, self.root);
         if self.renderer.set_locale(&initial.locale) {
@@ -272,20 +405,22 @@ impl Surface {
                 let _ = surface.update(cx, |surface, _| surface.environment = None);
             }
         });
+        let main = lender.as_ref().map(|lender| lender.main.clone());
         let mut controller = Controller {
             state,
             titlebar,
             callback,
             diagnostic,
+            lender: lender.map(|lender| lender.callback),
             timer: None,
             armed: None,
             reported: None,
             time_zone: locale.time_zone,
-            _locale_watch: locale.live.then(|| {
-                // System Settings changes reach an app that is not frontmost, so the
-                // next activation sees them. Observing Foundation's change
-                // notifications directly needs `unsafe`, which this crate may not use.
-                cx.observe_window_activation(window, |surface, window, cx| {
+            // System Settings changes reach an app that is not frontmost, so the next
+            // activation sees them. Observing Foundation's change notifications directly
+            // needs `unsafe`, which this crate may not use.
+            locale_watch: locale.live.then(|| match main {
+                None => cx.observe_window_activation(window, |surface, window, cx| {
                     if window.is_window_active() {
                         surface.locale_sample(
                             crate::locale::current(),
@@ -293,7 +428,23 @@ impl Surface {
                             cx,
                         );
                     }
-                })
+                }),
+                // The main window re-reads for its whole session, this window included,
+                // which is in an update now.
+                Some(main) => cx.observe_window_activation(window, move |_, window, cx| {
+                    if window.is_window_active() {
+                        let main = main.clone();
+                        cx.defer(move |cx| {
+                            let _ = main.update(cx, |main, cx| {
+                                main.locale_sample(
+                                    crate::locale::current(),
+                                    crate::locale::system_time_zone(),
+                                    cx,
+                                );
+                            });
+                        });
+                    }
+                }),
             }),
             _subscriptions: [bounds, appearance, closed],
         };
@@ -349,29 +500,73 @@ impl Surface {
             return;
         };
         controller.report(captured.fallback);
+        self.adopt_locale(captured.locale.clone(), cx);
+        // Every window of the session shows its main window's locale (mw-7).
+        for beside in self.windows_beside(cx) {
+            let _ = beside.surface.update(cx, |surface, cx| {
+                surface.adopt_locale(captured.locale.clone(), cx);
+            });
+        }
+    }
+
+    fn adopt_locale(&mut self, locale: Arc<Locale>, cx: &mut Context<Self>) {
+        let Some(controller) = &mut self.environment else {
+            return;
+        };
         let now = cx.background_executor().now();
-        if let Some(error) = controller.state.replace_locale(captured.locale, now) {
+        if let Some(error) = controller.state.replace_locale(locale, now) {
             (controller.diagnostic)(error);
         }
         self.flush_environment(cx);
     }
 
+    /// The windows the session opened beside this one when this is its main window, else
+    /// none. O(open windows).
+    fn windows_beside(&self, cx: &App) -> Vec<Beside> {
+        let core = self.core.read(cx);
+        if core.root != self.root {
+            return Vec::new();
+        }
+        core.windows
+            .iter()
+            .map(|open| Beside {
+                surface: open.surface.clone(),
+                window: open.window,
+            })
+            .collect()
+    }
+
     /// Samples the window under [`crate::appearance::effective`] and publishes the
     /// sample when it is due.
+    ///
+    /// The appearance is the app's, not one window's: when the main window's sample finds
+    /// it changed, every window beside it samples too (mw-7), so a forced appearance
+    /// reaches each of them in the same turn.
     pub(crate) fn sample_environment(&mut self, window: &Window, cx: &mut Context<Self>) {
         let appearance = crate::appearance::effective(cx);
-        if let Some(controller) = &mut self.environment {
-            let sample = capture(
-                self.root,
-                window,
-                appearance,
-                controller.titlebar,
-                controller.state.locale(),
-            );
-            if let Some(error) = controller.state.sample(sample) {
-                (controller.diagnostic)(error);
+        let Some(controller) = &mut self.environment else {
+            return;
+        };
+        let sample = capture(
+            self.root,
+            window,
+            appearance,
+            controller.titlebar,
+            controller.state.locale(),
+        );
+        let restyled = sample.color_scheme != controller.state.latest.color_scheme;
+        if let Some(error) = controller.state.sample(sample) {
+            (controller.diagnostic)(error);
+        }
+        self.flush_environment(cx);
+        if restyled {
+            for beside in self.windows_beside(cx) {
+                let _ = beside.window.update(cx, |_, window, cx| {
+                    beside
+                        .surface
+                        .update(cx, |surface, cx| surface.sample_environment(window, cx))
+                });
             }
-            self.flush_environment(cx);
         }
     }
 
@@ -379,6 +574,15 @@ impl Surface {
         let Some(controller) = &mut self.environment else {
             return;
         };
+        if controller
+            .lender
+            .as_ref()
+            .is_some_and(|lender| lender.strong_count() == 0)
+        {
+            // The session's delivery ended: this window publishes nothing more.
+            self.environment = None;
+            return;
+        }
         let now = cx.background_executor().now();
         match controller.state.publish(now) {
             Ok(Some(snapshot)) => {
