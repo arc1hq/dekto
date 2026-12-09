@@ -1,8 +1,9 @@
 //! The process's notification centre (ntf-2a): installed at the first call and never at
 //! launch, refusals in order before the system is asked, the process-wide rate buckets
 //! on the executor's clock, second steps taken back to the main thread, clicks bounded
-//! and delivered there, the command-loop arms that queue, run and refuse calls, and the
-//! production platform refusing a test process (ntf-2b).
+//! and delivered there, the command-loop arms that queue, run and refuse calls, the
+//! production platform refusing a test process (ntf-2b), and a `dekto dev` quit removing
+//! delivered notifications (ntf-6).
 use super::session_support::{Stage, first_batch};
 use super::*;
 use crate::notifications::{
@@ -155,21 +156,50 @@ impl Bench {
     }
 
     fn with(fake: Fake, host_api_policy: HostApiPolicy) -> Self {
+        Self::configured(
+            fake,
+            Options {
+                host_api_policy,
+                ..Options::default()
+            },
+        )
+    }
+
+    /// A bench whose quit removes delivered notifications, as `dekto dev`'s does.
+    fn removing_at_quit(fake: Fake) -> Self {
+        Self::configured(
+            fake,
+            Options {
+                remove_delivered_notifications_at_quit: true,
+                ..Options::default()
+            },
+        )
+    }
+
+    fn configured(fake: Fake, options: Options) -> Self {
         let fake = Rc::new(fake);
-        Self::on(Rc::new(FakePlatform(fake.clone())), fake, host_api_policy)
+        Self::on_with(Rc::new(FakePlatform(fake.clone())), fake, options)
     }
 
     /// A bench on `platform`; `fake` records only what `platform` sends it.
     fn on(platform: Rc<dyn Platform>, fake: Rc<Fake>, host_api_policy: HostApiPolicy) -> Self {
+        let options = Options {
+            host_api_policy,
+            ..Options::default()
+        };
+        Self::on_with(platform, fake, options)
+    }
+
+    /// A bench on `platform` with `options`, whose clicks it records.
+    fn on_with(platform: Rc<dyn Platform>, fake: Rc<Fake>, options: Options) -> Self {
         let app = TestAppContext::single();
         let clicks = Arc::<Mutex<Vec<NotificationResponse>>>::default();
         let delivered = clicks.clone();
         let options = Options {
-            host_api_policy,
             notification_responses: NotificationResponses::new(move |response| {
                 delivered.lock().unwrap().push(response);
             }),
-            ..Options::default()
+            ..options
         };
         app.update(|cx| create(platform, &options, cx));
         Self { app, fake, clicks }
@@ -792,6 +822,55 @@ fn removing_delivered_notifications_never_installs_the_centre() {
     ineligible.call(NotificationCommand::Listen);
     ineligible.app.update(|cx| remove_all_delivered(cx));
     assert_eq!(ineligible.fake.take_calls(), [Call::Install]);
+}
+
+/// Quits the app with the process's shutdown hook installed, as the runner installs it,
+/// and returns what the centre had been asked, after the calls taken before, when the
+/// hook ran; the hook may end the process, so nothing after it counts.
+fn quit_with_shutdown_hook(bench: &mut Bench) -> Vec<Call> {
+    let (_commands, receiver) = async_channel::bounded(1);
+    let seen = Rc::new(RefCell::new(None));
+    let hook_saw = seen.clone();
+    let fake = bench.fake.clone();
+    bench.app.update(|cx| {
+        crate::application::install_shutdown(
+            cx,
+            crate::session::Submissions::of(receiver),
+            Rc::new(RefCell::new(Ok(()))),
+            Box::new(move |_| *hook_saw.borrow_mut() = Some(fake.take_calls())),
+        );
+        cx.shutdown();
+    });
+    assert_eq!(bench.fake.take_calls(), [], "nothing after the hook");
+    seen.take().expect("the shutdown hook ran")
+}
+
+#[test]
+fn a_dev_quit_removes_delivered_notifications_before_the_shutdown_hook_once_installed() {
+    let mut installed = Bench::removing_at_quit(Fake::default());
+    installed.call(NotificationCommand::Listen);
+    assert_eq!(installed.fake.take_calls(), [Call::Install]);
+    assert_eq!(quit_with_shutdown_hook(&mut installed), [Call::RemoveAll]);
+
+    // A quit never installs the centre.
+    let mut untouched = Bench::removing_at_quit(Fake::default());
+    assert_eq!(quit_with_shutdown_hook(&mut untouched), []);
+
+    let mut ineligible = Bench::removing_at_quit(Fake {
+        ineligible: true,
+        ..Fake::default()
+    });
+    ineligible.call(NotificationCommand::Listen);
+    assert_eq!(ineligible.fake.take_calls(), [Call::Install]);
+    assert_eq!(quit_with_shutdown_hook(&mut ineligible), []);
+}
+
+#[test]
+fn a_quit_without_the_dev_option_leaves_delivered_notifications() {
+    let mut packaged = Bench::new();
+    packaged.call(NotificationCommand::Listen);
+    assert_eq!(packaged.fake.take_calls(), [Call::Install]);
+    assert_eq!(quit_with_shutdown_hook(&mut packaged), []);
 }
 
 /// Queues `command` through `handle` for a running session.

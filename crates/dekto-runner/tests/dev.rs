@@ -860,7 +860,8 @@ fn outside_a_dot_app_notifications_are_unavailable_and_the_runner_says_why_once(
         said,
         [
             "[notifications] notifications are unavailable: this runner is not inside a .app \
-             with a bundle identifier; package the app (dekto package) to use them"
+             with a bundle identifier; they work in a packaged app (dekto package), and under \
+             dekto dev when package.json sets \"dekto\".app"
         ]
     );
     runner.ended();

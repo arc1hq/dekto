@@ -7,6 +7,7 @@ import {
   runnerArguments,
 } from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
+import { devApp } from "./dev-app.js";
 import { ErrorScreen, screenFailure } from "./error-screen.js";
 import { formatError, formatLines } from "./error-text.js";
 import { isInteractive, listenForKeys } from "./keys.js";
@@ -39,7 +40,9 @@ const END_SIGNALS: readonly EndSignal[] = ["SIGINT", "SIGTERM", "SIGHUP"];
  * Runs the app until its window closes or the command is ended, and resolves to the exit
  * code. By then everything it started is stopped and every bundle it wrote is removed.
  * With `"dekto".native`, the app's module types are written first
- * ({@link moduleTypesOnStart}); a refusal there throws before anything else is done.
+ * ({@link moduleTypesOnStart}); a refusal there throws before anything else is done. On
+ * macOS, an app with an id runs the runner through its dev app ({@link devApp}), which
+ * stays for the next run.
  */
 export async function dev(
   settings: DevSettings,
@@ -152,7 +155,23 @@ export async function dev(
     }
     dispatch(built);
   };
-  const runner = startRunner(runnerPath, runnerArguments(settings), dispatch);
+  // Started through `<Name> Dev.app` for notifications; messages still name the runner's
+  // own path.
+  const launch = devApp({
+    app: settings.app,
+    appId: settings.appId,
+    name: settings.name,
+    title: settings.title,
+    runner: runnerPath,
+    platform: process.platform,
+  });
+  if (launch.warning !== undefined)
+    stderr.write(`${printable(launch.warning)}\n`);
+  const runner = startRunner(
+    launch.executable,
+    runnerArguments(settings),
+    dispatch,
+  );
   const signalListeners = END_SIGNALS.map((signal) => {
     const listener = () => dispatch({ type: "signal", signal });
     process.on(signal, listener);

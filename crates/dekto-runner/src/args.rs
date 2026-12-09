@@ -35,7 +35,12 @@ impl Command {
         if first == "--dev" {
             let flags = Flags::parse(arguments.skip(1), Mode::Dev)?;
             return Ok(Self::Dev(DevArguments {
-                window: flags.window,
+                window: dekto_gpui::Options {
+                    // A click on a notification a dev run left would start the dev app's
+                    // bundle with no arguments, which only prints the usage (ntf-6).
+                    remove_delivered_notifications_at_quit: true,
+                    ..flags.window
+                },
                 app: flags.app,
             }));
         }
@@ -86,7 +91,8 @@ pub struct Arguments {
 /// What `--dev` asks for: the window, and the app the bundles `dekto dev` loads belong to.
 #[derive(Debug)]
 pub struct DevArguments {
-    /// Native window configuration.
+    /// Native window configuration. Its quit removes the app's delivered notifications
+    /// ([`dekto_gpui::Options::remove_delivered_notifications_at_quit`]).
     pub window: dekto_gpui::Options,
     /// `--app`'s id, which `dekto dev` passes from package.json `"dekto".app`; `None` when
     /// it is not given.

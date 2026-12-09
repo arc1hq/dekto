@@ -16,6 +16,8 @@ export type RunnerEvent =
       readonly event: "spawned";
       readonly pid: number;
       readonly args: readonly string[];
+      /** The path the fake was started by, which may be a symbolic link to it. */
+      readonly executable: string;
     }
   | {
       readonly event: "load";
@@ -38,6 +40,9 @@ export type RunnerOrder =
 
 /** The environment variable that names the test's socket. */
 export const SOCKET_VARIABLE = "DEKTO_FAKE_RUNNER_SOCKET";
+
+/** Set by the fake's executable to the path it was started by, its `$0`. */
+const EXECUTABLE_VARIABLE = "DEKTO_FAKE_RUNNER_EXECUTABLE";
 
 /** Set to `manual`, the fake writes and exits only on the test's orders. */
 export const MODE_VARIABLE = "DEKTO_FAKE_RUNNER_MODE";
@@ -65,7 +70,7 @@ export function writeFakeRunner(
       : `export ${MODULE_TYPES_VARIABLE}=${shellQuoted(moduleTypes)}\n`;
   writeFileSync(
     path,
-    `#!/bin/sh\n${variable}exec ${shellQuoted(process.execPath)} ${shellQuoted(script)} "$@"\n`,
+    `#!/bin/sh\n${variable}export ${EXECUTABLE_VARIABLE}="$0"\nexec ${shellQuoted(process.execPath)} ${shellQuoted(script)} "$@"\n`,
   );
   chmodSync(path, 0o755);
   return path;
@@ -131,7 +136,12 @@ function run(socketPath: string, manual: boolean): void {
     if (!ending) end({ event: "eof" });
   });
 
-  tell({ event: "spawned", pid: process.pid, args: process.argv.slice(2) });
+  tell({
+    event: "spawned",
+    pid: process.pid,
+    args: process.argv.slice(2),
+    executable: process.env[EXECUTABLE_VARIABLE] ?? "",
+  });
   if (manual) return;
   // It speaks what this repository's `dekto` needs, read here because Node runs this file
   // on its own and so cannot import the TypeScript helper that reads the same field.

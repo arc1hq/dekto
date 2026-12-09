@@ -80,6 +80,19 @@ fn dev_takes_the_window_s_flags_and_no_others() -> Result<(), UsageError> {
 }
 
 #[test]
+fn only_a_dev_quit_removes_delivered_notifications() -> Result<(), UsageError> {
+    let Command::Dev(dev) = command(&["--dev", "--title", "App"])? else {
+        panic!("--dev was asked for")
+    };
+    assert!(dev.window.remove_delivered_notifications_at_quit);
+    let Command::Run(run) = command(&["app.js", "--title", "App"])? else {
+        panic!("a bundle was given")
+    };
+    assert!(!run.window.remove_delivered_notifications_at_quit);
+    Ok(())
+}
+
+#[test]
 fn version_takes_json_and_nothing_else() {
     assert!(matches!(
         command(&["--version"]),

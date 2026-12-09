@@ -10,34 +10,45 @@ export interface InfoPlist {
   readonly identifier: string;
   /**
    * `CFBundleName` and `CFBundleDisplayName` as written, and decomposed by
-   * {@link executableName}, `CFBundleExecutable`.
+   * {@link executableName}, `CFBundleExecutable` unless {@link InfoPlist.executable} names it.
    */
   readonly name: string;
+  /**
+   * `CFBundleExecutable`, the file name in `Contents/MacOS`, when it is not the name: the
+   * dev app's `dekto-runner`.
+   */
+  readonly executable?: string;
   /** `CFBundleShortVersionString`. */
   readonly version: string;
   /** `CFBundleVersion`. */
   readonly build: string;
-  /** `LSMinimumSystemVersion`: the runner's own minimum macOS. */
-  readonly minimumSystemVersion: string;
+  /**
+   * `LSMinimumSystemVersion`: the runner's own minimum macOS; absent, the key is left out,
+   * as in the dev app, whose runner `dekto dev` starts itself.
+   */
+  readonly minimumSystemVersion?: string;
   /** `CFBundleIconFile`, the icon's name in `Contents/Resources`; absent without an icon. */
   readonly iconFile?: string;
 }
 
 /**
- * The text of the Info.plist that states `plist`, keys in a fixed order; `CFBundleIconFile`
- * comes last, and only with an icon.
+ * The text of the Info.plist that states `plist`, keys in a fixed order;
+ * `LSMinimumSystemVersion` only with a minimum, and `CFBundleIconFile` last, and only with
+ * an icon.
  */
 export function infoPlist(plist: InfoPlist): string {
   const strings: readonly (readonly [string, string])[] = [
     ["CFBundleIdentifier", plist.identifier],
     ["CFBundleName", plist.name],
     ["CFBundleDisplayName", plist.name],
-    ["CFBundleExecutable", executableName(plist.name)],
+    ["CFBundleExecutable", plist.executable ?? executableName(plist.name)],
     ["CFBundlePackageType", "APPL"],
     ["CFBundleInfoDictionaryVersion", "6.0"],
     ["CFBundleShortVersionString", plist.version],
     ["CFBundleVersion", plist.build],
-    ["LSMinimumSystemVersion", plist.minimumSystemVersion],
+    ...(plist.minimumSystemVersion === undefined
+      ? []
+      : [["LSMinimumSystemVersion", plist.minimumSystemVersion] as const]),
   ];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

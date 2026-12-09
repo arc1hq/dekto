@@ -2,6 +2,7 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -517,6 +518,59 @@ console.log("second", boom);
     await run.printed("Reloaded");
     expect(run.output.split("Runner modules:")).toHaveLength(2);
     expect(run.output).toContain("Runner modules: greeting 1, ticker 1.\n");
+  });
+
+  describe("the dev app", () => {
+    const NOTES = JSON.stringify({
+      dekto: { app: "com.example.notes", name: "Notes" },
+    });
+    const BUNDLE = "node_modules/.cache/dekto/dev-app.noindex/Notes Dev.app";
+
+    test("an app with an id starts the runner through it, with the same arguments", async ({
+      skip,
+    }) => {
+      skip(process.platform !== "darwin", "the dev app is a macOS app");
+      const run = await start({
+        files: { [ENTRY]: 'console.log("app");', "package.json": NOTES },
+      });
+      const spawned = await run.event("spawned");
+      expect(spawned.executable).toBe(
+        join(run.app, BUNDLE, "Contents/MacOS/dekto-runner"),
+      );
+      expect(spawned.args).toEqual(["--dev", "--app", "com.example.notes"]);
+      expect(readlinkSync(spawned.executable)).toBe(cli.fakeRunner);
+      await run.printed(`Loaded ${ENTRY}.`);
+      expect(run.errorOutput).toBe("");
+    });
+
+    test("an app without an id starts the runner itself", async () => {
+      const run = await start({ files: { [ENTRY]: 'console.log("app");' } });
+      expect((await run.event("spawned")).executable).toBe(cli.fakeRunner);
+      await run.printed(`Loaded ${ENTRY}.`);
+      expect(
+        existsSync(join(run.app, "node_modules/.cache/dekto/dev-app.noindex")),
+      ).toBe(false);
+    });
+
+    test("one dekto did not make is left alone, and the runner starts bare after one warning", async ({
+      skip,
+    }) => {
+      skip(process.platform !== "darwin", "the dev app is a macOS app");
+      const plist = `${BUNDLE}/Contents/Info.plist`;
+      const run = await start({
+        files: {
+          [ENTRY]: 'console.log("app");',
+          "package.json": NOTES,
+          [plist]: "mine",
+        },
+      });
+      expect((await run.event("spawned")).executable).toBe(cli.fakeRunner);
+      await run.printed(`Loaded ${ENTRY}.`);
+      expect(run.errorOutput).toBe(
+        `Notifications are unavailable in this run: ${join(run.app, BUNDLE)} is not a dev app dekto made; remove it to let dekto make it again.\n`,
+      );
+      expect(readFileSync(join(run.app, plist), "utf8")).toBe("mine");
+    });
   });
 
   test("console text, diagnostics and unknown lines reach the terminal", async () => {

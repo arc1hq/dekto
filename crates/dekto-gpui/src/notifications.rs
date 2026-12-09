@@ -217,6 +217,8 @@ pub(crate) struct Notifications {
     epoch: Instant,
     follow_ups: FollowUps,
     responses: Responses,
+    /// [`crate::Options::remove_delivered_notifications_at_quit`].
+    remove_at_quit: bool,
     /// Take second steps and clicks off their queues for as long as the slot exists.
     _follow_up: gpui::Task<()>,
     _delivery: gpui::Task<()>,
@@ -252,6 +254,7 @@ pub(crate) fn create(platform: Rc<dyn Platform>, options: &crate::Options, cx: &
         epoch,
         follow_ups: FollowUps(follow_ups),
         responses: Responses(clicks),
+        remove_at_quit: options.remove_delivered_notifications_at_quit,
         _follow_up: follow_up,
         _delivery: delivery,
     });
@@ -458,15 +461,20 @@ impl FollowUps {
     }
 }
 
+/// The app is quitting: removes its delivered notifications if the process's options
+/// ask for that ([`crate::Options::remove_delivered_notifications_at_quit`]); a process
+/// with no slot removes nothing.
+pub(crate) fn at_quit(cx: &gpui::App) {
+    if cx
+        .try_global::<Notifications>()
+        .is_some_and(|slot| slot.remove_at_quit)
+    {
+        remove_all_delivered(cx);
+    }
+}
+
 /// Removes this app's delivered notifications if this process installed the centre,
 /// never installing it (the end of a `dekto dev` run, ntf-6).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the dev quit calls it in ntf-6; until then only tests do"
-    )
-)]
 pub(crate) fn remove_all_delivered(cx: &gpui::App) {
     if let Some(Installation::Installed(centre)) = cx
         .try_global::<Notifications>()

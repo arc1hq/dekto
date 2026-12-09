@@ -69,6 +69,31 @@ test("CFBundleExecutable is the name decomposed (NFD), and CFBundleName and CFBu
   );
 });
 
+test("an executable that is not the name, and no minimum macOS, as the dev app has", () => {
+  const text = infoPlist({
+    identifier: NOTES.identifier,
+    name: "Notes Dev",
+    executable: "dekto-runner",
+    version: NOTES.version,
+    build: NOTES.build,
+  });
+  expect(text).toContain(
+    "\t<key>CFBundleExecutable</key>\n\t<string>dekto-runner</string>\n",
+  );
+  expect(text).not.toContain("LSMinimumSystemVersion");
+  expect(text).toBe(
+    infoPlist({ ...NOTES, name: "Notes Dev" })
+      .replace(
+        "<string>Notes Dev</string>\n\t<key>CFBundlePackageType",
+        "<string>dekto-runner</string>\n\t<key>CFBundlePackageType",
+      )
+      .replace(
+        "\t<key>LSMinimumSystemVersion</key>\n\t<string>11.0</string>\n",
+        "",
+      ),
+  );
+});
+
 test("plutil accepts it, and reads back every value", ({ skip }) => {
   skip(process.platform !== "darwin", "plutil is part of macOS only");
   const path = join(temporaryDirectory(), "Info.plist");

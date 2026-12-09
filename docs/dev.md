@@ -304,6 +304,48 @@ not print it again. A runner with no module, or with `modules` in a shape the co
 read, gets no such line, so a plain app's output is unchanged. The names follow the module name
 rule ([native-modules.md](native-modules.md#names)), so they carry no control characters.
 
+## Notifications under dekto dev
+
+macOS gives notifications only to a process inside a `.app` with a bundle identifier. A bare
+runner has none: every `Notifications` call answers `unavailable`, and the runner prints one
+`[notifications]` line the first time.
+
+On macOS, an app with `"dekto".app` gets a dev app, and the command starts the runner through
+it: `<app>/node_modules/.cache/dekto/dev-app.noindex/<Name> Dev.app`. It holds two things:
+
+- `Contents/Info.plist`, with `CFBundleIdentifier` `<app id>.dev`, `CFBundleName` and
+  `CFBundleDisplayName` `<Name> Dev`, and `CFBundleExecutable` `dekto-runner`;
+- `Contents/MacOS/dekto-runner`, a symbolic link to the runner. Nothing is copied or signed,
+  so a rebuilt runner is used at once.
+
+`<Name>` is `"dekto".name`, else the window title (a `--title` flag's too), else the app id:
+the first for which `<Name> Dev` follows `dekto package`'s name rule
+([packaging.md](packaging.md#what-it-reads)). `.noindex` keeps Spotlight from offering it as
+an app.
+
+The runner gets the same arguments, input and output as without the dev app. The Dock and the
+app menu call it `<Name> Dev`, with a generic icon. The notification permission belongs to
+`<app id>.dev`, apart from the packaged app's `<app id>`, as dev storage is apart.
+
+The dev app stays between runs, so macOS sees one app, not one per run. Each start uses it
+as it is when it is current, and makes it again when its Info.plist or its link differs, as
+after another runner. Another name makes another dev app beside it. In that folder the
+command never follows, reads past the size it expects or replaces anything that is not exactly
+what it makes. In these cases it starts the bare runner after one line on stderr,
+`Notifications are unavailable in this run: <why>.`:
+
+- something else is there;
+- the folder cannot be written;
+- the app id is longer than 249 characters, so `<app id>.dev` is no app id;
+- none of the three names fits the name rule.
+
+Off macOS, and without `"dekto".app`, nothing changes.
+
+A runner started with `--dev` removes the app's delivered notifications from Notification
+Center when it quits, if it installed the notification centre. A click on a dev notification
+left behind would start the dev app with no arguments, and the runner would print its usage
+and exit with 2. A runner that is killed removes nothing.
+
 ## The app's own runner
 
 An app with native modules runs its own runner: Dekto's runner with the app's modules

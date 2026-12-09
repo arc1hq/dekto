@@ -14,7 +14,8 @@ use std::{
 /// What a process says, once, the first time a call finds notifications unavailable: why,
 /// and what to do about it.
 pub(crate) const UNAVAILABLE: &str = "notifications are unavailable: this runner is not \
-     inside a .app with a bundle identifier; package the app (dekto package) to use them";
+     inside a .app with a bundle identifier; they work in a packaged app (dekto package), and \
+     under dekto dev when package.json sets \"dekto\".app";
 
 /// Receives the text of the `[notifications]` line, without the prefix: [`stderr`] outside
 /// tests. Called on whichever thread completed the call: the main thread or one of the

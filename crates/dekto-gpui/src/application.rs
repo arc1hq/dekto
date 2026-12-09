@@ -1695,7 +1695,9 @@ pub(crate) fn install_shutdown(
     shutdown: crate::Shutdown,
 ) {
     let mut shutdown = Some(shutdown);
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
+        // Before the hook, which may end the process (ntf-6).
+        crate::notifications::at_quit(cx);
         submissions.end();
         let callback = shutdown.take();
         let outcome = result.replace(Ok(()));

@@ -124,6 +124,13 @@ pub struct Options {
     /// Where clicks on the app's notifications go, whichever session posted them; the
     /// default drops them.
     pub notification_responses: crate::NotificationResponses,
+    /// Whether the app's quit removes its delivered notifications from Notification
+    /// Center, only if this process installed the notification centre (a quit never
+    /// installs it), and before the shutdown hook ([`RunHooks::shutdown`],
+    /// [`ProcessHooks::shutdown`]) runs, which may end the process. For `dekto dev`, whose
+    /// notifications a click cannot bring back to the run that posted them. Off by
+    /// default; a process without a shutdown hook removes nothing.
+    pub remove_delivered_notifications_at_quit: bool,
 }
 
 impl Options {
@@ -193,6 +200,7 @@ impl Default for Options {
             min_height: None,
             background: None,
             notification_responses: crate::NotificationResponses::default(),
+            remove_delivered_notifications_at_quit: false,
         }
     }
 }
