@@ -206,21 +206,38 @@ after a stop. Neither waits on JS.
   `[runner] render: status item 0: …`, and a packaged or plain runner as
   `[warn] render: …` on stderr.
 
+## Limits
+
+The declaration's limits (4 items, 256 menu entries, depth 4, text and path bytes) are
+dekto-core's and are in [protocol](../../protocol.md#status-items). Native adds these:
+
+| Constant                    | Where                   | Value   | Bounds                                               |
+| --------------------------- | ----------------------- | ------- | ---------------------------------------------------- |
+| `STATUS_SYNC_INTERVAL`      | `status_item.rs`        | 100 ms  | the shortest time between two syncs of one session   |
+| `STATUS_SELECTION_QUEUE`    | `status_item.rs`        | 16      | choices waiting for delivery; a full queue drops one |
+| `STATUS_ICON_WAIT`          | `status_item/icons.rs`  | 250 ms  | how long a sync waits for the icon loads it started  |
+| `STATUS_ICON_CACHE`         | `status_item/icons.rs`  | 8       | icon paths a session keeps, failures included        |
+| `STATUS_ICON_REPORTS`       | `status_item/icons.rs`  | 16      | failing icon sources a session reports               |
+| `STATUS_ICON_POINTS`        | `status_item/native.rs` | 18      | the height an icon is drawn at, in points            |
+| `MAX_STATUS_ICON_BYTES`     | dekto-assets            | 256 KiB | an icon PNG's encoded size                           |
+| `MAX_STATUS_ICON_DIMENSION` | dekto-assets            | 256     | an icon's width and height in pixels                 |
+| `MAX_STATUS_ICON_ASPECT`    | dekto-assets            | 4       | an icon's width as a multiple of its height          |
+
 ## Lifetime
 
 The items belong to the process (`StatusBar` is created once, in `run_process`); each
 sync records the session whose declaration is installed, by its main surface's entity id.
 
-| When                                                                                 | What shows                                                                                                                                                                                                                       | Whose JS gets choices                   |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| Launch                                                                               | Nothing until a commit declares items                                                                                                                                                                                            | —                                       |
-| A commit changes the declaration                                                     | The same items, updated in place within `STATUS_SYNC_INTERVAL`; new ones after the others, removed ones from the end                                                                                                             | the running session                     |
-| A session ends (a `dekto dev` reload, an update applied now, the dev error screen)   | `Surface::end_session` calls `status_item::end`, so the bar forgets it as the declarer, and drops its armed sync. The items stay, inert: their commands post and activate nothing; `open` and `quit` still work                  | nobody, until a session takes them over |
-| The new session's first applied batch                                                | It takes the items over, whether or not the batch changes the declaration: the sync shows its declaration on the same native items, so nothing flickers and a ⌘-dragged position survives. Items it does not declare are removed | the new session                         |
-| A held session shown without a commit (an alert, a file panel, the 2 s `HOLD` bound) | The old items, inert; nothing is taken over until the session's first commit                                                                                                                                                     | nobody                                  |
-| The dev error screen                                                                 | Its first batch declares nothing, so its takeover removes every item                                                                                                                                                             | —                                       |
-| The app stops because of an error (`Surface::show_stopped`)                          | Every item keeps its chrome and its menu becomes the stopped menu ([below](#stopped-menu))                                                                                                                                       | nobody (the runner's failure latch)     |
-| Quit                                                                                 | The items go with the process; nothing waits on JS                                                                                                                                                                               | —                                       |
+| When                                                                                 | What shows                                                                                                                                                                                                                                             | Whose JS gets choices                   |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| Launch                                                                               | Nothing until a commit declares items                                                                                                                                                                                                                  | —                                       |
+| A commit changes the declaration                                                     | The same items, updated in place within `STATUS_SYNC_INTERVAL`; new ones after the others, removed ones from the end                                                                                                                                   | the running session                     |
+| A session ends (a `dekto dev` reload, an update applied now, the dev error screen)   | `Surface::end_session` calls `status_item::end`, so the bar forgets it as the declarer, and drops its armed sync. The items stay, inert: their commands post and activate nothing; `open` and `quit` still work                                        | nobody, until a session takes them over |
+| The new session's first applied batch                                                | It takes the items over, whether or not the batch changes the declaration: the sync shows its declaration on the same native items, so nothing flickers and the person's ⌘-drag placement is not reset by Dekto. Items it does not declare are removed | the new session                         |
+| A held session shown without a commit (an alert, a file panel, the 2 s `HOLD` bound) | The old items, inert; nothing is taken over until the session's first commit                                                                                                                                                                           | nobody                                  |
+| The dev error screen                                                                 | Its first batch declares nothing, so its takeover removes every item                                                                                                                                                                                   | —                                       |
+| The app stops because of an error (`Surface::show_stopped`)                          | Every item keeps its chrome and its menu becomes the stopped menu ([below](#stopped-menu))                                                                                                                                                             | nobody (the runner's failure latch)     |
+| Quit                                                                                 | The items go with the process; nothing waits on JS                                                                                                                                                                                                     | —                                       |
 
 Takeover is `SessionCore::status_items_committed`: a session's first commit arms a sync
 when the bar shows items it did not declare (`status_item::inherited`). The sync runs

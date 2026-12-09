@@ -446,8 +446,8 @@ Children of a `<StatusItem>` are ignored; a development build warns once per ite
 The items belong to the app's process, not to one bundle. A `dekto dev` reload or an
 update applied now keeps them on screen, inert, until the new bundle's first commit:
 until then their commands do nothing, while Open and Quit still work. The new bundle
-then shows its own items in the same places, so nothing flickers and a position the
-person chose by ⌘-dragging is kept; items it does not declare go away. The `dekto dev`
+then shows its own items on the same native items, which are updated in place rather
+than removed and added again, so nothing flickers; items it does not declare go away. The `dekto dev`
 error screen removes them. After an uncaught error stops the app, every item keeps its
 icon and title, and its menu becomes "This app stopped because of an error.", "Open
 _App_" and "Quit _App_".
