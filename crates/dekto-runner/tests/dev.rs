@@ -829,3 +829,40 @@ fn a_second_process_reads_a_snapshot_and_keeps_its_changes_in_memory() -> TestRe
     last.quit();
     Ok(())
 }
+
+/// Makes every notification call at once and logs their answers in call order.
+const NOTIFY: &str = "const ask=(request)=>__dekto.notifications(request)
+    .then((value)=>'resolved '+value,(error)=>'code '+error.code);
+  Promise.all([ask({op:'listen'}),ask({op:'get_permission'}),ask({op:'request_permission'}),
+    ask({op:'post',title:'T'})]).then((answers)=>console.log(answers.join(', ')));";
+
+/// What [`NOTIFY`] logs where notifications are unavailable.
+const UNAVAILABLE: &str =
+    "resolved undefined, resolved unavailable, code unavailable, code unavailable";
+
+/// The bare runner is no `.app`, so the eligibility guard keeps it away from the system's
+/// notification centre, whose use outside one aborts the process: it answers, says why
+/// once for the whole process, and ends in order.
+#[test]
+fn outside_a_dot_app_notifications_are_unavailable_and_the_runner_says_why_once() -> TestResult {
+    let mut runner = Runner::start(&[])?;
+    runner.load(1, NOTIFY);
+    assert_eq!(runner.logged(1), UNAVAILABLE);
+    runner.load(2, NOTIFY);
+    assert_eq!(runner.logged(2), UNAVAILABLE);
+    let printed = runner.quit_printing();
+    let said: Vec<&str> = printed
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("[notifications]"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "[notifications] notifications are unavailable: this runner is not inside a .app \
+             with a bundle identifier; package the app (dekto package) to use them"
+        ]
+    );
+    runner.ended();
+    Ok(())
+}

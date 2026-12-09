@@ -6,6 +6,7 @@ use crate::{
     modules::Running,
     net::{AppNet, SessionHttp},
     notice::HeldNotice,
+    notifications::AppNotifications,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
     storage::AppStorage,
     timings::Timings,
@@ -55,6 +56,9 @@ pub(crate) struct Settings {
     /// The worker behind `__dekto.files`, which every session queues on through a host of
     /// its own and none ends.
     pub(crate) files: Rc<AppFiles>,
+    /// Where clicks on the app's notifications go, whichever session posted them, and
+    /// whether the process said notifications are unavailable here.
+    pub(crate) notifications: Arc<AppNotifications>,
 }
 
 /// What a session's JS thread starts from, apart from the window's side of it.
@@ -121,6 +125,7 @@ impl Session {
                 development: settings.development,
                 announces: settings.scope == Scope::Single,
                 held: None,
+                notifications: settings.notifications.clone(),
             },
             overflow: Overflow::default(),
             spawn: settings.spawn.clone(),
@@ -325,6 +330,19 @@ impl Session {
         }
     }
 
+    /// Where clicks on the app's notifications reach this session's JS while it runs;
+    /// `None` once it has failed or ended, or when its engine never started.
+    pub(crate) fn notification_responses(&self) -> Option<dekto_js::NotificationResponses> {
+        match &self.phase {
+            Phase::Running(live) => Some(live.runtime.notification_responses()),
+            Phase::Starting
+            | Phase::Failed(_)
+            | Phase::NotStarted(_)
+            | Phase::ShuttingDown
+            | Phase::Finished(_) => None,
+        }
+    }
+
     /// Makes the JS thread's reports wait while another session is tried in the window:
     /// the replacement closes this one's transport before it retires it, and what that
     /// makes JS report is noise. `resume` ends it if the other session was refused.
@@ -449,6 +467,8 @@ pub(crate) struct Outputs {
     announces: bool,
     /// Where the notice waits while another session may still replace this one.
     held: Option<Arc<HeldNotice>>,
+    /// The process's notifications, which note each call's answer.
+    notifications: Arc<AppNotifications>,
 }
 
 impl Outputs {
@@ -539,11 +559,20 @@ impl Outputs {
                     });
                 }
             }
-            Output::NotificationRequest { reply, .. } => {
-                // This runner has no notification centre yet: every call completes
-                // `unavailable` at once, the documented answer of a runner without
-                // notifications (`docs/host.md`, Notifications).
-                let _ = reply.complete(Err(dekto_core::HostApiError::Unavailable));
+            Output::NotificationRequest { command, reply } => {
+                if self.failed.load(Ordering::Acquire) {
+                    // A failed session reaches nothing native: its call neither installs
+                    // the process's centre nor takes a token.
+                    let _ = reply.complete(Err(dekto_core::HostApiError::Stopped));
+                } else {
+                    // Behind earlier commits, like clipboard work. Native reads the flag
+                    // again, so a session that fails while it is queued gets `stopped`.
+                    let notifications = self.notifications.clone();
+                    handle.notification(command, self.failed.clone(), move |result| {
+                        notifications.answered(&result);
+                        let _ = reply.complete(result);
+                    });
+                }
             }
             Output::ColorScheme(scheme) => {
                 // A failed session's frozen frame keeps the appearance it had.

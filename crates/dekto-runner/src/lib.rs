@@ -6,6 +6,7 @@ mod files;
 mod modules;
 mod net;
 mod notice;
+mod notifications;
 mod observer;
 // Reading launch settings without following a symlink uses dekto-fs, which is unix only.
 #[cfg(unix)]

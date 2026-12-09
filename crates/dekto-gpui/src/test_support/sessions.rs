@@ -77,6 +77,9 @@ impl Sessions {
             presenter: crate::prompt::native(),
             panel: crate::file_dialog::native(),
         };
+        // The slot only, with the production platform, as `run_process` makes it: the first
+        // notification call takes the centre through its eligibility guard (NTF-1).
+        app.update(|cx| crate::notifications::create(crate::notifications::native(), &options, cx));
         let launch = Rc::new(Launch::new(options, platform));
         let (view, link) = first.split();
         let window = app.open_window(

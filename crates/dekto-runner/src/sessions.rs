@@ -7,6 +7,7 @@ use crate::{
     modules::Running,
     net::AppNet,
     notice::HeldNotice,
+    notifications::{self, AppNotifications},
     observer::{JoinError, Observation, Observer, Report, SessionNumber},
     read_bundle,
     session::{Retired, Scope, Script, Session, Settings},
@@ -268,6 +269,7 @@ impl Settings {
             storage: Rc::new(AppStorage::memory()),
             net: Rc::new(AppNet::new(dekto_net::Config::default())),
             files: Rc::new(AppFiles::new(FILES_STOP_WAIT)),
+            notifications: Arc::new(AppNotifications::new(notifications::stderr())),
         }
     }
 }
@@ -345,7 +347,7 @@ impl Wiring {
 
     fn new(
         sessions: Rc<RefCell<Sessions>>,
-        window: dekto_gpui::Options,
+        mut window: dekto_gpui::Options,
         first: dekto_gpui::Session,
         requests: Replacements<Bundle>,
         exit: Exit,
@@ -357,6 +359,8 @@ impl Wiring {
         let making = sessions.clone();
         let refusing = sessions.clone();
         let observer = sessions.borrow().settings.observer.clone();
+        // Once per process: the centre outlives every session, and so does this sink.
+        window.notification_responses = sessions.borrow().settings.notifications.responses();
         let shutdown = sessions.clone();
         Self {
             window,
@@ -454,19 +458,21 @@ impl Sessions {
         }
     }
 
-    /// Sends the native modules' events to the session that has the window while its JS
-    /// runs, and refuses them as no session otherwise: before the first session, after
-    /// its engine failed to start, and once the app has quit. The one place the target
-    /// changes, called once a session has taken over the window and started, and once the
-    /// running one has ended. A session the window refused never took it over, so the
-    /// session that kept the window keeps the events; a session that stopped keeps the
-    /// target until it is replaced, and its closed queue refuses them as no session.
+    /// Sends the native modules' events and the clicks on the app's notifications to the
+    /// session that has the window while its JS runs, and refuses them as no session
+    /// otherwise: before the first session, after its engine failed to start, and once the
+    /// app has quit. The one place either target changes, called once a session has taken
+    /// over the window and started, and once the running one has ended. A session the
+    /// window refused never took it over, so the session that kept the window keeps them;
+    /// a session that stopped keeps the targets until it is replaced, and its closed
+    /// queues refuse them as no session.
     fn route_events(&self) {
-        let events = self
-            .current
-            .as_ref()
-            .and_then(|session| session.borrow().module_events());
+        let (events, responses) = self.current.as_ref().map_or((None, None), |session| {
+            let session = session.borrow();
+            (session.module_events(), session.notification_responses())
+        });
         self.settings.modules.route(events);
+        self.settings.notifications.route(responses);
     }
 
     /// Ends the running session, waiting for its JS thread and for no replaced one's:
