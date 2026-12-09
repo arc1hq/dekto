@@ -39,6 +39,63 @@ export interface NativeModule extends NativeModuleInfo {
   ): () => void;
 }
 
+/**
+ * The types of the app's native modules, by module name. Empty here: a declaration file in
+ * the app's program adds one member per module through module augmentation of `"dekto"`.
+ * A name it does not add keeps the untyped {@link NativeModule}.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmentation needs an interface, and the generated file fills it.
+export interface NativeModuleTypes {}
+
+/**
+ * One function of a typed module: its parameters as a tuple and the value its Promise
+ * resolves to. `unknown` rather than `NativeValue` so that an optional tuple element and
+ * a record type are accepted under `exactOptionalPropertyTypes`.
+ */
+export interface NativeFunctionType {
+  readonly args: readonly unknown[];
+  readonly result: unknown;
+}
+
+/** One typed module: its functions by name and each event's payload by event name. */
+export interface NativeModuleType {
+  readonly functions: { readonly [name: string]: NativeFunctionType };
+  readonly events: { readonly [name: string]: unknown };
+}
+
+/**
+ * The object `NativeModules.get` returns for a module {@link NativeModuleTypes} declares.
+ * At runtime it is the same object as a {@link NativeModule}; only its types are narrower:
+ * `call` takes a declared function name with its exact arguments and resolves to that
+ * function's result, and `addListener` takes a declared event with its payload type. The
+ * runner still checks every argument, so a bundle whose types are stale is refused there.
+ */
+export interface TypedNativeModule<Type extends NativeModuleType>
+  extends NativeModuleInfo {
+  /** As {@link NativeModule.call}, for a function `Type` declares. */
+  call<Name extends keyof Type["functions"] & string>(
+    functionName: Name,
+    ...args: Type["functions"][Name]["args"]
+  ): Promise<Type["functions"][Name]["result"]>;
+  /** As {@link NativeModule.addListener}, for an event `Type` declares. */
+  addListener<Name extends keyof Type["events"] & string>(
+    event: Name,
+    listener: (value: Type["events"][Name]) => void,
+  ): () => void;
+}
+
+/**
+ * What `NativeModules.get(name)` returns besides `null`: the {@link TypedNativeModule} of
+ * the module {@link NativeModuleTypes} declares as `Name`, and the untyped
+ * {@link NativeModule} for any other name, including a `string` that is not a literal.
+ */
+export type NativeModuleFor<Name extends string> =
+  Name extends keyof NativeModuleTypes
+    ? NativeModuleTypes[Name] extends NativeModuleType
+      ? TypedNativeModule<NativeModuleTypes[Name]>
+      : NativeModule
+    : NativeModule;
+
 /** What a rejected `NativeModule.call` carries. */
 export interface NativeModuleError extends Error {
   readonly code: HostApiErrorCode;
@@ -116,6 +173,9 @@ function subscribe(
   };
 }
 
+// The typed signature trusts the generated declarations: the object is the same for every
+// module, and the runner checks each call's arguments whatever the types said.
+function get<Name extends string>(name: Name): NativeModuleFor<Name> | null;
 function get(name: string): NativeModule | null {
   const known = modules.get(name);
   if (known !== undefined) return known;

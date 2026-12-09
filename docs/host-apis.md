@@ -14,6 +14,9 @@ Of the wire protocol it exports only the 20 types that appear in such a signatur
 `FocusGroup`, `ImageErrorCode`, `ImageErrorEvent`, `ImageLoadEvent`, `ImageSource`,
 `KeyEvent`, `KeyUpEvent`, `LayerAnimation`, `Locale`, `MenuRole`, `Modifiers`,
 `ResizeMode`, `TextRange`, `TextSelection`, `Titlebar` and `TransitionEasing`.
+Five of its types exist only to type native modules and add nothing to a bundle:
+`NativeModuleTypes`, `TypedNativeModule`, `NativeModuleFor`, `NativeModuleType` and
+`NativeFunctionType` ([Typed native modules](#typed-native-modules)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -311,6 +314,43 @@ not a `NativeValue`, `too_large` for arguments or a result over the runner's cap
 `stopped` and `token_exhausted`. A module function is native authority that every bundle
 the app runs can call, including every update and every npm dependency in it: a module
 treats its arguments as untrusted.
+
+### Typed native modules
+
+`NativeModules.get` is generic over the module's name. A declaration file in the app's
+TypeScript program that augments the `NativeModuleTypes` interface of `"dekto"` types each
+module it names:
+
+```ts
+// src/native-modules.d.ts
+export {};
+
+declare module "dekto" {
+  interface NativeModuleTypes {
+    ticker: {
+      functions: {
+        start: { args: []; result: null };
+        running: { args: []; result: boolean };
+      };
+      events: { tick: number };
+    };
+  }
+}
+```
+
+For a name the file declares, `get` returns a `TypedNativeModule` or `null`. Its `call`
+takes only a declared function name, followed by that function's `args` tuple, and resolves
+to its `result`. Its `addListener` takes only a declared event, and the listener receives
+that event's payload type. So `tsc` reports a misspelled function or event, a wrong argument
+type or count, and a result or payload used as the wrong type. Any other name, and a name
+typed as `string` instead of a literal, gives the untyped `NativeModule`, so an app without
+the file type-checks as before. `NativeModuleFor<Name>` is what `get` returns for `Name`.
+Each member must fit `NativeModuleType`, with every function a `NativeFunctionType`; a
+member that does not fit stays untyped. The file must be a module, as the `export {};` above
+makes it: in a file with no top-level `import` or `export`, `declare module "dekto"`
+replaces the package's types instead of adding to them. Typing costs no bundle bytes,
+because `get` returns the same object either way. The runner still checks every argument,
+so a call the types allow but the module refuses rejects as described above.
 
 ## Storage
 

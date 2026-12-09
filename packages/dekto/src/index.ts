@@ -100,11 +100,16 @@ export {
 } from "./menu-bar.js";
 export { Modal, type ModalProps } from "./modal.js";
 export {
+  type NativeFunctionType,
   type NativeModule,
   type NativeModuleError,
+  type NativeModuleFor,
   type NativeModuleInfo,
   NativeModules,
+  type NativeModuleType,
+  type NativeModuleTypes,
   type NativeValue,
+  type TypedNativeModule,
 } from "./native-modules.js";
 export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
