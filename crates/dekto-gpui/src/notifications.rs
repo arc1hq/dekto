@@ -13,7 +13,8 @@
 //! runs. One whose call has a second step (reading the permission after a request, adding
 //! a post once it is allowed) posts it on a bounded channel, and one foreground task takes
 //! it back to the main thread. Clicks the system delivers arrive the same way, through
-//! [`Responses`], and reach [`crate::NotificationResponses`] on the main thread (X5).
+//! [`Responses`], and reach [`crate::NotificationResponses`] on the main thread, so no
+//! system callback waits on the app.
 
 use dekto_core::{
     HostApiError, HostApiRateLimiter, NotificationCommand, NotificationOp, NotificationPermission,
@@ -266,7 +267,7 @@ struct Admitted {
 }
 
 /// Runs one notification call on the main thread and settles its reply, at once or
-/// once the system answers, in this order (ntf-d §4.6): a stopped session's call
+/// once the system answers, in this order (NTF-1): a stopped session's call
 /// reaches nothing; the first call installs the centre; where notifications are
 /// unavailable `listen` resolves, `get_permission` resolves `unavailable` and the other
 /// ops reject `unavailable`; a post's fields are checked again; a token is taken from
