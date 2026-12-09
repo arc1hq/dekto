@@ -80,9 +80,9 @@ fn platform_open(options: WindowOptions, build: Build<'_>, cx: &mut App) -> bool
 /// starts when the session opens its first window beside it (mw-7).
 #[derive(Default)]
 struct Key {
-    /// The root of the window that last became key; `None` for the main window, key
-    /// before any window opens beside it. A window that closes stays named here, so the
-    /// next window to become key is announced.
+    /// The root of the window that last became key or opened, as JS records it; `None`
+    /// for the main window, key before any window opens beside it. A window that closes
+    /// stays named here, so the next window to become key is announced.
     root: Option<NodeId>,
     main_watch: Option<gpui::Subscription>,
 }
@@ -319,7 +319,12 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
         }),
         cx,
     );
-    if !built {
+    if built {
+        // JS takes a window it opens as key (mw-8b), so native does too: the window that
+        // becomes key next, the main window included, is announced even when this one
+        // never became key (an app in the background), and this one becoming key is not.
+        core.update(cx, |core, _| core.windows.key.root = Some(root));
+    } else {
         if let Some(slice) = slice.take() {
             main.update(cx, |main, cx| {
                 main.lease(cx, |renderer, core, _| {

@@ -251,14 +251,18 @@ fn a_forced_appearance_publishes_in_every_window(app: &mut TestAppContext) {
 
 /// `window_key` names the window key status moved to, only when it moved between two
 /// of the session's windows: never for a window that was key already, so not when the
-/// app comes back from another app.
+/// app comes back from another app. A window counts as key from its open, as JS counts
+/// it, so the main window becoming key again is announced even though the window beside
+/// never became key (the test platform opens windows inactive, as a background app's).
 #[gpui::test]
 fn window_key_follows_key_status_between_the_session_s_windows(app: &mut TestAppContext) {
     let mut main = TestWindow::open(app);
     main.commit(vec![opening(BESIDE, WindowTitlebar::Standard)])
         .unwrap();
     let mut beside = main.beside(BESIDE);
-    // The main window was key before the window beside opened, and is still.
+    main.cx.deactivate_window();
+    main.activate();
+    assert_eq!(keyed(&main), [0]);
     main.cx.deactivate_window();
     main.activate();
     assert!(keyed(&main).is_empty());
@@ -282,8 +286,9 @@ fn window_key_announces_the_window_key_after_the_key_window_closes(app: &mut Tes
     main.commit(vec![opening(BESIDE, WindowTitlebar::Standard)])
         .unwrap();
     let mut beside = main.beside(BESIDE);
+    // Key from its open, so its becoming key is no news.
     beside.activate();
-    assert_eq!(keyed(&main), [BESIDE]);
+    assert!(keyed(&main).is_empty());
     drop(beside);
 
     main.commit(vec![Op::CloseWindow { root: id(BESIDE) }])
