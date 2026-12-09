@@ -228,7 +228,8 @@ fn hex_digit(nibble: u8) -> char {
 /// A copy of the face whose `name` table says only `name`: name IDs 1, 4, 6 and 16 are the
 /// face name, 2 and 17 are `Regular`, all as Windows Unicode BMP, US English records. Every
 /// other table is byte-identical; the old `name` bytes stay as unreferenced padding, and
-/// `head.checkSumAdjustment` is recomputed. The copy is under 400 bytes longer than `bytes`.
+/// `head.checkSumAdjustment` is recomputed. The copy is under 400 bytes longer than `bytes`,
+/// so it may exceed [`MAX_FONT_BYTES`], which limits the file the app ships.
 ///
 /// # Errors
 /// Returns the size, magic or table directory error [`check()`] would, or a missing `name` or

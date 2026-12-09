@@ -58,7 +58,6 @@ pub(super) fn renamed(bytes: &[u8], name: &FaceName) -> Result<Vec<u8>, FontErro
     put_u32(&mut output, adjustment_at, 0);
     let adjustment = CHECKSUM_MAGIC.wrapping_sub(checksum(&output));
     put_u32(&mut output, adjustment_at, adjustment);
-    debug_assert!(TableDirectory::parse(&output).is_ok());
     Ok(output)
 }
 

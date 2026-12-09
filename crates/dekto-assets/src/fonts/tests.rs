@@ -241,6 +241,9 @@ fn size_is_checked_first_and_the_limit_itself_is_accepted() {
     let mut at_limit = FIRA_MONO.to_vec();
     at_limit.resize(usize::try_from(MAX_FONT_BYTES).unwrap(), 0);
     assert!(check(&at_limit).is_ok());
+    // The renamed copy may pass the limit: the limit is on the file the app ships.
+    let copy = renamed(&at_limit, &face_name(FIRA_MONO)).unwrap();
+    assert!(copy.len() as u64 > MAX_FONT_BYTES);
     at_limit.push(0);
     assert_eq!(check(&at_limit), Err(FontError::TooLarge));
     assert_eq!(

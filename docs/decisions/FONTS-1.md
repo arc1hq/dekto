@@ -76,6 +76,20 @@ traps:
 - **Why ttf-parser.** GPUI already locks 0.25.1, so the binary does not grow. The
   workspace pin reuses that exact version.
 
+## Cost of the face name
+
+The face name hashes every byte of the face, at about 1.8 ms per MiB (the figure
+[ota.md](../ota.md) uses for SHA-256).
+
+- In dev, the hash runs on the loading thread, off the main thread.
+- A packaged app without updates hashes on the launch path, before the first window:
+  - a typical app with a few faces pays 1 to 3 ms;
+  - at the 32 MiB per-session font cap it pays about 58 ms (an estimate, not measured).
+- An update package can skip the hash, because its signed manifest already states each
+  file's SHA-256.
+- The renamed copy is a few hundred bytes longer than the file, so it can exceed
+  `MAX_FONT_BYTES`. The limit applies to the file the app ships.
+
 ## Deviation: CoreText still parses app fonts
 
 These checks do not make CoreText safe on a hostile font. After Dekto's checks,
