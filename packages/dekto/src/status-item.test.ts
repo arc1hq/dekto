@@ -535,6 +535,51 @@ test("menu entries and label bytes are counted over the app's mounted items", ()
   again.render({ items: [first] });
   again.render({ items: [{ ...first, title: "again" }] });
   expect(again.caught()).toEqual([]);
+
+  // Items that mount in one commit count each other, as an app's first render does.
+  const menu = (length: number) => Array.from({ length }, () => command);
+  const together = realm();
+  together.render({
+    items: [first, { key: "b", title: "b", menu: menu(107) }],
+  });
+  expect(together.caught()).toEqual([
+    ["TypeError", "Status menus total 257 entries; native takes 256"],
+  ]);
+  expect(statusOps(together.batches)).toEqual([]);
+  const labelsTogether = realm();
+  labelsTogether.render({
+    items: [first, { key: "b", title: "b", menu: menu(14) }],
+  });
+  expect(labelsTogether.caught()).toEqual([
+    [
+      "TypeError",
+      "Status menu labels total 32800 UTF-8 bytes; native takes 32768",
+    ],
+  ]);
+  // An item rendered again in the same commit counts as it renders now.
+  const grown = realm();
+  grown.render({ items: [{ ...first, menu: menu(100) }] });
+  grown.render({
+    items: [first, { key: "b", title: "b", menu: menu(107) }],
+  });
+  expect(grown.caught()).toEqual([
+    ["TypeError", "Status menus total 257 entries; native takes 256"],
+  ]);
+  // Exactly the limit in one commit, under StrictMode's double render, is accepted.
+  const short = { label: "x", onSelect: () => {} };
+  const strict = realm();
+  strict.render({
+    items: ["a", "b"].map((key) => ({
+      key,
+      title: key,
+      menu: Array.from({ length: 128 }, () => short),
+    })),
+    strict: true,
+  });
+  expect(strict.caught()).toEqual([]);
+  expect(lastItems(strict.batches)?.map((item) => item.menu?.length)).toEqual([
+    128, 128,
+  ]);
 });
 
 test("a fifth StatusItem throws a RangeError, counting items rendered in the same task", () => {
@@ -545,6 +590,14 @@ test("a fifth StatusItem throws a RangeError, counting items rendered in the sam
   expect(runtime.caught()).toEqual([
     ["RangeError", "Dekto shows at most 4 status items"],
   ]);
+
+  // Five rendered in one commit: the fifth throws.
+  const together = realm();
+  together.render({ items: [...four, { key: "e", title: "e" }] });
+  expect(together.caught()).toEqual([
+    ["RangeError", "Dekto shows at most 4 status items"],
+  ]);
+  expect(statusOps(together.batches)).toEqual([]);
 
   // Four under StrictMode, which renders each twice, mount in order.
   const strict = realm();
@@ -577,6 +630,8 @@ test("a fifth StatusItem throws a RangeError, counting items rendered in the sam
   expect(abandoned.batches).toHaveLength(1);
   abandoned.render({ items: four });
   expect(abandoned.caught()).toEqual([]);
+  // A count gone wrong would throw once, and React's retry would recover and report it.
+  expect(abandoned.errors).toEqual([]);
   expect(lastItems(abandoned.batches)).toHaveLength(4);
 
   // A commit clears its claims, even when the next commit runs in the same task.
@@ -594,6 +649,8 @@ test("a fifth StatusItem throws a RangeError, counting items rendered in the sam
   ]);
   remount.drain();
   expect(remount.caught()).toEqual([]);
+  // A count gone wrong would throw once, and React's retry would recover and report it.
+  expect(remount.errors).toEqual([]);
   expect(lastItems(remount.batches)?.map((item) => item.title)).toEqual([
     "a",
     "b",

@@ -89,10 +89,11 @@ interface Declared {
 interface Registry extends DeclarationExtension {
   readonly entries: Map<Owner, Declared>;
   /**
-   * Items rendered to mount since the last commit, in this task: a render that never
-   * commits leaves them until the next commit or the end of the task.
+   * Each item's latest declaration rendered since the last commit, in this task, mounting
+   * or not: a render that never commits leaves it until the next commit or the end of the
+   * task. It stands in for the item's committed one when render counts the app's items.
    */
-  readonly claims: Set<Owner>;
+  readonly rendered: Map<Owner, Declared>;
   dirty: boolean;
 }
 
@@ -104,11 +105,11 @@ function createRegistry(allocate: () => number): Registry {
   let handlers = new Map<number, () => void>();
   const registry: Registry = {
     entries: new Map(),
-    claims: new Set(),
+    rendered: new Map(),
     dirty: false,
     route: (item) => handlers.get(item),
     flush(ops: Op[], root: RootNode) {
-      registry.claims.clear();
+      registry.rendered.clear();
       if (!registry.dirty) return;
       registry.dirty = false;
       handlers = new Map();
@@ -236,6 +237,52 @@ function declare(props: StatusItemProps): Declared {
 }
 
 /**
+ * `props` declared for `owner`, recorded as rendered in this task, or the error native's
+ * refusal of the app's items would be: the totals and the item count are over every other
+ * item, committed or rendered since the last commit, an item rendered again counting as
+ * it renders now.
+ */
+function counted(
+  app: Registry,
+  owner: Owner,
+  props: StatusItemProps,
+): Declared {
+  const { entries, rendered } = app;
+  const declared = declare(props);
+  let count = declared.count;
+  let bytes = declared.bytes;
+  let items = 1;
+  const add = (other: Owner, latest: Declared) => {
+    if (other === owner) return;
+    count += latest.count;
+    bytes += latest.bytes;
+    items++;
+  };
+  for (const [other, committed] of entries)
+    add(other, rendered.get(other) ?? committed);
+  for (const [other, latest] of rendered)
+    if (!entries.has(other)) add(other, latest);
+  if (count > MAX_STATUS_MENU_ITEMS)
+    throw new TypeError(
+      `Status menus total ${count} entries; native takes ${MAX_STATUS_MENU_ITEMS}`,
+    );
+  if (bytes > MAX_TOTAL_STATUS_LABEL_BYTES)
+    throw new TypeError(
+      `Status menu labels total ${bytes} UTF-8 bytes; native takes ${MAX_TOTAL_STATUS_LABEL_BYTES}`,
+    );
+  if (items > MAX_STATUS_ITEMS)
+    throw new RangeError(
+      `Dekto shows at most ${MAX_STATUS_ITEMS} status items`,
+    );
+  if (!rendered.size)
+    queueMicrotask(() => {
+      rendered.clear();
+    });
+  rendered.set(owner, declared);
+  return declared;
+}
+
+/**
  * While mounted, an item in the macOS menu bar's status area, after the items mounted
  * before it; it renders nothing. Inside a `<Window>` it is still the app's, declared on
  * the main root. A click opens its `menu` natively, even while JS is busy; choosing a
@@ -248,9 +295,10 @@ function declare(props: StatusItemProps): Declared {
  * `template`, `checked`, `disabled` or `activates` that is neither a boolean nor absent
  * (null is absent), an unknown role, an `onSelect` that is not a function, menus nested
  * deeper than four levels, and more than 256 menu entries or 32,768 bytes of menu labels
- * over the app's mounted items. It throws a RangeError for a fifth item, counting the
- * mounted items and those rendered to mount in the same task, so replacing one of four in
- * one commit throws too. Children are ignored.
+ * over the app's items; it throws a RangeError for a fifth item. Both count the mounted
+ * items and those rendered in the same task, with an item rendered again counted as it
+ * renders now; an item that unmounts in the same commit still counts, so replacing one
+ * of four in one commit throws. Children are ignored.
  */
 export function StatusItem(props: StatusItemProps): null {
   const declarations = useContext(WindowDeclarationsContext);
@@ -269,32 +317,13 @@ export function StatusItem(props: StatusItemProps): null {
     declarations.extend(registry);
   }
   const app = registry;
-  const declared = declare(props);
-  let count = declared.count;
-  let bytes = declared.bytes;
-  for (const [other, { count: entries, bytes: labels }] of app.entries)
-    if (other !== owner) {
-      count += entries;
-      bytes += labels;
-    }
-  if (count > MAX_STATUS_MENU_ITEMS)
-    throw new TypeError(
-      `Status menus total ${count} entries; native takes ${MAX_STATUS_MENU_ITEMS}`,
-    );
-  if (bytes > MAX_TOTAL_STATUS_LABEL_BYTES)
-    throw new TypeError(
-      `Status menu labels total ${bytes} UTF-8 bytes; native takes ${MAX_TOTAL_STATUS_LABEL_BYTES}`,
-    );
-  if (!app.entries.has(owner) && !app.claims.has(owner)) {
-    if (app.entries.size + app.claims.size >= MAX_STATUS_ITEMS)
-      throw new RangeError(
-        `Dekto shows at most ${MAX_STATUS_ITEMS} status items`,
-      );
-    if (!app.claims.size)
-      queueMicrotask(() => {
-        app.claims.clear();
-      });
-    app.claims.add(owner);
+  let declared: Declared;
+  try {
+    declared = counted(app, owner, props);
+  } catch (error) {
+    // React renders once more after a render throws: that pass counts from scratch.
+    app.rendered.clear();
+    throw error;
   }
   // No render-phase mutation: abandoned renders publish no declaration or handler.
   useInsertionEffect(
