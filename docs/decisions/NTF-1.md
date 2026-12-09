@@ -45,8 +45,8 @@ whole process. A bundle identifier alone, GPUI's guard, lets run e through.
   `show_system_notification`, `dismiss_system_notification` or
   `on_system_notification_response`: the centre has one weak delegate slot, and GPUI
   takes it the first time any of them runs, after which clicks no longer reach Dekto. A
-  GPUI upgrade that starts calling them itself breaks clicks, so the pin-upgrade
-  checklist carries the rule.
+  GPUI upgrade that starts calling them itself breaks clicks, so the unit that adds the
+  adapter puts the rule in the pin-upgrade checklist.
 - **Bespoke host members.** JS reaches the service through `notifications(request)` and
   `listenNotifications(listener)` on the host object, not a shared service mechanism.
   The batch's one host-interface bump, 8 → 9, covers them. The wire protocol does not
@@ -60,7 +60,8 @@ whole process. A bundle identifier alone, GPUI's guard, lets run e through.
     empty), data 4,096. A caller holding UTF-16 refuses more code units than the cap
     before converting. NUL is refused everywhere; C0 controls (U+0001 to U+001F) are
     refused in the title, subtitle and id, and in the body except line feed and tab;
-    data takes any other text. Lone surrogates are the engine's to refuse.
+    data takes any other text. DEL and C1 controls pass everywhere, and an empty
+    subtitle, body or data is accepted. Lone surrogates are the engine's to refuse.
   - At most 8 calls in flight per session (`busy` past that), and at most 16 clicks
     queued for JS (a later one is dropped).
   - Process-wide buckets, taken when the call executes: posts a burst of 10, then one
@@ -87,8 +88,9 @@ whole process. A bundle identifier alone, GPUI's guard, lets run e through.
 - **`dekto dev` gets a wrapper `.app`.** A later unit stages `<Name> Dev.app` with
   identifier `<app id>.dev` and an executable that is a symlink to the runner (probe runs
   f and g), and starts the runner through it. Without `"dekto".app` there is no wrapper
-  and dev answers `unavailable`. At the end of a dev run the runner removes the
-  notifications this run delivered, if it installed the centre. Ad hoc signing of the
+  and dev answers `unavailable`. At the end of a dev run the runner removes all of this
+  app's delivered notifications (`removeAllDeliveredNotifications`), if this run
+  installed the centre. Ad hoc signing of the
   wrapper is added only if macOS refuses authorisation to an unsigned bundle.
 
 ## Why

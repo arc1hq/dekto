@@ -202,14 +202,14 @@ fn new_error_codes_and_policy_default() {
 fn the_post_bucket_holds_ten_and_refills_one_every_three_seconds() {
     let post = HostApiRateKind::NotificationPost;
     let mut limiter = HostApiRateLimiter::new(Duration::ZERO);
-    for _ in 0..NOTIFICATION_POST_BURST {
+    for _ in 0..10 {
         assert_eq!(limiter.admit(post, Duration::ZERO, Ok(())), Ok(()));
     }
     assert_eq!(
         limiter.admit(post, Duration::ZERO, Ok(())),
         Err(HostApiError::RateLimited)
     );
-    let refill = NOTIFICATION_POST_INTERVAL;
+    let refill = Duration::from_secs(3);
     assert_eq!(
         limiter.admit(
             post,
@@ -225,7 +225,7 @@ fn the_post_bucket_holds_ten_and_refills_one_every_three_seconds() {
     );
     // A long pause refills to the burst, never past it.
     let later = refill * 100;
-    for _ in 0..NOTIFICATION_POST_BURST {
+    for _ in 0..10 {
         assert_eq!(limiter.admit(post, later, Ok(())), Ok(()));
     }
     assert_eq!(
@@ -238,7 +238,7 @@ fn the_post_bucket_holds_ten_and_refills_one_every_three_seconds() {
 fn the_query_bucket_is_its_own_and_takes_ten_a_second_with_burst_two() {
     let query = HostApiRateKind::NotificationQuery;
     let mut limiter = HostApiRateLimiter::new(Duration::ZERO);
-    for _ in 0..NOTIFICATION_QUERY_BURST {
+    for _ in 0..2 {
         assert_eq!(limiter.admit(query, Duration::ZERO, Ok(())), Ok(()));
     }
     assert_eq!(
@@ -356,4 +356,10 @@ fn debug_shows_byte_lengths_never_text() {
     }
     assert!(format!("{request:?}").contains("title_bytes: 6"));
     assert_eq!(format!("{:?}", NotificationResult::Listening), "Listening");
+}
+
+#[test]
+fn call_and_click_queues_hold_the_design_numbers() {
+    assert_eq!(MAX_PENDING_NOTIFICATION_REQUESTS, 8);
+    assert_eq!(MAX_QUEUED_NOTIFICATION_RESPONSES, 16);
 }
