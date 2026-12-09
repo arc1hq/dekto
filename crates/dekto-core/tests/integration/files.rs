@@ -616,6 +616,9 @@ fn debug_shows_lengths_never_contents_or_paths() {
     let debug = format!("{grants:?}");
     assert!(!debug.contains("secret"), "{debug}");
     assert!(debug.contains("handles: 1"), "{debug}");
+    let debug = format!("{:?}", entry("/Users/secret/a.png", EntryKind::File));
+    assert!(!debug.contains("secret"), "{debug}");
+    assert!(debug.contains("path_bytes: 19"), "{debug}");
 }
 
 #[test]

@@ -214,13 +214,24 @@ pub fn validate_default_name(name: &str) -> Result<(), HostApiError> {
     Ok(())
 }
 
-/// One entry a panel returned or a listing found, before admission.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One entry a panel returned or a listing found, before admission. `Debug` shows the
+/// path's byte length only, never the path.
+#[derive(Clone, PartialEq, Eq)]
 pub struct PickedEntry {
     /// The absolute path, native authority only.
     pub path: PathBuf,
     /// File or folder.
     pub kind: EntryKind,
+}
+
+impl std::fmt::Debug for PickedEntry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PickedEntry")
+            .field("path_bytes", &self.path.as_os_str().len())
+            .field("kind", &self.kind)
+            .finish()
+    }
 }
 
 /// One admitted open pick or listing entry, as JS sees it.
