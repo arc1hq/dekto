@@ -69,6 +69,8 @@ mod split;
 
 mod split_state;
 
+mod status_items;
+
 mod stepper;
 
 mod text_input;

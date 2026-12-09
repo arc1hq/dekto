@@ -646,6 +646,14 @@ pub enum Op {
         #[cfg_attr(feature = "serde", serde(deserialize_with = "wire::decode_menu"))]
         menu: Option<Box<crate::MenuBar>>,
     },
+    /// Replace the app's status items, declared on a native root (TRAY-1); an empty list
+    /// declares none.
+    StatusItems {
+        /// Native root identity.
+        root: NodeId,
+        /// Whole declaration, an array on the wire, boxed to preserve the record size.
+        items: Box<crate::StatusItems>,
+    },
     /// Replace a root's title and edited indicator: a native root or an open window.
     Window {
         /// Root identity.

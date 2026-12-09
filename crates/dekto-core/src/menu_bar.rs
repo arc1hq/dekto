@@ -260,9 +260,14 @@ pub(crate) fn valid_title(title: &str) -> bool {
     title.len() <= MAX_WINDOW_TITLE_BYTES && !title.chars().any(char::is_control)
 }
 
+/// A menu label's own rule, shared by menu bars and status menus: 1..=256 UTF-8 bytes
+/// with no controls.
+pub(crate) fn valid_menu_label(label: &str) -> bool {
+    !label.is_empty() && label.len() <= MAX_MENU_LABEL_BYTES && !label.chars().any(char::is_control)
+}
+
 fn label_bytes(label: &str, bytes: &mut usize) -> Result<(), MenuBarError> {
-    if label.is_empty() || label.len() > MAX_MENU_LABEL_BYTES || label.chars().any(char::is_control)
-    {
+    if !valid_menu_label(label) {
         return Err(MenuBarError::Label);
     }
     *bytes += label.len();
@@ -390,11 +395,13 @@ impl MenuBar {
     }
 }
 
-/// The per-root record: menu and title declarations, and the spec of each root
-/// `open_window` opened (MW-1). A root has a spec exactly while it is a JS-opened window.
+/// The per-root record: menu, status item and title declarations, and the spec of each
+/// root `open_window` opened (MW-1). A root has a spec exactly while it is a JS-opened
+/// window. A root holds status items only while it declares at least one (TRAY-1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RootDeclarations {
     menus: crate::node_hash::NodeMap<Box<MenuBar>>,
+    statuses: crate::node_hash::NodeMap<Box<crate::StatusItems>>,
     windows: crate::node_hash::NodeMap<Box<WindowDeclaration>>,
     opened: crate::node_hash::NodeMap<crate::WindowSpec>,
 }
@@ -410,9 +417,11 @@ impl RootDeclarations {
         debug_assert!(replaced.is_none(), "a window root opens once");
     }
     /// Drops every record of a closing window root and returns its spec and title so
-    /// rollback can restore them. Menus are never declared on a JS-opened root.
+    /// rollback can restore them. Menus and status items are never declared on a
+    /// JS-opened root.
     pub(crate) fn close(&mut self, root: NodeId) -> ClosedRoot {
         debug_assert!(!self.menus.contains_key(&root));
+        debug_assert!(!self.statuses.contains_key(&root));
         let spec = self
             .opened
             .remove(&root)
@@ -435,6 +444,9 @@ impl RootDeclarations {
     pub(crate) fn menu(&self, root: NodeId) -> Option<&MenuBar> {
         self.menus.get(&root).map(Box::as_ref)
     }
+    pub(crate) fn status_items(&self, root: NodeId) -> Option<&crate::StatusItems> {
+        self.statuses.get(&root).map(Box::as_ref)
+    }
     pub(crate) fn window(&self, root: NodeId) -> Option<&WindowDeclaration> {
         self.windows.get(&root).map(Box::as_ref)
     }
@@ -446,6 +458,21 @@ impl RootDeclarations {
         match menu {
             Some(menu) => self.menus.insert(root, menu),
             None => self.menus.remove(&root),
+        }
+    }
+    /// Replaces a root's status items; `None` (an empty declaration) stores no entry.
+    pub(crate) fn replace_status_items(
+        &mut self,
+        root: NodeId,
+        items: Option<Box<crate::StatusItems>>,
+    ) -> Option<Box<crate::StatusItems>> {
+        debug_assert!(
+            items.as_ref().is_none_or(|items| !items.items.is_empty()),
+            "an empty declaration is stored as no entry"
+        );
+        match items {
+            Some(items) => self.statuses.insert(root, items),
+            None => self.statuses.remove(&root),
         }
     }
     pub(crate) fn replace_window(

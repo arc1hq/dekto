@@ -35,6 +35,7 @@ records explain why it is that way.
 | [FONTS-1](FONTS-1.md)                   | Dekto checks app fonts and renames them in memory before CoreText reads them  |
 | [TYPED-MODULES](TYPED-MODULES.md)       | Native modules are typed from their Rust, and checked on their worker         |
 | [DLG-1](DLG-1.md)                       | Picked files are handles with rights, in the table drops already use          |
+| [TRAY-1](TRAY-1.md)                     | Status items: one main-root declaration, shown by process-owned native items  |
 
 ## Stage IDs cited in code
 
@@ -171,4 +172,5 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | TL-0          | [popover](../gpui/components/popover.md), [toolbar](../gpui/components/toolbar.md), [window](../gpui/components/window.md)                                                                                      |
 | TL-3          | [window](../gpui/components/window.md)                                                                                                                                                                          |
 | TL-5          | [ADR TL-5](TL-5.md), [toolbar](../gpui/components/toolbar.md)                                                                                                                                                   |
+| TRAY-1        | [ADR TRAY-1](TRAY-1.md)                                                                                                                                                                                         |
 | TX-1          | [text](../gpui/components/text.md)                                                                                                                                                                              |

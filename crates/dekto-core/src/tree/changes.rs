@@ -19,9 +19,16 @@ mod tests;
 /// Native root registration is separate: initialize roots when registering them. Roots
 /// `open_window` opened or closed are reported in `windows` (MW-1).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag invalidates a different consumer and any combination is valid"
+)]
 pub struct ChangeSet {
     /// At least one root's final menu differs from its pre-commit declaration.
     pub menu_bar: bool,
+    /// At least one root's final status items differ from its pre-commit declaration
+    /// (TRAY-1).
+    pub status_items: bool,
     /// At least one root's final window declaration differs from its pre-commit state.
     pub window: bool,
     /// Panes pinned by accepted commands, in op order, at most once per identity.
@@ -304,6 +311,7 @@ impl Tree {
             };
             return Some(ChangeSet {
                 menu_bar: false,
+                status_items: false,
                 window: false,
                 live: if text == current {
                     Vec::new()
@@ -330,11 +338,16 @@ impl Tree {
     fn declaration_changes(&self, journal: &[Undo]) -> ChangeSet {
         let mut changes = ChangeSet::default();
         let mut menu_roots = NodeSet::default();
+        let mut status_roots = NodeSet::default();
         let mut window_roots = NodeSet::default();
         for undo in journal {
             match undo {
                 Undo::MenuBar { root, previous } if menu_roots.insert(*root) => {
                     changes.menu_bar |= previous.as_deref() != self.declarations.menu(*root);
+                }
+                Undo::StatusItems { root, previous } if status_roots.insert(*root) => {
+                    changes.status_items |=
+                        previous.as_deref() != self.declarations.status_items(*root);
                 }
                 Undo::Window { root, previous } if window_roots.insert(*root) => {
                     changes.window |= previous.as_deref() != self.declarations.window(*root);
@@ -399,6 +412,7 @@ impl Tree {
                 Undo::Pane { .. }
                 | Undo::Concealed { .. }
                 | Undo::MenuBar { .. }
+                | Undo::StatusItems { .. }
                 | Undo::Window { .. }
                 | Undo::NumericRequest { .. } => {}
                 Undo::SelectionReply { id, reply } => {

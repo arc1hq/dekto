@@ -68,6 +68,14 @@ pub enum Reason {
         /// Stable declaration constraint.
         reason: crate::MenuBarError,
     },
+    /// Status item declaration constraint violation (TRAY-1).
+    #[error("status items at {root:?}: {reason}")]
+    StatusItems {
+        /// Native root identity.
+        root: NodeId,
+        /// Stable declaration constraint.
+        reason: crate::StatusItemsError,
+    },
     /// Window title is oversized, contains controls, or resets with an edited indicator.
     #[error("invalid window title at {root:?}")]
     WindowTitle {

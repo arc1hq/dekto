@@ -281,6 +281,11 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
             define_own(&object, "reason", reason.as_wire())?;
             "menu_bar"
         }
+        Reason::StatusItems { root, reason } => {
+            define_own(&object, "root", root.get())?;
+            define_own(&object, "reason", reason.as_wire())?;
+            "status_items"
+        }
         Reason::WindowTitle { root } => {
             define_own(&object, "root", root.get())?;
             "window_title"
@@ -451,6 +456,9 @@ mod menu_tests {
             let encoded = super::reason(&ctx, &Reason::MenuBar {root, reason:MenuBarError::DuplicateShortcut})?;
             assert_eq!(encoded.get::<_, String>("code")?, "menu_bar");
             assert_eq!(encoded.get::<_, String>("reason")?, "duplicate_shortcut");
+            let encoded = super::reason(&ctx, &Reason::StatusItems {root, reason:dekto_core::StatusItemsError::LabelBudget})?;
+            ctx.globals().set("status", encoded)?;
+            assert!(ctx.eval::<bool, _>("status.code === 'status_items' && status.root === 0 && status.reason === 'label_budget' && Object.keys(status).length === 3")?);
             let encoded = super::reason(&ctx, &Reason::WindowTitle {root})?;
             assert_eq!(encoded.get::<_, String>("code")?, "window_title");
             let window = NodeId::new(1)?;

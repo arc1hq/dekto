@@ -49,6 +49,8 @@ mod scroll;
 
 mod split;
 
+mod status_item;
+
 mod style;
 
 mod table;
@@ -102,6 +104,8 @@ pub use scroll::*;
 pub use slider::{SliderPatch, SliderProps, SliderState, ValueChange};
 
 pub use split::*;
+
+pub use status_item::*;
 
 pub use stepper::{
     DateMode, StepperAdjust, StepperAdjustError, StepperDirection, StepperPatch, StepperProps,

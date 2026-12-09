@@ -396,6 +396,10 @@ enum Undo {
         root: NodeId,
         previous: Option<Box<crate::MenuBar>>,
     },
+    StatusItems {
+        root: NodeId,
+        previous: Option<Box<crate::StatusItems>>,
+    },
     Window {
         root: NodeId,
         previous: Option<Box<crate::WindowDeclaration>>,
@@ -927,6 +931,13 @@ impl Tree {
         self.declarations.menu(root)
     }
 
+    /// Retained status items of a native root (TRAY-1). `None` means it declares none: an
+    /// empty declaration is stored as no entry, so it equals never having declared.
+    #[must_use]
+    pub fn status_items(&self, root: NodeId) -> Option<&crate::StatusItems> {
+        self.declarations.status_items(root)
+    }
+
     /// Retained title and edited state; absence preserves the native initial title.
     #[must_use]
     pub fn window_declaration(&self, root: NodeId) -> Option<&crate::WindowDeclaration> {
@@ -1117,6 +1128,7 @@ impl Tree {
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
             Op::MenuBar { root, menu } => self.declare_menu_bar(root, menu, journal)?,
+            Op::StatusItems { root, items } => self.declare_status_items(root, items, journal)?,
             Op::Window {
                 root,
                 title,
@@ -1231,6 +1243,28 @@ impl Tree {
         Ok(())
     }
 
+    fn declare_status_items(
+        &mut self,
+        root: NodeId,
+        items: Box<crate::StatusItems>,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(root)?;
+        // Status items are app-wide, as the menu bar is, so only a native root declares
+        // them (TRAY-1).
+        if !matches!(self.node(slot).kind, NodeKind::Root) || self.declarations.spec(root).is_some()
+        {
+            return Err(Reason::Kind { id: root });
+        }
+        items
+            .validate()
+            .map_err(|reason| Reason::StatusItems { root, reason })?;
+        let items = (!items.items.is_empty()).then_some(items);
+        let previous = self.declarations.replace_status_items(root, items);
+        journal.push(Undo::StatusItems { root, previous });
+        Ok(())
+    }
+
     fn restore_props(&mut self, slot: Slot, props: Props, children: Option<usize>) {
         if let Some(children) = children {
             let id = self.node(slot).id;
@@ -1285,6 +1319,9 @@ impl Tree {
                 Undo::Concealed { child, concealed } => self.toolbars.insert(child, concealed),
                 Undo::MenuBar { root, previous } => {
                     self.declarations.replace_menu(root, previous);
+                }
+                Undo::StatusItems { root, previous } => {
+                    self.declarations.replace_status_items(root, previous);
                 }
                 Undo::Window { root, previous } => {
                     self.declarations.replace_window(root, previous);

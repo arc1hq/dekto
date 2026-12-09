@@ -159,6 +159,10 @@ const ROWS: readonly Row[] = [
 const NO_LIST: Readonly<Record<string, string>> = {
   Priority:
     "each event schema writes its own priority as a z.literal; no list names all three",
+  StatusItemsError:
+    "core retains status_items before the wire carries it (TRAY-1); the schema lists it with the wire bump",
+  StatusRole:
+    "core retains status_items before the wire carries it (TRAY-1); the schema lists it with the wire bump",
 };
 
 /** Schema `z.enum`s that are tags of a tagged union, not a `wire_enum!` table. */
