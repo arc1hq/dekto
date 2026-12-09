@@ -74,6 +74,7 @@ mod locale;
 mod motion;
 #[cfg(target_os = "macos")]
 mod non_blinking;
+mod notifications;
 mod overlay;
 mod paragraph;
 mod prompt;
@@ -93,6 +94,7 @@ mod windows;
 
 pub use app_menu::MenuError;
 pub use application::run;
+pub use notifications::NotificationResponses;
 pub use transport::*;
 
 #[cfg(test)]

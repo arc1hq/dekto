@@ -260,6 +260,9 @@ mod file_dialog;
 #[path = "file_dialog/macos/tests.rs"]
 mod file_dialog_macos;
 
+#[path = "notifications/tests.rs"]
+mod notifications;
+
 mod styles;
 
 mod depth;

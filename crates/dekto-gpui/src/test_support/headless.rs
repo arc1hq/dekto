@@ -595,6 +595,7 @@ impl Headless {
                 Ok(Command::Alert(request)) => self.open_alert(request),
                 Ok(Command::Dialog(pending)) => self.open_dialog(pending),
                 Ok(Command::Stopped) => self.show_stopped(),
+                Ok(Command::Notification(pending)) => self.notification(pending),
                 Ok(Command::Link(pending)) => {
                     let result = self.context.update(|_, cx| {
                         self.view.update(cx, |surface, cx| {
@@ -623,6 +624,14 @@ impl Headless {
         let alerts = self.alerts.clone();
         self.context.cx.update(|cx| alerts.open(request, cx));
         self.context.run_until_parked();
+    }
+
+    /// Runs a queued notification call as the main window does: the process's centre
+    /// settles its reply, maybe later.
+    fn notification(&mut self, pending: crate::notifications::Pending) {
+        self.context
+            .cx
+            .update(|cx| crate::notifications::execute(pending, cx));
     }
 
     /// Opens a queued file panel request on the main window through the production
@@ -924,6 +933,7 @@ impl Headless {
                 Command::Alert(request) => self.open_alert(request),
                 Command::Dialog(pending) => self.open_dialog(pending),
                 Command::Stopped => self.show_stopped(),
+                Command::Notification(pending) => self.notification(pending),
                 Command::Link(pending) => {
                     let result = self.context.update(|_, cx| {
                         self.view.update(cx, |surface, cx| {

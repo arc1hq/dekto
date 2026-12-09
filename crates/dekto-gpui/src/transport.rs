@@ -121,6 +121,9 @@ pub struct Options {
     /// with no JS commit, in the same frame as text with no colour when the appearance
     /// changes. `Some` fills with exactly that colour in every appearance.
     pub background: Option<dekto_core::Color>,
+    /// Where clicks on the app's notifications go, whichever session posted them; the
+    /// default drops them.
+    pub notification_responses: crate::NotificationResponses,
 }
 
 impl Options {
@@ -189,6 +192,7 @@ impl Default for Options {
             min_width: None,
             min_height: None,
             background: None,
+            notification_responses: crate::NotificationResponses::default(),
         }
     }
 }
@@ -312,6 +316,8 @@ pub(crate) enum Command {
     Link(crate::linking::Pending),
     /// One open or save panel, presented only after every earlier commit applied.
     Dialog(crate::file_dialog::Pending),
+    /// One call of the process's notification centre; needs no window.
+    Notification(crate::notifications::Pending),
     /// One native alert; never changes the tree or its revision.
     Alert(AlertRequest),
     /// The app stopped: the window keeps its last frame and says so over it. Never
@@ -445,6 +451,7 @@ impl Handle {
                 | Command::Clipboard(_)
                 | Command::Link(_)
                 | Command::Dialog(_)
+                | Command::Notification(_)
                 | Command::Stopped => {
                     unreachable!("the alert path sends only alerts")
                 }
@@ -550,6 +557,53 @@ impl Handle {
         }
     }
 
+    /// Try-submits one call of the process's notification centre behind earlier commits
+    /// without blocking JS (NTF-1). `command` is one that passed
+    /// [`dekto_core::NotificationCommand::validate`]; native checks it again.
+    ///
+    /// `complete` is called exactly once, on the main thread or on a thread of the
+    /// system's, and must return without waiting on the JS thread: `submission` when the
+    /// queue is full; `window_closed` or `stopped` when it is closed, as for clipboard
+    /// work; `stopped` once `stopped` is set before the call runs, or before an allowed
+    /// post is added. Otherwise, where notifications are unavailable (the native policy
+    /// is off, or the process cannot use them), `listen` resolves, `get_permission`
+    /// resolves [`dekto_core::NotificationPermission::Unavailable`] and the other ops
+    /// reject `unavailable`; the first call of the process installs the centre, which no
+    /// launch does. Then `invalid_argument` or `too_large` for a post's fields;
+    /// `rate_limited` when the process's post bucket (for `post`) or permission bucket
+    /// (for `get_permission` and `request_permission`) is empty, whichever session
+    /// emptied it; `not_allowed` for a post while the permission is not granted, or when
+    /// the system does not allow this app notifications; `notification_failed` when the
+    /// system refused the call otherwise; `busy` when too many answers wait for the main
+    /// thread. A request resolves the permission it leaves, and a post resolves its id:
+    /// the app's, or a new one.
+    pub fn notification(
+        &self,
+        command: dekto_core::NotificationCommand,
+        stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        complete: impl FnOnce(Result<dekto_core::NotificationResult, dekto_core::HostApiError>)
+        + Send
+        + 'static,
+    ) {
+        let pending = crate::notifications::Pending {
+            command,
+            stopped,
+            complete: Box::new(complete),
+        };
+        if let Err(error) = self.commands.try_send(Command::Notification(pending)) {
+            let (pending, reason) = match error {
+                async_channel::TrySendError::Full(Command::Notification(pending)) => {
+                    (pending, dekto_core::HostApiError::Submission)
+                }
+                async_channel::TrySendError::Closed(Command::Notification(pending)) => {
+                    (pending, self.closed())
+                }
+                _ => unreachable!("the notification path sends only notification calls"),
+            };
+            (pending.complete)(Err(reason));
+        }
+    }
+
     /// Try-submits Linking behind earlier commits and Alerts without waiting for queue space.
     /// Full/closed queues complete immediately and consume no rate admission.
     pub fn linking(
@@ -633,6 +687,7 @@ fn commit(command: Command) -> Batch {
         | Command::Clipboard(_)
         | Command::Link(_)
         | Command::Dialog(_)
+        | Command::Notification(_)
         | Command::Stopped => {
             unreachable!("the commit path sends only commits")
         }

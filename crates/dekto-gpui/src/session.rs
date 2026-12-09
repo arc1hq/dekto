@@ -674,6 +674,7 @@ impl Commands {
                     .window
                     .update(cx, |surface, _, cx| surface.show_stopped(cx));
             }
+            Command::Notification(pending) => self.notification(pending, cx),
             Command::Link(pending) => {
                 let result = self.host_request(|| {
                     self.window
@@ -698,6 +699,15 @@ impl Commands {
             }
         }
         false
+    }
+
+    /// Runs a queued notification call unless it must be refused by now. It needs no
+    /// surface, and the process's centre settles its reply, maybe later.
+    fn notification(&self, pending: crate::notifications::Pending, cx: &mut AsyncApp) {
+        match self.submissions.refusal(&self.receiver) {
+            Some(refusal) => (pending.complete)(Err(refusal)),
+            None => cx.update(|cx| crate::notifications::execute(pending, cx)),
+        }
     }
 
     /// Runs a queued host request unless it must be refused by now.
@@ -796,6 +806,7 @@ impl Held {
                     });
                     (pending.complete)(result);
                 }
+                Some(Command::Notification(pending)) => commands.notification(pending, cx),
                 Some(Command::Commit(batch)) => {
                     let result = cx.update(|cx| {
                         let result = self.show(commands, Some(batch), cx);
@@ -881,8 +892,8 @@ struct Stopped {
 
 impl Stopped {
     /// Completes the file panel request that was up `window_closed`, then each queued
-    /// clipboard, link and panel request `Stopped`, as each endpoint is owed one reply,
-    /// and drops queued commits and alerts.
+    /// clipboard, link, panel and notification request `Stopped`, as each endpoint is
+    /// owed one reply, and drops queued commits and alerts.
     fn refuse_queued(&mut self) {
         if let Some(dialog) = self.retired.dialog.take() {
             dialog(Err(HostApiError::WindowClosed));
@@ -892,6 +903,7 @@ impl Stopped {
                 Command::Clipboard(pending) => (pending.complete)(Err(HostApiError::Stopped)),
                 Command::Link(pending) => (pending.complete)(Err(HostApiError::Stopped)),
                 Command::Dialog(pending) => (pending.complete)(Err(HostApiError::Stopped)),
+                Command::Notification(pending) => (pending.complete)(Err(HostApiError::Stopped)),
                 Command::Commit(_) | Command::Alert(_) | Command::Stopped => {}
             }
         }
@@ -1223,6 +1235,8 @@ pub(crate) fn run_process(
         cx.activate(true);
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
         let window_options = window_options(&options, bounds);
+        // The slot only: the first notification call takes the centre (NTF-1).
+        crate::notifications::create(crate::notifications::native(), &options, cx);
         let launch = Rc::new(Launch::new(options, Platform::native()));
         let Transport {
             root,
