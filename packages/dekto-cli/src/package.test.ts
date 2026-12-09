@@ -21,6 +21,11 @@ import { ICONSET_ENTRIES, MAX_PNG_ICON_BYTES } from "./icon.js";
 import { infoPlist } from "./info-plist.js";
 import { launchSettingsBytes } from "./launch-settings.js";
 import { PackageError } from "./macos-bundle.js";
+import {
+  ModuleTypesFileError,
+  type ModuleTypesOutcome,
+  type ModuleTypesRequest,
+} from "./module-types-file.js";
 import type { Rename, Run } from "./package.js";
 import {
   app,
@@ -1264,4 +1269,153 @@ test('a runner with every module "dekto".native needs, at its minimum version or
   const { run } = fakeRun(undefined, undefined, versionsWithModules(modules));
   const result = await packageAt(app(), { dekto: NATIVE, run });
   expect(result.type).toBe("packaged");
+});
+
+/** A `moduleTypes` that answers `outcome` (or throws it) and records what it was asked. */
+function askedTypes(outcome: ModuleTypesOutcome["type"] | Error) {
+  const requests: ModuleTypesRequest[] = [];
+  const moduleTypes = (request: ModuleTypesRequest): ModuleTypesOutcome => {
+    requests.push(request);
+    if (outcome instanceof Error) throw outcome;
+    const { path, runner } = request;
+    switch (outcome) {
+      case "written":
+      case "fresh":
+        return { type: outcome, path, modules: new Map() };
+      case "missing":
+      case "stale":
+        return { type: outcome, path };
+      case "unsupported":
+        return { type: outcome, path, runner };
+    }
+  };
+  return { moduleTypes, requests };
+}
+
+/** A warning of `dekto package` with no place in the app's sources. */
+function warning(title: string, message: string) {
+  return {
+    kind: "warning",
+    title,
+    message,
+    frames: [],
+    excerpt: null,
+    componentStack: [],
+    truncated: false,
+  };
+}
+
+const TYPES_FILE = "src/native-modules.d.ts";
+
+test('with "dekto".native the runner\'s module types are checked against the file, never written, and a current file says nothing', async () => {
+  const paths = app();
+  const { run } = fakeRun(
+    undefined,
+    undefined,
+    versionsWithModules({ greeting: 2, files: 1 }),
+  );
+  const { moduleTypes, requests } = askedTypes("fresh");
+  const result = await packageAt(paths, { dekto: NATIVE, run, moduleTypes });
+  expect(result).toMatchObject({ type: "packaged", warnings: [] });
+  expect(requests).toEqual([
+    {
+      path: join(paths.root, TYPES_FILE),
+      needs: new Map([
+        ["greeting", 2],
+        ["files", 1],
+      ]),
+      runner: paths.runner,
+      check: true,
+    },
+  ]);
+  // Without "dekto".native the runner is not asked.
+  const plain = askedTypes("fresh");
+  await packageAt(app(), { moduleTypes: plain.moduleTypes });
+  expect(plain.requests).toEqual([]);
+});
+
+test.each<[string, ModuleTypesOutcome["type"] | Error, string, string]>([
+  [
+    "a missing file",
+    "missing",
+    "The module types are out of date",
+    `${TYPES_FILE} does not exist; run dekto native types to write it.`,
+  ],
+  [
+    "a stale file",
+    "stale",
+    "The module types are out of date",
+    `${TYPES_FILE} does not hold the runner's module types; run dekto native types to write it again.`,
+  ],
+  [
+    "a runner older than --module-types",
+    "unsupported",
+    "The module types were not checked",
+    "The runner RUNNER does not report module types (it is older than this dekto-cli); src/native-modules.d.ts is unchanged.",
+  ],
+  [
+    "types the CLI refuses",
+    new ModuleTypesFileError(
+      "the runner printed module types this dekto-cli refuses",
+    ),
+    "The module types were not checked",
+    "the runner printed module types this dekto-cli refuses",
+  ],
+])(
+  "%s is a warning, and the app is packaged",
+  async (_, outcome, title, message) => {
+    const paths = app();
+    const { run } = fakeRun(
+      undefined,
+      undefined,
+      versionsWithModules({ greeting: 2, files: 1 }),
+    );
+    const { moduleTypes } = askedTypes(outcome);
+    const result = await packageAt(paths, { dekto: NATIVE, run, moduleTypes });
+    expect(result).toMatchObject({
+      type: "packaged",
+      warnings: [warning(title, message.replace("RUNNER", paths.runner))],
+    });
+  },
+);
+
+test("each module the runner has newer than package.json needs is a warning, by name", async () => {
+  const paths = app();
+  const { run } = fakeRun(
+    undefined,
+    undefined,
+    versionsWithModules({ greeting: 3, files: 4, other: 9 }),
+  );
+  const { moduleTypes } = askedTypes("stale");
+  const result = await packageAt(paths, { dekto: NATIVE, run, moduleTypes });
+  const newer = (name: string, version: number, needed: number) =>
+    warning(
+      "A native module is newer than the app needs",
+      `The app's runner has ${name} ${version}, but package.json "dekto".native needs only ${name} ${needed}; the types in ${TYPES_FILE} are ${name} ${version}'s, so a bundle that uses what ${name} ${version} added fails on a runner with ${name} ${needed}. Raise "dekto".native.modules.${name} to ${version}, or use only what ${name} ${needed} has.`,
+    );
+  expect(result).toMatchObject({
+    type: "packaged",
+    warnings: [
+      warning(
+        "The module types are out of date",
+        `${TYPES_FILE} does not hold the runner's module types; run dekto native types to write it again.`,
+      ),
+      newer("files", 4, 1),
+      newer("greeting", 3, 2),
+    ],
+  });
+});
+
+test('a "dekto".native.types outside the app is refused before the runner is found', async () => {
+  const paths = app();
+  const runner = vi.fn(async () => paths.runner);
+  const dekto = {
+    ...CONFIG,
+    native: { ...NATIVE.native, types: "../outside.d.ts" },
+  };
+  await expect(packageAt(paths, { dekto, runner })).rejects.toThrow(
+    ConfigError,
+  );
+  expect(runner).not.toHaveBeenCalled();
+  expect(existsSync(join(paths.root, "dist"))).toBe(false);
 });

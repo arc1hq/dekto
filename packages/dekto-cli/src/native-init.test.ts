@@ -145,6 +145,8 @@ test('writes the crate with path dependencies on the checkout and its Cargo.lock
     ],
     native: '{"native":{"crate":"native","modules":{"greeting":1}}}',
     added: true,
+    types:
+      'The first dekto dev builds the runner and writes its module types to src/native-modules.d.ts; include that file in tsconfig.json, so NativeModules.get("greeting") is typed.',
   });
   const read = (file: string) => readFileSync(join(crate, file), "utf8");
   expect(read("Cargo.toml")).toBe(
@@ -156,13 +158,19 @@ test('writes the crate with path dependencies on the checkout and its Cargo.lock
   expect(read(".cargo/config.toml")).toBe(SETTINGS.cargoConfig);
   expect(read("rust-toolchain.toml")).toBe(SETTINGS.toolchain);
   expect(read(".gitignore")).toBe("target/\n");
+  // A typed module, so the first dekto dev writes types for hello(name: string): string.
   const main = read("src/main.rs");
+  expect(main).toContain("impl TypedModule for Greeting {");
   expect(main).toContain(
-    'fn name(&self) -> &\'static str {\n        "greeting"\n    }',
+    'const NAME: &\'static str = "greeting";\n    const VERSION: u32 = 1;',
   );
-  expect(main).toContain("fn version(&self) -> u32 {\n        1\n    }");
-  expect(main).toContain('&["hello"]');
-  expect(main).toContain("dekto_runner::main(Modules::new().with(Greeting))");
+  expect(main).toContain(
+    "fn hello(&mut self, _context: &Context, name: String) -> Result<String, ModuleError> {",
+  );
+  expect(main).toContain('functions.add("hello", ["name"], Self::hello);');
+  expect(main).toContain(
+    "dekto_runner::main(Modules::new().with(Typed::new(Greeting)))",
+  );
   expect(readFileSync(join(app, "package.json"), "utf8")).toBe(`{
   "name": "notes",
   "version": "1.0.0",
@@ -223,6 +231,8 @@ test('an app that has "dekto".native keeps it, and is told what it would be', ()
   expect(made).toMatchObject({
     added: false,
     native: '{"native":{"crate":"native","modules":{"greeting":1}}}',
+    types:
+      'The first dekto dev builds the runner and writes its module types to package.json "dekto".native.types, by default src/native-modules.d.ts; include that file in tsconfig.json, so NativeModules.get is typed.',
   });
   expect(readFileSync(join(app, "package.json"), "utf8")).toBe(packageJson);
   expect(readFileSync(join(app, "native/Cargo.toml"), "utf8")).toContain(

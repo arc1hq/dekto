@@ -56,6 +56,7 @@ test("an installed CLI copies Dekto's build settings byte for byte", () => {
     status: 0,
     stdout: `Wrote the app's runner crate in native: Cargo.toml, .cargo/config.toml, rust-toolchain.toml, src/main.rs, .gitignore.
 Added "dekto".native to package.json, so dekto dev and dekto package build this runner: {"native":{"crate":"native","modules":{"greeting":1}}}
+The first dekto dev builds the runner and writes its module types to src/native-modules.d.ts; include that file in tsconfig.json, so NativeModules.get("greeting") is typed.
 `,
     stderr: "",
   });

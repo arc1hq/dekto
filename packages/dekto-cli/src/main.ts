@@ -136,6 +136,7 @@ async function run(command: Command, packageRoot: string): Promise<number> {
           ? `Added "dekto".native to package.json, so dekto dev and dekto package build this runner: ${made.native}`
           : `package.json already has "dekto".native, which was left as it is; for this crate it would be ${made.native}`,
       );
+      console.log(made.types);
       return 0;
     }
     case "native_types": {

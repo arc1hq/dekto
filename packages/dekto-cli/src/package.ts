@@ -23,6 +23,7 @@ import {
   ConfigError,
   type DevSettings,
   isObject,
+  type NativeSettings,
   type UpdateSettings,
 } from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
@@ -67,6 +68,14 @@ import {
 } from "./macos-bundle.js";
 import type { MappedError } from "./mapped-error.js";
 import {
+  generateModuleTypes,
+  ModuleTypesFileError,
+  type ModuleTypesOutcome,
+  type ModuleTypesRequest,
+  moduleTypesLine,
+  moduleTypesPath,
+} from "./module-types-file.js";
+import {
   type ModuleVersions,
   moduleProblem,
   runnerModules,
@@ -81,7 +90,12 @@ import {
   signingRequest,
   signingSteps,
 } from "./signing.js";
-import { bundleForProduction } from "./update-build.js";
+import {
+  bundleForProduction,
+  NEWER_MODULE_TITLE,
+  newerModuleTexts,
+  plainWarning,
+} from "./update-build.js";
 import { MAX_FILES, MAX_MANIFEST_BYTES } from "./update-limits.js";
 import {
   ASSETS_DIR,
@@ -193,6 +207,11 @@ export interface PackageRequest {
   /** Runs `codesign -dv`, whose answer is on stderr. */
   readonly runOutput: RunOutput;
   readonly rename?: Rename;
+  /**
+   * Asks a runner for its module types and compares them with the app's file, which it
+   * is only ever asked to check; `generateModuleTypes` unless a test replaces it.
+   */
+  readonly moduleTypes?: (request: ModuleTypesRequest) => ModuleTypesOutcome;
 }
 
 /** What `dekto package` made, or why it made nothing. */
@@ -241,7 +260,10 @@ interface Bundle {
  * runner found, read and asked its versions, which must be those of the embedded package
  * or, without one, of the app's `dekto`, its native modules, which must serve those
  * package.json `"dekto".native` needs, and the `launch.json` window keys it reads, which
- * must include every one the app sets.
+ * must include every one the app sets. With `"dekto".native`, the runner's module types
+ * are compared with the app's file, which is never written: a stale or missing file, a
+ * runner that cannot say its types, and each module newer than package.json needs are
+ * warnings.
  */
 export async function packageApp(
   request: PackageRequest,
@@ -282,6 +304,13 @@ export async function packageApp(
           ),
         };
   const identity = signingIdentity(request);
+  const types =
+    settings.native === undefined
+      ? null
+      : {
+          native: settings.native,
+          path: moduleTypesPath(settings.app, settings.native),
+        };
   const runnerPath = await request.runner();
   const runner = onDisk(`reading the runner ${runnerPath}`, () =>
     readFileSync(runnerPath),
@@ -298,6 +327,16 @@ export async function packageApp(
   );
   if (unmet !== null) throw new PackageError(unmet);
   checkWindowKeys(settings, versions, runnerPath);
+  const typesWarnings =
+    types === null
+      ? []
+      : moduleTypesWarnings({
+          ask: request.moduleTypes ?? generateModuleTypes,
+          app: settings.app,
+          ...types,
+          runner: runnerPath,
+          present: versions.modules,
+        });
   const resources = join("Contents", "Resources", "dekto");
   const packageDirectory = join(target, resources, "package");
   const files = await packageContents(
@@ -399,9 +438,66 @@ export async function packageApp(
     ...(embedded === undefined ? {} : { embedded: embedded.manifest.sequence }),
     ...(identity === undefined ? {} : { identity }),
     ...(zipTarget === undefined ? {} : { zip: zipTarget }),
-    warnings: [...files.warnings, ...iconWarnings(icon)],
+    warnings: [...files.warnings, ...iconWarnings(icon), ...typesWarnings],
   };
 }
+
+/**
+ * The warnings about the app's module types: the file is missing or stale, or the runner
+ * cannot say its types, and each module the runner has newer than package.json needs. A
+ * package does not hold the types, so none of this stops it.
+ */
+function moduleTypesWarnings({
+  ask,
+  app,
+  native,
+  path,
+  runner,
+  present,
+}: {
+  readonly ask: (request: ModuleTypesRequest) => ModuleTypesOutcome;
+  readonly app: string;
+  readonly native: NativeSettings;
+  readonly path: string;
+  readonly runner: string;
+  /** The runner's modules by `--version --json`; `null` in a shape this CLI does not read. */
+  readonly present: ModuleVersions | null;
+}): MappedError[] {
+  const newer = newerModuleTexts(
+    native.modules,
+    present ?? new Map(),
+    relative(app, path),
+  ).map((message) => plainWarning(NEWER_MODULE_TITLE, message));
+  let outcome: ModuleTypesOutcome;
+  try {
+    outcome = ask({ path, needs: native.modules, runner, check: true });
+  } catch (error) {
+    if (!(error instanceof ModuleTypesFileError)) throw error;
+    return [plainWarning(UNCHECKED_TYPES_TITLE, error.message), ...newer];
+  }
+  switch (outcome.type) {
+    // Either way the file holds the runner's types; a check never writes.
+    case "fresh":
+    case "written":
+      return newer;
+    case "missing":
+    case "stale":
+      return [
+        plainWarning(
+          "The module types are out of date",
+          moduleTypesLine(app, outcome).text,
+        ),
+        ...newer,
+      ];
+    case "unsupported":
+      return [
+        plainWarning(UNCHECKED_TYPES_TITLE, moduleTypesLine(app, outcome).text),
+        ...newer,
+      ];
+  }
+}
+
+const UNCHECKED_TYPES_TITLE = "The module types were not checked";
 
 /** The package `--embed` names and the update settings it is checked with. */
 interface Embedding {
@@ -667,15 +763,10 @@ function makeIcns(
 function iconWarnings(icon: AppIcon | undefined): MappedError[] {
   if (icon?.kind !== "png" || icon.pixels >= RECOMMENDED_ICON_PIXELS) return [];
   return [
-    {
-      kind: "warning",
-      title: "The icon is scaled up",
-      message: `${icon.name} is ${icon.pixels} px, so its ${RECOMMENDED_ICON_PIXELS} px image (512 points at 2x) is scaled up from it; a ${RECOMMENDED_ICON_PIXELS} px PNG is sharp on Retina displays`,
-      frames: [],
-      excerpt: null,
-      componentStack: [],
-      truncated: false,
-    },
+    plainWarning(
+      "The icon is scaled up",
+      `${icon.name} is ${icon.pixels} px, so its ${RECOMMENDED_ICON_PIXELS} px image (512 points at 2x) is scaled up from it; a ${RECOMMENDED_ICON_PIXELS} px PNG is sharp on Retina displays`,
+    ),
   ];
 }
 

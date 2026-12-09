@@ -1,6 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import {
-  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +21,7 @@ import {
   type RunnerEvent,
   type RunnerOrder,
   SOCKET_VARIABLE,
+  writeFakeRunner,
 } from "./fake-runner.test-helper.js";
 
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
@@ -62,18 +62,9 @@ export async function installCli(): Promise<InstalledCli> {
     realpathSync(join(PACKAGE, "node_modules/esbuild")),
     join(root, "node_modules/esbuild"),
   );
-  const fakeRunner = join(root, "fake-runner");
-  const script = fileURLToPath(
-    new URL("./fake-runner.test-helper.ts", import.meta.url),
-  );
-  writeFileSync(
-    fakeRunner,
-    `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
-  );
-  chmodSync(fakeRunner, 0o755);
   return {
     bin: join(installed, "bin/dekto.mjs"),
-    fakeRunner,
+    fakeRunner: writeFakeRunner(root),
     remove: () => rmSync(root, { recursive: true, force: true }),
   };
 }

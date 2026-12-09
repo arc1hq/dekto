@@ -11,6 +11,10 @@ import { expect } from "vitest";
 import { type DevSettings, parseConfig } from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
 import { dektoFiles } from "./dev-run.test-helper.js";
+import type {
+  ModuleTypesOutcome,
+  ModuleTypesRequest,
+} from "./module-types-file.js";
 import {
   type PackageRequest,
   type PackageResult,
@@ -201,6 +205,8 @@ export interface Options {
   readonly runOutput?: RunOutput;
   readonly rename?: Rename;
   readonly runner?: () => Promise<string>;
+  /** Else the file always holds the runner's types: the runner is not a real program. */
+  readonly moduleTypes?: (request: ModuleTypesRequest) => ModuleTypesOutcome;
 }
 
 /** Packages the app at `root` with the runner at `runner`, as main does. */
@@ -237,6 +243,9 @@ export function packageAt(
     run: options.run ?? fake.run,
     runOutput: options.runOutput ?? fake.runOutput,
     ...(options.rename === undefined ? {} : { rename: options.rename }),
+    moduleTypes:
+      options.moduleTypes ??
+      (({ path }) => ({ type: "fresh", path, modules: new Map() })),
   };
   return packageApp(request);
 }

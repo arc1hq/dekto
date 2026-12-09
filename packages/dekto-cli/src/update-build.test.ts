@@ -1,10 +1,15 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { ConfigError } from "./config.js";
+import { ConfigError, type NativeSettings } from "./config.js";
 import { findDekto } from "./dekto-package.js";
 import { dektoFiles } from "./dev-run.test-helper.js";
-import type { NativeConfig } from "./native-modules.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { testSigningKey, writeFiles } from "./update.test-helper.js";
 import { buildUpdate, mapPath } from "./update-build.js";
@@ -33,7 +38,7 @@ function app(files: Readonly<Record<string, string>> = {}): string {
 async function buildApp(
   root: string,
   appId: string | null = "com.example.notes",
-  native?: NativeConfig,
+  native?: NativeSettings,
 ) {
   const settings = {
     app: root,
@@ -138,7 +143,7 @@ test("an asset the package cannot carry fails the build by name", async () => {
 });
 
 test("an app that needs native modules gets a format 2 manifest stating them sorted, and one that needs none format 1 as before", async () => {
-  const manifestOf = async (native?: NativeConfig) => {
+  const manifestOf = async (native?: NativeSettings) => {
     const root = app();
     await buildApp(root, "com.example.notes", native);
     const out = join(root, "dist/update");
@@ -170,4 +175,112 @@ test("an app that needs native modules gets a format 2 manifest stating them sor
   // dekto publish signs either format.
   expect(without.published().sequence).toBe(7);
   expect(needing.published().sequence).toBe(7);
+});
+
+/** A declaration file dekto wrote; its header states files 2, settings 1 and legacy 3. */
+const GENERATED_TYPES = readFileSync(
+  new URL(
+    "../../../fixtures/module-types/example.d.ts.golden",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
+/** `"dekto".native` needing files 1, legacy 2 and settings 1, with `types` if given. */
+function needing(types?: string): NativeSettings {
+  return {
+    crate: "native",
+    modules: new Map([
+      ["settings", 1],
+      ["legacy", 2],
+      ["files", 1],
+    ]),
+    ...(types === undefined ? {} : { types }),
+  };
+}
+
+/** The warning for a module the types state at `version`, newer than the `needed` one. */
+function newer(name: string, version: number, needed: number, types: string) {
+  return {
+    kind: "warning",
+    title: "A native module is newer than the app needs",
+    message: `The app's runner has ${name} ${version}, but package.json "dekto".native needs only ${name} ${needed}; the types in ${types} are ${name} ${version}'s, so a bundle that uses what ${name} ${version} added fails on a runner with ${name} ${needed}. Raise "dekto".native.modules.${name} to ${version}, or use only what ${name} ${needed} has.`,
+    frames: [],
+    excerpt: null,
+    componentStack: [],
+    truncated: false,
+  };
+}
+
+test("each module the types file's header states newer than package.json needs is a warning, by name", async () => {
+  const root = app({ "src/native-modules.d.ts": GENERATED_TYPES });
+  const result = await buildApp(root, "com.example.notes", needing());
+  expect(result).toMatchObject({
+    type: "built",
+    warnings: [
+      newer("files", 2, 1, "src/native-modules.d.ts"),
+      newer("legacy", 3, 2, "src/native-modules.d.ts"),
+    ],
+  });
+  // The minimum is what the update states; the warning changes nothing it signs.
+  const { manifest } = openPackage(join(root, "dist/update"));
+  expect(manifest.modules).toEqual(
+    new Map([
+      ["files", 1],
+      ["legacy", 2],
+      ["settings", 1],
+    ]),
+  );
+  const elsewhere = app({ "types/native.d.ts": GENERATED_TYPES });
+  const named = await buildApp(
+    elsewhere,
+    "com.example.notes",
+    needing("types/native.d.ts"),
+  );
+  expect(named).toMatchObject({
+    warnings: [
+      newer("files", 2, 1, "types/native.d.ts"),
+      newer("legacy", 3, 2, "types/native.d.ts"),
+    ],
+  });
+});
+
+test.each([
+  ["there is no types file", {}],
+  [
+    "the types file has no header dekto wrote",
+    { "src/native-modules.d.ts": "// files@9\nexport {};\n" },
+  ],
+])(
+  "without a header to read, as when %s, nothing is said",
+  async (_, files) => {
+    const result = await buildApp(app(files), "com.example.notes", needing());
+    expect(result).toMatchObject({ type: "built", warnings: [] });
+  },
+);
+
+test("a types file that cannot be read is a warning, and the update is built", async () => {
+  const root = app();
+  mkdirSync(join(root, "src/native-modules.d.ts"));
+  const result = await buildApp(root, "com.example.notes", needing());
+  expect(result).toMatchObject({
+    type: "built",
+    warnings: [
+      {
+        kind: "warning",
+        title: "The module types were not read",
+        message: expect.stringMatching(
+          /^cannot read src\/native-modules\.d\.ts \(.*EISDIR.*\), so the module versions its types are of were not compared with package.json "dekto".native$/,
+        ),
+      },
+    ],
+  });
+});
+
+test("a types file outside the app is refused before anything is bundled", async () => {
+  const root = app();
+  await expect(
+    buildApp(root, "com.example.notes", needing("../outside.d.ts")),
+  ).rejects.toThrow(ConfigError);
+  expect(existsSync(join(root, "dist"))).toBe(false);
 });

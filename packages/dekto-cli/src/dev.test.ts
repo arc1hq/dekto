@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   afterAll,
   beforeAll,
@@ -22,13 +23,51 @@ import {
   type InstalledCli,
   installCli,
 } from "./dev-run.test-helper.js";
+import { writeFakeRunner } from "./fake-runner.test-helper.js";
 import { DEKTO_RUNNER } from "./package.test-helper.js";
+import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
 // Real processes: the built CLI, esbuild's watcher and a fake runner. Every wait is for an
 // observed event; the tests assert no time.
 
 const ENTRY = "src/index.tsx";
 const CACHE = "node_modules/.cache/dekto/dev";
+
+/** Where the module types go by default, relative to the app. */
+const TYPES = "src/native-modules.d.ts";
+
+/** What a runner with the modules of fixtures/module-types prints for `--module-types`. */
+const EXAMPLE_TYPES = fileURLToPath(
+  new URL("../../../fixtures/module-types/example.json", import.meta.url),
+);
+
+/** The declaration file rendered from `EXAMPLE_TYPES`: files 2, settings 1, legacy 3. */
+const GOLDEN_TYPES = readFileSync(
+  new URL(
+    "../../../fixtures/module-types/example.d.ts.golden",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
+/** The modules the example's runner states in its `hello`. */
+const EXAMPLE_MODULES = { files: 2, settings: 1, legacy: 3 };
+
+/** A package.json whose `"dekto".native` needs `modules`. */
+function nativeApp(modules: Readonly<Record<string, number>>): string {
+  return JSON.stringify({ dekto: { native: { crate: "native", modules } } });
+}
+
+/** The fake runner, answering `--module-types` with the example's types, or as an older runner. */
+function typesRunner(answers = true): string {
+  const directory = temporaryDirectory();
+  return answers
+    ? writeFakeRunner(directory, EXAMPLE_TYPES)
+    : writeFakeRunner(directory);
+}
+
+/** The warning for files 2 when package.json needs files 1. */
+const NEWER_FILES = `The app's runner has files 2, but package.json "dekto".native needs only files 1; the types in ${TYPES} are files 2's, so a bundle that uses what files 2 added fails on a runner with files 1. Raise "dekto".native.modules.files to 2, or use only what files 1 has.\n`;
 
 let cli: InstalledCli;
 
@@ -612,5 +651,120 @@ console.log("second", boom);
     run.type("q\nr\n");
     run.write(ENTRY, 'console.log("two");');
     expect((await run.loadWith('"two"')).session).toBe(2);
+  });
+
+  describe('with "dekto".native', () => {
+    /** Writes one line protocol message as the runner. */
+    const say = (run: DevRun, message: object) =>
+      run.order({ order: "write", line: JSON.stringify(message) });
+
+    test("the module types are written before the runner starts, and a module newer than needed is one warning after its hello", async () => {
+      const run = await start({
+        files: {
+          [ENTRY]: 'console.log("one");',
+          "package.json": nativeApp({ files: 1, settings: 1 }),
+        },
+        runner: typesRunner(),
+        manual: true,
+      });
+      await run.event("spawned");
+      expect(readFileSync(join(run.app, TYPES), "utf8")).toBe(GOLDEN_TYPES);
+      await run.printed(
+        `Wrote ${TYPES} with the types of the runner's modules: files 2, settings 1, legacy 3.\n`,
+      );
+      const hello = {
+        type: "hello",
+        line_protocol: 1,
+        modules: EXAMPLE_MODULES,
+      };
+      // A second hello is not a second greeting, so the warning is not repeated.
+      say(run, hello);
+      say(run, hello);
+      say(run, { type: "window" });
+      await run.event("load");
+      say(run, { type: "loaded", session: 1 });
+      await run.printed("Loaded");
+      run.order({ order: "exit", code: 0 });
+      expect(await run.ended).toEqual({ code: 0, signal: null });
+      expect(run.errorOutput.split(NEWER_FILES)).toHaveLength(2);
+    });
+
+    test("the warning waits for the runner's hello", async () => {
+      const run = await start({
+        files: {
+          [ENTRY]: 'console.log("one");',
+          "package.json": nativeApp({ files: 1 }),
+        },
+        runner: typesRunner(),
+        manual: true,
+      });
+      await run.event("spawned");
+      run.order({ order: "exit", code: 0 });
+      await run.ended;
+      expect(run.output).toContain(`Wrote ${TYPES}`);
+      expect(run.output).not.toContain("The app's runner has");
+    });
+
+    test("a file that holds the runner's types is left as it is, and nothing is said of it", async () => {
+      // A formatter's reflow keeps the header, so the file is not written again.
+      const reflowed = `${GOLDEN_TYPES}// reflowed\n`;
+      const run = await start({
+        files: {
+          [ENTRY]: 'console.log("one");',
+          "package.json": nativeApp({ files: 2 }),
+          [TYPES]: reflowed,
+        },
+        runner: typesRunner(),
+        manual: true,
+      });
+      await run.event("spawned");
+      say(run, { type: "hello", line_protocol: 1, modules: EXAMPLE_MODULES });
+      say(run, { type: "window" });
+      await run.event("load");
+      expect(readFileSync(join(run.app, TYPES), "utf8")).toBe(reflowed);
+      expect(run.output).not.toContain(TYPES);
+    });
+
+    test("a runner older than --module-types is one line, the file is unchanged and the app runs", async () => {
+      const runner = typesRunner(false);
+      const run = await start({
+        files: {
+          [ENTRY]: 'console.log("one");',
+          "package.json": nativeApp({ files: 1 }),
+        },
+        runner,
+        manual: true,
+      });
+      await run.event("spawned");
+      const older = `The runner ${runner} does not report module types (it is older than this dekto-cli); ${TYPES} is unchanged.\n`;
+      await run.printed(older);
+      say(run, { type: "hello", line_protocol: 1, modules: EXAMPLE_MODULES });
+      say(run, { type: "window" });
+      await run.event("load");
+      expect(run.errorOutput).toBe(older);
+      expect(existsSync(join(run.app, TYPES))).toBe(false);
+      // Its types are unknown, so no module is said to be newer than they are.
+      expect(run.output).not.toContain("The app's runner has");
+    });
+
+    test("a runner that lacks a module the app needs stops the command before it starts, and nothing is written", async () => {
+      const runner = typesRunner();
+      const run = await start({
+        files: {
+          [ENTRY]: 'console.log("one");',
+          "package.json": nativeApp({ files: 3 }),
+        },
+        runner,
+      });
+      await expect(run.event("spawned")).rejects.toThrow(
+        "before the runner's spawned event",
+      );
+      expect(await run.ended).toEqual({ code: 1, signal: null });
+      expect(run.errorOutput).toBe(
+        `dekto: the runner ${runner} has files 2, but package.json "dekto".native needs files 3 or newer; register files 3 or newer in the app's runner crate, or pass a runner that has it with --runner <path>; ${join(run.app, TYPES)} is unchanged\n`,
+      );
+      expect(existsSync(join(run.app, TYPES))).toBe(false);
+      expect(existsSync(join(run.app, CACHE))).toBe(false);
+    });
   });
 });

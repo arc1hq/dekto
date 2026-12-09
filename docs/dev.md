@@ -50,19 +50,19 @@ package.json holds it under `"dekto"`; every key is optional:
 }
 ```
 
-| Key                     | Value                                                                                                                                                                                                                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app`                   | The app id updates name, such as `com.example.notes`; `dekto build` needs it, and `dekto dev` passes it to the runner as `--app` ([The runner](#the-runner))                                                                                                                    |
-| `entry`                 | The module to start from, relative to the app                                                                                                                                                                                                                                   |
-| `name`                  | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                                                                                                     |
-| `icon`                  | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                                                                                                    |
-| `updates`               | A packaged app's update settings ([packaging.md](packaging.md#updates-over-the-air))                                                                                                                                                                                            |
-| `signing`               | `{ "identity": … }`: the packaged app's Developer ID ([packaging.md](packaging.md#developer-id))                                                                                                                                                                                |
-| `native`                | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> } }`: the app's own runner ([The app's own runner](#the-apps-own-runner)) and the native modules the bundle needs; `dekto build` states them in every update ([ota.md](ota.md#the-manifest)) |
-| `title`                 | A string                                                                                                                                                                                                                                                                        |
-| `width`, `height`       | Points, above 0                                                                                                                                                                                                                                                                 |
-| `minWidth`, `minHeight` | Points, above 0: the smallest the window can be made, at most `width` and `height` (the runner opens 640 × 480 when they are not set). Packaging one needs a runner that reads it ([packaging.md](packaging.md#launchjson-format-1))                                            |
-| `titlebar`              | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                                                                                                       |
+| Key                     | Value                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app`                   | The app id updates name, such as `com.example.notes`; `dekto build` needs it, and `dekto dev` passes it to the runner as `--app` ([The runner](#the-runner))                                                                                                                                                                                                                                                                                                               |
+| `entry`                 | The module to start from, relative to the app                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `name`                  | The packaged app's name; defaults to `title` ([packaging.md](packaging.md))                                                                                                                                                                                                                                                                                                                                                                                                |
+| `icon`                  | The packaged app's icon: a `.png` or `.icns` file in the app                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `updates`               | A packaged app's update settings ([packaging.md](packaging.md#updates-over-the-air))                                                                                                                                                                                                                                                                                                                                                                                       |
+| `signing`               | `{ "identity": … }`: the packaged app's Developer ID ([packaging.md](packaging.md#developer-id))                                                                                                                                                                                                                                                                                                                                                                           |
+| `native`                | `{ "crate": <the app's runner crate, relative>, "modules": { <name>: <min version> }, "types"?: <declaration file, relative, ending in .d.ts> }`: the app's own runner ([The app's own runner](#the-apps-own-runner)), the native modules the bundle needs, which `dekto build` states in every update ([ota.md](ota.md#the-manifest)), and where `dekto native types` writes their types (default `src/native-modules.d.ts`, [`dekto native types`](#dekto-native-types)) |
+| `title`                 | A string                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `width`, `height`       | Points, above 0                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `minWidth`, `minHeight` | Points, above 0: the smallest the window can be made, at most `width` and `height` (the runner opens 640 × 480 when they are not set). Packaging one needs a runner that reads it ([packaging.md](packaging.md#launchjson-format-1))                                                                                                                                                                                                                                       |
+| `titlebar`              | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is
@@ -307,8 +307,8 @@ in the crate's directory, where cargo finds the crate's `.cargo/config.toml` and
 or several is refused by name. `dekto package` builds it the same way.
 
 `dekto native init` writes such a crate, by default into `native/` (`--crate <dir>`, relative
-to the app): Cargo.toml, a workspace of its own whose one binary registers the module
-`greeting` 1 in `src/main.rs`; copies of Dekto's `rust-toolchain.toml`, `.cargo/config.toml`
+to the app): Cargo.toml, a workspace of its own whose one binary registers the typed module
+`greeting` 1, whose `hello(name)` resolves to a string, in `src/main.rs`; copies of Dekto's `rust-toolchain.toml`, `.cargo/config.toml`
 and the `[profile.release.package.dekto-gpui]` table of its Cargo.toml, without which the
 runner works but may paint slower; and a `.gitignore` of `target/`. It never replaces a
 file: if any of them exists, nothing is written. The crate depends on `dekto-runner` and
@@ -317,8 +317,10 @@ Cargo.lock it starts from so that it builds with the versions Dekto is tested wi
 (`--dekto-git <url> --dekto-rev <rev>`). Then it adds `"native": { "crate": <dir>,
 "modules": { "greeting": 1 } }` to package.json's `"dekto"`, keeping the order of its keys,
 unless package.json has a `"dekto".native`, which it leaves as it is and prints what it
-would be. A CLI installed outside a checkout copies the build settings its build took from
-the checkout it was built in. [native-modules.md](native-modules.md) covers writing the
+would be. Its last line says that the first `dekto dev` writes the module types to
+`src/native-modules.d.ts` (or `"dekto".native.types`) and that tsconfig.json must include
+that file: init builds nothing, so it writes no types. A CLI installed outside a checkout
+copies the build settings its build took from the checkout it was built in. [native-modules.md](native-modules.md) covers writing the
 modules, their limits and their errors.
 
 ### Module types
@@ -391,6 +393,43 @@ report module types (it is older than this dekto-cli); <file> is unchanged.` and
 with 1. With `--check` the command writes nothing in any case: it makes the same checks
 and exits with 1 when the file is missing or does not hold the runner's types, and with 0
 when it does. It opens no window and runs no JavaScript.
+
+### Module types on start
+
+With `"dekto".native`, `dekto dev` asks the runner it is about to start (`--runner`,
+`DEKTO_RUNNER`, else the crate it built) for its module types before it starts it, and
+makes the checks of [`dekto native types`](#dekto-native-types) in their order. When it
+writes the file, it says so in one line, such as `Wrote src/native-modules.d.ts with the
+types of the runner's modules: greeting 1.`; a file whose header states the runner's types
+is left as it is, and nothing is said. A refusal, including a runner that lacks a module
+or has it older than `"dekto".native` needs, stops the command with 1 and its line before
+the runner starts, and nothing is written. A runner older than the flag gets one line on
+stderr, `The runner <path> does not report module types (it is older than this
+dekto-cli); <file> is unchanged.`, and the command goes on; its `hello` is then checked as
+before ([The runner](#the-runner)). The file is written at start only, before the first
+build, and esbuild never reads a `.d.ts`, so writing it starts no rebuild.
+
+The types are those of the runner the developer built, where each module has some version
+V, while package.json states the oldest version M that serves the bundle. When V is newer
+than M, the bundle can use what V added, which fails on a runner with M. Once the runner's
+`hello` is accepted, the command prints one warning on stderr for each such module, by
+name:
+
+```text
+The app's runner has greeting 2, but package.json "dekto".native needs only greeting 1; the types in src/native-modules.d.ts are greeting 2's, so a bundle that uses what greeting 2 added fails on a runner with greeting 1. Raise "dekto".native.modules.greeting to 2, or use only what greeting 1 has.
+```
+
+It is a warning, not a refusal: authors raise a module first and its minimum when they
+ship. A runner older than `--module-types` gets none, since its types are unknown.
+
+`dekto package` makes the same comparison and never writes the file. After the runner's
+`--version --json` and its module check, it runs `--module-types` as `dekto native types
+--check` does; a file that is missing or stale, a runner older than the flag and types the
+CLI refuses are each a warning, and the app is still packaged. Each module the runner's
+`--version --json` states newer than package.json needs is the warning above. `dekto build`
+builds no runner: it reads the versions from the header of the file and gives the same
+warning for each module newer than package.json needs. Without the file, or without a
+header dekto wrote, it says nothing; a file it cannot read is a warning.
 
 ## Line protocol 1
 

@@ -16,7 +16,7 @@ import {
   resolve,
 } from "node:path";
 import type { DektoSource } from "./arguments.js";
-import { isObject } from "./config.js";
+import { DEFAULT_MODULE_TYPES, isObject } from "./config.js";
 import { errorMessage, refuseFailure } from "./fs-errors.js";
 import { insideApp } from "./runner.js";
 
@@ -107,44 +107,37 @@ export function releaseProfile(manifest: string): string {
 /** The module the new crate registers, with its version. */
 export const FIRST_MODULE = { name: "greeting", version: 1 } as const;
 
-/** The new crate's src/main.rs: one module, registered with Dekto's runner. */
+/**
+ * The new crate's src/main.rs: one typed module, registered with Dekto's runner, so the
+ * first `dekto dev` writes its types for the app.
+ */
 const MAIN_RS = `//! The app's own runner: Dekto's runner with the app's native modules, which the app's
 //! JavaScript calls through \`NativeModules\` from \`dekto\`.
 use std::process::ExitCode;
-use dekto_module::{Arguments, Context, Module, ModuleError, Value};
+
+use dekto_module::{Context, Events, Functions, ModuleError, Typed, TypedModule};
 use dekto_runner::Modules;
 
 /// Greets by name: \`hello(name)\` resolves to a greeting.
 struct Greeting;
 
-impl Module for Greeting {
-    fn name(&self) -> &'static str {
-        "${FIRST_MODULE.name}"
+impl Greeting {
+    fn hello(&mut self, _context: &Context, name: String) -> Result<String, ModuleError> {
+        Ok(format!("Hello, {name}!"))
     }
+}
 
-    fn version(&self) -> u32 {
-        ${FIRST_MODULE.version}
-    }
+impl TypedModule for Greeting {
+    const NAME: &'static str = "${FIRST_MODULE.name}";
+    const VERSION: u32 = ${FIRST_MODULE.version};
 
-    fn functions(&self) -> &'static [&'static str] {
-        &["hello"]
-    }
-
-    fn call(
-        &mut self,
-        function: &str,
-        arguments: Arguments,
-        _context: &Context,
-    ) -> Result<Value, ModuleError> {
-        match function {
-            "hello" => Ok(Value::String(format!("Hello, {}!", arguments.string(0)?))),
-            _ => Err(ModuleError::unknown_function()),
-        }
+    fn declare(functions: &mut Functions<Self>, _events: &mut Events) {
+        functions.add("hello", ["name"], Self::hello);
     }
 }
 
 fn main() -> ExitCode {
-    dekto_runner::main(Modules::new().with(Greeting))
+    dekto_runner::main(Modules::new().with(Typed::new(Greeting)))
 }
 `;
 
@@ -169,6 +162,8 @@ export interface InitResult {
   readonly native: string;
   /** Whether that was added to package.json, which it is only if package.json had none. */
   readonly added: boolean;
+  /** The last line to print: where the module types go, which init does not write. */
+  readonly types: string;
 }
 
 /**
@@ -269,6 +264,9 @@ export function initNative({
     files: files.map(([file]) => file),
     native: JSON.stringify({ native }),
     added,
+    types: added
+      ? `The first dekto dev builds the runner and writes its module types to ${DEFAULT_MODULE_TYPES}; include that file in tsconfig.json, so NativeModules.get("${FIRST_MODULE.name}") is typed.`
+      : `The first dekto dev builds the runner and writes its module types to package.json "dekto".native.types, by default ${DEFAULT_MODULE_TYPES}; include that file in tsconfig.json, so NativeModules.get is typed.`,
   };
 }
 

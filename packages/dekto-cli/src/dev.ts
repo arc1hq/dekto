@@ -1,12 +1,21 @@
 import { join, relative } from "node:path";
 import { AppSources } from "./app-sources.js";
 import { BundleFiles } from "./bundle-files.js";
-import { type DevSettings, runnerArguments } from "./config.js";
+import {
+  type DevSettings,
+  type NativeSettings,
+  runnerArguments,
+} from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
 import { ErrorScreen, screenFailure } from "./error-screen.js";
 import { formatError, formatLines } from "./error-text.js";
 import { isInteractive, listenForKeys } from "./keys.js";
 import { type MappingContext, mapFailure, mapText } from "./mapped-error.js";
+import {
+  generateModuleTypes,
+  moduleTypesLine,
+  moduleTypesPath,
+} from "./module-types-file.js";
 import { startRunner } from "./runner-process.js";
 import { screenData } from "./screen-data.js";
 import {
@@ -18,6 +27,7 @@ import {
   type SessionOutput,
 } from "./session.js";
 import { printable, styleFor, usesColor } from "./terminal.js";
+import { newerModuleTexts } from "./update-build.js";
 import { watchBuilds } from "./watch.js";
 
 /** How long a runner that was asked to quit may take before it is killed. */
@@ -28,12 +38,18 @@ const END_SIGNALS: readonly EndSignal[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 /**
  * Runs the app until its window closes or the command is ended, and resolves to the exit
  * code. By then everything it started is stopped and every bundle it wrote is removed.
+ * With `"dekto".native`, the app's module types are written first
+ * ({@link moduleTypesOnStart}); a refusal there throws before anything else is done.
  */
 export async function dev(
   settings: DevSettings,
   runnerPath: string,
   dekto: DektoPackage | null,
 ): Promise<number> {
+  const newerModules =
+    settings.native === undefined
+      ? []
+      : moduleTypesOnStart(settings.app, settings.native, runnerPath);
   const interactive = isInteractive(process.stdin);
   // Before the runner starts: a run that cannot write bundles opens no window.
   const files = new BundleFiles(
@@ -59,8 +75,13 @@ export async function dev(
   });
   const dispatch = (input: SessionInput) => {
     const step = advance(state, input);
+    // Only an accepted `hello` moves the runner on from "starting".
+    const greeted =
+      state.runner === "starting" && step.state.runner !== "starting";
     state = step.state;
     for (const output of step.outputs) perform(output);
+    if (greeted)
+      for (const text of newerModules) stderr.write(`${printable(text)}\n`);
   };
   const perform = (output: SessionOutput) => {
     switch (output.type) {
@@ -157,4 +178,36 @@ export async function dev(
     await errorScreen.dispose();
     files.clear();
   }
+}
+
+/**
+ * Asks the runner for its module types before it starts and writes them to the app's
+ * declaration file when that is missing or stale (`generateModuleTypes`), saying so in one
+ * line; a runner older than `--module-types` is one line on stderr, and the file is left
+ * as it is. Throws, writing nothing, when the runner's types are refused, its modules do
+ * not serve `"dekto".native`, or the file is not one dekto wrote. Returns the warnings to
+ * print once the runner's `hello` is accepted: one for each module the types state newer
+ * than package.json needs.
+ */
+function moduleTypesOnStart(
+  app: string,
+  native: NativeSettings,
+  runner: string,
+): readonly string[] {
+  const outcome = generateModuleTypes({
+    path: moduleTypesPath(app, native),
+    needs: native.modules,
+    runner,
+    check: false,
+  });
+  if (outcome.type !== "fresh") {
+    const { failed, text } = moduleTypesLine(process.cwd(), outcome);
+    (failed ? process.stderr : process.stdout).write(`${text}\n`);
+  }
+  if (outcome.type !== "written" && outcome.type !== "fresh") return [];
+  return newerModuleTexts(
+    native.modules,
+    outcome.modules,
+    relative(app, outcome.path),
+  );
 }
