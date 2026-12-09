@@ -281,7 +281,9 @@ test("a click shows its id and data, and a later click with no data replaces it"
     'Last click: {"id":"gallery-replace","data":"replace-2"}',
     "Last error: none",
   ]);
-  await runtime.click({ id: "ABC-123", data: null });
-  expect(runtime.shown()[2]).toBe('Last click: {"id":"ABC-123","data":null}');
+  await runtime.click({ id: "0b9f2c1e-click", data: null });
+  expect(runtime.shown()[2]).toBe(
+    'Last click: {"id":"0b9f2c1e-click","data":null}',
+  );
   expectQuiet(runtime);
 });
