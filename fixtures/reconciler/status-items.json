@@ -1,0 +1,300 @@
+{
+  "scenario": "status-items",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "raw": "main"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        },
+        {
+          "op": "status_items",
+          "root": 0,
+          "items": [
+            {
+              "icon": {
+                "symbol": "arrow.triangle.2.circlepath"
+              },
+              "title": "3",
+              "tooltip": "3 files waiting",
+              "label": "Sync",
+              "menu": [
+                {
+                  "item": 0,
+                  "label": "Sync Now"
+                },
+                {
+                  "item": 1,
+                  "label": "Pause Syncing",
+                  "checked": true
+                },
+                {
+                  "separator": true
+                },
+                {
+                  "item": 2,
+                  "label": "Settings…",
+                  "activates": true
+                },
+                {
+                  "label": "Recent",
+                  "items": [
+                    {
+                      "item": 3,
+                      "label": "a.txt",
+                      "disabled": true
+                    }
+                  ]
+                },
+                {
+                  "role": "open"
+                },
+                {
+                  "role": "quit"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "status_items",
+          "root": 0,
+          "items": [
+            {
+              "icon": {
+                "symbol": "arrow.triangle.2.circlepath"
+              },
+              "title": "3",
+              "tooltip": "3 files waiting",
+              "label": "Sync",
+              "menu": [
+                {
+                  "item": 0,
+                  "label": "Sync Now"
+                },
+                {
+                  "item": 1,
+                  "label": "Pause Syncing",
+                  "checked": true
+                },
+                {
+                  "separator": true
+                },
+                {
+                  "item": 2,
+                  "label": "Settings…",
+                  "activates": true
+                },
+                {
+                  "label": "Recent",
+                  "items": [
+                    {
+                      "item": 3,
+                      "label": "a.txt",
+                      "disabled": true
+                    }
+                  ]
+                },
+                {
+                  "role": "open"
+                },
+                {
+                  "role": "quit"
+                }
+              ]
+            },
+            {
+              "icon": {
+                "bundle": "icons/rec.png",
+                "template": false
+              },
+              "label": "Recording",
+              "menu": [
+                {
+                  "item": 4,
+                  "label": "Stop"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "status_items",
+          "root": 0,
+          "items": [
+            {
+              "icon": {
+                "symbol": "arrow.triangle.2.circlepath"
+              },
+              "title": "4",
+              "tooltip": "3 files waiting",
+              "label": "Sync",
+              "menu": [
+                {
+                  "item": 0,
+                  "label": "Sync Now"
+                },
+                {
+                  "item": 1,
+                  "label": "Pause Syncing",
+                  "checked": true
+                },
+                {
+                  "separator": true
+                },
+                {
+                  "item": 2,
+                  "label": "Settings…",
+                  "activates": true
+                },
+                {
+                  "label": "Recent",
+                  "items": [
+                    {
+                      "item": 3,
+                      "label": "a.txt",
+                      "disabled": true
+                    }
+                  ]
+                },
+                {
+                  "role": "open"
+                },
+                {
+                  "role": "quit"
+                }
+              ]
+            },
+            {
+              "icon": {
+                "bundle": "icons/rec.png",
+                "template": false
+              },
+              "label": "Recording",
+              "menu": [
+                {
+                  "item": 4,
+                  "label": "Stop"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "text",
+          "id": 65538,
+          "text": "changed"
+        },
+        {
+          "op": "status_items",
+          "root": 0,
+          "items": [
+            {
+              "icon": {
+                "symbol": "arrow.triangle.2.circlepath"
+              },
+              "title": "4",
+              "tooltip": "3 files waiting",
+              "label": "Sync",
+              "menu": [
+                {
+                  "role": "quit"
+                }
+              ]
+            },
+            {
+              "icon": {
+                "bundle": "icons/rec.png",
+                "template": false
+              },
+              "label": "Recording",
+              "menu": [
+                {
+                  "item": 4,
+                  "label": "Stop"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "status_items",
+          "root": 0,
+          "items": [
+            {
+              "icon": {
+                "bundle": "icons/rec.png",
+                "template": false
+              },
+              "label": "Recording",
+              "menu": [
+                {
+                  "item": 4,
+                  "label": "Stop"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "status_items",
+          "root": 0,
+          "items": []
+        }
+      ]
+    }
+  ]
+}

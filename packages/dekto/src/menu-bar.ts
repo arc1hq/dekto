@@ -6,7 +6,6 @@ import {
   MAX_TOTAL_MENU_LABEL_BYTES,
   MAX_WINDOW_TITLE_BYTES,
   type MenuBar,
-  type MenuItem,
   type MenuModifier,
   type MenuRole,
   type MenuShortcut,
@@ -58,6 +57,17 @@ function owners<T>(sent: string): Owners<T> {
 }
 
 /**
+ * What a module adds to a root's declarations through `extend`: `<StatusItem>`'s. An app
+ * that never imports the module ships none of it.
+ */
+export interface DeclarationExtension {
+  /** Called at every commit, before the root's own declarations; pushes `root`'s ops. */
+  flush(ops: Op[], root: RootNode): void;
+  /** The handler of menu token `item`, if the extension declared it. */
+  route(item: number): (() => void) | undefined;
+}
+
+/**
  * Root-local commit storage; hooks only publish through insertion effects. The ops
  * name `container`'s ID, which a `<Window>` root gets at the commit that first names it.
  */
@@ -69,6 +79,7 @@ export function createWindowDeclarations(
   const window = owners<WindowDeclaration>("");
   let handlers = new Map<number, () => void>();
   let dirty = false;
+  let extension: DeclarationExtension | undefined;
   function binding<T>(stack: Owners<T>, name: string) {
     return {
       set(owner: object, declaration: Declaration<T>) {
@@ -101,10 +112,20 @@ export function createWindowDeclarations(
   return {
     menu: menuBinding,
     title: titleBinding,
+    /**
+     * Installs the root's one extension, replacing any earlier one. A `<Window>` forwards
+     * its parent's, as it forwards `menu`: the declarations are the app's.
+     */
+    extend(next: DeclarationExtension) {
+      extension = next;
+    },
     /** The handler an event posted on this root asks for: a menu item's `onSelect`. */
     route: (event: NativeEvent): (() => void) | undefined =>
-      event.kind === "menu_select" ? handlers.get(event.item) : undefined,
+      event.kind === "menu_select"
+        ? (handlers.get(event.item) ?? extension?.route(event.item))
+        : undefined,
     flush(ops: Op[]) {
+      extension?.flush(ops, container);
       if (!dirty) return;
       dirty = false;
       menuBinding.warn();
@@ -188,11 +209,11 @@ function useDeclarations(): Declarations {
 }
 
 /**
- * App text as native takes it in a title or menu label: each control character
+ * Internal: app text as native takes it in a title or menu label: each control character
  * (C0, DEL, C1) becomes a space, a lone surrogate U+FFFD, and the text is cut on a
  * code point to `limit` UTF-8 bytes. Anything else is converted with `String`.
  */
-function declaredText(value: unknown, limit: number): string {
+export function declaredText(value: unknown, limit: number): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters native refuses.
   const spaced = String(value).replace(/[\0-\x1f\x7f-\x9f]/g, " ");
   return cutText(wellFormed(spaced), limit);
@@ -262,6 +283,96 @@ export function menuShortcut(text: string, used: Set<string>): MenuShortcut {
 }
 
 /**
+ * Internal: a command's `checked`, `disabled` or other flag. Absent (null too) is
+ * false; any other non-boolean throws a TypeError naming it.
+ */
+export function menuFlag(value: unknown, name: string): boolean {
+  const flag = value ?? false;
+  if (typeof flag !== "boolean")
+    throw new TypeError(`${name} must be a boolean`);
+  return flag;
+}
+
+/** A menu entry as an app declares it, with `Command` the app's command shape. */
+type MenuSource<Command, Role> =
+  | Command
+  | { role: Role }
+  | { type: "separator" }
+  | { label: string; items: readonly MenuSource<Command, Role>[] };
+
+/** A menu entry as native takes it, with `Entry` native's command shape. */
+type MenuEntry<Entry, Role> =
+  | Entry
+  | { role: Role }
+  | { separator: true }
+  | { label: string; items: MenuEntry<Entry, Role>[] };
+
+/** The keys every app command has; the others are its own. */
+interface MenuCommand {
+  label: string;
+  onSelect: () => void;
+  role?: never;
+  type?: never;
+  items?: never;
+}
+
+/**
+ * Internal: walks an app's menu entries into the ones native takes, for the menu bar and
+ * status menus. `items` throws a TypeError for nesting deeper than four levels, for more
+ * than `limit` entries over all its calls, and for a role `roles` lacks. A command's
+ * `onSelect` becomes handler `item` (its index in `handlers`), and `command` maps the
+ * command's own keys, throwing for any native refuses. Labels are repaired as
+ * `declaredText` says, an empty one becomes a space, and `bytes` sums their UTF-8 bytes.
+ */
+export function menuWalk<
+  Command extends MenuCommand,
+  Role extends string,
+  Extra,
+>(
+  roles: Readonly<Record<Role, true>>,
+  limit: number,
+  command: (entry: Command) => Extra,
+) {
+  const handlers: (() => void)[] = [];
+  const walk = {
+    handlers,
+    count: 0,
+    bytes: 0,
+    label(value: unknown): string {
+      const text = declaredText(value, MAX_MENU_LABEL_BYTES) || " ";
+      walk.bytes += utf8Length(text);
+      return text;
+    },
+    items(
+      source: readonly MenuSource<Command, Role>[],
+      depth: number,
+    ): MenuEntry<{ item: number; label: string } & Extra, Role>[] {
+      if (depth > 4) throw new TypeError("Menu nesting exceeds four levels");
+      return source.map((entry) => {
+        if (++walk.count > limit)
+          throw new TypeError(`Menu exceeds ${limit} items`);
+        if ("role" in entry) {
+          if (!Object.hasOwn(roles, entry.role))
+            throw unknownValue("menu item role", entry.role);
+          return { role: entry.role };
+        }
+        if ("type" in entry) return { separator: true };
+        if ("items" in entry)
+          return {
+            label: walk.label(entry.label),
+            items: walk.items(entry.items, depth + 1),
+          };
+        const extra = command(entry);
+        const item = walk.handlers.length;
+        walk.handlers.push(entry.onSelect);
+        return { item, label: walk.label(entry.label), ...extra };
+      });
+    },
+  };
+  return walk;
+}
+
+/**
  * Declares the window's menu; the most recently mounted owner wins until unmount.
  * Labels are repaired as `declaredText` says, and an empty one becomes a space. A
  * shortcut native refuses, or labels over 64 KiB in all, throw here at render, as do
@@ -270,66 +381,38 @@ export function menuShortcut(text: string, used: Set<string>): MenuShortcut {
  */
 export function useMenuBar(spec: MenuBarSpec): void {
   const context = useDeclarations();
-  const handlers: (() => void)[] = [];
   const shortcuts = new Set<string>();
-  let count = 0;
-  let bytes = 0;
-  function label(value: unknown): string {
-    const text = declaredText(value, MAX_MENU_LABEL_BYTES) || " ";
-    bytes += utf8Length(text);
-    return text;
-  }
-  function items(source: readonly MenuBarItem[], depth: number): MenuItem[] {
-    if (depth > 4) throw new TypeError("Menu nesting exceeds four levels");
-    return source.map((entry) => {
-      if (++count > 1000) throw new TypeError("Menu exceeds 1000 items");
-      if ("role" in entry) {
-        if (!Object.hasOwn(MENU_ROLES, entry.role))
-          throw unknownValue("menu item role", entry.role);
-        return { role: entry.role };
-      }
-      if ("type" in entry) return { separator: true };
-      if ("items" in entry)
-        return {
-          label: label(entry.label),
-          items: items(entry.items, depth + 1),
-        };
-      const checked = entry.checked ?? false;
-      const disabled = entry.disabled ?? false;
-      if (typeof checked !== "boolean")
-        throw new TypeError("checked must be a boolean");
-      if (typeof disabled !== "boolean")
-        throw new TypeError("disabled must be a boolean");
-      const item = handlers.length;
-      handlers.push(entry.onSelect);
-      return {
-        item,
-        label: label(entry.label),
-        checked,
-        disabled,
-        ...(entry.shortcut === undefined
-          ? {}
-          : { shortcut: menuShortcut(entry.shortcut, shortcuts) }),
-      };
-    });
-  }
+  const walk = menuWalk(
+    MENU_ROLES,
+    1000,
+    (entry: Extract<MenuBarItem, { onSelect: unknown }>) => ({
+      checked: menuFlag(entry.checked, "checked"),
+      disabled: menuFlag(entry.disabled, "disabled"),
+      ...(entry.shortcut === undefined
+        ? {}
+        : { shortcut: menuShortcut(entry.shortcut, shortcuts) }),
+    }),
+  );
   if ((spec.menus?.length ?? 0) > 16)
     throw new TypeError("Menu exceeds 16 top-level menus");
   const value: MenuBar = {
-    app_items: items(spec.appItems ?? [], 1),
+    app_items: walk.items(spec.appItems ?? [], 1),
     menus: (spec.menus ?? []).map((entry) => {
       if (typeof entry !== "string")
-        return { label: label(entry.label), items: items(entry.items, 1) };
+        return {
+          label: walk.label(entry.label),
+          items: walk.items(entry.items, 1),
+        };
       if (entry !== "edit" && entry !== "window")
         throw unknownValue("standard menu", entry);
       return { standard: entry };
     }),
   };
-  if (bytes > MAX_TOTAL_MENU_LABEL_BYTES)
+  if (walk.bytes > MAX_TOTAL_MENU_LABEL_BYTES)
     throw new TypeError(
-      `Menu labels total ${bytes} UTF-8 bytes; native takes ${MAX_TOTAL_MENU_LABEL_BYTES}`,
+      `Menu labels total ${walk.bytes} UTF-8 bytes; native takes ${MAX_TOTAL_MENU_LABEL_BYTES}`,
     );
-  useDeclaration(context.menu, { value, handlers });
+  useDeclaration(context.menu, { value, handlers: walk.handlers });
 }
 
 /**

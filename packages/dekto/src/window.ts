@@ -299,10 +299,12 @@ export function Window(props: WindowProps): ReactNode {
     };
     const instance: Instance = {
       container,
-      // The menu bar is the app's: a menu declared in a window goes to the main root.
+      // The menu bar and status items are the app's: declared in a window, they go to
+      // the main root.
       declarations: {
         ...own,
         menu: parent.menu,
+        extend: parent.extend,
         route: (event) =>
           event.kind === "request_close"
             ? (instance.props.onRequestClose ?? undefined)

@@ -177,6 +177,7 @@ export const BUDGET_NAMES = [
   "searchField",
   "serviceFacades",
   "sheet",
+  "statusItem",
   "stepper",
   "storageFacade",
   "table",

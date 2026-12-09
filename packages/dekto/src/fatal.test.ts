@@ -35,6 +35,10 @@ describe("a batch native refuses as it applies it", () => {
       { code: "menu_bar", root: 0, reason: "duplicate_shortcut" },
       "useMenuBar's menus (duplicate_shortcut)",
     ],
+    [
+      { code: "status_items", root: 0, reason: "content" },
+      "a StatusItem (content)",
+    ],
     [{ code: "list_metadata", id }, "a List's stickyHeaderIndices"],
     [{ code: "list_rows", id }, "a List's keys"],
     [{ code: "kind", id }, 'accessibilityRole "searchbox"'],

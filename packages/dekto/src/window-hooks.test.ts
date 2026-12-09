@@ -279,7 +279,7 @@ test("production hooks stay within their gzip budget and contain no owner warnin
     hostPlugins: false,
     stub: {
       "menu-bar.ts":
-        "export const WindowDeclarationsContext={}; export const createWindowDeclarations=()=>({flush(){}}); export const useMenuBar=()=>{}; export const useWindowTitle=()=>{};",
+        "export const WindowDeclarationsContext={}; export const createWindowDeclarations=()=>({flush(){}}); export const useMenuBar=()=>{}; export const useWindowTitle=()=>{}; export const declaredText=()=>''; export const menuFlag=()=>false; export const menuWalk=()=>({});",
     },
   });
   expect(full.code).not.toContain("multiple mounted owners");

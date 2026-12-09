@@ -315,7 +315,8 @@ const PACKAGE_PINS: readonly Pin[] = [
   ),
   pin(
     "menu-bar useMenuBar item count",
-    () => readPackageLiteral("menu-bar.ts", /if \(\+\+count > ([^)]+)\)/),
+    () =>
+      readPackageLiteral("menu-bar.ts", /menuWalk\(\s*MENU_ROLES,\s*(\d+),/),
     "menu_bar.rs",
     "MAX_MENU_ITEMS",
   ),

@@ -177,6 +177,13 @@ export {
   type SplitViewProps,
 } from "./split-view.js";
 export {
+  StatusItem,
+  type StatusItemIcon,
+  type StatusItemProps,
+  type StatusMenuItem,
+  type StatusMenuRole,
+} from "./status-item.js";
+export {
   AsyncStorage,
   Storage,
   type StorageError,

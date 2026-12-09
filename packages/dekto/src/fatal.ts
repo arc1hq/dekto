@@ -10,6 +10,7 @@ const CAUSES: { readonly [Code in Reason["code"]]?: string } = {
   input_text: "a TextInput's text",
   window_title: "useWindowTitle's title",
   menu_bar: "useMenuBar's menus",
+  status_items: "a StatusItem",
   list_metadata: "a List's stickyHeaderIndices",
   list_rows: "a List's keys",
   kind: 'a prop of another kind, such as accessibilityRole "searchbox"',
@@ -34,7 +35,7 @@ export function fatalMessage(error: unknown): string {
         return `Dekto rejected ${location}: ${reason.resource === "depth" ? "the tree is nested deeper than the renderer supports; reduce nesting" : `the ${reason.resource} budget was exceeded; reduce this commit's resource use`} (limit ${reason.limit}, received ${reason.value}).${restart}`;
       const cause = CAUSES[reason.code];
       if (cause !== undefined)
-        return `Dekto rejected ${location}: native refuses ${cause}${reason.code === "menu_bar" ? ` (${reason.reason})` : ""}.${restart}`;
+        return `Dekto rejected ${location}: native refuses ${cause}${"reason" in reason ? ` (${reason.reason})` : ""}.${restart}`;
       return `Dekto rejected ${location}: tree invariant ${reason.code} failed. Check the emitted operations and report a renderer bug.${restart}`;
     }
   }
