@@ -247,10 +247,11 @@ terminates at once. Dekto therefore replaces the handler; why a delegate method 
 help is in the [QUIT-1 decision](../../decisions/QUIT-1.md).
 
 `quit_event::install` registers a `DektoQuitEventHandler` (an `NSObject` subclass whose
-one ivar is an `async_channel::Sender<()>`). `quit_event.rs` is one of the three
+one ivar is an `async_channel::Sender<()>`). `quit_event.rs` is one of the four
 `dekto-gpui` modules allowed `unsafe_code` (the others are `non_blinking.rs`, the caret
-blink setting lookup, and `file_dialog/macos.rs`, which creates open and save panels), and
-each of its `unsafe` sites carries a `// SAFETY:` proof.
+blink setting lookup, `file_dialog/macos.rs`, which creates open and save panels, and
+`notifications/center.rs`, the notification centre adapter), and each of its `unsafe`
+sites carries a `// SAFETY:` proof.
 `setEventHandler:…` and `removeEventHandlerForEventClass:…` are sent with `msg_send!`,
 because objc2-foundation 0.3.2 gates their typed bindings behind
 `objc2-core-services`, which the workspace does not lock; objc2 checks their `UInt32`

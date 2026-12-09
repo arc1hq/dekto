@@ -262,6 +262,9 @@ mod file_dialog_macos;
 
 #[path = "notifications/tests.rs"]
 mod notifications;
+#[cfg(target_os = "macos")]
+#[path = "notifications/center/tests.rs"]
+mod notifications_center;
 
 mod styles;
 

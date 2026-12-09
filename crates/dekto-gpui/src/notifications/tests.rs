@@ -1,12 +1,13 @@
 //! The process's notification centre (ntf-2a): installed at the first call and never at
 //! launch, refusals in order before the system is asked, the process-wide rate buckets
 //! on the executor's clock, second steps taken back to the main thread, clicks bounded
-//! and delivered there, and the command-loop arms that queue, run and refuse calls.
+//! and delivered there, the command-loop arms that queue, run and refuse calls, and the
+//! production platform refusing a test process (ntf-2b).
 use super::session_support::{Stage, first_batch};
 use super::*;
 use crate::notifications::{
     Centre, ErrorDomain, FOLLOW_UP_QUEUE, Notifications, OsError, Pending, Platform,
-    RESPONSE_QUEUE, Responses, create, execute, remove_all_delivered,
+    RESPONSE_QUEUE, Responses, create, execute, native, remove_all_delivered,
 };
 use crate::{Handle, NotificationResponses, Options, RunHooks};
 use dekto_core::{
@@ -154,8 +155,13 @@ impl Bench {
     }
 
     fn with(fake: Fake, host_api_policy: HostApiPolicy) -> Self {
-        let app = TestAppContext::single();
         let fake = Rc::new(fake);
+        Self::on(Rc::new(FakePlatform(fake.clone())), fake, host_api_policy)
+    }
+
+    /// A bench on `platform`; `fake` records only what `platform` sends it.
+    fn on(platform: Rc<dyn Platform>, fake: Rc<Fake>, host_api_policy: HostApiPolicy) -> Self {
+        let app = TestAppContext::single();
         let clicks = Arc::<Mutex<Vec<NotificationResponse>>>::default();
         let delivered = clicks.clone();
         let options = Options {
@@ -165,7 +171,6 @@ impl Bench {
             }),
             ..Options::default()
         };
-        let platform = Rc::new(FakePlatform(fake.clone()));
         app.update(|cx| create(platform, &options, cx));
         Self { app, fake, clicks }
     }
@@ -296,6 +301,20 @@ fn an_ineligible_process_answers_unavailable_and_is_never_asked_again() {
         assert_eq!(answers, unavailable_answers());
     }
     assert_eq!(bench.fake.take_calls(), [Call::Install]);
+}
+
+#[test]
+fn the_production_platform_is_unavailable_in_a_test_process() {
+    // A test binary is not inside a `.app`. On macOS the guard must refuse it before the
+    // system's centre is touched: a touch aborts this process instead of failing here.
+    let mut bench = Bench::on(native(), Rc::default(), HostApiPolicy::default());
+    for _ in 0..2 {
+        let answers: Vec<_> = every_op()
+            .into_iter()
+            .map(|command| bench.call(command).taken())
+            .collect();
+        assert_eq!(answers, unavailable_answers());
+    }
 }
 
 #[test]

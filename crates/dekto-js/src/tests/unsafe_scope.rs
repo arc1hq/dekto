@@ -6,13 +6,16 @@ use std::{fs, path::Path};
 /// that no safe binding reaches, by the net stream's byte-view decision (2026-12-04)
 /// the slice view of engine buffers that request bodies and UTF-8 decoding read, and by
 /// the dialogs design (dlg-d §6, 2026-12-09) `dekto-gpui`'s open and save panel creation,
-/// whose nil return objc2-app-kit 0.3.2 types non-null.
-const ALLOWED: [&str; 5] = [
+/// whose nil return objc2-app-kit 0.3.2 types non-null, and by NTF-1 `dekto-gpui`'s
+/// notification centre adapter, whose delegate is a defined class and whose completions
+/// take raw pointers.
+const ALLOWED: [&str; 6] = [
     "crates/dekto-js/src/heap_probe.rs",
     "crates/dekto-js/src/web/bytes.rs",
     "crates/dekto-gpui/src/quit_event.rs",
     "crates/dekto-gpui/src/non_blinking.rs",
     "crates/dekto-gpui/src/file_dialog/macos.rs",
+    "crates/dekto-gpui/src/notifications/center.rs",
 ];
 
 /// Workspace-relative `path:line` of every Rust line that leaves safe Rust or names

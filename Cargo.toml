@@ -76,7 +76,10 @@ objc2 = "=0.6.5"
 # accessibility setting's change.
 # std: `NSURL::to_file_path` turns an open or save panel's URLs into paths. NSProcessInfo:
 # the save panel's macOS 15 double-extension workaround checks the system version.
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSUserDefaults", "NSNotification", "NSProcessInfo"] }
+# NSBundle: the notification centre's eligibility guard reads the main bundle (NTF-1).
+# NSDictionary carries a notification's data in its user info (NSObject: its `from_slices`
+# copies keys); NSUUID makes a notification's default id.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSUserDefaults", "NSNotification", "NSProcessInfo", "NSBundle", "NSDictionary", "NSObject", "NSUUID"] }
 # NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: dekto-gpui resolves
 # the system text selection colours under the window's effective appearance.
 # NSButton and NSControl: dekto-gpui greys the close button for in-window sheets.
@@ -87,6 +90,11 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSA
 # macOS only: a dialog's file extensions become `UTType`s for the panel's allowed content
 # types; exact version already locked through objc2-app-kit.
 objc2-uniform-type-identifiers = { version = "=0.3.2", default-features = false, features = ["std", "UTType"] }
+# macOS only: dekto-gpui's own notification centre adapter (NTF-1); exact version already
+# locked through gpui_macos. Default features off: they pull objc2-core-location, which
+# nothing here needs. UNNotificationTrigger only types the nil trigger of an immediate post;
+# UNError names the domain of the "not allowed" error.
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "bitflags", "UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationRequest", "UNNotificationContent", "UNNotificationTrigger", "UNNotificationResponse", "UNNotification", "UNNotificationSound", "UNError"] }
 # macOS only: `NSAppearance::performAsCurrentDrawingAppearance` takes a block; exact version
 # already locked through objc2-app-kit.
 block2 = "=0.6.2"

@@ -632,7 +632,13 @@ counts, restyles, request and answer counts, work budgets) fail the test.
 2. Diff the upstream files below, including platform code and paired AccessKit versions.
    Re-run the searches against Dekto, classify newly introduced methods and update
    this map. Follow re-exports, deref methods and generated styled/refinement APIs;
-   grep alone does not infer Rust receiver types.
+   grep alone does not infer Rust receiver types. Search the new GPUI for every caller of
+   `show_system_notification`, `dismiss_system_notification`,
+   `on_system_notification_response` and `UNUserNotificationCenter`'s `setDelegate:`.
+   Dekto never calls them: the centre has one delegate slot, and `dekto-gpui`'s adapter
+   holds it; GPUI's code takes it the first time any of them runs, after which clicks no
+   longer reach Dekto ([NTF-1](../decisions/NTF-1.md)). If GPUI now calls one on its
+   own, stop and report.
 3. Review every item in [workarounds.md](workarounds.md) before mechanical compilation
    fixes. In
    particular check view topology, candidate bounds, synthetic callback phase, opacity,

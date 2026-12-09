@@ -80,19 +80,32 @@ pub(crate) trait Centre {
     fn remove_all_delivered(&self);
 }
 
-/// The platform of this version: notifications are unavailable everywhere until the
-/// system's centre is adapted (ntf-2b).
+#[cfg(target_os = "macos")]
+pub(crate) mod center;
+
+/// The platform of a system without a notification centre Dekto adapts: notifications
+/// are unavailable.
+#[cfg(not(target_os = "macos"))]
 pub(crate) struct Unavailable;
 
+#[cfg(not(target_os = "macos"))]
 impl Platform for Unavailable {
     fn install(&self, _: Responses) -> Option<Rc<dyn Centre>> {
         None
     }
 }
 
-/// The production platform.
+/// The production platform: `UNUserNotificationCenter` on macOS, inside a `.app` only
+/// (`center::System`); unavailable elsewhere.
 pub(crate) fn native() -> Rc<dyn Platform> {
-    Rc::new(Unavailable)
+    #[cfg(target_os = "macos")]
+    {
+        Rc::new(center::System)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Rc::new(Unavailable)
+    }
 }
 
 /// An error the system's centre gave a call, by its `NSError` domain and code.
@@ -105,10 +118,10 @@ pub(crate) struct OsError {
 /// The domain of an [`OsError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    not(test),
+    all(not(test), not(target_os = "macos")),
     expect(
         dead_code,
-        reason = "only a centre makes one, and the system's centre arrives in ntf-2b"
+        reason = "only a centre makes one, and only macOS has a system centre"
     )
 )]
 pub(crate) enum ErrorDomain {
@@ -142,10 +155,10 @@ impl Responses {
     /// click whose id fails the id rule is dropped and data that fails the data rule
     /// becomes `None` ([`NotificationResponse::from_os`]); a full queue drops the click.
     #[cfg_attr(
-        not(test),
+        all(not(test), not(target_os = "macos")),
         expect(
             dead_code,
-            reason = "the system's delegate offers through it in ntf-2b; until then only tests do"
+            reason = "only the macOS centre's delegate offers clicks; elsewhere only tests do"
         )
     )]
     pub(crate) fn offer(&self, id: String, data: Option<String>) {
