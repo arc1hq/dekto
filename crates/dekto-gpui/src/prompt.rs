@@ -213,9 +213,9 @@ pub(crate) struct Controller {
 }
 
 impl Controller {
-    /// A controller for `window`, whose registered native root is `root`, with the
-    /// platform's file panel. Observes the window's closure so a pending alert or panel
-    /// resolves `window_closed` without waiting for the platform.
+    /// [`Controller::install_with`] with the platform's file panel, for the harnesses
+    /// that never show one. Production passes the session's panel to `install_with`.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn install(
         cx: &App,
         window: WindowHandle<Surface>,
@@ -233,7 +233,9 @@ impl Controller {
         )
     }
 
-    /// [`Controller::install`] showing file panels through `panel`.
+    /// A controller for `window`, whose registered native root is `root`, showing file
+    /// panels through `panel`. Observes the window's closure so a pending alert or panel
+    /// resolves `window_closed` without waiting for the platform.
     pub(crate) fn install_with(
         cx: &App,
         window: WindowHandle<Surface>,

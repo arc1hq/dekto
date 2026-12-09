@@ -307,7 +307,7 @@ fn a_choice_is_admitted_to_the_session_s_handles(cx: &mut TestAppContext) {
         .window
         .update(cx, |surface, _, cx| {
             surface.core.update(cx, |core, _| {
-                core.clipboard.policy.reveal_picked_paths = true
+                core.clipboard.policy.reveal_picked_paths = true;
             });
         })
         .unwrap();
@@ -424,7 +424,7 @@ fn a_request_its_session_does_not_allow_is_refused_before_any_panel(cx: &mut Tes
         shown
             .window
             .update(cx, |surface, _, cx| {
-                surface.core.update(cx, |core, _| change(core))
+                surface.core.update(cx, |core, _| change(core));
             })
             .unwrap();
     };
