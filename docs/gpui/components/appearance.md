@@ -138,7 +138,7 @@ offscreen frame matches.
 - once when the production surface starts (`Surface::follow_motion`);
 - on every window activation (`Surface::refresh_preferences`);
 - at most once per batch that opens, closes or re-declares an animated layer
-  (`Surface::refresh_layer_motion`, see [sheet](sheet.md#reduce-motion-without-activation)).
+  (`commit::refresh_layer_motion`, see [sheet](sheet.md#reduce-motion-without-activation)).
 
 With the flag set, ActivityIndicator draws a static arc and transitions snap to their
 targets without requesting frames; a change mid-transition snaps it at the next read.

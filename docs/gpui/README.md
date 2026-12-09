@@ -19,43 +19,43 @@ This directory is the reference for that crate:
 
 ## Components
 
-| Topic                                                                       | File                                                  |
-| --------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Lists: windowing, placement, programmatic scrolling                         | [list.md](components/list.md)                         |
-| Sticky section headers                                                      | [sticky.md](components/sticky.md)                     |
-| List selection (pointer, keys, paint, accessibility)                        | [list-selection.md](components/list-selection.md)     |
-| Overlay scroll indicators                                                   | [scroll-indicator.md](components/scroll-indicator.md) |
-| Drag-and-drop reorder                                                       | [reorder-dnd.md](components/reorder-dnd.md)           |
-| File drops from other apps                                                  | [file-drop.md](components/file-drop.md)               |
-| Outline                                                                     | [outline.md](components/outline.md)                   |
-| Table                                                                       | [table.md](components/table.md)                       |
-| SplitView                                                                   | [split.md](components/split.md)                       |
-| Popover                                                                     | [popover.md](components/popover.md)                   |
-| Menu                                                                        | [menu.md](components/menu.md)                         |
-| Picker                                                                      | [picker.md](components/picker.md)                     |
-| ComboBox                                                                    | [combobox.md](components/combobox.md)                 |
-| SearchField                                                                 | [search-field.md](components/search-field.md)         |
-| Tooltip                                                                     | [tooltip.md](components/tooltip.md)                   |
-| Alerts                                                                      | [alert.md](components/alert.md)                       |
-| Sheets                                                                      | [sheet.md](components/sheet.md)                       |
-| App menu bar                                                                | [menu-bar.md](components/menu-bar.md)                 |
-| Window: activation, titlebar, window drag, quit, root layers                | [window.md](components/window.md)                     |
-| Toolbar and inactive-window dimming                                         | [toolbar.md](components/toolbar.md)                   |
-| Environment, Clipboard and Linking services                                 | [services.md](components/services.md)                 |
-| Selectable Text                                                             | [selectable-text.md](components/selectable-text.md)   |
-| TextInput (field focus ring, caret, value ink)                              | [text-input.md](components/text-input.md)             |
-| Text (line limits, default ink)                                             | [text.md](components/text.md)                         |
-| Appearance (dark inks, window background, selection colours, reduce motion) | [appearance.md](components/appearance.md)             |
-| Date field, DatePicker and calendar                                         | [date-picker.md](components/date-picker.md)           |
-| Stepper                                                                     | [stepper.md](components/stepper.md)                   |
-| Focus groups, Tab entry and press focus                                     | [focus.md](components/focus.md)                       |
-| Slider                                                                      | [slider.md](components/slider.md)                     |
-| ProgressBar                                                                 | [progress-bar.md](components/progress-bar.md)         |
-| Button                                                                      | [button.md](components/button.md)                     |
-| DisclosureGroup                                                             | [disclosure-group.md](components/disclosure-group.md) |
-| Tabs                                                                        | [tabs.md](components/tabs.md)                         |
-| Chevron mark                                                                | [chevron.md](components/chevron.md)                   |
-| Paint loop, redraw requests and codegen sensitivity                         | [paint-loop.md](components/paint-loop.md)             |
+| Topic                                                                         | File                                                  |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Lists: windowing, placement, programmatic scrolling                           | [list.md](components/list.md)                         |
+| Sticky section headers                                                        | [sticky.md](components/sticky.md)                     |
+| List selection (pointer, keys, paint, accessibility)                          | [list-selection.md](components/list-selection.md)     |
+| Overlay scroll indicators                                                     | [scroll-indicator.md](components/scroll-indicator.md) |
+| Drag-and-drop reorder                                                         | [reorder-dnd.md](components/reorder-dnd.md)           |
+| File drops from other apps                                                    | [file-drop.md](components/file-drop.md)               |
+| Outline                                                                       | [outline.md](components/outline.md)                   |
+| Table                                                                         | [table.md](components/table.md)                       |
+| SplitView                                                                     | [split.md](components/split.md)                       |
+| Popover                                                                       | [popover.md](components/popover.md)                   |
+| Menu                                                                          | [menu.md](components/menu.md)                         |
+| Picker                                                                        | [picker.md](components/picker.md)                     |
+| ComboBox                                                                      | [combobox.md](components/combobox.md)                 |
+| SearchField                                                                   | [search-field.md](components/search-field.md)         |
+| Tooltip                                                                       | [tooltip.md](components/tooltip.md)                   |
+| Alerts                                                                        | [alert.md](components/alert.md)                       |
+| Sheets                                                                        | [sheet.md](components/sheet.md)                       |
+| App menu bar                                                                  | [menu-bar.md](components/menu-bar.md)                 |
+| Window: activation, titlebar, window drag, quit, root layers, several windows | [window.md](components/window.md)                     |
+| Toolbar and inactive-window dimming                                           | [toolbar.md](components/toolbar.md)                   |
+| Environment, Clipboard and Linking services                                   | [services.md](components/services.md)                 |
+| Selectable Text                                                               | [selectable-text.md](components/selectable-text.md)   |
+| TextInput (field focus ring, caret, value ink)                                | [text-input.md](components/text-input.md)             |
+| Text (line limits, default ink)                                               | [text.md](components/text.md)                         |
+| Appearance (dark inks, window background, selection colours, reduce motion)   | [appearance.md](components/appearance.md)             |
+| Date field, DatePicker and calendar                                           | [date-picker.md](components/date-picker.md)           |
+| Stepper                                                                       | [stepper.md](components/stepper.md)                   |
+| Focus groups, Tab entry and press focus                                       | [focus.md](components/focus.md)                       |
+| Slider                                                                        | [slider.md](components/slider.md)                     |
+| ProgressBar                                                                   | [progress-bar.md](components/progress-bar.md)         |
+| Button                                                                        | [button.md](components/button.md)                     |
+| DisclosureGroup                                                               | [disclosure-group.md](components/disclosure-group.md) |
+| Tabs                                                                          | [tabs.md](components/tabs.md)                         |
+| Chevron mark                                                                  | [chevron.md](components/chevron.md)                   |
+| Paint loop, redraw requests and codegen sensitivity                           | [paint-loop.md](components/paint-loop.md)             |
 
 ## Renderer state
 
@@ -105,6 +105,21 @@ Its fields are private to the module unless another module reads or writes them
 invariant. `paint.rs` destructures `Renderer` in `record_frame` and `paint/preview.rs`
 in `paint_reorder_preview`; a field paint needs keeps its binding name through a nested
 pattern (`splits: super::split::Splits { split_layouts, .. }`).
+
+### Session and window state
+
+One `Renderer` holds one window's derived state. What a session shares between its
+windows, and how a commit reaches each window, lives in these modules:
+
+| Module             | Owns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `application.rs`   | `Surface`, one per window: the renderer, wakes, focus handle, input method, environment and selection-colour controllers, close button and background; the window menu items and quit routes                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `session_core.rs`  | `SessionCore`, one GPUI entity per session that each `Surface` reads by handle: the tree, host services (clipboard, linking, images, dropped files, alerts, menu bar), flags, callbacks, the router and the window list                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `commit.rs`        | A window's commit path: `Surface::apply` takes one batch into the session's tree and the window's renderer under one session lease, then arms the window's wakes and posts the commit's events; the window declaration and layer motion helpers                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `window_router.rs` | Splits each commit's `ChangeSet` by window ([MW-1](../decisions/MW-1.md)); pure, no GPUI type (`check:repo` `GPUI_FREE_MODULES`); its tests are `src/tests/window_router.rs`, through the module's crate API, so the module carries no `#[cfg(test)]`                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `windows.rs`       | The windows a session opens beside its main window. A commit records its window changes and the opened windows' slices on `SessionCore::windows` inside its lease; `windows::settle`, after the commit's update, closes then opens platform windows with no lease held. Spec to `WindowOptions` (`window_options`), cascade placement, the per-window surface (`Surface::secondary`), what a hand close does (`close_requested`), the refused-open report, the injectable opener (`SessionWindows::opener`), each window's environment from its open (`environment::lend`, `Surface::install_beside`) and the key record that posts `window_key` (`Surface::key_changed`) |
+
+[window.md](components/window.md#several-windows) describes the behaviour.
 
 ## Pin and citation convention
 
@@ -243,7 +258,7 @@ system (crates/gpui/src/window.rs:2677; crates/gpui/src/app.rs:2492;
 `BackgroundExecutor::spawn` runs Send decoding work; `Task::detach` lets both worker
 completion and foreground channel receivers outlive their call sites
 (crates/gpui/src/executor.rs:120; crates/scheduler/src/executor.rs:610;
-`dekto_gpui::application::Surface::start_image`).
+`dekto_gpui::session_core::SessionCore::start_image`).
 Subscription `detach` retains quit/window-close hooks until invoked
 (crates/gpui/src/subscription.rs:278; `dekto_gpui::application::Surface::new`,
 `application::close_on_window_exit`, `application::install_shutdown`).
@@ -319,7 +334,7 @@ copies retained window/view references during enumeration
 (`dekto_gpui::retained::image::ReadyImage::from_bgra`; image-0.25.10/src/animation.rs:88;
 image-0.25.10/src/images/buffer.rs:680). No GPUI image loader or AssetSource is installed:
 Dekto's worker decodes and supplies `ReadyImage` (`dekto_gpui::image_loading`;
-`dekto_gpui::application::Surface::start_image`).
+`dekto_gpui::session_core::SessionCore::start_image`).
 
 ### Added since the first audit
 
@@ -467,6 +482,11 @@ to one line where it sits:
   `debug_tests.rs` is, so it returns a `headless` struct instead (`ListScrollState`,
   `LogicalWork`).
 
+`window_router::Counters` (splits, walk steps, moved nodes) are always-compiled plain
+counters, like `retained::Counters`, read through `Headless::router_work` and by
+`src/tests/window_router.rs` through `WindowRouter::counters`; they are not `test_count!`
+sites.
+
 `pnpm check:repo` ratchets both kinds of hook in the production files (every
 `src/**/*.rs` that the duplicate-test-helper report above does not count as a test
 file): the exact `#[cfg(test)]` attributes, multi-line ones included, and separately
@@ -497,33 +517,26 @@ reads what the retained renderer drew. It provides:
 
 `TestWindow::events` records every event the surface posts.
 
-**Several windows** (mw-4). `TestWindow::open_beside(root)` opens a second 640x480 test
-window whose production `Surface` draws the window root `root` on the first window's
-`SessionCore`; the session's tree must already hold `root` as an open window. The two
-windows share the tree and the event callback (so one `events` recorder); the new one
-does not park. It opens inactive and the first window stays key;
-`TestWindow::activate` makes a window key. Every probe and input helper reaches only the
-window it is called on, so input to window N is a call on window N's `TestWindow`.
-`headless::Headless` does the same for a whole session: `open_window(root)` opens a
-window on the session, and `select_window(root)` sends later input, probes, draws and
-`activate` to the window that draws `root` (the main window draws `Headless::root`).
+**Several windows.** A commit opens a window as production does: `TestWindow::commit`
+and `Headless`'s commits run `windows::settle` after the commit's update, so a batch with
+`open_window` opens a platform window at its declared size, cascaded from the key window,
+with the batch's content in its first frame, and a batch with `close_window` removes it.
+`TestWindow::beside(root)` then wraps the window the commit opened for `root`: its
+production `Surface` draws `root` on the first window's `SessionCore`, so the two share
+the tree and the event callback (one `events` recorder); the new one does not park. It
+opens inactive and the first window stays key; `TestWindow::activate` makes a window key.
+Every probe and input helper reaches only the window it is called on, so input to window
+N is a call on window N's `TestWindow`. `headless::Headless` does the same for a whole
+session: `open_window(root)` takes the window a commit opened for `root`, and
+`select_window(root)` sends later input, probes, draws and `activate` to the window that
+draws `root` (the main window draws `Headless::root`). A commit that closes a window lets
+go of it (the main window is selected again if it was selected);
+`remove_platform_window(root)` closes one as the platform would, leaving its root open.
 Commits, the stop notice and alerts stay with the main window whichever is selected. A
-root that is not open, or a second window on one root, is a `headless::WindowError`.
-
-Two limits hold until production opens windows. First, `headless::open_session_window`,
-which both harnesses call, builds the surface through `Surface::new` and then swaps in
-the shared `SessionCore` before the first frame; `Surface::new` builds over a copy of
-the shared tree, so the renderer, activation and selection colours come from the tree
-the window then reads. Building a surface installs it as the app's `CommandTarget`, so
-the opener puts the main window's target back (mw-6a replaces this with the production
-opener). Second, no renderer takes a commit that opens a window yet: the main window's
-renderer reaches `unreachable!` on a created root (`retained/mod.rs`, "native roots are
-registered, never created by commits"), and so does a commit that removes and destroys
-a child of a window root. Until the router (mw-5) and the opener (mw-6a), a test puts
-the window and its content in the session's tree directly (`TestWindow::update`, or
-`Headless::apply_to_tree` under `cfg(test)`), opens it, and changes nothing under its
-root while it is open: only the window that applies a commit sees its changes, so a
-second window keeps drawing what it derived at open.
+root no platform window of the session draws, or a window taken twice, is a
+`headless::WindowError`. Tests of a refused open set `SessionWindows::opener` to an
+opener that refuses. `Headless::apply_next_estimated` and `blocking_test_before_paint`
+do not settle windows, so a commit through them opens none.
 
 What GPUI's test platform shows with several windows. Each fact is pinned by a test in
 `src/tests/support/tests.rs`, named in brackets:
@@ -577,8 +590,10 @@ surface's private state.
 `headless::Headless`. Each mode family has its own module (`existing`, `lists`, `a11y`,
 `text_input`, `list_measured`, `list_windowed`, `list_scroll`, `sticky`,
 `sticky_focus`, `placement`, `menus_pickers`, `steppers_dates`, `focus_groups`,
-`window`, `selection`, `drag`, `tables`, `wrap_grid`, `toolbars`), selected by one mode flag such as
-`--table-only`. `main.rs`'s header lists every flag; with none the example runs the
+`window`, `window_commit`, `selection`, `drag`, `tables`, `wrap_grid`, `toolbars`),
+selected by one mode flag such as `--table-only`. `--window-commit-only` times commits
+through the window router: a 10,000-row scroll-list mount and a 1,000-row paint-only
+patch, in the main window (the fast path) and in a window beside it (the routed path). `main.rs`'s header lists every flag; with none the example runs the
 default rows. Run it in release:
 `cargo run --release -p dekto-gpui --features test-support --example render_timing`.
 

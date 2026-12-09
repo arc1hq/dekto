@@ -472,10 +472,12 @@ arguments, the runner prints its usage.
 ### What it runs
 
 Without `updates`, the runner runs `<Name>.app/Contents/Resources/dekto/package/bundle.js`.
-Its images come from `package/assets/`, as for any bundle. The window takes its title, size
-and titlebar from `launch.json`, and the default menu bar's About, Hide and Quit items name
-the app by launch.json `name`. Everything else is as a run with no flags: no
-`--timings`, no `--development`, and no update settings.
+Its images come from `package/assets/`, as for any bundle. The main window takes its title,
+size, minimum size and titlebar from `launch.json`; the windows the app opens beside it with
+`Window` take theirs from their props ([Windows](host-apis.md#windows)), and nothing about
+them is packaged or restored at the next launch. The default menu bar's About, Hide and
+Quit items name the app by launch.json `name`. Everything else is as a run with no flags:
+no `--timings`, no `--development`, and no update settings.
 
 With or without `updates`, the app id is launch.json `app`, as `--app` gives it on the
 command line. It names the directory of the app's stored data,
@@ -546,7 +548,7 @@ edit the binary too, which is the threat the store already accepts.
 | `format`           | unsigned integer | yes      | `1`                                                                              |
 | `app`              | string           | yes      | the app id rule of `--update-app` (reverse-DNS, lowercase; see [ota.md](ota.md)) |
 | `name`             | string           | no       | the app's name as `CFBundleName` holds it, by the name rule (below)              |
-| `window`           | object           | no       | each member optional; an absent one keeps the runner's default                   |
+| `window`           | object           | no       | the main window; each member optional, an absent one keeps the runner's default  |
 | `window.title`     | string           | no       | as `--title`                                                                     |
 | `window.width`     | number           | no       | as `--width`: finite, positive points                                            |
 | `window.height`    | number           | no       | as `--height`                                                                    |

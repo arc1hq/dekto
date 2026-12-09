@@ -125,15 +125,19 @@ revision:
 ```
 
 Every object has exactly these keys, and `window`, `titlebar` and `locale` are objects,
-never arrays. Environment `root` is the sole registered native root; revision is a
-session monotonic integer in 0..9007199254740991, incremented only on publication of
-changed values and never wrapped. At exhaustion retain the last snapshot and report a
+never arrays. Environment `root` is the window the snapshot describes: in `Startup` the
+sole registered native root, later that root or the root of a window `open_window`
+opened ([Windows](#windows)). Revision is a monotonic integer per root in
+0..9007199254740991, incremented only on publication of changed values and never
+wrapped; each window root counts its own, starting at 0. At exhaustion retain the last snapshot and report a
 typed diagnostic once. `color_scheme` is `light`, `dark`, or explicit null when a
 backend cannot identify appearance. It is the environment's only nullable field (see
 [Decode rules](#decode-rules)); missing color is invalid. Width and height are finite
 logical content units in 0..16777216; scale is finite in (0,16]; font_scale is exactly 1.
 Invalid initial samples fail startup; invalid later samples retain the last good value
-and report once per invalid episode. The snapshot describes the sole startup window.
+and report once per invalid episode. A snapshot describes the window of its root: its
+content size, scale and titlebar are that window's, and its colour scheme and locale
+are the app's.
 How native throttles and delivers samples, and the JS environment API, are in
 [host.md](host.md) and [host-apis.md](host-apis.md).
 
@@ -143,7 +147,8 @@ null, unknown keys and invalid metrics fail validation. The independent environm
 revision and publication rules apply. Native publishes standard style and zero metrics
 by default; transparent launch mode publishes its reserved height and live control
 leading space (zero in full screen or with missing buttons), keeping the last valid
-sample on invalid metrics. `useTitlebar()` returns referentially stable metrics and
+sample on invalid metrics. A window root publishes the titlebar its `open_window` spec
+declares, with its own control leading space. `useTitlebar()` returns referentially stable metrics and
 subscribes only to that slice; titlebar-only changes do not notify dimensions or
 appearance subscribers.
 
@@ -243,11 +248,11 @@ neither bundles neither.
 ## Identities and content
 
 - ID is an integer in 0..9007199254740991 (2^53−1); Rust `NodeId` enforces this at construction/decode.
-- Native root IDs occupy 0..65535. JS creates allocate 65536..9007199254740991.
+- Root IDs occupy 0..65535: the native roots startup registers (root 0) and the window roots JS opens with `open_window` (1..=65535, [Windows](#windows)). JS creates allocate 65536..9007199254740991.
 - JS create IDs strictly increase globally across all windows. Successful creates advance the high-water mark.
 - Destroyed/skipped IDs never become available again; failed batches consume none.
 - Exhausted identity space requires a fresh runtime.
-- There is no implicit root. JS cannot create, patch, detach or destroy a root.
+- There is no implicit root. JS cannot create, patch, detach or destroy a root; it opens and closes window roots only with `open_window` and `close_window`, and never closes a native root.
 - Retained roots are explicit `NodeKind::Root`; JS content is `NodeKind::Element(Kind)`.
 - Detached subtrees persist until attached or destroyed; renderer root iteration excludes them.
 - Every attached node occurs once in its parent's ordered list and has the matching parent link.
@@ -2758,10 +2763,12 @@ inside a list row follows the cell, not the row. No shipped component nests thes
 ```
 
 `menu_bar` and `window` (v30) are root-scoped replacement declarations. Both targets
-must exist and be native roots (`missing` or `kind`, with `id`).
+must exist and be roots (`missing` or `kind`, with `id`). The menu bar is the app's, so
+`menu_bar` on a window root `open_window` opened fails `kind`, `menu: null` included;
+`window` on a window root sets that window's title ([Windows](#windows)).
 Declarations replace whole values atomically with host changes; null restores the
 native default menu. `title: null` removes the retained window declaration and restores
-the native launch title and unedited indicator; `edited` is required and must be false
+the native launch title (on a window root, the app's name) and unedited indicator; `edited` is required and must be false
 with null. A string title also requires boolean `edited`. An explicitly empty title
 `""` declares an empty title. An absent window declaration preserves the native initial
 title. Storage is root-scoped; node records do not grow. A change sets
@@ -2852,6 +2859,144 @@ throws `TypeError("edited must be a boolean")` at render. The title is repaired 
 code point to `MAX_WINDOW_TITLE_BYTES`; an empty title stays empty. Before any title
 owner mounts, the launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
 to restore the launch title and clear the edited dot.
+
+## Windows
+
+```json
+{"op":"open_window","root":1,"window":{"width":480,"height":360}}
+{"op":"open_window","root":2,"window":{"width":800,"height":600,"min_width":400,"min_height":300,"resizable":false,"closable":false,"titlebar":{"transparent":{"height":52}}}}
+{"op":"close_window","root":1}
+{"node":1,"kind":"request_close","priority":"discrete"}
+{"node":1,"kind":"window_key","priority":"discrete"}
+```
+
+`open_window` and `close_window` (v65) open and close a native window beside the startup
+window, as a root of the one tree ([MW-1](decisions/MW-1.md)). The startup root is the
+**main window**: the runner opens it, JS never closes it, and closing it by hand quits
+the app. Every window shares the session's one ID space, revision and journal, so a
+batch that touches several windows still applies atomically, and events need no window
+tag because node IDs are unique across windows.
+
+### Window spec
+
+`window` is an exact object:
+
+| Field                     | Type                                           | Default                    | Rule                                                                                         |
+| ------------------------- | ---------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------- |
+| `width`, `height`         | number                                         | required                   | Content size in points: finite, above 0, at most `MAX_MAGNITUDE` (2^24)                      |
+| `min_width`, `min_height` | number                                         | absent: the system minimum | Same bounds; apply refuses one above the size on its axis (equal is accepted)                |
+| `resizable`               | boolean                                        | true                       | Whether the person can resize the window                                                     |
+| `closable`                | boolean                                        | true                       | False: the close button is off and Close Window does nothing in it while the session runs JS |
+| `titlebar`                | `"standard"` or `{"transparent":{"height":H}}` | the standard bar           | H is finite points in 28..=96 (`MIN_TRANSPARENT_TITLEBAR`, `MAX_TRANSPARENT_TITLEBAR`)       |
+
+Decode is exact in every decoder and reports a path: unknown keys, `null` for an
+optional field, an array for the spec or the titlebar, `{"standard":null}`,
+`{"transparent":{}}`, `{"transparent":[52]}`, extra keys beside `transparent`, a bare
+`"transparent"`, and any size or height outside its bounds fail decode and stop the
+session. Encoders omit the defaults (`resizable` and `closable` true, the standard
+titlebar, absent minimums). The wire has no default bar height; JS sends 52
+(`DEFAULT_TRANSPARENT_TITLEBAR`) when an app asks for a transparent titlebar without one.
+A window opened with a minimum on one axis only gets no minimum on the other.
+
+### Opening and closing
+
+`open_window` checks, in order:
+
+1. `root` is in 1..=65535 (`MAX_WINDOW_ROOT`), not live, and above the window high-water
+   (the last root `open_window` registered in this session), else
+   `{"code":"id","id":ROOT,"high_water":WINDOW_HIGH_WATER}`; `high_water` is omitted
+   before the first open.
+2. One more open root, the startup root included, stays within `MAX_WINDOWS` (16), else
+   `{"code":"limit","resource":"windows","limit":16,"value":17}`.
+3. The node cap (a root is a node), else `limit` `nodes`.
+4. No minimum is above the size on its axis, else
+   `{"code":"window","root":ROOT,"reason":"size"}`.
+
+Then core registers the root, appends it to `Tree::roots()`, stores its spec and moves
+the window high-water. An open costs O(1).
+
+`close_window` checks, in order: the root exists (`missing`); it is a root (`kind`);
+`open_window` opened it, else `{"code":"window","root":ROOT,"reason":"native"}` (the
+startup root can never be closed); it has no children, else
+`{"code":"window","root":ROOT,"reason":"not_empty"}`. JS removes and destroys a
+window's content earlier in the same batch. Then the root leaves `Tree::roots()`, its
+spec and its menu and title declarations are dropped, and its ID retires for good, as a
+destroyed node's does: every later op that names it fails `missing`, and opening it
+again fails `id`. A close costs O(open windows), at most 16, and touches no child.
+
+Other rules:
+
+- `window` on a window root sets its title and edited mark; with no declaration, or
+  after `title: null`, the window shows the app's name.
+- `menu_bar` on a window root fails `kind` ([Menu bars](#menu-bars-and-window-declarations)).
+- Depth is measured from a window root as from any root. A layer View may be a child of
+  a window root, as of any root.
+- A subtree may move between windows (`remove`, then `append` under another root, or a
+  detached subtree attached under another window). It is legal on the wire; React never
+  emits it. Native moves its derived state at O(subtree) cost.
+- Rejection restores the open roots, their specs and declarations, and the window
+  high-water, with the rest of the tree.
+- Session root IDs never wrap: after 65,535 opens the next fails `id`, and the app needs
+  a fresh runtime, as at node-ID exhaustion. JS throws at render before it sends one.
+
+Core reports opens and closes in `ChangeSet::windows`, in op order: `Opened { root, spec }`
+and `Closed { root }`. A root opened and closed in one batch has no entry (the window
+high-water still moves). A closed root is never in `destroyed`, and an opened root is
+never a `created` change in `live`; it appears there only with `children`, once content
+attaches. `ChangeSet::window` compares each touched root's final title declaration.
+
+### One batch per commit
+
+The JS emitter writes a commit that opens or closes windows as
+`[open_window…, node ops, declarations and requests, close_window…]`: opens first,
+because every later op may name the new root, and closes last, after React's unmount
+removed and destroyed the window's content. A commit that opens no window and closes
+none sends its ops array unchanged, so an app without windows sends the same bytes as
+before v65, and native posts it no `window_key` and no `request_close` on a root.
+
+JS gives a window root its ID at the commit that first names it (React appends a
+portal's children before the window's own insertion effect runs), starting one above
+the highest startup root and strictly increasing; a render that never commits burns
+no ID. Opens go out in root-ID order, which for nested windows (the inner one is named
+first) can differ from the order their components mount.
+
+Native opens the platform window after the batch applied, in the same main-thread
+turn, with the batch's content in its first frame. A batch that opens and closes the
+same root opens no platform window. The command loop yields after every commit that
+opened a window, so one main-thread turn opens at most one commit's windows.
+
+### Window events
+
+`request_close` (see [Events](#events)) may name a window root. Native posts it for
+the window's close button and Close Window (Cmd-W, the Window menu) while the window is
+`closable` and its session runs JS, and once after the platform refused to open it,
+`closable` or not. It never names the startup root and is never posted once the
+session failed, stopped or was replaced: then the window closes natively. JS calls the
+latest committed `onRequestClose`, and the app closes the window by unmounting it.
+
+`window_key` is ordered, discrete and payload-free. Native posts it on the root of the
+window that just became key when the session last recorded another of its windows as
+key, so it is posted when key status moves from one window of the session to another,
+back to the main window included, and for the window that becomes key after the key
+window closed. Native records a window it opens as key at its open, as JS does, so that
+window becoming key is not announced, and the next window to become key is, even if
+the opened window never became key (an app in the background). It is not posted when a
+window resigns key, when the app comes back from another app with the same window key,
+by a session that never opened a window beside its main one, or once the session
+failed. When one commit opens several windows, native records the last one opened as
+key; AppKit makes each key in turn, so `window_key` may follow for the earlier ones
+before the last one is key again (not verified on screen). A `menu_select` that follows
+a click in another window arrives after that window's `window_key`, because both are
+ordered.
+
+A platform window that fails to open is not an apply error: the batch has applied.
+Native reports `RenderDiagnostic::WindowOpen { root }` once per refused open and then
+posts `request_close` on `root`. It never rejects the commit or stops the session. The
+root stays open with no window to draw it; later changes under it reach no renderer,
+and their replies still reach JS, until the app closes it.
+
+How native maps each window onto GPUI is in
+[the window component doc](gpui/components/window.md#several-windows).
 
 ## Leaf kinds
 
@@ -3463,7 +3608,9 @@ kind or bytes are exposed. A native session holds at most 4096 live handles
 Alert, Clipboard and Linking are imperative host services, independent of Batch, Op,
 Event and tree revision. They emit no commit, batch, revision or node event. Every
 request names the sole native startup root as `root`. Native rejects a request with any
-other root, or when more than one native root exists. Exact-object/key policy follows batches. Undefined is
+other root, or when more than one native root exists. Window roots that `open_window`
+opened are not native roots: a request never names one, and an alert is a sheet on the
+main window ([Windows](#windows)). Exact-object/key policy follows batches. Undefined is
 never a request payload. No request IDs cross JS: native `AlertRequestId`,
 `ClipboardRequestId` and `LinkRequestId` tokens are monotonic, never wrap, and have
 distinct identity spaces, separate from each other and from node IDs. Each service
@@ -3581,6 +3728,8 @@ A Batch is `{"version":67,"ops":[]}`. Both fields are required.
 | destroy            | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                                           |
 | menu_bar           | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see [Menu bars](#menu-bars-and-window-declarations))            |
 | window             | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration (see [Menu bars](#menu-bars-and-window-declarations))                              |
+| open_window        | `{"op":"open_window","root":1,"window":{"width":480,"height":360}}`                                        | Open a window root beside the startup window (see [Windows](#windows))                                                 |
+| close_window       | `{"op":"close_window","root":1}`                                                                           | Close an empty window root `open_window` opened (see [Windows](#windows))                                              |
 | scroll_list        | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see [Lists](#lists))                                                                 |
 | list_rows          | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed or selectable list (see [Windowed lists](#windowed-lists))      |
 | set_list_selection | `{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":[]}`                                 | Conditionally replace selection in the final logical row space (see [Selection](#selection))                           |
@@ -3617,6 +3766,7 @@ Initial mount example:
 | Close ask   | `{"node":65536,"kind":"request_close","priority":"discrete"}`                                                                                                                   |
 | Show        | `{"node":65536,"kind":"show","priority":"discrete"}`                                                                                                                            |
 | Dismiss     | `{"node":65536,"kind":"dismiss","priority":"discrete"}`                                                                                                                         |
+| Window key  | `{"node":1,"kind":"window_key","priority":"discrete"}`                                                                                                                          |
 | Menu ask    | `{"node":65536,"kind":"context_menu","x":120.5,"y":44,"priority":"discrete"}`                                                                                                   |
 | Focus       | `{"node":65536,"kind":"focus","priority":"discrete"}`                                                                                                                           |
 | Blur        | `{"node":65536,"kind":"blur","priority":"discrete"}`                                                                                                                            |
@@ -3637,7 +3787,8 @@ specifies each one:
 | `key_up`                           | `key`, `modifiers`                                                | [Focus and keyboard](#focus-and-keyboard)                               |
 | `submit`                           | none                                                              | [Events](#events), [TextInput](#textinput)                              |
 | `change_text`                      | `text`, `revision`, `selection`, `composing`, `sync`              | [Events](#events), [Controlled TextInput](#controlled-textinput)        |
-| `request_close`, `show`, `dismiss` | none                                                              | [Events](#events), [Layers](#layers)                                    |
+| `request_close`, `show`, `dismiss` | none                                                              | [Events](#events), [Layers](#layers), [Windows](#windows)               |
+| `window_key`                       | none                                                              | [Windows](#windows)                                                     |
 | `context_menu`                     | `x`, `y`                                                          | [Events](#events)                                                       |
 | `menu_select`                      | `item`                                                            | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
 | `list_range`                       | `revision`, `start`, `end`, `focus`, `drag`                       | [Windowed lists](#windowed-lists)                                       |
@@ -3675,7 +3826,7 @@ specifies each one:
 
 Submit is an ordered, discrete, payload-free event. Decoders reject additional payload fields or contradictory priority. Enter on a focused TextInput with `submit: true` emits it, after the key-down for Enter. The delivery ordering rules below require preceding latest text snapshots to arrive before submit.
 
-`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View. Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost blocking layer to close (the cancel keys under [Layers](#layers)). `show` reports that a modal or sheet finished appearing. `dismiss` reports that a modal or sheet whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under [Layers](#layers); `request_close` follows the cancel-key rule under [Layers](#layers).
+`request_close`, `show` and `dismiss` (v20) are ordered, discrete, payload-free events whose node is a layer View; `request_close` may also name a window root ([Windows](#windows)). Decoders reject additional payload fields or contradictory priority, as for submit. `request_close` asks the topmost blocking layer to close (the cancel keys under [Layers](#layers)). `show` reports that a modal or sheet finished appearing. `dismiss` reports that a modal or sheet whose `open` became false finished disappearing. Native posts `show` and `dismiss` as described under [Layers](#layers); `request_close` follows the cancel-key rule under [Layers](#layers).
 
 `context_menu` (v24) is an ordered, discrete event whose node is a View or Text (inline spans included) with `context_menu: true`. Its payload is exactly `x` and `y`, the request point in window logical points: finite numbers of magnitude at most 2^24 (16,777,216), integral or fractional. Decoders in both languages reject a missing, `null`, non-numeric, non-finite or out-of-range coordinate, any extra field (including a `point` array in place of `x` and `y`) and a contradictory or missing priority. Native posts it on secondary-button press-down and on Control + primary press-down (the macOS secondary click). The target is the topmost hit region under the pointer with `context_menu`, walking down through regions without it (a pressable or hover-only node included) and stopping at an occluder, such as an open modal or a sticky header; within a paragraph the innermost interested span under the pointer comes before the paragraph itself. A node a commit has destroyed or stripped of `context_menu` since the last frame is passed over. The point is the pointer's window position. Such a press-down marks no press, so its release delivers nothing; it changes no pressed state, focus, caret or selection (a TextInput has no `context_menu` and passes the request to an interested ancestor), and commits no composition. With no interested target nothing is posted. While a popover is the topmost blocking layer its rules run first: a press-down outside its box posts `request_close` only and padding consumes it, while an interested node inside the layer, as inside a modal, gets `context_menu`. The AccessKit ShowContextMenu action is advertised and listened for only on nodes with `context_menu`, revalidated like every action (see [Accessibility](#accessibility)), and posts `context_menu` at the bottom-left corner of the box the latest frame painted the node with; a stale target, or one that frame did not paint, is a no-op.
 
@@ -3694,6 +3845,7 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 | value_change                                 | latest (`value`)     | discrete   |
 | slide_start, slide_end                       | ordered              | discrete   |
 | request_close, show, dismiss                 | ordered              | discrete   |
+| window_key                                   | ordered              | discrete   |
 | context_menu                                 | ordered              | discrete   |
 | image_load_start, image_load, image_error    | latest (`image`)     | default    |
 | drop_files, reorder, row_action, disclosure  | ordered              | discrete   |
@@ -3779,6 +3931,7 @@ The other bounds are not `limit` resources. Each is specified in the section nam
 | `MAX_FOCUS_GROUP_COLUMNS`                                                                                                      | 1024                                       | [Focus groups](#focus-groups)                                           |
 | `MAX_WINDOW_TITLE_BYTES`, `MAX_MENU_LABEL_BYTES`, `MAX_TOTAL_MENU_LABEL_BYTES`                                                 | 1024, 256, 65536                           | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
 | `MAX_MENUS`, `MAX_MENU_ITEMS`, `MAX_MENU_DEPTH`, `MAX_MENU_SHORTCUTS`                                                          | 16, 1000, 4, 128                           | [Menu bars and window declarations](#menu-bars-and-window-declarations) |
+| `MAX_WINDOW_ROOT`, `MIN_TRANSPARENT_TITLEBAR`, `MAX_TRANSPARENT_TITLEBAR`, `DEFAULT_TRANSPARENT_TITLEBAR`                      | 65535, 28, 96, 52                          | [Windows](#windows)                                                     |
 | `MAX_SLIDER_NUMBER`                                                                                                            | 2^53−1                                     | [Slider](#slider)                                                       |
 | `MIN_DAY`, `MAX_DAY`                                                                                                           | -719162, 2932896                           | [Stepper](#stepper)                                                     |
 | `MAX_MULTILINE_LINES`                                                                                                          | 10000                                      | [TextInput](#textinput)                                                 |
@@ -3805,41 +3958,42 @@ Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"ex
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
-| code             | Level           | Additional reason payload                                                                                                                                                                                                                                  | Trigger                                                                                                                                                               |
-| ---------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| menu_bar         | op              | root:ID, reason                                                                                                                                                                                                                                            | Menu declaration violates a bound; reason codes under [Menu bars](#menu-bars-and-window-declarations)                                                                 |
-| window_title     | op              | root:ID                                                                                                                                                                                                                                                    | Invalid window title (see [Menu bars](#menu-bars-and-window-declarations))                                                                                            |
-| scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                                      | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID)                                                    |
-| list_metadata    | batch           | id:ID                                                                                                                                                                                                                                                      | Metadata index is outside final mounted/logical count; smallest offending list ID                                                                                     |
-| list_rows        | op/batch        | id:ID                                                                                                                                                                                                                                                      | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                                                                    |
-| list_selection   | op/batch        | id:ID                                                                                                                                                                                                                                                      | Duplicate or ahead selection request, invalid final selection binding, or a replacement past the retained selection range budget                                      |
-| split_range      | op              | id:ID                                                                                                                                                                                                                                                      | `split_pane` with `max` below `min` after a create or patch                                                                                                           |
-| outline_row      | batch           | id:ID                                                                                                                                                                                                                                                      | A live `outline_row` View is not a direct child of an outline list at batch end (smallest ID)                                                                         |
-| table            | batch           | id:ID                                                                                                                                                                                                                                                      | A live `table` View lacks exactly one row-split header and one table body at batch end (smallest ID)                                                                  |
-| toolbar          | batch           | id:ID                                                                                                                                                                                                                                                      | A live toolbar `bar` View has more than one `overflow` child at batch end (smallest ID)                                                                               |
-| split_request    | op              | id:ID                                                                                                                                                                                                                                                      | Second `set_split_pane` for one pane in a batch                                                                                                                       |
-| image_request    | op              | id:ID                                                                                                                                                                                                                                                      | Request decreased or changed source reused its request                                                                                                                |
-| stepper_mode     | op              | id:ID                                                                                                                                                                                                                                                      | Conflicting create values, mounted value patch, a `date` reset or a `date` set on a numeric Stepper, or request on uncontrolled Stepper                               |
-| stepper_revision | op              | id:ID                                                                                                                                                                                                                                                      | Ahead, duplicate or exhausted controlled Stepper request                                                                                                              |
-| stepper_range    | op/native       | id:ID                                                                                                                                                                                                                                                      | Stepper maximum is below minimum, a step patch is not positive, or a date-mode number is fractional or outside -719162..2932896                                       |
-| slider_mode      | op              | id:ID                                                                                                                                                                                                                                                      | Conflicting create values, mounted value patch, or request on uncontrolled Slider                                                                                     |
-| slider_revision  | op              | id:ID                                                                                                                                                                                                                                                      | Ahead, duplicate or exhausted controlled Slider request                                                                                                               |
-| slider_range     | op/native       | id:ID                                                                                                                                                                                                                                                      | Slider maximum is below minimum; native invalid numeric input                                                                                                         |
-| image_source     | op              | id:ID                                                                                                                                                                                                                                                      | Required Image source cannot be reset                                                                                                                                 |
-| input_mode       | op              | id:ID                                                                                                                                                                                                                                                      | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input                                                                     |
-| input_text       | op              | id:ID                                                                                                                                                                                                                                                      | Text or selection violates line-separator or scalar-boundary rules, a selection is past the text, or `max_length_utf16` exceeds 1,048,576                             |
-| input_revision   | op              | id:ID                                                                                                                                                                                                                                                      | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision                                                                 |
-| version          | batch           | actual:u32, expected:u32                                                                                                                                                                                                                                   | Unsupported batch version                                                                                                                                             |
-| limit            | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes/split_panes/toolbar_children, limit:usize, value:usize | Named resource exceeds cap (see [Atomicity and limits](#atomicity-and-limits))                                                                                        |
-| revision         | batch/op/native | none                                                                                                                                                                                                                                                       | Revision cannot increment: the tree revision (batch, native), or a Slider or Stepper value revision a range patch would advance (op)                                  |
-| id               | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                                                      | Create reserved/not increasing; root registration non-root/duplicate                                                                                                  |
-| missing          | op              | id:ID                                                                                                                                                                                                                                                      | Reference absent, including retired ID                                                                                                                                |
-| kind             | op              | id:ID                                                                                                                                                                                                                                                      | Patch root/raw, scroll/list on Text, a View-only declaration on a non-View, text non-raw, a request op on a target of the wrong kind, destroy root, attach root child |
-| conflict         | op              | id:ID                                                                                                                                                                                                                                                      | List with non-none scroll, split with list or scroll, table with list, scroll or split, a toolbar bar with any of those or a layer, or a conflicting outline list     |
-| attached         | op              | id:ID, parent:ID                                                                                                                                                                                                                                           | Attach/destroy requires detached target                                                                                                                               |
-| child_kind       | op              | parent:ID, child:ID                                                                                                                                                                                                                                        | Matrix violation, or a layer View attached or patched under a non-root                                                                                                |
-| cycle            | op              | parent:ID, child:ID                                                                                                                                                                                                                                        | Attachment creates cycle                                                                                                                                              |
-| not_child        | op              | parent:ID, child:ID                                                                                                                                                                                                                                        | Wrong removal parent or missing insertion anchor (child is anchor here)                                                                                               |
+| code             | Level           | Additional reason payload                                                                                                                                                                                                                                          | Trigger                                                                                                                                                                                                                          |
+| ---------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| menu_bar         | op              | root:ID, reason                                                                                                                                                                                                                                                    | Menu declaration violates a bound; reason codes under [Menu bars](#menu-bars-and-window-declarations)                                                                                                                            |
+| window_title     | op              | root:ID                                                                                                                                                                                                                                                            | Invalid window title (see [Menu bars](#menu-bars-and-window-declarations))                                                                                                                                                       |
+| window           | op              | root:ID, reason                                                                                                                                                                                                                                                    | `close_window` on a native root (reason native) or on a window with children (not_empty); `open_window` with a minimum above its size (size). See [Windows](#windows)                                                            |
+| scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                                              | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID)                                                                                                               |
+| list_metadata    | batch           | id:ID                                                                                                                                                                                                                                                              | Metadata index is outside final mounted/logical count; smallest offending list ID                                                                                                                                                |
+| list_rows        | op/batch        | id:ID                                                                                                                                                                                                                                                              | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                                                                                                                               |
+| list_selection   | op/batch        | id:ID                                                                                                                                                                                                                                                              | Duplicate or ahead selection request, invalid final selection binding, or a replacement past the retained selection range budget                                                                                                 |
+| split_range      | op              | id:ID                                                                                                                                                                                                                                                              | `split_pane` with `max` below `min` after a create or patch                                                                                                                                                                      |
+| outline_row      | batch           | id:ID                                                                                                                                                                                                                                                              | A live `outline_row` View is not a direct child of an outline list at batch end (smallest ID)                                                                                                                                    |
+| table            | batch           | id:ID                                                                                                                                                                                                                                                              | A live `table` View lacks exactly one row-split header and one table body at batch end (smallest ID)                                                                                                                             |
+| toolbar          | batch           | id:ID                                                                                                                                                                                                                                                              | A live toolbar `bar` View has more than one `overflow` child at batch end (smallest ID)                                                                                                                                          |
+| split_request    | op              | id:ID                                                                                                                                                                                                                                                              | Second `set_split_pane` for one pane in a batch                                                                                                                                                                                  |
+| image_request    | op              | id:ID                                                                                                                                                                                                                                                              | Request decreased or changed source reused its request                                                                                                                                                                           |
+| stepper_mode     | op              | id:ID                                                                                                                                                                                                                                                              | Conflicting create values, mounted value patch, a `date` reset or a `date` set on a numeric Stepper, or request on uncontrolled Stepper                                                                                          |
+| stepper_revision | op              | id:ID                                                                                                                                                                                                                                                              | Ahead, duplicate or exhausted controlled Stepper request                                                                                                                                                                         |
+| stepper_range    | op/native       | id:ID                                                                                                                                                                                                                                                              | Stepper maximum is below minimum, a step patch is not positive, or a date-mode number is fractional or outside -719162..2932896                                                                                                  |
+| slider_mode      | op              | id:ID                                                                                                                                                                                                                                                              | Conflicting create values, mounted value patch, or request on uncontrolled Slider                                                                                                                                                |
+| slider_revision  | op              | id:ID                                                                                                                                                                                                                                                              | Ahead, duplicate or exhausted controlled Slider request                                                                                                                                                                          |
+| slider_range     | op/native       | id:ID                                                                                                                                                                                                                                                              | Slider maximum is below minimum; native invalid numeric input                                                                                                                                                                    |
+| image_source     | op              | id:ID                                                                                                                                                                                                                                                              | Required Image source cannot be reset                                                                                                                                                                                            |
+| input_mode       | op              | id:ID                                                                                                                                                                                                                                                              | value with non-empty default_value, mounted mode change, set_input_state on an uncontrolled input                                                                                                                                |
+| input_text       | op              | id:ID                                                                                                                                                                                                                                                              | Text or selection violates line-separator or scalar-boundary rules, a selection is past the text, or `max_length_utf16` exceeds 1,048,576                                                                                        |
+| input_revision   | op              | id:ID                                                                                                                                                                                                                                                              | set_input_state revision ahead, second request for the input in one batch, or exhausted edit revision                                                                                                                            |
+| version          | batch           | actual:u32, expected:u32                                                                                                                                                                                                                                           | Unsupported batch version                                                                                                                                                                                                        |
+| limit            | batch/op/native | resource:list_metadata_entries/batch_list_metadata_entries/total_list_metadata_entries/depth/nodes/ops/text_bytes/total_text_bytes/batch_text_bytes/image_bytes/batch_image_bytes/total_image_bytes/split_panes/toolbar_children/windows, limit:usize, value:usize | Named resource exceeds cap (see [Atomicity and limits](#atomicity-and-limits))                                                                                                                                                   |
+| revision         | batch/op/native | none                                                                                                                                                                                                                                                               | Revision cannot increment: the tree revision (batch, native), or a Slider or Stepper value revision a range patch would advance (op)                                                                                             |
+| id               | op/native       | id:ID, high_water?:ID                                                                                                                                                                                                                                              | Create reserved/not increasing; root registration non-root/duplicate; `open_window` root outside 1..=65535, live or not above the window high-water (`high_water` names the window high-water)                                   |
+| missing          | op              | id:ID                                                                                                                                                                                                                                                              | Reference absent, including retired ID                                                                                                                                                                                           |
+| kind             | op              | id:ID                                                                                                                                                                                                                                                              | Patch root/raw, scroll/list on Text, a View-only declaration on a non-View, text non-raw, a request op on a target of the wrong kind, destroy root, attach root child, `close_window` on a non-root, `menu_bar` on a window root |
+| conflict         | op              | id:ID                                                                                                                                                                                                                                                              | List with non-none scroll, split with list or scroll, table with list, scroll or split, a toolbar bar with any of those or a layer, or a conflicting outline list                                                                |
+| attached         | op              | id:ID, parent:ID                                                                                                                                                                                                                                                   | Attach/destroy requires detached target                                                                                                                                                                                          |
+| child_kind       | op              | parent:ID, child:ID                                                                                                                                                                                                                                                | Matrix violation, or a layer View attached or patched under a non-root                                                                                                                                                           |
+| cycle            | op              | parent:ID, child:ID                                                                                                                                                                                                                                                | Attachment creates cycle                                                                                                                                                                                                         |
+| not_child        | op              | parent:ID, child:ID                                                                                                                                                                                                                                                | Wrong removal parent or missing insertion anchor (child is anchor here)                                                                                                                                                          |
 
 Codes/payloads are serialized types, independent of Rust Debug/display formatting.
 Per-string/aggregate byte excesses retain the standard `limit` code.
@@ -3868,13 +4022,15 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Remove: child existence → child's parent matches supplied parent.
 - Destroy: target existence → root kind → attached target → iterative destruction.
 - Native add_root: range/duplicate → node cap → revision.
+- open_window: root range, liveness and window high-water (`id`) → open windows (`limit`, `windows`) → node cap (`limit`, `nodes`) → minimum above size (`window`, reason size) → register.
+- close_window: target existence (`missing`) → root kind (`kind`) → opened by `open_window` (`window`, reason native) → no children (`window`, reason not_empty) → retire the root.
 - Within batch text counting, the first prefix exceeding the cap is reported; arithmetic overflow reports usize::MAX.
 
 ## Read API
 
 - Slots are private and reusable; wire identities never reuse.
 - `Tree::get(NodeId)` is the explicit identity lookup, including detached content.
-- `Tree::roots()` returns borrowed native roots in registration order.
+- `Tree::roots()` returns borrowed open roots, the native ones and the window roots `open_window` opened, in registration order; `close_window` removes its root. `Tree::window_spec(root)` returns a window root's spec, and `None` for a native root.
 - `NodeRef` exposes identity, explicit kind, parent and ordered children via borrowed slot handles.
 - `NodeRef::next_sibling()` and `previous_sibling()` navigate within one parent's ordered children in O(1), without scanning the child list or looking up an identity. Roots and detached subtree roots have neither sibling.
 - `NodeRef::walk()` performs pre-order DFS confined to that subtree, with constant auxiliary space, no allocation and no identity map lookups.
@@ -3953,6 +4109,6 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 62      | The `font_numeric_spacing` style field ([Style values](#style-values))                                                                                                                                                                   | No                                                                                            |
 | 63      | Per-side `border_width` and per-corner `border_radius` tuples beside the bare number, and the `border_style` style field ([Style values](#style-values))                                                                                 | No                                                                                            |
 | 64      | The `shadow` style field ([Style values](#style-values))                                                                                                                                                                                 | No                                                                                            |
-| 65      | The `open_window` and `close_window` ops, the `window_key` event, the `window` apply error and the `windows` limit ([Atomicity and limits](#atomicity-and-limits))                                                                       | No                                                                                            |
+| 65      | The `open_window` and `close_window` ops, the `window_key` event, the `window` apply error and the `windows` limit ([Windows](#windows))                                                                                                 | No                                                                                            |
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                              | Yes: startup requires `fonts`                                                                 |
 | 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                          | No                                                                                            |

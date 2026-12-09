@@ -1,7 +1,8 @@
 # Host APIs for apps
 
-Import these APIs from `dekto`. They describe the sole native startup window and
-require a protocol-v31 binary. Their familiar names do not imply full React Native
+Import these APIs from `dekto`. They describe the main window, the native startup
+window, except where [Windows](#windows) says otherwise, and require a protocol-v31
+binary (`Window` and `useIsKeyWindow` need protocol v65). Their familiar names do not imply full React Native
 compatibility. There is no browser `window` or `navigator`. `fetch` and the web globals
 around it are globals, not imports ([Networking](#networking)).
 
@@ -96,7 +97,9 @@ throws a `TypeError` with `code: "invalid_argument"` that names it.
 
 `Dimensions.get("window")` and `useWindowDimensions()` return a frozen
 `{ width, height, scale, fontScale }`. Width and height are content dimensions in
-logical points, excluding title bar and chrome. `scale` is device scale; `fontScale`
+logical points, excluding title bar and chrome. `Dimensions` always describes the main
+window; inside a `<Window>`, `useWindowDimensions()` describes that window
+([Window hooks](#window-hooks)). `scale` is device scale; `fontScale`
 is always 1. Do not multiply logical layout sizes by device scale.
 `Dimensions.addEventListener("change", ({ window }) => …)` also returns
 `{ remove() }` and reports only later size or scale changes. Only `"window"` is
@@ -152,6 +155,137 @@ the same boundary considerations.
 `scale` changes as it moves between displays, while a `StyleSheet.create` style is
 normalized once, so a value derived from the startup sample would stay wrong on the
 other display. One point is a macOS separator's width.
+
+## Windows
+
+`<Window>` opens a native window beside the main window while it is mounted and renders
+its children into it. The **main window** is the startup window that `render()` fills;
+the runner opens it with the launch options (`--title`, `--width`, `launch.json`), and
+it is not a `<Window>`. A `<Window>` is a portal inside the app's one React tree, so
+state, context and stores reach it as they reach any child, and opening a window and
+filling it is one commit, as emptying and closing it is.
+
+```tsx
+import { useState } from "react";
+import { Text, useMenuBar, Window } from "dekto";
+
+function App() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useMenuBar({
+    appItems: [
+      {
+        label: "Settings…",
+        shortcut: "cmd+,",
+        onSelect: () => setSettingsOpen(true),
+      },
+    ],
+  });
+  return (
+    <>
+      <Editor />
+      {settingsOpen && (
+        <Window
+          title="Settings"
+          width={480}
+          height={360}
+          minWidth={360}
+          minHeight={240}
+          resizable={false}
+          onRequestClose={() => setSettingsOpen(false)}
+        >
+          <SettingsPane />
+        </Window>
+      )}
+    </>
+  );
+}
+```
+
+Document windows are a list in state, `docs.map((doc) => <Window key={doc.id} … />)`. A
+new `key` closes the window and opens another.
+
+`WindowProps`:
+
+| Prop                    | Meaning                                                                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`                 | The window's title, repaired as `useWindowTitle` repairs one. It follows later renders                                                       |
+| `edited`                | Shows the edited dot in the close button; false by default. It follows later renders                                                         |
+| `width`, `height`       | The content size the window opens with, in points                                                                                            |
+| `minWidth`, `minHeight` | The smallest content size the person can resize it to, each at most the opening size on its axis; absent, the system minimum                 |
+| `resizable`             | Whether the person can resize it; true by default                                                                                            |
+| `titlebar`              | The system titlebar (the default), or `{ transparent: true, height? }`: content beneath a transparent bar of 28 to 96 points (52 by default) |
+| `onRequestClose`        | Called when the person asks to close the window; unmount the `Window` to close it                                                            |
+
+The size props, `resizable`, `titlebar` and whether `onRequestClose` is set are read
+when the window opens. Development warns once when one of them changes later, and the
+change is ignored. Development also warns about a `Window` without `onRequestClose`.
+
+**Closing.** The close button, Cmd-W and Close Window in the Window menu do not close a
+window by themselves: they call `onRequestClose`, and the window closes when the app
+unmounts it, as a `Modal` closes. A window that opened without `onRequestClose` has its
+close button disabled, and Cmd-W does nothing in it. `onRequestClose` is also called
+when the system could not open the window, so the app can unmount it; the app goes on.
+While a sheet is up in a window, its close button is off and Close Window is
+unavailable in it; while an alert is up, Close Window is unavailable in every window.
+Closing the main window quits the app, as before. Quit closes every window without
+calling `onRequestClose`. After an uncaught error stops the app, every window shows the stop notice and
+can be closed with its close button or Cmd-W, `onRequestClose` or not. A `dekto dev`
+reload, the error screen and an update applied now close every window beside the main
+one; the new bundle's first render opens the ones it mounts, at new positions.
+
+**Placement.** A new window opens 22 points right of and below the app's key window, or
+centred when none of the app's windows is key. Positions and sizes are not restored on the
+next launch.
+
+**Inside a window.** `Modal`, `Sheet`, `Popover`, `Menu`, `Picker` and the date
+calendar open in the window they are rendered in. `useWindowTitle` there sets that
+window's title. `useMenuBar` declares the app's one menu bar wherever it is called.
+Each window keeps its own focus: when the person switches windows, the focused field
+of the window left behind keeps focus and gets no blur. Put an error boundary inside
+each `Window`: a render error no boundary catches stops the whole app, every window
+included.
+
+**Main window only.** The menu bar, `Alert.alert` (a sheet on the main window),
+`Dimensions.get("window")` and `Dimensions.addEventListener` describe or use the main
+window wherever they are called.
+
+**Limits.** These throw at render, for the nearest error boundary:
+
+- a `RangeError` for a size that is not a number above 0 and at most 2^24 points, a
+  minimum above the opening size, a titlebar height outside 28 to 96 points, a 16th open
+  window (15 besides the main one; a window closed in the same commit does not make
+  room, since a commit opens before it closes), and once the session has opened 65,535
+  windows ("Window identity space exhausted; restart runtime");
+- a `TypeError` for a `resizable` or `edited` that is not a boolean, a `titlebar` of
+  another shape, and an `onRequestClose` that is not a function.
+
+The open-window count counts the windows committed open and the windows rendered to
+open since the last commit, in the same task. A transition that yields between renders
+counts fewer, and then native refuses the 16th window, which stops the session.
+
+### Window hooks
+
+`useWindowDimensions()` and `useTitlebar()` answer for the window the calling component
+renders in: its `<Window>`, or the main window outside any. Until a window's first
+native sample arrives, they answer from its props and the main window:
+`useWindowDimensions()` returns the opening `width` and `height`, the main window's
+`scale` and `fontScale: 1`; `useTitlebar()` returns
+`{ style: "standard", height: 0, leading: 0 }` for a standard titlebar, or
+`{ style: "transparent", height, leading: 0 }` with the declared bar height for a
+transparent one. After the first sample they follow that window only; a sample of
+another window never changes them. `useColorScheme()`, `Appearance` and `useLocale()`
+are the app's, the same in every window.
+
+`useIsKeyWindow(): boolean` is true while the calling component's window is the one of
+the app's windows that last became key. The main window is key at start. A `<Window>`
+is key from the render that opens it, because the system makes a new window key; when
+one commit opens several, the last one opened (the highest root, the outer one of
+nested windows) is key. After that the hook follows the key window as the person
+clicks between windows. When the key window closes, the window key before it is key
+again, unless the system makes another window key, which the hook then follows.
+Activating another app changes nothing. The hook rerenders only the components whose
+answer changed. To make a menu command act on the front document, register its handler
+in a component inside that document's `<Window>` while `useIsKeyWindow()` returns true.
 
 ## Updates
 

@@ -141,20 +141,23 @@ that way.
 A reload replaces the session, which is everything the bundle made, with a new one in a fresh
 JavaScript engine.
 
-| Kept                                                                | Dropped                                                               |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| The process and the window: position, size, full screen, key window | All JavaScript and React state                                        |
-| Appearance and locale tracking                                      | Scroll positions, focus, selection, text being composed, undo         |
-| The clipboard                                                       | Open popovers, sheets and alerts                                      |
-| The app's stored data (`Storage`, `AsyncStorage`)                   |                                                                       |
-|                                                                     | The menu bar, window title and close button state the bundle declared |
+| Kept                                                                     | Dropped                                                                                                                                                  |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The process and the main window: position, size, full screen, key window | All JavaScript and React state                                                                                                                           |
+| Appearance and locale tracking                                           | Scroll positions, focus, selection, text being composed, undo                                                                                            |
+| The clipboard                                                            | Open popovers, sheets and alerts                                                                                                                         |
+| The app's stored data (`Storage`, `AsyncStorage`)                        |                                                                                                                                                          |
+|                                                                          | The menu bar, window title and close button state the bundle declared                                                                                    |
+|                                                                          | The windows the bundle opened beside the main window (`Window`): they close, and the new bundle opens the ones its first render mounts, at new positions |
 
 An alert or a host request of the old session gets no answer in the new one. Its `fetch`
 requests are cancelled: queued ones never start and running ones have their connections
 closed, even while its JavaScript is still running.
 
-The old session's last frame stays on screen until the new one's first commit, so a reload
-shows no blank window. A bundle that shows nothing keeps the old frame for a short time
+The old session's last frame stays in the main window until the new one's first commit, so
+a reload shows no blank window. The windows beside it close in the reload's own turn, before
+the new bundle starts, without calling the old bundle's `onRequestClose`; an error screen
+closes them the same way. A bundle that shows nothing keeps the old frame for a short time
 ([`HOLD`](#limits)); then the window is empty. The old frame does not react meanwhile, but the
 window's own buttons close and minimise it. A session that fails before its first commit keeps
 the old frame in the same way until the error screen comes; a first batch that native rejects

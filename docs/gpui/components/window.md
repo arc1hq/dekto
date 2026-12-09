@@ -1,14 +1,24 @@
 # Window
 
-A Dekto app has exactly one native window, opened by
+A Dekto app has one **main window**, opened by
 `dekto_gpui::application::run_with_environment` or `dekto_gpui::session::run_sessions`,
 which can also replace the JS session in it
-([session replacement](#session-replacement)). Sheets, modals, popovers, tooltips and menus are layers inside its one `Surface`; native alerts are AppKit sheets on it
-([alert](alert.md)) and open no surface. Modules: `dekto_gpui::application` (`Surface`, `Exit`, `receive_system_quit`),
-`session` (`Process`, `run_process`, `run_sessions`), `stopped` (the
-[stop notice](#stop-notice)), `retained::window_drag`, `retained::hit`
-(`HitIndex::drag_hit`), `quit_event`, and the
-root-layer path in `retained::mod` and `retained::paint`.
+([session replacement](#session-replacement)), and up to 15 more that its bundle opens
+beside it with `open_window` ([several windows](#several-windows)). Sheets, modals,
+popovers, tooltips and menus are layers inside the `Surface` of the window they are
+declared in; native alerts are AppKit sheets on the main window ([alert](alert.md)) and
+open no surface. Modules: `dekto_gpui::application` (`Surface`, `Exit`,
+`receive_system_quit`), `session_core` (`SessionCore`: the tree and the session's
+services, one GPUI entity that every window of the session reads), `commit` (the commit
+path: `Surface::apply` and the window declaration and layer motion helpers),
+`window_router` (splits a commit's changes by window), `windows` (the windows a session
+opens beside its main one), `session` (`Process`, `run_process`, `run_sessions`),
+`stopped` (the [stop notice](#stop-notice)), `retained::window_drag`, `retained::hit`
+(`HitIndex::drag_hit`), `quit_event`, and the root-layer path in `retained::mod` and
+`retained::paint`.
+
+Every section below holds for each window unless it names the main window; what is
+particular to windows beside the main one is under [several windows](#several-windows).
 
 ## Activation
 
@@ -70,9 +80,14 @@ an inactive window. Unit tests open windows through `tests::OpenActive`
 then `headless::activate`, which `Headless::build` and the accessibility measurement
 harness also call. It activates through the platform path, parks so the change lands
 before the caller commits, and restores a scale the test set (`bounds_changed` would
-reset it to 2x). Opening a second window deactivates the first, so a test finishes
-with each window before opening the next; GPUI's raw openers remain only for an
-inactive or throwaway second window. A test must not depend on how many frames the
+reset it to 2x). Opening a second window through an active opener deactivates the
+first, and a window opened through GPUI's own opener leaves the key window as it was. A
+test of several windows on one session opens them as production does, with a commit
+that carries `open_window`, then takes the window with `TestWindow::beside` or
+`Headless::open_window`; such a window opens inactive, and the test says which window is
+key with `TestWindow::activate`, or `Headless::select_window` and `Headless::activate`
+([TestWindow](../README.md#testwindow)). Other second windows use GPUI's raw openers. A
+test must not depend on how many frames the
 surface drew before its first commit: activation adds one (two with a set scale).
 
 ## Minimum size
@@ -117,7 +132,10 @@ coalesced environment revisions and invalid-sample diagnostics
 A window declaration in JS sets the title and the edited indicator
 ([protocol](../../protocol.md#menu-bars-and-window-declarations)). Changes defer
 `set_window_title` and `set_window_edited` to a window update outside the surface
-lease; nothing runs in render, layout or paint.
+lease; nothing runs in render, layout or paint. Each window shows its own root's
+declaration. A commit that changes any declaration re-applies every open window's title
+and edited state, O(open windows); a window beside the main one with no declaration
+shows the app's name (`windows::app_name`).
 
 ## Window drag
 
@@ -257,11 +275,13 @@ dispatches those directly on the calling thread.
 
 ## Session replacement
 
-A session is one JS runtime's native half: a `Tree` and the `Surface` that draws it, one
-command channel and the `Handle` that feeds it, one quit channel, one appearance lane
-([appearance](appearance.md#the-apps-own-appearance)), one alert controller, one host API
-budget and one set of callbacks. `session::run_sessions` starts the first
-session in the window and replaces the running one there when a worker asks:
+A session is one JS runtime's native half: a `SessionCore` (its `Tree`, host services,
+flags and callbacks), the `Surface` of its main window and those of the windows it opened
+beside it, one command channel and the `Handle` that feeds it, one quit channel, one
+appearance lane ([appearance](appearance.md#the-apps-own-appearance)), one alert
+controller, one host API budget and one set of callbacks. `session::run_sessions` starts
+the first session in the main window and replaces the running one there when a worker
+asks:
 
 - `Replacer::request(payload)` swaps the payload into a one-slot mutex and posts a
   one-slot wake. It never waits for the main thread; a request not served yet is
@@ -278,10 +298,13 @@ session in the window and replaces the running one there when a worker asks:
   appearance the running session forced, then samples and validates the window's
   environment, so the new session starts following the system; an invalid sample is
   reported through `SessionSource::refused`, the forced appearance is forced again and
-  nothing else changes. Then it stops the running session, holds
-  the frame it drew last ([below](#held-frame)) and calls `Session::ready` with the new
-  root (0 again), a new handle and the snapshot (revision 0), so the new engine starts at
-  once. The new surface does not exist yet.
+  nothing else changes, the windows beside the main one included. Then it stops the
+  running session, takes the windows it opened beside its main window
+  (`SessionWindows::take_all`), holds the frame it drew last ([below](#held-frame)) and,
+  once its window update has returned, removes those windows: nothing is posted to the old
+  session and nothing quits. Last it calls `Session::ready` with the new root (0 again),
+  a new handle and the snapshot (revision 0), so the new engine starts at once. The new
+  surface does not exist yet, and the new session starts with its main window only.
 
 The replacement never waits: closing the channel wakes blocked submitters and it joins
 no thread; the embedder interrupts its old engine in `ready`. A stopped session's
@@ -291,18 +314,35 @@ requests) and no longer quits. A closed channel means only that its session take
 more work; `Submissions::gone` is the separate signal that the window closed or the app
 is quitting.
 
-| Belongs to | What                                                                                                                                                                                                     | On replacement                                                                                                                                                                                                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Process    | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents      | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                                                |
-| Process    | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                      | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                                             |
-| Process    | Forced appearance (`NSApplication.appearance`, the effective appearance readers use)                                                                                                                     | Ends before the new session's first sample, so the new session follows the system; a refused replacement forces it again                                                                                                                                                         |
-| Window     | Position, size, full screen, key state, native title, edited mark, close button, native menu bar and keymap, attached alert sheet, platform composition, sprite atlas, a file drag over it               | Title, mark, button, bar and keymap return to launch when the new session is shown. The sheet passes to the new controller, which ends it in a later task, or a quit that comes first does. The composition is discarded by a task of its own before any task of the new session |
-| Session    | `Tree`, `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions                        | New with the new surface, when the session is shown; the old subscriptions end and the old `CommandTarget` goes nowhere at once. The old tree and renderer live as long as their last frame                                                                                      |
-| Session    | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer) | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                                                 |
-| Session    | Command channel and task, quit channel and task, appearance lane and task, link admission, clipboard controller and their shared limiter                                                                 | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                              |
-| Session    | Alert controller, pending, deferred and About alerts, window-closed observer                                                                                                                             | Retired: nothing is delivered, later requests are refused                                                                                                                                                                                                                        |
-| Session    | Image scheduler, decoded bitmaps, image roots, dropped-file table                                                                                                                                        | Scheduler emptied and table cleared at once; bitmaps dropped from the atlas with the held frame. A decode already running finishes on its worker and reports to nobody                                                                                                           |
-| Session    | Motion and scroller preferences, background, launch title, host policy                                                                                                                                   | Read or copied again from launch                                                                                                                                                                                                                                                 |
+| Belongs to  | What                                                                                                                                                                                                                                                                                                                                                                                                     | On replacement                                                                                                                                                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Process     | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents                                                                                                                                                                                                      | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                                                |
+| Process     | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                                                                                                                                                                                                                      | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                                             |
+| Process     | Forced appearance (`NSApplication.appearance`, the effective appearance readers use)                                                                                                                                                                                                                                                                                                                     | Ends before the new session's first sample, so the new session follows the system; a refused replacement forces it again                                                                                                                                                         |
+| Main window | Position, size, full screen, key state, native title, edited mark, close button, native menu bar and keymap, attached alert sheet, platform composition, sprite atlas, a file drag over it                                                                                                                                                                                                               | Title, mark, button, bar and keymap return to launch when the new session is shown. The sheet passes to the new controller, which ends it in a later task, or a quit that comes first does. The composition is discarded by a task of its own before any task of the new session |
+| Session     | `SessionCore` (`Tree`, image scheduler, dropped-file table, clipboard and linking controllers, alert controller, menu budget and timer, window router, the windows opened beside the main one, `failed`/`stopped`, callbacks), `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions | New with the new surface, when the session is shown; the old subscriptions end and the old `CommandTarget` goes nowhere at once. The `Surface` is the only strong holder of its `SessionCore`, so the old tree and renderer live as long as their last frame                     |
+| Session     | The windows opened beside the main window: their platform windows, surfaces, renderers, wakes and environment controllers                                                                                                                                                                                                                                                                                | Removed natively in the replacement's turn, after its main-window update returns; the new session opens what its first render mounts. A refused replacement leaves them open                                                                                                     |
+| Session     | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer)                                                                                                                                                                                                 | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                                                 |
+| Session     | Command channel and task, quit channel and task, appearance lane and task, link admission, clipboard controller and their shared limiter                                                                                                                                                                                                                                                                 | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                              |
+| Session     | Alert controller, pending, deferred and About alerts, window-closed observer                                                                                                                                                                                                                                                                                                                             | Retired: nothing is delivered, later requests are refused                                                                                                                                                                                                                        |
+| Session     | Image scheduler, decoded bitmaps, image roots, dropped-file table                                                                                                                                                                                                                                                                                                                                        | Scheduler emptied and table cleared at once; bitmaps dropped from the atlas with the held frame. A decode already running finishes on its worker and reports to nobody                                                                                                           |
+| Session     | Motion and scroller preferences, background, launch title, host policy                                                                                                                                                                                                                                                                                                                                   | Read or copied again from launch                                                                                                                                                                                                                                                 |
+
+A window's `Surface` and its session's `SessionCore` are separate GPUI entities. Surface
+code reads the session with `Surface::tree` or by entity read, and changes it inside
+`Surface::lease`, which leases the session while the surface's own lease is held.
+Nothing reads or updates a `SessionCore` by entity inside that same `SessionCore`'s
+update: session leases are sequential, never nested. A window's frame takes one session
+lease per phase (`render`, `SurfaceElement::prepaint`, `SurfaceElement::paint`). A commit
+takes one session lease. Inside it, `Surface::apply` applies the tree, settles the date
+field and the Stepper hold, expires closing modals, arms the window's wakes, posts the
+commit's events, starts image decodes, runs the retired callback and settles the edit
+history, in that order. It reaches the window's notifications and wakes by the window's
+handle (`App::notify`, `Leased`). Only a composition that the commit ends takes a second
+lease, to commit its marked text, and so does a batch that fails, to stop the images.
+Pointer input and wakes may still take several leases in turn. Opening a platform window
+draws it at once, and that draw reads the session, so no window opens while any lease or
+window update is held ([several windows](#several-windows)).
 
 Menu items carry the identity of the surface that declared them, because GPUI keeps every
 past item's action and a menu can be open during a replacement: an old item's token could
@@ -381,8 +421,9 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
   one; only a running JS thread fills the queue, and that thread asks again with a
   blocking send when it takes the rejection in. A held session
   ([held frame](#held-frame)) is shown for it, as for an alert.
-- **Drawing.** `Surface::show_stopped` sets `Surface::stopped`, once, and asks for a
-  frame. `Surface::render` adds `Surface::stop_notice` after the retained element, so it
+- **Drawing.** `Surface::show_stopped` sets `SessionCore::stopped`, once, and asks for a
+  frame in the main window and in every window the session opened beside it, so each
+  draws the notice. `Surface::render` adds `Surface::stop_notice` after the retained element, so it
   is drawn over the frame and every root layer. It is one GPUI `div` (module `stopped`):
   a window-filling wash in the palette's `sheet_backdrop` with a centred panel in
   `window_background` that holds the text in the label ink, 13 pt system font on 16 pt
@@ -432,6 +473,209 @@ and the node handed to the publication; `retained/a11y/tests.rs` covers the publ
 notice and element children through AccessKit's consumer. dekto-runner's
 `tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
 
+## Several windows
+
+A session's bundle opens windows beside its main window with `open_window` and closes
+them with `close_window` ([protocol](../../protocol.md#windows),
+[MW-1 decision](../../decisions/MW-1.md)). All of a session's windows are roots of its
+one `Tree`, so a commit across windows is one `Tree::apply`. Each window has its own
+`Surface` and `Renderer`; they share the session's `SessionCore`.
+
+| Scope   | State                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Process | `Exit`, quit hooks, `WindowMenu` and its listeners, menu actions, reduce-motion, clipboard contents, the forced appearance                                                                                                                                                                                                                                                                                                                             |
+| Session | `SessionCore`: the `Tree`, `failed` and `stopped`, the event, retired and diagnostic callbacks, the image scheduler, dropped-file table and image roots, clipboard and linking controllers, the alert controller, the menu budget and timer, the router (`window_router::WindowRouter`), the windows opened beside the main one (`windows::SessionWindows`) and the key record, the declared fonts; the `CommandTarget`, which stays the main window's |
+| Window  | `Surface`: the `Renderer` (layout, hit index, focus, scroll, selection, layers, tooltip, toolbars, list windows, file drag, window-drag arm, accessibility cache), the focus handle, the input-method session, the wakes, the environment and selection-colour controllers, activation, close-button state, background and launch title                                                                                                                |
+
+The main window is special in three ways: its close quits the app
+(`application::close_on_window_exit` filters on its window), the app's native alerts are
+sheets on it, and custom menu commands post `menu_select` on its root. Standard window
+menu items (Close Window, Minimize, Zoom, the Edit items) go to the key window's own
+`Surface`, as GPUI sends menu actions to the key window; About opens the session's alert
+on the main window.
+
+### Opening a window
+
+A batch's `open_window` applies with the rest of the batch. Inside the commit's one
+session lease the router (below) makes a slice for each window, and the session records
+each opened window with its slice on `SessionCore::windows`. Right after the commit's
+update returns, in the same main-thread turn and with no entity lease or window update
+held, `windows::settle` closes, then opens, the platform windows the commit asked for. An
+open draws the window at once, and that draw reads the session, so it cannot run inside
+a lease. The command loop yields after any commit that opened a window, besides every 64
+commands, so one main-thread turn opens at most one commit's windows.
+
+- **Options.** `windows::window_options` maps the spec: the content size, the minimum
+  size (`None` with no minimum, else both axes, an undeclared one as 0), `is_resizable`,
+  and the titlebar, titled by the root's window declaration or else the app's name.
+  Sizes are not clamped, as the main window's are not; AppKit is expected to constrain
+  an off-screen frame (not checked on screen).
+- **Placement.** The window cascades 22 × 22 points (`windows::CASCADE`) from the origin
+  of the key window when that is one of the session's windows, and is centred otherwise.
+- **First frame.** The new window's `Surface` is built inside the platform's open
+  (`Surface::secondary`, on the session's `SessionCore`), with a renderer that holds the
+  root alone (`Renderer::opening`). It applies the opening commit's slice for the window
+  (created nodes, images, controlled replies, layers, lists) before GPUI's first draw, so
+  that draw shows the content. The slice is applied once. `Renderer::new` and
+  `Renderer::opening` derive and list-index their own root's subtree only.
+- **Registration.** The surface registers with the session at once and is forgotten when
+  it is released, so a window the platform closes takes no later commit. It never
+  becomes the app's `CommandTarget`, and it follows the motion and scroller preferences
+  the session's launch set for the main window.
+- **Transparent titlebar.** The traffic lights are placed as the launch window's
+  (`application::correct_traffic_lights`) by the spec's bar height.
+- **Replacing session.** A replacing session's first commit applies and draws inside the
+  main window's update (`Held::show`); the windows it opens open after that update
+  returns, in the same turn.
+
+### The router
+
+`window_router::WindowRouter` splits each commit's `ChangeSet` by window on the main
+thread, after `Tree::apply`, with nothing from JS. It names no GPUI type (`check:repo`
+keeps it in `GPUI_FREE_MODULES`). A node's owner is the window root its parent chain ends
+at; a detached node keeps the window that holds it, else the main window, as the one
+renderer derived detached Views before windows existed. The router remembers the holder
+of each live node a window beside the main one holds; the main window needs no entries.
+
+- **Fast path.** With one root in the tree and no node held elsewhere, the change set
+  goes to the main window by move, with no lookup (`Routed::Main`). An app without
+  windows pays one emptiness test per commit.
+- **Routed path** (`Routed::Split`). Each change goes to its owner's slice. Requests and
+  events (split requests, list scrolls and splices, selection edges, slider and selection
+  events) go to the window of the node they name. The main slice keeps the session's
+  parts (`menu_bar`, `window`, `windows`) and every retired channel, which the session
+  reports once. Owner walks are memoized per commit, so a deep mount costs each
+  distinct node once.
+- **Apply order.** Each window beside the main one that has a surface applies its slice
+  inside the same session lease, before the main window applies its own; each window's
+  composition commit and event delivery run after the lease. A slice for a window with no
+  surface (not open yet, closed, or refused by the platform) reaches no renderer: its
+  destroyed nodes' image requests are retired, and its replies and events are posted
+  through the main window, so JS still receives them.
+- **Stepper.** A Stepper hold in any window ends on a configuration patch as one in the
+  main window does: the commit reads each window's `stepper_config_patch` before the batch
+  applies, and a window whose patch changed nothing still takes an empty slice, so its
+  hold stops and its wake re-arms.
+- **Transplants.** A node whose owner differs from its holder moved between windows
+  (legal on the wire, never emitted by React). The old holder releases every node of the
+  moved subtree it may have derived, as on destroy, and the new owner adopts the subtree
+  root before its slice applies (`Renderer::adopt_subtree`, through the list rows'
+  realisation path). Only the topmost moved node of a chain is walked, so a commit pays
+  each moved node once.
+- **Invariant 6.** A window root and its subtree never reach the main window's renderer,
+  so no batch can reach its `unreachable!` for a created native root.
+
+`window_router::Counters` counts splits, walk steps and moved nodes;
+`render_timing -- --window-commit-only` times the fast and routed paths.
+
+### Closing a window
+
+- **By commit.** A batch's `close_window` (after its content was removed and destroyed)
+  makes `windows::settle` forget the window in the session first, then remove the
+  platform window. Its surface, renderer and wakes drop with it. The commit's slice for
+  the closing window never reaches its renderer; its replies go through the main window,
+  and a Stepper held in it is let go without restyling a destroyed node. A window opened
+  and closed in one commit never reaches the platform.
+- **By hand.** The close button (GPUI's should-close question,
+  `Window::on_window_should_close`) and Close Window (Cmd-W, the Window menu) ask
+  `windows::close_requested`, which reads the session each time, never a cached answer:
+  - while the session runs JS, a `closable` window stays open and native posts
+    `request_close` on its root; the app's commit closes it;
+  - a window that opened with `closable: false` stays open and nothing is posted; its
+    close button is off (`appkit::close_button_enabled`);
+  - once the session failed or stopped, or was replaced, any window closes natively,
+    `closable: false` ones included (their close button turns on with the stop notice),
+    and nothing is posted;
+  - the main window closes, which quits, as before.
+
+  While an in-window sheet is up, that window's close button is off and Close Window is
+  withdrawn in it; while the session's alert is up, Close Window is withdrawn in every
+  window. While JS is only busy or hung, a window beside the main one does not close;
+  Quit and the main window's close never wait on JS. Quit closes every window without
+  asking (GPUI's `App::quit`).
+- **By the platform.** A window the platform closes anyway (a close that should-close did
+  not veto, or that never asks) drops its surface; the session forgets it as the surface
+  is released (deferred out of any update). The root stays open with no window to draw
+  it until the app closes it.
+- **Refused open.** GPUI's `App::open_window` can fail (the test platform never does,
+  so tests inject `SessionWindows::opener`). The session then reports
+  `RenderDiagnostic::WindowOpen { root }` and posts `request_close` on the root, whether
+  or not the window is closable, as if the person had asked to close it. The session
+  goes on: the root stays open with no surface, the opening slice's replies reach JS
+  through the main window, and the app's close of the root applies as usual.
+
+### Environment per window
+
+- **First sample.** A window samples itself inside the platform's open, after the
+  commit's slice for it applied (`Surface::install_beside`), and publishes that sample at
+  once under its own root at revision 0, outside the 100 ms interval. Its size is its
+  content size; its titlebar metrics are its own spec's: `{style: "transparent", height,
+  leading}` for a transparent bar, else the standard metrics.
+- **Later samples.** Each window follows its own bounds and appearance with its own
+  controller: the 100 ms leading and trailing throttle, and its own revision counter,
+  which never goes backwards. One window's resize never publishes another's root.
+- **Delivery.** A window beside the main one publishes through the session's one
+  environment callback, borrowed weakly from the main window (`environment::lend`). It
+  publishes nothing once its window closes, and nothing once the main window's delivery
+  ends: a rejected batch, the session's end, a replacement. An invalid first sample is
+  reported through the session's environment diagnostic, and the window then publishes
+  nothing (JS keeps its fallback).
+- **Shared values.** The locale is captured once per session and shared: a window opens
+  with the main window's current locale, and when the main window adopts a new locale (on
+  activation, or a time-zone change) every window beside it publishes a new revision with
+  it. A window beside the main one that becomes active asks the main window to re-read
+  the locale for the session. Only the main window reports locale fallback diagnostics,
+  once per session. The appearance is app-wide: when the main window's sample finds the
+  colour scheme changed, every window beside it samples in the same turn, and each window
+  also follows its own platform appearance notice.
+
+### Key window
+
+The session records which of its windows last became key: at start the main window.
+`Surface::key_changed` posts `window_key` on a window's root when that window becomes key
+and the record named another of the session's windows. A window the session opens is
+recorded as key at its open, as JS records it, so its own becoming key is not announced,
+and the window that becomes key next, the main window included, is, even when the new
+window never became key (an app in the background). A window that closes stays in the
+record, so the window that becomes key after it is announced. A window opened and closed
+in one commit, or refused by the platform, never changes the record. Nothing is posted
+when a window resigns key, when the app comes back from another app with the same
+window key, by a session that never opened a window beside its main one (the main
+window's activation is watched from the first such open), or once the session failed.
+The test platform cannot show the order of AppKit's activation callbacks between two
+windows; that is an on-screen check.
+
+### Known limits
+
+- **Several opens in one commit.** The record names the last window opened, but AppKit
+  makes each new window key in turn, so `window_key` may be posted for the earlier ones
+  before the last becomes key again (not checked on screen).
+- **Hidden content.** A `<Window>` inside a hidden React `Activity` stays open with its
+  content hidden: there is no op that hides a window.
+- **Transplants** (hostile batches only). An Image moved between windows keeps no bitmap
+  until its source changes: the old window retires its request and the new one does not
+  re-request it. Scroll offsets do not survive the move (each renderer keeps its own
+  dormant scroll map). A TextInput combobox registration in the old window is not dropped.
+- **Stopped session with a sheet.** A window beside the main one whose in-window sheet is
+  up when the session stops keeps its close button off and Close Window withdrawn, so it
+  cannot be closed by hand; Quit still closes it.
+- **Failed session redraw.** A session that failed but has not stopped does not redraw
+  the windows beside the main one, so a `closable: false` window's close button stays off
+  until the window draws again.
+- **Alert.** The session's alert is a sheet on the main window, and while it is up Close
+  Window is withdrawn in every window.
+- **Selection colours.** A forced appearance re-resolves the main window's selection
+  colours at once (`appearance::apply`); a window beside it re-resolves its own on its
+  platform appearance notice, which macOS sends after `NSApplication.appearance` changes
+  and GPUI's test platform never sends. Its environment sample is re-taken at once.
+- **Not checked on screen:** that the real close button runs should-close and a refusal
+  keeps the window open (GPUI answers "close" when the handler's window update fails);
+  that Cmd-W reaches the key window's Close Window listener rather than AppKit's
+  `performClose:`; which window AppKit makes key after a close; that a commit's
+  `remove_window` never consults should-close; that a `closable: false` window's button
+  is disabled from its first frame; VoiceOver moving between the windows' trees; per-window
+  GPU memory (the test platform measured about 339 KiB of RSS per empty window).
+
 ## Root layer order
 
 The protocol's paint order (a root's ordinary children in child order, then its layers
@@ -461,8 +705,16 @@ same walk records both, and accessibility walks the same slot list
 
 ## Invariants
 
-- One native window per app; every other surface-like thing is a layer or an AppKit
-  sheet on it.
+- One main window per app, which the runner opens and only its close (or Quit) closes,
+  and at most 15 more that the bundle opens; every other surface-like thing is a layer in
+  a window or an AppKit sheet on the main window.
+- All of a session's windows draw one `Tree`; a commit applies once and the router splits
+  its changes by window on the main thread, never waiting on JS. An app without windows
+  takes the fast path: its change set goes to the main window by move.
+- No platform window opens or closes while an entity lease or window update is held;
+  closes run before opens, right after the commit's update, in the same turn.
+- A window beside the main one closes by hand only once its session runs no JS; until
+  then its close asks the app, and closing it never quits.
 - The initial activation state and every change share `Surface::activation_changed`.
 - A window drag never waits on JS, posts no JS event and touches no focus, press or
   selection state. The claim walk is O(depth).
@@ -472,4 +724,4 @@ same walk records both, and accessibility walks the same slot list
 - A frame does no per-root-child work to order layers; ordering happens at commit,
   O(root children).
 
-Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, LAYER-ORDER, M2-1a, MB-M2, AL-5
+Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1

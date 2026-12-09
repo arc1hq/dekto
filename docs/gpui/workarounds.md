@@ -334,7 +334,7 @@ receive the leased current window explicitly (crates/gpui/src/app.rs:3217); the 
 removes every frame key (crates/gpui/src/window.rs:5427). Atlas upload is keyed by image
 identity, independent of the Rust Arc lifetime (crates/gpui/src/window.rs:5329), so
 dropping our Arc alone never frees GPU data. When the decoded-image cache evicts an entry,
-`Surface::clear_evicted_images` clears the node references at once and calls `drop_image`
+`SessionCore::clear_evicted_images` clears the node references at once and calls `drop_image`
 in a `cx.defer` effect that runs after the enclosing GPUI update, so no sprite of the frame
 being assembled is removed. Dekto relies on deferred effects running after that update's
 paint, and on `drop_image` removing the atlas entry immediately.

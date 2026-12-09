@@ -220,3 +220,22 @@ instead of sending one native refuses. dekto-core's `menu_bar` integration test 
 native's side (every key under every modifier set, each reserved binding a
 `duplicate_shortcut`, each refused entry a `shortcut`, and no other single ASCII
 character a key); `menu-bar.test.ts` checks the hook's side the same way.
+
+`windows.json` covers the v65 window ops on one session: an `open_window` filled in the
+same batch; every spec field with integer spellings; the bounds (2^24 and a fractional
+size, minimums equal to the size, explicit defaults, titlebar heights 28 and 96). Its
+apply errors roll back an earlier op: `window` reason `size` on either axis (by 1 and by
+0.5); `id` with the window `high_water` for a live root, one below the high-water, root 0
+and 65536; `window` reason `native` for root 0 and `not_empty`; `kind` for an element and
+for `menu_bar` on a window root; `missing`. Other steps set a title on a window root;
+empty and close a window in one batch, after which its ID is refused and content
+appended to it fails `missing`; open and close one window in one batch (nothing remains,
+and the high-water moves); open sixteen windows and fail `limit` `windows` 16/17 at the
+seventeenth; and close a window to free its slot for an open in the same batch. Its
+`events` cover `window_key`: ordered, discrete and payload-free, rejecting other
+priorities, a missing priority or node, a payload field, miscased kinds and a fractional
+node. Rust applies every step (the shared fixture walker's mirror follows
+`ChangeSet::windows`, since an opened root is never `created` and a closed one is never
+`destroyed`); TypeScript checks the wire shapes. `decode-errors.json` holds the malformed
+`open_window` and `close_window` shapes, each beside an accepted neighbour in
+`windows.json`.

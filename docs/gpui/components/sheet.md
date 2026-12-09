@@ -26,8 +26,9 @@ a sheet's dismissal.
 
 ### Reduce motion without activation
 
-`Surface::refresh_layer_motion` reads the Reduce motion preference at most once per
-batch, before the modal clock is prepared and renderer changes apply, when the batch
+`commit::refresh_layer_motion`, a free function over the session's tree and the window's
+motion preference that runs inside the commit's session lease, reads the Reduce motion
+preference at most once per batch, before the modal clock is prepared and renderer changes apply, when the batch
 creates, re-declares, attaches or detaches a layer whose final declaration has entry
 or exit motion: a sheet, or a modal with `fade` or `slide`. Closing counts, so an exit
 never arms from a stale flag; re-attaching an open layer counts, because it starts a

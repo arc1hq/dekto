@@ -146,15 +146,19 @@ OS effects before execution. Ordinary node EventLog ordering remains unchanged;
 service results and environment samples have no tree revision fence and may overtake
 queued node input.
 
-The environment lane retains one latest snapshot independently of EventLog capacity,
-including samples between initial capture and JS attachment. Initial native capture
+The environment lane retains the latest snapshot of each root independently of
+EventLog capacity, including samples between initial capture and JS attachment: the
+startup root's always, and at most `MAX_ENVIRONMENT_ROOTS - 1` (31) window roots. Initial native capture
 precedes spawn/evaluation. Bounds/appearance publication is throttled to once per 100 ms
 with one trailing sample, never driven by paint or JS polling. Rust layout/scrolling
 continue immediately. Same-size movement sends nothing; scale-only or appearance-only
-changes publish. Stale/equal revisions are ignored; invalid values retain the last good
-snapshot. Native admission validates the sole root and all snapshot bounds before
-encoding: invalid startup data fails with the typed `StartupEnvironment` error and an
-invalid live sample with `Environment`. A native apply failure or window close cancels
+changes publish. Revisions are compared per root, and stale/equal ones are ignored;
+invalid values retain the last good snapshot. JS takes pending samples in admission
+order, one per environment turn. Native admission accepts a snapshot of any root below
+`FIRST_NODE_ID` and validates all its bounds before encoding; whether that window is
+open is native's business, and native samples only open windows. Invalid startup data
+fails with the typed `StartupEnvironment` error and an invalid live sample with
+`Environment`. A native apply failure or window close cancels
 the observers and pending work. A JS-side stop (decode, version, heap or engine fatal)
 does not cancel them: the runner stops forwarding, dropping each later sample without a
 warning, because the stop itself is the reported failure. The engine closes and clears its dedicated slot on fatal, shutdown and runtime exit;
@@ -163,8 +167,9 @@ ordered node events never seal environment samples.
 getEnvironment reads a frozen JS-thread cache synchronously, without a main-thread
 round trip. Delivery replaces the cache even without a listener; listenEnvironment
 replaces one callback, owned by the facade module. Non-functions throw `TypeError`.
-The cache starts as `startup.environment`; each accepted delivery freezes the own-data
-snapshot and window before replacing the cache or invoking the listener. Throwing
+The startup root's cache starts as `startup.environment`; a window root has no cache
+until its first snapshot arrives. Each accepted delivery freezes the own-data snapshot,
+its window and its locale before replacing that root's cache or invoking the listener. Throwing
 listeners use the ordinary task exception policy; the new cache remains available. Environment is eventually current,
 not ordered with presses or commits. The public dimensions facade must preserve its
 window-object identity across appearance-only changes. fontScale remains 1; screen
@@ -177,11 +182,24 @@ Host interface 8 gives each window root its own environment (MW-1). `getEnvironm
 and `getEnvironment(startup root)` read the startup root's cache, as before;
 `getEnvironment(root)` reads the latest snapshot delivered for a window root and throws
 an `Error` with `code` `invalid_argument` for any other value, including a window root
-no snapshot has reached yet. The listener receives the snapshots of every root, each
-carrying its `root`, and revisions are compared per root. The engine's lane and the JS
-cache each keep at most 32 roots (`MAX_ENVIRONMENT_ROOTS`, twice `MAX_WINDOWS`); native
-does not tell the engine that a window closed, so a new root beyond that replaces the
-lowest window root, preferring one whose snapshot JS already has.
+no snapshot has reached yet, or one the cache has forgotten. The listener receives the
+snapshots of every root, each carrying its `root`, and revisions are compared per root.
+The engine's lane and the JS cache each keep at most 32 roots (`MAX_ENVIRONMENT_ROOTS`,
+twice `MAX_WINDOWS`), the startup root among them. Native does not tell the engine that
+a window closed, so a new window root beyond that replaces another: in the lane, the
+lowest window root whose sample JS already took, else the lowest; in the JS cache, the
+lowest. Root IDs only grow, so the lowest is the window opened first.
+
+The `dekto` package never calls `getEnvironment(root)` with a root, so that eviction
+never reaches an open window. Each open `<Window>` root keeps its own copy, which only
+the environment listener fills. The copy and its listener registration start at the
+commit that opens the window, before native can sample it, and the copy is dropped at
+the commit that closes it; samples of a root without a copy, such as a closed window's
+late ones, are ignored. Until a window's first snapshot arrives its hooks fall back to
+its props and the main window ([Windows](host-apis.md#windows)). `listenEnvironment` is
+registered by the first environment subscriber, as before, or by the first `<Window>`
+that opens, whichever comes first; an app that never mounts a `<Window>` registers it
+exactly as before.
 
 Native launch policy owns clipboard grants and URL schemes; OTA bundles cannot grant
 themselves authority. Reads remain unavailable after H7's bounded-read gate failed,
@@ -741,17 +759,19 @@ latch of the session that made them, and nothing of a replaced session reaches a
   newest unserved load replaces the running session.
 - Replacement happens in one main-thread turn: the old session's reports wait, its
   transport stops, its engine is interrupted and a helper thread joins it, then the new
-  engine starts and `Started` precedes everything it reports. A load the window refuses
-  lets the waiting reports through.
+  engine starts and `Started` precedes everything it reports. The windows the old
+  session opened beside the main one close in the same turn, before the new engine
+  starts, and the new session re-opens what its first render mounts. A load the window
+  refuses lets the waiting reports through and leaves those windows open.
 - A session fails when an exception escapes a task or a microtask (in a production bundle
   too an uncaught React render error is one, see Heap exhaustion), when its JS stops
   (decode, version, apply, heap exhaustion, engine failure) or when its engine cannot
   start. An unhandled promise rejection is reported and does not fail it. When the session
   of a process that runs one bundle (`dekto-runner <bundle.js>`) fails, for any of these
-  reasons, the window keeps its last frame and says over it "This app stopped because of
-  an error." (in the window's own inks;
-  [window.md](gpui/components/window.md#stop-notice)). Why is printed to standard error
-  only. A batch the window rejects is announced in the main-thread turn that rejected it,
+  reasons, every window of the session keeps its last frame and says over it "This app
+  stopped because of an error." (in the window's own inks;
+  [window.md](gpui/components/window.md#stop-notice)), and the windows beside the main
+  one close natively from then on. Why is printed to standard error only. A batch the window rejects is announced in the main-thread turn that rejected it,
   without waiting for JS, which may never return to take the rejection in; every other
   stop is announced by the JS thread behind the batches it queued before. A shutdown is no
   failure and shows nothing. `dekto-runner --dev` never shows the notice: the command's
