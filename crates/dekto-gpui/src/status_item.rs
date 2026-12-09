@@ -4,8 +4,9 @@
 //! [`StatusBar`] is the process's one GPUI global for them. A session's commit asks for a
 //! sync ([`crate::session_core::SessionCore::update_status_items`]); the sync turns the
 //! retained declaration into a [`model::StatusModel`] and hands the platform only what
-//! changed, through the [`StatusPlatform`] seam. A chosen menu item's tag reaches the
-//! bar through a bounded channel, never as a call into the app, and one foreground task
+//! changed, through the [`StatusPlatform`] seam: `AppKit` on macOS (`native`), nothing
+//! elsewhere. A chosen menu item's tag reaches the bar through a bounded channel
+//! ([`Offers`]), never as a call into the app, and one foreground task
 //! resolves it against the installed tables: a command posts `menu_select` on the running
 //! session's root, activating the app first when it `activates`, and the `open` and `quit`
 //! roles act natively without JS.
@@ -17,6 +18,8 @@
 //! them the stopped menu.
 
 pub(crate) mod model;
+#[cfg(target_os = "macos")]
+pub(crate) mod native;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod recorded;
 
@@ -53,8 +56,10 @@ pub(crate) trait StatusPlatform {
 
 /// The platform where Dekto shows no status items: every declaration still validates,
 /// retains and diffs, and nothing is shown.
+#[cfg(not(target_os = "macos"))]
 pub(crate) struct Unsupported;
 
+#[cfg(not(target_os = "macos"))]
 impl StatusPlatform for Unsupported {
     fn create(&self, _: SlotIndex, _: &InstalledSlot) {}
 
@@ -76,14 +81,10 @@ pub(crate) struct StatusBar {
     /// The process's main window, which `open` shows.
     main: gpui::AnyWindowHandle,
     platform: Rc<dyn StatusPlatform>,
-    #[cfg_attr(
-        not(any(test, feature = "test-support")),
-        expect(
-            dead_code,
-            reason = "the AppKit menu target offers through it in tray-4; until then only test harnesses do"
-        )
-    )]
-    selections: async_channel::Sender<i64>,
+    /// The queue as a test harness offers to it; the platform's menu target holds its
+    /// own clone.
+    #[cfg(any(test, feature = "test-support"))]
+    selections: Offers,
     /// Takes chosen items off the queue for as long as the bar exists.
     _delivery: gpui::Task<()>,
 }
@@ -91,19 +92,11 @@ pub(crate) struct StatusBar {
 impl gpui::Global for StatusBar {}
 
 impl StatusBar {
-    /// Queues the native tag of a chosen menu item for the foreground task and returns
-    /// at once. A full queue drops the choice.
-    #[cfg_attr(
-        not(any(test, feature = "test-support")),
-        expect(
-            dead_code,
-            reason = "the AppKit menu target offers through it in tray-4; until then only test harnesses do"
-        )
-    )]
+    /// Queues the native tag of a chosen menu item for the foreground task, as a click
+    /// does, and returns at once. A full queue drops the choice.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn offer(&self, tag: i64) {
-        // A full queue is the bound working: the click is dropped. The receiver lives
-        // as long as the bar, so the queue is never closed here.
-        let _ = self.selections.try_send(tag);
+        self.selections.offer(tag);
     }
 
     /// Shows `model` as the declaration of `session`, making only the platform calls
@@ -129,15 +122,40 @@ impl StatusBar {
     }
 }
 
-/// Makes `platform` the process's status bar, with `main` the window `open` shows, and
-/// starts the task that delivers chosen items. Call once, before the first session
+/// Where a chosen menu item's native tag goes: the bar's bounded queue. A platform's menu
+/// target holds a clone and offers from its `AppKit` callback, which never waits and
+/// never calls into the app (TRAY-1).
+#[derive(Clone)]
+pub(crate) struct Offers(async_channel::Sender<i64>);
+
+impl Offers {
+    /// Queues `tag` for the bar's foreground task and returns at once. A full queue drops
+    /// it.
+    pub(crate) fn offer(&self, tag: i64) {
+        // A full queue is the bound working: the click is dropped. The receiver lives as
+        // long as the bar, and a closed queue (the bar is gone) has no one to tell.
+        let _ = self.0.try_send(tag);
+    }
+}
+
+/// A new selection queue of [`STATUS_SELECTION_QUEUE`] tags: what offers to it, and what
+/// takes from it.
+pub(crate) fn queue() -> (Offers, async_channel::Receiver<i64>) {
+    let (sender, receiver) = async_channel::bounded(STATUS_SELECTION_QUEUE);
+    (Offers(sender), receiver)
+}
+
+/// Makes the platform `make` returns the process's status bar, with `main` the window
+/// `open` shows, and starts the task that delivers chosen items. `make` receives the
+/// queue the platform's menus offer chosen tags to. Call once, before the first session
 /// commits.
 pub(crate) fn install(
-    platform: Rc<dyn StatusPlatform>,
+    make: impl FnOnce(Offers) -> Rc<dyn StatusPlatform>,
     main: gpui::AnyWindowHandle,
     cx: &mut gpui::App,
 ) {
-    let (selections, chosen) = async_channel::bounded(STATUS_SELECTION_QUEUE);
+    let (selections, chosen) = queue();
+    let platform = make(selections.clone());
     let delivery = cx.spawn(async move |cx| {
         while let Ok(tag) = chosen.recv().await {
             cx.update(|cx| deliver(tag, cx));
@@ -148,9 +166,25 @@ pub(crate) fn install(
         session: None,
         main,
         platform,
+        #[cfg(any(test, feature = "test-support"))]
         selections,
         _delivery: delivery,
     });
+}
+
+/// Makes the platform this system shows status items with the process's status bar:
+/// `AppKit` on macOS, `Unsupported` elsewhere. Call once, on the main thread, before the
+/// first session commits.
+pub(crate) fn install_native(main: gpui::AnyWindowHandle, cx: &mut gpui::App) {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            unreachable!("GPUI runs the app's callbacks on the main thread")
+        };
+        install(|offers| Rc::new(native::AppKit::new(offers, mtm)), main, cx);
+    }
+    #[cfg(not(target_os = "macos"))]
+    install(|_| Rc::new(Unsupported), main, cx);
 }
 
 /// Shows `model`, the declaration of the session whose main surface is `session`, on

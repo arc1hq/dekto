@@ -440,7 +440,7 @@ impl Headless {
             .unwrap_or_else(|_| unreachable!("new test window has a root"));
         let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
         let platform = status_items.clone();
-        context.update(|cx| crate::status_item::install(platform, window.into(), cx));
+        context.update(|cx| crate::status_item::install(|_| platform, window.into(), cx));
         let alert_results = Rc::new(std::cell::RefCell::new(Vec::new()));
         let recorded_alerts = alert_results.clone();
         let alerts = context.update(|cx| {

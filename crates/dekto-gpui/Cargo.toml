@@ -78,3 +78,14 @@ required-features = ["test-support"]
 [[test]]
 name = "session_status_items"
 required-features = ["test-support"]
+
+# AppKit menus and buttons live on the main thread, which no libtest test runs on, so the status
+# item checks run as this process's `main` (tests/platform_status_menu.rs starts it).
+[[bin]]
+name = "dekto-gpui-platform-status-menu"
+path = "src/bin/platform_status_menu.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "platform_status_menu"
+required-features = ["test-support"]

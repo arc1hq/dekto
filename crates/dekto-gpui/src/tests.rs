@@ -448,6 +448,10 @@ mod session_support;
 mod status_item_model;
 mod status_items;
 
+#[cfg(target_os = "macos")]
+#[path = "status_item/native/tests.rs"]
+mod status_item_native;
+
 mod stopped;
 
 mod toggle_label;

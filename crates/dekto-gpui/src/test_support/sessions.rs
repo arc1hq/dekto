@@ -92,7 +92,7 @@ impl Sessions {
         // production.
         let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
         let platform = status_items.clone();
-        app.update(|cx| crate::status_item::install(platform, window.into(), cx));
+        app.update(|cx| crate::status_item::install(|_| platform, window.into(), cx));
         let mut context = VisualTestContext::from_window(window.into(), &app);
         activate(&mut context);
         let process = Rc::new(Process {

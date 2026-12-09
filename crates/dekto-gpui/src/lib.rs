@@ -107,3 +107,7 @@ pub mod headless;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "test_support/shapes.rs"]
 pub mod shapes;
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+#[path = "test_support/status_probe.rs"]
+pub mod status_probe;

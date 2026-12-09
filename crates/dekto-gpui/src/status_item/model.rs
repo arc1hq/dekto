@@ -114,10 +114,10 @@ impl Slot {
 
     /// The menu's rows; empty when the item has no menu.
     #[cfg_attr(
-        not(any(test, feature = "test-support")),
+        not(any(test, feature = "test-support", target_os = "macos")),
         expect(
             dead_code,
-            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+            reason = "only a platform that shows menus reads it: AppKit, and Recorded in tests"
         )
     )]
     pub(crate) fn rows(&self) -> &[Row] {
@@ -329,10 +329,10 @@ pub(crate) struct Tag(i64);
 impl Tag {
     /// The tag of `row` in the menu of `build`.
     #[cfg_attr(
-        not(any(test, feature = "test-support")),
+        not(any(test, feature = "test-support", target_os = "macos")),
         expect(
             dead_code,
-            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+            reason = "only a platform that shows menus reads it: AppKit, and Recorded in tests"
         )
     )]
     pub(crate) fn new(build: Build, row: RowIndex) -> Self {
@@ -347,10 +347,10 @@ impl Tag {
 
     /// The value to give the native menu item.
     #[cfg_attr(
-        not(any(test, feature = "test-support")),
+        not(any(test, feature = "test-support", target_os = "macos")),
         expect(
             dead_code,
-            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+            reason = "only a platform that shows menus reads it: AppKit, and Recorded in tests"
         )
     )]
     pub(crate) fn get(self) -> i64 {
@@ -406,10 +406,10 @@ impl InstalledSlot {
 
     /// The rows of the installed menu.
     #[cfg_attr(
-        not(any(test, feature = "test-support")),
+        not(any(test, feature = "test-support", target_os = "macos")),
         expect(
             dead_code,
-            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+            reason = "only a platform that shows menus reads it: AppKit, and Recorded in tests"
         )
     )]
     pub(crate) fn rows(&self) -> &[Row] {
@@ -436,10 +436,10 @@ impl InstalledSlot {
 
     /// The tag to give the menu item of `row`.
     #[cfg_attr(
-        not(any(test, feature = "test-support")),
+        not(any(test, feature = "test-support", target_os = "macos")),
         expect(
             dead_code,
-            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+            reason = "only a platform that shows menus reads it: AppKit, and Recorded in tests"
         )
     )]
     pub(crate) fn tag(&self, row: RowIndex) -> Tag {

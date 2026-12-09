@@ -12,6 +12,14 @@ use std::cell::RefCell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusTag(pub(crate) i64);
 
+impl StatusTag {
+    /// The tag's value, as the native menu item carries it.
+    #[must_use]
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
 /// One row of a shown menu, in document order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusRow {
@@ -101,7 +109,8 @@ fn set_chrome(item: &mut StatusItemShown, chrome: &Chrome) {
     item.fallback_title.clone_from(&chrome.fallback_title);
 }
 
-fn menu(slot: &InstalledSlot) -> Vec<StatusRow> {
+/// The rows of `slot`'s menu as the platform shows them, each with the tag it carries.
+pub(crate) fn menu(slot: &InstalledSlot) -> Vec<StatusRow> {
     slot.rows()
         .iter()
         .map(|row| match row {

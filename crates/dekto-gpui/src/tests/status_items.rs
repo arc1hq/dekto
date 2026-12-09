@@ -389,7 +389,7 @@ fn a_command_posts_only_while_its_session_is_the_command_target() {
     let platform = recorded.clone();
     let main = app.add_window(|_, _| gpui::EmptyView);
     let (declaring, other) = app.update(|cx| {
-        crate::status_item::install(platform, main.into(), cx);
+        crate::status_item::install(|_| platform, main.into(), cx);
         (cx.new(|_| ()).entity_id(), cx.new(|_| ()).entity_id())
     });
     let target = |session| {
@@ -490,7 +490,7 @@ fn a_command_that_activates_activates_the_app_before_it_posts() {
     let posts = Rc::new(RefCell::new(Vec::new()));
     let declaring = app.update(|cx| {
         crate::app_menu::install(cx, "Dekto", effects.clone()).unwrap();
-        crate::status_item::install(platform, main.into(), cx);
+        crate::status_item::install(|_| platform, main.into(), cx);
         let session = cx.new(|_| ()).entity_id();
         let (posts, effects) = (posts.clone(), effects.clone());
         cx.set_global(crate::app_menu::CommandTarget {

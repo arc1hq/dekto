@@ -1260,8 +1260,7 @@ pub(crate) fn run_process(
                 return;
             }
         };
-        // The AppKit platform is tray-4's (TRAY-1).
-        crate::status_item::install(Rc::new(crate::status_item::Unsupported), window.into(), cx);
+        crate::status_item::install_native(window.into(), cx);
         let process = Rc::new(Process {
             window,
             launch,
