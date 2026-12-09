@@ -409,6 +409,16 @@ enum Undo {
         slot: Slot,
         reused: bool,
     },
+    /// `open_window` registered a root in `slot`; rollback unregisters it.
+    OpenedWindow {
+        slot: Slot,
+        reused: bool,
+    },
+    /// `close_window` retired the root that was in `slot`; boxed like other payloads.
+    ClosedWindow {
+        slot: Slot,
+        closed: Box<ClosedWindow>,
+    },
     Text {
         slot: Slot,
         text: String,
@@ -477,6 +487,15 @@ enum Undo {
 
 // The journal reserves one entry per op; a wider inverse costs every commit.
 const _: () = assert!(size_of::<Undo>() <= 80);
+
+/// Everything `close_window` removed, so rollback can put the root back as it was.
+#[derive(Debug, Clone, PartialEq)]
+struct ClosedWindow {
+    node: Node,
+    records: crate::menu_bar::ClosedRoot,
+    /// The root's index in `Tree::roots`, which keeps registration order.
+    position: usize,
+}
 
 /// A replaced Slider or Stepper declaration, boxed like the other journal payloads.
 #[derive(Debug, Clone, PartialEq)]
@@ -553,6 +572,8 @@ pub struct Tree {
     free: Vec<Slot>,
     roots: Vec<Slot>,
     high_water: Option<NodeId>,
+    // The last root `open_window` registered; window roots never repeat (MW-1).
+    window_high_water: Option<NodeId>,
     revision: u64,
     text_bytes: usize,
     image_bytes: usize,
@@ -710,6 +731,9 @@ struct Outputs {
     splits: Vec<NodeId>,
     /// Rows that joined, left or moved within a selectable list.
     selection_edges: Vec<SelectionEdge>,
+    /// Windows the batch opened or closed, in op order; a window it both opened and
+    /// closed has no entry.
+    windows: Vec<crate::WindowChange>,
 }
 
 impl Outputs {
@@ -718,8 +742,9 @@ impl Outputs {
             scrolls,
             splits,
             selection_edges,
+            windows,
         } = self;
-        scrolls.is_empty() && splits.is_empty() && selection_edges.is_empty()
+        scrolls.is_empty() && splits.is_empty() && selection_edges.is_empty() && windows.is_empty()
     }
 
     fn clear(&mut self) {
@@ -727,18 +752,22 @@ impl Outputs {
             scrolls,
             splits,
             selection_edges,
+            windows,
         } = self;
         scrolls.clear();
         splits.clear();
         selection_edges.clear();
+        windows.clear();
     }
 
-    /// Moves the accepted batch's queued scroll and split requests and its selection
-    /// edge records into `changes`, leaving the per-batch buffers empty.
+    /// Moves the accepted batch's queued scroll and split requests, its selection
+    /// edge records and its window changes into `changes`, leaving the per-batch
+    /// buffers empty.
     fn hand_off(&mut self, changes: &mut ChangeSet) {
         changes.list_scrolls.append(&mut self.scrolls);
         changes.selection_edges = std::mem::take(&mut self.selection_edges);
         changes.split_requests.append(&mut self.splits);
+        changes.windows.append(&mut self.windows);
     }
 }
 
@@ -746,6 +775,7 @@ impl Outputs {
 #[derive(Clone, Copy)]
 struct Totals {
     high_water: Option<NodeId>,
+    window_high_water: Option<NodeId>,
     text_bytes: usize,
     image_bytes: usize,
     list_metadata_entries: usize,
@@ -770,6 +800,7 @@ impl PartialEq for Tree {
             free,
             roots,
             high_water,
+            window_high_water,
             revision,
             text_bytes,
             image_bytes,
@@ -788,6 +819,7 @@ impl PartialEq for Tree {
             && *free == other.free
             && *roots == other.roots
             && *high_water == other.high_water
+            && *window_high_water == other.window_high_water
             && *revision == other.revision
             && *text_bytes == other.text_bytes
             && *image_bytes == other.image_bytes
@@ -898,6 +930,13 @@ impl Tree {
         self.declarations.window(root)
     }
 
+    /// The spec `root` was opened with, while it is a window `open_window` opened;
+    /// `None` for a native root, a closed window or any other identity (MW-1).
+    #[must_use]
+    pub fn window_spec(&self, root: NodeId) -> Option<crate::WindowSpec> {
+        self.declarations.spec(root)
+    }
+
     /// Applies atomically and returns owned final-state invalidations.
     /// Cost follows changed data, ancestor checks and destroyed descendants, never all nodes
     /// or an untouched sibling list. Report scratch storage is reused across commits.
@@ -965,6 +1004,7 @@ impl Tree {
         let previous_high_water = self.high_water;
         let saved = Totals {
             high_water: previous_high_water,
+            window_high_water: self.window_high_water,
             text_bytes: self.text_bytes,
             image_bytes: self.image_bytes,
             list_metadata_entries: self.list_metadata_entries,
@@ -1025,6 +1065,7 @@ impl Tree {
         self.rollback(&mut journal);
         self.journal = journal;
         self.high_water = saved.high_water;
+        self.window_high_water = saved.window_high_water;
         self.text_bytes = saved.text_bytes;
         self.image_bytes = saved.image_bytes;
         self.list_metadata_entries = saved.list_metadata_entries;
@@ -1072,18 +1113,7 @@ impl Tree {
 
     fn apply_op(&mut self, op: Op, journal: &mut Vec<Undo>) -> Result<(), Reason> {
         match op {
-            Op::MenuBar { root, menu } => {
-                let slot = self.slot(root)?;
-                if !matches!(self.node(slot).kind, NodeKind::Root) {
-                    return Err(Reason::Kind { id: root });
-                }
-                if let Some(menu) = &menu {
-                    menu.validate()
-                        .map_err(|reason| Reason::MenuBar { root, reason })?;
-                }
-                let previous = self.declarations.replace_menu(root, menu);
-                journal.push(Undo::MenuBar { root, previous });
-            }
+            Op::MenuBar { root, menu } => self.declare_menu_bar(root, menu, journal)?,
             Op::Window {
                 root,
                 title,
@@ -1106,6 +1136,8 @@ impl Tree {
                 );
                 journal.push(Undo::Window { root, previous });
             }
+            Op::OpenWindow { root, window } => self.open_window(root, window, journal)?,
+            Op::CloseWindow { root } => self.close_window(root, journal)?,
             Op::ScrollList(request) => {
                 if !self.ids.contains_key(&request.id) {
                     return Err(Reason::Missing { id: request.id });
@@ -1175,6 +1207,27 @@ impl Tree {
         Ok(())
     }
 
+    fn declare_menu_bar(
+        &mut self,
+        root: NodeId,
+        menu: Option<Box<crate::MenuBar>>,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(root)?;
+        // The menu bar is app-wide, so only a native root declares it (MW-1).
+        if !matches!(self.node(slot).kind, NodeKind::Root) || self.declarations.spec(root).is_some()
+        {
+            return Err(Reason::Kind { id: root });
+        }
+        if let Some(menu) = &menu {
+            menu.validate()
+                .map_err(|reason| Reason::MenuBar { root, reason })?;
+        }
+        let previous = self.declarations.replace_menu(root, menu);
+        journal.push(Undo::MenuBar { root, previous });
+        Ok(())
+    }
+
     fn restore_props(&mut self, slot: Slot, props: Props, children: Option<usize>) {
         if let Some(children) = children {
             let id = self.node(slot).id;
@@ -1236,6 +1289,8 @@ impl Tree {
                 Undo::Selection { id, previous, .. } => self.restore_selection(id, previous),
                 Undo::Rows { id, previous, .. } => self.restore_rows(id, previous),
                 Undo::Created { slot, reused } => self.rollback_created(slot, reused),
+                Undo::OpenedWindow { slot, reused } => self.rollback_opened_window(slot, reused),
+                Undo::ClosedWindow { slot, closed } => self.rollback_closed_window(slot, *closed),
                 Undo::Text { slot, text } => {
                     let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind
                     else {

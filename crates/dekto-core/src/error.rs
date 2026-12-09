@@ -35,6 +35,8 @@ wire_enum! {
         SplitPanes = "split_panes",
         /// Children of one toolbar bar View (v58).
         ToolbarChildren = "toolbar_children",
+        /// Open windows, the startup window included (MW-1).
+        Windows = "windows",
     }
 }
 
@@ -71,6 +73,14 @@ pub enum Reason {
     WindowTitle {
         /// Native root identity.
         root: NodeId,
+    },
+    /// `open_window` or `close_window` refused for a reason only windows have (MW-1).
+    #[error("window {root:?}: {reason}")]
+    Window {
+        /// The window root the op named.
+        root: NodeId,
+        /// Stable refusal reason.
+        reason: crate::WindowReason,
     },
     /// Duplicate request or invalid final list target or row.
     #[error("invalid scroll request at {id:?}")]

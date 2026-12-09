@@ -207,6 +207,7 @@ pub(super) fn labels(events: &[Event]) -> Vec<String> {
             EventKind::SlideEnd => "slide_end".into(),
             EventKind::Submit => "submit".into(),
             EventKind::RequestClose => "request_close".into(),
+            EventKind::WindowKey => "window_key".into(),
             EventKind::Show => "show".into(),
             EventKind::MenuSelect { .. } => "menu_select".into(),
             EventKind::Dismiss => "dismiss".into(),

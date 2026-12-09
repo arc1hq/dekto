@@ -989,7 +989,8 @@ export type Reason =
         | "list_metadata_entries"
         | "batch_list_metadata_entries"
         | "total_list_metadata_entries"
-        | "total_image_bytes";
+        | "total_image_bytes"
+        | "windows";
       limit: number;
       value: number;
     }

@@ -1,12 +1,14 @@
-//! Node creation and destruction, with the create-time declaration checks.
+//! Node creation and destruction, with the create-time declaration checks, and the
+//! window roots `open_window` registers and `close_window` retires (MW-1).
 
 use super::{
-    MAX_NODES, MAX_TEXT_BYTES, Node, NodeKind, Tree, Undo, common_props, kind_props,
-    kind_props_mut, limit, lists::list_config, lists::metadata_len, props::split_range_valid,
-    props::view_conflict,
+    ClosedWindow, MAX_NODES, MAX_TEXT_BYTES, Node, NodeKind, Slot, Tree, Undo, common_props,
+    kind_props, kind_props_mut, limit, lists::list_config, lists::metadata_len,
+    props::split_range_valid, props::view_conflict,
 };
 use crate::{
-    FIRST_NODE_ID, Kind, NodeId, Overlay, Props, Reason, Resource, Scroll, Style, ViewDeclarations,
+    FIRST_NODE_ID, Kind, MAX_WINDOW_ROOT, MAX_WINDOWS, NodeId, Overlay, Props, Reason, Resource,
+    Scroll, Style, ViewDeclarations, WindowChange, WindowReason, WindowSpec,
 };
 
 impl Tree {
@@ -200,6 +202,137 @@ impl Tree {
             });
         }
         Ok(())
+    }
+}
+
+/// Window roots `open_window` registers and `close_window` retires (MW-1). Both cost
+/// O(open windows) at most and never touch a child.
+impl Tree {
+    pub(super) fn open_window(
+        &mut self,
+        root: NodeId,
+        spec: WindowSpec,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        if !(1..=MAX_WINDOW_ROOT).contains(&root.get())
+            || self.ids.contains_key(&root)
+            || self
+                .window_high_water
+                .is_some_and(|high_water| root <= high_water)
+        {
+            return Err(Reason::Id {
+                id: root,
+                high_water: self.window_high_water,
+            });
+        }
+        limit(Resource::Windows, self.roots.len() + 1, MAX_WINDOWS)?;
+        limit(Resource::Nodes, self.ids.len() + 1, MAX_NODES)?;
+        if !spec.minimum_fits() {
+            return Err(Reason::Window {
+                root,
+                reason: WindowReason::Size,
+            });
+        }
+        let (slot, reused) = self.allocate(Node {
+            id: root,
+            kind: NodeKind::Root,
+            edit_state: None,
+            parent: None,
+            first_child: None,
+            last_child: None,
+            previous: None,
+            next: None,
+        });
+        self.roots.push(slot);
+        self.declarations.open(root, spec);
+        self.window_high_water = Some(root);
+        self.batch
+            .outputs
+            .windows
+            .push(WindowChange::Opened { root, spec });
+        journal.push(Undo::OpenedWindow { slot, reused });
+        Ok(())
+    }
+
+    pub(super) fn close_window(
+        &mut self,
+        root: NodeId,
+        journal: &mut Vec<Undo>,
+    ) -> Result<(), Reason> {
+        let slot = self.slot(root)?;
+        let node = self.node(slot);
+        if node.kind != NodeKind::Root {
+            return Err(Reason::Kind { id: root });
+        }
+        if self.declarations.spec(root).is_none() {
+            return Err(Reason::Window {
+                root,
+                reason: WindowReason::Native,
+            });
+        }
+        if node.first_child.is_some() {
+            return Err(Reason::Window {
+                root,
+                reason: WindowReason::NotEmpty,
+            });
+        }
+        let position = self
+            .roots
+            .iter()
+            .position(|&registered| registered == slot)
+            .unwrap_or_else(|| unreachable!("a live root is registered"));
+        self.roots.remove(position);
+        let records = self.declarations.close(root);
+        let node = self.slots.take(slot);
+        self.ids.remove(&root);
+        self.free.push(slot);
+        // A window this batch opened leaves no trace; one that was open before reports
+        // its close.
+        let windows = &mut self.batch.outputs.windows;
+        match windows.iter().position(
+            |change| matches!(change, WindowChange::Opened { root: opened, .. } if *opened == root),
+        ) {
+            Some(opened) => {
+                windows.remove(opened);
+            }
+            None => windows.push(WindowChange::Closed { root }),
+        }
+        journal.push(Undo::ClosedWindow {
+            slot,
+            closed: Box::new(ClosedWindow {
+                node,
+                records,
+                position,
+            }),
+        });
+        Ok(())
+    }
+
+    /// Undoes `open_window`. Rollback runs in reverse, so the root is the last
+    /// registered one again.
+    pub(super) fn rollback_opened_window(&mut self, slot: Slot, reused: bool) {
+        let registered = self.roots.pop();
+        debug_assert_eq!(registered, Some(slot));
+        let root = self.node(slot).id;
+        self.declarations.forget(root);
+        self.rollback_created(slot, reused);
+    }
+
+    /// Undoes `close_window`, putting the root back at its registration position.
+    pub(super) fn rollback_closed_window(&mut self, slot: Slot, closed: ClosedWindow) {
+        let ClosedWindow {
+            node,
+            records,
+            position,
+        } = closed;
+        let retired = self.free.pop();
+        debug_assert_eq!(retired, Some(slot));
+        debug_assert!(position <= self.roots.len());
+        let root = node.id;
+        self.ids.insert(root, slot);
+        self.slots.restore(slot, node);
+        self.roots.insert(position, slot);
+        self.declarations.reopen(root, records);
     }
 }
 

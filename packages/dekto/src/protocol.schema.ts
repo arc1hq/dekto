@@ -1588,6 +1588,7 @@ export const reasonSchema = z.union([
       "total_image_bytes",
       "split_panes",
       "toolbar_children",
+      "windows",
     ]),
     limit: z.int().nonnegative(),
     value: z.int().nonnegative(),

@@ -658,6 +658,19 @@ pub enum Op {
         /// Unsaved-work indicator; must be false when title is null.
         edited: bool,
     },
+    /// Open a window on a new root (MW-1). The root must be in 1..=`MAX_WINDOW_ROOT`,
+    /// not live and above every window root opened before in the session.
+    OpenWindow {
+        /// New window root identity.
+        root: NodeId,
+        /// What the window opens with; exact object on the wire.
+        window: crate::WindowSpec,
+    },
+    /// Close an empty window `open_window` opened, retiring its root for good (MW-1).
+    CloseWindow {
+        /// Open window root with no children.
+        root: NodeId,
+    },
     /// Request one main-axis list movement, validated against the final tree.
     ScrollList(crate::ListScroll),
     /// Declare logical rows and the mounted child binding of a windowed list.
@@ -966,6 +979,9 @@ pub enum EventKind {
     Submit,
     /// Escape asked the topmost open modal layer to close; ordered and payload-free.
     RequestClose,
+    /// Key status moved to this window root from another window of the session (MW-1);
+    /// ordered and payload-free.
+    WindowKey,
     /// A modal layer finished appearing; ordered and payload-free.
     Show,
     /// A closing modal layer finished disappearing; ordered and payload-free.
@@ -1042,6 +1058,7 @@ impl EventKind {
             | Self::SlideEnd
             | Self::Submit
             | Self::RequestClose
+            | Self::WindowKey
             | Self::Show
             | Self::Dismiss
             | Self::ContextMenu(_)
@@ -1077,6 +1094,7 @@ impl EventKind {
             | Self::SlideEnd
             | Self::Submit
             | Self::RequestClose
+            | Self::WindowKey
             | Self::Show
             | Self::Dismiss
             | Self::ContextMenu(_)
@@ -1114,6 +1132,7 @@ impl EventKind {
             | Self::SlideEnd
             | Self::Submit
             | Self::RequestClose
+            | Self::WindowKey
             | Self::Show
             | Self::Dismiss
             | Self::ContextMenu(_)

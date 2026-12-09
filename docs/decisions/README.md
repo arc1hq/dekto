@@ -31,6 +31,7 @@ records explain why it is that way.
 | [LINT-REASONS](LINT-REASONS.md)         | A lint suppression carries its reason in the attribute                        |
 | [APP-FETCH](APP-FETCH.md)               | Apps get a global `fetch`, served by a second HTTP crate, `dekto-net`         |
 | [RECONCILER-PATCH](RECONCILER-PATCH.md) | dekto-cli patches react-reconciler 0.34.0 so a run of placements is linear    |
+| [MW-1](MW-1.md)                         | Several native windows in one app, as roots of one tree                       |
 
 ## Stage IDs cited in code
 
@@ -118,6 +119,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | MENU-S7       | [menu](../gpui/components/menu.md), [popover](../gpui/components/popover.md)                                                                                                                                    |
 | MTI-5         | [text-input](../gpui/components/text-input.md), [workarounds](../gpui/workarounds.md)                                                                                                                           |
 | MTI-6         | [text-input](../gpui/components/text-input.md), [workarounds](../gpui/workarounds.md)                                                                                                                           |
+| MW-1          | [ADR MW-1](MW-1.md)                                                                                                                                                                                             |
 | NP-1          | [combobox](../gpui/components/combobox.md), [date-picker](../gpui/components/date-picker.md)                                                                                                                    |
 | O-A1          | [outline](../gpui/components/outline.md)                                                                                                                                                                        |
 | O-N1          | [outline](../gpui/components/outline.md)                                                                                                                                                                        |

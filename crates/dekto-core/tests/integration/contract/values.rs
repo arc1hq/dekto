@@ -667,6 +667,7 @@ fn delivery_and_priority_tables_cover_every_kind() {
         | EventKind::SlideEnd
         | EventKind::Submit
         | EventKind::RequestClose
+        | EventKind::WindowKey
         | EventKind::Show
         | EventKind::MenuSelect { .. }
         | EventKind::Dismiss
@@ -684,6 +685,7 @@ fn delivery_and_priority_tables_cover_every_kind() {
         EventKind::SlideEnd,
         EventKind::Submit,
         EventKind::RequestClose,
+        EventKind::WindowKey,
         EventKind::Show,
         EventKind::Dismiss,
         EventKind::ContextMenu(dekto_core::WindowPoint {

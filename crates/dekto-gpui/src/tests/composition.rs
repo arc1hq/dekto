@@ -438,6 +438,7 @@ fn kinds(events: &[Event]) -> Vec<&'static str> {
             EventKind::SlideEnd => "slide_end",
             EventKind::Submit => "submit",
             EventKind::RequestClose => "request_close",
+            EventKind::WindowKey => "window_key",
             EventKind::Show => "show",
             EventKind::MenuSelect { .. } => "menu_select",
             EventKind::Dismiss => "dismiss",

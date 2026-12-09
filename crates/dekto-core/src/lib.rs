@@ -57,6 +57,8 @@ mod tree;
 
 mod values;
 
+mod window;
+
 // The integration tests' fixture loader. Gated here because dekto-js, which compiles the
 // same file, has no `serde` feature.
 #[cfg(all(test, feature = "serde"))]
@@ -115,6 +117,8 @@ pub use toolbar::{
 pub use tree::*;
 
 pub use values::*;
+
+pub use window::*;
 
 pub use wire_enum::WireEnum;
 

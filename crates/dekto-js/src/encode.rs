@@ -196,6 +196,7 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             EventKind::SlideEnd => "slide_end",
             EventKind::Submit => "submit",
             EventKind::RequestClose => "request_close",
+            EventKind::WindowKey => "window_key",
             EventKind::Show => "show",
             EventKind::Dismiss => "dismiss",
             EventKind::ContextMenu(point) => window_point(&object, *point, "context_menu")?,
@@ -278,6 +279,11 @@ fn reason<'js>(ctx: &Ctx<'js>, reason: &Reason) -> rquickjs::Result<Object<'js>>
         Reason::WindowTitle { root } => {
             define_own(&object, "root", root.get())?;
             "window_title"
+        }
+        Reason::Window { root, reason } => {
+            define_own(&object, "root", root.get())?;
+            define_own(&object, "reason", reason.as_wire())?;
+            "window"
         }
         Reason::ListMetadata { id } => node_reason(&object, *id, "list_metadata")?,
         Reason::ScrollRequest { id } => node_reason(&object, *id, "scroll_request")?,
@@ -442,6 +448,14 @@ mod menu_tests {
             assert_eq!(encoded.get::<_, String>("reason")?, "duplicate_shortcut");
             let encoded = super::reason(&ctx, &Reason::WindowTitle {root})?;
             assert_eq!(encoded.get::<_, String>("code")?, "window_title");
+            let window = NodeId::new(1)?;
+            let encoded = super::event(&ctx, &Event {node:window, kind:EventKind::WindowKey})?;
+            ctx.globals().set("key", encoded)?;
+            assert!(ctx.eval::<bool, _>("key.node === 1 && key.kind === 'window_key' && key.priority === 'discrete' && Object.keys(key).length === 3")?);
+            let encoded = super::reason(&ctx, &Reason::Window {root:window, reason:dekto_core::WindowReason::NotEmpty})?;
+            assert_eq!(encoded.get::<_, String>("code")?, "window");
+            assert_eq!(encoded.get::<_, u64>("root")?, 1);
+            assert_eq!(encoded.get::<_, String>("reason")?, "not_empty");
             let encoded = super::reason(&ctx, &Reason::OutlineRow { id: root })?;
             assert_eq!(encoded.get::<_, String>("code")?, "outline_row");
             assert_eq!(encoded.get::<_, u64>("id")?, root.get());

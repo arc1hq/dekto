@@ -50,6 +50,11 @@ pub struct ChangeSet {
     /// True if this commit created an Image, even if a later op destroyed it.
     /// False guarantees consumers can skip kind reads for created Images.
     pub created_images: bool,
+    /// Windows whose open state differs from before the commit, in op order, once per
+    /// root (MW-1). A window opened and closed in the same commit is not reported. An
+    /// opened root never appears in `live` as created (only with `children` once
+    /// content is attached), and a closed root never appears in `destroyed`.
+    pub windows: Vec<crate::WindowChange>,
 }
 
 /// A row whose sibling edges were touched while its parent declared selection.
@@ -314,6 +319,7 @@ impl Tree {
                 selection_edges: Vec::new(),
                 list_scrolls: Vec::new(),
                 split_requests: Vec::new(),
+                windows: Vec::new(),
             });
         }
         None
@@ -373,17 +379,13 @@ impl Tree {
                     });
                 }
                 Undo::Destroyed { slot, node, .. } => {
-                    if !is_created(node.id) {
-                        changes.destroyed.push(node.id);
-                        if owns_latest_channel(&node.kind) {
-                            changes.retired_channels.push(node.id);
-                        }
-                    }
-                    let mark = self.marks.entry(*slot, self.revision);
-                    mark.retired = Some(node.id);
-                    mark.channel_retired = owns_latest_channel(&node.kind);
+                    self.destroyed_change(*slot, node, &mut changes, is_created);
                 }
                 Undo::Created { slot, .. } => self.created_change(*slot, &mut changes),
+                Undo::OpenedWindow { slot, .. } => self.cross_window(*slot, None),
+                Undo::ClosedWindow { slot, closed } => {
+                    self.cross_window(*slot, Some(closed.node.id));
+                }
                 Undo::InputApplied { slot, .. } => {
                     self.reply_change(*slot, &mut changes, InputReply::Ack);
                 }
@@ -553,6 +555,37 @@ impl Tree {
                 });
             }
         }
+    }
+
+    /// Crosses a destruction in the reverse journal scan: reports a formerly live
+    /// identity and supplies it to the slot until its creation is crossed.
+    fn destroyed_change(
+        &mut self,
+        slot: Slot,
+        node: &Node,
+        changes: &mut ChangeSet,
+        is_created: impl Fn(NodeId) -> bool,
+    ) {
+        if !is_created(node.id) {
+            changes.destroyed.push(node.id);
+            if owns_latest_channel(&node.kind) {
+                changes.retired_channels.push(node.id);
+            }
+        }
+        let mark = self.marks.entry(slot, self.revision);
+        mark.retired = Some(node.id);
+        mark.channel_retired = owns_latest_channel(&node.kind);
+    }
+
+    /// Crosses a window root's registration (`closed` is `None`) or its close in the
+    /// reverse journal scan (MW-1). A closed root reports through `windows`, never
+    /// `destroyed`, and its earlier child edits must not read the emptied slot. An opened
+    /// root is never reported created, as native registration is not; crossing its
+    /// registration ends what a later close retired.
+    fn cross_window(&mut self, slot: Slot, closed: Option<NodeId>) {
+        let mark = self.marks.entry(slot, self.revision);
+        mark.retired = closed;
+        mark.channel_retired = false;
     }
 
     /// Reports a creation unless a later destruction in this commit retired it.

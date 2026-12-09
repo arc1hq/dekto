@@ -23,6 +23,10 @@ pub(super) enum ReasonWire {
     WindowTitle {
         root: NodeId,
     },
+    Window {
+        root: NodeId,
+        reason: crate::WindowReason,
+    },
     ScrollRequest {
         id: NodeId,
     },
@@ -132,6 +136,7 @@ impl From<crate::protocol::wire::MapOnly<ReasonWire>> for Reason {
         match wire {
             ReasonWire::MenuBar { root, reason } => Self::MenuBar { root, reason },
             ReasonWire::WindowTitle { root } => Self::WindowTitle { root },
+            ReasonWire::Window { root, reason } => Self::Window { root, reason },
             ReasonWire::ScrollRequest { id } => Self::ScrollRequest { id },
             ReasonWire::ListMetadata { id } => Self::ListMetadata { id },
             ReasonWire::ListRows { id } => Self::ListRows { id },

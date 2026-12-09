@@ -390,13 +390,48 @@ impl MenuBar {
     }
 }
 
+/// The per-root record: menu and title declarations, and the spec of each root
+/// `open_window` opened (MW-1). A root has a spec exactly while it is a JS-opened window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RootDeclarations {
     menus: crate::node_hash::NodeMap<Box<MenuBar>>,
     windows: crate::node_hash::NodeMap<Box<WindowDeclaration>>,
+    opened: crate::node_hash::NodeMap<crate::WindowSpec>,
 }
 
 impl RootDeclarations {
+    /// The spec of a window `open_window` opened, or `None` for a native root or any
+    /// other identity.
+    pub(crate) fn spec(&self, root: NodeId) -> Option<crate::WindowSpec> {
+        self.opened.get(&root).copied()
+    }
+    pub(crate) fn open(&mut self, root: NodeId, spec: crate::WindowSpec) {
+        let replaced = self.opened.insert(root, spec);
+        debug_assert!(replaced.is_none(), "a window root opens once");
+    }
+    /// Drops every record of a closing window root and returns its spec and title so
+    /// rollback can restore them. Menus are never declared on a JS-opened root.
+    pub(crate) fn close(&mut self, root: NodeId) -> ClosedRoot {
+        debug_assert!(!self.menus.contains_key(&root));
+        let spec = self
+            .opened
+            .remove(&root)
+            .unwrap_or_else(|| unreachable!("only an opened window root closes"));
+        ClosedRoot {
+            spec,
+            title: self.windows.remove(&root),
+        }
+    }
+    /// Undoes [`RootDeclarations::close`].
+    pub(crate) fn reopen(&mut self, root: NodeId, closed: ClosedRoot) {
+        self.open(root, closed.spec);
+        self.replace_window(root, closed.title);
+    }
+    /// Undoes [`RootDeclarations::open`].
+    pub(crate) fn forget(&mut self, root: NodeId) {
+        let removed = self.opened.remove(&root);
+        debug_assert!(removed.is_some(), "only an opened window root is forgotten");
+    }
     pub(crate) fn menu(&self, root: NodeId) -> Option<&MenuBar> {
         self.menus.get(&root).map(Box::as_ref)
     }
@@ -423,4 +458,11 @@ impl RootDeclarations {
             None => self.windows.remove(&root),
         }
     }
+}
+
+/// What closing a window root removed from [`RootDeclarations`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ClosedRoot {
+    spec: crate::WindowSpec,
+    title: Option<Box<WindowDeclaration>>,
 }
