@@ -342,19 +342,29 @@ const CLI_MODULE_LIMITS = "packages/dekto-cli/src/module-limits.ts";
 
 const MODULE_LIMITS = "crates/dekto-module/src/limits.rs";
 
-/** The native module limits `"dekto".native` and an update's requirements obey, as text. */
-const MODULE_PINS: readonly Pin[] = ["MAX_MODULES", "MAX_NAME_BYTES"].map(
-  (name) => ({
-    typescript: `${CLI_MODULE_LIMITS} ${name}`,
-    value: () =>
-      typescriptConstant(
-        readRepoFile(CLI_MODULE_LIMITS),
-        name,
-        CLI_MODULE_LIMITS,
-      ),
-    rust: { file: MODULE_LIMITS, name },
-  }),
-);
+/**
+ * The native module limits `"dekto".native`, an update's requirements and the module types
+ * a runner prints obey, as text.
+ */
+const MODULE_PINS: readonly Pin[] = [
+  "MAX_MODULES",
+  "MAX_NAME_BYTES",
+  "MAX_FUNCTIONS",
+  "MAX_VALUE_DEPTH",
+  "MAX_PARAMETERS",
+  "MAX_EVENTS",
+  "MAX_TYPE_NODES",
+  "MAX_SAFE_INTEGER",
+].map((name) => ({
+  typescript: `${CLI_MODULE_LIMITS} ${name}`,
+  value: () =>
+    typescriptConstant(
+      readRepoFile(CLI_MODULE_LIMITS),
+      name,
+      CLI_MODULE_LIMITS,
+    ),
+  rust: { file: MODULE_LIMITS, name },
+}));
 
 const CLI_APP_ID = "packages/dekto-cli/src/app-id.ts";
 
