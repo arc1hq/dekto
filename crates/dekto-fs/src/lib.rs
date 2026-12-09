@@ -13,11 +13,13 @@
 //! - [`try_lock`]: a store's exclusive advisory lock, released on drop.
 //! - [`open_regular_at`], [`open_regular`] and [`create_new_at`]: single entries.
 //! - [`read_capped`] and [`read_within`]: bounded reads.
+//! - [`replace_at`]: replacing one file's whole content atomically, through a temporary
+//!   sibling renamed over it.
 //! - [`remove_if_present`], [`list`] and [`remove_entry`]: removal that never leaves the
 //!   directory.
 //!
-//! The primitives that open or remove entries are Unix-only, as their callers' confined
-//! paths are; elsewhere only the bounded reads exist and each caller keeps its own
+//! The primitives that open, replace or remove entries are Unix-only, as their callers'
+//! confined paths are; elsewhere only the bounded reads exist and each caller keeps its own
 //! unsupported-platform error.
 //!
 //! This crate depends on std, rustix and thiserror only. It must never depend on another
@@ -33,6 +35,8 @@ mod read;
 mod regular;
 #[cfg(unix)]
 mod remove;
+#[cfg(unix)]
+mod replace;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -51,3 +55,5 @@ pub use regular::{
 };
 #[cfg(unix)]
 pub use remove::{Directories, Entry, list, remove_entry, remove_if_present};
+#[cfg(unix)]
+pub use replace::{ReplaceError, replace_at};
