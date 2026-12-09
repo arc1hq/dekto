@@ -1,8 +1,9 @@
 use super::context;
 use crate::{
-    Arguments, Context, EnumTextError, EventType, Field, FunctionType, MAX_EVENTS, MAX_FUNCTIONS,
-    MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_TYPE_NODES, Module, ModuleError, ModuleTypes,
-    NameError, Parameter, RegistryError, Type, TypeSet, Value, check_registry, validate_name,
+    Arguments, Context, EnumTextError, EventType, Field, FunctionType, MAX_DEFINITIONS, MAX_EVENTS,
+    MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_TYPE_NODES, MAX_VALUE_DEPTH,
+    Module, ModuleError, ModuleTypes, NameError, Parameter, RegistryError, Type, TypeSet, Value,
+    check_registry, validate_name,
 };
 
 #[test]
@@ -388,7 +389,7 @@ fn events_at_the_limit_and_one_past() {
 }
 
 /// A module of exactly `nodes` type nodes, `nodes` at least 14: each kind of node at least
-/// once, then an event whose payload makes up the rest.
+/// once, then events whose payloads make up the rest, none deeper than `MAX_VALUE_DEPTH`.
 fn module_of_nodes(nodes: usize) -> Declared {
     let mut types = TypeSet::new();
     let record = types.record::<First>("Options", |_| {
@@ -410,6 +411,18 @@ fn module_of_nodes(nodes: usize) -> Declared {
     // The map event's payload: the map and its values.
     let payloads = 2;
     let counted = definitions + signatures + payloads;
+    let mut events = vec![event(
+        "changed",
+        Type::Map {
+            values: Box::new(Type::Any),
+        },
+    )];
+    let mut rest = nodes - counted;
+    while rest > 0 {
+        let length = rest.min(MAX_VALUE_DEPTH);
+        events.push(event(String::leak(format!("rest{rest}")), chain(length)));
+        rest -= length;
+    }
     declared(
         vec![FunctionType {
             name: "run",
@@ -425,15 +438,7 @@ fn module_of_nodes(nodes: usize) -> Declared {
             ],
             result: Type::Null,
         }],
-        vec![
-            event(
-                "changed",
-                Type::Map {
-                    values: Box::new(Type::Any),
-                },
-            ),
-            event("rest", chain(nodes - counted)),
-        ],
+        events,
         types,
     )
 }
@@ -472,6 +477,145 @@ fn type_nodes_at_the_limit_and_one_past() {
             .collect()
     });
     check_declared(&declared(Vec::new(), Vec::new(), types)).unwrap();
+}
+
+/// A typed module of `count` definitions, each an enum with no text, so they hold no type
+/// node.
+fn module_of_definitions(count: usize) -> Declared {
+    let mut types = TypeSet::new();
+    for index in 0..count {
+        types.enumeration::<First>(String::leak(format!("Empty{index}")), &[]);
+    }
+    declared(Vec::new(), Vec::new(), types)
+}
+
+#[test]
+fn definitions_at_the_limit_and_one_past() {
+    check_declared(&module_of_definitions(MAX_DEFINITIONS)).unwrap();
+    let error = RegistryError::TooManyDefinitions {
+        module: "typed",
+        limit: MAX_DEFINITIONS,
+    };
+    let over = Err(error);
+    assert_eq!(
+        check_declared(&module_of_definitions(MAX_DEFINITIONS + 1)),
+        over
+    );
+    // Counted before the type nodes and the names, like the other counts.
+    let mut types = TypeSet::new();
+    for index in 0..=MAX_DEFINITIONS {
+        types.record::<First>(String::leak(format!("bad name {index}")), |_| {
+            vec![field("value", chain(MAX_VALUE_DEPTH + 1))]
+        });
+    }
+    assert_eq!(
+        check_declared(&declared(Vec::new(), Vec::new(), types)),
+        over
+    );
+    assert_eq!(
+        error.to_string(),
+        "native module \"typed\" declares more than 1024 record and enum definitions"
+    );
+}
+
+#[test]
+fn inline_types_at_the_depth_limit_and_one_past() {
+    let deep = |levels: usize| {
+        // The parameter, the result, the event payload and the record field each in turn.
+        (0..4).map(move |position| {
+            let mut types = TypeSet::new();
+            let record = types.record::<First>("Holder", |_| {
+                vec![field(
+                    "value",
+                    if position == 3 {
+                        chain(levels)
+                    } else {
+                        Type::Null
+                    },
+                )]
+            });
+            let at = |place: usize| {
+                if position == place {
+                    chain(levels)
+                } else {
+                    Type::Null
+                }
+            };
+            declared(
+                vec![FunctionType {
+                    name: "run",
+                    parameters: vec![
+                        Parameter {
+                            name: "value",
+                            value_type: at(0),
+                        },
+                        Parameter {
+                            name: "holder",
+                            value_type: record,
+                        },
+                    ],
+                    result: at(1),
+                }],
+                vec![event("changed", at(2))],
+                types,
+            )
+        })
+    };
+    for module in deep(MAX_VALUE_DEPTH) {
+        check_declared(&module).unwrap();
+    }
+    let error = RegistryError::TypeTooDeep {
+        module: "typed",
+        limit: MAX_VALUE_DEPTH,
+    };
+    let too_deep = Err(error);
+    for (position, module) in deep(MAX_VALUE_DEPTH + 1).enumerate() {
+        assert_eq!(check_declared(&module), too_deep, "position {position}");
+    }
+    // Every kind of nesting counts a level, and a ref is one level however deep its
+    // definition is.
+    let mut types = TypeSet::new();
+    let record = types.record::<First>("Deep", |_| vec![field("value", chain(MAX_VALUE_DEPTH))]);
+    let nested = (2..MAX_VALUE_DEPTH).fold(record, |inner, level| match level % 3 {
+        0 => Type::Array {
+            items: Box::new(inner),
+        },
+        1 => Type::Optional {
+            of: Box::new(inner),
+        },
+        _ => Type::Map {
+            values: Box::new(inner),
+        },
+    });
+    let wrap = |inner: Type| Type::Optional {
+        of: Box::new(inner),
+    };
+    check_declared(&declared(
+        vec![FunctionType {
+            name: "run",
+            parameters: Vec::new(),
+            result: wrap(nested.clone()),
+        }],
+        Vec::new(),
+        types,
+    ))
+    .unwrap();
+    let mut types = TypeSet::new();
+    types.record::<First>("Deep", |_| vec![field("value", chain(MAX_VALUE_DEPTH))]);
+    let module = declared(
+        vec![FunctionType {
+            name: "run",
+            parameters: Vec::new(),
+            result: wrap(wrap(nested)),
+        }],
+        Vec::new(),
+        types,
+    );
+    assert_eq!(check_declared(&module), too_deep);
+    assert_eq!(
+        error.to_string(),
+        "native module \"typed\" declares a type nested deeper than 32 levels"
+    );
 }
 
 #[test]

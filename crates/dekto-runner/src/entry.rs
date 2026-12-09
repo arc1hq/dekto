@@ -1,7 +1,7 @@
 //! The runner's command-line entry point, which an app's own runner calls with its native
 //! modules.
 use crate::{Command, Modules, Outcome, UsageError, dev, modules::Registered, run, version};
-use std::{ffi::OsString, process::ExitCode};
+use std::{ffi::OsString, io::Write, process::ExitCode};
 
 /// Runs the runner as its command line and environment ask, with `modules` registered:
 /// the stock runner's `main` is `dekto_runner::main(Modules::new())`, and an app with
@@ -34,6 +34,7 @@ pub fn main(modules: Modules) -> ExitCode {
             println!("{version}");
             Outcome::Success
         }),
+        Command::ModuleTypes => module_types(&registered),
     };
     match result {
         Ok(Outcome::Success) => ExitCode::SUCCESS,
@@ -43,6 +44,20 @@ pub fn main(modules: Modules) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Prints the registry's module types, before any window or JS: a stdout that cannot take
+/// them (closed, or not writable) is an error, not a panic.
+fn module_types(registered: &Registered) -> Result<Outcome, crate::Error> {
+    let text = registered
+        .types_json()
+        .map_err(|error| crate::Error::ModuleTypes(error.into()))?;
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(crate::Error::ModuleTypes)?;
+    Ok(Outcome::Success)
 }
 
 /// What to run: a packaged app's launch settings when it was started with no arguments,

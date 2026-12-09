@@ -170,10 +170,14 @@ name.
 For a typed module `check_registry` also refuses:
 
 - declared functions that are not exactly `functions()`, in the same order;
-- a function with more than `MAX_PARAMETERS` parameters, and more than `MAX_EVENTS` events;
+- a function with more than `MAX_PARAMETERS` parameters, more than `MAX_EVENTS` events and
+  more than `MAX_DEFINITIONS` records and enums;
 - more than `MAX_TYPE_NODES` type nodes. Every inline type of a parameter, result, event or
   record field counts one, so `Option<Vec<u32>>` is three; every record field and every
   enum text counts one more;
+- an inline type of a parameter, result, event or record field nested deeper than
+  `MAX_VALUE_DEPTH` levels, counting the type itself, so `Option<Vec<u32>>` is three
+  levels and a record or enum one;
 - a parameter declared twice in one function, an event twice in one module and a key twice
   in one record;
 - two distinct Rust types defined under one name;
@@ -219,6 +223,7 @@ Each is a `pub const` in `crates/dekto-module/src/limits.rs`.
 | `MAX_PARAMETERS`          | 8        | Parameters of one typed function                                        |
 | `MAX_EVENTS`              | 64       | Events one typed module declares                                        |
 | `MAX_TYPE_NODES`          | 1,024    | Type nodes in one typed module: each inline type, field and enum text   |
+| `MAX_DEFINITIONS`         | 1,024    | Records and enums one typed module declares                             |
 | `MAX_SAFE_INTEGER`        | 2^53 − 1 | Typed `i64`, `u64`, `isize` and `usize` values, either sign             |
 
 ## Calls

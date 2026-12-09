@@ -15,6 +15,11 @@ use std::{
     time::Duration,
 };
 
+mod types_json;
+pub use types_json::{ModuleTypesError, module_types_json};
+#[cfg(test)]
+mod types_json_tests;
+
 /// Stack of each module's worker thread, the size of a macOS main thread's. A module's
 /// calls run on it, so it is what an ordinary Rust function gets, and a result at
 /// `MAX_VALUE_DEPTH` drops in a few dozen frames of it. Dropping, cloning, comparing or
@@ -125,6 +130,14 @@ impl Registered {
 
     pub(crate) fn versions(&self) -> &ModuleVersions {
         &self.versions
+    }
+
+    /// What `--module-types` prints for this registry: [`module_types_json`]'s text.
+    ///
+    /// # Errors
+    /// serde's, if it cannot write the JSON.
+    pub(crate) fn types_json(&self) -> Result<String, serde_json::Error> {
+        types_json::json(self.modules.iter().map(|(module, _)| module.as_ref()))
     }
 
     /// Starts one worker per module, named `dekto-module-<name>`, which a quit gives

@@ -20,6 +20,7 @@ fn an_invalid_registry_is_fatal_before_anything_else() -> TestResult {
     for arguments in [
         &["/nonexistent/dekto-test-bundle.js"][..],
         &["--version", "--json"],
+        &["--module-types"],
         &["--dev"],
         &["--bad"],
     ] {
@@ -58,6 +59,40 @@ fn the_versions_name_the_modules_in_registration_order() -> TestResult {
     );
     let output = runner("none", &["--version", "--json"])?;
     assert!(String::from_utf8(output.stdout)?.contains(",\"modules\":{},\"launch\":"));
+    Ok(())
+}
+
+#[test]
+fn the_module_types_are_printed_without_a_window() -> TestResult {
+    // These registries are untyped; src/modules/types_json_tests.rs pins typed modules' text.
+    let listed = "{\"format\":1,\"modules\":[{\"name\":\"files\",\"version\":1,\"typed\":false,\
+                  \"functions\":[{\"name\":\"echo\"}]},{\"name\":\"clock\",\"version\":7,\
+                  \"typed\":false,\"functions\":[{\"name\":\"echo\"}]}]}\n";
+    for (modules, expected) in [
+        ("listed", listed),
+        ("none", "{\"format\":1,\"modules\":[]}\n"),
+    ] {
+        let output = runner(modules, &["--module-types"])?;
+        assert_eq!(output.status.code(), Some(0), "{modules}");
+        assert_eq!(String::from_utf8(output.stdout)?, expected, "{modules}");
+        assert!(output.stderr.is_empty(), "{modules}");
+    }
+    // A stdout it cannot write to is reported, not a panic: a pipe whose reader is gone
+    // fails every write. (Rust's stdout takes a write to a descriptor that is not open for
+    // writing as written, so such a descriptor would prove nothing.)
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_dekto-runner-modules"))
+        .env("DEKTO_TEST_MODULES", "listed")
+        .arg("--module-types")
+        .stdout(writer)
+        .output()?;
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stderr)?;
+    assert!(
+        text.starts_with("[fatal] could not write the module types: "),
+        "{text}"
+    );
     Ok(())
 }
 

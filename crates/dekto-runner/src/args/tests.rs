@@ -104,6 +104,33 @@ fn version_takes_json_and_nothing_else() {
 }
 
 #[test]
+fn module_types_takes_nothing_else() {
+    assert!(matches!(
+        command(&["--module-types"]),
+        Ok(Command::ModuleTypes)
+    ));
+    for arguments in [
+        vec!["--module-types", "--json"],
+        vec!["--module-types", "--module-types"],
+        vec!["--module-types", "app.js"],
+        vec!["--version", "--module-types"],
+        vec!["--dev", "--module-types"],
+        vec!["app.js", "--module-types"],
+    ] {
+        assert_eq!(
+            command(&arguments).err(),
+            Some(UsageError::Syntax),
+            "{arguments:?}"
+        );
+    }
+    assert!(
+        UsageError::Syntax
+            .to_string()
+            .ends_with("\n       dekto-runner --module-types")
+    );
+}
+
+#[test]
 fn a_bundle_is_run_as_before() {
     assert!(matches!(
         command(&["app.js", "--timings", "--development"]),
@@ -481,7 +508,7 @@ fn window(arguments: &[&str]) -> Result<dekto_gpui::Options, UsageError> {
     match command(arguments)? {
         Command::Run(run) => Ok(run.window),
         Command::Dev(dev) => Ok(dev.window),
-        Command::Version { .. } => panic!("a window was asked for"),
+        Command::Version { .. } | Command::ModuleTypes => panic!("a window was asked for"),
     }
 }
 
@@ -590,7 +617,7 @@ fn app_of(arguments: &[&str]) -> Result<Option<String>, UsageError> {
     match command(arguments)? {
         Command::Run(run) => Ok(run.app().map(|app| app.as_str().to_owned())),
         Command::Dev(dev) => Ok(dev.app.map(|app| app.as_str().to_owned())),
-        Command::Version { .. } => panic!("{arguments:?} asks for a run"),
+        Command::Version { .. } | Command::ModuleTypes => panic!("{arguments:?} asks for a run"),
     }
 }
 
@@ -703,7 +730,7 @@ fn storage_of(arguments: &[&str], home: Option<&std::ffi::OsStr>) -> StorageLoca
     match command(arguments).unwrap() {
         Command::Run(run) => run.storage(home),
         Command::Dev(dev) => dev.storage(home),
-        Command::Version { .. } => panic!("{arguments:?} asks for a run"),
+        Command::Version { .. } | Command::ModuleTypes => panic!("{arguments:?} asks for a run"),
     }
 }
 

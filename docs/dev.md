@@ -321,6 +321,39 @@ would be. A CLI installed outside a checkout copies the build settings its build
 the checkout it was built in. [native-modules.md](native-modules.md) covers writing the
 modules, their limits and their errors.
 
+### Module types
+
+`dekto-runner --module-types` prints what the runner's native modules declare and exits 0.
+It takes no other argument, opens no window and runs no JS. Like every command, it runs only
+once the registry check passed ([native-modules.md](native-modules.md#names)), so it never
+prints types the runner would refuse. A stdout it cannot write is `[fatal] could not write
+the module types: …` and status 1. A runner older than the flag stops with its usage line
+and status 2. `dekto_runner::module_types_json(&Modules)` returns the same text, for an
+app's own crate tests, after the same registry check.
+
+The output is one line of compact JSON ending in `\n`, format 1:
+
+- the document is `{ "format": 1, "modules": [...] }`, with the modules in registration
+  order;
+- a typed module is `{ "name", "version", "typed": true, "functions", "events",
+  "definitions" }`. `events` and `definitions` are always present, `[]` when empty. A
+  function is `{ "name", "parameters": [{ "name", "type" }], "result" }` and an event
+  `{ "name", "type" }`, in declaration order;
+- a definition is `{ "name", "kind": "record", "fields": [{ "key", "type" }] }` or
+  `{ "name", "kind": "enum", "values": [<text>...] }`. Definitions come in the order the
+  module's types first name them: each function's parameters, then its result, then the
+  events, a record before the definitions its fields name;
+- an untyped module is `{ "name", "version", "typed": false, "functions": [{ "name" }] }`,
+  with no `events` or `definitions`;
+- a type is `{ "kind": ... }` with one of the kinds `null`, `boolean`, `number`, `string`,
+  `bytes` and `any`, or `integer` with `min` and `max` (the crate's integer types state
+  their range clamped to ±(2^53 − 1)), `array` with `items`, `optional` with `of`, `map`
+  with `values`, or `ref` with the `name` of a definition of the same module.
+
+Members come in the order listed here, so one registry always prints the same bytes.
+[`fixtures/module-types/example.json`](../fixtures/module-types/example.json) is an example;
+the runner's tests print it from Rust modules that declare the same things.
+
 ## Line protocol 1
 
 UTF-8 JSON, one object per line that ends in `\n`; nothing else ends a line, not U+2028.

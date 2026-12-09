@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use thiserror::Error;
 
 use crate::limits::{
-    MAX_EVENTS, MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_TYPE_NODES,
+    MAX_DEFINITIONS, MAX_EVENTS, MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS,
+    MAX_TYPE_NODES, MAX_VALUE_DEPTH,
 };
 use crate::module::Module;
 use crate::types::{DefinitionKind, ModuleTypes, Type};
@@ -108,12 +109,15 @@ pub enum EnumTextError {
 /// For a typed module, one whose [`Module::types`] is `Some`, it also refuses:
 ///
 /// - declared functions that are not exactly the listed ones, in the same order;
-/// - a function with more than [`MAX_PARAMETERS`] parameters, and more than [`MAX_EVENTS`]
-///   events;
+/// - a function with more than [`MAX_PARAMETERS`] parameters, more than [`MAX_EVENTS`]
+///   events and more than [`MAX_DEFINITIONS`] record and enum definitions;
 /// - more than [`MAX_TYPE_NODES`] type nodes, counted as every inline [`Type`] of every
 ///   parameter, result, event payload and record field counting one (so `Option<Vec<u32>>`
 ///   is three), plus one per record field and one per enum text; a definition itself and
 ///   a [`Type::Ref`]'s target count nothing more;
+/// - an inline type of a parameter, result, event payload or record field nested deeper
+///   than [`MAX_VALUE_DEPTH`] levels, the type itself being level one (so
+///   `Option<Vec<u32>>` is three levels deep and a [`Type::Ref`] one);
 /// - a parameter, event, definition or record field name that breaks the name rule, and a
 ///   parameter declared twice in one function, an event twice in one module or a field
 ///   twice in one record;
@@ -209,10 +213,25 @@ fn check_types(
             limit: MAX_EVENTS,
         });
     }
+    // Before the node count, whose walk visits every definition: an empty record or enum
+    // charges no node, so only this bounds that walk.
+    if types.definitions().len() > MAX_DEFINITIONS {
+        return Err(RegistryError::TooManyDefinitions {
+            module,
+            limit: MAX_DEFINITIONS,
+        });
+    }
     if !within_type_node_limit(types) {
         return Err(RegistryError::TooManyTypeNodes {
             module,
             limit: MAX_TYPE_NODES,
+        });
+    }
+    // After the node count, so this walk is bounded by it.
+    if !within_depth_limit(types) {
+        return Err(RegistryError::TypeTooDeep {
+            module,
+            limit: MAX_VALUE_DEPTH,
         });
     }
     check_signature_names(module, types, scope)?;
@@ -346,6 +365,44 @@ fn within_type_node_limit(types: &ModuleTypes) -> bool {
             })
 }
 
+/// Whether every inline type `types` declares is nested at most [`MAX_VALUE_DEPTH`] levels
+/// deep, as [`check_registry`] counts them, which is the depth the CLI that reads the
+/// module types allows.
+fn within_depth_limit(types: &ModuleTypes) -> bool {
+    let within = |value_type: &Type| depth(value_type) <= MAX_VALUE_DEPTH;
+    types.functions().iter().all(|function| {
+        function
+            .parameters
+            .iter()
+            .all(|parameter| within(&parameter.value_type))
+            && within(&function.result)
+    }) && types.events().iter().all(|event| within(&event.payload))
+        && types
+            .definitions()
+            .iter()
+            .all(|definition| match &definition.kind {
+                DefinitionKind::Record { fields } => {
+                    fields.iter().all(|field| within(&field.value_type))
+                }
+                DefinitionKind::Enum { .. } => true,
+            })
+}
+
+/// The levels of `value_type`: one for itself and one for each type nested in it. Every
+/// compound [`Type`] holds exactly one inner type, so this walks a chain without recursion.
+fn depth(value_type: &Type) -> usize {
+    let mut levels = 1;
+    let mut node = value_type;
+    while let Type::Array { items: inner }
+    | Type::Optional { of: inner }
+    | Type::Map { values: inner } = node
+    {
+        levels += 1;
+        node = inner;
+    }
+    levels
+}
+
 /// The type nodes a module may still declare.
 struct NodeBudget {
     remaining: usize,
@@ -462,6 +519,22 @@ pub enum RegistryError {
         /// The module's name.
         module: &'static str,
         /// [`MAX_EVENTS`].
+        limit: usize,
+    },
+    /// A typed module declares more than [`MAX_DEFINITIONS`] records and enums.
+    #[error("native module {module:?} declares more than {limit} record and enum definitions")]
+    TooManyDefinitions {
+        /// The module's name.
+        module: &'static str,
+        /// [`MAX_DEFINITIONS`].
+        limit: usize,
+    },
+    /// A typed module declares an inline type nested deeper than [`MAX_VALUE_DEPTH`] levels.
+    #[error("native module {module:?} declares a type nested deeper than {limit} levels")]
+    TypeTooDeep {
+        /// The module's name.
+        module: &'static str,
+        /// [`MAX_VALUE_DEPTH`].
         limit: usize,
     },
     /// A typed module's declarations hold more than [`MAX_TYPE_NODES`] type nodes.

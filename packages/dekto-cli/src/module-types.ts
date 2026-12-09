@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  MAX_DEFINITIONS,
   MAX_EVENTS,
   MAX_FUNCTIONS,
   MAX_MODULES,
@@ -422,7 +423,7 @@ function readModule(value: unknown, path: string): ModuleDeclaration {
     definitions: list(
       module.definitions,
       `${path}.definitions`,
-      MAX_TYPE_NODES,
+      MAX_DEFINITIONS,
       "definitions",
     ).map((entry, index) =>
       reader.definition(entry, `${path}.definitions[${index}]`),
@@ -447,12 +448,11 @@ function readEvents(
 
 /**
  * The names of a typed module's definitions, read before any type so a `ref` can be
- * checked where it stands. Every definition is reached through at least one `ref`, a type
- * node, so a module has at most `MAX_TYPE_NODES` of them.
+ * checked where it stands; a module has at most `MAX_DEFINITIONS` of them.
  */
 function definitionNames(value: unknown, path: string): ReadonlySet<string> {
   const names = new Set<string>();
-  list(value, `${path}.definitions`, MAX_TYPE_NODES, "definitions").forEach(
+  list(value, `${path}.definitions`, MAX_DEFINITIONS, "definitions").forEach(
     (entry, index) => {
       const at = `${path}.definitions[${index}]`;
       if (typeof entry !== "object" || entry === null || Array.isArray(entry))

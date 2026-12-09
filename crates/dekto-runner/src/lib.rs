@@ -26,7 +26,7 @@ pub use dev::LINE_PROTOCOL;
 pub use dev::headless;
 use dev::{dev, version};
 pub use entry::main;
-pub use modules::Modules;
+pub use modules::{ModuleTypesError, Modules, module_types_json};
 use modules::{Registered, STOP_WAIT};
 pub use observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop, Terminal};
 #[cfg(unix)]
@@ -74,6 +74,9 @@ pub enum Error {
     /// The versions could not be written as JSON.
     #[error("could not write the versions: {0}")]
     Version(#[from] serde_json::Error),
+    /// The module types could not be written as JSON, or to stdout.
+    #[error("could not write the module types: {0}")]
+    ModuleTypes(std::io::Error),
     /// With update settings, the bundle argument is not an update package that verifies
     /// under them, so the floor for stored packages is unknown.
     #[error("the embedded update package: {0}")]

@@ -19,6 +19,9 @@ pub enum Command {
         /// As one line of JSON.
         json: bool,
     },
+    /// Print what the registered native modules declare, as one line of JSON (format 1 of
+    /// docs/dev.md "Module types"), and open no window.
+    ModuleTypes,
 }
 
 impl Command {
@@ -42,6 +45,12 @@ impl Command {
                 [] => Ok(Self::Version { json: false }),
                 [flag] if flag == "--json" => Ok(Self::Version { json: true }),
                 _ => Err(UsageError::Syntax),
+            };
+        }
+        if first == "--module-types" {
+            return match arguments.nth(1) {
+                None => Ok(Self::ModuleTypes),
+                Some(_) => Err(UsageError::Syntax),
             };
         }
         Arguments::parse(arguments).map(Self::Run)
@@ -165,7 +174,7 @@ pub(crate) fn limits(development: bool) -> dekto_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: dekto-runner <bundle.js> [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above but --app]\n       dekto-runner --dev [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>]\n       dekto-runner --version [--json]"
+        "usage: dekto-runner <bundle.js> [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above but --app]\n       dekto-runner --dev [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>]\n       dekto-runner --version [--json]\n       dekto-runner --module-types"
     )]
     Syntax,
     /// A dimension must be positive and finite.

@@ -398,6 +398,7 @@ const MODULE_PINS: readonly Pin[] = [
   "MAX_PARAMETERS",
   "MAX_EVENTS",
   "MAX_TYPE_NODES",
+  "MAX_DEFINITIONS",
   "MAX_SAFE_INTEGER",
 ].map((name) => ({
   typescript: `${CLI_MODULE_LIMITS} ${name}`,

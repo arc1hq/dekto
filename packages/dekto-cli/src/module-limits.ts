@@ -29,5 +29,8 @@ export const MAX_EVENTS = 64;
  */
 export const MAX_TYPE_NODES = 1024;
 
+/** Most record and enum definitions one typed module declares. */
+export const MAX_DEFINITIONS = 1024;
+
 /** The bound, either sign, of a declared integer range: `Number.MAX_SAFE_INTEGER`. */
 export const MAX_SAFE_INTEGER = 9_007_199_254_740_991;
