@@ -23,6 +23,10 @@ pub const MAX_FONT_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum UTF-8 size of a face's own family or PostScript name as read, so warnings that
 /// quote it stay short.
 pub const MAX_FONT_NAME_BYTES: usize = 256;
+/// Maximum number of face files one session loads, across all its families.
+pub const MAX_FONT_FACES: usize = 64;
+/// Maximum total size of the face files one session reads.
+pub const MAX_FONT_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Every face name starts with this prefix, which no system or fallback font uses.
 const FACE_NAME_PREFIX: &str = "DektoFace-";
