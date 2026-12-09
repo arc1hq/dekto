@@ -16,8 +16,8 @@ pub(super) enum Phase {
     },
 }
 /// The resolve and reject functions of one pending Promise that a host request
-/// returned: an alert, a clipboard, linking or dialog request, a native module call or
-/// an HTTP request.
+/// returned: an alert, a clipboard, linking or dialog request, a native module or
+/// notification call, or an HTTP request.
 struct PromiseResolvers {
     resolve: super::Persistent<super::Function<'static>>,
     reject: super::Persistent<super::Function<'static>>,
@@ -71,8 +71,12 @@ pub(super) struct Session {
     dialog_resolvers: PendingResolvers,
     next_dialog: super::Cell<Option<dekto_core::files::DialogRequestId>>,
     module_lane: Arc<crate::module::Lane>,
-    module_resolvers: module_calls::CallResolvers,
+    module_resolvers: module_calls::CallResolvers<crate::module::CallId>,
     next_call: super::Cell<Option<crate::module::CallId>>,
+    notification_replies: Arc<crate::notification::ReplyLane>,
+    notification_responses: Arc<crate::notification::ResponseLane>,
+    notification_resolvers: module_calls::CallResolvers<crate::notification::CallId>,
+    next_notification: super::Cell<Option<crate::notification::CallId>>,
     http: http_calls::HttpCalls,
 
     phase: RefCell<Phase>,
@@ -105,6 +109,10 @@ impl Session {
             module_lane: Arc::default(),
             module_resolvers: module_calls::CallResolvers::default(),
             next_call: super::Cell::new(Some(crate::module::CallId::FIRST)),
+            notification_replies: Arc::default(),
+            notification_responses: Arc::default(),
+            notification_resolvers: module_calls::CallResolvers::default(),
+            next_notification: super::Cell::new(Some(crate::notification::CallId::FIRST)),
             http: http_calls::HttpCalls::default(),
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
@@ -131,6 +139,18 @@ impl Session {
     /// Native module replies arrive in `lane`.
     pub(super) fn with_modules(mut self, lane: Arc<crate::module::Lane>) -> Self {
         self.module_lane = lane;
+        self
+    }
+
+    /// Notification replies arrive in `replies` and clicks in `responses`; the session
+    /// closes both when it clears its services.
+    pub(super) fn with_notifications(
+        mut self,
+        replies: Arc<crate::notification::ReplyLane>,
+        responses: Arc<crate::notification::ResponseLane>,
+    ) -> Self {
+        self.notification_replies = replies;
+        self.notification_responses = responses;
         self
     }
 
@@ -292,6 +312,9 @@ impl Session {
         self.dialog_slot.clear();
         self.module_resolvers.clear();
         self.module_lane.close();
+        self.notification_resolvers.clear();
+        self.notification_replies.close();
+        self.notification_responses.close();
         self.http.clear();
     }
 
@@ -541,6 +564,8 @@ pub(super) struct ServiceKeys {
     storage_values: super::Persistent<rquickjs::Atom<'static>>,
     /// A dialog request's option names.
     dialog: dialog_request::Keys,
+    /// A notification post's member names.
+    notification: notification_request::Keys,
     /// The prototypes a module argument's arrays and objects must have.
     array_prototype: super::Persistent<super::Object<'static>>,
     object_prototype: super::Persistent<super::Object<'static>>,
@@ -584,6 +609,7 @@ impl ServiceKeys {
                 rquickjs::Atom::from_str(ctx.clone(), "values")?,
             ),
             dialog: dialog_request::Keys::new(ctx)?,
+            notification: notification_request::Keys::new(ctx)?,
             array_prototype: super::Persistent::save(
                 ctx,
                 ctx.eval::<super::Object, _>("Array.prototype")?,
@@ -651,6 +677,33 @@ fn service_string(
         return Err(HostApiError::TooLarge);
     }
     Ok(text)
+}
+
+/// Reads the member `key` of a request once, with `[[Get]]`, so a getter runs; a getter's
+/// exception, or the engine's, is left pending for the caller.
+///
+/// # Errors
+/// `invalid_argument` when the read throws.
+fn read<'js>(
+    object: &super::Object<'js>,
+    key: &super::Persistent<rquickjs::Atom<'static>>,
+) -> Result<Value<'js>, dekto_core::HostApiError> {
+    key.clone()
+        .restore(object.ctx())
+        .and_then(|atom| object.get(atom))
+        .map_err(|_| dekto_core::HostApiError::InvalidArgument)
+}
+
+/// Reads `key` only when the request has it, so an absent optional runs no getter.
+///
+/// # Errors
+/// As [`read`].
+fn read_if<'js>(
+    object: &super::Object<'js>,
+    key: &super::Persistent<rquickjs::Atom<'static>>,
+    present: bool,
+) -> Result<Option<Value<'js>>, dekto_core::HostApiError> {
+    present.then(|| read(object, key)).transpose()
 }
 
 enum ServiceRequest {
@@ -939,6 +992,13 @@ mod module_calls;
 
 mod module_values;
 pub(crate) use module_values::event as module_event;
+
+mod notification_request;
+
+pub(crate) mod notifications;
+
+#[cfg(test)]
+mod notification_tests;
 
 pub(crate) mod storage;
 

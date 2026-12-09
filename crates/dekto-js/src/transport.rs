@@ -36,6 +36,10 @@ pub(super) struct Inbox {
     pub(super) modules: Arc<crate::module::Lane>,
     /// HTTP completions, which any thread completes.
     pub(super) http: Arc<crate::http::HttpLane>,
+    /// Notification call completions, which any thread completes.
+    pub(super) notification_replies: Arc<crate::notification::ReplyLane>,
+    /// Clicks on the app's notifications, which any thread posts.
+    pub(super) notification_responses: Arc<crate::notification::ResponseLane>,
 }
 
 /// Most roots whose latest environment the lane keeps at once (MW-1): room for every open
@@ -532,6 +536,8 @@ impl Inbox {
             updates,
             modules: Arc::default(),
             http: Arc::default(),
+            notification_replies: Arc::default(),
+            notification_responses: Arc::default(),
         }
     }
 
@@ -547,6 +553,8 @@ impl Inbox {
             updates: crate::UpdateFeed::default(),
             modules: Arc::default(),
             http: Arc::default(),
+            notification_replies: Arc::default(),
+            notification_responses: Arc::default(),
         }
     }
 
@@ -597,6 +605,8 @@ impl Inbox {
         self.updates.close();
         self.modules.close();
         self.http.close();
+        self.notification_replies.close();
+        self.notification_responses.close();
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
@@ -608,6 +618,8 @@ impl Inbox {
             || self.dialog.ready()?
             || self.modules.ready()
             || self.http.ready()
+            || self.notification_replies.ready()
+            || self.notification_responses.ready()
         {
             return Ok(false);
         }
@@ -786,6 +798,14 @@ impl Handle {
         crate::ModuleEvents(self.shared.inbox.modules.clone())
     }
 
+    /// Where clicks on the app's notifications for this runtime's session go. Posting to
+    /// it never waits for JS; once the runtime has stopped (a fatal, a shutdown or the end
+    /// of its run) every post is refused as no session.
+    #[must_use]
+    pub fn notification_responses(&self) -> crate::NotificationResponses {
+        crate::NotificationResponses(self.shared.inbox.notification_responses.clone())
+    }
+
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
     pub fn shutdown(&self) {
         self.shared.inbox.close_deliveries();
@@ -854,6 +874,8 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.dialog.connect(&sender)?;
     inbox.modules.connect(&sender);
     inbox.http.connect(&sender);
+    inbox.notification_replies.connect(&sender);
+    inbox.notification_responses.connect(&sender);
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();

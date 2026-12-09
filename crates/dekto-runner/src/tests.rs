@@ -511,6 +511,8 @@ mod counter;
 
 mod dialogs;
 
+mod notifications;
+
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod apply;
 mod fallback;

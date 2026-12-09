@@ -122,7 +122,7 @@
   };
   let updates = freezeUpdates(initialUpdates);
   // Declared below the timer code, which keeps its line numbers in pinned engine stacks.
-  let modulesHandler;
+  let modulesHandler, notificationsHandler;
   const modules = session.modules;
   for (let index = 0; index < modules.length; index++) {
     freeze(modules[index].functions);
@@ -175,6 +175,12 @@
     setColorScheme: session.setColorScheme,
     storage: session.storage,
     dialog: session.dialog,
+    notifications: session.notifications,
+    listenNotifications(listener) {
+      if (typeof listener !== "function")
+        throw new TypeErrorType("listenNotifications requires a function");
+      notificationsHandler = listener;
+    },
     modules,
     module: session.module,
     listenModules(listener) {
@@ -220,6 +226,11 @@
       }
       if (kind === "module") {
         if (modulesHandler) apply(modulesHandler, undefined, [data]);
+        return;
+      }
+      if (kind === "notification") {
+        if (notificationsHandler)
+          apply(notificationsHandler, undefined, [data]);
         return;
       }
       const handler = kind === "event" ? eventHandler : fatalHandler;

@@ -23,7 +23,8 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-/// Closes the environment, update status, module and HTTP lanes however the run ends.
+/// Closes the environment, update status, module, HTTP and notification lanes however the
+/// run ends.
 struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
 impl Drop for DeliveryGuard<'_> {
@@ -41,13 +42,15 @@ enum NativeSource {
     Environment,
     Updates,
     Module,
+    NotificationReply,
+    NotificationResponse,
     Http,
     Event,
 }
 
 impl NativeSource {
     /// How many sources the rotation visits: one turn looks at each at most once.
-    const COUNT: usize = 9;
+    const COUNT: usize = 11;
 
     fn next(self) -> Self {
         match self {
@@ -57,7 +60,9 @@ impl NativeSource {
             Self::Dialog => Self::Environment,
             Self::Environment => Self::Updates,
             Self::Updates => Self::Module,
-            Self::Module => Self::Http,
+            Self::Module => Self::NotificationReply,
+            Self::NotificationReply => Self::NotificationResponse,
+            Self::NotificationResponse => Self::Http,
             Self::Http => Self::Event,
             Self::Event => Self::Alert,
         }
@@ -138,6 +143,10 @@ impl NativeSource {
                         }
                     }
                 }
+                NativeSource::NotificationReply => worked = notification_reply(entries, inbox),
+                NativeSource::NotificationResponse => {
+                    worked = notification_response(entries, inbox, control);
+                }
                 NativeSource::Http => {
                     if let Some(completion) = inbox.http.take() {
                         worked = true;
@@ -158,6 +167,32 @@ impl NativeSource {
         }
         Ok(false)
     }
+}
+
+/// Settles the oldest notification reply JS has not taken; false when none waits.
+fn notification_reply(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
+    let Some(completion) = inbox.notification_replies.take() else {
+        return false;
+    };
+    entries.turn(|ctx| entries.state.complete_notification(ctx, completion));
+    true
+}
+
+/// Hands the oldest notification click JS has not taken to the listener; false when none
+/// waits.
+fn notification_response(
+    entries: &Entries<'_>,
+    inbox: &super::transport::Inbox,
+    control: &super::host::Control,
+) -> bool {
+    let Some(response) = inbox.notification_responses.take() else {
+        return false;
+    };
+    entries.turn(|ctx| {
+        let data = super::session::notifications::response_value(ctx, response);
+        deliver(ctx, control, "notification", data)
+    });
+    true
 }
 
 pub(super) fn run(
@@ -272,7 +307,8 @@ pub(super) fn run(
     Ok(state.reason())
 }
 
-/// The run's session, whose service, module and HTTP replies arrive in `inbox`.
+/// The run's session, whose service, module, notification and HTTP replies arrive in
+/// `inbox`.
 fn session(
     memory_bytes: usize,
     shutdown: &Arc<AtomicBool>,
@@ -288,6 +324,10 @@ fn session(
     .with_services(inbox.clipboard.clone(), inbox.linking.clone())
     .with_dialogs(inbox.dialog.clone())
     .with_modules(inbox.modules.clone())
+    .with_notifications(
+        inbox.notification_replies.clone(),
+        inbox.notification_responses.clone(),
+    )
     .with_http(inbox.http.clone())
 }
 
@@ -450,5 +490,7 @@ mod rotation_tests {
         }
         assert_eq!(source, NativeSource::Alert);
         assert!(visited.contains(&NativeSource::Dialog));
+        assert!(visited.contains(&NativeSource::NotificationReply));
+        assert!(visited.contains(&NativeSource::NotificationResponse));
     }
 }

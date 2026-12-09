@@ -39,7 +39,7 @@ fn with_session(
 }
 
 /// The `code` of the exception `ctx` has pending.
-fn thrown_code(ctx: &Ctx<'_>) -> Option<String> {
+pub(super) fn thrown_code(ctx: &Ctx<'_>) -> Option<String> {
     ctx.catch()
         .as_object()
         .and_then(|object| object.get::<_, String>("code").ok())
@@ -73,7 +73,7 @@ fn call(
 }
 
 /// A request that throws on every trap: admission must refuse it unread.
-const POISON: &str = "new Proxy({}, {ownKeys(){throw 'BAD'},get(){throw 'BAD'}})";
+pub(super) const POISON: &str = "new Proxy({}, {ownKeys(){throw 'BAD'},get(){throw 'BAD'}})";
 
 #[test]
 fn admission_refuses_before_any_member_is_read() -> TestResult {

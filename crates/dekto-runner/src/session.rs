@@ -527,6 +527,12 @@ impl Outputs {
                     });
                 }
             }
+            Output::NotificationRequest { reply, .. } => {
+                // This runner has no notification centre yet: every call completes
+                // `unavailable` at once, the documented answer of a runner without
+                // notifications (`docs/host.md`, Notifications).
+                let _ = reply.complete(Err(dekto_core::HostApiError::Unavailable));
+            }
             Output::ColorScheme(scheme) => {
                 // A failed session's frozen frame keeps the appearance it had.
                 if !self.failed.load(Ordering::Acquire) {

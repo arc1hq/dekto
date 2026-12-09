@@ -563,15 +563,17 @@ struct ServiceFunctions<'js> {
     clipboard: Function<'js>,
     linking: Function<'js>,
     dialog: Function<'js>,
+    notifications: Function<'js>,
     keys: Rc<crate::session::ServiceKeys>,
 }
 
 impl<'js> ServiceFunctions<'js> {
-    /// Defines `clipboard`, `linking` and `dialog` on the session object.
+    /// Defines `clipboard`, `linking`, `dialog` and `notifications` on the session object.
     fn define(&self, session: &Object<'js>) -> rquickjs::Result<()> {
         define_own(session, "clipboard", self.clipboard.clone())?;
         define_own(session, "linking", self.linking.clone())?;
-        define_own(session, "dialog", self.dialog.clone())
+        define_own(session, "dialog", self.dialog.clone())?;
+        define_own(session, "notifications", self.notifications.clone())
     }
 }
 
@@ -600,10 +602,17 @@ fn services<'js>(
     )?;
     let dialog =
         crate::session::dialog::function(ctx, state.clone(), sink.clone(), Rc::downgrade(&keys))?;
+    let notifications = crate::session::notifications::function(
+        ctx,
+        state.clone(),
+        sink.clone(),
+        Rc::downgrade(&keys),
+    )?;
     Ok(ServiceFunctions {
         clipboard,
         linking,
         dialog,
+        notifications,
         keys,
     })
 }

@@ -12,6 +12,7 @@ mod http;
 mod lane;
 mod log;
 mod module;
+mod notification;
 mod reserve;
 mod runtime;
 mod session;
@@ -30,6 +31,7 @@ pub use log::{
 pub use module::{
     Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, ModuleReply, NativeModules,
 };
+pub use notification::{NotificationReply, NotificationResponseError, NotificationResponses};
 use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
@@ -71,7 +73,10 @@ use watchdog::Watchdog;
 /// Version 9 is version 8 plus `__dekto.dialog` (DLG-1): one open or save panel per
 /// session at a time, as a sheet on the window of the request's root, answered with file
 /// handles, never paths unless native grants them. Every batch-2 member (dialogs, files,
-/// notifications) lands under this one number.
+/// notifications) lands under this one number: version 9 also has
+/// `__dekto.notifications` and `__dekto.listenNotifications` (NTF-1), up to
+/// `MAX_PENDING_NOTIFICATION_REQUESTS` notification calls in flight per session and the
+/// clicks native posts through [`Handle::notification_responses`].
 pub const HOST_INTERFACE_VERSION: u32 = 9;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
@@ -242,6 +247,15 @@ pub enum Output {
         command: DialogCommand,
         /// Complete with submission on queue refusal, or with the panel's outcome.
         reply: DialogReply,
+    },
+    /// Owned notification call and its completion endpoint; emits no batch. Notifications
+    /// are app-wide, so the command names no root.
+    NotificationRequest {
+        /// Validated native-owned command.
+        command: dekto_core::NotificationCommand,
+        /// Complete with the system's answer; dropped uncompleted it rejects
+        /// `notification_failed`.
+        reply: NotificationReply,
     },
     /// The app's own appearance, from `__dekto.setColorScheme`: `Some` forces light or
     /// dark, `None` follows the system again. Sent only when it differs from the

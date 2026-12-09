@@ -138,8 +138,8 @@ can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
 Native turns rotate through Alert, Clipboard, Linking, Dialog, environment, update status, native
-module replies and events (one queue, in the order they were posted), HTTP completions
-(in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
+module replies and events (one queue, in the order they were posted), notification
+replies, notification clicks, HTTP completions (in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. A request whose session takes no more
@@ -597,7 +597,9 @@ reaches the disk is [storage.md](storage.md).
 
 Host interface 9 is host interface 8 plus one immutable member, `dialog`, which shows an
 open or save panel (DLG-1). Host interface 9 is shared by open and save dialogs, file
-access and notifications: the members those features add land under the same number.
+access and notifications: the members those features add land under the same number, so
+version 9 also has `notifications` and `listenNotifications`
+([Notifications](#notifications-host-interface-9)).
 A runner older than 9 has no `dialog` member, so the `dekto` facade feature-detects it
 and rejects `unavailable` when it is missing.
 
@@ -681,6 +683,98 @@ lets through completes `unavailable`. A runner that shows no panel completes eve
 request `unavailable` at once. Each runner session brings its own file handle table to
 its window (`dekto_gpui::Session::files`), which its picks are admitted to. The wire is
 unchanged: a dialog emits no batch, op or event.
+
+### Notifications (host interface 9)
+
+Host interface 9 also has two immutable members for system notifications (NTF-1). A
+runner older than 9 has neither, so the `dekto` facade feature-detects them.
+
+```ts
+notifications(request:
+  | { op: "listen" }
+  | { op: "get_permission" }
+  | { op: "request_permission" }
+  | { op: "post"; title: string; subtitle?: string; body?: string; id?: string; data?: string; sound?: boolean }
+): Promise<undefined | NotificationPermission | string>;
+listenNotifications(listener: (response: { id: string; data: string | null }) => void): void;
+```
+
+`listen` installs native's notification centre, so clicks reach this process, and
+resolves `undefined`. `get_permission` and `request_permission` resolve the permission's
+name, `"granted"`, `"denied"`, `"undetermined"` or `"unavailable"`
+(`dekto_core::NotificationPermission`). A post resolves the id the system accepted it
+under: the request's `id`, or one native made. Notifications are app-wide, so a request
+names no root.
+
+**Admission** throws synchronously, with the services' own enumerable `code`, before any
+member of the request is read: `not_ready` before `acknowledge`, `reentrant` while a
+request (any service's, or an acknowledgement) is being decoded, `stopped` once the
+session has stopped or its interrupt is raised, `busy` while
+`MAX_PENDING_NOTIFICATION_REQUESTS` (8) calls are in flight, and `token_exhausted` when the
+session's call tokens, which never wrap, are used up. A call is in flight from admission
+until JS takes its reply, so a completion still waiting for JS holds its slot.
+
+**Decoding** follows the services' rules, as dialogs do. A proxy, an array, a function or
+a primitive (a missing request included) is `invalid_argument` before any trap or getter
+runs. The own keys, symbols and non-enumerable keys included, must be exactly those of
+one op: `op` alone for `listen`, `get_permission` and `request_permission`; `op` and
+`title`, with optional `subtitle`, `body`, `id`, `data` and `sound`, for `post`. An
+unknown key, a missing `title`, a post key on another op, or an optional key whose value
+is `undefined` is `invalid_argument`. Members are read once with `[[Get]]`, `op` first and
+then `title`, `subtitle`, `body`, `id`, `data`, `sound`, so a getter runs once; one that
+throws makes the request `invalid_argument` and its own exception is discarded. `op` is
+one of the four names. The texts are strings and `sound` a boolean (absent is `false`).
+Every string must be well formed; its UTF-16 length is checked against its field's cap
+before it is converted, and its exact UTF-8 length after. The caps and rules are
+`dekto_core::NotificationField`'s: `title` 1 to 1,024 bytes and `subtitle` at most 1,024
+bytes, both without a C0 control; `body` at most 4,096 bytes, without a C0 control other
+than line feed and tab; `id` 1 to 256 bytes without a C0 control; `data` at most 4,096
+bytes without NUL. Over a cap is `too_large`, any other rule `invalid_argument`. A refused
+request reserves nothing and the session goes on; heap exhaustion while decoding stops
+it, as for every service.
+
+**Submission.** An admitted call stores its Promise resolvers under its token, then the
+engine emits `Output::NotificationRequest { command, reply }` through the output sink,
+synchronously, in admission order. `command` is the validated
+`dekto_core::NotificationCommand`. `reply` (`dekto_js::NotificationReply`) is an owned
+endpoint any thread completes once, without waiting for JS, and which wakes JS itself.
+`complete` checks the result against the call's op (`NotificationResult::validate`): a
+result of another op (`Kind`) or a posted id over 256 bytes (`TooLarge`) is returned to
+the completer as a `HostApiReplyError`, and JS sees the call rejected
+`notification_failed`. A reply dropped uncompleted rejects `notification_failed` too, so a
+lost endpoint never leaves JS waiting or holds a slot for good. Rate limits and the
+native policy are checked natively, when the command runs, never at admission.
+
+**Settlement** happens in a later native turn, after the current task and its microtasks,
+in the order replies were completed. A call's resolvers are released before its Promise
+settles, so a reaction can call again. A service error rejects with an `Error` whose
+`message` and `code` are own enumerable data properties, built as every service's (the
+rquickjs `message` setter caveat included): `unavailable` (no notification centre here, or
+the native policy is off), `not_allowed` (a post without permission, or the system's own
+refusal), `notification_failed` (another system failure), `rate_limited`, `submission`
+and the other catalogue codes.
+
+**Clicks.** `dekto_js::Handle::notification_responses` gives a runtime's
+`NotificationResponses`, through which native posts each click as a bounded
+`dekto_core::NotificationResponse`. `post` never waits for JS: it holds the queue's lock
+only to check the cap and push, then wakes JS. It refuses with
+`NotificationResponseError::Full` while the session holds
+`MAX_QUEUED_NOTIFICATION_RESPONSES` (16) clicks JS has not taken, and with `NoSession`
+once the runtime has stopped (a fatal, a shutdown or the end of its run); a refused click
+is dropped. Each native turn that picks notification clicks takes one, oldest first, and
+JS calls the one listener `listenNotifications` set with `{ id, data }` as own data,
+`data` `null` when the notification carried none. `listenNotifications` replaces one
+callback, owned by the facade module, and a non-function throws `TypeError` and keeps the
+previous one. A click taken while no listener is set is dropped, so an app that never
+listens cannot fill the queue. A throwing listener follows the ordinary task exception
+policy.
+
+Fatal, shutdown and heap exhaustion clear the resolvers and close both queues without
+running JS: replies completed later, or not yet taken, and queued clicks are dropped.
+
+A runner without a notification centre completes every call `unavailable` at once; that
+is the answer of the `dekto-runner` session until its notification centre is wired. The
+wire is unchanged: a notification emits no batch, op or event.
 
 ## Heap exhaustion
 

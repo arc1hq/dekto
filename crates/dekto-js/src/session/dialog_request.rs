@@ -21,7 +21,7 @@ use dekto_core::files::{
 };
 use rquickjs::{Atom, Ctx, Filter, Object, Persistent, Value};
 
-use super::{ServiceKeys, service_string};
+use super::{ServiceKeys, read, read_if, service_string};
 
 /// The longest op name, `"open"` and `"save"`, in UTF-8 bytes. A longer string names no
 /// op.
@@ -224,25 +224,6 @@ fn present(object: &Object<'_>, keys: &ServiceKeys) -> Result<Present, HostApiEr
         };
     }
     Ok(Present(present))
-}
-
-fn read<'js>(
-    object: &Object<'js>,
-    key: &Persistent<Atom<'static>>,
-) -> Result<Value<'js>, HostApiError> {
-    key.clone()
-        .restore(object.ctx())
-        .and_then(|atom| object.get(atom))
-        .map_err(|_| invalid())
-}
-
-/// Reads `key` only when the request has it, so an absent optional runs no getter.
-fn read_if<'js>(
-    object: &Object<'js>,
-    key: &Persistent<Atom<'static>>,
-    present: bool,
-) -> Result<Option<Value<'js>>, HostApiError> {
-    present.then(|| read(object, key)).transpose()
 }
 
 /// A root is any integer below `FIRST_NODE_ID`: the startup root or a window root.

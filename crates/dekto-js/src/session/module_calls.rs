@@ -72,23 +72,30 @@ impl CallError {
     }
 }
 
-/// The Promise resolvers of the calls in flight, keyed by token; they never leave the JS
-/// thread. A call is in flight from admission until JS takes its reply, so the count here
-/// is what [`MAX_PENDING_CALLS`] bounds.
-#[derive(Default)]
-pub(super) struct CallResolvers(std::cell::RefCell<HashMap<CallId, PromiseResolvers>>);
+/// The Promise resolvers of the calls in flight, keyed by token `K`; they never leave the
+/// JS thread. A call is in flight from admission until JS takes its reply, so the count
+/// here is what [`MAX_PENDING_CALLS`] bounds for module calls, and
+/// [`MAX_PENDING_NOTIFICATION_REQUESTS`](dekto_core::MAX_PENDING_NOTIFICATION_REQUESTS)
+/// for notification calls.
+pub(super) struct CallResolvers<K>(std::cell::RefCell<HashMap<K, PromiseResolvers>>);
 
-impl CallResolvers {
-    fn len(&self) -> usize {
+impl<K> Default for CallResolvers<K> {
+    fn default() -> Self {
+        Self(std::cell::RefCell::default())
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> CallResolvers<K> {
+    pub(super) fn len(&self) -> usize {
         self.0.borrow().len()
     }
 
-    fn insert(&self, id: CallId, resolvers: PromiseResolvers) {
+    pub(super) fn insert(&self, id: K, resolvers: PromiseResolvers) {
         let previous = self.0.borrow_mut().insert(id, resolvers);
         debug_assert!(previous.is_none(), "tokens are never reused");
     }
 
-    fn remove(&self, id: CallId) -> Option<PromiseResolvers> {
+    pub(super) fn remove(&self, id: K) -> Option<PromiseResolvers> {
         self.0.borrow_mut().remove(&id)
     }
 

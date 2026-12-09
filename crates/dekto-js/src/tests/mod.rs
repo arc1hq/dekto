@@ -402,6 +402,7 @@ mod memory;
 mod menu_limits;
 mod module_events;
 mod modules;
+mod notifications;
 mod outline_heap;
 mod regression;
 mod shadows;
