@@ -259,6 +259,8 @@ mod file_dialog;
 #[cfg(target_os = "macos")]
 #[path = "file_dialog/macos/tests.rs"]
 mod file_dialog_macos;
+#[path = "file_dialog/window_tests.rs"]
+mod file_dialog_windows;
 
 #[path = "notifications/tests.rs"]
 mod notifications;

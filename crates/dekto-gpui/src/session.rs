@@ -779,7 +779,8 @@ impl Held {
     /// Shows the session with its first commit, or without one when it opens an alert or
     /// a file panel or says it stopped, when it takes no more work (its channel closed,
     /// the window's end began) or after [`HOLD`]. Host requests before that run at once;
-    /// they need no surface.
+    /// they need no surface. A file panel request of a JS session that stopped is
+    /// refused without showing it.
     async fn until_shown(mut self, commands: &Commands, cx: &mut AsyncApp) {
         let executor = cx.background_executor().clone();
         let deadline = executor.now() + HOLD;
@@ -807,6 +808,12 @@ impl Held {
                     (pending.complete)(result);
                 }
                 Some(Command::Notification(pending)) => commands.notification(pending, cx),
+                // A failed session reaches nothing: its request is refused as the shown
+                // session would refuse it, and the previous session's frame stays.
+                Some(Command::Dialog(pending)) if pending.stopped.load(Ordering::Acquire) => {
+                    let refusal = commands.host_request(|| Err(HostApiError::Stopped));
+                    (pending.complete)(refusal);
+                }
                 Some(Command::Commit(batch)) => {
                     let result = cx.update(|cx| {
                         let result = self.show(commands, Some(batch), cx);

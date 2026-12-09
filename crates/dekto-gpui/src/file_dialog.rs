@@ -4,17 +4,19 @@
 //!
 //! A panel is the session's one native sheet, so the alert controller presents it
 //! ([`crate::prompt::Controller::open_dialog`]) and its quit, window-closure and
-//! replacement teardown end it as they end an alert. This version shows panels on the
-//! main window only; a request for an open secondary window completes `unavailable`.
+//! replacement teardown end it as they end an alert. A panel is a sheet on the window
+//! that draws the request's root: the main window or a window the session opened beside
+//! it ([`Target`]), whose closure resolves the panel `window_closed` and ends its sheet.
 //! The production [`Panel`] is `AppKit`'s open and save panel on macOS (`macos`) and
 //! completes `unavailable` on every other platform.
 
+use crate::application::Surface;
 use crate::session_core::SessionCore;
 use dekto_core::{
     HostApiError, NodeId,
     files::{DialogKind, DialogRequest, DialogResult, EntryKind, Grants, PickedEntry},
 };
-use gpui::{AsyncApp, Window};
+use gpui::{AsyncApp, Window, WindowHandle};
 use std::{
     future::Future,
     pin::Pin,
@@ -116,13 +118,13 @@ pub(crate) fn native() -> Rc<dyn Panel> {
 /// Checks a queued request against its session before any panel: the JS session has
 /// not stopped and the native one has not failed (`stopped`), the request passes its
 /// own validation, the packager allows dialogs (`permission_denied`), and its root is
-/// the main window's. An open secondary window's root is `unavailable` in this version;
-/// any other root `window_closed`.
+/// drawn by an open window of the session: the window the panel is a sheet on. Any
+/// other root completes `window_closed`.
 pub(crate) fn admit(
     core: &SessionCore,
     request: &DialogRequest,
     stopped: &AtomicBool,
-) -> Result<(), HostApiError> {
+) -> Result<Target, HostApiError> {
     if core.failed || stopped.load(Ordering::Acquire) {
         return Err(HostApiError::Stopped);
     }
@@ -133,13 +135,23 @@ pub(crate) fn admit(
     target(core, request.root)
 }
 
-fn target(core: &SessionCore, root: NodeId) -> Result<(), HostApiError> {
+/// The window a panel is a sheet on.
+pub(crate) enum Target {
+    /// The session's main window, whose controller shows the panel.
+    Main,
+    /// A window the session opened beside its main window, open when the request was
+    /// admitted.
+    Beside(WindowHandle<Surface>),
+}
+
+fn target(core: &SessionCore, root: NodeId) -> Result<Target, HostApiError> {
     if root == core.root {
-        Ok(())
-    } else if core.windows.surface(root).is_some() {
-        Err(HostApiError::Unavailable)
+        Ok(Target::Main)
     } else {
-        Err(HostApiError::WindowClosed)
+        core.windows
+            .window(root)
+            .map(Target::Beside)
+            .ok_or(HostApiError::WindowClosed)
     }
 }
 

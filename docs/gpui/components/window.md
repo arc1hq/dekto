@@ -500,7 +500,10 @@ one `Tree`, so a commit across windows is one `Tree::apply`. Each window has its
 
 The main window is special in three ways: its close quits the app
 (`application::close_on_window_exit` filters on its window), the app's native alerts are
-sheets on it, and custom menu commands post `menu_select` on its root. Standard window
+sheets on it, and custom menu commands post `menu_select` on its root. A file panel is a
+sheet on the window that draws its request's root, a window beside the main one included;
+closing that window resolves the panel `window_closed` and ends its sheet
+([file dialog](file-dialog.md#window-close-quit-and-replacement)). Standard window
 menu items (Close Window, Minimize, Zoom, the Edit items) go to the key window's own
 `Surface`, as GPUI sends menu actions to the key window; About opens the session's alert
 on the main window.
@@ -673,8 +676,12 @@ windows; that is an on-screen check.
 - **Failed session redraw.** A session that failed but has not stopped does not redraw
   the windows beside the main one, so a `closable: false` window's close button stays off
   until the window draws again.
-- **Alert.** The session's alert is a sheet on the main window, and while it is up Close
-  Window is withdrawn in every window.
+- **Alert.** The session's alert is a sheet on the main window, and while it or a file
+  panel on any window is up Close Window is withdrawn in every window. A window draws
+  again when a sheet on it comes or goes (the main window also when a panel elsewhere
+  ends); another window keeps its last frame's Close Window state until it next draws.
+  Chosen while a sheet is up, the item does nothing: its listener reads `sheet_open`
+  again.
 - **Selection colours.** A forced appearance re-resolves the main window's selection
   colours at once (`appearance::apply`); a window beside it re-resolves its own on its
   platform appearance notice, which macOS sends after `NSApplication.appearance` changes

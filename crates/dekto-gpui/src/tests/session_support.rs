@@ -72,6 +72,8 @@ pub(crate) struct Call {
 #[derive(Clone, Default)]
 pub(crate) struct RecordingPanel {
     pub(crate) shown: Rc<RefCell<Vec<dekto_core::files::DialogKind>>>,
+    /// The window each panel was prepared on, in order.
+    pub(crate) windows: Rc<RefCell<Vec<gpui::AnyWindowHandle>>>,
     answers: Rc<RefCell<Vec<async_channel::Sender<Outcome>>>>,
     pub(crate) log: Log,
 }
@@ -103,6 +105,7 @@ impl RecordingPanel {
 impl Panel for RecordingPanel {
     fn prepare(&self, window: &mut gpui::Window) -> Prepared {
         let target = window.window_handle();
+        self.windows.borrow_mut().push(target);
         let (shown, answers, log) = (self.shown.clone(), self.answers.clone(), self.log.clone());
         let ended = self.log.clone();
         Prepared {

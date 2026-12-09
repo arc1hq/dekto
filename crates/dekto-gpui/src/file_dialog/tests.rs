@@ -2,7 +2,8 @@
 //! the session's one native sheet refuses a panel while an alert or About is up and the
 //! reverse, a panel is shown from a task outside every update, its answer becomes
 //! handles with the rights DLG-1 gives their origin, and quit, window closure and
-//! replacement resolve it `window_closed` and end its sheet.
+//! replacement resolve it `window_closed` and end its sheet. Panels on the windows a
+//! session opens beside its main one are in `window_tests.rs`.
 use super::session_support::{RecordingPanel, Stage, first_batch};
 use super::*;
 use crate::file_dialog::{Outcome, Pending, resolve};
@@ -16,12 +17,12 @@ use gpui::WindowHandle;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
-type Results = Arc<Mutex<Vec<Result<DialogResult, HostApiError>>>>;
+pub(super) type Results = Arc<Mutex<Vec<Result<DialogResult, HostApiError>>>>;
 
 /// A host node's identity.
 const NODE: u64 = 65_536;
 
-fn open_dialog(multiple: bool, writable: bool) -> DialogKind {
+pub(super) fn open_dialog(multiple: bool, writable: bool) -> DialogKind {
     DialogKind::Open(OpenDialog {
         choose: Choose::Files,
         multiple,
@@ -32,7 +33,7 @@ fn open_dialog(multiple: bool, writable: bool) -> DialogKind {
     })
 }
 
-fn save_dialog() -> DialogKind {
+pub(super) fn save_dialog() -> DialogKind {
     DialogKind::Save(SaveDialog {
         default_name: Some("Untitled.txt".into()),
         types: vec!["txt".into()],
@@ -41,11 +42,11 @@ fn save_dialog() -> DialogKind {
     })
 }
 
-fn on_main(kind: DialogKind) -> DialogRequest {
+pub(super) fn on_main(kind: DialogKind) -> DialogRequest {
     DialogRequest { root: id(0), kind }
 }
 
-fn file(path: &str) -> PickedEntry {
+pub(super) fn file(path: &str) -> PickedEntry {
     PickedEntry {
         path: PathBuf::from(path),
         kind: EntryKind::File,
@@ -60,7 +61,7 @@ fn folder(path: &str) -> PickedEntry {
 }
 
 /// A queued request whose completion lands in `results`, with its JS session running.
-fn pending(request: DialogRequest, results: &Results) -> Pending {
+pub(super) fn pending(request: DialogRequest, results: &Results) -> Pending {
     stopped_pending(request, results, false)
 }
 
@@ -73,7 +74,7 @@ fn stopped_pending(request: DialogRequest, results: &Results, stopped: bool) -> 
     }
 }
 
-fn taken(results: &Results) -> Vec<Result<DialogResult, HostApiError>> {
+pub(super) fn taken(results: &Results) -> Vec<Result<DialogResult, HostApiError>> {
     std::mem::take(&mut *results.lock().unwrap())
 }
 
@@ -527,7 +528,7 @@ fn closing_the_window_without_a_quit_resolves_the_panel(cx: &mut TestAppContext)
     assert_eq!(*shown.log.borrow(), ["show panel"]);
 }
 
-fn dialog(stage: &Stage, request: DialogRequest, results: &Results) {
+pub(super) fn dialog(stage: &Stage, request: DialogRequest, results: &Results) {
     let results = results.clone();
     stage
         .handle()
@@ -548,18 +549,14 @@ fn a_panel_request_waits_for_the_commits_before_it() -> TestResult {
     stage
         .handle()
         .submit(batch(super::windows::second_window()))?;
-    // Behind the commit that opened the window it names: secondary windows show no
-    // panel in this version.
+    // Behind the commit that opened the window it names, so it finds that window open.
     dialog(&stage, second(), &results);
     stage.park();
-    assert_eq!(
-        taken(&results),
-        [
-            Err(HostApiError::WindowClosed),
-            Err(HostApiError::Unavailable)
-        ]
-    );
-    assert!(stage.shared.panel.shown.borrow().is_empty());
+    assert_eq!(taken(&results), [Err(HostApiError::WindowClosed)]);
+    assert_eq!(*stage.shared.panel.shown.borrow(), [save_dialog()]);
+    assert!(stage.shared.panel.answer(0, Outcome::Cancelled));
+    stage.park();
+    assert_eq!(taken(&results), [Ok(DialogResult::Cancelled)]);
     Ok(())
 }
 
@@ -604,6 +601,48 @@ fn a_panel_request_shows_a_held_session_first() -> TestResult {
     assert!(stage.shared.panel.answer(0, Outcome::Cancelled));
     stage.park();
     assert_eq!(taken(&results), [Ok(DialogResult::Cancelled)]);
+    Ok(())
+}
+
+#[test]
+fn a_panel_request_of_a_stopped_session_is_refused_and_leaves_the_held_frame() -> TestResult {
+    let mut stage = Stage::open()?;
+    stage.commit(first_batch().ops);
+    stage.replace();
+    let results = Results::default();
+    let pushed = results.clone();
+    stage.handle().dialog(
+        on_main(open_dialog(false, false)),
+        Arc::new(AtomicBool::new(true)),
+        move |result| pushed.lock().unwrap().push(result),
+    );
+    stage.park();
+    assert_eq!(taken(&results), [Err(HostApiError::Stopped)]);
+    // The window still shows the previous session's last frame, not the empty one of a
+    // session that failed before its first commit.
+    assert!(stage.held().is_some());
+    assert!(stage.shared.panel.shown.borrow().is_empty());
+    stage.commit(first_batch().ops);
+    assert!(stage.held().is_none());
+    Ok(())
+}
+
+#[test]
+fn a_held_stopped_session_s_panel_request_answers_window_closed_once_the_window_went() -> TestResult
+{
+    let mut stage = Stage::open()?;
+    stage.commit(first_batch().ops);
+    stage.replace();
+    let results = Results::default();
+    let pushed = results.clone();
+    stage.handle().dialog(
+        on_main(open_dialog(false, false)),
+        Arc::new(AtomicBool::new(true)),
+        move |result| pushed.lock().unwrap().push(result),
+    );
+    // Queued before the window closed, taken after: as a shown session would answer.
+    stage.close_window();
+    assert_eq!(taken(&results), [Err(HostApiError::WindowClosed)]);
     Ok(())
 }
 

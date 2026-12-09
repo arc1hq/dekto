@@ -29,7 +29,7 @@ use dekto_core::{
 };
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Entity, Pixels, Point, Size, WeakEntity,
-    Window, WindowOptions, point, px, size,
+    Window, WindowHandle, WindowOptions, point, px, size,
 };
 
 /// How far a new window's origin moves from the key window's, in points on each axis:
@@ -133,6 +133,16 @@ impl SessionWindows {
             .iter()
             .find(|window| window.root == root)
             .and_then(|window| window.surface.upgrade())
+    }
+
+    /// The platform window that draws `root`, while its surface lives: where a file panel
+    /// for `root` is a sheet. `None` for a root no open window draws.
+    pub(crate) fn window(&self, root: NodeId) -> Option<WindowHandle<Surface>> {
+        let open = self.open.iter().find(|window| window.root == root)?;
+        open.surface.upgrade()?;
+        // Every window here was opened with a `Surface` root (`Build`), so this is the
+        // same root-type check `WindowHandle::update` makes on each call.
+        open.window.downcast()
     }
 
     /// Whether no commit's window work waits for [`settle`].

@@ -8,10 +8,11 @@ controller, `prompt::Controller::open_dialog`. The command queue is
 `dekto_gpui::transport` (`Handle::dialog`, `Command::Dialog`). Requests, results, limits
 and the handle table are `dekto_core::files`.
 
-This version shows panels on the **main window only**. On macOS the platform panel is
-AppKit's `NSOpenPanel` or `NSSavePanel` as a sheet ([AppKit panels](#appkit-panels)); on
-every other platform it shows none, and every request that reaches it completes
-`unavailable`. Panels on windows the bundle opens beside the main one come in dlg-6.
+A panel is a sheet on the window that draws the request's root: the main window, or a
+window the bundle opened beside it ([several windows](window.md#several-windows)). On
+macOS the platform panel is AppKit's `NSOpenPanel` or `NSSavePanel` as a sheet
+([AppKit panels](#appkit-panels)); on every other platform it shows none, and every
+request that reaches it completes `unavailable`.
 
 ## Ordering
 
@@ -22,21 +23,24 @@ finds that window open. `Handle::dialog` never blocks: a full queue completes
 `submission`, and a closed one `window_closed` once the window is going and `stopped`
 otherwise, as clipboard work does. While a replacing session waits for its first commit,
 a panel request shows the session first, as an alert does
-([window](window.md#session-replacement)). A replaced session's queued requests complete
-`stopped`.
+([window](window.md#session-replacement)); a request whose JS session already stopped
+completes `stopped` (or `window_closed` once the window is going) without showing it, so
+the window keeps the previous session's last frame. A replaced session's queued requests
+complete `stopped`.
 
 ## Checks before a panel
 
 In order, a request completes at once, without a panel, with:
 
-1. `window_closed` once the window closed or the controller was torn down for a quit;
+1. `window_closed` once the main window closed or the controller was torn down for a
+   quit;
 2. `stopped` when its JS session stopped or its native session failed;
 3. the request's own validation error (`dekto_core::files::DialogRequest::validate`):
    native checks again what dekto-js checked;
 4. `permission_denied` without the packager's `file_dialogs` grant
    (`HostApiPolicy::file_dialogs`, on by default);
-5. `unavailable` for the root of an open window beside the main one, and
-   `window_closed` for any other root that is not the main window's;
+5. `window_closed` for a root that neither the main window nor an open window beside it
+   draws (`SessionCore::windows`); the window that draws it is the panel's;
 6. `busy` while the session's alert, About sheet or another panel is up.
 
 ## One native sheet per session
@@ -50,9 +54,9 @@ ends the sheet that is up.
 
 ## Showing a panel
 
-The controller accepts the request, sets `sheet_open`, takes the window's input as for an
-alert (tooltip hidden, held press and reorder drag cancelled), and asks the `Panel` seam
-to prepare inside the window's update: the seam finds what it needs there (on macOS the
+The controller accepts the request, sets `sheet_open`, takes the panel's window's input as
+for an alert (tooltip hidden, held press and reorder drag cancelled), and asks the `Panel`
+seam to prepare inside that window's update: the seam finds what it needs there (on macOS the
 `NSWindow`) and the work that ends its sheet, and shows nothing. The panel is
 shown by `Prepared::begin` in a later main-thread task, outside every GPUI update,
 because AppKit may call GPUI's window callbacks back from inside
@@ -142,7 +146,19 @@ A panel is the controller's sheet, so the alert's teardown ends it
 resolve the pending request `window_closed` at once, end the panel's sheet in a later
 main-thread task and only then quit. Replacing the session retires its controller: the
 pending request resolves `window_closed`, after the window's update, and the next
-session's controller ends the sheet. Nothing is admitted for a request resolved this way.
+session's controller ends the sheet, also when the panel was on a window beside the main
+one, which the replacement removes. Nothing is admitted for a request resolved this way.
+
+The controller's one window-closed observer also watches the window a panel is on. When
+that window beside the main one closes (a commit's `close_window`, or the platform), the
+pending request resolves `window_closed` at once and its sheet joins the sheets a
+replaced session left (`Controller::end_inherited`): a later main-thread task ends it,
+unless a quit or a replacement that comes first ends or passes it on. AppKit keeps a sheet
+attached to a window GPUI already removed, so the sheet is ended through the `NSWindow`
+retained when the panel was prepared. The controller is not closed: the next request
+shows its panel as usual. Another window's closure leaves the panel up. The person cannot
+close the panel's window while the sheet is attached: AppKit disables its close button,
+and `sheet_open` withdraws Close Window in every window of the session.
 
 ## Testing
 
@@ -151,8 +167,11 @@ session's controller ends the sheet. Nothing is admitted for a request resolved 
 its answer to the test and logs "show panel" and "end panel" beside the runner's quit.
 It panics if a panel is shown inside an app update. The session tests use the production
 process wiring (`Stage`) for ordering, the sheet gate, held sessions and replacement;
-`headless::Headless` runs the platform panel, which answers `unavailable` on GPUI's test
-window. The pure admission, `file_dialog::resolve`, is tested without a window.
+`file_dialog/window_tests.rs` uses it for panels on windows beside the main one, and the
+`RecordingPanel` records the window each panel was prepared on. `headless::Headless`
+runs the platform panel, which answers `unavailable` on GPUI's test window, so it shows
+only a panel's side effects there, such as the tooltip of its window dismissed;
+`headless::Sessions` shows no panel through a seam, so replacement uses `Stage`. The pure admission, `file_dialog::resolve`, is tested without a window.
 
 The AppKit panel's rules are plain functions in `file_dialog/macos.rs` (`open_settings`,
 `save_settings`, `answered`, `opened`, `saved`, `undoubled`, `content_types`), tested in

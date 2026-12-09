@@ -10,6 +10,10 @@
 //! or duplicate answer is a no-op. A panel's answer is awaited by a task its request
 //! owns, so taking the request for any reason also ends the wait for its answer.
 //!
+//! A panel is a sheet on the window that draws its request's root, which may be a window
+//! the session opened beside the main one; that window's closure resolves the panel
+//! `window_closed` and ends its sheet, and the controller goes on.
+//!
 //! `AppKit` neither terminates the app nor lets a closed window go while a sheet is
 //! attached, so every runner quit goes through [`Controller::tear_down`] first: it
 //! resolves the pending alert or panel and then ends the native sheet itself. A sheet belongs to
@@ -17,12 +21,12 @@
 //! next session's controller ([`Controller::retire`], [`Controller::end_inherited`]).
 
 use crate::application::Surface;
-use crate::file_dialog::{self, Outcome, Prepared};
+use crate::file_dialog::{self, Outcome, Prepared, Target};
 use dekto_core::{
     AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId, AlertResult,
     AlertServiceError, HostApiError, NodeId, files::DialogKind,
 };
-use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle};
+use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle, WindowId};
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
 /// Receives one completion; called with no controller borrow or entity lease held.
@@ -149,6 +153,8 @@ struct Pending {
 struct Dialog {
     kind: DialogKind,
     complete: file_dialog::Completion,
+    /// The window the panel is a sheet on.
+    window: WindowHandle<Surface>,
     /// Owns the panel's showing and the wait for its answer; dropping it cancels both,
     /// so a running wait always belongs to the pending request.
     wait: Option<gpui::Task<()>>,
@@ -164,14 +170,16 @@ struct State {
     /// a pending request that window closure finished, because `AppKit` keeps the sheet
     /// attached to a closed window and then will not terminate.
     sheet: Option<EndSheet>,
-    /// Sheets replaced sessions left attached, each ended once by whichever comes first:
-    /// their own task, a teardown or a later controller that inherits them in turn.
+    /// Sheets left to end: those replaced sessions left attached and that of a panel
+    /// whose window closed. Each is ended once by whichever comes first: its own task, a
+    /// teardown or a later controller that inherits it in turn.
     inherited: Vec<EndSheet>,
     /// Set once by the window-closed observer, by teardown or by retirement; later
     /// requests resolve `window_closed` without presenting.
     closed: bool,
-    /// Watches for the window's closure. Its callback holds the controller: retirement
-    /// breaks that cycle, and the app's end does otherwise.
+    /// Watches for the closure of the main window and of the window a panel is on. Its
+    /// callback holds the controller: retirement breaks that cycle, and the app's end
+    /// does otherwise.
     closure: Option<gpui::Subscription>,
 }
 
@@ -235,8 +243,9 @@ impl Controller {
     }
 
     /// A controller for `window`, whose registered native root is `root`, showing file
-    /// panels through `panel`. Observes the window's closure so a pending alert or panel
-    /// resolves `window_closed` without waiting for the platform.
+    /// panels through `panel`. Observes the window's closure, and that of the window a
+    /// panel is on, so a pending alert or panel resolves `window_closed` without waiting
+    /// for the platform.
     pub(crate) fn install_with(
         cx: &App,
         window: WindowHandle<Surface>,
@@ -282,6 +291,8 @@ impl Controller {
             if closed == id {
                 observer.window_closed();
                 observer.notify(cx);
+            } else {
+                observer.target_closed(closed, cx);
             }
         });
         controller.state.borrow_mut().closure = Some(closure);
@@ -328,13 +339,14 @@ impl Controller {
         self.present(Some(id), spec, cx);
     }
 
-    /// Shows the open or save panel `pending` asks for, as a sheet on the main window,
-    /// or completes it at once when it cannot be shown: `window_closed` once the window
-    /// closed or the controller was torn down, each refusal of [`file_dialog::admit`],
-    /// then `busy` while an alert, About or another panel is up. The panel is shown from
-    /// a later main-thread task, outside every GPUI update; its answer is admitted to
-    /// the session's file handles ([`file_dialog::resolve`]) only while the request is
-    /// still pending, the window open and the session running (`stopped` otherwise).
+    /// Shows the open or save panel `pending` asks for, as a sheet on the window that
+    /// draws its root ([`Target`]), or completes it at once when it cannot be shown:
+    /// `window_closed` once the main window closed or the controller was torn down, each
+    /// refusal of [`file_dialog::admit`], then `busy` while an alert, About or another
+    /// panel is up. The panel is shown from a later main-thread task, outside every GPUI
+    /// update; its answer is admitted to the session's file handles
+    /// ([`file_dialog::resolve`]) only while the request is still pending, its window
+    /// and the main window open and the session running (`stopped` otherwise).
     pub(crate) fn open_dialog(&self, pending: file_dialog::Pending, cx: &mut App) {
         let file_dialog::Pending {
             request,
@@ -350,21 +362,27 @@ impl Controller {
                     file_dialog::admit(surface.core.read(cx), &request, &stopped)
                 })
         };
-        let refusal = admitted
-            .err()
-            .or_else(|| self.state.borrow().sheet_up().then_some(HostApiError::Busy));
-        if let Some(refusal) = refusal {
-            complete(Err(refusal));
-            return;
-        }
+        let target = match admitted {
+            Ok(_) if self.state.borrow().sheet_up() => Err(HostApiError::Busy),
+            admitted => admitted,
+        };
+        let window = match target {
+            Ok(Target::Main) => self.window,
+            Ok(Target::Beside(window)) => window,
+            Err(refusal) => {
+                complete(Err(refusal));
+                return;
+            }
+        };
         self.state.borrow_mut().dialog = Some(Dialog {
             kind: request.kind.clone(),
             complete,
+            window,
             wait: None,
         });
         self.sheet_open.set(true);
         let panel = self.panel.clone();
-        let prepared = self.window.update(cx, |surface, window, cx| {
+        let prepared = window.update(cx, |surface, window, cx| {
             sheet_takes_input(surface, cx);
             panel.prepare(window)
         });
@@ -390,7 +408,13 @@ impl Controller {
             let answered = controller.state.borrow_mut().sheet.take();
             drop(answered);
             cx.update(|cx| controller.answer_dialog(outcome, cx));
-            cx.update(|cx| controller.notify(cx));
+            cx.update(|cx| {
+                controller.notify(cx);
+                // The window beside the main one draws its gated items again too.
+                if window != controller.window {
+                    let _ = window.update(cx, |_, _, cx| cx.notify());
+                }
+            });
         });
         // Nothing ran between taking the request and here, so it is still pending; were
         // it not, the dropped wait would never be polled.
@@ -646,14 +670,15 @@ impl Controller {
         self.state.borrow().closed
     }
 
-    /// Takes over the sheets a replaced session left attached and ends them in a later
-    /// main-thread task, outside every GPUI update. A teardown that comes first ends them
-    /// instead.
+    /// Takes over `sheets` and ends them in a later main-thread task, outside every GPUI
+    /// update: the sheets a replaced session left attached, or the sheet of a panel whose
+    /// window closed. A teardown that comes first ends them instead, and a retirement
+    /// hands them to the next controller.
     pub(crate) fn end_inherited(&self, sheets: Vec<EndSheet>, cx: &App) {
         if sheets.is_empty() {
             return;
         }
-        self.state.borrow_mut().inherited = sheets;
+        self.state.borrow_mut().inherited.extend(sheets);
         let state = Rc::downgrade(&self.state);
         cx.spawn(async move |_| {
             let Some(state) = state.upgrade() else {
@@ -665,6 +690,29 @@ impl Controller {
             }
         })
         .detach();
+    }
+
+    /// Resolves the pending panel `window_closed` when `closed` is the window beside the
+    /// main one it is a sheet on, and ends that sheet as a replaced session's sheet is
+    /// ended ([`Controller::end_inherited`]): `AppKit` keeps it attached to the closed
+    /// window. Later requests are still taken.
+    fn target_closed(&self, closed: WindowId, cx: &mut App) {
+        let sheet = {
+            let mut state = self.state.borrow_mut();
+            let on_closed = state
+                .dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.window.window_id() == closed);
+            if !on_closed {
+                return;
+            }
+            // While a panel is pending no other sheet is presented, so the slot holds
+            // its sheet, if the platform attached one.
+            state.sheet.take()
+        };
+        self.close_pending_dialog();
+        self.end_inherited(sheet.into_iter().collect(), cx);
+        self.notify(cx);
     }
 
     fn window_closed(&self) {
