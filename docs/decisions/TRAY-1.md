@@ -101,6 +101,9 @@ has nothing for status items, so native has to build them itself.
     has the `quit` role it appends "Quit _App_" to the first item's menu;
   - an alert or a file dialog whose target is the hidden main window shows the window
     and activates the app first;
+  - a notification click activates the app as it does in any app, and Dekto changes no
+    window: JS decides, for example by mounting a `<Window>`. No JS API shows the hidden
+    main window in v1;
   - `dekto dev` keeps the mode; the error screen does not show itself, and the fallback
     item's Open shows it;
   - a stopped app shows the stopped menu only, and Open shows the window with its stop
@@ -133,7 +136,7 @@ has nothing for status items, so native has to build them itself.
   `StatusRole`, `Op::StatusItems`, `Reason::StatusItems`, `ChangeSet::status_items` and
   `Tree::status_items`. Validation is one iterative walk, linear in the entries.
 - An app without `<StatusItem>` sends the same bytes as before.
-- dekto-gpui gains a third module allowed `unsafe_code`, for the AppKit status item,
+- dekto-gpui gains one more module allowed `unsafe_code`, for the AppKit status item,
   menu target and image building. All AppKit calls stay in dekto-gpui, on the main
   thread.
 - On Linux and Windows the declaration decodes, validates and is retained, and nothing

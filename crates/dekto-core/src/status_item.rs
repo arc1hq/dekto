@@ -38,8 +38,8 @@ pub const MAX_STATUS_SYMBOL_BYTES: usize = 64;
 pub const MAX_STATUS_ICON_PATH_BYTES: usize = 1024;
 
 wire_enum! {
-    /// Closed status item declaration failures, in the order `validate` checks them.
-    /// `Display` writes the wire spelling.
+    /// Closed status item declaration failures; [`StatusItems::validate`] states the order
+    /// it checks them in. `Display` writes the wire spelling.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StatusItemsError {
         /// Too many items or menu entries.
