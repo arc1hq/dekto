@@ -1313,6 +1313,8 @@ export const FIXTURE_VERSIONS = {
   "fixtures/protocol/table.json": 1,
   // Startup messages at an old version, which decoding refuses.
   "fixtures/protocol/host-api.json": 3,
+  // Not the protocol's: each of the three native modules states its module version.
+  "fixtures/module-types/example.json": 3,
 };
 
 const FIXTURE = /^fixtures\/.+\.json$/;

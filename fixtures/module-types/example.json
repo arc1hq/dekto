@@ -1,0 +1,245 @@
+{
+  "format": 1,
+  "modules": [
+    {
+      "name": "files",
+      "version": 2,
+      "typed": true,
+      "functions": [
+        {
+          "name": "readText",
+          "parameters": [
+            { "name": "path", "type": { "kind": "string" } },
+            {
+              "name": "options",
+              "type": {
+                "kind": "optional",
+                "of": { "kind": "ref", "name": "ReadOptions" }
+              }
+            }
+          ],
+          "result": { "kind": "string" }
+        },
+        {
+          "name": "readBytes",
+          "parameters": [{ "name": "path", "type": { "kind": "string" } }],
+          "result": { "kind": "bytes" }
+        },
+        {
+          "name": "stat",
+          "parameters": [{ "name": "path", "type": { "kind": "string" } }],
+          "result": { "kind": "ref", "name": "Entry" }
+        },
+        {
+          "name": "find",
+          "parameters": [
+            {
+              "name": "root",
+              "type": { "kind": "optional", "of": { "kind": "string" } }
+            },
+            { "name": "pattern", "type": { "kind": "string" } },
+            {
+              "name": "limit",
+              "type": {
+                "kind": "optional",
+                "of": { "kind": "integer", "min": 0, "max": 4294967295 }
+              }
+            }
+          ],
+          "result": { "kind": "array", "items": { "kind": "string" } }
+        },
+        {
+          "name": "write",
+          "parameters": [
+            { "name": "path", "type": { "kind": "string" } },
+            { "name": "data", "type": { "kind": "bytes" } },
+            {
+              "name": "offset",
+              "type": {
+                "kind": "integer",
+                "min": -9007199254740991,
+                "max": 9007199254740991
+              }
+            }
+          ],
+          "result": { "kind": "null" }
+        },
+        {
+          "name": "sizes",
+          "parameters": [
+            {
+              "name": "paths",
+              "type": { "kind": "array", "items": { "kind": "string" } }
+            }
+          ],
+          "result": {
+            "kind": "map",
+            "values": {
+              "kind": "optional",
+              "of": { "kind": "integer", "min": 0, "max": 9007199254740991 }
+            }
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "changed",
+          "type": { "kind": "array", "items": { "kind": "string" } }
+        },
+        { "name": "progress", "type": { "kind": "ref", "name": "Progress" } }
+      ],
+      "definitions": [
+        {
+          "name": "ReadOptions",
+          "kind": "record",
+          "fields": [
+            {
+              "key": "encoding",
+              "type": { "kind": "ref", "name": "Encoding" }
+            },
+            {
+              "key": "maxBytes",
+              "type": {
+                "kind": "optional",
+                "of": { "kind": "integer", "min": 0, "max": 4294967295 }
+              }
+            },
+            {
+              "key": "range",
+              "type": {
+                "kind": "optional",
+                "of": { "kind": "ref", "name": "Range" }
+              }
+            }
+          ]
+        },
+        { "name": "Encoding", "kind": "enum", "values": ["utf8", "latin1"] },
+        {
+          "name": "Range",
+          "kind": "record",
+          "fields": [
+            {
+              "key": "start",
+              "type": { "kind": "integer", "min": 0, "max": 9007199254740991 }
+            },
+            {
+              "key": "end",
+              "type": { "kind": "integer", "min": 0, "max": 9007199254740991 }
+            }
+          ]
+        },
+        {
+          "name": "Entry",
+          "kind": "record",
+          "fields": [
+            { "key": "name", "type": { "kind": "string" } },
+            {
+              "key": "size",
+              "type": { "kind": "integer", "min": 0, "max": 9007199254740991 }
+            },
+            {
+              "key": "modified",
+              "type": { "kind": "optional", "of": { "kind": "number" } }
+            },
+            { "key": "kind", "type": { "kind": "ref", "name": "EntryKind" } },
+            {
+              "key": "children",
+              "type": {
+                "kind": "optional",
+                "of": {
+                  "kind": "array",
+                  "items": { "kind": "ref", "name": "Entry" }
+                }
+              }
+            },
+            {
+              "key": "attributes",
+              "type": { "kind": "map", "values": { "kind": "string" } }
+            }
+          ]
+        },
+        {
+          "name": "EntryKind",
+          "kind": "enum",
+          "values": ["file", "directory", "symbolic-link"]
+        },
+        {
+          "name": "Progress",
+          "kind": "record",
+          "fields": [
+            {
+              "key": "done",
+              "type": { "kind": "integer", "min": 0, "max": 4294967295 }
+            },
+            {
+              "key": "total",
+              "type": { "kind": "integer", "min": 0, "max": 4294967295 }
+            },
+            {
+              "key": "current",
+              "type": {
+                "kind": "optional",
+                "of": { "kind": "ref", "name": "Entry" }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "settings",
+      "version": 1,
+      "typed": true,
+      "functions": [
+        {
+          "name": "get",
+          "parameters": [
+            { "name": "key", "type": { "kind": "string" } },
+            {
+              "name": "default",
+              "type": { "kind": "optional", "of": { "kind": "any" } }
+            }
+          ],
+          "result": { "kind": "any" }
+        },
+        {
+          "name": "set",
+          "parameters": [
+            { "name": "key", "type": { "kind": "string" } },
+            { "name": "value", "type": { "kind": "any" } }
+          ],
+          "result": { "kind": "null" }
+        },
+        {
+          "name": "all",
+          "parameters": [],
+          "result": { "kind": "map", "values": { "kind": "any" } }
+        },
+        {
+          "name": "configure",
+          "parameters": [
+            { "name": "enabled", "type": { "kind": "boolean" } },
+            { "name": "ratio", "type": { "kind": "number" } },
+            {
+              "name": "level",
+              "type": {
+                "kind": "integer",
+                "min": -2147483648,
+                "max": 2147483647
+              }
+            }
+          ],
+          "result": { "kind": "boolean" }
+        }
+      ],
+      "events": [],
+      "definitions": []
+    },
+    {
+      "name": "legacy",
+      "version": 3,
+      "typed": false,
+      "functions": [{ "name": "ping" }, { "name": "pong" }]
+    }
+  ]
+}
