@@ -8,8 +8,8 @@ use super::file_calls::{FileKeys, bytes};
 use super::*;
 use crate::files::{CallId, Completion, FileBusy, FileError, FileHost, FileReply, ReplyLane};
 use dekto_core::files::{
-    FileHandle, FileOperation, FileRequest, FileResult, MAX_FILE_CALLS, MAX_FILE_READ_BYTES,
-    MAX_FILE_WRITE_BYTES,
+    EntryKind, FileHandle, FileOperation, FileRequest, FileResult, MAX_FILE_CALLS,
+    MAX_FILE_READ_BYTES, MAX_FILE_WRITE_BYTES, MAX_LIST_ENTRIES, PickedFile,
 };
 use dekto_core::{HostApiError, HostApiReplyError};
 
@@ -267,6 +267,20 @@ fn each_request_decodes_exactly() -> TestResult {
                     operation: FileOperation::ReadText,
                 },
             ),
+            (
+                "({op:'list',handle:5})",
+                FileRequest {
+                    handle: handle(5),
+                    operation: FileOperation::List,
+                },
+            ),
+            (
+                "({handle:4294967295,op:'list'})",
+                FileRequest {
+                    handle: handle(u32::MAX),
+                    operation: FileOperation::List,
+                },
+            ),
         ];
         for (source, expected) in cases {
             assert_eq!(fixture.taken(source)?, expected, "{source}");
@@ -348,6 +362,18 @@ fn malformed_requests_are_invalid_and_no_trap_runs() -> TestResult {
                 "invalid_argument",
             ),
             ("({op:'list',handle:1,text:true})", "invalid_argument"),
+            ("({op:'list',handle:1,text:false})", "invalid_argument"),
+            (
+                "({op:'list',handle:1,bytes:new Uint8Array(1)})",
+                "invalid_argument",
+            ),
+            ("({op:'list'})", "invalid_argument"),
+            ("({handle:1})", "invalid_argument"),
+            ("({op:'write',handle:1})", "invalid_argument"),
+            ("({op:'LIST',handle:1})", "invalid_argument"),
+            ("({op:'lists',handle:1})", "invalid_argument"),
+            ("({op:'list',handle:0})", "invalid_argument"),
+            ("({op:'list',handle:'1'})", "invalid_argument"),
             ("({op:'READ',handle:1,text:true})", "invalid_argument"),
             ("({op:'reading',handle:1,text:true})", "invalid_argument"),
             ("({op:1,handle:1,text:true})", "invalid_argument"),
@@ -509,12 +535,80 @@ fn results_settle_as_their_values() -> TestResult {
     })
 }
 
+/// A listing of one file and one folder, of `total` entries.
+fn listing(total: u32) -> FileResult {
+    FileResult::Listing {
+        entries: vec![
+            PickedFile {
+                handle: handle(7),
+                name: "a.txt".into(),
+                kind: EntryKind::File,
+                path: None,
+            },
+            PickedFile {
+                handle: handle(8),
+                name: "sub".into(),
+                kind: EntryKind::Directory,
+                path: Some("/picked/sub".into()),
+            },
+        ],
+        total,
+    }
+}
+
+#[test]
+fn a_listing_settles_as_its_entries_and_total_in_own_data() -> TestResult {
+    with_session(|fixture| {
+        assert_eq!(fixture.call("({op:'list',handle:3})")?, None);
+        fixture.ctx.eval::<(), _>(
+            "globalThis.seen = undefined;
+             last.then((value) => {
+               const own = (object) => Object.getOwnPropertyNames(object).every((key) => {
+                 const field = Object.getOwnPropertyDescriptor(object, key);
+                 return 'value' in field && field.enumerable;
+               });
+               seen = JSON.stringify(value) + ' ' + Array.isArray(value.entries) + ' '
+                 + [value, ...value.entries].every(own);
+             });",
+        )?;
+        let (_, reply) = fixture.recording.take().remove(0);
+        reply.complete(Ok(listing(3)))?;
+        fixture
+            .state
+            .complete_file(fixture.ctx, fixture.lane.take().ok_or("no completion")?)?;
+        while fixture.ctx.execute_pending_job() {}
+        assert_eq!(
+            fixture.ctx.eval::<String, _>("seen")?,
+            r#"{"entries":[{"handle":7,"name":"a.txt","kind":"file","path":null},{"handle":8,"name":"sub","kind":"directory","path":"/picked/sub"}],"total":3} true true"#
+        );
+        Ok(())
+    })
+}
+
 #[test]
 fn a_reply_that_breaks_its_contract_rejects_io_failed() -> TestResult {
     with_session(|fixture| {
         let text = "({op:'read',handle:1,text:true})";
         let write = "({op:'write',handle:1,bytes:new Uint8Array(1)})";
+        let list = "({op:'list',handle:1})";
+        let past_cap = FileResult::Listing {
+            entries: vec![
+                PickedFile {
+                    handle: handle(1),
+                    name: "a".into(),
+                    kind: EntryKind::File,
+                    path: None,
+                };
+                MAX_LIST_ENTRIES + 1
+            ],
+            total: u32::MAX,
+        };
         for (source, result, refusal) in [
+            (list, FileResult::Written, HostApiReplyError::Kind),
+            (text, listing(2), HostApiReplyError::Kind),
+            // A total that counts fewer entries than the listing holds.
+            (list, listing(1), HostApiReplyError::TooLarge),
+            (list, past_cap, HostApiReplyError::TooLarge),
             (text, FileResult::Bytes(vec![1]), HostApiReplyError::Kind),
             (text, FileResult::Written, HostApiReplyError::Kind),
             (

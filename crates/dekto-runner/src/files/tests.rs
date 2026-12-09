@@ -1,6 +1,6 @@
-//! The file worker against real files in a temporary folder: rights, reads, writes and
-//! their codes, and the queue's bound, close and stop. A worker is held inside a call's
-//! answer, on a channel the test releases, whenever a test needs it busy.
+//! The file worker against real files in a temporary folder: rights, reads, writes,
+//! listings and their codes, and the queue's bound, close and stop. A worker is held inside
+//! a call's answer, on a channel the test releases, whenever a test needs it busy.
 #![cfg(unix)]
 
 use std::io::ErrorKind;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use super::*;
-use dekto_core::files::{EntryKind, FileHandle, PickedEntry};
+use dekto_core::files::{EntryKind, FileHandle, MAX_FILE_HANDLES, PickedEntry, PickedFile};
 use dekto_fs::testing::TempDirectory;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -38,9 +38,18 @@ fn dropped(grants: &SharedGrants, paths: &[PathBuf]) -> Vec<FileHandle> {
 
 /// Admits `path` as an open pick of a file.
 fn picked(grants: &SharedGrants, path: &Path, writable: bool) -> FileHandle {
+    pick(grants, path, EntryKind::File, writable)
+}
+
+/// Admits `path` as an open pick of a folder.
+fn picked_folder(grants: &SharedGrants, path: &Path, writable: bool) -> FileHandle {
+    pick(grants, path, EntryKind::Directory, writable)
+}
+
+fn pick(grants: &SharedGrants, path: &Path, kind: EntryKind, writable: bool) -> FileHandle {
     let entry = PickedEntry {
         path: path.to_path_buf(),
-        kind: EntryKind::File,
+        kind,
     };
     grants
         .write()
@@ -59,8 +68,35 @@ fn save_target(grants: &SharedGrants, path: &Path) -> FileHandle {
         .handle
 }
 
+/// Makes a FIFO at `path`, which would block a plain open for reading while no writer
+/// has it open.
+fn make_fifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 fn call(handle: FileHandle, operation: FileOperation) -> FileRequest {
     FileRequest { handle, operation }
+}
+
+/// Does `request` with paths hidden, as a runner without the `reveal_picked_paths` grant.
+fn perform(grants: &SharedGrants, request: FileRequest) -> Outcome {
+    super::perform(grants, request, false)
+}
+
+/// Lists `handle` and returns its entries and total.
+fn listed(grants: &SharedGrants, handle: FileHandle) -> (Vec<PickedFile>, u32) {
+    match perform(grants, call(handle, FileOperation::List)) {
+        Ok(FileResult::Listing { entries, total }) => (entries, total),
+        other => panic!("not a listing: {other:?}"),
+    }
+}
+
+fn list(grants: &SharedGrants, handle: FileHandle) -> Outcome {
+    perform(grants, call(handle, FileOperation::List))
 }
 
 fn read_text(grants: &SharedGrants, handle: FileHandle) -> Outcome {
@@ -162,19 +198,175 @@ fn unknown_gone_and_unlistable_handles_are_refused() -> TestResult {
     assert_eq!(read_text(&grants, handle), refused(HostApiError::NotFound));
     let unknown = FileHandle::new(9_999).unwrap();
     assert_eq!(read_text(&grants, unknown), refused(HostApiError::NotFound));
-    // Listing is not this runner's yet.
-    let pick = PickedEntry {
-        path: folder.path().to_path_buf(),
-        kind: EntryKind::Directory,
-    };
-    let picked_folder = grants.write().unwrap().admit_open(&[pick], false, false)[0].handle;
+    let listable = picked_folder(&grants, folder.path(), false);
     assert_eq!(
-        perform(&grants, call(picked_folder, FileOperation::List)),
-        refused(HostApiError::Unavailable)
+        read_text(&grants, listable),
+        refused(HostApiError::NotAFile)
+    );
+    assert_eq!(list(&grants, handle), refused(HostApiError::NotAFile));
+    assert_eq!(list(&grants, unknown), refused(HostApiError::NotFound));
+    Ok(())
+}
+
+#[test]
+fn a_listing_gives_files_and_folders_by_name_with_the_rights_they_inherit() -> TestResult {
+    let folder = folder();
+    // Distinct beyond case, since the volume may ignore case.
+    for name in ["\u{e9}.txt", "a.txt", "B.txt", ".hidden"] {
+        std::fs::write(folder.path().join(name), name)?;
+    }
+    std::fs::create_dir(folder.path().join("sub"))?;
+    std::fs::write(folder.path().join("sub").join("inner.txt"), "inner")?;
+    // Symlinks and special files are left out and not counted.
+    std::os::unix::fs::symlink("a.txt", folder.path().join("link"))?;
+    std::os::unix::fs::symlink("sub", folder.path().join("folder-link"))?;
+    let _listener = std::os::unix::net::UnixListener::bind(folder.path().join("socket"))?;
+    make_fifo(&folder.path().join("fifo"));
+    for writable in [false, true] {
+        let grants = grants();
+        let picked = picked_folder(&grants, folder.path(), writable);
+        let (entries, total) = listed(&grants, picked);
+        let names: Vec<(&str, EntryKind)> = entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.kind))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (".hidden", EntryKind::File),
+                ("B.txt", EntryKind::File),
+                ("a.txt", EntryKind::File),
+                ("sub", EntryKind::Directory),
+                ("\u{e9}.txt", EntryKind::File),
+            ]
+        );
+        assert_eq!(total, 5);
+        assert!(entries.iter().all(|entry| entry.path.is_none()));
+        let (file, sub) = (entries[2].handle, entries[3].handle);
+        assert_eq!(
+            read_text(&grants, file),
+            Ok(FileResult::Text("a.txt".into()))
+        );
+        assert_eq!(read_text(&grants, sub), refused(HostApiError::NotAFile));
+        assert_eq!(list(&grants, file), refused(HostApiError::NotAFile));
+        // A subfolder lists one level further down and passes the right on again.
+        let (inner, inner_total) = listed(&grants, sub);
+        assert_eq!((inner[0].name.as_str(), inner_total), ("inner.txt", 1));
+        let write = if writable {
+            Ok(FileResult::Written)
+        } else {
+            refused(HostApiError::PermissionDenied)
+        };
+        assert_eq!(write_text(&grants, inner[0].handle, "changed"), write);
+        assert_eq!(write_text(&grants, entries[0].handle, ".hidden"), write);
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("sub").join("inner.txt"))?,
+        "changed"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_listing_follows_a_picked_symlink_and_reveals_canonical_paths_only_when_granted() -> TestResult
+{
+    let folder = folder();
+    let real = folder.path().join("real");
+    std::fs::create_dir(&real)?;
+    std::fs::write(real.join("doc.txt"), "doc")?;
+    let link = folder.path().join("link");
+    std::os::unix::fs::symlink(&real, &link)?;
+    let grants = grants();
+    let picked = picked_folder(&grants, &link, false);
+    let Ok(FileResult::Listing { entries, total }) =
+        super::perform(&grants, call(picked, FileOperation::List), true)
+    else {
+        panic!("the symlinked folder must list");
+    };
+    let canonical = std::fs::canonicalize(&real)?.join("doc.txt");
+    assert_eq!(total, 1);
+    assert_eq!(
+        entries[0].path.as_deref(),
+        Some(canonical.to_str().ok_or("not UTF-8")?)
     );
     assert_eq!(
-        read_text(&grants, picked_folder),
-        refused(HostApiError::NotAFile)
+        read_text(&grants, entries[0].handle),
+        Ok(FileResult::Text("doc".into()))
+    );
+    assert_eq!(listed(&grants, picked).0[0].path, None);
+    Ok(())
+}
+
+#[test]
+fn a_listing_of_a_folder_gone_or_replaced_since_the_pick_is_refused() -> TestResult {
+    let folder = folder();
+    let grants = grants();
+    let gone = folder.path().join("gone");
+    let file = folder.path().join("file");
+    let fifo = folder.path().join("fifo");
+    let locked = folder.path().join("locked");
+    for path in [&gone, &file, &fifo, &locked] {
+        std::fs::create_dir(path)?;
+    }
+    let handles: Vec<FileHandle> = [&gone, &file, &fifo, &locked]
+        .into_iter()
+        .map(|path| picked_folder(&grants, path, false))
+        .collect();
+    std::fs::remove_dir(&gone)?;
+    std::fs::remove_dir(&file)?;
+    std::fs::write(&file, "x")?;
+    std::fs::remove_dir(&fifo)?;
+    make_fifo(&fifo);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+    let outcomes: Vec<Outcome> = handles
+        .iter()
+        .map(|&handle| list(&grants, handle))
+        .collect();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+    assert_eq!(
+        outcomes,
+        [
+            refused(HostApiError::NotFound),
+            refused(HostApiError::NotAFile),
+            refused(HostApiError::NotAFile),
+            Err(FileError::Io(ErrorKind::PermissionDenied)),
+        ]
+    );
+    // Nothing was admitted for them.
+    assert_eq!(grants.read().unwrap().len(), 4);
+    Ok(())
+}
+
+#[test]
+fn a_listing_admits_the_first_max_list_entries_and_evicts_the_oldest_groups() -> TestResult {
+    let folder = folder();
+    let extra = 6;
+    for index in (0..MAX_LIST_ENTRIES + extra).rev() {
+        std::fs::write(folder.path().join(format!("f{index:04}")), "")?;
+    }
+    let grants = grants();
+    let gate = folder.path().join("f0000");
+    let oldest = dropped(&grants, &[gate])[0];
+    let picked = picked_folder(&grants, folder.path(), false);
+    let (first, total) = listed(&grants, picked);
+    assert_eq!(first.len(), MAX_LIST_ENTRIES);
+    assert_eq!(total, u32::try_from(MAX_LIST_ENTRIES + extra)?);
+    assert_eq!(first[0].name, "f0000");
+    assert_eq!(
+        first[MAX_LIST_ENTRIES - 1].name,
+        format!("f{:04}", MAX_LIST_ENTRIES - 1)
+    );
+    // Three more listings fill the table past MAX_FILE_HANDLES: the oldest groups, the drop
+    // and then the folder's own pick, go whole.
+    for _ in 1..MAX_FILE_HANDLES / MAX_LIST_ENTRIES {
+        listed(&grants, picked);
+    }
+    assert_eq!(grants.read().unwrap().len(), MAX_FILE_HANDLES);
+    assert_eq!(read_text(&grants, oldest), refused(HostApiError::NotFound));
+    assert_eq!(list(&grants, picked), refused(HostApiError::NotFound));
+    assert_eq!(
+        read_text(&grants, first[0].handle),
+        Ok(FileResult::Text(String::new()))
     );
     Ok(())
 }
@@ -190,14 +382,8 @@ fn a_read_follows_a_picked_symlink_and_refuses_folders_and_special_files() -> Te
     std::os::unix::fs::symlink(&target, &link)?;
     std::fs::create_dir(&inner)?;
     let _listener = std::os::unix::net::UnixListener::bind(&socket)?;
-    // A FIFO with no writer would block a plain open for reading.
     let fifo = folder.path().join("fifo");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()?
-            .success()
-    );
+    make_fifo(&fifo);
     let grants = grants();
     let handles = dropped(&grants, &[link, inner, socket, fifo]);
     assert_eq!(
@@ -392,8 +578,8 @@ pub(crate) fn unknown_read() -> FileRequest {
 fn each_session_queues_at_most_max_file_calls_and_a_closed_one_s_end_stopped() {
     let app = AppFiles::new(Duration::from_secs(10));
     let (first_grants, second_grants) = (grants(), grants());
-    let first = app.session(first_grants.clone());
-    let second = app.session(second_grants);
+    let first = app.session(first_grants.clone(), false);
+    let second = app.session(second_grants, false);
     let release = hold_worker(&first, &first_grants);
     let (answers, outcomes) = mpsc::channel();
     for _ in 0..MAX_FILE_CALLS {
@@ -427,7 +613,7 @@ fn a_stop_ends_queued_and_later_calls_stopped() {
     );
     let app = AppFiles::new(Duration::ZERO);
     let grants = grants();
-    let files = app.session(grants.clone());
+    let files = app.session(grants.clone(), false);
     let release = hold_worker(&files, &grants);
     let (answers, outcomes) = mpsc::channel();
     for _ in 0..3 {
@@ -456,7 +642,7 @@ fn the_worker_writes_then_reads_back_a_save_target() -> TestResult {
     let path = folder.path().join("saved.txt");
     let app = AppFiles::new(Duration::from_secs(10));
     let grants = grants();
-    let files = app.session(grants.clone());
+    let files = app.session(grants.clone(), false);
     let target = save_target(&grants, &path);
     let (answers, outcomes) = mpsc::channel();
     submit(

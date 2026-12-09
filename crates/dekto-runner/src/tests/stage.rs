@@ -322,6 +322,8 @@ impl Stage {
         let window = dekto_gpui::Options {
             host_api_policy: dekto_core::HostApiPolicy {
                 write_clipboard: true,
+                // So a test sees the runner's listings follow the window's grant.
+                reveal_picked_paths: true,
                 ..dekto_core::HostApiPolicy::default()
             },
             ..dekto_gpui::Options::default()

@@ -138,7 +138,8 @@ fn dialog_value<'js>(ctx: &Ctx<'js>, result: DialogResult) -> rquickjs::Result<V
     })
 }
 
-fn picked<'js>(ctx: &Ctx<'js>, pick: &PickedFile) -> rquickjs::Result<Object<'js>> {
+/// One open pick or listing entry as JS sees it: `{handle, name, kind, path}`.
+pub(super) fn picked<'js>(ctx: &Ctx<'js>, pick: &PickedFile) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     define_entry(
         ctx,

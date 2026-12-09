@@ -5,7 +5,8 @@ use super::*;
 use crate::{FileBusy, FileError, FileHost, FileReply, NativeFiles};
 use dekto_core::HostApiError;
 use dekto_core::files::{
-    FileOperation, FileRequest, FileResult, MAX_FILE_CALLS, MAX_FILE_WRITE_BYTES,
+    EntryKind, FileHandle, FileOperation, FileRequest, FileResult, MAX_FILE_CALLS,
+    MAX_FILE_WRITE_BYTES, PickedFile,
 };
 
 const ACK: &str = "__dekto.acknowledge({version:__dekto.startup.version});";
@@ -28,7 +29,8 @@ impl Keeping {
 }
 
 /// A host that answers every call at once, on the JS thread: a text read with "text", a
-/// byte read with the bytes 1, 2, 3, and a write as written.
+/// byte read with the bytes 1, 2, 3, a write as written, and a listing whose one entry, a
+/// folder, is the first of two.
 struct Immediate;
 
 impl FileHost for Immediate {
@@ -37,7 +39,15 @@ impl FileHost for Immediate {
             FileOperation::ReadText => FileResult::Text("text".into()),
             FileOperation::ReadBytes => FileResult::Bytes(vec![1, 2, 3]),
             FileOperation::WriteText(_) | FileOperation::WriteBytes(_) => FileResult::Written,
-            FileOperation::List => return Err(FileBusy(reply)),
+            FileOperation::List => FileResult::Listing {
+                entries: vec![PickedFile {
+                    handle: FileHandle::new(9).unwrap(),
+                    name: "sub".into(),
+                    kind: EntryKind::Directory,
+                    path: None,
+                }],
+                total: 2,
+            },
         };
         assert_eq!(reply.complete(Ok(result)), Ok(()));
         Ok(())
@@ -65,7 +75,10 @@ fn results_settle_in_later_turns_and_a_reaction_can_call_again() {
         }).then((written)=>{
           console.log("written", written);
           return files({op:"write",handle:2,text:"t"});
-        }).then((written)=>console.log("text written", written));
+        }).then((written)=>{
+          console.log("text written", written);
+          return files({op:"list",handle:3});
+        }).then((listing)=>console.log("listed", JSON.stringify(listing)));
         console.log("task"); queueMicrotask(()=>console.log("microtask"));
         "#,
         Arc::new(Immediate),
@@ -79,6 +92,7 @@ fn results_settle_in_later_turns_and_a_reaction_can_call_again() {
             "bytes true 1,2,3",
             "written undefined",
             "text written undefined",
+            r#"listed {"entries":[{"handle":9,"name":"sub","kind":"directory","path":null}],"total":2}"#,
         ]
     );
     running.stop();

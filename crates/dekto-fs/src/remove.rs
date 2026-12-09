@@ -1,6 +1,9 @@
 //! Listing and removing entries relative to directory handles, never following a symlink,
-//! so removal cannot leave a directory whatever another process put inside it.
+//! so removal cannot leave a directory whatever another process put inside it, and a
+//! listing of a directory of any size holds a bounded number of entries.
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::ffi::CString;
 use std::fs::File;
 use std::io;
@@ -22,6 +25,12 @@ impl Entry {
     pub fn is_directory(&self) -> bool {
         self.kind == FileType::Directory
     }
+
+    /// Whether the entry is a regular file (a symlink to one is not).
+    #[must_use]
+    pub fn is_regular_file(&self) -> bool {
+        self.kind == FileType::RegularFile
+    }
 }
 
 /// What [`remove_if_present`] does with a directory.
@@ -40,6 +49,85 @@ pub enum Directories {
 /// type out, looking it up without following it.
 pub fn list(directory: &File) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
+    each_entry(directory, |entry| entries.push(entry))?;
+    Ok(entries)
+}
+
+/// What [`list_first`] found.
+#[derive(Debug)]
+pub struct Listing {
+    /// At most the call's limit of entries, ordered by their names' bytes.
+    pub entries: Vec<Entry>,
+    /// Every entry the call's filter kept, in `entries` or not; it saturates at
+    /// `usize::MAX`.
+    pub total: usize,
+}
+
+/// The entries of `directory` that `keep` accepts, `.` and `..` left out: the `limit` of
+/// them whose names are first in byte order, in that order, and how many it accepted.
+///
+/// Guarantees: at most `limit + 1` entries are held at any time, however many the
+/// directory has, so memory is bounded by `limit`; which entries are returned does not
+/// depend on the order the OS lists them in. The whole directory is still read, so the
+/// time taken grows with its size.
+///
+/// # Errors
+/// As [`list`].
+pub fn list_first(
+    directory: &File,
+    limit: usize,
+    mut keep: impl FnMut(&Entry) -> bool,
+) -> io::Result<Listing> {
+    // A max-heap by name: past `limit`, the entry whose name sorts last leaves.
+    let mut first = BinaryHeap::new();
+    let mut total = 0_usize;
+    each_entry(directory, |entry| {
+        if !keep(&entry) {
+            return;
+        }
+        total = total.saturating_add(1);
+        first.push(ByName(entry));
+        if first.len() > limit {
+            first.pop();
+        }
+    })?;
+    let entries = first
+        .into_sorted_vec()
+        .into_iter()
+        .map(|ByName(entry)| entry)
+        .collect();
+    Ok(Listing { entries, total })
+}
+
+/// An entry ordered by its name's bytes. Names in one directory are unique, so equal
+/// names are the same entry.
+struct ByName(Entry);
+
+impl PartialEq for ByName {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.name == other.0.name
+    }
+}
+
+impl Eq for ByName {}
+
+impl PartialOrd for ByName {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ByName {
+    /// `CString` compares its bytes with the closing NUL, which sorts before every other
+    /// byte, so this is the names' byte order.
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.name.cmp(&other.0.name)
+    }
+}
+
+/// Gives `visit` every entry of `directory` except `.` and `..`, in the order the OS
+/// lists them, each with its own type (a symlink is a symlink).
+fn each_entry(directory: &File, mut visit: impl FnMut(Entry)) -> io::Result<()> {
     for entry in Dir::read_from(directory)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -53,12 +141,12 @@ pub fn list(directory: &File) -> io::Result<Vec<Entry>> {
             }
             kind => kind,
         };
-        entries.push(Entry {
+        visit(Entry {
             name: name.to_owned(),
             kind,
         });
     }
-    Ok(entries)
+    Ok(())
 }
 
 /// Removes the entry `name` of `directory` if there is one: a file or symlink (never its

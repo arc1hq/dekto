@@ -110,3 +110,31 @@ fn a_segment_followed_by_one_that_is_no_name_is_opened_as_a_directory() {
         Err(ConfinedError::NotDirectory(_))
     ));
 }
+
+#[test]
+fn a_directory_path_opens_without_following_its_last_component() {
+    let (temp, _root) = directory();
+    std::fs::create_dir(temp.path().join("folder")).unwrap();
+    std::fs::write(temp.path().join("folder/inside"), b"x").unwrap();
+    std::fs::write(temp.path().join("file"), b"x").unwrap();
+    std::os::unix::fs::symlink("folder", temp.path().join("link")).unwrap();
+    fifo(&temp.path().join("fifo"));
+    let opened = open_directory(&temp.path().join("folder")).unwrap();
+    assert!(opened.metadata().unwrap().is_dir());
+    assert!(matches!(
+        open_directory(&temp.path().join("link")),
+        Err(ConfinedError::Symlink(_))
+    ));
+    // A FIFO is refused without blocking, as a file is.
+    for name in ["file", "fifo"] {
+        let Err(ConfinedError::NotDirectory(error)) = open_directory(&temp.path().join(name))
+        else {
+            panic!("{name} must be refused as not a directory");
+        };
+        assert_eq!(errno(&error), Errno::NOTDIR);
+    }
+    assert!(matches!(
+        open_directory(&temp.path().join("missing")),
+        Err(ConfinedError::Missing(_))
+    ));
+}

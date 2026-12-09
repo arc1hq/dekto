@@ -780,22 +780,37 @@ wire is unchanged: a notification emits no batch, op or event.
 ### Files (host interface 9)
 
 Host interface 9 also has one immutable member, `files`, which reads and replaces the
-files a session's handles name (DLG-1): picks from an open panel, save targets and
-dropped files. A runner older than 9 has no `files` member, so the `dekto` facade
-feature-detects it.
+files a session's handles name, and lists the folders they name (DLG-1): picks from an
+open panel, save targets, dropped files and listed entries. A runner older than 9 has no
+`files` member, so the `dekto` facade feature-detects it.
 
 ```ts
 files(request:
   | { op: "read"; handle: number; text: boolean }
   | { op: "write"; handle: number; text: string }
   | { op: "write"; handle: number; bytes: Uint8Array }
-): Promise<string | Uint8Array | undefined>;
+  | { op: "list"; handle: number }
+): Promise<string | Uint8Array | undefined | Listing>;
+
+interface Listing {
+  entries: { handle: number; name: string; kind: "file" | "directory"; path: string | null }[];
+  total: number;
+}
 ```
 
 A read with `text: true` resolves the whole file as a string, decoded as strict UTF-8;
 with `text: false` it resolves a `Uint8Array` whose bytes are a copy on the engine heap,
 so the heap limit bounds what JS keeps. A write replaces the whole file and resolves
-`undefined`. Listing a folder is not a member of this version.
+`undefined`. A list resolves one level of a folder: `entries` holds at most
+`MAX_LIST_ENTRIES` (1,024) of its regular files and folders, those whose names come
+first in byte order, in that order, shaped as an open pick's entries are (`name` shows
+invalid UTF-8 as U+FFFD; `path` is `null` unless the window grants
+`reveal_picked_paths`). `total` counts every regular file and folder the folder holds,
+listed or not, so `total > entries.length` says the listing was cut. Hidden (dot)
+entries are included; symlinks and special files are left out and not counted. Each
+entry gets a new handle, all of them one group of the handle table: a file reads, a
+folder lists, and both write when the listed folder was picked writable. Every field is
+own enumerable data.
 
 **Admission** throws synchronously, with the services' own enumerable `code`, before any
 member of the request is read: `not_ready` before `acknowledge`, `reentrant` while a
@@ -809,12 +824,13 @@ a completion still waiting for JS holds its slot.
 **Decoding** follows the services' rules, as notifications do. A proxy, an array, a
 function or a primitive (a missing request included) is `invalid_argument` before any
 trap or getter runs. The own keys, symbols and non-enumerable keys included, must be
-exactly `op`, `handle` and `text`, or exactly `op`, `handle` and `bytes`, checked before
-any member is read: an unknown key, a missing one, or `text` beside `bytes` is
-`invalid_argument`. Members are read once with `[[Get]]`, `op`, then `handle`, then
-`text` or `bytes`, so a getter runs once; one that throws makes the request
-`invalid_argument` and its own exception is discarded. `op` is `"read"` or `"write"`, and
-a read takes `text`, never `bytes`. `handle` is an integral number from 1 to 2^32 - 1;
+exactly `op`, `handle` and `text`, or exactly `op`, `handle` and `bytes`, or exactly `op`
+and `handle`, checked before any member is read: an unknown key, a missing one, or
+`text` beside `bytes` is `invalid_argument`. Members are read once with `[[Get]]`, `op`,
+then `handle`, then `text` or `bytes`, so a getter runs once; one that throws makes the
+request `invalid_argument` and its own exception is discarded. `op` is `"read"`,
+`"write"` or `"list"`: a read takes `text`, never `bytes`, a write takes one of them,
+and a list takes neither. `handle` is an integral number from 1 to 2^32 - 1;
 whether it names a live handle is native's question. A read's `text` is a boolean. A
 written `text` is a well-formed string whose UTF-16 length is checked against
 `MAX_FILE_WRITE_BYTES` (16 MiB) before it is converted, and its exact UTF-8 length after.
@@ -831,19 +847,21 @@ which returns at once and never runs JS. With the request goes a `dekto_js::File
 an owned endpoint any thread completes once, without waiting for JS, and which wakes JS
 itself. A host that holds `MAX_FILE_CALLS` of the session's calls already hands the
 reply back, and the call throws `busy` holding nothing. `complete` checks the result
-against the call's operation (`FileResult::validate`): a result of another kind (`Kind`)
-or one over `MAX_FILE_READ_BYTES` (`TooLarge`) is returned to the completer as a
-`HostApiReplyError`, and JS sees the call rejected `io_failed`. A reply dropped
-uncompleted rejects `io_failed` too, so a lost endpoint never leaves JS waiting or holds
-a slot for good.
+against the call's operation (`FileResult::validate`): a result of another kind (`Kind`),
+a read over `MAX_FILE_READ_BYTES`, or a listing over `MAX_LIST_ENTRIES` or
+`MAX_PICK_BYTES` or whose `total` counts fewer than its entries (`TooLarge`) is returned
+to the completer as a `HostApiReplyError`, and JS sees the call rejected `io_failed`. A
+reply dropped uncompleted rejects `io_failed` too, so a lost endpoint never leaves JS
+waiting or holds a slot for good.
 
 **Settlement** happens in a later native turn, after the current task and its microtasks,
 in the order replies were completed. A call's resolvers are released before its Promise
 settles, so a reaction can call again. A service error rejects with an `Error` whose
 `message` and `code` are own enumerable data properties, built as every service's (the
 rquickjs `message` setter caveat included): `not_found` (an unknown or evicted handle, or
-a file that is gone), `permission_denied` (the handle's rights do not allow the call),
-`not_a_file` (a folder, a special file, or a symlink at a write's name), `too_large` (a
+a file or folder that is gone), `permission_denied` (the handle's rights do not allow the
+call), `not_a_file` (a read or write of a folder or special file, a symlink at a write's
+name, a list of a file, or a folder replaced by a file or special file), `too_large` (a
 file over `MAX_FILE_READ_BYTES`, 16 MiB), `invalid_utf8` (a text read of bytes that are
 not UTF-8), `io_failed` (any other OS error; its message names the error kind, such as
 `host API: io_failed (permission denied)`, never the path), `stopped`, `unavailable` and
@@ -862,12 +880,21 @@ the file atomically in its canonical folder (`dekto_fs::replace_at`): the file's
 name is never followed, for a writable pick as for a save target, and a failed write
 leaves the old file. Once the new content has taken the name, the write is recorded, so
 a save target becomes readable; a failed flush of the folder after the rename rejects
-`io_failed` and is still recorded. A replaced session's queued calls complete `stopped`,
-and at quit the worker stops: queued and later calls complete `stopped`, and a call
-still running is given one second (`FILES_STOP_WAIT`) before the process ends without
-it. The runner answers no folder listing yet; on a platform without file access it
-completes every call on a live handle `unavailable`. The wire is unchanged: a file call
-emits no batch, op or event.
+`io_failed` and is still recorded. A list follows the folder's path to its target, opens
+it as a directory without following a symlink or blocking on a FIFO, and reads it with
+`dekto_fs::list_first`, which holds at most `MAX_LIST_ENTRIES` entries at a time however
+large the folder, although it reads the whole folder to count `total`. Each entry's path
+is built from its name's own bytes below the canonical folder. The entries are then
+admitted under the table's write lock, which checks the folder's handle again, so a
+folder evicted while it was read is `not_found` and admits nothing; past
+`MAX_FILE_HANDLES` the oldest groups go whole, and that can be the listed folder's own
+pick. The listing's paths are revealed when the window's `HostApiPolicy` grants
+`reveal_picked_paths`, which the runner copies from the window's options. A replaced
+session's queued calls complete `stopped`, and at quit the worker stops: queued and later
+calls complete `stopped`, and a call still running is given one second
+(`FILES_STOP_WAIT`) before the process ends without it. On a platform without file
+access the runner completes every call on a live handle `unavailable`. The wire is
+unchanged: a file call emits no batch, op or event.
 
 ## Heap exhaustion
 

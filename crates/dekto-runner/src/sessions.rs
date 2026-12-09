@@ -270,6 +270,7 @@ impl Settings {
             net: Rc::new(AppNet::new(dekto_net::Config::default())),
             files: Rc::new(AppFiles::new(FILES_STOP_WAIT)),
             notifications: Arc::new(AppNotifications::new(notifications::stderr())),
+            reveal_picked_paths: false,
         }
     }
 }
@@ -314,7 +315,7 @@ impl Wiring {
         exit: Exit,
         replaceable: Option<Replaceable>,
     ) -> Self {
-        let sessions = Sessions::new(settings);
+        let sessions = Sessions::new(settings, &window);
         let session = sessions.borrow().session(bundle.session, measurement);
         let startup = session.borrow().outputs.measurement().cloned();
         sessions.borrow_mut().current = Some(session.clone());
@@ -341,7 +342,7 @@ impl Wiring {
         exit: Exit,
     ) -> Self {
         let first = placeholder(settings.observer.clone());
-        let sessions = Sessions::new(settings);
+        let sessions = Sessions::new(settings, &window);
         Self::new(sessions, window, first, requests, exit)
     }
 
@@ -410,7 +411,10 @@ pub(crate) struct Sessions {
 }
 
 impl Sessions {
-    fn new(settings: Settings) -> Rc<RefCell<Self>> {
+    /// The sessions of `window`, whose listings reveal paths exactly when its
+    /// `reveal_picked_paths` grant lets its picks do so.
+    fn new(mut settings: Settings, window: &dekto_gpui::Options) -> Rc<RefCell<Self>> {
+        settings.reveal_picked_paths = window.host_api_policy.reveal_picked_paths;
         Rc::new(RefCell::new(Self {
             settings,
             current: None,

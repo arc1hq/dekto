@@ -6,9 +6,10 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
-use std::path::Component;
+use std::os::fd::AsFd;
+use std::path::{Component, Path};
 
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
+use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, openat, statat};
 use rustix::io::Errno;
 use thiserror::Error;
 
@@ -119,9 +120,25 @@ pub fn open_directory_at(directory: &File, name: impl AsRef<OsStr>) -> Result<Fi
     open_segment(directory, name.as_ref(), SEGMENT_FLAGS | OFlags::DIRECTORY)
 }
 
+/// Opens the directory at `path`, never following a symlink at its last component and
+/// never blocking on a FIFO. Directories on the way are resolved by path, symlinks
+/// included, so `path` must be absolute and come from a trusted place, as for
+/// [`open_regular`](crate::open_regular).
+///
+/// # Errors
+/// Returns the kind of the OS's refusal, as [`open_directory_at`] names it:
+/// [`ConfinedError::NotDirectory`] for a file, FIFO or other entry that is no directory.
+pub fn open_directory(path: &Path) -> Result<File, ConfinedError> {
+    open_segment(CWD, path.as_os_str(), SEGMENT_FLAGS | OFlags::DIRECTORY)
+}
+
 /// Opens one segment relative to `directory` with `flags` (which hold `NOFOLLOW`), naming
 /// a symlink as such on every platform.
-fn open_segment(directory: &File, name: &OsStr, flags: OFlags) -> Result<File, ConfinedError> {
+fn open_segment(
+    directory: impl AsFd + Copy,
+    name: &OsStr,
+    flags: OFlags,
+) -> Result<File, ConfinedError> {
     match openat(directory, name, flags, Mode::empty()) {
         Ok(opened) => Ok(File::from(opened)),
         Err(Errno::NOENT) => Err(ConfinedError::Missing(Errno::NOENT.into())),

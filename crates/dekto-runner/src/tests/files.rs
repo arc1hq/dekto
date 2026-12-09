@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use dekto_core::HostApiError;
-use dekto_core::files::SharedGrants;
+use dekto_core::files::{EntryKind, PickedEntry, SharedGrants};
 use dekto_js::FileError;
 
 use super::{TestResult, stage::Stage};
@@ -71,12 +71,57 @@ fn a_session_reads_and_saves_through_the_handles_its_table_admits() -> TestResul
 }
 
 #[test]
+fn a_session_lists_a_picked_folder_and_reads_an_entry_by_the_handle_it_was_given() -> TestResult {
+    let mut stage = Stage::open()?;
+    let folder = stage.path("picked");
+    std::fs::create_dir(&folder)?;
+    std::fs::create_dir(folder.join("a"))?;
+    std::fs::write(folder.join("b.txt"), "bee")?;
+    // Lists handle 1 until it names a folder, then reads the listed file by its handle.
+    let session = stage.load(
+        r#"__dekto.commit({version:__dekto.startup.version,ops:[]});
+         const files = (request) => __dekto.files(request);
+         let reported = false;
+         const attempt = () => files({op:"list",handle:1}).then(
+           (listing) => {
+             console.log("listed " + listing.total + " " + listing.entries
+               .map((entry) => entry.name + ":" + entry.kind + ":" + typeof entry.path).join());
+             return files({op:"read",handle:listing.entries[1].handle,text:true})
+               .then((text) => console.log("read " + text));
+           },
+           (error) => {
+             if (!reported) { reported = true; console.log("first " + error.code); }
+             return attempt();
+           });
+         attempt();"#,
+    );
+    stage.wait(session, "log: first not_found");
+    {
+        let files = table(&stage);
+        let mut grants = files.write().unwrap();
+        let pick = PickedEntry {
+            path: folder,
+            kind: EntryKind::Directory,
+        };
+        assert_eq!(grants.admit_open(&[pick], false, false)[0].handle.get(), 1);
+    }
+    // The stage's window grants reveal_picked_paths, so the entries carry their paths.
+    stage.wait(
+        session,
+        "log: listed 2 a:directory:string,b.txt:file:string",
+    );
+    stage.wait(session, "log: read bee");
+    assert_eq!(stage.quit(), Outcome::Success);
+    Ok(())
+}
+
+#[test]
 fn a_reload_ends_the_replaced_session_s_queued_calls_without_touching_a_file() -> TestResult {
     let mut stage = Stage::open()?;
     let worker = worker(&stage);
     // A session of the test's own holds the worker, so the app's call stays queued.
     let gate_table = SharedGrants::default();
-    let gate = worker.session(gate_table.clone());
+    let gate = worker.session(gate_table.clone(), false);
     let release = hold_worker(&gate, &gate_table);
     let saved = stage.path("saved.txt");
     let first = stage.load(

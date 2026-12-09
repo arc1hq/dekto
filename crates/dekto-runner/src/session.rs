@@ -59,6 +59,9 @@ pub(crate) struct Settings {
     /// Where clicks on the app's notifications go, whichever session posted them, and
     /// whether the process said notifications are unavailable here.
     pub(crate) notifications: Arc<AppNotifications>,
+    /// The window's `reveal_picked_paths` grant, which a session's listings follow as its
+    /// picks do. The wiring copies it from the window's options.
+    pub(crate) reveal_picked_paths: bool,
 }
 
 /// What a session's JS thread starts from, apart from the window's side of it.
@@ -134,7 +137,7 @@ impl Session {
             storage: settings.storage.handle(),
             http: settings.net.session(),
             files: files.clone(),
-            file_calls: settings.files.session(files),
+            file_calls: settings.files.session(files, settings.reveal_picked_paths),
             retained: None,
         }
     }

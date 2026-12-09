@@ -1,6 +1,6 @@
 //! `__dekto.files(request)`: reading and replacing files the person picked, saved to or
-//! dropped (DLG-1), up to [`MAX_FILE_CALLS`] in flight per session, on the session's
-//! [`FileHost`].
+//! dropped, and listing folders they picked (DLG-1), up to [`MAX_FILE_CALLS`] in flight per
+//! session, on the session's [`FileHost`].
 //!
 //! Admission follows the other services: acknowledged, not reentrant, not stopped, fewer
 //! than [`MAX_FILE_CALLS`] calls in flight (`busy`), a host present (`unavailable`) and a
@@ -8,18 +8,20 @@
 //! is then decoded ([`decode`]), its resolvers are stored under the call's token, and it is
 //! submitted to the host, which returns at once. The Promise settles in a later native
 //! turn: a text read resolves a string, a byte read a `Uint8Array` whose bytes are a copy
-//! on the engine heap, a write `undefined`; a refusal rejects with its own `code`.
+//! on the engine heap, a write `undefined`, a listing `{entries, total}` whose entries are
+//! `{handle, name, kind, path}` as an open pick's are; a refusal rejects with its own
+//! `code`.
 //!
 //! The request is `{op: "read", handle, text}` with `text` a boolean, or
 //! `{op: "write", handle, text}` with `text` a string, or `{op: "write", handle, bytes}`
-//! with `bytes` a `Uint8Array`. Its own keys, symbols and non-enumerable keys included,
-//! must be exactly those. A proxy, an array, a function or a primitive is refused before
-//! any trap or getter runs, and the key set before any member is read. Members are read
-//! once with `[[Get]]`, `op` first, then `handle`, then `text` or `bytes`, so a getter
-//! runs once, while the session is decoding. `handle` is an integer in `1..=2^32 - 1`. A
-//! written string's UTF-16 length is checked against [`MAX_FILE_WRITE_BYTES`] before it
-//! is converted; a written `Uint8Array` is refused past it before its bytes are copied,
-//! and copied once.
+//! with `bytes` a `Uint8Array`, or `{op: "list", handle}`. Its own keys, symbols and
+//! non-enumerable keys included, must be exactly those. A proxy, an array, a function or a
+//! primitive is refused before any trap or getter runs, and the key set before any member
+//! is read. Members are read once with `[[Get]]`, `op` first, then `handle`, then `text`
+//! or `bytes`, so a getter runs once, while the session is decoding. `handle` is an
+//! integer in `1..=2^32 - 1`. A written string's UTF-16 length is checked against
+//! [`MAX_FILE_WRITE_BYTES`] before it is converted; a written `Uint8Array` is refused past
+//! it before its bytes are copied, and copied once.
 
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -31,7 +33,8 @@ use dekto_core::files::{
 use rquickjs::{Atom, Ctx, Exception, Filter, Function, Object, Persistent, Promise, Value};
 
 use super::{
-    Ordering, Phase, PromiseResolvers, ServiceKeys, Session, out_of_memory, read, service_string,
+    Ordering, Phase, PromiseResolvers, ServiceKeys, Session, dialog::picked, out_of_memory, read,
+    service_string,
 };
 use crate::files::{Completion, FileBusy, FileError, FileHost, FileReply};
 use crate::properties::define_own;
@@ -181,7 +184,9 @@ impl Session {
 }
 
 /// A text read resolves a string, a byte read a `Uint8Array` copied onto the engine heap
-/// (so the heap limit bounds what JS keeps), a write `undefined`.
+/// (so the heap limit bounds what JS keeps), a write `undefined`, a listing
+/// `{entries, total}` with its entries in the folder's name order. Every field is own data,
+/// so no inherited setter runs.
 fn result_value<'js>(ctx: &Ctx<'js>, result: FileResult) -> rquickjs::Result<Value<'js>> {
     match result {
         FileResult::Text(text) => {
@@ -190,9 +195,18 @@ fn result_value<'js>(ctx: &Ctx<'js>, result: FileResult) -> rquickjs::Result<Val
         FileResult::Bytes(bytes) => rquickjs::TypedArray::<u8>::new_copy(ctx.clone(), &bytes)
             .map(rquickjs::TypedArray::into_value),
         FileResult::Written => Ok(Value::new_undefined(ctx.clone())),
-        // `FileReply::complete` checks every result against its call's operation, and
-        // `decode` makes no listing.
-        FileResult::Listing { .. } => unreachable!("no file call lists a folder"),
+        FileResult::Listing { entries, total } => {
+            let array = rquickjs::Array::new(ctx.clone())?;
+            // At most `MAX_LIST_ENTRIES` entries, which the reply checked, so every index
+            // fits.
+            for (index, entry) in (0_u32..).zip(&entries) {
+                define_own(array.as_object(), index, picked(ctx, entry)?)?;
+            }
+            let listing = Object::new(ctx.clone())?;
+            define_own(&listing, "entries", array)?;
+            define_own(&listing, "total", total)?;
+            Ok(listing.into_value())
+        }
     }
 }
 
@@ -231,6 +245,8 @@ impl Present {
     const WITH_TEXT: Self = Self(Self::OP | Self::HANDLE | Self::TEXT);
     /// `op`, `handle` and `bytes`: a write of a `Uint8Array`.
     const WITH_BYTES: Self = Self(Self::OP | Self::HANDLE | Self::BYTES);
+    /// `op` and `handle` alone: a listing.
+    const BARE: Self = Self(Self::OP | Self::HANDLE);
 }
 
 /// Decodes and checks one request. On an error a getter's own exception, or the engine's
@@ -251,7 +267,7 @@ pub(super) fn decode(
     }
     let object = value.into_object().ok_or_else(invalid)?;
     let present = present(&object, keys, file_keys)?;
-    if present != Present::WITH_TEXT && present != Present::WITH_BYTES {
+    if ![Present::WITH_TEXT, Present::WITH_BYTES, Present::BARE].contains(&present) {
         return Err(invalid());
     }
     let op = service_string(read(&object, &keys.op)?, LONGEST_OP, keys).map_err(|_| invalid())?;
@@ -270,7 +286,10 @@ pub(super) fn decode(
             MAX_FILE_WRITE_BYTES,
             keys,
         )?),
-        "write" => FileOperation::WriteBytes(bytes(&read(&object, &file_keys.bytes)?, file_keys)?),
+        "write" if present == Present::WITH_BYTES => {
+            FileOperation::WriteBytes(bytes(&read(&object, &file_keys.bytes)?, file_keys)?)
+        }
+        "list" if present == Present::BARE => FileOperation::List,
         _ => return Err(invalid()),
     };
     let request = FileRequest { handle, operation };

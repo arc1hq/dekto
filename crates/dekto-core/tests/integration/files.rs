@@ -264,6 +264,29 @@ fn a_listing_needs_a_live_folder() {
     assert_eq!(grants.len(), before);
 }
 
+/// A listed name that is not UTF-8 (possible on some volumes, never on APFS) shows its
+/// invalid bytes as U+FFFD, while the table keeps the real path, so the entry still opens.
+#[cfg(unix)]
+#[test]
+fn a_listed_name_that_is_not_utf8_reaches_js_lossy_and_keeps_its_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut grants = Grants::default();
+    let folder = folder(&mut grants, false);
+    let path = Path::new("/private/folder").join(std::ffi::OsStr::from_bytes(b"a\xffb.txt"));
+    let listed = grants
+        .admit_listing(
+            folder,
+            &[PickedEntry {
+                path: path.clone(),
+                kind: EntryKind::File,
+            }],
+            false,
+        )
+        .unwrap();
+    assert_eq!(listed[0].name, "a\u{fffd}b.txt");
+    assert_eq!(grants.resolve_for(listed[0].handle, Right::Read), Ok(path));
+}
+
 #[test]
 fn whole_groups_are_evicted_oldest_first_across_drops_picks_and_listings() {
     assert_eq!(MAX_FILE_HANDLES, MAX_DROP_HANDLES);

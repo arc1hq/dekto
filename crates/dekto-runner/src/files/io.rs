@@ -2,18 +2,22 @@
 //! reaches JS: `not_found`, `not_a_file`, `too_large`, or `io_failed` naming the OS error's
 //! kind, never a path.
 //!
-//! A handle names what the person chose (DLG-1). A read resolves its path with
+//! A handle names what the person chose (DLG-1). A read or a listing resolves its path with
 //! `canonicalize` first, so a symlink the person picked or dropped is followed to its
 //! target once, and the canonical path is opened without following a symlink or blocking on
 //! a FIFO. A write resolves only the folder: the name itself is never followed, so a
-//! symlink there is refused `not_a_file` instead of being replaced.
+//! symlink there is refused `not_a_file` instead of being replaced. A listing leaves
+//! symlinks and special files out, so every entry it gives is a regular file or a folder.
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, ErrorKind};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use dekto_core::HostApiError;
-use dekto_fs::{Access, OpenRegularError, ReadWithinError, Regular, ReplaceError};
+use dekto_core::files::{EntryKind, PickedEntry};
+use dekto_fs::{Access, ConfinedError, OpenRegularError, ReadWithinError, Regular, ReplaceError};
 use dekto_js::FileError;
 
 /// The whole regular file at `path`, followed to its target, at most `limit` bytes.
@@ -42,6 +46,64 @@ pub(super) fn read_regular(regular: Regular, limit: usize) -> Result<Vec<u8>, Fi
         ReadWithinError::TooLarge => HostApiError::TooLarge.into(),
         ReadWithinError::Io(error) => FileError::Io(error.kind()),
     })
+}
+
+/// What a listing found, before its entries are admitted.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Listed {
+    /// The regular files and folders whose names come first in byte order, in that order,
+    /// each at its path in the canonical folder.
+    pub(super) entries: Vec<PickedEntry>,
+    /// Every regular file and folder in the folder, listed or not; it saturates at
+    /// `u32::MAX`.
+    pub(super) total: u32,
+}
+
+/// One level of the folder at `path`, followed to its target: at most `limit` entries, and
+/// how many there were. Only `limit` entries are held at any time, however large the
+/// folder; the whole folder is still read to count it.
+///
+/// # Errors
+/// `not_found` when it is gone, `not_a_file` for a file or a special file, and
+/// `io_failed` for any other OS error, an unreadable folder included.
+pub(super) fn list(path: &Path, limit: usize) -> Result<Listed, FileError> {
+    let canonical = std::fs::canonicalize(path).map_err(|error| os(&error))?;
+    let folder = dekto_fs::open_directory(&canonical).map_err(directory)?;
+    let listing = dekto_fs::list_first(&folder, limit, |entry| {
+        entry.is_regular_file() || entry.is_directory()
+    })
+    .map_err(|error| FileError::Io(error.kind()))?;
+    let entries = listing
+        .entries
+        .into_iter()
+        .map(|entry| PickedEntry {
+            // From the name's own bytes, so a name that is not UTF-8 still opens.
+            path: canonical.join(OsStr::from_bytes(entry.name.as_bytes())),
+            kind: if entry.is_directory() {
+                EntryKind::Directory
+            } else {
+                EntryKind::File
+            },
+        })
+        .collect();
+    Ok(Listed {
+        entries,
+        total: u32::try_from(listing.total).unwrap_or(u32::MAX),
+    })
+}
+
+/// A failed open of the canonical folder: a missing entry is `not_found`, a file, special
+/// file or symlink (one swapped in after `canonicalize`) `not_a_file`, anything else
+/// `io_failed`.
+fn directory(error: ConfinedError) -> FileError {
+    match error {
+        ConfinedError::Missing(_) => HostApiError::NotFound.into(),
+        ConfinedError::NotDirectory(_) | ConfinedError::Symlink(_) => HostApiError::NotAFile.into(),
+        ConfinedError::Duplicate(error) | ConfinedError::Other(error) => {
+            FileError::Io(error.kind())
+        }
+        ConfinedError::NotAName => unreachable!("open_directory walks no segment"),
+    }
 }
 
 /// What a write did: whether the new content took the name, and what JS is told.

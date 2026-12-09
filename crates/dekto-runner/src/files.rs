@@ -1,5 +1,6 @@
 //! App file access for the whole process (DLG-1): one worker thread, started with the first
-//! call any session makes, that reads and replaces the files a session's handles name; each
+//! call any session makes, that reads and replaces the files a session's handles name and
+//! lists the folders they name, admitting each listing's entries to the session's table; each
 //! session's own host over it, holding the session's handle table; the close that ends a
 //! session's queued calls, and the worker's stop at quit.
 //!
@@ -20,7 +21,8 @@ use std::time::Duration;
 
 use dekto_core::HostApiError;
 use dekto_core::files::{
-    FileOperation, FileRequest, FileResult, MAX_FILE_CALLS, MAX_FILE_READ_BYTES, SharedGrants,
+    FileHandle, FileOperation, FileRequest, FileResult, MAX_FILE_CALLS, MAX_FILE_READ_BYTES,
+    MAX_LIST_ENTRIES, SharedGrants,
 };
 use dekto_js::{FileBusy, FileError, FileHost, FileReply, NativeFiles};
 use dekto_thread::ThreadGroup;
@@ -56,12 +58,15 @@ impl AppFiles {
         }
     }
 
-    /// The calls of a new session, which resolve its handles in `grants`.
-    pub(crate) fn session(&self, grants: SharedGrants) -> SessionFiles {
+    /// The calls of a new session, which resolve its handles in `grants`. A listing's
+    /// entries carry their paths only when `reveal_paths`, the window's
+    /// `reveal_picked_paths` grant, as the session's picks do.
+    pub(crate) fn session(&self, grants: SharedGrants, reveal_paths: bool) -> SessionFiles {
         SessionFiles(Arc::new(Host {
             shared: self.shared.clone(),
             owner: Arc::new(Owner {
                 grants,
+                reveal_paths,
                 calls: Mutex::new(Calls::default()),
             }),
         }))
@@ -238,9 +243,10 @@ struct Job {
     answer: Answer,
 }
 
-/// One session: its handle table and its calls.
+/// One session: its handle table, whether its listings reveal paths, and its calls.
 struct Owner {
     grants: SharedGrants,
+    reveal_paths: bool,
     calls: Mutex<Calls>,
 }
 
@@ -292,15 +298,19 @@ fn work(shared: &Shared) {
             request,
             answer,
         } = job;
-        let result = perform(&owner.grants, request);
+        let result = perform(&owner.grants, request, owner.reveal_paths);
         owner.finished();
         answer(result);
     }
 }
 
 /// Does one call against `grants`: the handle must carry the operation's right, and the
-/// table's lock is held only to copy the path or record a write.
-fn perform(grants: &SharedGrants, request: FileRequest) -> Result<FileResult, FileError> {
+/// table's lock is held only to copy the path, record a write or admit a listing.
+fn perform(
+    grants: &SharedGrants,
+    request: FileRequest,
+    reveal_paths: bool,
+) -> Result<FileResult, FileError> {
     let FileRequest { handle, operation } = request;
     let path = grants
         .read()
@@ -316,9 +326,7 @@ fn perform(grants: &SharedGrants, request: FileRequest) -> Result<FileResult, Fi
         FileOperation::ReadBytes => read(&path).map(FileResult::Bytes),
         FileOperation::WriteText(text) => write(grants, handle, &path, text.as_bytes()),
         FileOperation::WriteBytes(bytes) => write(grants, handle, &path, &bytes),
-        // Listing a folder comes with its own stage (dlg-8); until then this runner has
-        // none, as a runner without file access has no reads.
-        FileOperation::List => Err(HostApiError::Unavailable.into()),
+        FileOperation::List => list(grants, handle, &path, reveal_paths),
     }
 }
 
@@ -333,11 +341,40 @@ fn read(path: &std::path::Path) -> Result<Vec<u8>, FileError> {
     }
 }
 
+/// Lists the folder at `path`, which `handle` names, and admits its first
+/// [`MAX_LIST_ENTRIES`] entries by name to `grants` as one group, with the rights the
+/// folder passes on (DLG-1). The folder is checked again as the entries are admitted, so a
+/// folder evicted while it was read is `not_found` and admits nothing.
+fn list(
+    grants: &SharedGrants,
+    handle: FileHandle,
+    path: &std::path::Path,
+    reveal_paths: bool,
+) -> Result<FileResult, FileError> {
+    #[cfg(unix)]
+    {
+        let listed = io::list(path, MAX_LIST_ENTRIES)?;
+        let entries = grants
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .admit_listing(handle, &listed.entries, reveal_paths)?;
+        Ok(FileResult::Listing {
+            entries,
+            total: listed.total,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (grants, handle, path, reveal_paths, MAX_LIST_ENTRIES);
+        Err(HostApiError::Unavailable.into())
+    }
+}
+
 /// Replaces the file at `path` with `bytes`, and records the write in `grants` once the new
 /// content took the name, so a save target becomes readable (DLG-1).
 fn write(
     grants: &SharedGrants,
-    handle: dekto_core::files::FileHandle,
+    handle: FileHandle,
     path: &std::path::Path,
     bytes: &[u8],
 ) -> Result<FileResult, FileError> {

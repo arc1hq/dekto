@@ -9,14 +9,15 @@
 //! keeps the operating system's error wherever there is one, so a caller decides how to
 //! name it.
 //!
-//! - [`open_confined`] and [`open_directory_at`]: confined opens, one path segment at a time.
+//! - [`open_confined`] and [`open_directory_at`]: confined opens, one path segment at a time;
+//!   [`open_directory`]: a trusted directory path, never following its last component.
 //! - [`try_lock`]: a store's exclusive advisory lock, released on drop.
 //! - [`open_regular_at`], [`open_regular`] and [`create_new_at`]: single entries.
 //! - [`read_capped`] and [`read_within`]: bounded reads.
 //! - [`replace_at`]: replacing one file's whole content atomically, through a temporary
 //!   sibling renamed over it.
 //! - [`remove_if_present`], [`list`] and [`remove_entry`]: removal that never leaves the
-//!   directory.
+//!   directory; [`list_first`]: a listing that holds a bounded number of entries.
 //!
 //! The primitives that open, replace or remove entries are Unix-only, as their callers'
 //! confined paths are; elsewhere only the bounded reads exist and each caller keeps its own
@@ -45,7 +46,7 @@ pub mod testing;
 mod test_support;
 
 #[cfg(unix)]
-pub use confined::{ConfinedError, Segment, open_confined, open_directory_at};
+pub use confined::{ConfinedError, Segment, open_confined, open_directory, open_directory_at};
 #[cfg(unix)]
 pub use lock::{LockError, StoreLock, try_lock};
 pub use read::{ReadWithinError, read_capped, read_within};
@@ -54,6 +55,6 @@ pub use regular::{
     Access, OpenRegularError, Regular, create_new_at, open_regular, open_regular_at,
 };
 #[cfg(unix)]
-pub use remove::{Directories, Entry, list, remove_entry, remove_if_present};
+pub use remove::{Directories, Entry, Listing, list, list_first, remove_entry, remove_if_present};
 #[cfg(unix)]
 pub use replace::{ReplaceError, replace_at};
