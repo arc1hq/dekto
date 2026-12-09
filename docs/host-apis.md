@@ -2,7 +2,7 @@
 
 Import these APIs from `dekto`. They describe the main window, the native startup
 window, except where [Windows](#windows) says otherwise, and require a protocol-v31
-binary (`Window` and `useIsKeyWindow` need protocol v65). Their familiar names do not imply full React Native
+binary (`Window` and `useIsKeyWindow` need protocol v65, `StatusItem` protocol v68). Their familiar names do not imply full React Native
 compatibility. There is no browser `window` or `navigator`. `fetch` and the web globals
 around it are globals, not imports ([Networking](#networking)).
 
@@ -17,7 +17,10 @@ Of the wire protocol it exports only the 20 types that appear in such a signatur
 `ResizeMode`, `TextRange`, `TextSelection`, `Titlebar` and `TransitionEasing`.
 Five of its types exist only to type native modules and add nothing to a bundle:
 `NativeModuleTypes`, `TypedNativeModule`, `NativeModuleFor`, `NativeModuleType` and
-`NativeFunctionType` ([Typed native modules](#typed-native-modules)).
+`NativeFunctionType` ([Typed native modules](#typed-native-modules)). The menu bar
+icon's types, `StatusItemProps`, `StatusItemIcon`, `StatusMenuItem` and
+`StatusMenuRole`, are the package's own, beside the `StatusItem` component
+([Menu bar icons](#menu-bar-icons)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -239,7 +242,8 @@ next launch.
 
 **Inside a window.** `Modal`, `Sheet`, `Popover`, `Menu`, `Picker` and the date
 calendar open in the window they are rendered in. `useWindowTitle` there sets that
-window's title. `useMenuBar` declares the app's one menu bar wherever it is called.
+window's title. `useMenuBar` declares the app's one menu bar wherever it is called,
+and a `StatusItem` is the app's wherever it renders ([Menu bar icons](#menu-bar-icons)).
 Each window keeps its own focus: when the person switches windows, the focused field
 of the window left behind keeps focus and gets no blur. Put an error boundary inside
 each `Window`: a render error no boundary catches stops the whole app, every window
@@ -286,6 +290,175 @@ again, unless the system makes another window key, which the hook then follows.
 Activating another app changes nothing. The hook rerenders only the components whose
 answer changed. To make a menu command act on the front document, register its handler
 in a component inside that document's `<Window>` while `useIsKeyWindow()` returns true.
+
+## Menu bar icons
+
+`<StatusItem>` puts an icon in the right-hand side of the macOS menu bar, with an
+optional title, tooltip and menu ([TRAY-1](decisions/TRAY-1.md)). While it is mounted,
+the app has the item; it renders nothing in the window. In this example `usePendingCount`,
+`syncNow` and `Settings` are the app's own:
+
+```tsx
+import { useState } from "react";
+import { StatusItem, Text, Window } from "dekto";
+
+function App() {
+  const [paused, setPaused] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const pending = usePendingCount();
+  return (
+    <>
+      <StatusItem
+        icon={{
+          symbol: paused ? "pause.circle" : "arrow.triangle.2.circlepath",
+        }}
+        title={pending > 0 ? String(pending) : undefined}
+        tooltip={paused ? "Syncing is paused" : `${pending} files waiting`}
+        accessibilityLabel="Sync"
+        menu={[
+          { label: "Sync Now", disabled: paused, onSelect: syncNow },
+          {
+            label: "Pause Syncing",
+            checked: paused,
+            onSelect: () => setPaused((p) => !p),
+          },
+          { type: "separator" },
+          {
+            label: "Settings…",
+            activates: true,
+            onSelect: () => setSettingsOpen(true),
+          },
+          { role: "open" },
+          { role: "quit" },
+        ]}
+      />
+      {settingsOpen && (
+        <Window
+          title="Settings"
+          width={420}
+          height={300}
+          onRequestClose={() => setSettingsOpen(false)}
+        >
+          <Settings />
+        </Window>
+      )}
+      <Text>Main window content</Text>
+    </>
+  );
+}
+```
+
+`StatusItemProps`:
+
+| Prop                 | Meaning                                                                                                               |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `icon`               | `{ symbol }`, an SF Symbols name, or `{ bundle, template? }`, a PNG in the app's assets ([icons](#status-item-icons)) |
+| `title`              | Short text beside the icon, or alone: a counter, a short status, a clock. At most 64 UTF-8 bytes                      |
+| `tooltip`            | Shown when the pointer rests on the item. At most 256 UTF-8 bytes                                                     |
+| `accessibilityLabel` | What VoiceOver reads for the item. At most 256 UTF-8 bytes                                                            |
+| `menu`               | The menu a click opens (`StatusMenuItem[]`); without one the item is an indicator and a click does nothing            |
+
+An item needs an `icon` or a `title`, so the person can see it. Items keep the order
+they first mounted in; an item that unmounts and mounts again goes after the others.
+A `<StatusItem>` inside a `<Window>` is still the app's: it does not depend on that
+window, and it goes away when React unmounts it with the window.
+
+**The menu.** A click opens it natively, even while JS is busy, and JS runs only when
+the person picks a command. Entries (`StatusMenuItem`) are:
+
+- a command, `{ label, onSelect, checked?, disabled?, activates?, id? }`: `onSelect`
+  runs when the person picks it, `checked` shows a checkmark, `disabled` greys it out,
+  and `id` is the app's own metadata, never sent to native;
+- a separator, `{ type: "separator" }`;
+- a submenu, `{ label, items }`, up to four levels deep counting the item's own menu;
+- a native role (`StatusMenuRole`): `{ role: "open" }` is "Open _App_", which brings the
+  app to the front and shows its main window, and `{ role: "quit" }` is "Quit _App_",
+  which quits as the app menu's Quit does. _App_ is the app's name. Roles never run JS
+  and work even after the app stopped.
+
+Status menus take no keyboard shortcuts.
+
+**`activates`.** Opening a `<Window>` does not bring the app to the front, and the
+person picks a status menu command while another app is in front. A command with
+`activates: true` brings the app to the front before `onSelect` runs, so a Settings
+window it opens appears in front. Leave it off for commands that change something in
+the background ("Pause Syncing"), so the app the person is using stays in front.
+
+**Updates.** Change the props and the item follows: the menu bar shows the latest props
+at most 10 times a second, so a title can tick like a clock, and changes in between are
+skipped. An icon swap from JS is fine; a bundle PNG is loaded once and kept while it is
+one of the 8 most recently used.
+
+### Status item icons
+
+- `{ symbol: "cloud.fill" }` names an SF Symbol: lowercase letters, digits and single
+  dots, at most 64 bytes. It is drawn in the menu bar's own ink in Light, Dark and when
+  the item is highlighted.
+- `{ bundle: "icons/sync.png" }` names a PNG in the app's `assets` folder (at most 1024
+  UTF-8 bytes, no control characters), the folder Image's `{ bundle }` sources come
+  from. It is drawn 18 points tall at any size, as wide as its aspect ratio makes it, so
+  **ship it 36 px tall** to be sharp on a Retina display; a 16 or 18 px PNG looks soft
+  there. At most 256 KiB, 256 px a side, and 4 times as wide as tall. PNG only.
+- A PNG is a template unless you say `template: false`: draw it black on transparency,
+  and only its alpha counts; it is drawn in the menu bar's own ink like an SF Symbol.
+  `template: false` keeps its colours, for a red recording dot for example.
+
+An icon that cannot show is not an error: an SF Symbol name the system does not have,
+or a PNG that is missing, outside the assets folder, not a PNG, over the limits or
+broken. The item shows its title, or the app's name without one, and the app goes on.
+`dekto dev` prints one warning per icon, for example `[runner] render: status item 0:
+its icon file is missing; showing its title or the app's name` (items counted from 0
+in mount order; the path is not printed). A packaged or plain runner prints it on
+stderr as `[warn] render: …`. While a PNG loads, a new item waits up to 250 ms for it
+before it shows, and a shown item keeps its old icon for as long; a slower file shows
+the text until it arrives.
+
+### Status item text and limits
+
+Text is repaired as `useMenuBar` repairs labels: a control character becomes a space,
+a lone surrogate U+FFFD, a value that is not a string is converted with `String`, and
+the text is cut on a code point to its limit. An empty title, tooltip or accessibility
+label counts as absent, and an empty menu label becomes one space. An icon path is
+never repaired, since it would name another file.
+
+At render `StatusItem` throws, for the nearest error boundary:
+
+- a `TypeError` for an item with neither an icon nor a title, a symbol name or icon
+  path native refuses, a `template`, `checked`, `disabled` or `activates` that is
+  neither a boolean nor absent (`null` is absent), an unknown role, an `onSelect` that
+  is not a function, menus nested deeper than four levels, or more than 256 menu
+  entries or 32,768 bytes of menu labels over all of the app's items;
+- a `RangeError` for a fifth item: an app has at most four.
+
+The totals and the item count are over all of the app's items: those mounted and those
+rendered in the same task, an item rendered again counting as it renders now. An item
+that unmounts in the same commit still counts, so replacing one of four items with
+another in one commit throws: unmount first, or keep the item and change its props. A
+render that React splits over several tasks (a long transition) counts only the items
+rendered in the task it is in, so it can still reach native with too many items or
+entries; native then refuses the batch and the session stops with "Dekto rejected a
+malformed commit at …" naming the place, as for `<Window>`'s count.
+
+Children of a `<StatusItem>` are ignored; a development build warns once per item.
+
+### Status items across reloads and errors
+
+The items belong to the app's process, not to one bundle. A `dekto dev` reload or an
+update applied now keeps them on screen, inert, until the new bundle's first commit:
+until then their commands do nothing, while Open and Quit still work. The new bundle
+then shows its own items in the same places, so nothing flickers and a position the
+person chose by ⌘-dragging is kept; items it does not declare go away. The `dekto dev`
+error screen removes them. After an uncaught error stops the app, every item keeps its
+icon and title, and its menu becomes "This app stopped because of an error.", "Open
+_App_" and "Quit _App_".
+
+### What status items do not do
+
+Status items show on macOS only; on other platforms the declaration is checked and
+kept, and nothing is shown. Not in this version: a popover or window under the item, a
+press event for an item without a menu, keyboard shortcuts and icons in status menus,
+`data:` and file icon sources, positions remembered across launches, and apps without a
+Dock icon.
 
 ## Updates
 

@@ -129,7 +129,10 @@ An enabled command with a shortcut uses `MenuCommand`; a disabled one uses
 bit). Commands without shortcuts use separate enabled and disabled action types that
 never enter the keymap. Global command listeners post `menu_select` for stale tokens of
 the running session too, because GPUI keeps old native tags; JS filters them. An item of
-a [replaced session](window.md#session-replacement) posts nothing.
+a [replaced session](window.md#session-replacement) posts nothing. Status item menus
+post `menu_select` on the main root too, with tokens from the same session-wide space,
+but they are Dekto's own `NSMenu`s rather than GPUI menus, so neither the keymap nor the
+rebuild budget below applies to them ([status item](status-item.md)).
 
 Shortcut strings come only from core's validated closed grammar
 (`MenuShortcut::is_valid`) and load fallibly as label-only bindings. Enter and Tab are

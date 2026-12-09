@@ -2932,6 +2932,20 @@ bytes before it copies it.
 A command selection is the menu bar's event,
 `{"node":0,"kind":"menu_select","item":41,"priority":"discrete"}`, on the main root.
 Roles post nothing: `open` activates the app and shows its main window, `quit` quits.
+Native shows each item as a macOS `NSStatusItem`, applies changes at most every 100 ms
+and shows only the latest declaration then; on other platforms it shows nothing. Native
+mapping, icons and lifetime are in
+[the status item component doc](gpui/components/status-item.md).
+
+JS (`StatusItem`, [host APIs](host-apis.md#menu-bar-icons)) sends at most one
+`status_items` per commit, with the menu bar's and window declarations, and only when
+the list differs from the last one it sent; an app that never mounts a `StatusItem`
+never sends one. Items are in the order their components first mounted. Each item keeps
+its command tokens until its own menu changes (any label, flag, entry or order); then
+its commands get fresh tokens from the session-wide allocator the menu bar uses and its
+old tokens are stale, which JS ignores. A change of an item's chrome only (icon, title,
+tooltip, label) keeps every token. JS omits `checked`, `disabled` and `activates` when
+false, `template` when true, and `menu` when it is empty.
 
 ## Windows
 

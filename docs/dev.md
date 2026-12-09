@@ -142,14 +142,19 @@ that way.
 A reload replaces the session, which is everything the bundle made, with a new one in a fresh
 JavaScript engine.
 
-| Kept                                                                     | Dropped                                                                                                                                                  |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The process and the main window: position, size, full screen, key window | All JavaScript and React state                                                                                                                           |
-| Appearance and locale tracking                                           | Scroll positions, focus, selection, text being composed, undo                                                                                            |
-| The clipboard                                                            | Open popovers, sheets and alerts                                                                                                                         |
-| The app's stored data (`Storage`, `AsyncStorage`)                        |                                                                                                                                                          |
-|                                                                          | The menu bar, window title and close button state the bundle declared                                                                                    |
-|                                                                          | The windows the bundle opened beside the main window (`Window`): they close, and the new bundle opens the ones its first render mounts, at new positions |
+| Kept                                                                                                                                                                 | Dropped                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The process and the main window: position, size, full screen, key window                                                                                             | All JavaScript and React state                                                                                                                           |
+| Appearance and locale tracking                                                                                                                                       | Scroll positions, focus, selection, text being composed, undo                                                                                            |
+| The clipboard                                                                                                                                                        | Open popovers, sheets and alerts                                                                                                                         |
+| The app's stored data (`Storage`, `AsyncStorage`)                                                                                                                    |                                                                                                                                                          |
+| Menu bar icons (`StatusItem`): the same items stay, inert, until the new bundle's first commit shows its own in their place; Open and Quit in their menus still work | The menu bar, window title and close button state the bundle declared                                                                                    |
+|                                                                                                                                                                      | The windows the bundle opened beside the main window (`Window`): they close, and the new bundle opens the ones its first render mounts, at new positions |
+
+Menu bar icons are not removed and added again: the new bundle's first commit updates
+the same items, so they do not flicker and keep a position the person chose by
+⌘-dragging; items it does not declare go away then, and the error screen removes them all
+([host-apis.md](host-apis.md#status-items-across-reloads-and-errors)).
 
 An alert or a host request of the old session gets no answer in the new one. Its `fetch`
 requests are cancelled: queued ones never start and running ones have their connections
