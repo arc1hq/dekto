@@ -25,6 +25,8 @@ mod environment;
 
 mod error;
 
+mod font_family;
+
 mod host_api;
 
 mod list;
@@ -72,6 +74,8 @@ pub use civil::*;
 pub use environment::*;
 
 pub use error::*;
+
+pub use font_family::*;
 
 pub use host_api::*;
 
