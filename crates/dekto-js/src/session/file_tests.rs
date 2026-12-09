@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use super::dialog_tests::{POISON, thrown_code};
-use super::file_calls::FileKeys;
+use super::file_calls::{FileKeys, bytes};
 use super::*;
 use crate::files::{CallId, Completion, FileBusy, FileError, FileHost, FileReply, ReplyLane};
 use dekto_core::files::{
@@ -400,10 +400,21 @@ fn a_write_is_refused_past_its_cap_before_it_is_copied() -> TestResult {
         ])?;
         let text = fixture.taken(&format!("({{op:'write',handle:1,text:'a'.repeat({cap})}})"))?;
         assert!(matches!(text.operation, FileOperation::WriteText(text) if text.len() == cap));
-        let bytes = fixture.taken(&format!(
+        let written = fixture.taken(&format!(
             "({{op:'write',handle:1,bytes:new Uint8Array({cap})}})"
         ))?;
-        assert!(matches!(bytes.operation, FileOperation::WriteBytes(bytes) if bytes.len() == cap));
+        assert!(
+            matches!(written.operation, FileOperation::WriteBytes(bytes) if bytes.len() == cap)
+        );
+        // The decoder's own cap, before any copy: request validation would refuse the copied
+        // bytes too, so only this shows nothing over the cap is copied.
+        let over = fixture
+            .ctx
+            .eval::<Value, _>(format!("new Uint8Array({})", cap + 1))?;
+        assert_eq!(
+            bytes(&over, fixture.file_keys).map(|copied| copied.len()),
+            Err(HostApiError::TooLarge)
+        );
         Ok(())
     })
 }

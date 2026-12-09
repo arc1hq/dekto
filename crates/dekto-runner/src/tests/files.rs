@@ -85,16 +85,18 @@ fn a_reload_ends_the_replaced_session_s_queued_calls_without_touching_a_file() -
          console.log("queued");"#,
     );
     stage.wait(first, "log: queued");
-    let target = table(&stage).write().unwrap().admit_save(&saved, false);
-    assert_eq!(target.unwrap().handle.get(), 1);
+    let first_table = table(&stage);
     // The replacement takes the window before its JS runs, retiring the first session.
     let second = stage.load("console.log('running');");
     stage.wait(second, "log: running");
+    // The window emptied the ended session's table, which alone would keep the call from
+    // any file. Admitting the target again leaves only the retirement's close to do it.
+    assert!(first_table.read().unwrap().is_empty());
+    let target = first_table.write().unwrap().admit_save(&saved, false);
+    assert_eq!(target.unwrap().handle.get(), 1);
     drop(release);
     // The worker takes calls in order: once a call queued after the first session's is
-    // answered, that one would have been written. Two things keep it off the disk: the
-    // retirement closes the session's calls, and the window empties the session's table
-    // when it ends it.
+    // answered, that one would have been written.
     let (answers, outcomes) = mpsc::channel();
     assert_eq!(submit(&gate, unknown_read(), &answers), Ok(()));
     assert_eq!(

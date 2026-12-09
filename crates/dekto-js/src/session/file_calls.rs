@@ -320,7 +320,7 @@ fn handle(value: &Value<'_>) -> Result<FileHandle, HostApiError> {
 /// A copy of the bytes a `Uint8Array` (never a proxy, an `ArrayBuffer` or another typed
 /// array) views now, refused `too_large` past [`MAX_FILE_WRITE_BYTES`] before anything is
 /// allocated.
-fn bytes(value: &Value<'_>, file_keys: &FileKeys) -> Result<Vec<u8>, HostApiError> {
+pub(super) fn bytes(value: &Value<'_>, file_keys: &FileKeys) -> Result<Vec<u8>, HostApiError> {
     // Reading the class runs nothing; the proxy check comes first so no trap runs.
     let viewed = !value.is_proxy()
         && value
