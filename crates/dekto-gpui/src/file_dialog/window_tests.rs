@@ -210,7 +210,7 @@ fn a_panel_dismisses_the_tooltip_shown_in_its_window() -> TestResult {
     native
         .handle()
         .dialog(on(SECOND, save_dialog()), Arc::default(), move |result| {
-            pushed.lock().unwrap().push(result)
+            pushed.lock().unwrap().push(result);
         });
     native.apply_pending()?;
     // The platform panel answers `unavailable` on GPUI's test window, after the sheet
