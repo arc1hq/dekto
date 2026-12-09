@@ -573,7 +573,10 @@ fn native(
         updates,
         ..
     } = bundle;
-    let outputs = session.borrow().outputs.clone();
+    let (outputs, files) = {
+        let session = session.borrow();
+        (session.outputs.clone(), session.files.clone())
+    };
     // What JS and the renderer need of the set once it is registered and dropped. Every
     // family the set declares stays declared, even one with no usable face, which then
     // draws in the system font, so a broken font never turns the app's commits invalid.
@@ -601,6 +604,7 @@ fn native(
             alert: Box::new(move |id, result| alerts.borrow_mut().alert_result(id, result)),
         },
         image_roots: Some(image_roots),
+        files,
         fonts: dekto_gpui::Fonts {
             set: fonts,
             registered: Some(Box::new(move |unused| {
@@ -646,6 +650,7 @@ fn placeholder(observer: Arc<dyn Observer>) -> dekto_gpui::Session {
             alert: Box::new(|_, _| {}),
         },
         image_roots: None,
+        files: dekto_core::files::SharedGrants::default(),
         fonts: dekto_gpui::Fonts::default(),
         environment: None,
         environment_error: None,

@@ -7,6 +7,7 @@ use super::{
     *,
 };
 use crate::session::replacements;
+use std::sync::Arc;
 
 /// A 200 × 30 text input, node 70,000.
 fn focusable_input() -> Vec<Op> {
@@ -44,6 +45,35 @@ fn a_replacement_starts_a_fresh_session_in_the_same_window() -> TestResult {
     stage.handle().submit(first_batch())?;
     stage.park();
     assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
+    Ok(())
+}
+
+#[test]
+fn each_session_uses_the_file_table_it_brought_until_another_replaces_it() -> TestResult {
+    let mut stage = Stage::open()?;
+    stage.handle().submit(first_batch())?;
+    stage.park();
+    let brought = |stage: &Stage, number: u32| stage.shared.files.borrow()[&number].clone();
+    let used = |stage: &mut Stage| {
+        stage.read_with(|surface, cx| surface.core.read(cx).dropped_files.clone())
+    };
+    let first = brought(&stage, stage.running());
+    assert!(Arc::ptr_eq(&used(&mut stage), &first));
+    let photo = std::path::PathBuf::from("/private/photo.png");
+    let admitted = first
+        .write()
+        .unwrap()
+        .admit_drop(std::slice::from_ref(&photo), false)
+        .expect("an empty table admits a drop");
+    let handle = admitted[0].handle;
+    assert!(used(&mut stage).read().unwrap().contains(handle));
+    let next = stage.replace();
+    let second = brought(&stage, next);
+    assert!(Arc::ptr_eq(&used(&mut stage), &second));
+    assert!(!Arc::ptr_eq(&first, &second));
+    // The ended session's table resolves nothing for a clone its maker kept.
+    assert!(first.read().unwrap().is_empty());
+    assert!(second.read().unwrap().is_empty());
     Ok(())
 }
 
@@ -578,6 +608,7 @@ fn invalid_geometry_refuses_before_startup_and_closes_the_request_end() {
             alert: Box::new(|_, _| unreachable!("startup must not run")),
         },
         image_roots: None,
+        files: dekto_core::files::SharedGrants::default(),
         fonts: crate::Fonts::default(),
         environment: None,
         environment_error: None,

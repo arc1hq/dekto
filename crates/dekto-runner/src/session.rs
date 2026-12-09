@@ -87,6 +87,9 @@ pub(crate) struct Session {
     /// Closed in the turn that ends or replaces the session, whether or not its JS thread
     /// ever ends.
     http: SessionHttp,
+    /// The session's file handles, one table per session: its window admits drops and
+    /// panel choices to it, and native empties it when the session ends.
+    pub(crate) files: dekto_core::files::SharedGrants,
     /// The newest environment sample taken before the engine was attached.
     retained: Option<EnvironmentSnapshot>,
 }
@@ -117,6 +120,7 @@ impl Session {
             modules: settings.modules.native(),
             storage: settings.storage.handle(),
             http: settings.net.session(),
+            files: dekto_core::files::SharedGrants::default(),
             retained: None,
         }
     }
@@ -510,11 +514,18 @@ impl Outputs {
                     let _ = reply.complete(result);
                 });
             }
-            Output::DialogRequest { reply, .. } => {
-                // This runner shows no open or save panel yet: every dialog completes
-                // `unavailable` at once, the documented answer of a runner without
-                // dialogs (`docs/host.md`, Dialogs).
-                let _ = reply.complete(Err(dekto_core::HostApiError::Unavailable));
+            Output::DialogRequest { command, reply } => {
+                if self.failed.load(Ordering::Acquire) {
+                    // A failed session's frozen frame stays as it is: its request never
+                    // reaches the window, which would show a held session for it.
+                    let _ = reply.complete(Err(dekto_core::HostApiError::Stopped));
+                } else {
+                    // Behind earlier commits, like clipboard work. Native reads the flag
+                    // again, so a session that fails while it is queued gets `stopped`.
+                    handle.dialog(command.request, self.failed.clone(), move |result| {
+                        let _ = reply.complete(result);
+                    });
+                }
             }
             Output::ColorScheme(scheme) => {
                 // A failed session's frozen frame keeps the appearance it had.

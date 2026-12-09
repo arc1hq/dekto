@@ -149,6 +149,8 @@ pub(crate) struct Shared {
     pub(crate) fonts: RefCell<std::collections::HashMap<u32, dekto_assets::fonts::FontSet>>,
     /// The file panel every session shows; it logs into `log`.
     pub(crate) panel: RecordingPanel,
+    /// The file handle table each numbered session brought.
+    pub(crate) files: RefCell<std::collections::HashMap<u32, dekto_core::files::SharedGrants>>,
 }
 
 impl Shared {
@@ -193,6 +195,8 @@ impl Shared {
             }
             None => crate::Fonts::default(),
         };
+        let files = dekto_core::files::SharedGrants::default();
+        self.files.borrow_mut().insert(number, files.clone());
         let shared = self.clone();
         let events = self.clone();
         Session {
@@ -208,6 +212,7 @@ impl Shared {
                 alert: Box::new(move |id, result| alert(format!("{id:?} {result:?}"))),
             },
             image_roots: None,
+            files,
             fonts,
             environment: Some(Box::new(move |snapshot| {
                 environment(format!("{}", snapshot.window.width));

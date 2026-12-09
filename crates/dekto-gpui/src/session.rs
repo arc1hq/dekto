@@ -54,6 +54,14 @@ pub struct Session {
     /// Native image authority; absent roots deny bundle and file sources but allow data
     /// URIs.
     pub image_roots: Option<Arc<dekto_assets::Roots>>,
+    /// The session's file handles: the table its drops and its open and save panels
+    /// admit to and its image workers resolve `{ dropped: handle }` through. Its windows
+    /// share it, and whoever made it keeps a clone to resolve handles off the main
+    /// thread. When the session ends, native empties the table in place, so a clone
+    /// resolves no handle from then on. Each session must bring a table of its own:
+    /// one shared with an earlier session would carry that session's handles and be
+    /// emptied when that session ends.
+    pub files: dekto_core::files::SharedGrants,
     /// The app's fonts, registered when the session is installed, before `ready`, so
     /// every window of the session, those it opens later included, draws its declared
     /// families in them from its first frame (FONTS-1).
@@ -124,6 +132,7 @@ impl Session {
                 retired: self.callbacks.retired,
                 diagnostic: Rc::from(self.callbacks.diagnostic),
                 image_roots: self.image_roots,
+                files: self.files,
                 fonts: crate::fonts::SessionFonts::default(),
             },
             Link {
@@ -145,6 +154,7 @@ pub(crate) struct View {
     retired: crate::Retired,
     diagnostic: DiagnosticCallback,
     image_roots: Option<Arc<dekto_assets::Roots>>,
+    files: dekto_core::files::SharedGrants,
     /// Empty until the session is installed ([`Fonts::install`]).
     fonts: crate::fonts::SessionFonts,
 }
@@ -280,6 +290,7 @@ impl Launch {
             core.retired = view.retired;
             core.diagnostic = view.diagnostic;
             core.image_roots = view.image_roots;
+            core.dropped_files = view.files;
             core.fonts = view.fonts;
             core.windows.readers = Some(crate::windows::Readers {
                 motion: self.platform.motion,

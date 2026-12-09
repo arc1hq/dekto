@@ -1551,6 +1551,7 @@ pub fn run_with_environment(
     let session = Session {
         callbacks,
         image_roots: options.image_roots.take(),
+        files: dekto_core::files::SharedGrants::default(),
         fonts: crate::Fonts::default(),
         environment: hooks.environment,
         environment_error: hooks.environment_error,

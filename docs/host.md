@@ -671,8 +671,15 @@ caveat included): `submission`, `unavailable`, `busy` (another native sheet is u
 other catalogue codes. Fatal, shutdown and heap exhaustion clear the resolvers and any
 reply waiting for JS without running JS, as for the other services.
 
-A runner that shows no panel completes every request `unavailable` at once; that is the
-answer of the `dekto-runner` session until its dialog controller is wired. The wire is
+The `dekto-runner` session hands `command.request` to `dekto_gpui::Handle::dialog` with
+the session's failure flag and completes `reply` once, with native's answer: the panel's
+result, or the reason none was shown (`docs/gpui/components/file-dialog.md`, "Checks
+before a panel"). A failed session's request completes `stopped` at once and never
+reaches the window; one queued before its session failed completes `stopped` natively.
+Until AppKit panels are built, the production panel shows nothing, so a request native
+lets through completes `unavailable`. A runner that shows no panel completes every
+request `unavailable` at once. Each runner session brings its own file handle table to
+its window (`dekto_gpui::Session::files`), which its picks are admitted to. The wire is
 unchanged: a dialog emits no batch, op or event.
 
 ## Heap exhaustion
