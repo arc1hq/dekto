@@ -126,7 +126,8 @@ macro_rules! record {
 /// Each variant names its text after `=`. Attributes and doc comments on the enum and on
 /// each variant pass through, and the enum derives `Debug`, `Clone`, `Copy`, `PartialEq`
 /// and `Eq`, so the author must not derive those again. It has at least one variant. Two
-/// variants with the same text are a compile error (`unreachable_patterns`).
+/// variants with the same text draw an `unreachable_patterns` warning where the enum is
+/// declared, even from another crate.
 ///
 /// The impl guarantees:
 ///
