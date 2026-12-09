@@ -76,10 +76,12 @@ pub const MAX_EVENTS: usize = 64;
 pub const MAX_TYPE_NODES: usize = 1024;
 
 /// Most record and enum definitions one typed module may declare;
-/// [`check_registry`](crate::check_registry) refuses a module that declares more. A module
-/// built with [`Typed`](crate::Typed) names each definition through a ref, which is a type
-/// node, so [`MAX_TYPE_NODES`] bounds it first; this bounds a hand-written
-/// [`ModuleTypes`](crate::ModuleTypes), whose empty records and enums count no node.
+/// [`check_registry`](crate::check_registry) refuses a module that declares more. Types
+/// described by this crate's impls, [`record!`](crate::record) and
+/// [`string_enum!`](crate::string_enum) name each definition through a ref, which is a type
+/// node, so [`MAX_TYPE_NODES`] bounds them first; this bounds the rest, such as a
+/// hand-written [`ModuleTypes`](crate::ModuleTypes), whose empty records and enums count no
+/// node.
 pub const MAX_DEFINITIONS: usize = 1024;
 
 /// The largest integer a typed `i64`, `u64`, `isize` or `usize` parameter or result may

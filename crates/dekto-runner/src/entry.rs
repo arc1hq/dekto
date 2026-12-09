@@ -46,8 +46,10 @@ pub fn main(modules: Modules) -> ExitCode {
     }
 }
 
-/// Prints the registry's module types, before any window or JS: a stdout that cannot take
-/// them (closed, or not writable) is an error, not a panic.
+/// Prints the registry's module types, before any window or JS: a write that fails (a pipe
+/// whose reader is gone, a full disk) is an error, not a panic. A stdout descriptor that is
+/// closed or not open for writing fails with `EBADF`, which std's stdout takes as written,
+/// so the text is lost and the status is 0.
 fn module_types(registered: &Registered) -> Result<Outcome, crate::Error> {
     let text = registered
         .types_json()

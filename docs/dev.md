@@ -326,8 +326,10 @@ modules, their limits and their errors.
 `dekto-runner --module-types` prints what the runner's native modules declare and exits 0.
 It takes no other argument, opens no window and runs no JS. Like every command, it runs only
 once the registry check passed ([native-modules.md](native-modules.md#names)), so it never
-prints types the runner would refuse. A stdout it cannot write is `[fatal] could not write
-the module types: …` and status 1. A runner older than the flag stops with its usage line
+prints types the runner would refuse. A write that fails, such as to a pipe whose reader is
+gone, is `[fatal] could not write the module types: …` and status 1; a stdout that is closed
+or not open for writing is not reported (Rust's stdout ignores that error), so the output is
+empty with status 0. A runner older than the flag stops with its usage line
 and status 2. `dekto_runner::module_types_json(&Modules)` returns the same text, for an
 app's own crate tests, after the same registry check.
 
