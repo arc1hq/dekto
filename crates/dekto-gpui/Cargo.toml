@@ -54,6 +54,17 @@ test = true
 name = "tooltip_timing"
 required-features = ["test-support"]
 
+# GPUI's macOS text system starts only on the main thread, which no libtest test runs on, so
+# the platform font checks run as this process's `main` (tests/platform_fonts.rs starts it).
+[[bin]]
+name = "dekto-gpui-platform-fonts"
+path = "src/bin/platform_fonts.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "platform_fonts"
+required-features = ["test-support"]
+
 [[test]]
 name = "memory"
 required-features = ["test-support"]

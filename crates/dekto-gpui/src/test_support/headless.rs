@@ -1720,3 +1720,51 @@ impl Headless {
             .update(|_, cx| self.view.read(cx).renderer.logical_chunks(list))
     }
 }
+
+/// A session's app fonts as [`Headless::register_fonts`] registered them.
+pub struct RegisteredFonts {
+    fonts: crate::fonts::SessionFonts,
+    warnings: Vec<String>,
+}
+
+impl RegisteredFonts {
+    /// The GPUI font a session's text in `family` at `weight` and `style` draws in; `None`
+    /// for an undeclared family or one with no verified face.
+    #[must_use]
+    pub fn font(
+        &self,
+        family: dekto_core::FamilyName,
+        weight: Option<dekto_core::FontWeight>,
+        style: Option<dekto_core::FontStyle>,
+    ) -> Option<gpui::Font> {
+        self.fonts.font(family, weight, style).cloned()
+    }
+
+    /// Each face that is not used, as its warning reads.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+}
+
+impl Headless {
+    /// Registers `set` with this window's text system as a session does.
+    pub fn register_fonts(&mut self, set: &dekto_assets::fonts::FontSet) -> RegisteredFonts {
+        let registration = self.context.update(|_, cx| crate::fonts::register(cx, set));
+        RegisteredFonts {
+            fonts: registration.fonts,
+            warnings: registration
+                .warnings
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        }
+    }
+
+    /// Whether this window's text system resolves `family` to a face of that family, the
+    /// check a face passes before a session uses it.
+    pub fn resolves_font(&mut self, family: &str) -> bool {
+        self.context
+            .update(|window, _| crate::fonts::resolves(window.text_system(), family))
+    }
+}

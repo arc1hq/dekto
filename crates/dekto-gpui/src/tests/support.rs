@@ -731,7 +731,10 @@ pub(crate) mod faces {
         NoopTextSystem, PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedRun, Size,
         TestAppContext, TestDispatcher, TextRenderingMode, point, px, size,
     };
-    use std::{borrow::Cow, sync::Arc};
+    use std::{
+        borrow::Cow,
+        sync::{Arc, Mutex},
+    };
 
     /// `NoopTextSystem`'s units per em, which `FamilyAdvances` keeps.
     const EM: f32 = 1000.0;
@@ -747,6 +750,21 @@ pub(crate) mod faces {
 
     /// How far each face's tabular variant sits from it in the id space.
     const TABULAR_OFFSET: usize = 4;
+
+    /// The id of the first app face `add_fonts` learns; later ones follow in order.
+    const FIRST_APP_FACE: usize = 2 * TABULAR_OFFSET;
+
+    /// The `index`th app face [`FamilyAdvances`] learned. Its every glyph is
+    /// [`app_face_units`] wide, whatever the font's features.
+    pub(crate) const fn app_face(index: usize) -> FontId {
+        FontId(FIRST_APP_FACE + index)
+    }
+
+    /// Advance in font units of every glyph of the `index`th app face: wider than any
+    /// system or monospace glyph but `W`, and different for every face.
+    pub(crate) fn app_face_units(index: usize) -> f32 {
+        700.0 + 10.0 * f32::from(u16::try_from(index).unwrap())
+    }
 
     /// `face` with `tnum` on: its own advances, except that every digit takes the
     /// advance of its `0`.
@@ -765,6 +783,9 @@ pub(crate) mod faces {
     /// is narrower than its other digits; its tabular variant gives every digit the `0`
     /// advance, so a width that follows the declared spacing proves the features did.
     fn units(font: FontId, glyph: char) -> f32 {
+        if let Some(index) = font.0.checked_sub(FIRST_APP_FACE) {
+            return app_face_units(index);
+        }
         let face = FontId(font.0 % TABULAR_OFFSET);
         let glyph = if font == face || !glyph.is_ascii_digit() {
             glyph
@@ -786,12 +807,25 @@ pub(crate) mod faces {
     }
 
     /// A text system that tells the two families, their italics and their tabular
-    /// variants apart by the family name, style and features GPUI is given.
-    pub(crate) struct FamilyAdvances;
+    /// variants apart by the family name, style and features GPUI is given. It also
+    /// learns app faces: `add_fonts` reads each face's family name with dekto-assets'
+    /// check, as a renamed face's family is its `DektoFace-…` name, and refuses bytes that
+    /// fail it. A `DektoFace-…` family it never learned does not resolve, as on a real
+    /// text system; every other family still resolves to the system face.
+    #[derive(Default)]
+    pub(crate) struct FamilyAdvances {
+        /// The families `add_fonts` learned, in order; the `index`th is [`app_face`].
+        app_faces: Mutex<Vec<String>>,
+    }
 
     impl PlatformTextSystem for FamilyAdvances {
         fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui::Result<()> {
-            NoopTextSystem.add_fonts(fonts)
+            let mut app_faces = self.app_faces.lock().unwrap();
+            for font in fonts {
+                let face = dekto_assets::fonts::check(&font)?;
+                app_faces.push(face.family().to_owned());
+            }
+            Ok(())
         }
 
         fn all_font_names(&self) -> Vec<String> {
@@ -799,6 +833,13 @@ pub(crate) mod faces {
         }
 
         fn font_id(&self, font: &Font) -> gpui::Result<FontId> {
+            if font.family.starts_with("DektoFace-") {
+                let app_faces = self.app_faces.lock().unwrap();
+                let index = app_faces.iter().position(|face| *face == *font.family);
+                return index.map(app_face).ok_or_else(|| {
+                    std::io::Error::other(format!("no face {}", font.family)).into()
+                });
+            }
             let italic = font.style == FontStyle::Italic;
             let face = match (font.family.as_ref() == MONOSPACE_FAMILY, italic) {
                 (true, false) => MONOSPACE,
@@ -888,12 +929,79 @@ pub(crate) mod faces {
         }
     }
 
+    // Font fixtures (fixtures/fonts/README.md): weight 400, weight 500, italic CFF.
+    pub(crate) const INTER: &[u8] = include_bytes!("../../../../fixtures/fonts/Inter-Regular.ttf");
+    pub(crate) const FIRA_MONO: &[u8] =
+        include_bytes!("../../../../fixtures/fonts/FiraMono-Medium.ttf");
+    pub(crate) const GARAMOND_ITALIC: &[u8] =
+        include_bytes!("../../../../fixtures/fonts/EBGaramond12-Italic.otf");
+
+    /// A face file in a family folder of an app's assets.
+    pub(crate) struct FaceFile {
+        pub(crate) family: &'static str,
+        pub(crate) file: &'static str,
+        pub(crate) bytes: &'static [u8],
+    }
+
+    /// The fonts a session loads from assets holding `files` under `fonts/`, read from a
+    /// folder this call makes and removes.
+    pub(crate) fn font_set(files: &[FaceFile]) -> dekto_assets::fonts::FontSet {
+        static NEXT_ROOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "dekto-gpui-fonts-{}-{}",
+            std::process::id(),
+            NEXT_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        for face in files {
+            let folder = root.join("fonts").join(face.family);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(face.file), face.bytes).unwrap();
+        }
+        let set = dekto_assets::fonts::FontSet::from_directory(
+            &dekto_assets::AssetRoot::new(&root).unwrap(),
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        set
+    }
+
+    /// The declared family `name`, which must follow the family grammar.
+    pub(crate) fn family(name: &str) -> dekto_core::FamilyName {
+        dekto_core::FamilyName::new(name).unwrap()
+    }
+
+    /// Inter (400), Fira Mono (500) and EB Garamond italic (400) in one family, Inter alone
+    /// in another.
+    pub(crate) fn mixed_and_inter() -> dekto_assets::fonts::FontSet {
+        font_set(&[
+            FaceFile {
+                family: "Mixed",
+                file: "a.ttf",
+                bytes: INTER,
+            },
+            FaceFile {
+                family: "Mixed",
+                file: "b.ttf",
+                bytes: FIRA_MONO,
+            },
+            FaceFile {
+                family: "Mixed",
+                file: "c.otf",
+                bytes: GARAMOND_ITALIC,
+            },
+            FaceFile {
+                family: "Inter",
+                file: "Inter-Regular.ttf",
+                bytes: INTER,
+            },
+        ])
+    }
+
     /// A test app whose text system is [`FamilyAdvances`].
     pub(crate) fn app() -> TestAppContext {
         TestAppContext::build_with_text_system(
             TestDispatcher::new(0),
             None,
-            Arc::new(FamilyAdvances),
+            Arc::new(FamilyAdvances::default()),
         )
     }
 }
