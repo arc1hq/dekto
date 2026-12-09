@@ -256,6 +256,9 @@ mod alert;
 
 #[path = "file_dialog/tests.rs"]
 mod file_dialog;
+#[cfg(target_os = "macos")]
+#[path = "file_dialog/macos/tests.rs"]
+mod file_dialog_macos;
 
 mod styles;
 

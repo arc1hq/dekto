@@ -6,8 +6,8 @@
 //! ([`crate::prompt::Controller::open_dialog`]) and its quit, window-closure and
 //! replacement teardown end it as they end an alert. This version shows panels on the
 //! main window only; a request for an open secondary window completes `unavailable`.
-//! The production [`Panel`] completes `unavailable` too until `AppKit` panels exist
-//! (dlg-5).
+//! The production [`Panel`] is `AppKit`'s open and save panel on macOS (`macos`) and
+//! completes `unavailable` on every other platform.
 
 use crate::session_core::SessionCore;
 use dekto_core::{
@@ -21,6 +21,9 @@ use std::{
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
 
 /// Receives exactly one completion per queued request. It is the runner's reply and
 /// must return without waiting on the JS thread.
@@ -38,11 +41,8 @@ pub(crate) struct Pending {
 /// admission checks each one ([`resolve`]).
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "only the AppKit panels of dlg-5 answer with a choice"
-    )
+    not(any(test, target_os = "macos")),
+    expect(dead_code, reason = "only the AppKit panels answer with a choice")
 )]
 pub(crate) enum Outcome {
     /// The person confirmed: the entries the panel returned, in its order. A save
@@ -80,22 +80,37 @@ pub(crate) trait Panel {
     fn prepare(&self, window: &mut Window) -> Prepared;
 }
 
-/// The production panel of this version: every request completes `unavailable`, as on
-/// a window without an `AppKit` view. `AppKit` panels replace it in dlg-5.
-struct NoPanel;
-
-impl Panel for NoPanel {
-    fn prepare(&self, _: &mut Window) -> Prepared {
-        Prepared {
-            begin: Box::new(|_, _| Box::pin(std::future::ready(Outcome::Unavailable))),
-            end_sheet: None,
-        }
+/// What a panel prepares where none can be shown: its request completes `unavailable`,
+/// and it has no sheet to end.
+fn unavailable() -> Prepared {
+    Prepared {
+        begin: Box::new(|_, _| Box::pin(std::future::ready(Outcome::Unavailable))),
+        end_sheet: None,
     }
 }
 
-/// The platform's panel.
+/// The production panel of a platform without one: every request completes
+/// `unavailable`, as on a macOS window without an `AppKit` view.
+#[cfg(not(target_os = "macos"))]
+struct NoPanel;
+
+#[cfg(not(target_os = "macos"))]
+impl Panel for NoPanel {
+    fn prepare(&self, _: &mut Window) -> Prepared {
+        unavailable()
+    }
+}
+
+/// The platform's panel: `AppKit`'s open and save panels on macOS, none elsewhere.
 pub(crate) fn native() -> Rc<dyn Panel> {
-    Rc::new(NoPanel)
+    #[cfg(target_os = "macos")]
+    {
+        Rc::new(macos::AppKitPanel)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Rc::new(NoPanel)
+    }
 }
 
 /// Checks a queued request against its session before any panel: the JS session has

@@ -8,10 +8,10 @@ controller, `prompt::Controller::open_dialog`. The command queue is
 `dekto_gpui::transport` (`Handle::dialog`, `Command::Dialog`). Requests, results, limits
 and the handle table are `dekto_core::files`.
 
-This version shows panels on the **main window only**, and its platform panel shows
-none: every request that reaches it completes `unavailable`. AppKit's `NSOpenPanel` and
-`NSSavePanel` replace it in dlg-5, and panels on windows the bundle opens beside the main
-one come in dlg-6.
+This version shows panels on the **main window only**. On macOS the platform panel is
+AppKit's `NSOpenPanel` or `NSSavePanel` as a sheet ([AppKit panels](#appkit-panels)); on
+every other platform it shows none, and every request that reaches it completes
+`unavailable`. Panels on windows the bundle opens beside the main one come in dlg-6.
 
 ## Ordering
 
@@ -78,6 +78,63 @@ wait was dropped with the request. Then, with no controller borrow held:
   under the `reveal_picked_paths` grant. A choice of which nothing could be admitted
   completes `unavailable`.
 
+## AppKit panels
+
+`file_dialog::macos::AppKitPanel` is the production `Panel` on macOS
+(`file_dialog::native`). Its `prepare` finds the window's `NSWindow`
+(`appkit::native_window`) and the work that ends its sheet (`prompt::end_sheet`, the
+alert's `attachedSheet` / `endSheet:returnCode:` teardown). A window without an AppKit
+view, such as GPUI's test window, prepares the `unavailable` answer and no sheet.
+
+`begin` runs in the controller's own main-thread task. It creates the panel with
+`+[NSOpenPanel openPanel]` or `+[NSSavePanel savePanel]` through a nullable `msg_send!`,
+because objc2-app-kit 0.3.2 types both non-null and panics on the nil GPUI's authors say
+AppKit can return (`gpui_macos/src/platform.rs:872-877`); a nil panel completes
+`unavailable`. `macos.rs` is the module allowed `unsafe_code` for those two messages,
+each with a `// SAFETY:` proof. It then applies the request's settings, in order:
+
+| Setting                                  | Open                                                           | Save                                           |
+| ---------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------- |
+| `canChooseFiles`, `canChooseDirectories` | from `files` / `folders`                                       | —                                              |
+| `allowsMultipleSelection`                | `multiple`                                                     | —                                              |
+| `resolvesAliases`                        | true: an alias opens its target, as in Finder                  | —                                              |
+| `allowsOtherFileTypes`                   | —                                                              | false: a saved name keeps one of the types     |
+| `nameFieldStringValue`                   | —                                                              | `defaultName`, when given                      |
+| `canCreateDirectories`                   | true                                                           | true (New Folder)                              |
+| `allowedContentTypes`                    | each extension's `UTType::typeWithFilenameExtension`, in order | the same; AppKit adds the first to a bare name |
+| `message`, `prompt`                      | `message`, `buttonLabel`, when given                           | the same                                       |
+
+An empty `types` sets no filter. An extension the system does not know maps to a
+dynamic type (`dyn.…`), which still filters; were every extension to map to nil, the
+panel shows unfiltered rather than offering nothing to choose. Then it calls
+`beginSheetModalForWindow:completionHandler:` on the window.
+
+The completion handler only posts the response code on a bounded channel; the
+controller's task receives it and reads the answer there, never inside the AppKit
+callback:
+
+- only `NSModalResponseOK` reads a choice; every other code (Cancel, Abort when the
+  panel could not show, a teardown's code) and a handler released without a code are a
+  cancellation;
+- an open panel's `URLs` become entries lazily, at most `MAX_PICKED_FILES`, as a prefix
+  that the first URL that is not a `file:` URL or has no file path ends. Paths come from
+  `NSURL::to_file_path` with the file system's own bytes, so a name that is not UTF-8
+  still opens (`Grants` shows it with U+FFFD). A request that offers one kind gives
+  every entry that kind, since AppKit lets the person choose only it (a document package
+  chosen as a file stays a file); one that offers both reads the URL's
+  `hasDirectoryPath`. Nothing touches the file system. URLs of which none gives an entry
+  answer `Unavailable`;
+- a save panel's `URL` gives the one target, `Unavailable` when it is not a `file:` URL
+  with a path. On macOS 15 or later GPUI's double-extension workaround applies
+  (`gpui_macos/src/platform.rs:972-983`, Zed issue 16969): a name of exactly three
+  dot-separated parts whose last part starts the middle one (`a.txt.txt`, `a.sql.s`)
+  loses its last part. Dekto adds one condition: with `types`, the middle part must be
+  one of them (ASCII case-insensitive), so `a.txtx.txt` under `["txt"]`, which the panel
+  produced on purpose, stays.
+
+The admission rules of [Answers](#answers) then apply to every path, which stays
+untrusted.
+
 ## Window close, quit and replacement
 
 A panel is the controller's sheet, so the alert's teardown ends it
@@ -94,8 +151,15 @@ session's controller ends the sheet. Nothing is admitted for a request resolved 
 its answer to the test and logs "show panel" and "end panel" beside the runner's quit.
 It panics if a panel is shown inside an app update. The session tests use the production
 process wiring (`Stage`) for ordering, the sheet gate, held sessions and replacement;
-`headless::Headless` runs the platform panel of this version. The pure admission,
-`file_dialog::resolve`, is tested without a window.
+`headless::Headless` runs the platform panel, which answers `unavailable` on GPUI's test
+window. The pure admission, `file_dialog::resolve`, is tested without a window.
+
+The AppKit panel's rules are plain functions in `file_dialog/macos.rs` (`open_settings`,
+`save_settings`, `answered`, `opened`, `saved`, `undoubled`, `content_types`), tested in
+`file_dialog/macos/tests.rs`, a macOS-only module of the crate's tests. Creating a panel
+needs a window server and showing one a person, so neither runs in `pnpm check`; the
+on-screen checklist covers the sheet, the filter, the save name and quitting with a panel
+up.
 
 ## Invariants
 
@@ -104,5 +168,7 @@ process wiring (`Stage`) for ordering, the sheet gate, held sessions and replace
 - No panel is shown inside a GPUI update, render, layout or paint; nothing waits on JS
   or on the file system.
 - Only an answer to the pending request admits handles, and only into its own session.
+- An AppKit callback only posts on a bounded channel; the controller's task reads the
+  panel's answer.
 
 Stage IDs: DLG-1

@@ -74,12 +74,19 @@ objc2 = "=0.6.5"
 # NSError let its test send that event to its own process.
 # NSUserDefaults reads the caret blink periods; NSNotification observes the non-blinking
 # accessibility setting's change.
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSUserDefaults", "NSNotification"] }
+# std: `NSURL::to_file_path` turns an open or save panel's URLs into paths. NSProcessInfo:
+# the save panel's macOS 15 double-extension workaround checks the system version.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSValue", "NSLocale", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSNumberFormatter", "NSArray", "NSTimeZone", "NSAppleEventManager", "NSAppleEventDescriptor", "NSError", "NSUserDefaults", "NSNotification", "NSProcessInfo"] }
 # NSAppearance, NSColor, NSColorSpace, objc2-core-foundation and block2: dekto-gpui resolves
 # the system text selection colours under the window's effective appearance.
 # NSButton and NSControl: dekto-gpui greys the close button for in-window sheets.
 # NSScroller: dekto-gpui reads the preferred scroller style, so overlay indicators hide at rest.
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSScroller", "NSControl", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "objc2-core-foundation", "block2"] }
+# NSPanel, NSSavePanel, NSOpenPanel and objc2-uniform-type-identifiers: dekto-gpui shows open
+# and save panels as sheets, filtered by content types.
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSScroller", "NSControl", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "NSPanel", "NSSavePanel", "NSOpenPanel", "objc2-core-foundation", "objc2-uniform-type-identifiers", "block2"] }
+# macOS only: a dialog's file extensions become `UTType`s for the panel's allowed content
+# types; exact version already locked through objc2-app-kit.
+objc2-uniform-type-identifiers = { version = "=0.3.2", default-features = false, features = ["std", "UTType"] }
 # macOS only: `NSAppearance::performAsCurrentDrawingAppearance` takes a block; exact version
 # already locked through objc2-app-kit.
 block2 = "=0.6.2"

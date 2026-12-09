@@ -102,9 +102,10 @@ pub(crate) fn native() -> Presenter {
     })
 }
 
-/// How this platform ends a window's attached sheet, if it attaches one.
+/// How this platform ends a window's attached sheet, if it attaches one. The file
+/// panels end theirs this way too.
 #[cfg(target_os = "macos")]
-fn end_sheet(window: &Window) -> Option<EndSheet> {
+pub(crate) fn end_sheet(window: &Window) -> Option<EndSheet> {
     macos::end_sheet(window)
 }
 

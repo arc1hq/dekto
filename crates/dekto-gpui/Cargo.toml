@@ -28,6 +28,7 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true
+objc2-uniform-type-identifiers.workspace = true
 block2.workspace = true
 raw-window-handle.workspace = true
 
