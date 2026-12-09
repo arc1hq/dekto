@@ -4707,6 +4707,1790 @@
         ]
       },
       "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "items": []
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": {}
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": null,
+            "items": []
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 1.5,
+            "items": []
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [],
+            "extra": true
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "statusItems",
+            "root": 0,
+            "items": []
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [null]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [[]]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": ["x"]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": null
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": 1
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "icon": null
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": null
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": {}
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "tooltip": null
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "label": null
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "badge": 1
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": "cloud"
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {}
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "symbol": "a",
+                  "bundle": "b"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "symbol": "a",
+                  "template": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "template": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "bundle": "b",
+                  "template": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "bundle": "b",
+                  "template": "no"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "symbol": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "bundle": 1
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x"
+              },
+              {
+                "title": "x"
+              },
+              {
+                "title": "x"
+              },
+              {
+                "title": "x"
+              },
+              {
+                "title": "x"
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [null]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [[]]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": "x",
+                    "shortcut": {
+                      "key": "n",
+                      "mods": ["cmd"]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "role": "about"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "role": "Quit"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "role": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "role": "quit",
+                    "label": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "separator": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "separator": true,
+                    "checked": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1.5,
+                    "label": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": -1,
+                    "label": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 9007199254740992,
+                    "label": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": "1",
+                    "label": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": "x",
+                    "checked": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": "x",
+                    "activates": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": "x",
+                    "disabled": "no"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": "x",
+                    "items": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "label": "sub",
+                    "items": [],
+                    "activates": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "label": "sub",
+                    "items": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "label": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "item": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "items": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "separator": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x",
+                "menu": [
+                  {
+                    "label": "sub",
+                    "items": [
+                      {
+                        "label": "sub",
+                        "items": [
+                          {
+                            "label": "sub",
+                            "items": [
+                              {
+                                "label": "sub",
+                                "items": [
+                                  {
+                                    "item": 1,
+                                    "label": "a"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "decode_error": true
     }
   ]
 }

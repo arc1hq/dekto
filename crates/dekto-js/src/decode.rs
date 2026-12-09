@@ -270,6 +270,9 @@ mod ops;
 #[path = "decode/window_declarations.rs"]
 mod window_declarations;
 
+#[path = "decode/status_items.rs"]
+mod status_items;
+
 #[path = "decode/alert_request.rs"]
 mod alert_request;
 
@@ -360,6 +363,8 @@ pub(crate) enum Budget {
 pub(crate) enum Reason {
     #[error(transparent)]
     Menu(#[from] dekto_core::MenuBarError),
+    #[error(transparent)]
+    StatusItems(#[from] dekto_core::StatusItemsError),
     #[error(transparent)]
     Alert(#[from] dekto_core::AlertValidationError),
     #[error(transparent)]
@@ -546,6 +551,11 @@ keys! {
     key,
     mods,
     separator,
+    status_items,
+    icon,
+    symbol,
+    template,
+    activates,
     scroll_list,
     view_position,
     view_offset,

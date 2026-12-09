@@ -331,6 +331,19 @@ fn a_broken_rule_of_an_op_names_the_place_it_holds_for() -> TestResult {
             "menu: duplicate_item",
         ),
         (
+            "op:'status_items',root:0,items:[{title:'x',menu:[{item:1,label:'a'},{item:1,label:'b'}]}]"
+                .to_owned(),
+            "items[0].menu[1].item: duplicate_item",
+        ),
+        (
+            "op:'status_items',root:0,items:[{icon:{symbol:'a'}},{tooltip:'t'}]".to_owned(),
+            "items[1]: content",
+        ),
+        (
+            "op:'status_items',root:0,items:[{title:'x'.repeat(2000)}]".to_owned(),
+            "items[0].title: text",
+        ),
+        (
             list_rows("mounted:[{start:0,count:1},{start:1,count:0}]"),
             "mounted[1].count: invalid list rows declaration",
         ),

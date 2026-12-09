@@ -239,3 +239,20 @@ node. Rust applies every step (the shared fixture walker's mirror follows
 `destroyed`); TypeScript checks the wire shapes. `decode-errors.json` holds the malformed
 `open_window` and `close_window` shapes, each beside an accepted neighbour in
 `windows.json`.
+
+`status-items.json` covers the v68 `status_items` op on the native root: the design's
+declarations (an SF Symbol item with every menu entry kind, a bundle icon with `template`
+false and true, explicit false command flags, an empty `menu`), an equal declaration,
+`[]` twice, and every bound at its limit (64-byte titles in ASCII and four-byte
+characters, 256-byte tooltip, label and menu label, a 64-byte symbol, a 1024-byte icon
+path, depth 4, 256 menu entries over the declaration, the largest token). Its apply errors
+roll back an earlier `status_items`: `kind` for a window root `open_window` opened (with
+a list and with `[]`) and for an element, and `missing`. The snapshots show no status
+items, since core keeps them beside the tree. `decode-errors.json` holds the malformed
+shapes every decoder refuses: a missing, `null` or non-array `items`, `null` and unknown
+keys on an item, an icon and a menu entry, a `shortcut`, roles outside `open` and `quit`,
+`separator: false`, unsafe tokens, five items, 257 entries in one list and a submenu at
+depth 4. The rules core's serde decoder leaves to `StatusItems::validate` (text and
+label bytes and controls, the symbol grammar, the content rule, the label budget, entries
+over several lists and duplicate tokens) are refused at decode by the live decoder and the
+schema, so they are tested in each language's unit tests instead.

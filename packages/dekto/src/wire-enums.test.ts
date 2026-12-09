@@ -121,6 +121,8 @@ const ROWS: readonly Row[] = [
   { rust: "MenuModifier", sites: [declared("menuModifier")] },
   { rust: "MenuRole", sites: [keyed("role")] },
   { rust: "StandardMenu", sites: [keyed("standard")] },
+  // Status items
+  { rust: "StatusRole", sites: [declared("statusRole")] },
   // Host objects
   { rust: "TitlebarStyle", sites: [keyed("style")] },
   { rust: "ColorScheme", sites: [keyed("color_scheme")] },
@@ -146,6 +148,10 @@ const ROWS: readonly Row[] = [
   { rust: "ImageErrorCode", sites: [tagged("kind", "image_error", "code")] },
   // Apply errors
   { rust: "MenuBarError", sites: [tagged("code", "menu_bar", "reason")] },
+  {
+    rust: "StatusItemsError",
+    sites: [tagged("code", "status_items", "reason")],
+  },
   { rust: "WindowReason", sites: [tagged("code", "window", "reason")] },
   {
     rust: "Resource",
@@ -159,10 +165,6 @@ const ROWS: readonly Row[] = [
 const NO_LIST: Readonly<Record<string, string>> = {
   Priority:
     "each event schema writes its own priority as a z.literal; no list names all three",
-  StatusItemsError:
-    "core retains status_items before the wire carries it (TRAY-1); the schema lists it with the wire bump",
-  StatusRole:
-    "core retains status_items before the wire carries it (TRAY-1); the schema lists it with the wire bump",
   NotificationOp:
     "no TypeScript list yet: the notifications host member and its types arrive with the facade (NTF-1)",
   NotificationPermission:

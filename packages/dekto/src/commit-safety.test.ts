@@ -131,6 +131,7 @@ function named(op: Op): number[] {
     case "insert":
       return [op.parent, op.child, op.before];
     case "menu_bar":
+    case "status_items":
     case "window":
     case "close_window":
       return [op.root];

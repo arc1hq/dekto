@@ -1,6 +1,6 @@
-# Dekto protocol version 67
+# Dekto protocol version 68
 
-This is the wire contract between the JS bundle and the native host at protocol version 67
+This is the wire contract between the JS bundle and the native host at protocol version 68
 (`PROTOCOL_VERSION` in `dekto_core` and `packages/dekto/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -36,7 +36,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 | Message                                | Required fields                                                              | Example                         |
 | -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot; fonts: string[] | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                                 | `{"version":67}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                                 | `{"version":68}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
@@ -51,7 +51,7 @@ revision:
 
 ```json
 {
-  "version": 67,
+  "version": 68,
   "roots": [0],
   "fonts": ["Inter", "Lora"],
   "environment": {
@@ -2860,6 +2860,79 @@ code point to `MAX_WINDOW_TITLE_BYTES`; an empty title stays empty. Before any t
 owner mounts, the launch title stays unchanged. Final unmount sends `{ title: null, edited: false }`
 to restore the launch title and clear the edited dot.
 
+## Status items
+
+```json
+{"op":"status_items","root":0,"items":[]}
+{"op":"status_items","root":0,"items":[{"icon":{"symbol":"cloud.fill"},"title":"3","tooltip":"3 files waiting","label":"Sync","menu":[{"item":41,"label":"Sync Now"},{"item":42,"label":"Pause Syncing","checked":true},{"separator":true},{"item":43,"label":"Settings…","activates":true},{"label":"Recent","items":[{"item":44,"label":"a.txt","disabled":true}]},{"role":"open"},{"role":"quit"}]}]}
+{"op":"status_items","root":0,"items":[{"icon":{"bundle":"icons/rec.png","template":false},"label":"Recording"}]}
+```
+
+`status_items` (v68) is a root-scoped replacement declaration of the app's menu-bar
+status items, in order ([TRAY-1](decisions/TRAY-1.md)). Status items are the app's, as
+the menu bar is: the target must exist (`missing`) and be a native root (`kind`, with
+`id`), so a window root `open_window` opened fails `kind`, `items: []` included. The root
+rule is checked before the declaration's own rules.
+
+- `items` is a required array, never `null`. `[]` declares none and is the start state;
+  core stores it as no declaration, so declaring none when none is declared changes
+  nothing.
+- A change sets `ChangeSet::status_items` when the final list differs from its pre-commit
+  value; equal sets and changes reverted in a batch set no flag. Rollback restores the
+  previous list. Storage is root-scoped; node records do not grow. A declaration-only
+  change sends one commit batch.
+- All objects are exact and no key may be `null`:
+  - an item has the optional keys `icon`, `title`, `tooltip` (hover text), `label`
+    (what a screen reader reads) and `menu`;
+  - an icon is exactly `{"symbol":S}`, `{"bundle":P}` or `{"bundle":P,"template":B}`:
+    an SF Symbols name, or a PNG path relative to the app's assets. `template` exists
+    only on a bundle icon and is true when absent: the PNG is drawn in the menu bar's
+    own ink;
+  - a menu entry is a command `{"item":TOKEN,"label":S}` with optional booleans
+    `checked`, `disabled` and `activates` (absent means false; `activates` brings the app
+    to the front before the selection is posted), a role `{"role":"open"}` or
+    `{"role":"quit"}`, a separator `{"separator":true}`, or a submenu
+    `{"label":S,"items":[…]}`. There is no `shortcut` key: status menus have no key
+    equivalents. `menu: []` is the same as no `menu`.
+- An item needs an `icon` or a `title`, so the person can see it and reach its menu.
+- Tokens are the session-wide safe-integer menu tokens the menu bar uses, unique within
+  one `status_items` declaration (not across it and `menu_bar`).
+
+Limits, each a dekto-core constant:
+
+- at most 4 items (`MAX_STATUS_ITEMS`);
+- at most 256 menu entries over every item and level, separators, roles and submenus
+  included (`MAX_STATUS_MENU_ITEMS`);
+- depth at most 4, where an item's own menu is level 1 (`MAX_MENU_DEPTH`);
+- command and submenu labels of 1–256 UTF-8 bytes (`MAX_MENU_LABEL_BYTES`), at most
+  32,768 bytes together (`MAX_TOTAL_STATUS_LABEL_BYTES`);
+- `title` of 1–64 bytes (`MAX_STATUS_TITLE_BYTES`); `tooltip` and `label` of 1–256
+  bytes each (`MAX_STATUS_TEXT_BYTES`);
+- `symbol` of 1–64 bytes (`MAX_STATUS_SYMBOL_BYTES`) of `a`–`z`, `0`–`9` and `.`, with
+  no leading, trailing or doubled dot;
+- `bundle` of 1–1024 bytes (`MAX_STATUS_ICON_PATH_BYTES`). Containment within the app's
+  assets is the asset loader's check, not the wire's.
+
+Labels, titles, tooltips, accessibility labels and icon paths have no C0 or C1
+controls, and strings reject lone surrogates.
+
+Typed op errors are `{"code":"status_items","root":ID,"reason":REASON}`, where reason is
+`count` (too many items or menu entries), `depth`, `label` (a menu label empty, too long
+or with controls), `label_budget`, `text` (a title, tooltip or label empty, too long or
+with controls), `symbol`, `path` (an icon path empty, too long or with controls),
+`content` (neither icon nor title) or `duplicate_item`. Unknown keys, `null` values,
+wrong types and unknown roles fail decode, and so do five items, 257 entries in one
+list and a submenu at depth 4. The live decoder and the schema also refuse at decode
+every rule apply checks: the live decoder checks each rule as it meets the value, in
+the apply check order (see [Check order](#check-order)), so its decode error names the
+reason apply would give, at the value that breaks it. It checks a list's length before
+it reads an entry, a submenu's depth before it reads its `items`, and every string's
+bytes before it copies it.
+
+A command selection is the menu bar's event,
+`{"node":0,"kind":"menu_select","item":41,"priority":"discrete"}`, on the main root.
+Roles post nothing: `open` activates the app and shows its main window, `quit` quits.
+
 ## Windows
 
 ```json
@@ -3719,7 +3792,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":67,"ops":[]}`. Both fields are required.
+A Batch is `{"version":68,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3731,6 +3804,7 @@ A Batch is `{"version":67,"ops":[]}`. Both fields are required.
 | remove             | `{"op":"remove","parent":0,"child":65536}`                                                                 | Detach a direct child, retaining descendants                                                                           |
 | destroy            | `{"op":"destroy","id":65536}`                                                                              | Iteratively retire detached non-root subtree                                                                           |
 | menu_bar           | `{"op":"menu_bar","root":0,"menu":null}`                                                                   | Replace a root's menu declaration or restore defaults (see [Menu bars](#menu-bars-and-window-declarations))            |
+| status_items       | `{"op":"status_items","root":0,"items":[]}`                                                                | Replace the app's status items (see [Status items](#status-items))                                                     |
 | window             | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration (see [Menu bars](#menu-bars-and-window-declarations))                              |
 | open_window        | `{"op":"open_window","root":1,"window":{"width":480,"height":360}}`                                        | Open a window root beside the startup window (see [Windows](#windows))                                                 |
 | close_window       | `{"op":"close_window","root":1}`                                                                           | Close an empty window root `open_window` opened (see [Windows](#windows))                                              |
@@ -3751,7 +3825,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 67,
+  "version": 68,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3958,13 +4032,14 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":67}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":68}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
 | code             | Level           | Additional reason payload                                                                                                                                                                                                                                          | Trigger                                                                                                                                                                                                                          |
 | ---------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | menu_bar         | op              | root:ID, reason                                                                                                                                                                                                                                                    | Menu declaration violates a bound; reason codes under [Menu bars](#menu-bars-and-window-declarations)                                                                                                                            |
+| status_items     | op              | root:ID, reason                                                                                                                                                                                                                                                    | Status item declaration violates a rule; reason codes under [Status items](#status-items)                                                                                                                                        |
 | window_title     | op              | root:ID                                                                                                                                                                                                                                                            | Invalid window title (see [Menu bars](#menu-bars-and-window-declarations))                                                                                                                                                       |
 | window           | op              | root:ID, reason                                                                                                                                                                                                                                                    | `close_window` on a native root (reason native) or on a window with children (not_empty); `open_window` with a minimum above its size (size). See [Windows](#windows)                                                            |
 | scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                                              | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID)                                                                                                               |
@@ -4020,6 +4095,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - set_split_pane: target existence (`missing`) → a View carrying `split_pane` at this op (`kind`) → second request for that pane in the batch (`split_request`) → record. No batch-end check.
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode and byte size (text over `max_length_utf16` is accepted) → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
 - list_rows and set_list_selection: see [Windowed lists](#windowed-lists) and [Selection](#selection). menu_bar and window: see [Menu bars and window declarations](#menu-bars-and-window-declarations).
+- status_items: target existence (`missing`) → native root, not a window root (`kind`) → item count (`count`) → each item in order: its icon (`symbol` or `path`), `title`, `tooltip` and `label` (`text`), neither icon nor title (`content`), then that item's menu depth-first in document order: entering a list checks its depth (`depth`) and adds its length to the running entry count (`count`) before any entry; a command's label (`label`, then `label_budget`) before its token (`duplicate_item`); a submenu's label before its entries.
 - Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group/split/split_pane/outline_row/table/table_cell/toolbar patch on a non-View (values already valid) → apply all fields → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or a conflicting outline list (`conflict`) → `split_pane` with `max < min` (`split_range`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix, including a layer View under a non-root → cycle → insertion anchor → depth.
@@ -4047,7 +4123,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects. The number itself is written by hand in `PROTOCOL_VERSION` (dekto-core's `lib.rs` and `protocol.ts`), in `packages/dekto/package.json` `dektoRunner.protocol`, in this document's title, version table and examples, and in the example manifest of [ota.md](ota.md); the two signed update package fixtures are written again with `DEKTO_UPDATE_GOLDENS=1` ([update fixtures](../fixtures/updates/README.md)). Tests read `PROTOCOL_VERSION`, and protocol fixtures leave the current version out for the loaders to fill in, so a bump edits neither ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Versions 66 and 67 run with host interface 8, and version 67 then runs with host interface 9, which adds open and save dialogs; that is no wire change either.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Versions 66 and 67 run with host interface 8, and version 67 then runs with host interface 9, which adds open and save dialogs; that is no wire change either. Version 68 runs with host interface 9.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -4116,3 +4192,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 65      | The `open_window` and `close_window` ops, the `window_key` event, the `window` apply error and the `windows` limit ([Windows](#windows))                                                                                                 | No                                                                                            |
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                              | Yes: startup requires `fonts`                                                                 |
 | 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                          | No                                                                                            |
+| 68      | The `status_items` op and the `status_items` apply error ([Status items](#status-items))                                                                                                                                                 | No                                                                                            |

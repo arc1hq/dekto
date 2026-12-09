@@ -1,0 +1,1304 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "symbol": "cloud.fill"
+                },
+                "title": "3",
+                "tooltip": "3 files waiting",
+                "label": "Sync",
+                "menu": [
+                  {
+                    "item": 41,
+                    "label": "Sync Now"
+                  },
+                  {
+                    "item": 42,
+                    "label": "Pause Syncing",
+                    "checked": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "item": 43,
+                    "label": "Settings…",
+                    "activates": true
+                  },
+                  {
+                    "label": "Recent",
+                    "items": [
+                      {
+                        "item": 44,
+                        "label": "a.txt",
+                        "disabled": true
+                      }
+                    ]
+                  },
+                  {
+                    "role": "open"
+                  },
+                  {
+                    "role": "quit"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "symbol": "cloud.fill"
+                },
+                "title": "3",
+                "tooltip": "3 files waiting",
+                "label": "Sync",
+                "menu": [
+                  {
+                    "item": 41,
+                    "label": "Sync Now"
+                  },
+                  {
+                    "item": 42,
+                    "label": "Pause Syncing",
+                    "checked": true
+                  },
+                  {
+                    "separator": true
+                  },
+                  {
+                    "item": 43,
+                    "label": "Settings…",
+                    "activates": true
+                  },
+                  {
+                    "label": "Recent",
+                    "items": [
+                      {
+                        "item": 44,
+                        "label": "a.txt",
+                        "disabled": true
+                      }
+                    ]
+                  },
+                  {
+                    "role": "open"
+                  },
+                  {
+                    "role": "quit"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "bundle": "icons/rec.png",
+                  "template": false
+                },
+                "label": "Recording"
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "bundle": "icons/rec.png",
+                  "template": true
+                },
+                "title": "Rec"
+              },
+              {
+                "title": "x",
+                "menu": [],
+                "tooltip": "t"
+              },
+              {
+                "title": "y",
+                "menu": [
+                  {
+                    "item": 1,
+                    "label": "a",
+                    "checked": false,
+                    "disabled": false,
+                    "activates": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": []
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": []
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                "tooltip": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+                "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+                "icon": {
+                  "symbol": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              },
+              {
+                "title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+                "icon": {
+                  "bundle": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+                }
+              },
+              {
+                "title": "z",
+                "menu": [
+                  {
+                    "label": "sub",
+                    "items": [
+                      {
+                        "label": "sub",
+                        "items": [
+                          {
+                            "label": "sub",
+                            "items": [
+                              {
+                                "item": 2,
+                                "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "title": "w",
+                "menu": [
+                  {
+                    "label": "many",
+                    "items": [
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      },
+                      {
+                        "separator": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "icon": {
+                  "symbol": "0.9.square"
+                },
+                "menu": [
+                  {
+                    "item": 9007199254740991,
+                    "label": "max"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "open_window",
+            "root": 1,
+            "window": {
+              "width": 480,
+              "height": 360
+            }
+          },
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 1,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": []
+          },
+          {
+            "op": "status_items",
+            "root": 1,
+            "items": [
+              {
+                "title": "x"
+              }
+            ]
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 1
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x"
+              }
+            ]
+          },
+          {
+            "op": "status_items",
+            "root": 1,
+            "items": []
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 1
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x"
+              }
+            ]
+          },
+          {
+            "op": "status_items",
+            "root": 65536,
+            "items": [
+              {
+                "title": "x"
+              }
+            ]
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "x"
+              }
+            ]
+          },
+          {
+            "op": "status_items",
+            "root": 7,
+            "items": [
+              {
+                "title": "x"
+              }
+            ]
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "missing",
+          "id": 7
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "status_items",
+            "root": 0,
+            "items": [
+              {
+                "title": "after"
+              }
+            ]
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 1,
+          "kind": null,
+          "parent": null,
+          "children": []
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}

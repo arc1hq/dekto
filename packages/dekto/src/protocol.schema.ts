@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { MenuBar, MenuItem, MenuModifier } from "./protocol.js";
+import type {
+  MenuBar,
+  MenuItem,
+  MenuModifier,
+  StatusItemDeclaration,
+  StatusMenuEntry,
+} from "./protocol.js";
 /** Every wire change requires a matching native version. */
 import {
   MAX_ACCESSIBILITY_TEXT_BYTES,
@@ -33,10 +39,17 @@ import {
   MAX_SLIDER_NUMBER,
   MAX_SPLIT_PANES,
   MAX_SPLIT_THICKNESS,
+  MAX_STATUS_ICON_PATH_BYTES,
+  MAX_STATUS_ITEMS,
+  MAX_STATUS_MENU_ITEMS,
+  MAX_STATUS_SYMBOL_BYTES,
+  MAX_STATUS_TEXT_BYTES,
+  MAX_STATUS_TITLE_BYTES,
   MAX_TABLE_COLUMN,
   MAX_TEXT_BYTES,
   MAX_TOOLBAR_OVERFLOW_ITEMS,
   MAX_TOTAL_MENU_LABEL_BYTES,
+  MAX_TOTAL_STATUS_LABEL_BYTES,
   MAX_TRANSITION_DURATION_MS,
   MAX_TRANSPARENT_TITLEBAR,
   MAX_WINDOW_TITLE_BYTES,
@@ -1073,6 +1086,145 @@ export const menuBarSchema: z.ZodType<MenuBar> = z
   })
   .pipe(menuBarShape);
 
+/** Status item text (v68): 1..=`limit` UTF-8 bytes, well formed, no C0 or C1 controls. */
+const statusText = (limit: number) =>
+  z.string().refine(
+    (value) =>
+      value.length <= limit &&
+      wellFormed(value) &&
+      new TextEncoder().encode(value).length >= 1 &&
+      new TextEncoder().encode(value).length <= limit &&
+      Array.from(value).every((character) => {
+        const code = character.charCodeAt(0);
+        return code > 31 && (code < 127 || code > 159);
+      }),
+  );
+const statusRole = z.enum(["open", "quit"]);
+/** An SF Symbols name or a bundle PNG (v68); `template` exists only on a bundle icon. */
+const statusIcon = z.union([
+  z.strictObject({
+    symbol: z
+      .string()
+      .max(MAX_STATUS_SYMBOL_BYTES)
+      .regex(/^[a-z0-9]+(?:\.[a-z0-9]+)*$/u),
+  }),
+  z
+    .strictObject({
+      bundle: statusText(MAX_STATUS_ICON_PATH_BYTES),
+      template: z.boolean().optional(),
+    })
+    .refine((value) =>
+      Object.values(value).every((field) => field !== undefined),
+    ),
+]);
+// Build exactly four schema levels; cyclic or deeper input cannot extend traversal.
+function statusMenu(depth: number): z.ZodType<StatusMenuEntry[]> {
+  const command = z
+    .strictObject({
+      item: id,
+      label: menuLabel,
+      checked: z.boolean().optional(),
+      disabled: z.boolean().optional(),
+      activates: z.boolean().optional(),
+    })
+    .refine((value) =>
+      Object.values(value).every((field) => field !== undefined),
+    );
+  const leaf = z.union([
+    command,
+    z.strictObject({ role: statusRole }),
+    z.strictObject({ separator: z.literal(true) }),
+  ]);
+  return z
+    .array(
+      depth === MAX_MENU_DEPTH
+        ? leaf
+        : z.union([
+            leaf,
+            z.strictObject({ label: menuLabel, items: statusMenu(depth + 1) }),
+          ]),
+    )
+    .max(MAX_STATUS_MENU_ITEMS) as z.ZodType<StatusMenuEntry[]>;
+}
+const statusItem = z
+  .strictObject({
+    icon: statusIcon.optional(),
+    title: statusText(MAX_STATUS_TITLE_BYTES).optional(),
+    tooltip: statusText(MAX_STATUS_TEXT_BYTES).optional(),
+    label: statusText(MAX_STATUS_TEXT_BYTES).optional(),
+    menu: statusMenu(1).optional(),
+  })
+  .refine(
+    (item) =>
+      Object.values(item).every((field) => field !== undefined) &&
+      (item.icon !== undefined || item.title !== undefined),
+  );
+const statusItemsShape = (
+  z.array(statusItem).max(MAX_STATUS_ITEMS) as z.ZodType<
+    StatusItemDeclaration[]
+  >
+).refine((items) => {
+  let count = 0;
+  let bytes = 0;
+  const tokens = new Set<number>();
+  const pending = items.map((item) => item.menu ?? []);
+  while (pending.length > 0) {
+    const entries = pending.pop();
+    if (entries === undefined) throw new Error("pending length invariant");
+    count += entries.length;
+    if (count > MAX_STATUS_MENU_ITEMS) return false;
+    for (const entry of entries) {
+      if ("label" in entry)
+        bytes += new TextEncoder().encode(entry.label).length;
+      if ("items" in entry) pending.push(entry.items);
+      if ("item" in entry) {
+        if (tokens.has(entry.item)) return false;
+        tokens.add(entry.item);
+      }
+    }
+  }
+  return bytes <= MAX_TOTAL_STATUS_LABEL_BYTES;
+});
+
+// Reject broad or deep status menus before Zod allocates output or explores union branches.
+function boundedStatusGraph(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > MAX_STATUS_ITEMS) return false;
+  const pending: { items: unknown; depth: number }[] = [];
+  for (const item of value)
+    if (typeof item === "object" && item !== null && "menu" in item)
+      pending.push({ items: item.menu, depth: 1 });
+  let count = 0;
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined) throw new Error("pending length invariant");
+    if (!Array.isArray(current.items)) continue;
+    if (
+      current.depth > MAX_MENU_DEPTH ||
+      current.items.length > MAX_STATUS_MENU_ITEMS - count
+    )
+      return false;
+    count += current.items.length;
+    for (const entry of current.items)
+      if (typeof entry === "object" && entry !== null && "items" in entry)
+        pending.push({ items: entry.items, depth: current.depth + 1 });
+  }
+  return true;
+}
+/** The `items` of a `status_items` op (v68), with every rule apply checks. */
+export const statusItemsSchema: z.ZodType<StatusItemDeclaration[]> = z
+  .unknown()
+  .transform((value, context) => {
+    if (!boundedStatusGraph(value)) {
+      context.addIssue({
+        code: "custom",
+        message: "status item count or depth",
+      });
+      return z.NEVER;
+    }
+    return value;
+  })
+  .pipe(statusItemsShape);
+
 /** A window size or minimum size (v65): finite points above 0, at most 2^24. */
 const windowExtent = z.number().positive().max(MAX_LAYOUT_POINTS);
 /** The exact `open_window` spec (v65); `null` and unknown keys are refused. */
@@ -1119,6 +1271,11 @@ export const op = z.union([
       op: z.literal("menu_bar"),
       root: id,
       menu: menuBarSchema.nullable(),
+    }),
+    z.strictObject({
+      op: z.literal("status_items"),
+      root: id,
+      items: statusItemsSchema,
     }),
     z.strictObject({
       op: z.literal("open_window"),
@@ -1625,6 +1782,21 @@ export const reasonSchema = z.union([
       "shortcut",
       "shortcut_count",
       "duplicate_shortcut",
+      "duplicate_item",
+    ]),
+  }),
+  z.strictObject({
+    code: z.literal("status_items"),
+    root: id,
+    reason: z.enum([
+      "count",
+      "depth",
+      "label",
+      "label_budget",
+      "text",
+      "symbol",
+      "path",
+      "content",
       "duplicate_item",
     ]),
   }),

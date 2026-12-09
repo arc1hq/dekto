@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 67 as const;
+export const PROTOCOL_VERSION = 68 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -736,6 +736,49 @@ export type MenuBarError =
   | "shortcut_count"
   | "duplicate_shortcut"
   | "duplicate_item";
+/**
+ * A status item's icon (v68): an SF Symbols name, or a PNG path in the app's assets
+ * drawn as a template unless `template` is false.
+ */
+export type StatusIconDeclaration =
+  | { symbol: string }
+  | { bundle: string; template?: boolean };
+/** A native status menu role (v68); neither posts to JS. */
+export type StatusRole = "open" | "quit";
+/** An entry of a status item's menu (v68); status menus have no shortcuts. */
+export type StatusMenuEntry =
+  | {
+      item: number;
+      label: string;
+      checked?: boolean;
+      disabled?: boolean;
+      activates?: boolean;
+    }
+  | { role: StatusRole }
+  | { separator: true }
+  | { label: string; items: StatusMenuEntry[] };
+/**
+ * One menu-bar status item (v68). It needs an `icon` or a `title`; an absent or empty
+ * `menu` means no menu.
+ */
+export interface StatusItemDeclaration {
+  icon?: StatusIconDeclaration;
+  title?: string;
+  tooltip?: string;
+  label?: string;
+  menu?: StatusMenuEntry[];
+}
+/** Why native refused a `status_items` declaration (v68). */
+export type StatusItemsError =
+  | "count"
+  | "depth"
+  | "label"
+  | "label_budget"
+  | "text"
+  | "symbol"
+  | "path"
+  | "content"
+  | "duplicate_item";
 
 export type Op =
   | SetSplitPaneOp
@@ -748,6 +791,7 @@ export type Op =
       cursor?: number;
     }
   | { op: "menu_bar"; root: NodeId; menu: MenuBar | null }
+  | { op: "status_items"; root: NodeId; items: StatusItemDeclaration[] }
   | { op: "open_window"; root: NodeId; window: WindowSpec }
   | { op: "close_window"; root: NodeId }
   | ({ op: "window"; root: NodeId } & (
@@ -1019,6 +1063,7 @@ export interface ContextMenuEvent {
 }
 export type Reason =
   | { code: "menu_bar"; root: NodeId; reason: MenuBarError }
+  | { code: "status_items"; root: NodeId; reason: StatusItemsError }
   | { code: "window_title"; root: NodeId }
   | { code: "window"; root: NodeId; reason: WindowReason }
   | { code: "version"; actual: number; expected: number }
@@ -1258,5 +1303,19 @@ export const MAX_MENU_ITEMS = 1000;
 export const MAX_MENU_DEPTH = 4;
 /** Largest number of command shortcuts in one menu bar. */
 export const MAX_MENU_SHORTCUTS = 128;
+/** Most status items in one `status_items` declaration (v68). */
+export const MAX_STATUS_ITEMS = 4;
+/** Most status menu entries in one declaration, over every item and level (v68). */
+export const MAX_STATUS_MENU_ITEMS = 256;
+/** Largest combined UTF-8 byte length of a declaration's status menu labels (v68). */
+export const MAX_TOTAL_STATUS_LABEL_BYTES = 32_768;
+/** Largest UTF-8 byte length of a status item's title (v68). */
+export const MAX_STATUS_TITLE_BYTES = 64;
+/** Largest UTF-8 byte length of a status item's tooltip or label (v68). */
+export const MAX_STATUS_TEXT_BYTES = 256;
+/** Largest byte length of a status item's SF Symbols name (v68). */
+export const MAX_STATUS_SYMBOL_BYTES = 64;
+/** Largest UTF-8 byte length of a status item's bundle icon path (v68). */
+export const MAX_STATUS_ICON_PATH_BYTES = 1024;
 /** Largest Text `number_of_lines`; mirrors dekto-core. */
 export const MAX_NUMBER_OF_LINES = 65_535;

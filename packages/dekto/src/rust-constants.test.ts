@@ -168,6 +168,37 @@ const PROTOCOL_PINS: readonly Pin[] = [
   pin("MAX_MENU_ITEMS", () => protocol.MAX_MENU_ITEMS, "menu_bar.rs"),
   pin("MAX_MENU_DEPTH", () => protocol.MAX_MENU_DEPTH, "menu_bar.rs"),
   pin("MAX_MENU_SHORTCUTS", () => protocol.MAX_MENU_SHORTCUTS, "menu_bar.rs"),
+  pin("MAX_STATUS_ITEMS", () => protocol.MAX_STATUS_ITEMS, "status_item.rs"),
+  pin(
+    "MAX_STATUS_MENU_ITEMS",
+    () => protocol.MAX_STATUS_MENU_ITEMS,
+    "status_item.rs",
+  ),
+  pin(
+    "MAX_TOTAL_STATUS_LABEL_BYTES",
+    () => protocol.MAX_TOTAL_STATUS_LABEL_BYTES,
+    "status_item.rs",
+  ),
+  pin(
+    "MAX_STATUS_TITLE_BYTES",
+    () => protocol.MAX_STATUS_TITLE_BYTES,
+    "status_item.rs",
+  ),
+  pin(
+    "MAX_STATUS_TEXT_BYTES",
+    () => protocol.MAX_STATUS_TEXT_BYTES,
+    "status_item.rs",
+  ),
+  pin(
+    "MAX_STATUS_SYMBOL_BYTES",
+    () => protocol.MAX_STATUS_SYMBOL_BYTES,
+    "status_item.rs",
+  ),
+  pin(
+    "MAX_STATUS_ICON_PATH_BYTES",
+    () => protocol.MAX_STATUS_ICON_PATH_BYTES,
+    "status_item.rs",
+  ),
   pin("MAX_NUMBER_OF_LINES", () => protocol.MAX_NUMBER_OF_LINES, "protocol.rs"),
   pin("MIN_ASPECT_RATIO", () => protocol.MIN_ASPECT_RATIO, "values.rs"),
   pin("MAX_ASPECT_RATIO", () => protocol.MAX_ASPECT_RATIO, "values.rs"),
