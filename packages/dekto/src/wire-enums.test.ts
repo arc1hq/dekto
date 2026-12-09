@@ -141,6 +141,24 @@ const ROWS: readonly Row[] = [
     rust: "AlertLevel",
     sites: [{ file: "host.ts", site: /\blevel: ((?:"\w+"(?: \| )?)+);/ }],
   },
+  {
+    rust: "NotificationOp",
+    // One overload of the notifications member per op, in dekto-core's order.
+    sites: [
+      { file: "host.ts", site: /\(request: \{ op: ("listen") \}\)/ },
+      {
+        file: "host.ts",
+        site: /\bop: ("get_permission" \| "request_permission");/,
+      },
+      { file: "host.ts", site: /& \{ op: ("post") \}\)/ },
+    ],
+  },
+  {
+    rust: "NotificationPermission",
+    sites: [
+      { file: "host.ts", site: /\btype NotificationPermission =\s*\|([^;]*);/ },
+    ],
+  },
   // Events
   { rust: "DisclosureAction", sites: [keyed("action")] },
   { rust: "DisclosureInput", sites: [tagged("kind", "disclosure", "input")] },
@@ -165,10 +183,6 @@ const ROWS: readonly Row[] = [
 const NO_LIST: Readonly<Record<string, string>> = {
   Priority:
     "each event schema writes its own priority as a z.literal; no list names all three",
-  NotificationOp:
-    "no TypeScript list yet: the notifications host member and its types arrive with the facade (NTF-1)",
-  NotificationPermission:
-    "no TypeScript list yet: the notifications host member and its types arrive with the facade (NTF-1)",
 };
 
 /** Schema `z.enum`s that are tags of a tagged union, not a `wire_enum!` table. */

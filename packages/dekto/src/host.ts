@@ -62,6 +62,57 @@ export interface StorageMember {
   (request: StorageOp<"persistent">): boolean;
 }
 
+/**
+ * What macOS lets this app do with notifications: `"granted"` (provisional and
+ * ephemeral count), `"denied"` (refused, or turned off in System Settings),
+ * `"undetermined"` (nobody has asked yet) or `"unavailable"` (not inside a `.app`, not
+ * macOS, or the native policy is off).
+ */
+export type NotificationPermission =
+  | "granted"
+  | "denied"
+  | "undetermined"
+  | "unavailable";
+
+/** One notification to post. Native checks every field's type, size and characters. */
+export interface NotificationContent {
+  /** Required and not empty. */
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly body?: string;
+  /**
+   * Posting again with the same id replaces the earlier notification; native makes one
+   * when absent.
+   */
+  readonly id?: string;
+  /** Comes back with a click, after a reload, an update or a relaunch too. */
+  readonly data?: string;
+  /** Plays the default notification sound; false when absent. */
+  readonly sound?: boolean;
+}
+
+/** A click on one of this app's notifications. */
+export interface NotificationResponse {
+  readonly id: string;
+  readonly data: string | null;
+}
+
+/**
+ * The notifications member (host interface 9), one overload per op in dekto-core's
+ * order. It throws synchronously for every refusal at admission; native accepts exactly
+ * these own keys.
+ */
+export interface NotificationsMember {
+  /** Installs the notification centre so clicks reach this process. */
+  (request: { op: "listen" }): Promise<undefined>;
+  /** Reads the permission; only `request_permission` may show the system prompt. */
+  (request: {
+    op: "get_permission" | "request_permission";
+  }): Promise<NotificationPermission>;
+  /** Resolves the id macOS accepted the notification under. */
+  (request: NotificationContent & { op: "post" }): Promise<string>;
+}
+
 /** Renderer session surface. A fatal failure requires a fresh runtime. */
 export interface Host {
   readonly startup: Startup;
@@ -152,6 +203,15 @@ export interface ServiceHost extends Host {
    * process (host interface 7); absent on an older runner.
    */
   storage?: StorageMember;
+  /** Posts notifications and reads the permission; absent on a runner before them. */
+  notifications?: NotificationsMember;
+  /**
+   * Replaces the one callback that hears each click on this app's notifications;
+   * absent whenever `notifications` is.
+   */
+  listenNotifications?(
+    listener: (response: NotificationResponse) => void,
+  ): void;
 }
 
 declare global {
@@ -179,4 +239,9 @@ export type HostApiErrorCode =
   | "no_module"
   | "module_failed"
   | "module_crashed"
-  | "storage_full";
+  | "storage_full"
+  | "not_found"
+  | "not_a_file"
+  | "io_failed"
+  | "not_allowed"
+  | "notification_failed";

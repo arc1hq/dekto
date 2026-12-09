@@ -111,6 +111,14 @@ export {
   type NativeValue,
   type TypedNativeModule,
 } from "./native-modules.js";
+export {
+  type NotificationContent,
+  type NotificationError,
+  type NotificationPermission,
+  type NotificationResponse,
+  Notifications,
+  useNotificationResponse,
+} from "./notifications.js";
 export { OutlineList, type OutlineListProps } from "./outline-list.js";
 export { Picker, type PickerItemProps, type PickerProps } from "./picker.js";
 export { Popover, type PopoverProps } from "./popover.js";
