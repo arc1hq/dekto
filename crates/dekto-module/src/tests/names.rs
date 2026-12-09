@@ -1,9 +1,9 @@
 use super::context;
 use crate::{
     Arguments, Context, EnumTextError, EventType, Field, FunctionType, MAX_DEFINITIONS, MAX_EVENTS,
-    MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_TYPE_NODES, MAX_VALUE_DEPTH,
-    Module, ModuleError, ModuleTypes, NameError, Parameter, RegistryError, Type, TypeSet, Value,
-    check_registry, validate_name,
+    MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS, MAX_SAFE_INTEGER, MAX_TYPE_NODES,
+    MAX_VALUE_DEPTH, Module, ModuleError, ModuleTypes, NameError, Parameter, RegistryError, Type,
+    TypeSet, Value, check_registry, validate_name,
 };
 
 #[test]
@@ -518,50 +518,43 @@ fn definitions_at_the_limit_and_one_past() {
     );
 }
 
+/// Four modules, each declaring `value_type` in one place: a parameter, a result, an event
+/// payload and a record field, in that order. Every other place is null.
+fn in_each_place(value_type: &Type) -> [Declared; 4] {
+    [0, 1, 2, 3].map(|place| {
+        let at = |position: usize| {
+            if position == place {
+                value_type.clone()
+            } else {
+                Type::Null
+            }
+        };
+        let mut types = TypeSet::new();
+        let record = types.record::<First>("Holder", |_| vec![field("value", at(3))]);
+        declared(
+            vec![FunctionType {
+                name: "run",
+                parameters: vec![
+                    Parameter {
+                        name: "value",
+                        value_type: at(0),
+                    },
+                    Parameter {
+                        name: "holder",
+                        value_type: record,
+                    },
+                ],
+                result: at(1),
+            }],
+            vec![event("changed", at(2))],
+            types,
+        )
+    })
+}
+
 #[test]
 fn inline_types_at_the_depth_limit_and_one_past() {
-    let deep = |levels: usize| {
-        // The parameter, the result, the event payload and the record field each in turn.
-        (0..4).map(move |position| {
-            let mut types = TypeSet::new();
-            let record = types.record::<First>("Holder", |_| {
-                vec![field(
-                    "value",
-                    if position == 3 {
-                        chain(levels)
-                    } else {
-                        Type::Null
-                    },
-                )]
-            });
-            let at = |place: usize| {
-                if position == place {
-                    chain(levels)
-                } else {
-                    Type::Null
-                }
-            };
-            declared(
-                vec![FunctionType {
-                    name: "run",
-                    parameters: vec![
-                        Parameter {
-                            name: "value",
-                            value_type: at(0),
-                        },
-                        Parameter {
-                            name: "holder",
-                            value_type: record,
-                        },
-                    ],
-                    result: at(1),
-                }],
-                vec![event("changed", at(2))],
-                types,
-            )
-        })
-    };
-    for module in deep(MAX_VALUE_DEPTH) {
+    for module in in_each_place(&chain(MAX_VALUE_DEPTH)) {
         check_declared(&module).unwrap();
     }
     let error = RegistryError::TypeTooDeep {
@@ -569,7 +562,10 @@ fn inline_types_at_the_depth_limit_and_one_past() {
         limit: MAX_VALUE_DEPTH,
     };
     let too_deep = Err(error);
-    for (position, module) in deep(MAX_VALUE_DEPTH + 1).enumerate() {
+    for (position, module) in in_each_place(&chain(MAX_VALUE_DEPTH + 1))
+        .into_iter()
+        .enumerate()
+    {
         assert_eq!(check_declared(&module), too_deep, "position {position}");
     }
     // Every kind of nesting counts a level, and a ref is one level however deep its
@@ -615,6 +611,186 @@ fn inline_types_at_the_depth_limit_and_one_past() {
     assert_eq!(
         error.to_string(),
         "native module \"typed\" declares a type nested deeper than 32 levels"
+    );
+}
+
+/// `inner` inside an optional array, so a check must look past the nesting to find it.
+fn nested(inner: Type) -> Type {
+    Type::Optional {
+        of: Box::new(Type::Array {
+            items: Box::new(inner),
+        }),
+    }
+}
+
+#[test]
+fn integer_ranges_within_the_safe_range_pass_and_others_are_refused() {
+    let safe = MAX_SAFE_INTEGER;
+    for (min, max) in [(-safe, safe), (0, 0), (-safe, -safe), (safe, safe), (-1, 1)] {
+        for value_type in [
+            Type::Integer { min, max },
+            nested(Type::Integer { min, max }),
+        ] {
+            for module in in_each_place(&value_type) {
+                check_declared(&module).unwrap();
+            }
+        }
+    }
+    for (min, max) in [
+        (-safe - 1, 0),
+        (0, safe + 1),
+        (-safe - 1, safe + 1),
+        (i64::MIN, 0),
+        (0, i64::MAX),
+        (i64::MIN, i64::MAX),
+        (1, 0),
+        (safe, -safe),
+    ] {
+        for value_type in [
+            Type::Integer { min, max },
+            nested(Type::Integer { min, max }),
+        ] {
+            for (place, module) in in_each_place(&value_type).into_iter().enumerate() {
+                assert_eq!(
+                    check_declared(&module),
+                    Err(RegistryError::IntegerRange {
+                        module: "typed",
+                        min,
+                        max
+                    }),
+                    "{min} to {max} in place {place}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        RegistryError::IntegerRange {
+            module: "typed",
+            min: 1,
+            max: 0,
+        }
+        .to_string(),
+        "native module \"typed\" declares integers from 1 to 0; a range must run upward within \
+         -9007199254740991 to 9007199254740991"
+    );
+}
+
+#[test]
+fn a_ref_to_no_definition_is_refused() {
+    // A record may refer to itself, and a type to a definition described after it.
+    let mut types = TypeSet::new();
+    let later = Type::Ref { name: "Later" };
+    types.record::<First>("Node", |_| {
+        vec![
+            field("next", nested(Type::Ref { name: "Node" })),
+            field("later", later.clone()),
+        ]
+    });
+    types.enumeration::<Second>("Later", &["a"]);
+    check_declared(&declared(
+        vec![function("run", &[("later", later)])],
+        Vec::new(),
+        types,
+    ))
+    .unwrap();
+    // `Holder` is the one definition each module of `in_each_place` has; names compare byte
+    // for byte.
+    for definition in ["Nowhere", "holder", "Holder "] {
+        for value_type in [
+            Type::Ref { name: definition },
+            nested(Type::Ref { name: definition }),
+        ] {
+            for (place, module) in in_each_place(&value_type).into_iter().enumerate() {
+                assert_eq!(
+                    check_declared(&module),
+                    Err(RegistryError::UnknownDefinition {
+                        module: "typed",
+                        definition,
+                    }),
+                    "{definition:?} in place {place}"
+                );
+            }
+        }
+    }
+    for module in in_each_place(&nested(Type::Ref { name: "Holder" })) {
+        check_declared(&module).unwrap();
+    }
+    assert_eq!(
+        RegistryError::UnknownDefinition {
+            module: "typed",
+            definition: "Nowhere",
+        }
+        .to_string(),
+        "native module \"typed\" refers to \"Nowhere\", which is not one of its definitions"
+    );
+}
+
+#[test]
+fn integer_ranges_and_refs_are_checked_after_the_counts_and_before_the_names() {
+    let wide = Type::Integer { min: 1, max: 0 };
+    let dangling = Type::Ref { name: "Nowhere" };
+    let module = |events: Vec<EventType>| declared(Vec::new(), events, TypeSet::new());
+    // The node count first: full-depth chains take the module past it.
+    let mut over = vec![
+        event("wide", wide.clone()),
+        event("dangling", dangling.clone()),
+    ];
+    over.extend(
+        (0..=MAX_TYPE_NODES / MAX_VALUE_DEPTH)
+            .map(|index| event(String::leak(format!("deep{index}")), chain(MAX_VALUE_DEPTH))),
+    );
+    assert_eq!(
+        check_declared(&module(over)),
+        Err(RegistryError::TooManyTypeNodes {
+            module: "typed",
+            limit: MAX_TYPE_NODES,
+        })
+    );
+    // Then the depth, then the integer ranges, then the refs.
+    assert_eq!(
+        check_declared(&module(vec![
+            event("wide", wide.clone()),
+            event("dangling", dangling.clone()),
+            event("deep", chain(MAX_VALUE_DEPTH + 1)),
+        ])),
+        Err(RegistryError::TypeTooDeep {
+            module: "typed",
+            limit: MAX_VALUE_DEPTH,
+        })
+    );
+    assert_eq!(
+        check_declared(&module(vec![
+            event("dangling", dangling.clone()),
+            event("wide", wide.clone()),
+        ])),
+        Err(RegistryError::IntegerRange {
+            module: "typed",
+            min: 1,
+            max: 0,
+        })
+    );
+    // Both before any name: an invalid event name and a duplicate event.
+    let unknown = Err(RegistryError::UnknownDefinition {
+        module: "typed",
+        definition: "Nowhere",
+    });
+    assert_eq!(
+        check_declared(&module(vec![
+            event("bad name", Type::Null),
+            event("dangling", dangling.clone()),
+        ])),
+        unknown
+    );
+    assert_eq!(
+        check_declared(&module(vec![
+            event("twice", Type::Null),
+            event("twice", wide),
+        ])),
+        Err(RegistryError::IntegerRange {
+            module: "typed",
+            min: 1,
+            max: 0,
+        })
     );
 }
 

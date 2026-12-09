@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, test } from "vitest";
 import {
+  MAX_DEFINITIONS,
   MAX_EVENTS,
   MAX_FUNCTIONS,
   MAX_MODULES,
@@ -810,13 +811,13 @@ describe("readModuleTypes", () => {
         name,
       );
     expect(() => read(document(full("a"), full("b")))).not.toThrow();
-    // A definition is reached through a ref, so a module has at most as many as nodes.
+    // Definitions have their own limit, since an empty enum holds no type node.
     const definitions = Array.from(
-      { length: MAX_TYPE_NODES + 1 },
+      { length: MAX_DEFINITIONS + 1 },
       (_, index) => ({ name: `D${index}`, kind: "enum", values: [] }),
     );
     expect(refusal(encode(document(typedModule({ definitions }))))).toBe(
-      `modules[0].definitions: ${MAX_TYPE_NODES + 1} definitions, more than ${MAX_TYPE_NODES}`,
+      `modules[0].definitions: ${MAX_DEFINITIONS + 1} definitions, more than ${MAX_DEFINITIONS}`,
     );
   });
 

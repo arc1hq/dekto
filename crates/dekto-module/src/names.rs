@@ -1,12 +1,13 @@
 //! The rule for module, function and event names, and the registry check built on it.
 
 use std::collections::HashSet;
+use std::iter;
 
 use thiserror::Error;
 
 use crate::limits::{
     MAX_DEFINITIONS, MAX_EVENTS, MAX_FUNCTIONS, MAX_MODULES, MAX_NAME_BYTES, MAX_PARAMETERS,
-    MAX_TYPE_NODES, MAX_VALUE_DEPTH,
+    MAX_SAFE_INTEGER, MAX_TYPE_NODES, MAX_VALUE_DEPTH,
 };
 use crate::module::Module;
 use crate::types::{DefinitionKind, ModuleTypes, Type};
@@ -118,6 +119,9 @@ pub enum EnumTextError {
 /// - an inline type of a parameter, result, event payload or record field nested deeper
 ///   than [`MAX_VALUE_DEPTH`] levels, the type itself being level one (so
 ///   `Option<Vec<u32>>` is three levels deep and a [`Type::Ref`] one);
+/// - a [`Type::Integer`] whose `min` or `max` is outside ±[`MAX_SAFE_INTEGER`], or whose
+///   `min` is greater than its `max`;
+/// - a [`Type::Ref`] to a name that is none of the module's definitions;
 /// - a parameter, event, definition or record field name that breaks the name rule, and a
 ///   parameter declared twice in one function, an event twice in one module or a field
 ///   twice in one record;
@@ -133,7 +137,8 @@ pub enum EnumTextError {
 /// # Errors
 ///
 /// The first problem found, in registration order, as a [`RegistryError`]. Within one
-/// typed module the counts are checked before the names.
+/// typed module the counts, the depth, the integer ranges and the refs are checked, in that
+/// order, before the names.
 pub fn check_registry<'module>(
     modules: impl IntoIterator<Item = &'module dyn Module>,
 ) -> Result<(), RegistryError> {
@@ -227,13 +232,15 @@ fn check_types(
             limit: MAX_TYPE_NODES,
         });
     }
-    // After the node count, so this walk is bounded by it.
+    // These three walk every inline type, so they run after the node count bounds them.
     if !within_depth_limit(types) {
         return Err(RegistryError::TypeTooDeep {
             module,
             limit: MAX_VALUE_DEPTH,
         });
     }
+    check_integer_ranges(module, types)?;
+    check_refs(module, types, scope)?;
     check_signature_names(module, types, scope)?;
     if let Some(definition) = types.clash() {
         return Err(RegistryError::DefinitionClash { module, definition });
@@ -369,38 +376,95 @@ fn within_type_node_limit(types: &ModuleTypes) -> bool {
 /// deep, as [`check_registry`] counts them, which is the depth the CLI that reads the
 /// module types allows.
 fn within_depth_limit(types: &ModuleTypes) -> bool {
-    let within = |value_type: &Type| depth(value_type) <= MAX_VALUE_DEPTH;
-    types.functions().iter().all(|function| {
+    inline_types(types).all(|value_type| nesting(value_type).count() <= MAX_VALUE_DEPTH)
+}
+
+/// Refuses the first [`Type::Integer`] `types` declares whose ends are not both within
+/// ±[`MAX_SAFE_INTEGER`] with `min` at most `max`, the ranges the CLI that reads the module
+/// types allows.
+fn check_integer_ranges(module: &'static str, types: &ModuleTypes) -> Result<(), RegistryError> {
+    let safe = -MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER;
+    for innermost in innermost_types(types) {
+        match *innermost {
+            Type::Integer { min, max }
+                if !(safe.contains(&min) && safe.contains(&max) && min <= max) =>
+            {
+                return Err(RegistryError::IntegerRange { module, min, max });
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the first [`Type::Ref`] `types` declares whose name is none of its definitions'.
+/// A ref to the definition it stands in, or to one described after it, is valid.
+fn check_refs(
+    module: &'static str,
+    types: &ModuleTypes,
+    scope: &mut HashSet<&'static str>,
+) -> Result<(), RegistryError> {
+    scope.clear();
+    scope.extend(types.definitions().iter().map(|definition| definition.name));
+    for innermost in innermost_types(types) {
+        match *innermost {
+            Type::Ref { name } if !scope.contains(name) => {
+                return Err(RegistryError::UnknownDefinition {
+                    module,
+                    definition: name,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Every inline type `types` declares: each function's parameters and result, then each
+/// event's payload, then each record field's type.
+fn inline_types(types: &ModuleTypes) -> impl Iterator<Item = &Type> {
+    let signatures = types.functions().iter().flat_map(|function| {
         function
             .parameters
             .iter()
-            .all(|parameter| within(&parameter.value_type))
-            && within(&function.result)
-    }) && types.events().iter().all(|event| within(&event.payload))
-        && types
-            .definitions()
-            .iter()
-            .all(|definition| match &definition.kind {
-                DefinitionKind::Record { fields } => {
-                    fields.iter().all(|field| within(&field.value_type))
-                }
-                DefinitionKind::Enum { .. } => true,
-            })
+            .map(|parameter| &parameter.value_type)
+            .chain(iter::once(&function.result))
+    });
+    let payloads = types.events().iter().map(|event| &event.payload);
+    let fields = types
+        .definitions()
+        .iter()
+        .flat_map(|definition| match &definition.kind {
+            DefinitionKind::Record { fields } => fields.as_slice(),
+            DefinitionKind::Enum { .. } => &[],
+        })
+        .map(|field| &field.value_type);
+    signatures.chain(payloads).chain(fields)
 }
 
-/// The levels of `value_type`: one for itself and one for each type nested in it. Every
-/// compound [`Type`] holds exactly one inner type, so this walks a chain without recursion.
-fn depth(value_type: &Type) -> usize {
-    let mut levels = 1;
-    let mut node = value_type;
-    while let Type::Array { items: inner }
-    | Type::Optional { of: inner }
-    | Type::Map { values: inner } = node
-    {
-        levels += 1;
-        node = inner;
-    }
-    levels
+/// The innermost type of each of [`inline_types`], where every [`Type::Integer`] and
+/// [`Type::Ref`] stands, since neither holds another type.
+fn innermost_types(types: &ModuleTypes) -> impl Iterator<Item = &Type> {
+    inline_types(types).filter_map(|value_type| nesting(value_type).last())
+}
+
+/// `value_type`, then each type nested in it, outermost first: one per level. Every
+/// compound [`Type`] holds exactly one inner type, so this is a chain, walked without
+/// recursion.
+fn nesting(value_type: &Type) -> impl Iterator<Item = &Type> {
+    iter::successors(Some(value_type), |&node| match node {
+        Type::Array { items: inner }
+        | Type::Optional { of: inner }
+        | Type::Map { values: inner } => Some(&**inner),
+        Type::Null
+        | Type::Boolean
+        | Type::Number
+        | Type::Integer { .. }
+        | Type::String
+        | Type::Bytes
+        | Type::Ref { .. }
+        | Type::Any => None,
+    })
 }
 
 /// The type nodes a module may still declare.
@@ -421,28 +485,9 @@ impl NodeBudget {
     }
 
     /// Takes one node for `value_type` and one for each type nested in it; `false` once
-    /// none remain. Every compound [`Type`] holds exactly one inner type, so this walks a
-    /// chain without recursion.
+    /// none remain.
     fn charge_type(&mut self, value_type: &Type) -> bool {
-        let mut node = value_type;
-        loop {
-            if !self.charge(1) {
-                return false;
-            }
-            node = match node {
-                Type::Array { items: inner }
-                | Type::Optional { of: inner }
-                | Type::Map { values: inner } => inner,
-                Type::Null
-                | Type::Boolean
-                | Type::Number
-                | Type::Integer { .. }
-                | Type::String
-                | Type::Bytes
-                | Type::Ref { .. }
-                | Type::Any => return true,
-            };
-        }
+        nesting(value_type).all(|_| self.charge(1))
     }
 }
 
@@ -544,6 +589,30 @@ pub enum RegistryError {
         module: &'static str,
         /// [`MAX_TYPE_NODES`].
         limit: usize,
+    },
+    /// A typed module declares a [`Type::Integer`] whose `min` or `max` is outside
+    /// ±[`MAX_SAFE_INTEGER`], or whose `min` is greater than its `max`.
+    #[error(
+        "native module {module:?} declares integers from {min} to {max}; a range must run \
+         upward within -{MAX_SAFE_INTEGER} to {MAX_SAFE_INTEGER}"
+    )]
+    IntegerRange {
+        /// The module's name.
+        module: &'static str,
+        /// The type's `min`.
+        min: i64,
+        /// The type's `max`.
+        max: i64,
+    },
+    /// A typed module declares a [`Type::Ref`] to a name that is none of its definitions.
+    #[error(
+        "native module {module:?} refers to {definition:?}, which is not one of its definitions"
+    )]
+    UnknownDefinition {
+        /// The module's name.
+        module: &'static str,
+        /// The name the ref gives.
+        definition: &'static str,
     },
     /// A parameter's name breaks the name rule.
     #[error(

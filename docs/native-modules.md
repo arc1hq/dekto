@@ -178,6 +178,9 @@ For a typed module `check_registry` also refuses:
 - an inline type of a parameter, result, event or record field nested deeper than
   `MAX_VALUE_DEPTH` levels, counting the type itself, so `Option<Vec<u32>>` is three
   levels and a record or enum one;
+- an integer type whose `min` or `max` is outside ±`MAX_SAFE_INTEGER`, or whose `min` is
+  greater than its `max`;
+- a ref to a name that is none of the module's records and enums;
 - a parameter declared twice in one function, an event twice in one module and a key twice
   in one record;
 - two distinct Rust types defined under one name;
