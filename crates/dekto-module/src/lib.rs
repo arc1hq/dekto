@@ -11,13 +11,16 @@
 //! For typed modules it also holds the [`Native`] trait, which reads a Rust type from a
 //! [`Value`] and writes it back with a [`Path`] in every error, and the data model of what a
 //! typed module declares ([`ModuleTypes`], [`Type`], [`Definition`], collected in a
-//! [`TypeSet`]).
+//! [`TypeSet`]). Two macros write a [`Native`] type for the author: [`record!`] for a struct
+//! that crosses as an object, and [`string_enum!`] for a unit enum that crosses as one of a
+//! set of strings.
 
 mod arguments;
 mod budget;
 mod error;
 mod event;
 mod limits;
+mod macros;
 mod module;
 mod names;
 mod native;
