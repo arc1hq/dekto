@@ -156,6 +156,44 @@ impl TestWindow {
         Self::from_parts(entity, cx.clone(), events)
     }
 
+    /// Opens a second 640x480 window on this window's session that draws the window
+    /// root `root`, which the session's tree must hold as an open window
+    /// ([`crate::headless::open_session_window`]). The two surfaces share the session's
+    /// tree and event callback, so the new window records into the same
+    /// [`TestWindow::events`] and parks as this one does. It opens inactive, and this
+    /// window stays active: [`TestWindow::activate`] makes it key. Input and probes on the
+    /// returned window reach only it.
+    ///
+    /// At this stage no renderer takes a commit that opens a window (the main window's
+    /// reaches `unreachable!` on a created root) and nothing routes a commit's changes
+    /// to a second window's renderer, so a test puts the window and its content in the
+    /// tree directly ([`TestWindow::update`]) before opening it, and changes nothing
+    /// under its root while it is open.
+    pub(crate) fn open_beside(&mut self, root: u64) -> Self {
+        let window = crate::headless::open_session_window(
+            &mut self.cx.cx,
+            &self.entity,
+            id(root),
+            size(px(640.0), px(480.0)),
+        );
+        let entity = window
+            .root(&mut self.cx.cx)
+            .expect("new test window has a root");
+        let mut beside = Self::from_parts(
+            entity,
+            VisualTestContext::from_window(window.into(), &self.cx.cx),
+            self.events.clone(),
+        );
+        beside.parks = self.parks;
+        beside
+    }
+
+    /// Makes this window key through the platform path ([`super::activate`]). The
+    /// window key before it is told it is inactive first, in the same settle.
+    pub(crate) fn activate(&mut self) {
+        super::activate(&mut self.cx);
+    }
+
     /// Makes [`TestWindow::commit`] and [`TestWindow::update`] run the executor until
     /// parked after each change they apply, so work the change scheduled has run
     /// before the test reads the result.
@@ -861,3 +899,6 @@ pub(crate) mod faces {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

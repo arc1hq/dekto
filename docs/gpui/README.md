@@ -351,6 +351,7 @@ for every behavioural dependency.
 crates/dekto-gpui/
   src/tests.rs, src/tests/       tests that drive a production Surface in GPUI's test window
   src/tests/support.rs           TestWindow, the window harness those tests share
+  src/tests/support/tests.rs     its multi-window tests and the test platform's window facts
   src/<module>/tests.rs          unit tests of <module> that need its private items
   src/<module>/<topic>_tests.rs  a second test topic of the same module
   src/<module>/debug_tests.rs    test-only accessors of <module>'s state, no tests
@@ -495,6 +496,56 @@ reads what the retained renderer drew. It provides:
 - pointer, key and wheel input.
 
 `TestWindow::events` records every event the surface posts.
+
+**Several windows** (mw-4). `TestWindow::open_beside(root)` opens a second 640x480 test
+window whose production `Surface` draws the window root `root` on the first window's
+`SessionCore`; the session's tree must already hold `root` as an open window. The two
+windows share the tree, the event callback (so one `events` recorder) and the `parking`
+setting. The new window opens inactive and the first stays key; `TestWindow::activate`
+makes a window key. Every probe and input helper reaches only the window it is called on, so input to
+window N is a call on window N's `TestWindow`.
+`headless::Headless` does the same for a whole session: `open_window(root)` opens a
+window on the session, and `select_window(root)` sends later input, probes, draws and
+`activate` to the window that draws `root` (the main window draws `Headless::root`).
+Commits, the stop notice and alerts stay with the main window whichever is selected. A
+root that is not open, or a second window on one root, is a `headless::WindowError`.
+
+Two limits hold until production opens windows. First, `headless::open_session_window`,
+which both harnesses call, builds the surface through `Surface::new` and then swaps in
+the shared `SessionCore` before the first frame; `Surface::new` builds over a copy of
+the shared tree, so the renderer, activation and selection colours come from the tree
+the window then reads. Building a surface installs it as the app's `CommandTarget`, so
+the opener puts the main window's target back (mw-6a replaces this with the production
+opener). Second, no renderer takes a commit that opens a window yet: the main window's
+renderer reaches `unreachable!` on a created root (`retained/mod.rs`, "native roots are
+registered, never created by commits"), and so does a commit that removes and destroys
+a child of a window root. Until the router (mw-5) and the opener (mw-6a), a test puts the window
+and its content in the session's tree directly (`TestWindow::update`, or
+`Headless::apply_to_tree` under `cfg(test)`), opens it, and changes nothing under its
+root while it is open: only the window that applies a commit sees its changes, so a
+second window keeps drawing what it derived at open.
+
+What GPUI's test platform shows with several windows, pinned by
+`src/tests/support/tests.rs`:
+
+- A window opens inactive, and opening one does not change which window is key
+  (GPUI's test platform window always answers `is_active` with `false`; only
+  `activate` sets the key window).
+- `activate` lands in one settle. The window losing key hears `false` before the window
+  gaining it hears `true`, and `App::active_window` names the new key window.
+- Input reaches the window it is sent to, key or not. The test platform has no
+  click-to-activate and does not send keys to the key window; each `VisualTestContext`
+  sends to its own window.
+- `VisualTestContext::simulate_close` only asks the window's should-close handler and
+  returns its answer; it never closes the window. With no handler installed it answers
+  `false`.
+- `Window::remove_window` closes one window: `on_window_closed` fires for it alone, the
+  other window keeps drawing, and `App::active_window` still names the removed window if
+  it was key (the test platform does not clear it).
+- The platform's own close path (`PlatformWindow::on_close`, which the macOS close button
+  takes) cannot be driven from this crate: GPUI's `Window::platform_window` is
+  crate-private. Should-close on the real close button, `performClose:` from Cmd-W and
+  the real key-window order are on-screen checks.
 
 A test file keeps only its domain probes. It either uses `TestWindow` directly or
 defines a small harness struct with a field `base: TestWindow` and
