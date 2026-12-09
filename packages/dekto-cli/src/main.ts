@@ -22,6 +22,13 @@ import { dev } from "./dev.js";
 import { formatError } from "./error-text.js";
 import { PackageError } from "./macos-bundle.js";
 import {
+  generateModuleTypes,
+  ModuleTypesFileError,
+  moduleTypesLine,
+  moduleTypesPath,
+  requireNative,
+} from "./module-types-file.js";
+import {
   DEFAULT_CRATE,
   initNative,
   NativeInitError,
@@ -65,6 +72,7 @@ export async function main(
     if (
       error instanceof CacheError ||
       error instanceof ConfigError ||
+      error instanceof ModuleTypesFileError ||
       error instanceof NativeInitError ||
       error instanceof PackageError ||
       error instanceof RunnerError ||
@@ -129,6 +137,27 @@ async function run(command: Command, packageRoot: string): Promise<number> {
           : `package.json already has "dekto".native, which was left as it is; for this crate it would be ${made.native}`,
       );
       return 0;
+    }
+    case "native_types": {
+      const app = findApp(cwd);
+      const native = requireNative(readConfig(app));
+      const path = moduleTypesPath(app, native);
+      const runner = await findRunner(cwd, command.flags.runner, packageRoot, {
+        app,
+        native,
+      });
+      const { failed, text } = moduleTypesLine(
+        cwd,
+        generateModuleTypes({
+          path,
+          needs: native.modules,
+          runner,
+          check: command.flags.check === true,
+        }),
+      );
+      if (failed) console.error(`dekto: ${text}`);
+      else console.log(text);
+      return failed ? 1 : 0;
     }
     case "publish": {
       const key = readSigningKey(resolve(cwd, command.key));
@@ -261,7 +290,7 @@ function findRunner(
   cwd: string,
   flag: string | undefined,
   packageRoot: string,
-  { app, native }: DevSettings,
+  { app, native }: Pick<DevSettings, "app" | "native">,
 ): Promise<string> {
   return resolveRunner({
     flag,

@@ -46,6 +46,25 @@ export interface SigningSettings {
   readonly identity: string;
 }
 
+/**
+ * The app's `"dekto".native`: its runner crate, the modules its bundle needs and, when it
+ * states one, where `dekto native types` writes their types.
+ */
+export interface NativeSettings extends NativeConfig {
+  /**
+   * The declaration file of the runner's module types (key `types`), relative to the app
+   * and ending in `.d.ts`; absent, it is {@link DEFAULT_MODULE_TYPES}.
+   */
+  readonly types?: string;
+}
+
+/** Where the module types are written when `"dekto".native.types` is not set. */
+export const DEFAULT_MODULE_TYPES = "src/native-modules.d.ts";
+
+/** What `"dekto".native.types` must be, for messages. */
+export const MODULE_TYPES_RULE =
+  "a path relative to the app that ends in .d.ts, without NUL characters";
+
 /** The `"dekto"` object of an app's package.json, validated. */
 export interface AppConfig {
   /** The app id an update's manifest names (key `app`); `dekto build` needs it. */
@@ -72,7 +91,7 @@ export interface AppConfig {
    * The app's own runner and the native modules its bundle needs (key `native`). `dekto
    * build` states the modules in every update it writes.
    */
-  readonly native?: NativeConfig;
+  readonly native?: NativeSettings;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -100,7 +119,7 @@ export interface DevSettings {
   /** See {@link AppConfig.signing}. */
   readonly signing?: SigningSettings;
   /** See {@link AppConfig.native}. */
-  readonly native?: NativeConfig;
+  readonly native?: NativeSettings;
   readonly title?: string;
   readonly width?: number;
   readonly height?: number;
@@ -384,19 +403,19 @@ function signing(value: unknown, name: string): SigningSettings {
   return { identity };
 }
 
-function native(value: unknown, name: string): NativeConfig {
+function native(value: unknown, name: string): NativeSettings {
   if (!isObject(value))
     throw new ConfigError(
-      `${name} must be an object: { "crate": <directory of the app's runner crate>, "modules": { <module name>: <minimum version> } }`,
+      `${name} must be an object: { "crate": <directory of the app's runner crate>, "modules": { <module name>: <minimum version> }, "types"?: <declaration file> }`,
     );
   const unknown = Object.keys(value).find(
-    (key) => key !== "crate" && key !== "modules",
+    (key) => key !== "crate" && key !== "modules" && key !== "types",
   );
   if (unknown !== undefined)
     throw new ConfigError(
-      `${name}.${unknown} is not a known key (crate, modules)`,
+      `${name}.${unknown} is not a known key (crate, modules, types)`,
     );
-  const { crate, modules } = value;
+  const { crate, modules, types } = value;
   if (
     typeof crate !== "string" ||
     crate === "" ||
@@ -427,7 +446,15 @@ function native(value: unknown, name: string): NativeConfig {
       );
     needs.set(module, version);
   }
-  return { crate, modules: needs };
+  if (types === undefined) return { crate, modules: needs };
+  if (
+    typeof types !== "string" ||
+    types.includes("\0") ||
+    isAbsolute(types) ||
+    !types.endsWith(".d.ts")
+  )
+    throw new ConfigError(`${name}.types must be ${MODULE_TYPES_RULE}`);
+  return { crate, modules: needs, types };
 }
 
 function nonEmpty(value: string, name: string): string {

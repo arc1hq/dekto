@@ -1,10 +1,14 @@
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
 // A stand-in for `dekto-runner --dev`, run by Node as its own process. It speaks the line
 // protocol on stdin and stdout, and tells the test what happened over a Unix socket the test
-// owns, so the test still hears it when the CLI is dead. It ends with that socket.
+// owns, so the test still hears it when the CLI is dead. It ends with that socket. Asked
+// `--module-types`, it prints the file the test names and exits, or without one answers as
+// a runner older than the flag does.
 
 /** What the fake runner tells the test, one JSON object per line. */
 export type RunnerEvent =
@@ -37,6 +41,49 @@ export const SOCKET_VARIABLE = "DEKTO_FAKE_RUNNER_SOCKET";
 
 /** Set to `manual`, the fake writes and exits only on the test's orders. */
 export const MODE_VARIABLE = "DEKTO_FAKE_RUNNER_MODE";
+
+/**
+ * The file whose bytes the fake prints for `--module-types`. Unset, the fake answers as a
+ * runner older than the flag: a usage line on stderr and status 2.
+ */
+export const MODULE_TYPES_VARIABLE = "DEKTO_FAKE_RUNNER_MODULE_TYPES";
+
+/**
+ * Writes an executable that runs the fake runner into `directory` and returns its path.
+ * With `moduleTypes`, the path of a file, the fake prints that file for `--module-types`;
+ * without, it answers that flag as a runner older than it.
+ */
+export function writeFakeRunner(
+  directory: string,
+  moduleTypes?: string,
+): string {
+  const path = join(directory, "fake-runner");
+  const script = fileURLToPath(import.meta.url);
+  const variable =
+    moduleTypes === undefined
+      ? `unset ${MODULE_TYPES_VARIABLE}\n`
+      : `export ${MODULE_TYPES_VARIABLE}=${shellQuoted(moduleTypes)}\n`;
+  writeFileSync(
+    path,
+    `#!/bin/sh\n${variable}exec ${shellQuoted(process.execPath)} ${shellQuoted(script)} "$@"\n`,
+  );
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** `text` as one word of the shell, quoted. */
+function shellQuoted(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** Answers `--module-types` and exits once the answer is written. */
+function moduleTypes(file: string | undefined): void {
+  if (file === undefined) {
+    process.stderr.write("usage: dekto-runner --dev\n", () => process.exit(2));
+    return;
+  }
+  process.stdout.write(readFileSync(file), () => process.exit(0));
+}
 
 function run(socketPath: string, manual: boolean): void {
   const socket = createConnection(socketPath);
@@ -102,5 +149,8 @@ function run(socketPath: string, manual: boolean): void {
 }
 
 const socketPath = process.env[SOCKET_VARIABLE];
-if (socketPath !== undefined)
+// Only the process the executable starts has the flag as its first argument.
+if (process.argv[2] === "--module-types")
+  moduleTypes(process.env[MODULE_TYPES_VARIABLE]);
+else if (socketPath !== undefined)
   run(socketPath, process.env[MODE_VARIABLE] === "manual");

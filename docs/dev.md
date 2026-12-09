@@ -356,6 +356,42 @@ Members come in the order listed here, so one registry always prints the same by
 [`fixtures/module-types/example.json`](../fixtures/module-types/example.json) is an example;
 the runner's tests print it from Rust modules that declare the same things.
 
+### `dekto native types`
+
+`dekto native types` writes the runner's module types as a declaration file that augments
+`dekto`'s `NativeModuleTypes`, so `NativeModules.get` is typed
+([host-apis.md](host-apis.md#typed-native-modules)). The file is `"dekto".native.types`, a path relative to the
+app that ends in `.d.ts`, and by default `src/native-modules.d.ts`; like the crate, it must
+resolve inside the app, symbolic links resolved. The command needs `"dekto".native`. It finds
+the runner as `dekto dev` does (`--runner <path>`, `DEKTO_RUNNER`, else it builds the app's
+runner crate), runs `<runner> --module-types` with no input, and then, in this order:
+
+1. it reads the runner's stdout whole, up to 16,777,216 bytes (16 MiB,
+   `MAX_MODULE_TYPES_BYTES` in `packages/dekto-cli/src/module-types.ts`). A runner that
+   cannot start, writes more, stops with a status other than 0 or 2 (the line names its
+   first line on stderr, or how it ended) or prints nothing is refused;
+2. it checks the output against format 1 and the limits of
+   [native-modules.md](native-modules.md#limits), and refuses it with the first problem;
+3. it checks the runner's modules against `"dekto".native.modules`, as `hello` is checked
+   ([The runner](#the-runner)): a runner that lacks a module or has it older is refused
+   with the same words, so a stock runner or a wrong `--runner` never writes the file;
+4. it compares the header of the file on disk. The first line of a generated file says so,
+   and the second states the renderer's version, the sha256 of the exact bytes the runner
+   printed, and each module's name and version, such as
+   `// dekto-module-types 1 sha256:3f9a… greeting@1 ticker@1`. When the renderer's version
+   and the hash are the current ones, the file is left as it is, so a formatter may reflow
+   its body. A file that does not start with the generated first line is never replaced:
+   it may be the developer's own;
+5. it writes the file through a new file beside it, renamed over the old one, and makes its
+   directory if needed.
+
+Each refusal is one line, status 1, and nothing is written. A runner older than the flag
+stops with its usage error, status 2; the command then says `The runner <path> does not
+report module types (it is older than this dekto-cli); <file> is unchanged.` and exits
+with 1. With `--check` the command writes nothing in any case: it makes the same checks
+and exits with 1 when the file is missing or does not hold the runner's types, and with 0
+when it does. It opens no window and runs no JavaScript.
+
 ## Line protocol 1
 
 UTF-8 JSON, one object per line that ends in `\n`; nothing else ends a line, not U+2028.

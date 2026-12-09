@@ -6,8 +6,10 @@ import type { DevFlags } from "./arguments.js";
 import {
   type AppConfig,
   ConfigError,
+  DEFAULT_MODULE_TYPES,
   DEFAULT_WINDOW_WIDTH,
   findApp,
+  MODULE_TYPES_RULE,
   parseConfig,
   readConfig,
   resolveSettings,
@@ -313,6 +315,52 @@ describe("parseConfig", () => {
       TITLEBAR_HEIGHT.min,
       TITLEBAR_HEIGHT.max,
     ]);
+  });
+});
+
+describe('"dekto".native.types', () => {
+  const native = { crate: "native", modules: {} };
+  const parsed = (value: object) =>
+    parseConfig({ native: { ...native, ...value } }).native;
+
+  test("is absent unless stated, and kept as stated", () => {
+    expect(parsed({})).toEqual({ crate: "native", modules: new Map() });
+    expect(parsed({})).not.toHaveProperty("types");
+    for (const types of [
+      "src/native-modules.d.ts",
+      "types/native.d.ts",
+      "../shared/native.d.ts",
+    ])
+      expect(parsed({ types })).toEqual({
+        crate: "native",
+        modules: new Map(),
+        types,
+      });
+    expect(DEFAULT_MODULE_TYPES).toBe("src/native-modules.d.ts");
+  });
+
+  test.each([
+    7,
+    null,
+    "",
+    "src/native-modules.ts",
+    "src/native-modules.d.ts/",
+    "/Users/me/app/src/native-modules.d.ts",
+    "src/native\0.d.ts",
+  ])("%j is refused by name", (types) => {
+    expect(() => parsed({ types })).toThrow(
+      new ConfigError(
+        `package.json "dekto".native.types must be ${MODULE_TYPES_RULE}`,
+      ),
+    );
+  });
+
+  test("is the one key native has beside crate and modules", () => {
+    expect(() => parsed({ type: "src/native.d.ts" })).toThrow(
+      new ConfigError(
+        'package.json "dekto".native.type is not a known key (crate, modules, types)',
+      ),
+    );
   });
 });
 

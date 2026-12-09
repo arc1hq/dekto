@@ -162,6 +162,7 @@ test("the usage lists every command", () => {
     "publish",
     "package",
     "native init",
+    "native types",
     "notarize",
   ])
     expect(HELP).toMatch(new RegExp(`^  ${command} `, "m"));
@@ -172,6 +173,12 @@ const atPath = { type: "path", directory: "../dekto" } as const;
 test.each([
   [["native", "--help"], { type: "help", text: NATIVE_HELP }],
   [["native", "init", "--help"], { type: "help", text: NATIVE_HELP }],
+  [["native", "types", "--help"], { type: "help", text: NATIVE_HELP }],
+  [["native", "types"], { type: "native_types", flags: {} }],
+  [
+    ["native", "types", "--check", "--runner", "./r"],
+    { type: "native_types", flags: { check: true, runner: "./r" } },
+  ],
   [
     ["native", "init", "--dekto-path", "../dekto"],
     { type: "native_init", flags: { dekto: atPath } },
@@ -205,11 +212,27 @@ test.each([
 });
 
 test.each([
-  [["native"], "name what dekto native is to do: init"],
+  [["native"], "name what dekto native is to do: init or types"],
   [
     ["native", "make"],
-    "unknown command native make; dekto native has init only",
+    "unknown command native make; dekto native has init and types",
   ],
+  [["native", "types", "x"], "unexpected argument x"],
+  [
+    ["native", "types", "--crate", "n"],
+    "--crate is not an option of dekto native types",
+  ],
+  [
+    ["native", "types", "--dekto-path", "t"],
+    "--dekto-path is not an option of dekto native types",
+  ],
+  [
+    ["native", "init", "--dekto-path", "t", "--check"],
+    "--check is not an option of dekto native init",
+  ],
+  [["native", "types", "--runner", ""], "--runner must not be empty"],
+  [["native", "types", "--check", "--check"], "--check is given twice"],
+  [["native", "types", "--check=yes"], "'--check'"],
   [["native", "init", "x", "--dekto-path", "t"], "unexpected argument x"],
   [
     ["native", "init"],
@@ -265,15 +288,25 @@ test.each([
     ["native", "init", "--dekto-path", "a", "--dekto-path", "b"],
     "--dekto-path is given twice",
   ],
-  [["native", "init", "--runner", "r"], "'--runner'"],
+  [
+    ["native", "init", "--dekto-path", "t", "--runner", "r"],
+    "--runner is not an option of dekto native init",
+  ],
 ])("%j is refused by name", (argv, message) => {
   expect(() => parseCommand(argv)).toThrow(UsageError);
   expect(() => parseCommand(argv)).toThrow(message);
 });
 
 test("native's help names every flag that parses", () => {
-  for (const flag of ["crate", "dekto-path", "dekto-git", "dekto-rev"])
+  for (const flag of [
+    "crate",
+    "dekto-path",
+    "dekto-git",
+    "dekto-rev",
+    "runner",
+  ])
     expect(NATIVE_HELP).toContain(`--${flag} <`);
+  expect(NATIVE_HELP).toMatch(/^ {2}--check {2}/m);
 });
 
 test("package's help names every flag that parses", () => {

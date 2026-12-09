@@ -13,6 +13,7 @@ Commands
   package               make the app a macOS app, dist/<Name>.app
   notarize <app>        have Apple notarize a Developer ID signed app
   native init           make the app's own runner crate, for native modules
+  native types          write the types of the app's native modules
 
 Run dekto <command> --help for its options.`;
 
@@ -143,14 +144,22 @@ replaced only if dekto wrote it.`;
 /** What `dekto native --help` prints. */
 export const NATIVE_HELP = `Usage: dekto native init --dekto-path <dir> [--crate <dir>]
        dekto native init --dekto-git <url> --dekto-rev <rev> [--crate <dir>]
+       dekto native types [--check] [--runner <path>]
 
-Makes the app's own runner crate: Dekto's runner with the app's native
-modules, which dekto dev and dekto package then build with cargo. Writes
-Cargo.toml, src/main.rs with one module, greeting, Dekto's toolchain pin
-and build settings, and .gitignore, and never replaces a file. Adds
+native init makes the app's own runner crate: Dekto's runner with the app's
+native modules, which dekto dev and dekto package then build with cargo.
+Writes Cargo.toml, src/main.rs with one module, greeting, Dekto's toolchain
+pin and build settings, and .gitignore, and never replaces a file. Adds
 "dekto".native to package.json if it has none, else prints it.
 
-Options
+native types builds the app's runner as dekto dev does, asks it for the
+types of its native modules and writes them as the declaration file
+"dekto".native.types (default: src/native-modules.d.ts), which types
+NativeModules.get. It refuses a runner that lacks a module "dekto".native
+needs, keeps a file whose header says it holds these types already, and
+never replaces a file dekto did not write.
+
+Options of native init
   --crate <dir>         the crate's directory, relative to the app
                         (default: native)
   --dekto-path <dir>    a checkout of Dekto: the crate depends on its
@@ -158,6 +167,12 @@ Options
   --dekto-git <url>     a Dekto repository: the crate depends on its
                         crates by git, at --dekto-rev
   --dekto-rev <rev>     the commit of --dekto-git
+
+Options of native types
+  --check               write nothing; fail if the file is missing or
+                        does not hold the runner's types
+  --runner <path>       runner binary (also DEKTO_RUNNER)
+
   --help                print this text`;
 
 /** Where an app's runner crate gets Dekto's crates from. */
@@ -170,6 +185,13 @@ export interface NativeInitFlags {
   /** The crate's directory, relative to the app. */
   readonly crate?: string;
   readonly dekto: DektoSource;
+}
+
+/** The flags of `dekto native types`. */
+export interface NativeTypesFlags {
+  /** `--check`: write nothing, and fail when the file is missing or stale. */
+  readonly check?: true;
+  readonly runner?: string;
 }
 
 /** The flags of `dekto dev`, as typed. */
@@ -224,6 +246,7 @@ export type Command =
   | { readonly type: "package"; readonly flags: PackageFlags }
   | { readonly type: "notarize"; readonly flags: NotarizeFlags }
   | { readonly type: "native_init"; readonly flags: NativeInitFlags }
+  | { readonly type: "native_types"; readonly flags: NativeTypesFlags }
   | {
       readonly type: "publish";
       readonly package: string;
@@ -240,6 +263,12 @@ export class UsageError extends Error {
 const MAX_SEQUENCE = Number.MAX_SAFE_INTEGER;
 
 type Options = Record<string, { readonly type: "string" | "boolean" }>;
+
+/** The flags each `dekto native` command takes; `parseArgs` reads them all at once. */
+const NATIVE_FLAGS = {
+  init: ["crate", "dekto-path", "dekto-git", "dekto-rev"],
+  types: ["check", "runner"],
+} as const;
 
 const COMMANDS = {
   dev: {
@@ -288,6 +317,8 @@ const COMMANDS = {
       "dekto-path": { type: "string" },
       "dekto-git": { type: "string" },
       "dekto-rev": { type: "string" },
+      check: { type: "boolean" },
+      runner: { type: "string" },
     },
   },
 } as const satisfies Record<
@@ -391,15 +422,31 @@ export function parseCommand(argv: readonly string[]): Command {
     case "native": {
       const [what, surplus] = positionals;
       if (what === undefined)
-        throw new UsageError("name what dekto native is to do: init");
-      if (what !== "init")
+        throw new UsageError("name what dekto native is to do: init or types");
+      if (what !== "init" && what !== "types")
         throw new UsageError(
-          `unknown command native ${what}; dekto native has init only`,
+          `unknown command native ${what}; dekto native has init and types`,
         );
       if (surplus !== undefined)
         throw new UsageError(`unexpected argument ${surplus}`);
+      const allowed: readonly string[] = NATIVE_FLAGS[what];
+      for (const name of Object.keys(values))
+        if (name !== "help" && !allowed.includes(name))
+          throw new UsageError(
+            `--${name} is not an option of dekto native ${what}`,
+          );
       for (const [name, value] of Object.entries(flags))
         if (value === "") throw new UsageError(`--${name} must not be empty`);
+      if (what === "types") {
+        const { runner } = flags;
+        return {
+          type: "native_types",
+          flags: {
+            ...(values.check === true ? { check: true } : {}),
+            ...(runner === undefined ? {} : { runner }),
+          },
+        };
+      }
       const { crate } = flags;
       return {
         type: "native_init",
