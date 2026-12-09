@@ -841,6 +841,7 @@ export const GPUI_FREE_MODULES = [
   "retained/list_index",
   "retained/list_logical",
   "retained/list_sticky",
+  "status_item/model",
   "window_router",
 ].map((name) => `crates/dekto-gpui/src/${name}`);
 

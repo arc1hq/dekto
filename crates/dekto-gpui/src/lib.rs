@@ -83,6 +83,7 @@ mod scroller;
 mod selection_colors;
 mod session;
 mod session_core;
+mod status_item;
 mod stopped;
 mod style;
 mod transport;
