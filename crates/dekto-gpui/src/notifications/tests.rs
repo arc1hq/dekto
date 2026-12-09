@@ -841,6 +841,52 @@ fn a_full_or_closed_queue_refuses_a_call_at_once() -> TestResult {
 }
 
 #[test]
+fn a_closed_queue_of_a_gone_window_refuses_a_call_window_closed() -> TestResult {
+    let native = crate::headless::Headless::new()?;
+    let handle = native.handle();
+    handle.window_gone.store(true, Ordering::Release);
+    handle.close_submissions();
+    let closed = queue(&handle, NotificationCommand::GetPermission);
+    assert_eq!(closed.try_recv(), Ok(Err(HostApiError::WindowClosed)));
+    Ok(())
+}
+
+#[test]
+fn a_call_queued_before_a_commit_is_answered_while_that_commit_is_taken() -> TestResult {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let applied = log.clone();
+    let mut native = crate::headless::Headless::observed(
+        |_| {},
+        |_| {},
+        RunHooks {
+            applied: Some(Box::new(move |revision| {
+                applied.lock().unwrap().push(format!("applied {revision}"));
+            })),
+            ..RunHooks::default()
+        },
+    )?;
+    let answered = log.clone();
+    native
+        .handle()
+        .notification(NotificationCommand::Listen, Arc::default(), move |answer| {
+            answered.lock().unwrap().push(format!("{answer:?}"));
+        });
+    native.handle().submit(batch(vec![Op::Create {
+        id: id(65_536),
+        kind: Kind::Raw("one".into()),
+    }]))?;
+    native.apply_next()?;
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            format!("{:?}", Ok::<_, HostApiError>(NotificationResult::Listening)),
+            "applied 2".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_call_queued_before_its_session_stopped_is_refused() -> TestResult {
     let mut stage = Stage::open()?;
     stage.commit(first_batch().ops);
