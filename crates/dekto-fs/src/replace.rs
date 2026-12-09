@@ -13,6 +13,25 @@ use thiserror::Error;
 
 use crate::create_new_at;
 
+/// Runs one step of [`replace_with`], an `io::Result`, unless a test armed a failure for
+/// it (`tests::Step`), which then fails it unmade.
+#[cfg(test)]
+macro_rules! step {
+    ($step:ident, $change:expr) => {
+        match tests::injected(tests::Step::$step) {
+            Some(error) => Err(error),
+            None => $change,
+        }
+    };
+}
+
+#[cfg(not(test))]
+macro_rules! step {
+    ($step:ident, $change:expr) => {
+        $change
+    };
+}
+
 /// How many temporary names [`replace_at`] tries before it gives up. Each is random, so a
 /// collision means another program made that very name; the bound keeps a hostile one from
 /// holding the call in a loop.
@@ -136,22 +155,20 @@ fn replace_with(
     kept: Option<Mode>,
     suffixes: impl FnMut() -> u64,
 ) -> Result<(), ReplaceError> {
-    // Created with the final bits where they are known, so the temporary is never readable
-    // by more than the file it becomes (the umask can only remove bits).
-    let create_mode = kept.unwrap_or(NEW_FILE_MODE);
-    let mut temporary = Temporary::create(directory, name, create_mode, suffixes)?;
-    temporary
-        .file
-        .write_all(bytes)
-        .map_err(ReplaceError::Write)?;
+    let mut temporary = Temporary::create(directory, name, kept, suffixes)?;
+    step!(Write, temporary.file.write_all(bytes)).map_err(ReplaceError::Write)?;
     if let Some(mode) = kept {
         // Exact bits, whatever the umask took off at creation; before the flush, so one
         // flush makes both the bytes and the mode durable.
-        fchmod(&temporary.file, mode).map_err(|errno| ReplaceError::SetMode(errno.into()))?;
+        step!(
+            SetMode,
+            fchmod(&temporary.file, mode).map_err(io::Error::from)
+        )
+        .map_err(ReplaceError::SetMode)?;
     }
-    temporary.file.sync_all().map_err(ReplaceError::Sync)?;
+    step!(Sync, temporary.file.sync_all()).map_err(ReplaceError::Sync)?;
     temporary.rename_over(name)?;
-    directory.sync_all().map_err(ReplaceError::SyncDirectory)
+    step!(SyncDirectory, directory.sync_all()).map_err(ReplaceError::SyncDirectory)
 }
 
 /// A temporary sibling this call created, removed on drop unless it was renamed over the
@@ -165,14 +182,18 @@ struct Temporary<'directory> {
 }
 
 impl<'directory> Temporary<'directory> {
-    /// Creates a new temporary for `target` in `directory` with `mode`, trying a fresh
-    /// suffix whenever the name is taken, at most [`MAX_TEMPORARY_ATTEMPTS`] times.
+    /// Creates a new temporary for `target` in `directory`, trying a fresh suffix whenever
+    /// the name is taken, at most [`MAX_TEMPORARY_ATTEMPTS`] times. `kept` is the mode of
+    /// the file being replaced, `None` for a new file.
     fn create(
         directory: &'directory File,
         target: &str,
-        mode: Mode,
+        kept: Option<Mode>,
         mut suffixes: impl FnMut() -> u64,
     ) -> Result<Self, ReplaceError> {
+        // Created with the final bits where they are known, so the temporary is never
+        // readable by more than the file it becomes (the umask can only remove bits).
+        let mode = kept.unwrap_or(NEW_FILE_MODE);
         for _ in 0..MAX_TEMPORARY_ATTEMPTS {
             let name = temporary_name(target, suffixes());
             match create_new_at(directory, &name, mode) {
@@ -193,8 +214,12 @@ impl<'directory> Temporary<'directory> {
 
     /// Renames the temporary over `target`; from then on the drop leaves the name alone.
     fn rename_over(&mut self, target: &str) -> Result<(), ReplaceError> {
-        renameat(self.directory, self.name.as_str(), self.directory, target)
-            .map_err(|errno| ReplaceError::Rename(errno.into()))?;
+        step!(
+            Rename,
+            renameat(self.directory, self.name.as_str(), self.directory, target)
+                .map_err(io::Error::from)
+        )
+        .map_err(ReplaceError::Rename)?;
         self.renamed = true;
         Ok(())
     }

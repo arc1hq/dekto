@@ -1,8 +1,33 @@
+use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::*;
 use crate::test_support::{directory, fifo};
+
+/// A step of [`replace_with`] a test can fail with `step!`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Write,
+    SetMode,
+    Sync,
+    Rename,
+    SyncDirectory,
+}
+
+thread_local! {
+    static ARMED: Cell<Option<Step>> = const { Cell::new(None) };
+}
+
+/// Called by `step!`: the failure armed for `step`, once.
+pub(super) fn injected(step: Step) -> Option<io::Error> {
+    ARMED.with(|armed| {
+        (armed.get() == Some(step)).then(|| {
+            armed.set(None);
+            io::Error::other("injected")
+        })
+    })
+}
 
 /// The names in `path`, sorted.
 fn names(path: &Path) -> Vec<String> {
@@ -35,8 +60,10 @@ fn mode_of(path: &Path) -> u32 {
 fn a_file_is_replaced_and_keeps_its_permission_bits() {
     let (temp, root) = directory();
     let file = temp.path().join("file");
-    // 0o777 is what a umask would cut at creation; 0o600 is tighter than a new file's mode.
-    for mode in [0o600, 0o777, 0o640] {
+    // 0o777 is what a umask would cut at creation; 0o600 is tighter than a new file's mode;
+    // 0o444 has no write permission, which a replace does not consult (it comes last, as
+    // `std::fs::write` cannot reopen it).
+    for mode in [0o600, 0o777, 0o640, 0o444] {
         std::fs::write(&file, b"old content that is longer").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         replace_at(&root, "file", b"new").unwrap();
@@ -118,6 +145,28 @@ fn a_name_that_is_not_one_plain_name_is_refused() {
 }
 
 #[test]
+fn a_name_the_lookup_refuses_is_an_inspect_error() {
+    let (temp, root) = directory();
+    let result = replace_at(&root, &"n".repeat(MAX_NAME_BYTES + 1), b"new");
+    assert!(
+        matches!(result, Err(ReplaceError::Inspect(_))),
+        "{result:?}"
+    );
+    assert!(names(temp.path()).is_empty());
+}
+
+/// Under the default umask (022) a temporary made with a new file's mode would be 0o644.
+#[test]
+fn a_temporary_is_created_no_looser_than_the_file_it_replaces() {
+    let (temp, root) = directory();
+    let temporary =
+        Temporary::create(&root, "file", Some(Mode::from_raw_mode(0o600)), counting()).unwrap();
+    assert_eq!(mode_of(&temp.path().join(&temporary.name)), 0o600);
+    drop(temporary);
+    assert!(names(temp.path()).is_empty());
+}
+
+#[test]
 fn a_read_only_directory_keeps_the_old_file() {
     let (temp, root) = directory();
     std::fs::write(temp.path().join("file"), b"old").unwrap();
@@ -144,6 +193,45 @@ fn a_failed_rename_removes_the_temporary() {
     assert!(!result.unwrap_err().replaced());
     assert_eq!(names(temp.path()), ["target"]);
     assert_eq!(names(&temp.path().join("target")), ["inner"]);
+}
+
+/// A step that fails before the rename leaves the old file, its mode and nothing else.
+#[test]
+fn a_failed_step_keeps_the_old_file_and_removes_the_temporary() {
+    let (temp, root) = directory();
+    let file = temp.path().join("file");
+    std::fs::write(&file, b"old").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    for step in [Step::Write, Step::SetMode, Step::Sync, Step::Rename] {
+        ARMED.with(|armed| armed.set(Some(step)));
+        let result = replace_at(&root, "file", b"new");
+        let failed_where_armed = matches!(
+            (step, &result),
+            (Step::Write, Err(ReplaceError::Write(_)))
+                | (Step::SetMode, Err(ReplaceError::SetMode(_)))
+                | (Step::Sync, Err(ReplaceError::Sync(_)))
+                | (Step::Rename, Err(ReplaceError::Rename(_)))
+        );
+        assert!(failed_where_armed, "{step:?}: {result:?}");
+        assert!(!result.unwrap_err().replaced());
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert_eq!(mode_of(&file), 0o640);
+        assert_eq!(names(temp.path()), ["file"]);
+    }
+}
+
+#[test]
+fn a_failed_directory_flush_comes_after_the_replace() {
+    let (temp, root) = directory();
+    std::fs::write(temp.path().join("file"), b"old").unwrap();
+    ARMED.with(|armed| armed.set(Some(Step::SyncDirectory)));
+    let result = replace_at(&root, "file", b"new");
+    let Err(error @ ReplaceError::SyncDirectory(_)) = result else {
+        panic!("the directory flush was armed to fail: {result:?}");
+    };
+    assert!(error.replaced());
+    assert_eq!(std::fs::read(temp.path().join("file")).unwrap(), b"new");
+    assert_eq!(names(temp.path()), ["file"]);
 }
 
 #[test]
@@ -219,13 +307,6 @@ fn a_name_at_the_length_limit_is_replaced() {
         assert_eq!(names(temp.path()), std::slice::from_ref(&name));
         std::fs::remove_file(temp.path().join(&name)).unwrap();
     }
-}
-
-#[test]
-fn only_a_directory_flush_failure_comes_after_the_replace() {
-    assert!(ReplaceError::SyncDirectory(io::Error::other("flush")).replaced());
-    assert!(!ReplaceError::Sync(io::Error::other("flush")).replaced());
-    assert!(!ReplaceError::NotRegularFile.replaced());
 }
 
 #[test]
