@@ -75,9 +75,7 @@ impl Surface {
             if stepper_config_patch {
                 renderer.stop_stepper(&core.tree);
             }
-            if changes.menu_bar {
-                core.update_menu(cx);
-            }
+            update_declarations(core, &changes, surface_id, cx);
             if changes.window {
                 let (title, edited) = declaration(&core.tree, *root, launch_title);
                 defer_window_declaration(*window, title, edited, cx);
@@ -252,6 +250,22 @@ fn route(
         core.windows.record(&changes.windows, opened);
     }
     changes
+}
+
+/// Arms the native updates of the session-wide declarations `changes` changed: the menu
+/// bar and the status items (TRAY-1) of the session whose main surface is `session`.
+fn update_declarations(
+    core: &mut SessionCore,
+    changes: &ChangeSet,
+    session: EntityId,
+    cx: &mut Context<SessionCore>,
+) {
+    if changes.menu_bar {
+        core.update_menu(cx);
+    }
+    if changes.status_items {
+        core.update_status_items(session, cx);
+    }
 }
 
 /// The secondary window roots whose renderer holds a Stepper press that `batch` patches

@@ -34,6 +34,13 @@ pub(crate) enum SessionState {
     Running,
     /// The session stopped because of an error: every menu is the stop notice, "Open
     /// _App_" and "Quit _App_".
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "a stopped session's sync shows it from tray-3b (TRAY-1)"
+        )
+    )]
     Stopped,
 }
 
@@ -113,6 +120,13 @@ impl Slot {
     }
 
     /// The menu's rows; empty when the item has no menu.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+        )
+    )]
     pub(crate) fn rows(&self) -> &[Row] {
         &self.rows
     }
@@ -274,6 +288,13 @@ impl StatusModel {
     }
 
     /// The slots, in declaration order.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the model's tests read it; the bar reads one slot through its tags"
+        )
+    )]
     pub(crate) fn slots(&self) -> &[Slot] {
         &self.slots
     }
@@ -305,6 +326,13 @@ pub(crate) struct Tag(i64);
 
 impl Tag {
     /// The tag of `row` in the menu of `build`.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+        )
+    )]
     pub(crate) fn new(build: Build, row: RowIndex) -> Self {
         Self((build.0 << ROW_BITS) | i64::from(row.0))
     }
@@ -316,6 +344,13 @@ impl Tag {
     }
 
     /// The value to give the native menu item.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+        )
+    )]
     pub(crate) fn get(self) -> i64 {
         self.0
     }
@@ -368,6 +403,13 @@ impl InstalledSlot {
     }
 
     /// The rows of the installed menu.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+        )
+    )]
     pub(crate) fn rows(&self) -> &[Row] {
         self.slot.rows()
     }
@@ -379,11 +421,25 @@ impl InstalledSlot {
     }
 
     /// The build of the installed menu.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the model's tests read it; the bar reads one slot through its tags"
+        )
+    )]
     pub(crate) fn build(&self) -> Build {
         self.build
     }
 
     /// The tag to give the menu item of `row`.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "a platform that shows menus reads it: Recorded now, AppKit in tray-4"
+        )
+    )]
     pub(crate) fn tag(&self, row: RowIndex) -> Tag {
         Tag::new(self.build, row)
     }
@@ -435,6 +491,13 @@ impl Installed {
     }
 
     /// The installed items, in order.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the model's tests read it; the bar reads one slot through its tags"
+        )
+    )]
     pub(crate) fn slots(&self) -> &[InstalledSlot] {
         &self.slots
     }

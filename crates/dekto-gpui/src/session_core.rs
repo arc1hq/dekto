@@ -9,7 +9,7 @@
 use crate::application::{DiagnosticCallback, EventCallback, Surface};
 use crate::retained::Renderer;
 use dekto_core::{ChangeSet, Event, EventKind, Kind, NodeId, NodeKind, Tree};
-use gpui::{AnyWindowHandle, App, Context, WeakEntity};
+use gpui::{AnyWindowHandle, App, Context, EntityId, WeakEntity};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -42,6 +42,10 @@ pub(crate) struct SessionCore {
     pub(crate) alerts: RefCell<Option<crate::prompt::Controller>>,
     pub(crate) menu_budget: crate::app_menu::RebuildBudget,
     pub(crate) menu_timer: Option<gpui::Task<()>>,
+    /// The armed status item sync, which reads the declaration when it runs (TRAY-1).
+    status_timer: Option<gpui::Task<()>>,
+    /// When the session last synced its status items.
+    status_synced: Option<std::time::Instant>,
     /// Splits each commit's changes by window (mw-5).
     pub(crate) router: crate::window_router::WindowRouter,
     /// The windows the session opened beside its main window and what the commit being
@@ -83,6 +87,8 @@ impl SessionCore {
                 ..Default::default()
             },
             menu_timer: None,
+            status_timer: None,
+            status_synced: None,
             router: crate::window_router::WindowRouter::new(root),
             windows: crate::windows::SessionWindows::default(),
             fonts: crate::fonts::SessionFonts::default(),
@@ -190,6 +196,52 @@ impl SessionCore {
             declared = false;
         }
         self.menu_budget.install(menus, bindings, declared, cx);
+    }
+
+    /// Arms one sync of the retained status items for the session whose main surface is
+    /// `session`, unless one is armed: it runs from a task, outside this lease, at once
+    /// when the last sync was [`STATUS_SYNC_INTERVAL`] ago or more and otherwise when it
+    /// is, and shows the declaration retained then, so changes in between are coalesced.
+    /// An ended or failed session's armed sync shows nothing.
+    ///
+    /// [`STATUS_SYNC_INTERVAL`]: crate::status_item::STATUS_SYNC_INTERVAL
+    pub(crate) fn update_status_items(&mut self, session: EntityId, cx: &mut Context<Self>) {
+        if self.status_timer.is_some() {
+            return;
+        }
+        let executor = cx.background_executor();
+        let now = executor.now();
+        let due = self
+            .status_synced
+            .map_or(now, |last| last + crate::status_item::STATUS_SYNC_INTERVAL);
+        let timer = (due > now).then(|| executor.timer(due - now));
+        self.status_timer = Some(cx.spawn(async move |core, cx| {
+            if let Some(timer) = timer {
+                timer.await;
+            }
+            if let Ok(Some(model)) = core.update(cx, |core, cx| core.status_model(cx)) {
+                cx.update(|cx| crate::status_item::sync(model, session, cx));
+            }
+        }));
+    }
+
+    /// The model of the status items retained now, ending the armed sync; `None` once
+    /// the session failed or ended, whose declaration is no longer shown.
+    fn status_model(&mut self, cx: &App) -> Option<crate::status_item::model::StatusModel> {
+        self.status_timer = None;
+        if self.failed {
+            return None;
+        }
+        self.status_synced = Some(cx.background_executor().now());
+        let app_name = cx
+            .try_global::<crate::app_menu::WindowMenu>()
+            .map_or("Dekto", |menu| menu.app_name.as_str());
+        let none = dekto_core::StatusItems::default();
+        Some(crate::status_item::model::StatusModel::new(
+            self.tree.status_items(self.root).unwrap_or(&none),
+            app_name,
+            crate::status_item::model::SessionState::Running,
+        ))
     }
 
     /// Installs the default menu bar if a session's declaration is installed.

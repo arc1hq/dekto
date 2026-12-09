@@ -437,6 +437,7 @@ mod session_states;
 mod session_support;
 
 mod status_item_model;
+mod status_items;
 
 mod stopped;
 

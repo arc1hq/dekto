@@ -1205,6 +1205,8 @@ pub(crate) fn run_process(
             exit.quit(cx);
             return;
         }
+        // The AppKit platform is tray-4's (TRAY-1).
+        crate::status_item::install(Rc::new(crate::status_item::Unsupported), cx);
         // Before the window opens: the surface takes its first activation state from
         // whether the window is key when it is built, and only an active app's window is.
         cx.activate(true);

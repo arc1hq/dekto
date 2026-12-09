@@ -58,8 +58,8 @@ pub(crate) enum Routed {
 #[derive(Debug)]
 pub(crate) struct Split {
     /// The main window's slice. It carries the session's parts unchanged: `menu_bar`,
-    /// `window`, `windows` and every `retired_channels` entry, whichever window holds
-    /// the channel, because the session reports them once.
+    /// `status_items`, `window`, `windows` and every `retired_channels` entry, whichever
+    /// window holds the channel, because the session reports them once.
     pub(crate) main: Slice,
     /// Every other window's slice, in the order of first use; each has something in it,
     /// because a slice is made only to take a change. A slice may
@@ -354,6 +354,7 @@ impl Pass {
     fn finish(mut self, rest: ChangeSet, retired: Vec<NodeId>) -> Split {
         let main = &mut self.main_slice.changes;
         main.menu_bar = rest.menu_bar;
+        main.status_items = rest.status_items;
         main.window = rest.window;
         main.windows = rest.windows;
         main.retired_channels = retired;

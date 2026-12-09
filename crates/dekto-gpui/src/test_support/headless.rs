@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub use crate::status_item::recorded::{StatusCall, StatusItemShown, StatusRow, StatusTag};
 pub use sessions::Sessions;
 
 /// Makes a test window key through the platform path and delivers the change before it
@@ -294,6 +295,7 @@ pub struct Headless {
     diagnostics: Rc<std::cell::RefCell<Vec<super::RenderDiagnostic>>>,
     events: Rc<std::cell::RefCell<Vec<dekto_core::Event>>>,
     menu_effects: Rc<crate::app_menu::Recorded>,
+    status_items: Rc<crate::status_item::recorded::Recorded>,
 }
 
 impl Headless {
@@ -404,6 +406,9 @@ impl Headless {
         let effects = menu_effects.clone();
         let app_name = super::Options::default().app_name;
         context.update(|cx| crate::app_menu::install(cx, &app_name, effects))?;
+        let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
+        let platform = status_items.clone();
+        context.update(|cx| crate::status_item::install(platform, cx));
         let diagnostics = Rc::new(std::cell::RefCell::new(Vec::new()));
         let captured = diagnostics.clone();
         let events = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -486,7 +491,32 @@ impl Headless {
             diagnostics,
             events,
             menu_effects,
+            status_items,
         })
+    }
+
+    /// The status items the session's declarations show now, as the platform was told
+    /// to show them. A commit's declaration shows once the executor runs its sync
+    /// ([`Headless::advance_clock`]).
+    #[must_use]
+    pub fn status_items(&self) -> Vec<StatusItemShown> {
+        self.status_items.shown()
+    }
+
+    /// The platform calls the status items took since the previous call.
+    pub fn take_status_calls(&mut self) -> Vec<StatusCall> {
+        self.status_items.take_calls()
+    }
+
+    /// Chooses the status menu item tagged `tag`, as the person's click does: it queues
+    /// the choice and returns, and the executor delivers it
+    /// ([`Headless::advance_clock`]). A choice that finds the queue full is dropped.
+    pub fn select_status(&mut self, tag: StatusTag) {
+        self.main.context.update(|_, cx| {
+            cx.try_global::<crate::status_item::StatusBar>()
+                .unwrap_or_else(|| unreachable!("Headless::build installs the status bar"))
+                .offer(tag.0);
+        });
     }
 
     /// The platform calls the default menu bar's app-level items have made.
