@@ -1217,7 +1217,11 @@ describe("fixture versions", () => {
     });
     const result = checkFixtureVersions(repo);
     expect(result.errors).toEqual([]);
-    expect(result.summary).toBe("5 fixtures, 4 test versions");
+    // The ordinary fixture and each listed one.
+    const listed = Object.keys(FIXTURE_VERSIONS).length;
+    expect(result.summary).toBe(
+      `${listed + 1} fixtures, ${listed} test versions`,
+    );
   });
 
   it("fails on the expected version of a step's version error", () => {
