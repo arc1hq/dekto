@@ -999,6 +999,40 @@ mod reply_tests {
     }
 
     #[test]
+    fn dialog_slot_wakes_once_per_accepted_completion() -> Result<(), Box<dyn std::error::Error>> {
+        use dekto_core::files::{
+            DialogKind, DialogRequestId, DialogResult, SaveDialog, SaveTarget,
+        };
+        let slot = DialogSlot::default();
+        let receiver = connect(&slot)?;
+        let first = DialogRequestId::FIRST;
+        let save = DialogKind::Save(SaveDialog {
+            default_name: None,
+            types: Vec::new(),
+            message: None,
+            button_label: None,
+        });
+        slot.reserve(first, save)?;
+        let stale = first.next().ok_or("identity exhausted")?;
+        assert!(slot.complete(stale, Ok(DialogResult::Cancelled)).is_err());
+        assert!(
+            slot.complete(first, Ok(DialogResult::Opened(Vec::new())))
+                .is_err()
+        );
+        assert_eq!(wakes(&receiver), 0);
+        let target = SaveTarget {
+            handle: dekto_core::files::FileHandle::new(1).ok_or("zero handle")?,
+            name: "a.txt".into(),
+            path: None,
+        };
+        slot.complete(first, Ok(DialogResult::Saved(target)))?;
+        assert_eq!(wakes(&receiver), 1);
+        assert!(slot.complete(first, Ok(DialogResult::Cancelled)).is_err());
+        assert_eq!(wakes(&receiver), 0);
+        Ok(())
+    }
+
+    #[test]
     fn alert_slot_leaves_the_wake_to_the_handle() -> Result<(), Box<dyn std::error::Error>> {
         let slot = AlertSlot::default();
         // Connected like `spawn` connects it, the slot stays silent:

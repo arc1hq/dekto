@@ -270,3 +270,66 @@ fn fatal_and_shutdown_discard_a_ready_dialog_reply() -> TestResult {
     }
     Ok(())
 }
+
+/// A reply completed on another thread while JS is idle wakes it: the dialog slot sends
+/// the wake itself, as `dekto-gpui` will complete it from the main thread.
+#[test]
+fn a_reply_completed_off_the_js_thread_wakes_an_idle_engine() -> TestResult {
+    let source = format!(
+        r#"
+      {ACK}
+      __dekto.dialog({{root:0,op:"save",types:[]}}).then((value)=>console.log("settled", value));
+    "#
+    );
+    let (sender, receiver) = mpsc::channel();
+    let running = spawn(options(&source), move |output| {
+        let _ = sender.send(output);
+    })?;
+    let mut reply = None;
+    loop {
+        match receiver.recv_timeout(Duration::from_secs(10))? {
+            Output::DialogRequest { reply: sent, .. } => reply = Some(sent),
+            Output::Ready => break,
+            _ => {}
+        }
+    }
+    // A heap answer is emitted only after the runtime has armed its idle wait, so the
+    // completion below finds JS parked.
+    running.collected_heap()?.recv()?;
+    reply
+        .ok_or("no dialog request")?
+        .complete(Ok(DialogResult::Cancelled))?;
+    loop {
+        if let Output::Console { text, .. } = receiver.recv_timeout(Duration::from_secs(10))?
+            && text == "settled null"
+        {
+            break;
+        }
+    }
+    running.shutdown();
+    running.join()?;
+    Ok(())
+}
+
+#[test]
+fn heap_exhaustion_in_a_getter_stops_the_session_without_callbacks() -> TestResult {
+    let outputs = evaluate(&format!(
+        r#"
+      {ACK}
+      __dekto.clipboard({{root:0,op:"get_string"}}).then(()=>console.log("BAD"),()=>console.log("BAD"));
+      try {{ __dekto.dialog({{root:0,op:"save",types:[],get message(){{throw null;}}}}); }} catch (_) {{}}
+    "#
+    ))?;
+    assert!(
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Stopped(StopReason::OutOfMemory { .. })))
+    );
+    assert!(console_text(&outputs).is_empty());
+    assert!(
+        !outputs
+            .iter()
+            .any(|output| matches!(output, Output::DialogRequest { .. }))
+    );
+    Ok(())
+}
