@@ -39,6 +39,19 @@ selection and hit testing read the same glyph positions as paint. An input draws
 declared underline or strikethrough: JS refuses the decoration keys on TextInput, and
 core's stored fields have no effect on it.
 
+## Custom families
+
+`font_family` naming a family the app declares ([fonts](../../fonts.md)) shapes the value,
+placeholder, reorder preview and multiline rows in the face the session's matcher picks for
+the input's weight and slant, the same `gpui::Font` a Text run gets
+([text](text.md#custom-families)). `Look::of` builds it once per restyle with
+`style::font_of` and the renderer's `SessionFonts`, so caret, selection, hit testing and the
+line wrapper read the advances paint uses. A restyle that switches family rebuilds `Look`
+and reshapes, as a weight change does. A declared family with no verified face draws as the
+system font. New session fonts rebuild every input's `Look` once (`Renderer::use_fonts`), so
+an input laid out before they arrived takes its face, and a multiline input rewraps its rows
+and remeasures its height (`tests::declared_fonts`).
+
 ## Selection emphasis
 
 A TextInput's selection uses the active system colour

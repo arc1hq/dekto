@@ -57,6 +57,24 @@ traps:
   - Only the renamed copy reaches GPUI, and GPUI is only ever asked for `DektoFace-…`
     names and the two generic families.
 
+- **Each new face is registered once per process and verified** (`dekto_gpui::fonts`), on
+  the main thread when its session is installed, before the session's JS starts. GPUI gets
+  the renamed bytes as `Cow::Borrowed`, one face per `add_fonts` call, so one refusal
+  cannot drop the others. The face counts only if `resolve_font` of its `DektoFace-…`
+  name then gives an id whose `get_font_for_id(id).family` is that name: GPUI resolves a
+  family it dropped to a fallback, whose font names the fallback's family. Measured on
+  macOS 27.2 (cf-3): every renamed fixture face resolves under its own name and shapes
+  with its own `hmtx` advances (Inter, Fira Mono 500, the variable Noto Sans Hebrew at
+  its default instance, the CFF EB Garamond italic), and an unknown `DektoFace-…` name
+  resolves to Helvetica, so it fails verification.
+- **A failed face fails for the process.** A face the text system refused, or does not
+  resolve, is remembered as failed and not tried again; every later session that declares
+  it gets its warning again. A face refused by the process cap of 128 MiB is not
+  remembered, so a later session gets the same refusal and warning. (The cf-d design said
+  each warning is reported once.)
+
+How an app uses fonts, the limits and the warnings are in [fonts.md](../fonts.md).
+
 ## Why
 
 - **The checks narrow what reaches CoreText.**

@@ -4,7 +4,8 @@ This file covers three parts of Text's native rendering: line limits (`number_of
 `ellipsize_mode`, protocol v41), the default ink of text that declares no colour
 (protocol v51), the monospace family (`font_family`, protocol v54), italic, underline
 and strikethrough (`font_style`, `text_decoration_line`, `text_decoration_color`, protocol
-v61) and tabular digits (`font_numeric_spacing`, protocol v62). Paragraph building is `dekto_gpui::paragraph` (`styled`). Shaping, the
+v61), tabular digits (`font_numeric_spacing`, protocol v62) and the app's own font
+families (`font_family`, protocol v67). Paragraph building is `dekto_gpui::paragraph` (`styled`). Shaping, the
 wrapped memo and truncation are `retained::text` (`ParagraphState`, `Truncation`, `Cap`).
 Selection over a Text is in [selectable text](selectable-text.md). The wire rules are in
 [protocol](../../protocol.md#text-props).
@@ -106,8 +107,8 @@ Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
 
 ## Monospace family
 
-- `font_family` is `"system"` (the default) or `"monospace"`, never a font name. It
-  inherits through nested Text like `font_weight`: `paragraph::styled` carries it on each
+- `font_family` is `"system"` (the default), `"monospace"`, or a family the app declares
+  ([custom families](#custom-families)). It inherits through nested Text like `font_weight`: `paragraph::styled` carries it on each
   span and builds every run's `gpui::Font` with `style::font`, so a monospace span inside
   a system paragraph shapes only its own runs. Size and line height stay the
   paragraph root's.
@@ -207,3 +208,37 @@ Stage IDs: TX-1, TX-2, TX-3, DARK-TEXT-1
 - Not run: that SF and SF Mono draw tabular figures through CoreText on screen (the
   manager's desk check). The headless tests prove the feature list reaches GPUI's text
   system, not what CoreText does with it.
+
+## Custom families
+
+- A `font_family` other than the two generic names is a family the app ships in
+  `assets/fonts/<Family>/` and the session declares in Startup's `fonts`; the folder
+  rule, matching, formats, limits and warnings are in [fonts](../../fonts.md). JS
+  refuses an undeclared name when it creates or updates the element, and decode refuses
+  it with `unknown variant`, so a `FontFamily::Named` that reaches the renderer is
+  always declared.
+- `style::font` maps it through the session's `fonts::SessionFonts`: the face the CSS
+  matcher (`fonts::matching::choose`) picked at registration for the run's weight and
+  slant, as a `gpui::Font` whose family is the face's `DektoFace-…` name and whose weight
+  and style are the face's own, so GPUI's match among the one face it knows under that
+  name is exact. The declared `font_numeric_spacing` replaces the face font's features.
+  A declared family with no verified face draws as `"system"` at the requested weight
+  and slant; a name GPUI has not verified never reaches it. No bold or italic is
+  synthesized: a family with only a Regular face draws every weight and `italic` in it.
+- Every other rule of the monospace family holds unchanged: the family inherits span by
+  span, a named span shapes only its own runs, a family change (a patch or an overlay
+  that sets it) is a layout change that remeasures, and measured list rows carry it into
+  their metrics. Each face font is built once at registration and cloned into runs, so
+  building a paragraph's fonts allocates nothing new.
+- The retained renderer holds the session's `SessionFonts` (`Renderer::use_fonts`, called
+  from prepaint with `SessionCore.fonts`). When a session's fonts differ from the ones
+  text was built with, every paragraph and input is re-read once, so text laid out before
+  the session's fonts arrived remeasures in its face; the same fonts, or two empty sets,
+  change nothing.
+- Tests: `tests::font_matching` (the matcher table), `tests::custom_fonts` (registration,
+  dedup by face name, the process byte cap, a per-app registry),
+  `tests::declared_fonts` (named runs, overlays, TextInput, measured rows, a family with
+  no verified face), `tests::session_fonts` (a session's fonts reach its secondary
+  windows) and the `dekto-gpui-platform-fonts` binary, which checks renamed faces on the
+  real macOS text system ([README](../README.md#test-layout)).
+- Not run: the gallery's Fonts card on screen (the manager's desk check).

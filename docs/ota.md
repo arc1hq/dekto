@@ -357,8 +357,8 @@ the build adds nothing it does not find and skips nothing it finds. Assets are l
 byte order of their paths, so a build of the same files writes the same manifest.
 
 Fonts are ordinary assets: the runner finds them among the manifest's `files`, as
-`assets/fonts/<Family>/<face>.ttf` or `.otf` ([FONTS-1](decisions/FONTS-1.md)), so the
-manifest format does not change. `dekto build` refuses the font mistakes that would
+`assets/fonts/<Family>/<face>.ttf` or `.otf` ([fonts.md](fonts.md),
+[FONTS-1](decisions/FONTS-1.md)), so the manifest format does not change. `dekto build` refuses the font mistakes that would
 otherwise ship silently, by name: a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, `.woff2` or
 `.dfont` directly in `assets/fonts/`; a family folder holding one of those whose name is not an
 ASCII letter followed by at most 31 ASCII letters, digits, `-` or `_`, or is `system` or

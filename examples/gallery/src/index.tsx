@@ -12,6 +12,7 @@ import { DisclosureSection } from "./cards/disclosure.js";
 import { FileDropSection } from "./cards/file-drop.js";
 import { FlexSection } from "./cards/flex.js";
 import { FocusSection } from "./cards/focus.js";
+import { FontsSection } from "./cards/fonts.js";
 import { HiddenSection } from "./cards/hidden.js";
 import { HostApisSection } from "./cards/host-apis.js";
 import { HoverSection } from "./cards/hover.js";
@@ -110,6 +111,7 @@ function GalleryPage(): ReactNode {
             <TabsSection />
             <NetworkSection />
             <WindowsSection />
+            <FontsSection />
           </>
         }
         middle={

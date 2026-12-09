@@ -113,7 +113,9 @@ listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
 ```
 
 `startup` is exactly `{version, roots, environment, fonts}` as specified in protocol.md.
-Its nested snapshot/window and its `roots` and `fonts` arrays are frozen own data. Host 3 is a documentation revision;
+Its nested snapshot/window and its `roots` and `fonts` arrays are frozen own data. The
+`fontFamily` style handler reads `fonts` once, at the first family name a style sets, and
+checks that name and every later one against it ([fonts.md](fonts.md#naming-a-family-in-a-style)). Host 3 is a documentation revision;
 protocol acknowledgement remains the only compatibility handshake. Clipboard writes go
 to the platform clipboard, and macOS has a Linking adapter. Clipboard reads never reach the platform: denied by default, and `unavailable` even with a
 native read grant. On platforms without a Linking adapter, Linking requests reject
