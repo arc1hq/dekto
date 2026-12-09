@@ -14,9 +14,10 @@ import {
 
 // The real reconciler and emitter run in a bare realm, so these tests see exactly the
 // batches native would receive; native events are posted directly.
-const source = `import React, {startTransition, Suspense, useState} from 'react';
+const source = `import React, {Activity, StrictMode, startTransition, Suspense, useState} from 'react';
 import {Modal, render, Text, useMenuBar, useWindowTitle, View, Window} from './src/index.ts';
 import {WindowContext} from './src/window.ts';
+import {dispatchServiceCallback} from './src/renderer.ts';
 const h = React.createElement;
 const log = [];
 let ready = true;
@@ -54,8 +55,10 @@ function Documents({initial}) {
 let boundary = 0;
 function page(windows, options) {
   const inner = options.documents ? h(Documents, {initial: windows}) : windows.map(win);
-  const shown = options.suspense ? h(Suspense, {fallback: null}, inner, h(Suspend)) : inner;
-  return h(Boundary, {key: options.reset ? ++boundary : boundary}, h(View, null, h(Text, null, 'main')), shown, options.mainProbe ? h(Probe) : null);
+  const suspended = options.suspense ? h(Suspense, {fallback: null}, inner, h(Suspend)) : inner;
+  const shown = options.activity ? h(Activity, {mode: options.activity}, suspended) : suspended;
+  const tree = h(Boundary, {key: options.reset ? ++boundary : boundary}, h(View, null, h(Text, null, 'main')), shown, options.mainProbe ? h(Probe) : null);
+  return options.strict ? h(StrictMode, null, tree) : tree;
 }
 globalThis.api = {
   log,
@@ -64,6 +67,10 @@ globalThis.api = {
     const tree = page(windows, options);
     if (options.transition) startTransition(() => render(tree));
     else render(tree);
+  },
+  // Each render commits synchronously, in one task: no microtask runs between them.
+  commitEach(pages) {
+    for (const windows of pages) dispatchServiceCallback(() => render(page(windows, {})));
   },
 };`;
 
@@ -104,10 +111,15 @@ interface RenderOptions {
   documents?: boolean;
   /** A context probe in the main window. */
   mainProbe?: boolean;
+  /** Wraps the windows in an Activity of this mode. */
+  activity?: "visible" | "hidden";
+  /** Wraps the page in StrictMode. */
+  strict?: boolean;
 }
 interface Api {
   readonly log: unknown[][];
   render(windows: readonly WindowSpec[], options?: RenderOptions): void;
+  commitEach(pages: readonly (readonly WindowSpec[])[]): void;
 }
 
 function realm(code = script, options: RealmOptions = {}) {
@@ -127,6 +139,10 @@ function realm(code = script, options: RealmOptions = {}) {
       realm.event({ node: root, kind: "request_close", priority: "discrete" });
     },
     event: realm.event,
+    commitEach(pages: readonly (readonly WindowSpec[])[]) {
+      api.commitEach(pages);
+      realm.drain();
+    },
   };
 }
 
@@ -336,6 +352,67 @@ test("re-rendering open windows claims nothing", () => {
   runtime.render(fifteen.map((spec) => ({ ...spec, title: "again" })));
   expect(caught(runtime.log)).toEqual([]);
   expect(runtime.batches).toHaveLength(2);
+});
+
+test("closing windows makes room: 15 close and 15 more open", () => {
+  const runtime = realm();
+  const fifteen = (prefix: string) =>
+    Array.from({ length: 15 }, (_, index) => win(`${prefix}${index}`));
+  runtime.render(fifteen("a"));
+  runtime.render([]);
+  runtime.render(fifteen("b"));
+  expect(caught(runtime.log)).toEqual([]);
+  expect(windowOps(runtime.batches[2]).filter(isOpen)).toHaveLength(15);
+});
+
+test("windows a commit opened count once in a later commit of the same task", () => {
+  const runtime = realm();
+  const eight = Array.from({ length: 8 }, (_, index) => win(`a${index}`));
+  const seven = Array.from({ length: 7 }, (_, index) => win(`b${index}`));
+  runtime.commitEach([eight, [...eight, ...seven]]);
+  expect(caught(runtime.log)).toEqual([]);
+  expect(runtime.batches.flatMap(windowOps).filter(isOpen)).toHaveLength(15);
+});
+
+test("StrictMode opens each of 15 windows once and closes none", () => {
+  const runtime = realm();
+  runtime.render(
+    Array.from({ length: 15 }, (_, index) =>
+      win(`w${index}`, { content: ["text"] }),
+    ),
+    { strict: true },
+  );
+  expect(caught(runtime.log)).toEqual([]);
+  const ops = runtime.batches.flatMap(windowOps);
+  expect(ops.filter(isOpen)).toHaveLength(15);
+  expect(ops.filter((op) => op.op === "close_window")).toEqual([]);
+});
+
+test("a Window in a hidden Activity opens with its content hidden, and stays open while hidden", () => {
+  const runtime = realm();
+  runtime.render([win("a", { content: ["text"] })], { activity: "hidden" });
+  // React commits the hidden subtree after the page, in a batch of its own.
+  const opening = runtime.batches.at(-1);
+  expect(windowOps(opening)).toEqual([
+    { op: "open_window", root: 1, window: { width: 480, height: 360 } },
+  ]);
+  const content = opsOf(opening).find(
+    (op) => op.op === "append" && op.parent === 1,
+  );
+  if (content?.op !== "append") throw new Error("no content");
+  expect(opsOf(opening)).toContainEqual({
+    op: "patch",
+    id: content.child,
+    props: { hidden: { set: true } },
+  });
+  const count = runtime.batches.length;
+  runtime.render([win("a", { content: ["text"] })], { activity: "visible" });
+  runtime.render([win("a", { content: ["text"] })], { activity: "hidden" });
+  expect(runtime.batches.slice(count).map(opsOf)).toEqual([
+    [{ op: "patch", id: content.child, props: { hidden: { set: false } } }],
+    [{ op: "patch", id: content.child, props: { hidden: { set: true } } }],
+  ]);
+  expect(runtime.errors).toEqual([]);
 });
 
 test("the last window root ID is used, and the next window throws at render", () => {
