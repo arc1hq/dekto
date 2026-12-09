@@ -2,9 +2,12 @@
 //! session's tree and this window's renderer, then arms the window's wakes, posts the
 //! batch's events and settles the input method, in that order.
 
-use crate::application::Surface;
+use crate::application::{Leased, Surface, Wake, settle_history};
+use crate::retained::{Renderer, stepper::Generation};
+use crate::session_core::SessionCore;
 use dekto_core::{ApplyError, Batch, Kind, NodeId, NodeKind, Tree};
-use gpui::{App, Context};
+use gpui::{App, Context, EntityId, WeakEntity};
+use std::time::Instant;
 
 impl Surface {
     pub(crate) fn apply_observed(
@@ -17,11 +20,18 @@ impl Surface {
             .map(|()| active.then(|| self.tree(cx).revision()))
     }
 
+    /// Applies one batch. The whole commit takes one session lease: inside it, the
+    /// steps run in the order the surface's own `arm_stepper_timer`, `arm_modal_timer`,
+    /// `arm_tooltip_timer` and `settle_composition` run them, reaching the surface's
+    /// notifications and wakes through its handle. Only a composition the commit ended
+    /// takes a second lease, to commit its marked text.
     pub(crate) fn apply(&mut self, batch: Batch, cx: &mut Context<Self>) -> Result<(), ApplyError> {
         if self.core.read(cx).failed {
             return Ok(());
         }
         let stepper_config_patch = self.renderer.stepper_config_patch(&batch);
+        let surface = cx.weak_entity();
+        let surface_id = cx.entity_id();
         let Self {
             core,
             renderer,
@@ -29,9 +39,15 @@ impl Surface {
             launch_title,
             window,
             motion,
+            history_input,
+            session,
+            stepper_timer,
+            date_timer,
+            modal_timer,
+            tooltip_timer,
             ..
         } = self;
-        let applied = core.update(cx, |core, cx| {
+        let composing = core.update(cx, |core, cx| {
             let changes = match core.tree.apply(batch) {
                 Ok(changes) => changes,
                 Err(error) => {
@@ -52,7 +68,7 @@ impl Surface {
                 let (title, edited) = window_declaration(&core.tree, *root, launch_title);
                 defer_window_declaration(*window, title, edited, cx);
             }
-            let images = core.admit_images(renderer, *window, &changes, cx);
+            let (jobs, events, repaint) = core.admit_images(renderer, *window, &changes, cx);
             // Replies and range re-snaps describe the state this batch left, so they
             // precede the focus events the renderer derives from it below.
             renderer.post_input_replies(&core.tree, &changes);
@@ -61,10 +77,36 @@ impl Surface {
             refresh_layer_motion(&core.tree, motion.as_ref(), &changes, cx);
             renderer.prepare_modal_commit(cx);
             renderer.apply(&core.tree, &changes);
-            Ok((changes, images))
+            if repaint {
+                App::notify(cx, surface_id);
+            }
+            CommitWakes {
+                surface: &surface,
+                surface_id,
+                stepper: stepper_timer,
+                date: date_timer,
+                modal: modal_timer,
+                tooltip: tooltip_timer,
+            }
+            .arm(renderer, core, cx);
+            core.post_events(events, cx);
+            for job in jobs {
+                core.start_image(job, surface.clone(), cx);
+            }
+            if !changes.retired_channels.is_empty() {
+                (core.retired)(&changes.retired_channels);
+            }
+            // `settle_composition`: a commit can destroy, hide, detach or unfocus the
+            // composing input.
+            Ok(settle_history(
+                renderer,
+                history_input,
+                session,
+                &mut core.tree,
+            ))
         });
-        let (changes, (jobs, events, repaint)) = match applied {
-            Ok(applied) => applied,
+        let composing = match composing {
+            Ok(composing) => composing,
             Err(error) => {
                 self.stepper_timer.cancel();
                 self.date_timer.cancel();
@@ -73,31 +115,12 @@ impl Surface {
                 return Err(error);
             }
         };
-        if repaint {
-            cx.notify();
+        if composing == Some(false) {
+            self.commit_composition(cx);
         }
-        self.arm_stepper_timer(cx);
-        self.arm_modal_timer(cx);
-        self.arm_tooltip_timer(cx);
-        let surface = cx.weak_entity();
-        self.core.update(cx, |core, cx| {
-            core.post_events(events, cx);
-            for job in jobs {
-                core.start_image(job, surface.clone(), cx);
-            }
-            if !changes.retired_channels.is_empty() {
-                (core.retired)(&changes.retired_channels);
-            }
-        });
-        self.finish_commit(cx);
-        Ok(())
-    }
-
-    fn finish_commit(&mut self, cx: &mut Context<Self>) {
-        // A commit can destroy, hide, detach or unfocus the composing input.
-        self.settle_composition(cx);
         self.deliver_deferred(cx);
         cx.notify();
+        Ok(())
     }
 
     /// Applies the retained window state, restoring the launch state when absent.
@@ -105,6 +128,44 @@ impl Surface {
         let tree = &self.core.read(cx).tree;
         let (title, edited) = window_declaration(tree, self.root, &self.launch_title);
         defer_window_declaration(self.window, title, edited, cx);
+    }
+}
+
+/// A surface's wakes and handle, borrowed apart from its renderer, so the commit can arm
+/// the wakes from inside the session's lease.
+struct CommitWakes<'a> {
+    surface: &'a WeakEntity<Surface>,
+    surface_id: EntityId,
+    stepper: &'a mut Wake<(Generation, Instant)>,
+    date: &'a mut Wake<u64>,
+    modal: &'a mut Wake<Instant>,
+    tooltip: &'a mut Wake<Instant>,
+}
+
+impl CommitWakes<'_> {
+    /// What `arm_stepper_timer` (which starts with `arm_date_timer`), `arm_modal_timer`
+    /// and `arm_tooltip_timer` do after a commit, in their order, on the leased session.
+    fn arm(self, renderer: &mut Renderer, core: &mut SessionCore, cx: &mut App) {
+        let host = &mut Leased {
+            surface: self.surface,
+            cx,
+        };
+        // The batch applied, so the session has not failed and the date field settles.
+        debug_assert!(!core.failed, "an applied batch leaves the session running");
+        if renderer.settle_date(&mut core.tree) {
+            App::notify(host.cx, self.surface_id);
+        }
+        Surface::arm_date_wake(self.date, renderer.date_deadline(), host);
+        if core.failed || core.alert_open.get() {
+            renderer.stop_stepper(&core.tree);
+        }
+        if renderer.revalidate_stepper(&core.tree) {
+            App::notify(host.cx, self.surface_id);
+        }
+        Surface::arm_stepper_wake(self.stepper, renderer.stepper_deadline(), host);
+        renderer.expire_modals(host.cx);
+        Surface::arm_modal_wake(self.modal, renderer.modal_deadline(), host);
+        Surface::arm_tooltip_wake(self.tooltip, renderer.tooltip_deadline(), host);
     }
 }
 

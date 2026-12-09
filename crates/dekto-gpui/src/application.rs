@@ -58,6 +58,43 @@ impl<K> Default for Wake<K> {
     }
 }
 
+/// What a wake is armed from: the surface's own update, or the commit's session lease
+/// ([`Leased`]), which holds the surface's handle and the app but not the surface's
+/// context. Both spawn the wake's task as `Context::spawn` does.
+pub(crate) trait WakeHost {
+    /// The app the wake's timer and task are created in.
+    fn app(&mut self) -> &mut App;
+    /// The surface whose wake it is; called only when a task is spawned.
+    fn surface(&self) -> WeakEntity<Surface>;
+}
+
+impl WakeHost for Context<'_, Surface> {
+    fn app(&mut self) -> &mut App {
+        self
+    }
+
+    fn surface(&self) -> WeakEntity<Surface> {
+        self.weak_entity()
+    }
+}
+
+/// The commit's [`WakeHost`]: it arms a surface's wakes from inside the session's lease,
+/// in the order the surface's own update would.
+pub(crate) struct Leased<'a> {
+    pub(crate) surface: &'a WeakEntity<Surface>,
+    pub(crate) cx: &'a mut App,
+}
+
+impl WakeHost for Leased<'_> {
+    fn app(&mut self) -> &mut App {
+        self.cx
+    }
+
+    fn surface(&self) -> WeakEntity<Surface> {
+        self.surface.clone()
+    }
+}
+
 impl<K: Copy + PartialEq + 'static> Wake<K> {
     /// Arms the wake for `key`; nothing changes when it is already armed for `key`.
     /// Otherwise it drops the armed task, which cancels that wake, and for `Some` key
@@ -68,7 +105,7 @@ impl<K: Copy + PartialEq + 'static> Wake<K> {
         &mut self,
         key: Option<K>,
         delay: fn(K, &gpui::BackgroundExecutor) -> std::time::Duration,
-        cx: &mut Context<Surface>,
+        host: &mut impl WakeHost,
         slot: fn(&mut Surface) -> &mut Self,
         on_wake: fn(&mut Surface, K, &mut Context<Surface>),
     ) {
@@ -81,10 +118,12 @@ impl<K: Copy + PartialEq + 'static> Wake<K> {
             return;
         };
         test_count!(self.starts);
+        let surface = host.surface();
+        let cx = host.app();
         let timer = cx
             .background_executor()
             .timer(delay(expected, cx.background_executor()));
-        self.task = Some(cx.spawn(async move |surface, cx| {
+        self.task = Some(cx.spawn(async move |cx| {
             timer.await;
             let _ = surface.update(cx, |surface, cx| {
                 let wake = slot(surface);
@@ -132,7 +171,7 @@ pub(crate) struct Surface {
     /// The window this surface draws in, for resets that run outside its updates.
     pub(crate) window: gpui::AnyWindowHandle,
     pub(crate) session: crate::input_method::Session,
-    history_input: Option<NodeId>,
+    pub(crate) history_input: Option<NodeId>,
     pub(crate) launch_title: String,
     /// The one held native Stepper's repeat wake, keyed by its session and deadline.
     pub(crate) stepper_timer: Wake<(crate::retained::stepper::Generation, std::time::Instant)>,
@@ -376,10 +415,19 @@ impl Surface {
             cx.notify();
         }
         let deadline = self.renderer.stepper_deadline();
-        self.stepper_timer.arm(
+        Self::arm_stepper_wake(&mut self.stepper_timer, deadline, cx);
+    }
+
+    /// Arms `stepper_timer`, a surface's Stepper wake, for the hold's `deadline`.
+    pub(crate) fn arm_stepper_wake(
+        stepper_timer: &mut Wake<(crate::retained::stepper::Generation, std::time::Instant)>,
+        deadline: Option<(crate::retained::stepper::Generation, std::time::Instant)>,
+        host: &mut impl WakeHost,
+    ) {
+        stepper_timer.arm(
             deadline,
             |(_, deadline), executor| until(deadline, executor),
-            cx,
+            host,
             |surface| &mut surface.stepper_timer,
             |surface, expected, cx| {
                 // A hold that moved on without a re-arm leaves this wake stale. Its
@@ -425,10 +473,19 @@ impl Surface {
             cx.notify();
         }
         let generation = self.renderer.date_deadline();
-        self.date_timer.arm(
+        Self::arm_date_wake(&mut self.date_timer, generation, cx);
+    }
+
+    /// Arms `date_timer`, a surface's pending-digit wake, for the buffer `generation`.
+    pub(crate) fn arm_date_wake(
+        date_timer: &mut Wake<u64>,
+        generation: Option<u64>,
+        host: &mut impl WakeHost,
+    ) {
+        date_timer.arm(
             generation,
             |_, _| std::time::Duration::from_millis(DATE_COMMIT_DELAY_MS),
-            cx,
+            host,
             |surface| &mut surface.date_timer,
             |surface, expected, cx| {
                 let expired = surface.lease(cx, |renderer, core, _| {
@@ -450,11 +507,20 @@ impl Surface {
     pub(crate) fn arm_modal_timer(&mut self, cx: &mut Context<Self>) {
         self.renderer.expire_modals(cx);
         let deadline = self.renderer.modal_deadline();
+        Self::arm_modal_wake(&mut self.modal_timer, deadline, cx);
+    }
+
+    /// Arms `modal_timer`, a surface's closing-layer wake, for `deadline`.
+    pub(crate) fn arm_modal_wake(
+        modal_timer: &mut Wake<std::time::Instant>,
+        deadline: Option<std::time::Instant>,
+        host: &mut impl WakeHost,
+    ) {
         // Layer generations also invalidate reopen deadlines.
-        self.modal_timer.arm(
+        modal_timer.arm(
             deadline,
             until,
-            cx,
+            host,
             |surface| &mut surface.modal_timer,
             |surface, _, cx| {
                 surface.arm_modal_timer(cx);
@@ -467,10 +533,19 @@ impl Surface {
     /// Owns at most one tooltip wake; dropping a replaced task cancels its timer.
     pub(crate) fn arm_tooltip_timer(&mut self, cx: &mut Context<Self>) {
         let deadline = self.renderer.tooltip_deadline();
-        self.tooltip_timer.arm(
+        Self::arm_tooltip_wake(&mut self.tooltip_timer, deadline, cx);
+    }
+
+    /// Arms `tooltip_timer`, a surface's tooltip wake, for `deadline`.
+    pub(crate) fn arm_tooltip_wake(
+        tooltip_timer: &mut Wake<std::time::Instant>,
+        deadline: Option<std::time::Instant>,
+        host: &mut impl WakeHost,
+    ) {
+        tooltip_timer.arm(
             deadline,
             until,
-            cx,
+            host,
             |surface| &mut surface.tooltip_timer,
             |surface, _, cx| {
                 surface.renderer.tooltip_due(cx.background_executor().now());
@@ -781,24 +856,7 @@ impl Surface {
             ..
         } = self;
         let composing = core.update(cx, |core, _| {
-            let tree = &mut core.tree;
-            let focused = renderer.focused_input(tree);
-            if *history_input != focused {
-                for id in (*history_input).into_iter().chain(focused) {
-                    // The previous target may have been destroyed by this commit.
-                    if tree.edit_state(id).is_some() {
-                        let _ = tree.edit_input(id, EditCommand::CloseHistory);
-                    }
-                }
-                *history_input = focused;
-            }
-            let owner = session.owner()?;
-            Some(
-                renderer.focused_input(tree) == Some(owner)
-                    && tree
-                        .edit_state(owner)
-                        .is_some_and(|edit| edit.marked_range().is_some()),
-            )
+            settle_history(renderer, history_input, session, &mut core.tree)
         });
         if composing == Some(false) {
             self.commit_composition(cx);
@@ -919,6 +977,35 @@ fn deliverable(tree: &Tree, root: NodeId, node: NodeId) -> bool {
         ancestor = node.parent();
     }
     false
+}
+
+/// The session half of [`Surface::settle_composition`]: closes the edit history of an
+/// input that gained or lost the routed focus since `history_input` was recorded, and
+/// records the new one. Returns `None` without a composition, else whether its input
+/// is still routed and still holds the mark.
+pub(crate) fn settle_history(
+    renderer: &Renderer,
+    history_input: &mut Option<NodeId>,
+    session: &crate::input_method::Session,
+    tree: &mut Tree,
+) -> Option<bool> {
+    let focused = renderer.focused_input(tree);
+    if *history_input != focused {
+        for id in (*history_input).into_iter().chain(focused) {
+            // The previous target may have been destroyed by this commit.
+            if tree.edit_state(id).is_some() {
+                let _ = tree.edit_input(id, EditCommand::CloseHistory);
+            }
+        }
+        *history_input = focused;
+    }
+    let owner = session.owner()?;
+    Some(
+        renderer.focused_input(tree) == Some(owner)
+            && tree
+                .edit_state(owner)
+                .is_some_and(|edit| edit.marked_range().is_some()),
+    )
 }
 
 impl Surface {
