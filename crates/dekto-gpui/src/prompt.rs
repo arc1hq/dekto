@@ -390,6 +390,10 @@ impl Controller {
             self.close_dialog(HostApiError::WindowClosed);
             return;
         };
+        // The main window withdraws its gated items too.
+        if window != self.window {
+            self.notify(cx);
+        }
         let replaced = {
             let mut state = self.state.borrow_mut();
             debug_assert!(

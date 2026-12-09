@@ -140,9 +140,10 @@ impl SessionWindows {
     pub(crate) fn window(&self, root: NodeId) -> Option<WindowHandle<Surface>> {
         let open = self.open.iter().find(|window| window.root == root)?;
         open.surface.upgrade()?;
-        // Every window here was opened with a `Surface` root (`Build`), so this is the
-        // same root-type check `WindowHandle::update` makes on each call.
-        open.window.downcast()
+        let Some(window) = open.window.downcast() else {
+            unreachable!("every window a session opens is opened with a `Surface` root (`Build`)")
+        };
+        Some(window)
     }
 
     /// Whether no commit's window work waits for [`settle`].

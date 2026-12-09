@@ -634,7 +634,7 @@ impl Headless {
             .update(|cx| crate::notifications::execute(pending, cx));
     }
 
-    /// Opens a queued file panel request on the main window through the production
+    /// Opens a queued file panel request on its root's window through the production
     /// controller and the platform's panel, as the main window does.
     fn open_dialog(&mut self, pending: crate::file_dialog::Pending) {
         let alerts = self.alerts.clone();

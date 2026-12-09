@@ -308,3 +308,16 @@ fn the_main_window_draws_again_when_the_platform_closes_the_panel_s_window() -> 
     assert!(stage.read(|surface| surface.renderer.frames()) > shown);
     Ok(())
 }
+
+#[test]
+fn a_panel_beside_the_main_window_draws_the_main_window_again() -> TestResult {
+    let mut stage = beside_main()?;
+    let before = stage.read(|surface| surface.renderer.frames());
+    let results = Results::default();
+    dialog(&stage, on(SECOND, save_dialog()), &results);
+    stage.park();
+    assert_eq!(stage.shared.panel.shown.borrow().len(), 1);
+    // Its Edit items and Close Window are withdrawn while the sheet is up.
+    assert!(stage.read(|surface| surface.renderer.frames()) > before);
+    Ok(())
+}
