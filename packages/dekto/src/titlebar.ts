@@ -1,4 +1,4 @@
-import { useContext, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
 import { createEnvironmentStore, WindowContext } from "./environment.js";
 import type { EnvironmentSnapshot, Titlebar } from "./protocol.js";
 
@@ -23,6 +23,9 @@ const store = /* @__PURE__ */ createEnvironmentStore(metrics, report);
  */
 export function useTitlebar(): Titlebar {
   const window = useContext(WindowContext);
-  const { subscribe, get } = window ? window.store(metrics, report) : store;
+  const { subscribe, get } = useMemo(
+    () => (window ? window.store(metrics, report) : store),
+    [window],
+  );
   return useSyncExternalStore(subscribe, get, get);
 }

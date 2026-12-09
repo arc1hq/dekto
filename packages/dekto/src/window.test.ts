@@ -5,7 +5,12 @@ import {
   measure,
 } from "./bundle.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Batch, EnvironmentSnapshot, Op } from "./protocol.js";
+import {
+  type Batch,
+  type EnvironmentSnapshot,
+  MAX_WINDOWS,
+  type Op,
+} from "./protocol.js";
 import {
   compile,
   createRealm,
@@ -17,7 +22,7 @@ import {
 // batches native would receive; native events are posted directly.
 const source = `import React, {Activity, StrictMode, startTransition, Suspense, useState} from 'react';
 import {Dimensions, Modal, render, Text, useIsKeyWindow, useMenuBar, useTitlebar, useWindowDimensions, useWindowTitle, View, Window} from './src/index.ts';
-import {WindowContext, windowEnvironmentCount} from './src/environment.ts';
+import {environmentListenerCount, WindowContext, windowEnvironmentCount} from './src/environment.ts';
 import {dispatchServiceCallback} from './src/renderer.ts';
 const h = React.createElement;
 const log = [];
@@ -73,6 +78,7 @@ globalThis.api = {
   seen,
   dimensions: () => Dimensions.get('window'),
   windowEnvironments: windowEnvironmentCount,
+  listeners: environmentListenerCount,
   render(windows, options = {}) {
     if (options.ready !== undefined) ready = options.ready;
     const tree = page(windows, options);
@@ -141,6 +147,7 @@ interface Api {
   readonly seen: Record<string, Seen[]>;
   dimensions(): Seen["size"];
   windowEnvironments(): number;
+  listeners(): number;
   render(windows: readonly WindowSpec[], options?: RenderOptions): void;
   commitEach(pages: readonly (readonly WindowSpec[])[]): void;
 }
@@ -699,8 +706,11 @@ test("public package gzip delta and unused Window leaves 0 B", async () => {
   await expectUnused(full, ["window.ts"], "Window must be rendered");
 });
 
-/** The window roots host.js keeps besides the startup root (MW-1). */
-const HELD_WINDOW_ROOTS = 31;
+/**
+ * The window roots host.js keeps besides the startup root: dekto-js's
+ * MAX_ENVIRONMENT_ROOTS (2 × MAX_WINDOWS) less the startup root (MW-1).
+ */
+const HELD_WINDOW_ROOTS = 2 * MAX_WINDOWS - 1;
 
 /**
  * A realm whose host keeps the environment as host.js does under host interface 8: the
@@ -831,7 +841,8 @@ test("after its first snapshot a window's hooks follow its root only, and the ma
   expect(latest(runtime, "main")?.size).toEqual(size(1024, 768, 3));
   expect(runtime.api.dimensions()).toEqual(size(1024, 768, 3));
   expect(latest(runtime, "a")?.size).toEqual(size(500, 400, 2));
-  // A stale revision of the window's root changes nothing.
+  // The window's next revision applies; a main root revision beyond it changes
+  // nothing in the window.
   const renders = runtime.api.seen.a?.length;
   runtime.sample(1, { ...windowOf(10, 10, 1), revision: 51 });
   runtime.sample(0, { revision: 52 });
@@ -877,6 +888,7 @@ test("a long-open window keeps its environment while 40 others open and close, a
   const runtime = laneRealm();
   const long = win("long", { content: [{ environment: "long" }] });
   runtime.render([long]);
+  const listeners = runtime.api.listeners();
   runtime.sample(1, windowOf(700, 500, 2));
   for (let cycle = 0; cycle < 40; cycle++) {
     const root = cycle + 2;
@@ -890,9 +902,14 @@ test("a long-open window keeps its environment while 40 others open and close, a
   // The host cache keeps 31 window roots, so it forgot root 1 long ago.
   expect(runtime.holds(1)).toBe(false);
   expect(runtime.api.windowEnvironments()).toBe(1);
+  expect(runtime.api.listeners()).toBe(listeners);
   expect(latest(runtime, "long")?.size).toEqual(size(700, 500, 2));
+  // With root 1 forgotten, the host passes an old revision on; the window ignores it.
+  const renders = runtime.api.seen.long?.length;
+  runtime.sample(1, { ...windowOf(1, 1, 1), revision: 1 });
+  expect(runtime.api.seen.long).toHaveLength(renders ?? 0);
   // A later sample of the long-open window still reaches its hooks.
-  runtime.sample(1, windowOf(720, 520, 2));
+  runtime.sample(1, { ...windowOf(720, 520, 2), revision: 3 });
   expect(latest(runtime, "long")?.size).toEqual(size(720, 520, 2));
   // A hook mounted now reads that sample, not the declared size.
   runtime.render([
@@ -908,35 +925,42 @@ test("a long-open window keeps its environment while 40 others open and close, a
 test("useIsKeyWindow follows the window native made key, starting with the main one", () => {
   const runtime = laneRealm();
   const key = (name: string) => latest(runtime, name)?.key;
+  const keys = (...names: string[]) => names.map(key);
   runtime.render([], { mainEnvironment: true });
   expect(key("main")).toBe(true);
-  // A window is key from the commit that opens it: native makes it key.
+  // A window is key from the render that opens it: native makes it key.
   const a = win("a", { content: [{ environment: "a" }] });
   runtime.render([a], { mainEnvironment: true });
   expect(runtime.api.seen.a?.map((entry) => entry.key)).toEqual([true]);
   expect(key("main")).toBe(false);
   runtime.event({ node: 0, kind: "window_key", priority: "discrete" });
-  expect([key("main"), key("a")]).toEqual([true, false]);
+  expect(keys("main", "a")).toEqual([true, false]);
   runtime.event({ node: 1, kind: "window_key", priority: "discrete" });
-  expect([key("main"), key("a")]).toEqual([false, true]);
+  expect(keys("main", "a")).toEqual([false, true]);
   // Of two windows opened in one commit, native opens the second last.
   const b = win("b", { content: [{ environment: "b" }] });
   const c = win("c", { content: [{ environment: "c" }] });
   runtime.render([a, b, c], { mainEnvironment: true });
-  expect([key("main"), key("a"), key("b"), key("c")]).toEqual([
-    false,
-    false,
-    false,
-    true,
-  ]);
-  // Closing the key window leaves no window key until native says which is.
+  expect(keys("main", "a", "b", "c")).toEqual([false, false, false, true]);
+  // When the key window closes, the one key before it is key again.
   runtime.render([a, b], { mainEnvironment: true });
-  expect([key("main"), key("a"), key("b")]).toEqual([false, false, false]);
-  runtime.event({ node: 2, kind: "window_key", priority: "discrete" });
-  expect([key("main"), key("a"), key("b")]).toEqual([false, false, true]);
+  expect(keys("main", "a", "b")).toEqual([false, false, true]);
+  runtime.event({ node: 0, kind: "window_key", priority: "discrete" });
+  expect(keys("main", "a", "b")).toEqual([true, false, false]);
+  // Closing a window that is not key changes nothing.
+  runtime.render([a], { mainEnvironment: true });
+  expect(keys("main", "a")).toEqual([true, false]);
+  // A window that opens and closes again (as one native failed to open does) leaves
+  // the key where it was.
+  runtime.render([a, win("d", { content: [{ environment: "d" }] })], {
+    mainEnvironment: true,
+  });
+  expect(keys("main", "a", "d")).toEqual([false, false, true]);
+  runtime.render([a], { mainEnvironment: true });
+  expect(keys("main", "a")).toEqual([true, false]);
   // A closed root's late window_key is ignored.
   runtime.event({ node: 3, kind: "window_key", priority: "discrete" });
-  expect([key("main"), key("a"), key("b")]).toEqual([false, false, true]);
+  expect(keys("main", "a")).toEqual([true, false]);
   expect(runtime.errors).toEqual([]);
 });
 

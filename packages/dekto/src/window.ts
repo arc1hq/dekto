@@ -10,9 +10,7 @@ import { unknownValue } from "./accessibility.js";
 import {
   closeWindowEnvironment,
   createWindowStore,
-  type EnvironmentStore,
   openWindowEnvironment,
-  type Select,
   WindowContext,
   type WindowEnvironment,
 } from "./environment.js";
@@ -108,10 +106,10 @@ interface Windows {
   /** This commit's `close_window` ops. */
   closes: Op[];
   /**
-   * The root of the window that last became key: a window's container, or null for a
-   * startup root, which is key until native says otherwise.
+   * The open windows by when they last became key or opened, oldest first: a window's
+   * container, or null for the main window, which is always there. The last is key.
    */
-  key: RootNode | null;
+  readonly recent: (RootNode | null)[];
 }
 
 let current: Windows | undefined;
@@ -119,11 +117,24 @@ let current: Windows | undefined;
 /** The `useIsKeyWindow` subscribers; each compares its window with the key one. */
 const keyListeners = new Set<() => void>();
 
-function setKey(windows: Windows, key: RootNode | null): void {
-  if (windows.key === key) return;
-  windows.key = key;
+function notifyKey(): void {
   for (const listener of [...keyListeners]) listener();
 }
+
+/** Makes `root` the key window; false when it already was. */
+function promote(windows: Windows, root: RootNode | null): boolean {
+  const { recent } = windows;
+  const index = recent.indexOf(root);
+  if (index === recent.length - 1) return false;
+  if (index >= 0) recent.splice(index, 1);
+  recent.push(root);
+  return true;
+}
+
+/** The handler of a `window_key` event posted on `root`'s window. */
+const becameKey = (windows: Windows, root: RootNode | null) => () => {
+  if (promote(windows, root)) notifyKey();
+};
 
 function sessionWindows(host: Host): Windows {
   if (current?.host === host) return current;
@@ -134,14 +145,14 @@ function sessionWindows(host: Host): Windows {
     claims: new Set(),
     opening: [],
     closes: [],
-    key: null,
+    recent: [null],
   };
   // A startup root's declarations route only menu selections; `window_key` on one
   // makes the main window key again.
   for (const declarations of host.declarations.values()) {
     const route = declarations.route;
     declarations.route = (event) =>
-      event.kind === "window_key" ? () => setKey(windows, null) : route(event);
+      event.kind === "window_key" ? becameKey(windows, null) : route(event);
   }
   // A batch opens its windows first, since every other op may name their roots, and
   // closes them last, after React has emptied them: one batch opens and fills a window,
@@ -161,13 +172,11 @@ function sessionWindows(host: Host): Windows {
       };
     });
     const batch = opens.concat(ops, windows.closes);
-    // The window native opens last becomes key, and native posts `window_key` for it;
-    // the hooks follow at once, after the commit.
-    const opened = windows.opening.at(-1);
-    if (opened)
-      queueMicrotask(() => {
-        setKey(windows, opened.container);
-      });
+    // Native orders each window it opens to the front, so the last one becomes key and
+    // native posts `window_key` for it; the hooks follow at once, after the commit.
+    for (const instance of windows.opening)
+      promote(windows, instance.container);
+    if (windows.opening.length) queueMicrotask(notifyKey);
     windows.opening = [];
     windows.closes = [];
     return batch;
@@ -272,8 +281,6 @@ export function Window(props: WindowProps): ReactNode {
     };
     const own = createWindowDeclarations(container, host.allocateMenuToken);
     const bar = spec.titlebar;
-    // One store per selection a hook in the window reads; they go with the window.
-    const stores = new Map<unknown, unknown>();
     // Fixed at open, like the spec they come from.
     const environment: WindowEnvironment = {
       container,
@@ -287,13 +294,7 @@ export function Window(props: WindowProps): ReactNode {
               height: bar.transparent.height,
               leading: 0,
             },
-      store<T>(select: Select<T>, report: string): EnvironmentStore<T> {
-        const held = stores.get(select) as EnvironmentStore<T> | undefined;
-        if (held) return held;
-        const store = createWindowStore(environment, select, report);
-        stores.set(select, store);
-        return store;
-      },
+      store: (select, report) => createWindowStore(environment, select, report),
     };
     const instance: Instance = {
       container,
@@ -305,7 +306,7 @@ export function Window(props: WindowProps): ReactNode {
           event.kind === "request_close"
             ? (instance.props.onRequestClose ?? undefined)
             : event.kind === "window_key"
-              ? () => setKey(windows, container)
+              ? becameKey(windows, container)
               : undefined,
       },
       portal: (children) => host.portal(children, container),
@@ -368,6 +369,14 @@ export function Window(props: WindowProps): ReactNode {
       windows.open--;
       host.declarations.delete(root);
       closeWindowEnvironment(root);
+      // When the key window closes, the one key before it is key again, as native makes
+      // it; native posts `window_key` if another becomes key instead.
+      const { recent } = windows;
+      const index = recent.indexOf(instance.container);
+      if (index >= 0) {
+        recent.splice(index, 1);
+        if (index === recent.length) queueMicrotask(notifyKey);
+      }
       windows.closes.push({ op: "close_window", root });
     };
   }, [instance, host, windows]);
@@ -403,13 +412,16 @@ function subscribeKey(listener: () => void): () => void {
 /**
  * True while the window the calling component renders in (its `<Window>`, or the main
  * window outside any) is the one of the app's windows that last became key. The main
- * window is key until another opens; a window is key from the commit that opens it,
+ * window is key until another opens; a window is key from the render that opens it,
  * because native makes it key, and after that whenever native reports it became key.
- * Activating another app changes nothing. Rerenders only when the answer changes.
+ * When the key window closes, the window key before it is key again until native
+ * reports otherwise. Activating another app changes nothing. Rerenders only when the
+ * answer changes.
  */
 export function useIsKeyWindow(): boolean {
   const container = useContext(WindowContext)?.container ?? null;
   const isKey = () =>
-    container?.id === null || (current?.key ?? null) === container;
+    container?.id === null ||
+    (current ? current.recent.at(-1) === container : container === null);
   return useSyncExternalStore(subscribeKey, isKey, isKey);
 }

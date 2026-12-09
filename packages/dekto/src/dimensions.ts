@@ -1,4 +1,4 @@
-import { useContext, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
 import {
   checkListener,
   createEnvironmentStore,
@@ -106,6 +106,9 @@ export const Dimensions = {
  */
 export function useWindowDimensions(): ScaledSize {
   const window = useContext(WindowContext);
-  const { subscribe, get } = window ? window.store(windowSize, report) : store;
+  const { subscribe, get } = useMemo(
+    () => (window ? window.store(windowSize, report) : store),
+    [window],
+  );
   return useSyncExternalStore(subscribe, get, get);
 }

@@ -1,6 +1,5 @@
 import { createContext } from "react";
 import type { EnvironmentSnapshot, Titlebar } from "./protocol.js";
-import type { RootNode } from "./shadow-tree.js";
 
 /** Removes one subscription; calling it again does nothing. */
 export interface EnvironmentSubscription {
@@ -104,14 +103,18 @@ export type Select<T> = (
  * window.ts, so an app without windows bundles none of the per-window code.
  */
 export interface WindowEnvironment {
-  /** The window's root; its ID is null until the commit that opens it. */
-  readonly container: RootNode;
+  /**
+   * The window's root container; its ID is null until the commit that opens it. Only
+   * the ID is typed here, so dekto-cli's typecheck, which reaches this module through
+   * the test helpers, never reaches the shadow tree.
+   */
+  readonly container: { readonly id: number | null };
   /** The content size the window opens with, in points. */
   readonly width: number;
   readonly height: number;
   /** The titlebar metrics its spec implies, before native measures them. */
   readonly titlebar: Titlebar;
-  /** The window's store of `select`, made once per window and selection. */
+  /** A new store of `select` over this window's snapshots. */
   store<T>(select: Select<T>, report: string): EnvironmentStore<T>;
 }
 
@@ -216,7 +219,7 @@ export function createEnvironmentStore<T>(
   return { get, subscribe };
 }
 
-/** `select` over a window's own snapshots; window.ts makes one per selection. */
+/** `select` over a window's own snapshots; each hook that reads a window keeps one. */
 export function createWindowStore<T>(
   window: WindowEnvironment,
   select: Select<T>,
