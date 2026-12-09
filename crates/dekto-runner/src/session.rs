@@ -138,12 +138,14 @@ impl Session {
         }
     }
 
-    /// Starts `script` on a JS thread of its own, with `root`, the window's `environment`
-    /// and the update status in `updates`, or fails the session.
+    /// Starts `script` on a JS thread of its own, with `root`, the window's `environment`,
+    /// the update status in `updates` and the font families its assets declare, or fails
+    /// the session.
     pub(crate) fn launch(
         &mut self,
         script: Script,
         updates: dekto_js::UpdateFeed,
+        fonts: dekto_core::FontFamilies,
         root: dekto_core::NodeId,
         environment: EnvironmentSnapshot,
         renderer: dekto_gpui::Handle,
@@ -155,7 +157,7 @@ impl Session {
                 version: dekto_core::PROTOCOL_VERSION,
                 roots: vec![root],
                 environment,
-                fonts: dekto_core::FontFamilies::default(),
+                fonts,
             },
             limits: self.limits.clone(),
             updates,

@@ -1,7 +1,7 @@
 pub use crate::application::run_with_environment;
 pub use crate::session::{
-    ProcessHooks, Ready, ReplaceClosed, Replacements, Replacer, Session, SessionSource,
-    replacements, run_sessions,
+    Fonts, ProcessHooks, Ready, ReplaceClosed, Replacements, Replacer, Session, SessionSource,
+    UnusedFace, replacements, run_sessions,
 };
 
 use dekto_core::{

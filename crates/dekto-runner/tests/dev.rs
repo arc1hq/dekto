@@ -585,6 +585,51 @@ fn every_reason_to_stop_says_what_it_is() -> TestResult {
     Ok(())
 }
 
+/// A session's app fonts come from the `assets` its load names (FONTS-1): JS is told the
+/// families declared there, a Text in one of them applies, a face that did not load is a
+/// `fonts:` diagnostic and its family still declared, and a reload without those assets
+/// declares none, so the same commit fails to decode.
+#[test]
+fn a_session_declares_the_font_families_in_the_assets_its_load_names() -> TestResult {
+    let mut runner = Runner::start(&[])?;
+    let assets = runner.directory.0.join("assets");
+    let fonts = assets.join("fonts");
+    std::fs::create_dir_all(fonts.join("Inter"))?;
+    std::fs::create_dir_all(fonts.join("Broken"))?;
+    std::fs::write(
+        fonts.join("Inter/Inter-Regular.ttf"),
+        include_bytes!("../../../fixtures/fonts/Inter-Regular.ttf"),
+    )?;
+    std::fs::write(fonts.join("Broken/x.ttf"), b"not a font")?;
+    let source = format!(
+        "{HELLO}console.log(JSON.stringify(__dekto.startup.fonts));__dekto.commit({{version:__dekto.startup.version,ops:[{{op:'create',id:65536,kind:{{text:{{style:{{font_family:'Inter'}}}}}}}},{{op:'append',parent:0,child:65536}}]}});"
+    );
+    let bundle = runner.write(1, &source);
+    runner.send(&json!({ "type": "load", "session": 1, "bundle": bundle, "assets": assets }));
+    assert_eq!(runner.logged(1), r#"["Broken","Inter"]"#);
+    runner.wait("applied", 1);
+    let bundle = runner.write(2, &source);
+    runner.request(2, &bundle);
+    assert_eq!(runner.logged(2), "[]");
+    let line = runner.wait("stopped", 2);
+    assert_eq!(line["reason"], "decode");
+    let detail = line["detail"].as_str().ok_or("no detail")?;
+    assert!(detail.contains("font_family: unknown variant"), "{detail}");
+    let lines = runner.quit();
+    for text in [
+        "fonts: Broken/x.ttf: not a single TrueType or OpenType font",
+        "fonts: Broken: no face loaded, so its text uses the system font",
+    ] {
+        let line = json!({ "type": "diagnostic", "text": text });
+        assert_eq!(
+            lines.iter().filter(|seen| **seen == line).count(),
+            1,
+            "{line}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn an_engine_without_a_heap_stops() -> TestResult {
     let mut runner = Runner::start(&["--heap-bytes", "1024"])?;

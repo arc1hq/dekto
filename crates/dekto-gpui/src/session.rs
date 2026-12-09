@@ -54,6 +54,10 @@ pub struct Session {
     /// Native image authority; absent roots deny bundle and file sources but allow data
     /// URIs.
     pub image_roots: Option<Arc<dekto_assets::Roots>>,
+    /// The app's fonts, registered when the session is installed, before `ready`, so
+    /// every window of the session, those it opens later included, draws its declared
+    /// families in them from its first frame (FONTS-1).
+    pub fonts: Fonts,
     /// Receives changed native snapshots outside rendering; must return immediately. The
     /// first snapshot goes to `ready` instead.
     pub environment: Option<Box<dyn Fn(EnvironmentSnapshot)>>,
@@ -71,6 +75,46 @@ pub struct Session {
 /// Receives a session's root, handle and first environment snapshot.
 pub type Ready = Box<dyn FnOnce(NodeId, Handle, EnvironmentSnapshot)>;
 
+/// A session's app fonts, as it brings them (FONTS-1). The default declares no family.
+#[derive(Default)]
+pub struct Fonts {
+    /// The faces read and checked for the session, off the main thread. When the session
+    /// is installed, on the main thread, each face new to the process is registered with
+    /// the text system and copied once into memory the process keeps (GPUI never
+    /// unregisters a face), a face the process registered before is reused, and the set
+    /// is dropped, so no face's bytes are held twice.
+    pub set: dekto_assets::fonts::FontSet,
+    /// Called once, on the main thread, when the session is installed: after its faces
+    /// are registered and before `ready`, with each face its text does not use, in the
+    /// set's order. A family left with no face draws in the system font; it stays
+    /// declared. A session refused before it is installed registers nothing and is not
+    /// called.
+    pub registered: Option<Box<dyn FnOnce(Vec<UnusedFace>)>>,
+}
+
+impl Fonts {
+    /// Registers the set's faces with this app's text system, drops the set, and reports
+    /// the faces not used. Returns the families as the session's windows draw them.
+    fn install(self, cx: &mut App) -> crate::fonts::SessionFonts {
+        let Self { set, registered } = self;
+        let registration = crate::fonts::register(cx, &set);
+        // Registration copied each new face into memory the process keeps.
+        drop(set);
+        if let Some(registered) = registered {
+            registered(registration.warnings.into_iter().map(UnusedFace).collect());
+        }
+        registration.fonts
+    }
+}
+
+/// A face of a session's fonts that its text does not use, because the text system
+/// refused it or does not resolve its name to it, or because the fonts the process
+/// registered reached their limit. It reads `<Family>/<file>: <reason>`, with every byte
+/// of the file name outside printable ASCII escaped.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub struct UnusedFace(crate::fonts::FaceWarning);
+
 impl Session {
     /// Splits into what its surface is built with and what the process wires up.
     pub(crate) fn split(self) -> (View, Link) {
@@ -80,8 +124,10 @@ impl Session {
                 retired: self.callbacks.retired,
                 diagnostic: Rc::from(self.callbacks.diagnostic),
                 image_roots: self.image_roots,
+                fonts: crate::fonts::SessionFonts::default(),
             },
             Link {
+                fonts: self.fonts,
                 error: self.callbacks.error,
                 alert: Rc::from(self.callbacks.alert),
                 environment: self.environment,
@@ -99,10 +145,14 @@ pub(crate) struct View {
     retired: crate::Retired,
     diagnostic: DiagnosticCallback,
     image_roots: Option<Arc<dekto_assets::Roots>>,
+    /// Empty until the session is installed ([`Fonts::install`]).
+    fonts: crate::fonts::SessionFonts,
 }
 
-/// The part of a [`Session`] wired up once its surface exists.
+/// The part of a [`Session`] wired up once its surface exists, apart from its fonts,
+/// which are registered before it is.
 pub(crate) struct Link {
+    fonts: Fonts,
     error: CommandFailure,
     alert: crate::prompt::Completion,
     environment: Option<Box<dyn Fn(EnvironmentSnapshot)>>,
@@ -228,6 +278,7 @@ impl Launch {
             core.retired = view.retired;
             core.diagnostic = view.diagnostic;
             core.image_roots = view.image_roots;
+            core.fonts = view.fonts;
             core.windows.readers = Some(crate::windows::Readers {
                 motion: self.platform.motion,
                 scroller: self.platform.scroller,
@@ -335,13 +386,13 @@ pub(crate) struct Live {
 }
 
 impl Process {
-    /// Starts the first session on the window's surface: environment tracking, the
-    /// window's exit, then [`Process::attach`]. Its fatal apply error becomes the run's
-    /// result.
+    /// Starts the first session on the window's surface: its fonts, environment
+    /// tracking, the window's exit, then [`Process::attach`]. Its fatal apply error
+    /// becomes the run's result.
     ///
     /// # Errors
     /// Returns an invalid initial environment sample or a window that is already gone;
-    /// nothing is wired up then.
+    /// nothing is wired up then, though the session's fonts may be registered.
     pub(crate) fn start(
         &self,
         root: NodeId,
@@ -349,6 +400,12 @@ impl Process {
         mut link: Link,
         cx: &mut App,
     ) -> Result<(), RunError> {
+        let fonts = std::mem::take(&mut link.fonts).install(cx);
+        self.window
+            .update(cx, |surface, _, cx| {
+                surface.core.update(cx, |core, _| core.fonts = fonts);
+            })
+            .map_err(|_| RunError::WindowClosed)?;
         let initial = environment::install(
             self.window,
             cx,
@@ -435,12 +492,12 @@ impl Process {
     /// main-thread update that waits for nothing: the appearance the running session
     /// forced ends and the window's environment is sampled first, so `session` starts
     /// following the system, and a refusal forces it again and leaves the running
-    /// session untouched; then the running session stops for good and `session` is
-    /// ready. The window keeps showing the last frame of the session it last showed
-    /// until `session` has its first commit or any other reason to show
-    /// ([`Held::until_shown`]). The windows the stopped session opened beside its main
-    /// window close before `session` is ready, without asking it and without quitting
-    /// (mw-6b); a refusal leaves them open.
+    /// session untouched; then the running session stops for good, `session`'s fonts are
+    /// registered ([`Fonts`]) and `session` is ready. The window keeps showing the last
+    /// frame of the session it last showed until `session` has its first commit or any
+    /// other reason to show ([`Held::until_shown`]). The windows the stopped session
+    /// opened beside its main window close before `session` is ready, without asking it
+    /// and without quitting (mw-6b); a refusal leaves them open.
     ///
     /// Call it from a task of its own, outside every other update: then no deferred
     /// effect of the running session is pending that would call it back afterwards.
@@ -459,7 +516,7 @@ impl Process {
             ends,
         } = Transport::new(&self.launch.policy)?;
         let locale = (self.launch.platform.locale)();
-        let (view, mut link) = session.split();
+        let (mut view, mut link) = session.split();
         let callback = link.environment.take();
         let diagnostic = link.environment_error.take();
         let (first, stopped, beside) = cx
@@ -491,6 +548,9 @@ impl Process {
             .map_err(RunError::Environment)?;
         // Outside the main window's update, as every window close runs (§3.4a).
         crate::windows::remove(beside, cx);
+        // Past every refusal, so a refused session registers nothing; before `ready`, and
+        // before the surface exists, which takes them from `view`.
+        view.fonts = std::mem::take(&mut link.fonts).install(cx);
         // The run's result was the first session's to decide; its failure ended with it.
         *self.result.borrow_mut() = Ok(());
         stopped.refuse_queued();

@@ -65,13 +65,6 @@ mod application;
 mod clipboard;
 mod commit;
 mod dropped_files;
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    expect(
-        dead_code,
-        reason = "only the harnesses register app fonts until the runner does (cf-5)"
-    )
-)]
 mod fonts;
 mod image_loading;
 mod input_method;

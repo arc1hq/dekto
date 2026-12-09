@@ -50,11 +50,11 @@ fn give(cx: &mut VisualTestContext, entity: &gpui::Entity<Surface>, fonts: &Sess
     cx.run_until_parked();
 }
 
-fn declared(name: &str) -> FontFamily {
+pub(super) fn declared(name: &str) -> FontFamily {
     FontFamily::Named(family(name))
 }
 
-fn text_style(
+pub(super) fn text_style(
     font_family: Option<FontFamily>,
     font_weight: Option<FontWeight>,
     font_style: Option<FontStyle>,
@@ -107,7 +107,7 @@ fn shows(laid_out: f32, painted: f32, expected: f32) -> bool {
     (laid_out - expected.ceil()).abs() < 0.01 && (painted - expected).abs() < 0.01
 }
 
-fn width_in(face: FontId, content: &str) -> f32 {
+pub(super) fn width_in(face: FontId, content: &str) -> f32 {
     content.chars().map(|glyph| advance(face, glyph)).sum()
 }
 

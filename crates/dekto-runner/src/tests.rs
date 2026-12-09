@@ -40,6 +40,7 @@ impl Bundle {
                 name: "app.js".into(),
             },
             image_roots(None).expect("no assets directory to open"),
+            dekto_assets::fonts::FontSet::default(),
         )
     }
 }
@@ -513,6 +514,9 @@ mod apply;
 mod fallback;
 
 mod fetch;
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod fonts;
 
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod https_source;

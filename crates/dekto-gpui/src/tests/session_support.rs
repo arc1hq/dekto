@@ -88,6 +88,9 @@ pub(crate) struct Shared {
     pub(crate) on_ready: RefCell<Option<OnReady>>,
     /// Close-button states applied when each event arrived.
     pub(crate) close_button_at_event: RefCell<Vec<usize>>,
+    /// The fonts each numbered session brings. A session not listed brings none, and its
+    /// `registered` callback is absent.
+    pub(crate) fonts: RefCell<std::collections::HashMap<u32, dekto_assets::fonts::FontSet>>,
 }
 
 impl Shared {
@@ -119,6 +122,19 @@ impl Shared {
             sink("environment_error"),
             sink("applied"),
         );
+        let fonts = match self.fonts.borrow_mut().remove(&number) {
+            Some(set) => {
+                let registered = sink("registered");
+                crate::Fonts {
+                    set,
+                    registered: Some(Box::new(move |unused| {
+                        let unused: Vec<String> = unused.iter().map(ToString::to_string).collect();
+                        registered(format!("{unused:?}"));
+                    })),
+                }
+            }
+            None => crate::Fonts::default(),
+        };
         let shared = self.clone();
         let events = self.clone();
         Session {
@@ -134,6 +150,7 @@ impl Shared {
                 alert: Box::new(move |id, result| alert(format!("{id:?} {result:?}"))),
             },
             image_roots: None,
+            fonts,
             environment: Some(Box::new(move |snapshot| {
                 environment(format!("{}", snapshot.window.width));
             })),
@@ -202,8 +219,16 @@ pub(crate) fn first_tree() -> Tree {
 impl Stage {
     /// Opens the window and starts session 1, with nothing committed.
     pub(crate) fn open() -> Result<Self, Box<dyn Error>> {
-        let mut app = TestAppContext::single();
-        let shared = Rc::new(Shared::default());
+        Self::open_on(TestAppContext::single(), Rc::new(Shared::default()))
+    }
+
+    /// [`Stage::open`] on the fake text system of [`super::support::faces`], with every
+    /// session reporting to `shared`, which the test may have filled first.
+    pub(crate) fn on_fake_text(shared: Rc<Shared>) -> Result<Self, Box<dyn Error>> {
+        Self::open_on(super::support::faces::app(), shared)
+    }
+
+    fn open_on(mut app: TestAppContext, shared: Rc<Shared>) -> Result<Self, Box<dyn Error>> {
         let menu = Rc::new(crate::app_menu::Recorded::default());
         app.update(|cx| crate::app_menu::install(cx, "Notes", menu.clone()))?;
         let options = Options {

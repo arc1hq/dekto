@@ -27,7 +27,7 @@ fn a_packaged_app_runs_the_bundle_in_its_package() -> TestResult {
         watched(|output| matches!(output, Output::Console { text, .. } if text == "packaged"));
     let mut single = Single::open(
         process.settings,
-        Bundle::beside_assets(&arguments.bundle)?,
+        Bundle::beside_assets(&arguments.bundle, None)?,
         None,
     )?;
     process.signals.recv_timeout(WATCHDOG)?;

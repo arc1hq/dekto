@@ -48,8 +48,8 @@ pub(crate) struct SessionCore {
     /// has its renderer work dropped.
     pub(crate) windows: crate::windows::SessionWindows,
     /// The session's declared font families and the verified face each draws; every
-    /// window adopts them before it lays out text. Empty until the session's fonts are
-    /// registered, so a declared family draws as the system font.
+    /// window adopts them before it lays out text. Filled when the session is installed,
+    /// before its `ready` ([`crate::Fonts`]); empty for a session that brings none.
     pub(crate) fonts: crate::fonts::SessionFonts,
 }
 

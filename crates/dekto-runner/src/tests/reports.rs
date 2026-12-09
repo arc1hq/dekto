@@ -316,12 +316,13 @@ fn a_measured_process_reports_its_milestones_in_order() -> TestResult {
             line.split_once(": ").expect("a name and a value").0
         })
         .collect();
-    assert_eq!(names[0], "window ready");
+    // The session's fonts are registered before it is ready, even when it has none.
+    assert_eq!(names[..2], ["fonts registered", "window ready"]);
     assert_eq!(
         names[names.len() - 3..],
         ["shutdown requested", "JS joined", "later commits"]
     );
-    let mut middle = names[1..names.len() - 3].to_vec();
+    let mut middle = names[2..names.len() - 3].to_vec();
     middle.sort_unstable();
     assert_eq!(
         middle,

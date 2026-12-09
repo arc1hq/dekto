@@ -35,6 +35,7 @@ use crate::{
     notice::HeldNotice,
     sessions::{Bundle, Replaceable},
 };
+use dekto_assets::fonts::FontSet;
 use dekto_js::{Apply, PackageKind, RunningPackage, UpdateCheck, UpdateFeed, UpdateStatus};
 use dekto_updates::{
     ApplyError, DropReason, Launch, LaunchEvent, LaunchPackage, PackageDir, RejectReason, Role,
@@ -756,11 +757,32 @@ fn install(
 }
 
 /// The bundle of `session` from a package checked for launch, from the bytes the check
-/// hashed: the file is not read again, so what runs is what was checked.
+/// hashed: the file is not read again, so what runs is what was checked. Its fonts are
+/// the face files its signed manifest lists under `assets/fonts/`; a file the manifest
+/// does not list is never read, as for every other asset.
 fn read(package: LaunchPackage, session: SessionNumber) -> Result<Bundle, Error> {
     let name = package.bundle_path();
-    let assets = package.assets_dir();
-    Bundle::from_bytes(session, &name, package.into_bundle(), assets)
+    let roots = crate::image_roots(Some(package.assets_dir()))?;
+    let fonts = listed_fonts(&roots, package.manifest().files());
+    Bundle::from_bytes(session, &name, package.into_bundle(), roots, fonts)
+}
+
+/// The fonts among `files`, a manifest's asset entries, loaded from `roots`' assets
+/// directory; none when the package has no assets directory.
+fn listed_fonts(roots: &dekto_assets::Roots, files: &[dekto_updates::Entry]) -> FontSet {
+    let Some(assets) = &roots.assets else {
+        return FontSet::default();
+    };
+    // Manifest paths are package-relative; the asset root is the package's assets
+    // directory. Every listed file is under it.
+    let listed = files.iter().filter_map(|entry| {
+        entry
+            .path
+            .as_str()
+            .strip_prefix(dekto_updates::ASSETS_DIR)
+            .and_then(|path| path.strip_prefix('/'))
+    });
+    FontSet::from_listed(assets, listed)
 }
 
 /// Checks the embedded package for launch, then makes the bundle of `session`.

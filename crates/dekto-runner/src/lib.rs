@@ -219,9 +219,13 @@ fn run(
     let observer: Arc<dyn Observer> = Arc::new(Terminal);
     // Before the update settings are taken: their app id names the directory.
     let location = arguments.storage(std::env::var_os("HOME").as_deref());
+    // Before the bundle, which marks when it and its fonts are read.
+    let measurement = arguments
+        .timings
+        .then(|| timings::Timings::new(started.unwrap_or_else(Instant::now)));
     let (bundle, observer, ending, replaceable) = match arguments.updates.take() {
         None => (
-            Bundle::beside_assets(&arguments.bundle)?,
+            Bundle::beside_assets(&arguments.bundle, measurement.as_ref())?,
             observer,
             None,
             None,
@@ -247,9 +251,6 @@ fn run(
     };
     arguments.window.app_name = menu_name(&arguments, std::env::current_exe().ok().as_deref());
     stack::check()?;
-    let measurement = arguments
-        .timings
-        .then(|| timings::Timings::new(started.unwrap_or_else(Instant::now)));
     let mut settings = Settings::of(observer, arguments.development, Scope::Single);
     settings.modules = std::rc::Rc::new(registered.start(STOP_WAIT).map_err(Error::Modules)?);
     // After the bundle and the update launch, so a run they end touches no store.

@@ -11,6 +11,7 @@ use crate::{
     storage::AppStorage,
     timings::Timings,
 };
+use dekto_assets::fonts::FontSet;
 use dekto_gpui::{
     Callbacks, ProcessHooks, ReplaceClosed, Replacements, Replacer, RunError, SessionSource,
 };
@@ -91,6 +92,9 @@ pub(crate) struct Bundle {
     session: SessionNumber,
     script: Script,
     image_roots: Arc<dekto_assets::Roots>,
+    /// The app fonts of its assets, read and checked on the thread that read the script
+    /// (FONTS-1); registered when its session is installed.
+    fonts: FontSet,
     /// The update status its JS reads: [`dekto_js::UpdateStatus::OFF`] unless the launch
     /// with update settings gives it its own.
     updates: dekto_js::UpdateFeed,
@@ -104,11 +108,13 @@ impl Bundle {
         session: SessionNumber,
         script: Script,
         image_roots: Arc<dekto_assets::Roots>,
+        fonts: FontSet,
     ) -> Self {
         Self {
             session,
             script,
             image_roots,
+            fonts,
             updates: dekto_js::UpdateFeed::default(),
             notice: None,
         }
@@ -136,43 +142,54 @@ impl Bundle {
         }
     }
 
-    /// Reads a requested load.
+    /// Reads a requested load: its script, then the fonts in its assets directory.
     pub(crate) fn read(load: Load) -> Result<Self, Error> {
-        Ok(Self::new(
-            load.session,
-            Script::read(&load.bundle)?,
-            image_roots(load.assets)?,
-        ))
+        let script = Script::read(&load.bundle)?;
+        let roots = image_roots(load.assets)?;
+        let fonts = scanned_fonts(&roots);
+        Ok(Self::new(load.session, script, roots, fonts))
     }
 
     /// The bundle of `session` from bytes already read (and checked) elsewhere, named
-    /// `name` in stacks, with its images in `assets`. The bytes obey [`read_bundle`]'s
-    /// rules.
+    /// `name` in stacks, with its images in `roots` and its fonts in `fonts`. The bytes
+    /// obey [`read_bundle`]'s rules.
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     pub(crate) fn from_bytes(
         session: SessionNumber,
         name: &Path,
         bytes: Vec<u8>,
-        assets: PathBuf,
+        roots: Arc<dekto_assets::Roots>,
+        fonts: FontSet,
     ) -> Result<Self, Error> {
-        Ok(Self::new(
-            session,
-            Script {
-                source: crate::bundle_source(bytes)?,
-                name: name.to_string_lossy().into_owned(),
-            },
-            image_roots(Some(assets))?,
-        ))
+        let script = Script {
+            source: crate::bundle_source(bytes)?,
+            name: name.to_string_lossy().into_owned(),
+        };
+        Ok(Self::new(session, script, roots, fonts))
     }
 
-    /// Reads the one bundle of a process, whose images are in `assets` beside it.
-    pub(crate) fn beside_assets(bundle: &Path) -> Result<Self, Error> {
-        Ok(Self::new(
-            SessionNumber::FIRST,
-            Script::read(bundle)?,
-            bundle_image_roots(bundle)?,
-        ))
+    /// Reads the one bundle of a process, then the fonts in the `assets` beside it, where
+    /// its images are too, marking each in `timings`.
+    pub(crate) fn beside_assets(bundle: &Path, timings: Option<&Timings>) -> Result<Self, Error> {
+        let script = Script::read(bundle)?;
+        if let Some(timings) = timings {
+            timings.mark("bundle read");
+        }
+        let roots = bundle_image_roots(bundle)?;
+        let fonts = scanned_fonts(&roots);
+        if let Some(timings) = timings {
+            timings.mark("fonts read");
+        }
+        Ok(Self::new(SessionNumber::FIRST, script, roots, fonts))
     }
+}
+
+/// The fonts in `roots`' assets directory, found by listing it; none without one.
+fn scanned_fonts(roots: &dekto_assets::Roots) -> FontSet {
+    roots
+        .assets
+        .as_ref()
+        .map_or_else(FontSet::default, FontSet::from_directory)
 }
 
 impl Script {
@@ -552,10 +569,17 @@ fn native(
     let Bundle {
         script,
         image_roots,
+        fonts,
         updates,
         ..
     } = bundle;
     let outputs = session.borrow().outputs.clone();
+    // What JS and the renderer need of the set once it is registered and dropped. Every
+    // family the set declares stays declared, even one with no usable face, which then
+    // draws in the system font, so a broken font never turns the app's commits invalid.
+    let declared = fonts.declared().clone();
+    let read: Vec<String> = fonts.warnings().iter().map(ToString::to_string).collect();
+    let font_reports = outputs.clone();
     let events = session.clone();
     let retired = session.clone();
     let errors = session.clone();
@@ -577,6 +601,20 @@ fn native(
             alert: Box::new(move |id, result| alerts.borrow_mut().alert_result(id, result)),
         },
         image_roots: Some(image_roots),
+        fonts: dekto_gpui::Fonts {
+            set: fonts,
+            registered: Some(Box::new(move |unused| {
+                if let Some(timings) = font_reports.measurement() {
+                    timings.mark("fonts registered");
+                }
+                let unused = unused.iter().map(ToString::to_string);
+                for warning in read.into_iter().chain(unused) {
+                    font_reports
+                        .reporter
+                        .report_main(Report::Warning(format!("fonts: {warning}")));
+                }
+            })),
+        },
         environment: Some(Box::new(move |snapshot| {
             environments.borrow_mut().environment(snapshot);
         })),
@@ -591,7 +629,7 @@ fn native(
             sessions.borrow_mut().take_over(&session);
             session
                 .borrow_mut()
-                .launch(script, updates, root, environment, renderer);
+                .launch(script, updates, declared, root, environment, renderer);
             sessions.borrow().route_events();
         }),
     }
@@ -608,6 +646,7 @@ fn placeholder(observer: Arc<dyn Observer>) -> dekto_gpui::Session {
             alert: Box::new(|_, _| {}),
         },
         image_roots: None,
+        fonts: dekto_gpui::Fonts::default(),
         environment: None,
         environment_error: None,
         applied: None,

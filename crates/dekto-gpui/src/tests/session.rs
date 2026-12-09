@@ -578,6 +578,7 @@ fn invalid_geometry_refuses_before_startup_and_closes_the_request_end() {
             alert: Box::new(|_, _| unreachable!("startup must not run")),
         },
         image_roots: None,
+        fonts: crate::Fonts::default(),
         environment: None,
         environment_error: None,
         applied: None,
