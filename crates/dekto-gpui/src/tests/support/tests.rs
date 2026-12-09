@@ -484,6 +484,30 @@ fn a_window_with_a_surface_takes_every_kind_and_its_close() {
     assert!(native.painted_bounds(id(MAIN_BUTTON)).is_some());
 }
 
+/// A node that declares `inactive_style`, moved into the window beside, joins that
+/// window's inactive-style index and leaves the main window's, so each window restyles
+/// it only while it is the one that draws it.
+#[gpui::test]
+fn an_inactive_style_moves_with_its_node_to_the_window_beside(app: &mut TestAppContext) {
+    use dekto_core::{Color, Overlay, Style};
+    let (mut main, mut beside) = opened(app);
+    let dimmed = 65_560;
+    let mut props = button(40.0, 20.0);
+    props.inactive_style = Overlay::new(Style {
+        background: Some(Color::from([120, 120, 120, 255])),
+        ..Style::default()
+    });
+    main.commit(vec![view(dimmed, props), append(0, dimmed)])
+        .unwrap();
+    let declared =
+        |window: &mut TestWindow| window.read(|surface| surface.renderer.inactive_styled());
+    let (main_before, beside_before) = (declared(&mut main), declared(&mut beside));
+
+    main.commit(moved(dimmed, 0, SECOND)).unwrap();
+    assert_eq!(declared(&mut main), main_before - 1);
+    assert_eq!(declared(&mut beside), beside_before + 1);
+}
+
 /// A commit that detaches the focused node of the window beside reports its blur to JS
 /// as the commit ends, as the main window reports its own, not at the window's next
 /// input.
