@@ -37,13 +37,13 @@ Picking is a deliberate choice by the person, but it does not change that.
     replacement starts an empty table.
 - **Rights per origin.** Each handle carries the rights its origin gives:
 
-  | Where it came from                | Rights                                                     |
-  | --------------------------------- | ---------------------------------------------------------- |
-  | Dropped file                      | read                                                       |
-  | Open panel, file                  | read, and write when the request said `writable: true`     |
-  | Open panel, folder                | list; its entries inherit write when it was writable       |
-  | Listed entry                      | as an open pick of its kind, with the folder's writability |
-  | Save panel                        | write; read too once a write to it succeeded               |
+  | Where it came from | Rights                                                     |
+  | ------------------ | ---------------------------------------------------------- |
+  | Dropped file       | read                                                       |
+  | Open panel, file   | read, and write when the request said `writable: true`     |
+  | Open panel, folder | list; its entries inherit write when it was writable       |
+  | Listed entry       | as an open pick of its kind, with the folder's writability |
+  | Save panel         | write; read too once a write to it succeeded               |
 
   A call the handle's rights do not allow rejects `permission_denied`. Asking a folder to
   read or write, or a file to list, rejects `not_a_file`. An unknown or evicted handle
