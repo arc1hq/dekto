@@ -52,8 +52,8 @@ ends the sheet that is up.
 
 The controller accepts the request, sets `sheet_open`, takes the window's input as for an
 alert (tooltip hidden, held press and reorder drag cancelled), and asks the `Panel` seam
-to prepare inside the window's update: the seam finds what it needs there (the
-`NSWindow` in dlg-5) and the work that ends its sheet, and shows nothing. The panel is
+to prepare inside the window's update: the seam finds what it needs there (on macOS the
+`NSWindow`) and the work that ends its sheet, and shows nothing. The panel is
 shown by `Prepared::begin` in a later main-thread task, outside every GPUI update,
 because AppKit may call GPUI's window callbacks back from inside
 `beginSheetModalForWindow:` and those borrow the app; a reentrant borrow panics. A quit

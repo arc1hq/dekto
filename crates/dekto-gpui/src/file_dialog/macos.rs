@@ -365,7 +365,8 @@ pub(crate) fn content_types(types: &[String]) -> Vec<Retained<UTType>> {
         .collect()
 }
 
-fn returned(url: &NSURL) -> ReturnedUrl {
+/// Reads one URL a panel returned into owned data, touching no file system.
+pub(crate) fn returned(url: &NSURL) -> ReturnedUrl {
     let file = url.isFileURL();
     ReturnedUrl {
         file,

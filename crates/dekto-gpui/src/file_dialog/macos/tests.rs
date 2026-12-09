@@ -6,11 +6,12 @@ use crate::file_dialog::{
     Outcome,
     macos::{
         OpenSetting, ReturnedUrl, SaveSetting, Settings, SharedSetting, answered, content_types,
-        open_settings, opened, save_settings, saved, undoubled,
+        open_settings, opened, returned, save_settings, saved, undoubled,
     },
 };
 use dekto_core::files::{Choose, EntryKind, MAX_PICKED_FILES, OpenDialog, PickedEntry, SaveDialog};
 use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK};
+use objc2_foundation::{NSString, NSURL};
 use std::{cell::Cell, ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf};
 
 fn strings(values: &[&str]) -> Vec<String> {
@@ -383,4 +384,25 @@ fn every_valid_extension_maps_to_a_content_type_an_unknown_one_to_a_dynamic_type
     assert_eq!(identifiers[1], "public.plain-text");
     assert!(mapped[2].isDynamic(), "{identifiers:?}");
     assert!(!mapped[0].isDynamic());
+}
+
+#[test]
+fn a_returned_url_keeps_its_file_path_bytes_and_directory_flag() {
+    let plain = NSURL::from_file_path("/Users/a/notes.txt").unwrap();
+    assert_eq!(returned(&plain), file("/Users/a/notes.txt"));
+    let directory = NSURL::from_directory_path("/Users/a/Photos").unwrap();
+    assert_eq!(returned(&directory), folder("/Users/a/Photos"));
+    let web = NSURL::URLWithString(&NSString::from_str("https://example.com/a.txt")).unwrap();
+    assert_eq!(
+        returned(&web),
+        ReturnedUrl {
+            file: false,
+            path: None,
+            directory: false
+        }
+    );
+    // A name a non-UTF-8 volume stores (Latin-1 "café") keeps its bytes through NSURL.
+    let raw = PathBuf::from(OsStr::from_bytes(b"/Volumes/share/caf\xe9.txt"));
+    let latin = NSURL::from_file_path(&raw).unwrap();
+    assert_eq!(returned(&latin).path, Some(raw));
 }
