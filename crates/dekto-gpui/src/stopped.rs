@@ -19,7 +19,7 @@
 //! the node had no parent and AccessKit's consumer panicked on the update.
 use crate::{application::Surface, selection_colors::SelectionColors};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Styled,
+    App, Context, InteractiveElement, IntoElement, ParentElement, Styled,
     accesskit::{self, Live, Role},
     div, px, relative,
 };
@@ -104,19 +104,24 @@ impl Surface {
     /// Shows the notice from the next frame on, for as long as this surface is the
     /// window's. Its session's earlier commits and alerts were applied first.
     pub(crate) fn show_stopped(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::replace(&mut self.stopped, true) {
+        let shown = self
+            .core
+            .update(cx, |core, _| std::mem::replace(&mut core.stopped, true));
+        if !shown {
             cx.notify();
         }
     }
 
     /// The notice once the app stopped, in the palette the renderer paints with now.
-    pub(crate) fn stop_notice(&self) -> Option<impl IntoElement + use<>> {
-        self.stopped
+    pub(crate) fn stop_notice(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.core
+            .read(cx)
+            .stopped
             .then(|| notice(NoticeInks::of(self.renderer.selection_colors())))
     }
 
     /// The notice's accessibility node once the app stopped.
-    pub(crate) fn stop_announcement(&self) -> Option<accesskit::Node> {
-        self.stopped.then(announcement)
+    pub(crate) fn stop_announcement(&self, cx: &App) -> Option<accesskit::Node> {
+        self.core.read(cx).stopped.then(announcement)
     }
 }

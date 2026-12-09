@@ -201,16 +201,18 @@ impl Window {
     fn key(&mut self, name: &str, down: bool) {
         self.base.cx.update(|_, cx| {
             self.base.entity.update(cx, |surface, cx| {
-                surface.renderer.key(
-                    &mut surface.tree,
-                    name,
-                    dekto_core::Modifiers::default(),
-                    down,
-                    false,
-                );
+                surface.lease(cx, |renderer, core, _| {
+                    renderer.key(
+                        &mut core.tree,
+                        name,
+                        dekto_core::Modifiers::default(),
+                        down,
+                        false,
+                    )
+                });
                 let events = surface.renderer.focus_events();
                 for event in events {
-                    (surface.event)(event);
+                    (surface.core.read(cx).event)(event);
                 }
                 cx.notify();
             });
@@ -600,21 +602,23 @@ fn escape_in_modal(dragging: bool, command: bool) -> TestResult {
     window.take_events();
     if command {
         window.base.cx.update(|_, cx| {
-            window.base.entity.update(cx, |surface, _| {
+            window.base.entity.update(cx, |surface, cx| {
                 for down in [true, false] {
-                    surface.renderer.key(
-                        &mut surface.tree,
-                        ".",
-                        dekto_core::Modifiers {
-                            platform: true,
-                            ..dekto_core::Modifiers::default()
-                        },
-                        down,
-                        false,
-                    );
+                    surface.lease(cx, |renderer, core, _| {
+                        renderer.key(
+                            &mut core.tree,
+                            ".",
+                            dekto_core::Modifiers {
+                                platform: true,
+                                ..dekto_core::Modifiers::default()
+                            },
+                            down,
+                            false,
+                        )
+                    });
                 }
                 for event in surface.renderer.focus_events() {
-                    (surface.event)(event);
+                    (surface.core.read(cx).event)(event);
                 }
             });
         });
@@ -1016,17 +1020,17 @@ fn held_reorder_keeps_first_refusal_over_outline_disclosure() -> TestResult {
     window.press(start);
     assert!(window.read(|surface| surface.renderer.reorder_probe().is_some()));
     window.base.cx.update(|_, cx| {
-        window.base.entity.update(cx, |surface, _| {
+        window.base.entity.update(cx, |surface, cx| {
             assert_eq!(
-                surface.tree.select_rows(
+                surface.core.update(cx, |core, _| core.tree.select_rows(
                     id(outline),
                     vec![SelectionRange { start: 0, count: 1 }].into(),
                     Some(0),
                     Some(0)
-                ),
+                )),
                 Ok(true)
             );
-            surface.renderer.budget_focus(&surface.tree, id(outline));
+            surface.renderer.budget_focus(surface.tree(cx), id(outline));
         });
     });
     window.take_events();

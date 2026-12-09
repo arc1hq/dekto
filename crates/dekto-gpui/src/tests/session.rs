@@ -43,7 +43,7 @@ fn a_replacement_starts_a_fresh_session_in_the_same_window() -> TestResult {
     ));
     stage.handle().submit(first_batch())?;
     stage.park();
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     Ok(())
 }
 
@@ -251,7 +251,7 @@ fn a_surface_held_past_its_session_has_no_wake_subscription_or_callback() -> Tes
     stage.cx.update(|_, cx| {
         let surface = held.read(cx);
         assert!(surface.stepper_timer.key.is_some());
-        assert!(surface.menu_timer.is_some());
+        assert!(surface.core.read(cx).menu_timer.is_some());
         assert!(surface.environment.is_some());
     });
     let callbacks = stage.shared.started.borrow()[0].callbacks.clone();
@@ -261,17 +261,17 @@ fn a_surface_held_past_its_session_has_no_wake_subscription_or_callback() -> Tes
     assert!(callbacks.upgrade().is_none());
     stage.cx.update(|_, cx| {
         let surface = held.read(cx);
-        assert!(surface.failed);
+        assert!(surface.core.read(cx).failed);
         assert!(surface.stepper_timer.key.is_none());
         assert!(surface.date_timer.key.is_none());
         assert!(surface.modal_timer.key.is_none());
         assert!(surface.tooltip_timer.key.is_none());
         assert!(surface.indicator_timer.key.is_none());
         assert!(surface.caret_timer.key.is_none());
-        assert!(surface.menu_timer.is_none());
+        assert!(surface.core.read(cx).menu_timer.is_none());
         assert!(surface.environment.is_none());
         assert!(surface.selection_colors.is_none());
-        assert!(surface.alerts.borrow().is_none());
+        assert!(surface.core.read(cx).alerts.borrow().is_none());
     });
     // Its activation subscription would mark the old renderer inactive.
     stage.cx.deactivate_window();
@@ -306,7 +306,7 @@ fn a_closed_channel_alone_refuses_queued_host_requests_as_stopped() -> TestResul
     stage.replace();
     stage.handle().submit(first_batch())?;
     stage.park();
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     Ok(())
 }
 
@@ -353,7 +353,7 @@ fn an_apply_error_is_the_run_result_until_the_session_is_replaced() -> TestResul
     stage.replace();
     stage.handle().submit(first_batch())?;
     stage.park();
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     Ok(())
 }
 
@@ -434,8 +434,8 @@ fn a_composition_is_discarded_before_the_next_session_is_shown() -> TestResult {
     stage.cx.simulate_keystrokes("tab");
     stage.update(|surface, window, cx| surface.replace_text_in_range(None, "new", window, cx));
     assert_eq!(
-        stage.read(|surface| surface
-            .tree
+        stage.read_with(|surface, cx| surface
+            .tree(cx)
             .edit_state(id(70_000))
             .map(|edit| edit.text().to_owned())),
         Some("new".to_owned())
@@ -448,7 +448,9 @@ fn the_menu_budget_is_the_process_s_and_the_reset_is_charged_once() -> TestResul
     use crate::app_menu::RebuildBudget;
     let defaults = crate::app_menu::action_count(&crate::app_menu::menus(""));
     let mut stage = Stage::open()?;
-    let rebuilt = |stage: &mut Stage| stage.read(|surface| surface.menu_budget.rebuilt);
+    let rebuilt = |stage: &mut Stage| {
+        stage.read_with(|surface, cx| surface.core.read(cx).menu_budget.rebuilt)
+    };
     let start = rebuilt(&mut stage);
     stage.replace();
     stage.show();
@@ -470,7 +472,11 @@ fn the_menu_budget_is_the_process_s_and_the_reset_is_charged_once() -> TestResul
     stage.replace();
     stage.show();
     assert_eq!(rebuilt(&mut stage), declared + defaults);
-    stage.update(|surface, _, _| surface.menu_budget.rebuilt = RebuildBudget::CAP + 1);
+    stage.update(|surface, _, cx| {
+        surface.core.update(cx, |core, _| {
+            core.menu_budget.rebuilt = RebuildBudget::CAP + 1;
+        });
+    });
     stage.replace();
     stage.show();
     stage.advance(250);
@@ -496,7 +502,7 @@ fn commits_made_inside_ready_reach_the_new_session() -> TestResult {
     })));
     stage.replace();
     assert_eq!(stage.calls_of(2), ["applied 2"]);
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     Ok(())
 }
 
@@ -529,7 +535,7 @@ fn a_replacement_racing_queued_work_settles_each_request_once_in_either_order() 
         stage.park();
         assert_eq!(stage.running(), 2);
         stage.show();
-        assert!(stage.read(|surface| surface.tree == rooted_tree()));
+        assert!(stage.read_with(|surface, cx| *surface.tree(cx) == rooted_tree()));
         assert_eq!(copied.try_recv()?.is_ok(), !request_first);
         assert!(copied.try_recv().is_err(), "one reply");
         let presented = usize::from(!request_first);

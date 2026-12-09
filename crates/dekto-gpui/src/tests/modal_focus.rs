@@ -300,7 +300,7 @@ fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
             surface.replace_and_mark_text_in_range(None, "marked", Some(6..6), window, cx);
             assert!(
                 surface
-                    .tree
+                    .tree(cx)
                     .edit_state(id(PAGE))
                     .is_some_and(|edit| edit.marked_range().is_some())
             );
@@ -319,7 +319,7 @@ fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
     cx.update(|window, cx| {
         entity.update(cx, |surface, cx| {
             let edit = surface
-                .tree
+                .tree(cx)
                 .edit_state(id(PAGE))
                 .expect("mounted input remains live");
             assert_eq!(edit.text(), "marked");
@@ -329,7 +329,7 @@ fn opening_modal_commits_marked_input_and_gates_late_callbacks() -> TestResult {
             surface.replace_text_in_range(None, "late", window, cx);
             assert_eq!(
                 surface
-                    .tree
+                    .tree(cx)
                     .edit_state(id(PAGE))
                     .expect("mounted input remains live")
                     .text(),

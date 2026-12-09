@@ -9,9 +9,10 @@ use crate::{
     Callbacks, Handle, Options, RunError,
     retained::Renderer,
     session::{ProcessHooks, RunResult, Session, Submissions, run_process},
+    session_core::SessionCore,
 };
 use dekto_core::{
-    ApplyError, Batch, Event, EventKind, Kind, NodeId, NodeKind, Tree,
+    ApplyError, Batch, Event, Kind, NodeId, NodeKind, Tree,
     editing::{self, EditCommand, EditEffect, InputEditError, Utf16Offset},
 };
 use gpui::{
@@ -111,46 +112,27 @@ fn until(deadline: std::time::Instant, executor: &gpui::BackgroundExecutor) -> s
 }
 
 pub(crate) struct Surface {
-    #[cfg(test)]
-    pub(crate) linking_adapter: Option<crate::linking::TestAdapter>,
-    pub(crate) clipboard: crate::clipboard::Controller,
+    /// The session this window draws; only surfaces hold it strongly.
+    pub(crate) core: gpui::Entity<crate::session_core::SessionCore>,
     pub(crate) environment: Option<environment::Controller>,
     /// Re-resolves the system selection colours until the window closes.
     pub(crate) selection_colors: Option<crate::selection_colors::Controller>,
-    #[cfg(test)]
-    pub(crate) controlled_images: Option<Vec<crate::image_loading::Job>>,
-    #[cfg(test)]
-    pub(crate) image_kind_reads: usize,
-    pub(crate) images: crate::image_loading::Scheduler,
-    pub(crate) dropped_files: crate::dropped_files::Shared,
-    pub(crate) image_roots: Option<std::sync::Arc<dekto_assets::Roots>>,
     pub(crate) focus_handle: gpui::FocusHandle,
-    pub(crate) alert_open: Rc<std::cell::Cell<bool>>,
     pub(crate) close_button_effect: CloseButtonEffect,
     /// The state last applied; `None` when the button's state is not known.
     pub(crate) close_button_enabled: Option<bool>,
-    pub(crate) alerts: std::cell::RefCell<Option<crate::prompt::Controller>>,
     /// Follows the window's activation and stops native holds when the window closes or
     /// the app quits.
     pub(crate) subscriptions: gpui::Subscription,
     motion: Option<crate::motion::Preference>,
     scroller: Option<crate::scroller::Preference>,
-    pub(crate) tree: Tree,
     pub(crate) renderer: Renderer,
     pub(crate) root: NodeId,
     pub(crate) background: Option<dekto_core::Color>,
-    pub(crate) failed: bool,
-    /// Its app stopped because of an error: the window says so over the frame and layers.
-    pub(crate) stopped: bool,
-    pub(crate) event: EventCallback,
-    pub(crate) retired: crate::transport::Retired,
-    pub(crate) diagnostic: DiagnosticCallback,
     /// The window this surface draws in, for resets that run outside its updates.
-    window: gpui::AnyWindowHandle,
+    pub(crate) window: gpui::AnyWindowHandle,
     pub(crate) session: crate::input_method::Session,
     history_input: Option<NodeId>,
-    pub(crate) menu_budget: crate::app_menu::RebuildBudget,
-    pub(crate) menu_timer: Option<gpui::Task<()>>,
     pub(crate) launch_title: String,
     /// The one held native Stepper's repeat wake, keyed by its session and deadline.
     pub(crate) stepper_timer: Wake<(crate::retained::stepper::Generation, std::time::Instant)>,
@@ -167,36 +149,6 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    pub(crate) fn execute_clipboard(
-        &mut self,
-        command: dekto_core::ClipboardCommand,
-        stopped: &std::sync::atomic::AtomicBool,
-        cx: &gpui::App,
-    ) -> Result<dekto_core::ClipboardResult, dekto_core::HostApiError> {
-        if self.failed {
-            return Err(dekto_core::HostApiError::Stopped);
-        }
-        self.clipboard.execute(command, self.root, stopped, |text| {
-            crate::clipboard::write(text, cx)
-        })
-    }
-
-    pub(crate) fn execute_linking(
-        &self,
-        pending: &crate::linking::Pending,
-    ) -> Result<dekto_core::LinkResult, dekto_core::HostApiError> {
-        if self.failed {
-            return Err(dekto_core::HostApiError::Stopped);
-        }
-        pending.execute(self.root, &self.clipboard.policy, |checked, operation| {
-            #[cfg(test)]
-            if let Some(adapter) = self.linking_adapter {
-                return adapter(checked, operation);
-            }
-            crate::linking::native(checked, operation)
-        })
-    }
-
     /// A surface drawing `tree` from its registered native root `root`.
     pub(crate) fn new(
         tree: Tree,
@@ -222,28 +174,19 @@ impl Surface {
         let stepper_window = window.window_handle().window_id();
         let closed_subscription = cx.on_window_closed(move |cx, closed| {
             if closed == stepper_window {
-                let _ = stepper_owner.update(cx, |surface, _| surface.stop_stepper_timer());
+                let _ = stepper_owner.update(cx, |surface, cx| surface.stop_stepper_timer(cx));
             }
         });
-        let quit_subscription = cx.on_app_quit(|surface, _| {
-            surface.stop_stepper_timer();
+        let quit_subscription = cx.on_app_quit(|surface, cx| {
+            surface.stop_stepper_timer(cx);
             async {}
         });
+        let core = cx.new(|cx| crate::session_core::SessionCore::new(tree, root, event, cx));
         let mut surface = Self {
-            #[cfg(test)]
-            linking_adapter: None,
-            clipboard: crate::clipboard::Controller::default(),
+            core,
             environment: None,
             selection_colors: None,
-            #[cfg(test)]
-            controlled_images: None,
-            #[cfg(test)]
-            image_kind_reads: 0,
-            images: crate::image_loading::Scheduler::default(),
-            image_roots: None,
-            dropped_files: std::sync::Arc::default(),
             focus_handle,
-            alert_open: Rc::default(),
             close_button_effect: Rc::new(|window, enabled| {
                 #[cfg(target_os = "macos")]
                 crate::appkit::close_button_enabled(window, enabled);
@@ -251,30 +194,18 @@ impl Surface {
                 let _ = (window, enabled);
             }),
             close_button_enabled: Some(true),
-            alerts: std::cell::RefCell::default(),
             subscriptions: gpui::Subscription::join(
                 activation_subscription,
                 gpui::Subscription::join(closed_subscription, quit_subscription),
             ),
             motion: None,
             scroller: None,
-            tree,
             renderer,
             root,
             background,
-            failed: false,
-            stopped: false,
-            event,
-            retired: Box::new(|_| {}),
-            diagnostic: Rc::new(|_| {}),
             window: window.window_handle(),
             session: crate::input_method::Session::new(crate::input_method::platform()),
             history_input: None,
-            menu_budget: crate::app_menu::RebuildBudget {
-                last: Some(cx.background_executor().now()),
-                ..Default::default()
-            },
-            menu_timer: None,
             launch_title: String::new(),
             stepper_timer: Wake::default(),
             date_timer: Wake::default(),
@@ -289,6 +220,22 @@ impl Surface {
         surface.activation_changed(window, cx);
         surface.install_selection_colors(window, cx);
         surface
+    }
+
+    /// The tree of the session this window draws.
+    pub(crate) fn tree<'a>(&self, cx: &'a App) -> &'a Tree {
+        &self.core.read(cx).tree
+    }
+
+    /// Runs `update` on this window's renderer and its session, leased together. Never
+    /// inside an update of the session itself.
+    pub(crate) fn lease<R>(
+        &mut self,
+        cx: &mut App,
+        update: impl FnOnce(&mut Renderer, &mut SessionCore, &mut Context<SessionCore>) -> R,
+    ) -> R {
+        let Self { core, renderer, .. } = self;
+        core.update(cx, |core, cx| update(renderer, core, cx))
     }
 
     /// Brings the surface in line with `window.is_window_active()`: once at creation,
@@ -307,40 +254,9 @@ impl Surface {
             self.cancel_press(cx);
             self.arm_tooltip_timer(cx);
         }
-        self.renderer.window_active(&self.tree, active);
+        self.renderer.window_active(self.tree(cx), active);
         self.arm_date_timer(cx);
         cx.notify();
-    }
-
-    /// Reads the motion preference at most once per batch, and only when the batch
-    /// creates, attaches, detaches or re-declares a layer whose final declaration has
-    /// entry or exit motion: a sheet, or a modal with `fade` or `slide`. Popovers,
-    /// menus and tooltips have no layer motion. Runs before the executor arms motion.
-    fn refresh_layer_motion(&self, changes: &dekto_core::ChangeSet, cx: &mut Context<Self>) {
-        // Activation alone can miss preference changes made while this window
-        // stays key. Read once at a layer boundary, never during drawing.
-        if changes.live.iter().any(|change| {
-            if !change.created && !change.layer() && !change.parent {
-                return false;
-            }
-            let node = self
-                .tree
-                .get(change.id)
-                .unwrap_or_else(|| unreachable!("live change identity must exist"));
-            let NodeKind::Element(Kind::View(props)) = node.kind() else {
-                return false;
-            };
-            match props.layer.as_deref() {
-                Some(dekto_core::Layer::Sheet(_)) => true,
-                Some(dekto_core::Layer::Modal(modal)) => {
-                    modal.animation != dekto_core::LayerAnimation::None
-                }
-                Some(dekto_core::Layer::Popover(_)) | None => false,
-            }
-        }) && let Some(motion) = &self.motion
-        {
-            motion.refresh(cx);
-        }
     }
 
     pub(crate) fn follow_motion(
@@ -421,134 +337,24 @@ impl Surface {
         );
     }
 
-    fn image_events(&self, events: Vec<Event>, cx: &mut Context<Self>) {
-        if !events.is_empty() {
-            let callback = self.event.clone();
-            cx.defer(move |_| {
-                for event in events {
-                    callback(event);
-                }
-            });
-        }
-    }
-
-    fn start_image(&mut self, job: crate::image_loading::Job, cx: &mut Context<Self>) {
-        let events = self
-            .images
-            .started(&job)
-            .into_iter()
-            .filter_map(|request| {
-                request.event(
-                    &self.tree,
-                    EventKind::ImageLoadStart {
-                        request: request.source.request,
-                    },
-                )
-            })
-            .collect();
-        self.image_events(events, cx);
-        #[cfg(test)]
-        if let Some(jobs) = &mut self.controlled_images {
-            jobs.push(job);
-            return;
-        }
-        let roots = self.image_roots.clone();
-        let worker_job = job.clone();
-        let dropped = self.dropped_files.clone();
-        let worker = cx.background_executor().spawn(async move {
-            crate::image_loading::load_with_dropped(&worker_job, roots.as_deref(), &dropped)
-        });
-        cx.spawn(async move |surface, cx| {
-            let result = worker.await;
-            let _ = surface.update(cx, |surface, cx| surface.finish_image(&job, result, cx));
-        })
-        .detach();
-    }
-
     pub(crate) fn finish_image(
         &mut self,
         job: &crate::image_loading::Job,
         result: Result<dekto_assets::DecodedImage, dekto_assets::LoadError>,
         cx: &mut Context<Self>,
     ) {
-        if !self.images.awaits_workers() {
-            // The session ended while the worker ran, and its scheduler with it.
-            return;
-        }
-        let result = result
-            .map_err(|error| crate::image_loading::error_code(&error))
-            .and_then(|decoded| {
-                let width = dekto_core::ImageDimension::try_from(decoded.width)
-                    .map_err(|_| dekto_core::ImageErrorCode::Decode)?;
-                let height = dekto_core::ImageDimension::try_from(decoded.height)
-                    .map_err(|_| dekto_core::ImageErrorCode::Decode)?;
-                crate::retained::image::ReadyImage::from_bgra(
-                    decoded.width,
-                    decoded.height,
-                    decoded.bgra,
-                )
-                .map(|ready| crate::image_loading::CachedImage {
-                    ready,
-                    width,
-                    height,
-                })
-                .map_err(|_| dekto_core::ImageErrorCode::Decode)
-            });
-        let deliveries = self.images.finish(job, result);
-        self.clear_evicted_images(cx);
-        for (request, result) in deliveries {
-            self.deliver_image(&request, result, cx);
-        }
-        if let Some(next) = self.images.complete() {
-            self.start_image(next, cx);
-        }
-    }
-
-    pub(crate) fn clear_evicted_images(&mut self, cx: &mut Context<Self>) {
-        for node in self.images.cleared.drain(..) {
-            self.renderer.reset_image(node);
-        }
-        let retired = std::mem::take(&mut self.images.retired);
-        if !retired.is_empty() {
-            let window = self.window;
-            #[cfg(test)]
-            let drops = self.images.drops.clone();
-            // Deferred effects run after the outer GPUI update, including any paint
-            // it assembles. No sprite in the frame being assembled can be evicted.
-            cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, cx| {
-                    for ready in retired {
-                        cx.drop_image(ready.bitmap, Some(window));
-                        test_count!(drops);
-                    }
-                });
-            });
-        }
-    }
-
-    fn deliver_image(
-        &mut self,
-        job: &crate::image_loading::Job,
-        result: crate::image_loading::Outcome,
-        cx: &mut Context<Self>,
-    ) {
-        if self.failed || job.current(&self.tree).is_none() {
-            return;
-        }
-        let request = job.source.request;
-        let kind = match result {
-            Ok(image) => {
-                self.renderer.set_ready_image(job.node, image.ready);
-                cx.notify();
-                EventKind::ImageLoad {
-                    request,
-                    width: image.width,
-                    height: image.height,
-                }
+        let window = self.window;
+        let surface = cx.weak_entity();
+        let repaint = self.lease(cx, |renderer, core, cx| {
+            let (repaint, next) = core.finish_image(renderer, window, job, result, cx);
+            if let Some(next) = next {
+                core.start_image(next, surface, cx);
             }
-            Err(code) => EventKind::ImageError { request, code },
-        };
-        self.image_events(job.event(&self.tree, kind).into_iter().collect(), cx);
+            repaint
+        });
+        if repaint {
+            cx.notify();
+        }
     }
 
     pub(crate) fn apply_observed(
@@ -556,216 +362,103 @@ impl Surface {
         batch: Batch,
         cx: &mut Context<Self>,
     ) -> Result<Option<u64>, ApplyError> {
-        let active = !self.failed;
+        let active = !self.core.read(cx).failed;
         self.apply(batch, cx)
-            .map(|()| active.then(|| self.tree.revision()))
+            .map(|()| active.then(|| self.tree(cx).revision()))
     }
 
     pub(crate) fn apply(&mut self, batch: Batch, cx: &mut Context<Self>) -> Result<(), ApplyError> {
-        if !self.failed {
-            let stepper_config_patch = self.renderer.stepper_config_patch(&batch);
-            match self.tree.apply(batch) {
-                Ok(changes) => {
-                    if stepper_config_patch {
-                        self.renderer.stop_stepper(&self.tree);
-                    }
-                    self.apply_declarations(&changes, cx);
-                    for id in &changes.destroyed {
-                        self.images.retire(*id);
-                    }
-                    let mut jobs = Vec::new();
-                    let mut events = Vec::new();
-                    for change in changes
-                        .live
-                        .iter()
-                        .filter(|change| (change.created && changes.created_images) || change.image)
-                    {
-                        test_count!(self.image_kind_reads);
-                        if let NodeKind::Element(Kind::Image(props)) = self
-                            .tree
-                            .get(change.id)
-                            .unwrap_or_else(|| unreachable!("live change identity must exist"))
-                            .kind()
-                            && let Some(job) = self.images.changed(change.id, props)
-                        {
-                            self.renderer.reset_image(change.id);
-                            match self.images.admit_with_dropped(job, &self.dropped_files) {
-                                Ok(crate::image_loading::Admission::Work(job)) => jobs.push(job),
-                                Ok(crate::image_loading::Admission::Waiting) => {}
-                                Ok(crate::image_loading::Admission::Started(job)) => {
-                                    if let Some(event) = job.event(
-                                        &self.tree,
-                                        EventKind::ImageLoadStart {
-                                            request: job.source.request,
-                                        },
-                                    ) {
-                                        events.push(event);
-                                    }
-                                }
-                                Ok(crate::image_loading::Admission::Hit(job, result)) => {
-                                    self.image_events(
-                                        job.event(
-                                            &self.tree,
-                                            EventKind::ImageLoadStart {
-                                                request: job.source.request,
-                                            },
-                                        )
-                                        .into_iter()
-                                        .collect(),
-                                        cx,
-                                    );
-                                    self.deliver_image(&job, result, cx);
-                                }
-                                Err(job) => {
-                                    if let Some(event) = job.event(
-                                        &self.tree,
-                                        EventKind::ImageError {
-                                            request: job.source.request,
-                                            code: dekto_core::ImageErrorCode::ResourceLimit,
-                                        },
-                                    ) {
-                                        events.push(event);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    self.clear_evicted_images(cx);
-                    // Replies and range re-snaps describe the state this batch left, so
-                    // they precede the focus events the renderer derives from it below.
-                    self.renderer.post_input_replies(&self.tree, &changes);
-                    self.renderer.post_slider_events(&changes);
-                    self.renderer.post_selection_events(&changes);
-                    self.refresh_layer_motion(&changes, cx);
-                    self.renderer.prepare_modal_commit(cx);
-                    self.renderer.apply(&self.tree, &changes);
-                    self.arm_stepper_timer(cx);
-                    self.arm_modal_timer(cx);
-                    self.arm_tooltip_timer(cx);
-                    self.image_events(events, cx);
-                    for job in jobs {
-                        self.start_image(job, cx);
-                    }
-                    if !changes.retired_channels.is_empty() {
-                        (self.retired)(&changes.retired_channels);
-                    }
-                }
+        if self.core.read(cx).failed {
+            return Ok(());
+        }
+        let stepper_config_patch = self.renderer.stepper_config_patch(&batch);
+        let Self {
+            core,
+            renderer,
+            root,
+            launch_title,
+            window,
+            motion,
+            ..
+        } = self;
+        let applied = core.update(cx, |core, cx| {
+            let changes = match core.tree.apply(batch) {
+                Ok(changes) => changes,
                 Err(error) => {
                     // The tree rolled back and the renderer never saw the batch, so
                     // frames keep drawing the last accepted tree.
-                    self.failed = true;
-                    self.stop_stepper_timer();
-                    self.environment = None;
-                    self.images.stop();
+                    core.failed = true;
+                    renderer.stop_stepper(&core.tree);
                     return Err(error);
                 }
+            };
+            if stepper_config_patch {
+                renderer.stop_stepper(&core.tree);
             }
-            self.finish_commit(cx);
+            if changes.menu_bar {
+                core.update_menu(cx);
+            }
+            if changes.window {
+                let (title, edited) = window_declaration(&core.tree, *root, launch_title);
+                defer_window_declaration(*window, title, edited, cx);
+            }
+            let images = core.admit_images(renderer, *window, &changes, cx);
+            // Replies and range re-snaps describe the state this batch left, so they
+            // precede the focus events the renderer derives from it below.
+            renderer.post_input_replies(&core.tree, &changes);
+            renderer.post_slider_events(&changes);
+            renderer.post_selection_events(&changes);
+            refresh_layer_motion(&core.tree, motion.as_ref(), &changes, cx);
+            renderer.prepare_modal_commit(cx);
+            renderer.apply(&core.tree, &changes);
+            Ok((changes, images))
+        });
+        let (changes, (jobs, events, repaint)) = match applied {
+            Ok(applied) => applied,
+            Err(error) => {
+                self.stepper_timer.cancel();
+                self.date_timer.cancel();
+                self.environment = None;
+                self.core.update(cx, |core, _| core.images.stop());
+                return Err(error);
+            }
+        };
+        if repaint {
+            cx.notify();
         }
+        self.arm_stepper_timer(cx);
+        self.arm_modal_timer(cx);
+        self.arm_tooltip_timer(cx);
+        let surface = cx.weak_entity();
+        self.core.update(cx, |core, cx| {
+            core.post_events(events, cx);
+            for job in jobs {
+                core.start_image(job, surface.clone(), cx);
+            }
+            if !changes.retired_channels.is_empty() {
+                (core.retired)(&changes.retired_channels);
+            }
+        });
+        self.finish_commit(cx);
         Ok(())
     }
 
     fn finish_commit(&mut self, cx: &mut Context<Self>) {
         // A commit can destroy, hide, detach or unfocus the composing input.
         self.settle_composition(cx);
-        let events = self.renderer.focus_events();
-        if !events.is_empty() {
-            let callback = self.event.clone();
-            cx.defer(move |_| {
-                for event in events {
-                    callback(event);
-                }
-            });
-        }
+        self.deliver_deferred(cx);
         cx.notify();
-    }
-
-    fn apply_declarations(&mut self, changes: &dekto_core::ChangeSet, cx: &mut Context<Self>) {
-        if changes.menu_bar {
-            self.update_menu(cx);
-        }
-        if changes.window {
-            self.update_window_declaration(cx);
-        }
     }
 
     /// Applies the retained window state, restoring the launch state when absent.
     pub(crate) fn update_window_declaration(&self, cx: &mut Context<Self>) {
-        let declaration = self.tree.window_declaration(self.root);
-        let title =
-            declaration.map_or_else(|| self.launch_title.clone(), |value| value.title.clone());
-        let edited = declaration.is_some_and(|value| value.edited);
-        let handle = self.window;
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| {
-                if let Some(menu) = cx.try_global::<crate::app_menu::WindowMenu>() {
-                    menu.effects.window_declaration(window, &title, edited);
-                } else {
-                    window.set_window_title(&title);
-                    window.set_window_edited(edited);
-                }
-            });
-        });
+        let tree = &self.core.read(cx).tree;
+        let (title, edited) = window_declaration(tree, self.root, &self.launch_title);
+        defer_window_declaration(self.window, title, edited, cx);
     }
 
-    fn menu_diagnostic(&self, diagnostic: crate::RenderDiagnostic, cx: &mut Context<Self>) {
-        let callback = self.diagnostic.clone();
-        cx.defer(move |_| callback(diagnostic));
-    }
-
-    fn update_menu(&mut self, cx: &mut Context<Self>) {
-        if self.menu_budget.exhausted {
-            return;
-        }
-        let now = cx.background_executor().now();
-        if let Some(deadline) = self.menu_budget.deadline()
-            && now < deadline
-        {
-            if self.menu_timer.is_none() {
-                let timer = cx.background_executor().timer(deadline - now);
-                self.menu_timer = Some(cx.spawn(async move |surface, cx| {
-                    timer.await;
-                    let _ = surface.update(cx, |surface, cx| {
-                        surface.menu_timer = None;
-                        surface.update_menu(cx);
-                    });
-                }));
-            }
-            return;
-        }
-        self.menu_timer = None;
-        let app_name = cx
-            .try_global::<crate::app_menu::WindowMenu>()
-            .map_or("Dekto", |menu| menu.app_name.as_str());
-        let result = crate::app_menu::declared_menus(self.tree.menu_bar(self.root), app_name, cx);
-        debug_assert!(result.is_ok(), "validated menu shortcuts must load");
-        let Ok((mut menus, mut bindings)) = result else {
-            self.menu_budget.exhausted = true;
-            self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
-            return;
-        };
-        let mut declared = self.tree.menu_bar(self.root).is_some();
-        if crate::app_menu::action_count(&menus) > self.menu_budget.remaining() {
-            self.menu_budget.exhausted = true;
-            // One fixed-cost final rebuild removes commands whose JS tokens are stale.
-            let defaults = crate::app_menu::declared_menus(None, app_name, cx);
-            self.menu_diagnostic(crate::RenderDiagnostic::MenuBudget, cx);
-            if !self.menu_budget.declared {
-                return;
-            }
-            debug_assert!(defaults.is_ok(), "default shortcuts must load");
-            let Ok(defaults) = defaults else {
-                self.menu_diagnostic(crate::RenderDiagnostic::MenuShortcut, cx);
-                return;
-            };
-            (menus, bindings) = defaults;
-            declared = false;
-        }
-        self.menu_budget.install(menus, bindings, declared, cx);
-    }
-
-    fn stop_stepper_timer(&mut self) {
-        self.renderer.stop_stepper(&self.tree);
+    fn stop_stepper_timer(&mut self, cx: &App) {
+        self.renderer.stop_stepper(self.tree(cx));
         self.stepper_timer.cancel();
         self.date_timer.cancel();
     }
@@ -775,10 +468,11 @@ impl Surface {
     /// since every input and commit that can move a hold can also move focus.
     pub(crate) fn arm_stepper_timer(&mut self, cx: &mut Context<Self>) {
         self.arm_date_timer(cx);
-        if self.failed || self.alert_open.get() {
-            self.renderer.stop_stepper(&self.tree);
+        let core = self.core.read(cx);
+        if core.failed || core.alert_open.get() {
+            self.renderer.stop_stepper(&core.tree);
         }
-        if self.renderer.revalidate_stepper(&self.tree) {
+        if self.renderer.revalidate_stepper(&core.tree) {
             cx.notify();
         }
         let deadline = self.renderer.stepper_deadline();
@@ -794,12 +488,13 @@ impl Surface {
                 if surface.renderer.stepper_deadline() != Some(expected) {
                     return;
                 }
-                if surface.failed || surface.alert_open.get() {
-                    surface.renderer.stop_stepper(&surface.tree);
-                }
-                let changed = surface
-                    .renderer
-                    .expire_stepper(cx.background_executor().now(), &mut surface.tree);
+                let now = cx.background_executor().now();
+                let changed = surface.lease(cx, |renderer, core, _| {
+                    if core.failed || core.alert_open.get() {
+                        renderer.stop_stepper(&core.tree);
+                    }
+                    renderer.expire_stepper(now, &mut core.tree)
+                });
                 surface.arm_stepper_timer(cx);
                 surface.deliver_deferred(cx);
                 surface.deliver_frame_output(cx);
@@ -819,11 +514,14 @@ impl Surface {
     /// it after `window_active`, so deactivation commits; the frame its notify
     /// requests delivers the `value_change`.
     pub(crate) fn arm_date_timer(&mut self, cx: &mut Context<Self>) {
-        if self.failed {
+        let settled = self.lease(cx, |renderer, core, _| {
+            (!core.failed).then(|| renderer.settle_date(&mut core.tree))
+        });
+        let Some(settled) = settled else {
             self.date_timer.cancel();
             return;
-        }
-        if self.renderer.settle_date(&mut self.tree) {
+        };
+        if settled {
             cx.notify();
         }
         let generation = self.renderer.date_deadline();
@@ -833,10 +531,12 @@ impl Surface {
             cx,
             |surface| &mut surface.date_timer,
             |surface, expected, cx| {
-                if surface.failed {
+                let expired = surface.lease(cx, |renderer, core, _| {
+                    (!core.failed).then(|| renderer.expire_date(&mut core.tree, expected))
+                });
+                let Some(changed) = expired else {
                     return;
-                }
-                let changed = surface.renderer.expire_date(&mut surface.tree, expected);
+                };
                 surface.arm_date_timer(cx);
                 surface.deliver_deferred(cx);
                 if changed {
@@ -858,8 +558,7 @@ impl Surface {
             |surface| &mut surface.modal_timer,
             |surface, _, cx| {
                 surface.arm_modal_timer(cx);
-                let events = surface.renderer.focus_events();
-                surface.image_events(events, cx);
+                surface.deliver_deferred(cx);
                 cx.notify();
             },
         );
@@ -885,8 +584,9 @@ impl Surface {
     /// exit may go unseen. The `slide_end` it may queue is delivered after the current
     /// entity lease, like other surface events.
     pub(crate) fn cancel_press(&mut self, cx: &mut Context<Self>) {
-        let mut repaint = self.renderer.end_file_drag(&self.tree);
-        repaint |= self.renderer.cancel_press(&self.tree);
+        let tree = self.tree(cx);
+        let mut repaint = self.renderer.end_file_drag(tree);
+        repaint |= self.renderer.cancel_press(tree);
         self.arm_stepper_timer(cx);
         if repaint {
             cx.notify();
@@ -901,23 +601,26 @@ impl Surface {
         &mut self,
         position: Point<Pixels>,
         primary: bool,
+        cx: &App,
     ) -> (Option<(Event, EventCallback)>, bool) {
+        let core = self.core.read(cx);
         let consumed = self.renderer.take_consumed_pointer();
         let release = self
             .renderer
-            .release(&self.tree, position, primary && !consumed);
+            .release(&core.tree, position, primary && !consumed);
         let press = release
             .target
             .filter(|&node| {
-                self.deliverable(node) && self.renderer.in_pointer_scope(&self.tree, node)
+                deliverable(&core.tree, self.root, node)
+                    && self.renderer.in_pointer_scope(&core.tree, node)
             })
             .map(|node| {
                 (
                     Event {
                         node,
-                        kind: Renderer::activation(&self.tree, node),
+                        kind: Renderer::activation(&core.tree, node),
                     },
-                    self.event.clone(),
+                    core.event.clone(),
                 )
             });
         (press, release.repaint)
@@ -934,32 +637,44 @@ impl Surface {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> EditEffect {
-        let effect = match self.tree.edit_input(id, command) {
-            Ok(effect) => effect,
-            Err(refusal) => {
-                // Callers route only to a live input (focused, or a validated assistive
-                // set's target), so only its rules (read-only, length, budget, revision) refuse.
-                debug_assert!(
-                    !matches!(
-                        refusal,
-                        InputEditError::UnknownNode { .. } | InputEditError::NotInput { .. }
-                    ),
-                    "{refusal}"
+        let Self {
+            core,
+            renderer,
+            session,
+            ..
+        } = self;
+        let effect = core.update(cx, |core, _| {
+            let effect = match core.tree.edit_input(id, command) {
+                Ok(effect) => effect,
+                Err(refusal) => {
+                    // Callers route only to a live input (focused, or a validated
+                    // assistive set's target), so only its rules (read-only, length,
+                    // budget, revision) refuse.
+                    debug_assert!(
+                        !matches!(
+                            refusal,
+                            InputEditError::UnknownNode { .. } | InputEditError::NotInput { .. }
+                        ),
+                        "{refusal}"
+                    );
+                    EditEffect::Unchanged
+                }
+            };
+            if effect != EditEffect::Unchanged {
+                let marked = core
+                    .tree
+                    .edit_state(id)
+                    .is_some_and(|edit| edit.marked_range().is_some());
+                session.track(id, marked);
+                renderer.post_text_change(
+                    &mut core.tree,
+                    id,
+                    matches!(effect, EditEffect::Changed { text: true, .. }),
                 );
-                EditEffect::Unchanged
             }
-        };
+            effect
+        });
         if effect != EditEffect::Unchanged {
-            let marked = self
-                .tree
-                .edit_state(id)
-                .is_some_and(|edit| edit.marked_range().is_some());
-            self.session.track(id, marked);
-            self.renderer.post_text_change(
-                &mut self.tree,
-                id,
-                matches!(effect, EditEffect::Changed { text: true, .. }),
-            );
             window.invalidate_character_coordinates();
             cx.notify();
         }
@@ -976,7 +691,7 @@ impl Surface {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(input))) =
-            self.tree.get(id).map(dekto_core::NodeRef::kind)
+            self.tree(cx).get(id).map(dekto_core::NodeRef::kind)
         else {
             unreachable!("keys route only to the live focused TextInput");
         };
@@ -1034,7 +749,7 @@ impl Surface {
                 self.input_edit_command(id, command, window, cx);
             }
             crate::retained::KeyAction::Copy { cut } => {
-                let selected = self.tree.edit_state(id).and_then(|edit| {
+                let selected = self.tree(cx).edit_state(id).and_then(|edit| {
                     let selected = edit.selected_text();
                     (!selected.is_empty()).then(|| selected.to_owned())
                 });
@@ -1060,25 +775,28 @@ impl Surface {
                     self.input_edit_command(id, EditCommand::Paste { text: &text }, window, cx);
                 }
             }
-            crate::retained::KeyAction::Submit => self.renderer.post_submit(&self.tree, id),
+            crate::retained::KeyAction::Submit => self.renderer.post_submit(self.tree(cx), id),
             crate::retained::KeyAction::Traverse => {}
             crate::retained::KeyAction::Caret { motion, extend } => {
-                if let Some(plan) = self.renderer.caret_plan(&mut self.tree, id, motion, window) {
+                let plan = self.lease(cx, |renderer, core, _| {
+                    renderer.caret_plan(&mut core.tree, id, motion, window)
+                });
+                if let Some(plan) = plan {
                     let command = EditCommand::MoveTo {
                         offset: editing::ByteOffset(plan.offset),
                         extend,
                     };
                     self.input_edit_command(id, command, window, cx);
-                    if self.renderer.finish_caret_move(&self.tree, id, &plan) {
+                    if self.renderer.finish_caret_move(self.tree(cx), id, &plan) {
                         window.invalidate_character_coordinates();
                     }
                 }
             }
             crate::retained::KeyAction::DeleteToLineStart => {
-                if let Some(command) = self
-                    .renderer
-                    .line_start_deletion(&mut self.tree, id, window)
-                {
+                let command = self.lease(cx, |renderer, core, _| {
+                    renderer.line_start_deletion(&mut core.tree, id, window)
+                });
+                if let Some(command) = command {
                     self.input_edit_command(id, command, window, cx);
                 }
             }
@@ -1110,9 +828,9 @@ impl Surface {
     /// (gpui `app.rs` `update_window_erased`, `finish_update`, `apply_defer_effect`), so
     /// the callback never runs inside layout or paint and may re-enter handles.
     pub(crate) fn deliver_frame_output(&mut self, cx: &mut Context<Self>) {
-        let events = self.renderer.list_requests(&self.tree);
+        let events = self.renderer.list_requests(self.tree(cx));
         if !events.is_empty() {
-            let callback = self.event.clone();
+            let callback = self.core.read(cx).event.clone();
             cx.defer(move |_| {
                 for event in events {
                     callback(event);
@@ -1124,10 +842,10 @@ impl Surface {
 
     /// Queues the renderer's pending diagnostics for delivery after the current entity
     /// lease; costs nothing when none is pending.
-    fn deliver_diagnostics(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn deliver_diagnostics(&mut self, cx: &mut Context<Self>) {
         let diagnostics = self.renderer.take_diagnostics();
         if !diagnostics.is_empty() {
-            let callback = self.diagnostic.clone();
+            let callback = self.core.read(cx).diagnostic.clone();
             cx.defer(move |_| {
                 for diagnostic in diagnostics {
                     callback(diagnostic);
@@ -1139,10 +857,10 @@ impl Surface {
     /// Queues the renderer's pending events for delivery after the current entity
     /// lease ends, so a callback may re-enter the surface. Deferred effects run when
     /// GPUI's current update finishes, before the next platform event.
-    fn deliver_deferred(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn deliver_deferred(&mut self, cx: &mut Context<Self>) {
         let events = self.renderer.focus_events();
         if !events.is_empty() {
-            let callback = self.event.clone();
+            let callback = self.core.read(cx).event.clone();
             cx.defer(move |_| {
                 for event in events {
                     callback(event);
@@ -1155,25 +873,34 @@ impl Surface {
     /// holds the mark (a commit replaced it). Call after anything that can move focus or
     /// change an input outside the platform handler.
     pub(crate) fn settle_composition(&mut self, cx: &mut Context<Self>) {
-        let focused = self.renderer.focused_input(&self.tree);
-        if self.history_input != focused {
-            for id in self.history_input.into_iter().chain(focused) {
-                // The previous target may have been destroyed by this commit.
-                if self.tree.edit_state(id).is_some() {
-                    let _ = self.tree.edit_input(id, EditCommand::CloseHistory);
+        let Self {
+            core,
+            renderer,
+            history_input,
+            session,
+            ..
+        } = self;
+        let composing = core.update(cx, |core, _| {
+            let tree = &mut core.tree;
+            let focused = renderer.focused_input(tree);
+            if *history_input != focused {
+                for id in (*history_input).into_iter().chain(focused) {
+                    // The previous target may have been destroyed by this commit.
+                    if tree.edit_state(id).is_some() {
+                        let _ = tree.edit_input(id, EditCommand::CloseHistory);
+                    }
                 }
+                *history_input = focused;
             }
-            self.history_input = focused;
-        }
-        let Some(owner) = self.session.owner() else {
-            return;
-        };
-        let composing = self.renderer.focused_input(&self.tree) == Some(owner)
-            && self
-                .tree
-                .edit_state(owner)
-                .is_some_and(|edit| edit.marked_range().is_some());
-        if !composing {
+            let owner = session.owner()?;
+            Some(
+                renderer.focused_input(tree) == Some(owner)
+                    && tree
+                        .edit_state(owner)
+                        .is_some_and(|edit| edit.marked_range().is_some()),
+            )
+        });
+        if composing == Some(false) {
             self.commit_composition(cx);
         }
     }
@@ -1186,17 +913,21 @@ impl Surface {
         let Some(owner) = self.session.owner() else {
             return;
         };
-        if self
-            .tree
-            .edit_state(owner)
-            .is_some_and(|edit| edit.marked_range().is_some())
-        {
+        let marked = self.lease(cx, |renderer, core, _| {
+            let tree = &mut core.tree;
+            let marked = tree
+                .edit_state(owner)
+                .is_some_and(|edit| edit.marked_range().is_some());
             // Unmark changes no text, so only an exhausted edit revision can refuse it;
             // the mark then stays in the model and the platform session still ends.
-            if let Ok(EditEffect::Changed { .. }) = self.tree.edit_input(owner, EditCommand::Unmark)
+            if marked
+                && let Ok(EditEffect::Changed { .. }) = tree.edit_input(owner, EditCommand::Unmark)
             {
-                self.renderer.post_text_change(&mut self.tree, owner, false);
+                renderer.post_text_change(tree, owner, false);
             }
+            marked
+        });
+        if marked {
             cx.notify();
         }
         self.discard_composition(cx);
@@ -1247,47 +978,47 @@ impl Surface {
     }
 
     /// The edit state of the input the platform handler may address now, if any.
-    fn routed(&self) -> Option<(NodeId, &editing::EditState)> {
-        let id = self.renderer.focused_input(&self.tree)?;
-        Some((id, self.tree.edit_state(id)?))
-    }
-
-    /// Whether focused input `id` accepts text; only called with a routed input.
-    fn editable(&self, id: NodeId) -> bool {
-        matches!(
-            self.tree.get(id).map(dekto_core::NodeRef::kind),
-            Some(NodeKind::Element(Kind::TextInput(input))) if input.editable
-        )
+    fn routed<'a>(&self, tree: &'a Tree) -> Option<(NodeId, &'a editing::EditState)> {
+        let id = self.renderer.focused_input(tree)?;
+        Some((id, tree.edit_state(id)?))
     }
 
     /// A platform edit: routed to the focused input, or dropped when none is focused
     /// (the handler outlives the field it was registered for).
     fn platform_edit(&mut self, command: EditCommand<'_>, window: &Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.renderer.focused_input(&self.tree) {
+        if let Some(id) = self.renderer.focused_input(self.tree(cx)) {
             self.edit_input(id, command, window, cx);
             self.deliver_deferred(cx);
         }
     }
+}
 
-    /// A press reaches only a live, interested node that is attached to this surface's
-    /// root with no hidden ancestor. Geometry can be a frame older than the tree.
-    fn deliverable(&self, node: NodeId) -> bool {
-        let Some(target) = self.tree.get(node) else {
+/// Whether focused input `id` accepts text; only called with a routed input.
+fn editable(tree: &Tree, id: NodeId) -> bool {
+    matches!(
+        tree.get(id).map(dekto_core::NodeRef::kind),
+        Some(NodeKind::Element(Kind::TextInput(input))) if input.editable
+    )
+}
+
+/// A press reaches only a live, interested node that is attached to the window's `root`
+/// with no hidden ancestor. Geometry can be a frame older than the tree.
+fn deliverable(tree: &Tree, root: NodeId, node: NodeId) -> bool {
+    let Some(target) = tree.get(node) else {
+        return false;
+    };
+    let interested = crate::retained::props(target).is_some_and(|props| props.press);
+    let mut ancestor = Some(target);
+    while let Some(node) = ancestor {
+        if crate::retained::props(node).is_some_and(|props| props.hidden) {
             return false;
-        };
-        let interested = crate::retained::props(target).is_some_and(|props| props.press);
-        let mut ancestor = Some(target);
-        while let Some(node) = ancestor {
-            if crate::retained::props(node).is_some_and(|props| props.hidden) {
-                return false;
-            }
-            if node.id() == self.root {
-                return interested;
-            }
-            ancestor = node.parent();
         }
-        false
+        if node.id() == root {
+            return interested;
+        }
+        ancestor = node.parent();
     }
+    false
 }
 
 impl Surface {
@@ -1302,10 +1033,11 @@ impl Surface {
     ) -> gpui::Stateful<gpui::Div> {
         use crate::app_menu::{Copy, Cut, Paste, Redo, SelectAll, Undo};
         use crate::retained::KeyAction;
-        if self.alert_open.get() {
+        let core = self.core.read(cx);
+        if core.alert_open.get() {
             return host;
         }
-        let availability = self.renderer.edit_availability(&self.tree);
+        let availability = self.renderer.edit_availability(&core.tree);
         let surface = cx.entity().downgrade();
         let host = edit_item::<Undo>(
             host,
@@ -1369,8 +1101,10 @@ fn menu_edit(
         // The target is resolved now, not when the item was offered: a focused input
         // wins, else the text selection; with neither the item does nothing, as its
         // key would.
-        if !surface.alert_open.get() {
-            match surface.renderer.focused_input(&surface.tree) {
+        let core = surface.core.read(cx);
+        if !core.alert_open.get() {
+            let focused = surface.renderer.focused_input(&core.tree);
+            match focused {
                 Some(id) => surface.run_input_action(id, action, window, cx),
                 None => {
                     surface.run_selection_action(&action, cx);
@@ -1379,7 +1113,10 @@ fn menu_edit(
         }
         surface.settle_composition(cx);
         cx.notify();
-        (surface.renderer.focus_events(), surface.event.clone())
+        (
+            surface.renderer.focus_events(),
+            surface.core.read(cx).event.clone(),
+        )
     });
     if let Ok((events, callback)) = delivery {
         for event in events {
@@ -1397,12 +1134,13 @@ impl Surface {
     ) -> gpui::Stateful<gpui::Div> {
         use crate::app_menu::{About, CloseWindow, Minimize, WindowMenu, Zoom};
 
+        let core = self.core.read(cx);
         // AppKit owns this control while its native alert sheet is attached. Its
         // teardown can restore the button, invalidating our last applied value.
-        if self.alert_open.get() {
+        if core.alert_open.get() {
             self.close_button_enabled = None;
         } else {
-            let enabled = !self.renderer.sheet_presented(&self.tree);
+            let enabled = !self.renderer.sheet_presented(&core.tree);
             if self.close_button_enabled != Some(enabled) {
                 (self.close_button_effect)(window, enabled);
                 self.close_button_enabled = Some(enabled);
@@ -1416,13 +1154,13 @@ impl Surface {
         let host = host
             .on_action(move |_: &Minimize, window, _| minimize.minimize(window))
             .on_action(move |_: &Zoom, window, _| zoom.zoom(window));
-        if self.alert_open.get() {
+        if core.alert_open.get() {
             return host;
         }
         // An in-window sheet withdraws only Close Window, as AppKit does while a sheet
         // is attached, until the sheet is dismissed. Read at render from the renderer,
         // so the item follows the frame that shows (or stops showing) the sheet.
-        let host = if self.renderer.sheet_presented(&self.tree) {
+        let host = if self.renderer.sheet_presented(&core.tree) {
             host
         } else {
             let surface = cx.entity().downgrade();
@@ -1430,14 +1168,15 @@ impl Surface {
                 // A commit may have opened a sheet since this listener was rendered.
                 let can_close = surface.upgrade().is_some_and(|entity| {
                     let surface = entity.read(cx);
-                    !surface.alert_open.get() && !surface.renderer.sheet_presented(&surface.tree)
+                    let core = surface.core.read(cx);
+                    !core.alert_open.get() && !surface.renderer.sheet_presented(&core.tree)
                 });
                 if can_close {
                     window.remove_window();
                 }
             })
         };
-        let Some(alerts) = self.alerts.borrow().clone() else {
+        let Some(alerts) = core.alerts.borrow().clone() else {
             return host;
         };
         let name = menu.app_name.clone();
@@ -1452,7 +1191,9 @@ impl Surface {
 
 impl Render for Surface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renderer.consume_input_damage(&mut self.tree, window);
+        self.lease(cx, |renderer, core, _| {
+            renderer.consume_input_damage(&mut core.tree, window);
+        });
         // A GPUI read, no platform call: selections show their active colour only
         // while the surface holds GPUI focus.
         self.renderer
@@ -1488,11 +1229,11 @@ impl Render for Surface {
             .on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
                 let delivery = drop_surface.update(cx, |surface, cx| {
                     let (event, repaint) =
-                        surface.finish_file_drop(paths.paths(), window.mouse_position());
+                        surface.finish_file_drop(paths.paths(), window.mouse_position(), cx);
                     if repaint {
                         cx.notify();
                     }
-                    (event, surface.event.clone())
+                    (event, surface.core.read(cx).event.clone())
                 });
                 if let Ok((Some(event), callback)) = delivery {
                     callback(event);
@@ -1501,9 +1242,9 @@ impl Render for Surface {
         let host = self.window_items(host, window, cx);
         let element = crate::retained::SurfaceElement::new(cx.entity(), snapshot.clone());
         let host = self.edit_items(host, cx).child(element);
-        let host = host.children(self.stop_notice());
+        let host = host.children(self.stop_notice(cx));
         if let Some(snapshot) = snapshot {
-            let (root, notice) = (self.root, self.stop_announcement());
+            let (root, notice) = (self.root, self.stop_announcement(cx));
             let blur_surface = cx.entity().downgrade();
             host.a11y_synthetic_children(move |builder| snapshot.emit(builder, notice))
                 // The host is the AccessKit focus while a node is its active
@@ -1521,6 +1262,68 @@ impl Render for Surface {
             host
         }
     }
+}
+
+/// Reads the motion preference at most once per batch, and only when the batch
+/// creates, attaches, detaches or re-declares a layer whose final declaration has
+/// entry or exit motion: a sheet, or a modal with `fade` or `slide`. Popovers,
+/// menus and tooltips have no layer motion. Runs before the executor arms motion.
+fn refresh_layer_motion(
+    tree: &Tree,
+    motion: Option<&crate::motion::Preference>,
+    changes: &dekto_core::ChangeSet,
+    cx: &mut App,
+) {
+    // Activation alone can miss preference changes made while this window
+    // stays key. Read once at a layer boundary, never during drawing.
+    if changes.live.iter().any(|change| {
+        if !change.created && !change.layer() && !change.parent {
+            return false;
+        }
+        let node = tree
+            .get(change.id)
+            .unwrap_or_else(|| unreachable!("live change identity must exist"));
+        let NodeKind::Element(Kind::View(props)) = node.kind() else {
+            return false;
+        };
+        match props.layer.as_deref() {
+            Some(dekto_core::Layer::Sheet(_)) => true,
+            Some(dekto_core::Layer::Modal(modal)) => {
+                modal.animation != dekto_core::LayerAnimation::None
+            }
+            Some(dekto_core::Layer::Popover(_)) | None => false,
+        }
+    }) && let Some(motion) = motion
+    {
+        motion.refresh(cx);
+    }
+}
+
+/// The title and edited state `root`'s window declaration asks for, or the launch
+/// title and a clean state when it declares none.
+fn window_declaration(tree: &Tree, root: NodeId, launch_title: &str) -> (String, bool) {
+    let declaration = tree.window_declaration(root);
+    let title = declaration.map_or_else(|| launch_title.to_owned(), |value| value.title.clone());
+    (title, declaration.is_some_and(|value| value.edited))
+}
+
+/// Gives `window` `title` and `edited` after the current update.
+fn defer_window_declaration(
+    window: gpui::AnyWindowHandle,
+    title: String,
+    edited: bool,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            if let Some(menu) = cx.try_global::<crate::app_menu::WindowMenu>() {
+                menu.effects.window_declaration(window, &title, edited);
+            } else {
+                window.set_window_title(&title);
+                window.set_window_edited(edited);
+            }
+        });
+    });
 }
 
 fn utf16_range(range: Range<usize>) -> Range<Utf16Offset> {
@@ -1543,9 +1346,9 @@ impl gpui::EntityInputHandler for Surface {
         range: Range<usize>,
         adjusted_range: &mut Option<Range<usize>>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<String> {
-        let (_, edit) = self.routed()?;
+        let (_, edit) = self.routed(self.tree(cx))?;
         let text = edit.text();
         let bytes = editing::utf16_range_to_utf8(text, utf16_range(range));
         *adjusted_range = Some(plain_range(editing::utf8_range_to_utf16(
@@ -1559,10 +1362,11 @@ impl gpui::EntityInputHandler for Surface {
         &mut self,
         ignore_disabled_input: bool,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<gpui::UTF16Selection> {
-        let (id, edit) = self.routed()?;
-        if !ignore_disabled_input && !self.editable(id) {
+        let tree = self.tree(cx);
+        let (id, edit) = self.routed(tree)?;
+        if !ignore_disabled_input && !editable(tree, id) {
             return None;
         }
         let selection = edit.selection();
@@ -1574,8 +1378,8 @@ impl gpui::EntityInputHandler for Surface {
         })
     }
 
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        let (_, edit) = self.routed()?;
+    fn marked_text_range(&self, _: &mut Window, cx: &mut Context<Self>) -> Option<Range<usize>> {
+        let (_, edit) = self.routed(self.tree(cx))?;
         let marked = edit.marked_range()?;
         Some(plain_range(editing::utf8_range_to_utf16(
             edit.text(),
@@ -1624,20 +1428,22 @@ impl gpui::EntityInputHandler for Surface {
         range_utf16: Range<usize>,
         _: Bounds<Pixels>,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (id, _) = self.routed()?;
-        self.renderer.sync_input_ime(&mut self.tree, id, window);
-        self.renderer
-            .input_ime_bounds(
-                &self.tree,
-                id,
-                utf16_range(range_utf16),
-                window.text_system(),
-                false,
-            )
-            .into_iter()
-            .next()
+        let (id, _) = self.routed(self.tree(cx))?;
+        self.lease(cx, |renderer, core, _| {
+            renderer.sync_input_ime(&mut core.tree, id, window);
+            renderer
+                .input_ime_bounds(
+                    &core.tree,
+                    id,
+                    utf16_range(range_utf16),
+                    window.text_system(),
+                    false,
+                )
+                .into_iter()
+                .next()
+        })
     }
 
     fn selection_bounds_for_range(
@@ -1645,32 +1451,36 @@ impl gpui::EntityInputHandler for Surface {
         range_utf16: Range<usize>,
         _: Bounds<Pixels>,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
-        let Some((id, _)) = self.routed() else {
+        let Some((id, _)) = self.routed(self.tree(cx)) else {
             return Vec::new();
         };
-        self.renderer.sync_input_ime(&mut self.tree, id, window);
-        self.renderer.input_ime_bounds(
-            &self.tree,
-            id,
-            utf16_range(range_utf16),
-            window.text_system(),
-            true,
-        )
+        self.lease(cx, |renderer, core, _| {
+            renderer.sync_input_ime(&mut core.tree, id, window);
+            renderer.input_ime_bounds(
+                &core.tree,
+                id,
+                utf16_range(range_utf16),
+                window.text_system(),
+                true,
+            )
+        })
     }
 
     fn character_index_for_point(
         &mut self,
         point: Point<Pixels>,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let (id, _) = self.routed()?;
-        self.renderer.sync_input_ime(&mut self.tree, id, window);
-        self.renderer
-            .input_ime_index(&self.tree, id, point, window.text_system())
-            .map(|offset| offset.0)
+        let (id, _) = self.routed(self.tree(cx))?;
+        self.lease(cx, |renderer, core, _| {
+            renderer.sync_input_ime(&mut core.tree, id, window);
+            renderer
+                .input_ime_index(&core.tree, id, point, window.text_system())
+                .map(|offset| offset.0)
+        })
     }
 
     fn set_selected_text_range(
@@ -1686,13 +1496,14 @@ impl gpui::EntityInputHandler for Surface {
         self.platform_edit(command, window, cx);
     }
 
-    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        let (_, edit) = self.routed()?;
+    fn text_length_utf16(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+        let (_, edit) = self.routed(self.tree(cx))?;
         Some(edit.text().encode_utf16().count())
     }
 
-    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
-        self.routed().is_some_and(|(id, _)| self.editable(id))
+    fn accepts_text_input(&self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let tree = self.tree(cx);
+        self.routed(tree).is_some_and(|(id, _)| editable(tree, id))
     }
 }
 
@@ -1714,7 +1525,7 @@ fn dispatch_key(
         // The input focused when the key went down owns its editing meaning, even
         // when the key (Tab) moves focus away.
         let input = down
-            .then(|| surface.renderer.focused_input(&surface.tree))
+            .then(|| surface.renderer.focused_input(surface.tree(cx)))
             .flatten();
         let modifiers = keystroke.modifiers;
         let modifiers = dekto_core::Modifiers {
@@ -1726,13 +1537,9 @@ fn dispatch_key(
         };
         // The router's final stage, the editing key below, needs the window and the
         // clipboard, so it runs here (`retained::focus::keys`).
-        let routed = surface.renderer.key_with_character(
-            &mut surface.tree,
-            keystroke,
-            modifiers,
-            down,
-            repeat,
-        );
+        let routed = surface.lease(cx, |renderer, core, _| {
+            renderer.key_with_character(&mut core.tree, keystroke, modifiers, down, repeat)
+        });
         surface.arm_stepper_timer(cx);
         // Without a focused input, Copy and Select All act on the text selection; a
         // focused Pressable still received its key events above.
@@ -1748,7 +1555,7 @@ fn dispatch_key(
         cx.notify();
         (
             surface.renderer.focus_events(),
-            surface.event.clone(),
+            surface.core.read(cx).event.clone(),
             consumed,
         )
     });

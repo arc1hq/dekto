@@ -100,7 +100,7 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
             alerts,
             Box::new(move |error| {
                 // This read would panic if the receiver called back with an entity lease held.
-                callback_context.read(|cx| assert!(reentrant.read(cx).failed));
+                callback_context.read(|cx| assert!(reentrant.read(cx).core.read(cx).failed));
                 reported.borrow_mut().push(error);
             }),
             Some(Box::new(move |revision| {
@@ -139,8 +139,8 @@ fn foreground_order_and_error_callback(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.read(|cx| {
         let surface = view.read(cx);
-        assert_eq!(surface.tree.revision(), 4);
-        assert!(matches!(surface.tree.get(id(65536)).map(NodeRef::kind), Some(NodeKind::Element(Kind::Raw(content))) if content == "third"));
+        assert_eq!(surface.tree(cx).revision(), 4);
+        assert!(matches!(surface.tree(cx).get(id(65536)).map(NodeRef::kind), Some(NodeKind::Element(Kind::Raw(content))) if content == "third"));
     });
     assert_eq!(failures.borrow().len(), 1);
     assert_eq!(*revisions.borrow(), [2, 3, 4]);

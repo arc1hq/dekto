@@ -183,7 +183,7 @@ impl Harness {
         let update = self.cx.update(|window, cx| {
             let surface = entity.read(cx);
             surface.renderer.accessibility_update(
-                &surface.tree,
+                surface.tree(cx),
                 Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
                 window.scale_factor(),
             )
@@ -198,13 +198,13 @@ impl Harness {
     fn cache(&mut self, repeats: usize) -> (u64, String) {
         let entity = self.entity.clone();
         self.cx.update(|window, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let shared = SharedSnapshot::default();
                 let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
                 let before = surface.renderer.counters().a11y_builds;
                 for _ in 0..repeats {
                     shared.build(
-                        &surface.tree,
+                        surface.tree(cx),
                         &mut surface.renderer,
                         viewport,
                         window.scale_factor(),

@@ -198,9 +198,9 @@ fn in_pass(
     work: impl FnOnce(&mut Renderer, &Tree),
 ) {
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             surface.renderer.lists.placements.in_pass = true;
-            work(&mut surface.renderer, &surface.tree);
+            work(&mut surface.renderer, &surface.core.read(cx).tree);
             surface.renderer.lists.placements.in_pass = false;
         });
     });
@@ -316,9 +316,13 @@ fn row_work_outside_a_pass_drops_every_entry() -> TestResult {
     ops.extend(measured_list(SECOND_LIST, container(), false, None));
     with_surface(ops, |cx, entity| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 assert!(!surface.renderer.lists.placements.in_pass);
-                realize_existing(&mut surface.renderer, &surface.tree, FIRST_LIST);
+                realize_existing(
+                    &mut surface.renderer,
+                    &surface.core.read(cx).tree,
+                    FIRST_LIST,
+                );
             });
         });
         assert!(!placed(cx, entity, FIRST_LIST) && !placed(cx, entity, SECOND_LIST));
@@ -425,15 +429,18 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
     for windowed in [false, true] {
         with_surface(fixed_sticky_list(windowed), |cx, entity| {
             cx.update(|window, cx| {
-                entity.update(cx, |surface, _| {
+                entity.update(cx, |surface, cx| {
                     let renderer = &mut surface.renderer;
                     let slot = renderer.nodes.slot(id(FIRST_LIST)).expect("test list");
-                    let geometry =
-                        renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                    let geometry = renderer.list_geometry(
+                        &surface.core.read(cx).tree,
+                        slot,
+                        window.scale_factor(),
+                    );
                     let offset = main_axis(renderer.list_offset(id(FIRST_LIST)), geometry.axis);
                     let before = renderer.lists.placements.sticky_skipped;
                     renderer.update_sticky(
-                        &surface.tree,
+                        &surface.core.read(cx).tree,
                         id(FIRST_LIST),
                         geometry,
                         offset,
@@ -441,7 +448,7 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
                     );
                     assert_eq!(renderer.lists.placements.sticky_skipped, before + 1);
                     renderer.update_sticky(
-                        &surface.tree,
+                        &surface.core.read(cx).tree,
                         id(FIRST_LIST),
                         geometry,
                         offset + 1.0,
@@ -451,7 +458,7 @@ fn sticky_selection_reuses_placement_memo_and_invalidates_offset_and_row_work() 
                     renderer.lists.placements.in_pass = true;
                     renderer.invalidate_placements(|_| slot);
                     renderer.update_sticky(
-                        &surface.tree,
+                        &surface.core.read(cx).tree,
                         id(FIRST_LIST),
                         geometry,
                         offset,
@@ -471,15 +478,18 @@ fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
     for windowed in [false, true] {
         with_surface(fixed_sticky_list(windowed), |cx, entity| {
             cx.update(|window, cx| {
-                entity.update(cx, |surface, _| {
+                entity.update(cx, |surface, cx| {
                     let renderer = &mut surface.renderer;
                     let slot = renderer.nodes.slot(id(FIRST_LIST)).expect("test list");
-                    let geometry =
-                        renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                    let geometry = renderer.list_geometry(
+                        &surface.core.read(cx).tree,
+                        slot,
+                        window.scale_factor(),
+                    );
                     let counters = renderer.counters;
                     let skipped = renderer.lists.placements.skipped;
                     renderer.layout_fixed_list(
-                        &surface.tree,
+                        &surface.core.read(cx).tree,
                         slot,
                         geometry,
                         window.scale_factor(),
@@ -502,7 +512,7 @@ fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
                     let mut resized = geometry;
                     resized.placement.width += 10.0;
                     renderer.layout_fixed_list(
-                        &surface.tree,
+                        &surface.core.read(cx).tree,
                         slot,
                         resized,
                         window.scale_factor(),
@@ -532,14 +542,18 @@ fn fixed_skip_preserves_state_and_cross_size_invalidates_it() -> TestResult {
 fn fixed_skip_is_verified_in_tests() {
     let result = with_surface(fixed_sticky_list(false), |cx, entity| {
         cx.update(|window, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let renderer = &mut surface.renderer;
                 let slot = renderer.nodes.slot(id(FIRST_LIST)).expect("test list");
-                let geometry = renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                let geometry = renderer.list_geometry(
+                    &surface.core.read(cx).tree,
+                    slot,
+                    window.scale_factor(),
+                );
                 // A stale entry must not silently leave the list without its rows.
                 renderer.nodes.get_mut(slot).children.clear();
                 renderer.layout_fixed_list(
-                    &surface.tree,
+                    &surface.core.read(cx).tree,
                     slot,
                     geometry,
                     window.scale_factor(),
@@ -558,13 +572,17 @@ fn windowed_skip_is_verified_in_tests() {
     let ops = measured_list(FIRST_LIST, container(), true, None);
     let result = with_surface(ops, |cx, entity| {
         cx.update(|window, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let renderer = &mut surface.renderer;
                 let slot = renderer
                     .nodes
                     .slot(id(FIRST_LIST))
                     .expect("realized test list");
-                let geometry = renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                let geometry = renderer.list_geometry(
+                    &surface.core.read(cx).tree,
+                    slot,
+                    window.scale_factor(),
+                );
                 let length = renderer
                     .lists
                     .windowed
@@ -581,7 +599,7 @@ fn windowed_skip_is_verified_in_tests() {
                 renderer.nodes.get_mut(slot).children.clear();
                 renderer.lists.placements.in_pass = true;
                 renderer.place_measured_window(
-                    &surface.tree,
+                    &surface.core.read(cx).tree,
                     slot,
                     ListGeometry { length, ..geometry },
                     window,

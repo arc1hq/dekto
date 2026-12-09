@@ -64,8 +64,10 @@ fn measured(
     diagnostic: impl Fn(RenderDiagnostic) + 'static,
 ) -> Result<(gpui::Entity<Surface>, gpui::VisualTestContext), Box<dyn Error>> {
     let (entity, cx) = app.add_active_window_view(move |window, cx| {
-        let mut surface = surface(Rc::new(|_| {}), window, cx);
-        surface.diagnostic = Rc::new(diagnostic);
+        let surface = surface(Rc::new(|_| {}), window, cx);
+        surface
+            .core
+            .update(cx, |core, _| core.diagnostic = Rc::new(diagnostic));
         surface
     });
     let mut cx = cx.clone();
@@ -132,7 +134,7 @@ fn an_invalid_extent_reports_once_with_its_list_and_row() -> TestResult {
         layouts,
         "a rejected row is not retried every frame"
     );
-    assert!(!cx.update(|_, cx| entity.read(cx).failed));
+    assert!(!cx.update(|_, cx| entity.read(cx).core.read(cx).failed));
     Ok(())
 }
 
@@ -285,7 +287,7 @@ fn fatal_errors_still_take_the_apply_path_only() -> TestResult {
     let (entity, mut cx) = measured(&mut app, sink)?;
     let failure = commit(&mut cx, &entity, vec![Op::Destroy { id: id(99_999) }]);
     assert!(failure.is_err());
-    assert!(cx.update(|_, cx| entity.read(cx).failed));
+    assert!(cx.update(|_, cx| entity.read(cx).core.read(cx).failed));
     assert_eq!(
         *log.borrow(),
         [invalid()],
@@ -299,8 +301,10 @@ fn fixed_lists_never_queue_or_deliver_diagnostics() -> TestResult {
     let mut app = TestAppContext::single();
     let (log, sink) = recorder();
     let (entity, cx) = app.add_active_window_view(move |window, cx| {
-        let mut surface = surface(Rc::new(|_| {}), window, cx);
-        surface.diagnostic = Rc::new(sink);
+        let surface = surface(Rc::new(|_| {}), window, cx);
+        surface
+            .core
+            .update(cx, |core, _| core.diagnostic = Rc::new(sink));
         surface
     });
     commit(cx, &entity, over_cap_rows()?)?;

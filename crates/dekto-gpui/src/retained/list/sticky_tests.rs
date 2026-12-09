@@ -161,9 +161,9 @@ fn with_list(
 
 fn scroll(cx: &mut VisualTestContext, entity: &Entity<Surface>, offset: f64) {
     cx.update(|window, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let slot = surface.renderer.nodes.slot(id(LIST)).unwrap();
-            let axis = live_axis(&surface.tree, id(LIST));
+            let axis = live_axis(surface.tree(cx), id(LIST));
             surface
                 .renderer
                 .nodes
@@ -240,8 +240,11 @@ fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
                         )?;
                         let renderer = &mut surface.renderer;
                         let slot = renderer.nodes.slot(id(LIST)).expect("test list");
-                        let geometry =
-                            renderer.list_geometry(&surface.tree, slot, window.scale_factor());
+                        let geometry = renderer.list_geometry(
+                            &surface.core.read(cx).tree,
+                            slot,
+                            window.scale_factor(),
+                        );
                         renderer
                             .focus
                             .scroll_holds
@@ -249,13 +252,23 @@ fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
                         renderer.lists.row_work.reset();
                         renderer.lists.row_phase = 0;
                         renderer.lists.measurement.frame += 1;
-                        renderer.apply_list_scroll(&surface.tree, slot, geometry);
+                        renderer.apply_list_scroll(&surface.core.read(cx).tree, slot, geometry);
                         // Stop after one measurement phase: later phases must not
                         // be needed to repair this phase's target-extent change.
                         if windowed {
-                            renderer.measure_windowed_phase(&surface.tree, slot, geometry, window);
+                            renderer.measure_windowed_phase(
+                                &surface.core.read(cx).tree,
+                                slot,
+                                geometry,
+                                window,
+                            );
                         } else {
-                            renderer.layout_measured_list(&surface.tree, slot, geometry, window);
+                            renderer.layout_measured_list(
+                                &surface.core.read(cx).tree,
+                                slot,
+                                geometry,
+                                window,
+                            );
                         }
                         assert!(
                             renderer
@@ -264,7 +277,7 @@ fn each_measurement_pass_resolves_its_held_targets_own_extent() -> TestResult {
                                 .is_some_and(|index| index.measured(id(FIRST + 1_000)))
                         );
                         let expected = renderer.scroll_destination(
-                            &surface.tree,
+                            &surface.core.read(cx).tree,
                             slot,
                             geometry,
                             dekto_core::ScrollTarget::Index(target),
@@ -353,7 +366,7 @@ fn measured_pin_off_window_tall_resize_anchor_and_quiet_both_modes_axes() -> Tes
                     let renderer = &surface.renderer;
                     let offset = main_axis(
                         renderer.list_offset(id(LIST)),
-                        live_axis(&surface.tree, id(LIST)),
+                        live_axis(surface.tree(cx), id(LIST)),
                     );
                     assert_eq!(
                         offset, 10_220.0,
@@ -799,10 +812,10 @@ fn measured_million_rows_ten_thousand_sections_selection_is_logarithmic() -> Tes
             );
             for _ in 0..8 {
                 cx.update(|window, cx| {
-                    entity.update(cx, |surface, _| {
+                    entity.update(cx, |surface, cx| {
                         let slot = surface.renderer.nodes.slot(id(LIST)).expect("test list");
                         let geometry = surface.renderer.list_geometry(
-                            &surface.tree,
+                            surface.tree(cx),
                             slot,
                             window.scale_factor(),
                         );
@@ -811,7 +824,7 @@ fn measured_million_rows_ten_thousand_sections_selection_is_logarithmic() -> Tes
                         let comparisons = super::super::list_sticky::comparison_count();
                         let chunks = super::super::list_logical::work_counters().chunk_steps;
                         surface.renderer.update_sticky(
-                            &surface.tree,
+                            surface.tree(cx),
                             id(LIST),
                             geometry,
                             offset,
@@ -943,14 +956,14 @@ fn builds(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> usize {
 
 fn repeat_fixed_layout(cx: &mut VisualTestContext, entity: &Entity<Surface>) {
     cx.update(|window, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let slot = surface.renderer.nodes.slot(id(LIST)).expect("test list");
             let geometry =
                 surface
                     .renderer
-                    .list_geometry(&surface.tree, slot, window.scale_factor());
+                    .list_geometry(surface.tree(cx), slot, window.scale_factor());
             surface.renderer.layout_fixed_list(
-                &surface.tree,
+                surface.tree(cx),
                 slot,
                 geometry,
                 window.scale_factor(),

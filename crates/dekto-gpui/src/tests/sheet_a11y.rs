@@ -211,10 +211,10 @@ fn cached_snapshots_follow_the_placed_panel_across_a_resize() -> TestResult {
         cx.update(|window, cx| {
             let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
             let scale = window.scale_factor();
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 // A changed frame builds without caching; the quiet frame after it caches.
-                shared.build(&surface.tree, &mut surface.renderer, viewport, scale);
-                shared.build(&surface.tree, &mut surface.renderer, viewport, scale);
+                shared.build(surface.tree(cx), &mut surface.renderer, viewport, scale);
+                shared.build(surface.tree(cx), &mut surface.renderer, viewport, scale);
                 surface
                     .renderer
                     .cached_accessibility_node(ActionTarget::Node(id(SHEET)))
@@ -285,8 +285,13 @@ fn background_is_omitted_while_the_sheet_blocks_and_scope_changes_rebuild() -> T
     let shared = SharedSnapshot::default();
     let builds = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                shared.build(&surface.tree, &mut surface.renderer, Bounds::default(), 1.0);
+            entity.update(cx, |surface, cx| {
+                shared.build(
+                    surface.tree(cx),
+                    &mut surface.renderer,
+                    Bounds::default(),
+                    1.0,
+                );
                 surface.renderer.counters().a11y_builds
             })
         })
@@ -672,7 +677,7 @@ fn close_button_defers_to_alert_then_reconciles_the_remaining_sheet() -> TestRes
     let mut app = TestAppContext::single();
     let MenuWindow { entity, cx, .. } = menu_window(&mut app)?;
     let calls = record_close_button(&entity, cx);
-    let alert = entity.read_with(cx, |surface, _| surface.alert_open.clone());
+    let alert = entity.read_with(cx, |surface, cx| surface.core.read(cx).alert_open.clone());
     commit(
         cx,
         &entity,

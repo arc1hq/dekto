@@ -183,13 +183,19 @@ impl TestWindow {
         self.cx.update(|_, cx| read(entity.read(cx)))
     }
 
+    /// Runs `read` on the surface with the app, which reads its session.
+    pub(crate) fn read_with<R>(&mut self, read: impl FnOnce(&Surface, &gpui::App) -> R) -> R {
+        let entity = self.entity.clone();
+        self.cx.update(|_, cx| read(entity.read(cx), cx))
+    }
+
     /// Changes the renderer and tree directly, then notifies the view so the next frame
     /// draws the change. A parking window then settles the executor.
     pub(crate) fn update(&mut self, update: impl FnOnce(&mut Renderer, &mut Tree)) {
         let entity = self.entity.clone();
         self.cx.update(|_, cx| {
             entity.update(cx, |surface, cx| {
-                update(&mut surface.renderer, &mut surface.tree);
+                surface.lease(cx, |renderer, core, _| update(renderer, &mut core.tree));
                 cx.notify();
             });
         });
@@ -273,9 +279,9 @@ impl TestWindow {
 
     /// The value of the Stepper `node`, if it is mounted.
     pub(crate) fn stepper_value(&mut self, node: u64) -> Option<f64> {
-        self.read(|surface| {
+        self.read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .stepper_state(id(node))
                 .map(dekto_core::StepperState::value)
         })
@@ -287,7 +293,7 @@ impl TestWindow {
         self.cx.update(|window, cx| {
             let surface = entity.read(cx);
             surface.renderer.accessibility_update(
-                &surface.tree,
+                surface.tree(cx),
                 Bounds::default(),
                 window.scale_factor(),
             )
@@ -300,7 +306,7 @@ impl TestWindow {
         self.cx.update(|window, cx| {
             let surface = entity.read(cx);
             surface.renderer.accessibility_node(
-                &surface.tree,
+                surface.tree(cx),
                 id(target),
                 Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
                 window.scale_factor(),
@@ -314,12 +320,12 @@ impl TestWindow {
     pub(crate) fn cached_node(&mut self, target: u64) -> (accesskit::Node, u64) {
         let entity = self.entity.clone();
         self.cx.update(|window, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let shared = SharedSnapshot::default();
                 let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
                 for _ in 0..2 {
                     shared.build(
-                        &surface.tree,
+                        surface.tree(cx),
                         &mut surface.renderer,
                         viewport,
                         window.scale_factor(),

@@ -208,9 +208,9 @@ impl Window {
 
     fn set_value(&mut self, node: u64, value: f64) -> TestResult {
         let revision = self
-            .read(|surface| {
+            .read_with(|surface, cx| {
                 surface
-                    .tree
+                    .tree(cx)
                     .stepper_state(id(node))
                     .map(dekto_core::StepperState::revision)
             })
@@ -521,9 +521,9 @@ fn pending_digits_paint_raw_and_an_empty_buffer_paints_a_blank_selected_segment(
     assert!(segments.day.size.width > px(0.0));
     assert_eq!(window.fills(colors.content_active), [segments.day]);
     // The stored value never changed.
-    let stored = window.read(|surface| {
+    let stored = window.read_with(|surface, cx| {
         surface
-            .tree
+            .tree(cx)
             .stepper_state(id(DATE))
             .map(dekto_core::StepperState::value)
     });
@@ -567,8 +567,11 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     assert!(clip.contains(&face.origin));
     // The pointer's arrows are N4's hit area: from 3.5 pt left of the face to the
     // leaf's right edge, full height, split at the face's middle.
-    let geometry =
-        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
+    let geometry = window.read_with(|surface, cx| {
+        surface
+            .renderer
+            .stepper_geometry(surface.tree(cx), id(DATE))
+    });
     let hit = bounds(
         f32::from(face.origin.x) - 3.5,
         10.0,
@@ -591,8 +594,11 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     assert!(window.fills(LIGHT.face).is_empty());
     assert!(window.paths().is_empty());
     assert_eq!(window.row()?.text, "11/15/2026");
-    let geometry =
-        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(OTHER)));
+    let geometry = window.read_with(|surface, cx| {
+        surface
+            .renderer
+            .stepper_geometry(surface.tree(cx), id(OTHER))
+    });
     assert!(geometry.is_none());
     // The destroyed leaf's state went with it.
     assert_eq!(window.read(|surface| surface.renderer.date_leaves()), 1);
@@ -632,8 +638,11 @@ fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestRe
     assert!(near(chevrons.size.width, 7.5), "{chevrons:?}");
     assert!(face.contains(&chevrons.center()), "{chevrons:?}");
     // The hit area is the small `NSStepper`'s 17 pt frame: 2 pt left of the face.
-    let geometry =
-        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
+    let geometry = window.read_with(|surface, cx| {
+        surface
+            .renderer
+            .stepper_geometry(surface.tree(cx), id(DATE))
+    });
     let hit = bounds(f32::from(face.origin.x) - 2.0, 10.0, 17.0, 22.0);
     assert_eq!(geometry, Some((hit, face.center().y)));
     // C4-3: the bezel runs the leaf's full 22 pt, 3 pt above and below the face, with
@@ -1101,8 +1110,11 @@ fn patching_arrows_on_a_mounted_field_resizes_and_repaints_it() -> TestResult {
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, field, 21.0)));
     assert!(window.fills(LIGHT.face).is_empty());
     assert!(window.paths().is_empty());
-    let geometry =
-        window.read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)));
+    let geometry = window.read_with(|surface, cx| {
+        surface
+            .renderer
+            .stepper_geometry(surface.tree(cx), id(DATE))
+    });
     assert!(geometry.is_none());
     window.commit(vec![arrows_patch(true)])?;
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 103.0, 26.0)));
@@ -1158,9 +1170,9 @@ fn only_a_press_on_the_arrow_face_steps_the_value() -> TestResult {
         vec![(DATE, date_props(value, true, Style::default()))],
     )?;
     let stored = |window: &mut Window| {
-        window.read(|surface| {
+        window.read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .stepper_state(id(DATE))
                 .map(dekto_core::StepperState::value)
         })

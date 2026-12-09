@@ -484,7 +484,7 @@ fn twenty_thousand_rows_publish_only_the_rows_in_view() -> TestResult {
             let update =
                 surface
                     .renderer
-                    .accessibility_update(&surface.tree, Bounds::default(), 1.0);
+                    .accessibility_update(surface.tree(cx), Bounds::default(), 1.0);
             // Less the Window root and the host.
             update.nodes.len() - 2
         })

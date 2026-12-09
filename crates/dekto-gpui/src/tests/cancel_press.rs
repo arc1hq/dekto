@@ -369,7 +369,7 @@ fn a_slider_drag_ends_with_exactly_one_slide_end() -> TestResult {
                 .base
                 .entity
                 .read(cx)
-                .tree
+                .tree(cx)
                 .slider_state(id(SLIDER))
                 .map(dekto_core::SliderState::value)
         });
@@ -407,7 +407,7 @@ fn a_text_drag_ends_and_keeps_its_selection() -> TestResult {
                     .base
                     .entity
                     .read(cx)
-                    .tree
+                    .tree(cx)
                     .edit_state(id(INPUT))
                     .map(|state| {
                         let selection = state.selection();
@@ -435,8 +435,8 @@ fn cancelling_with_nothing_held_or_twice_changes_nothing() -> TestResult {
     harness.hover(target);
     let cancel = |harness: &mut Harness| {
         harness.base.cx.update(|_, cx| {
-            harness.base.entity.update(cx, |surface, _| {
-                surface.renderer.cancel_press(&surface.tree)
+            harness.base.entity.update(cx, |surface, cx| {
+                surface.renderer.cancel_press(surface.tree(cx))
             })
         })
     };

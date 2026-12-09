@@ -987,7 +987,9 @@ fn focus_destination_precedes_anchor_and_other_visible_rows() -> TestResult {
         entity.update(cx, |surface, cx| -> TestResult {
             surface.apply(batch(tiny_measured_rows(1000, 1.0)?), cx)?;
             surface.renderer.estimate_list(id(LIST), 1.0);
-            surface.renderer.budget_focus(&surface.tree, id(FIRST + 90));
+            surface
+                .renderer
+                .budget_focus(surface.tree(cx), id(FIRST + 90));
             cx.notify();
             Ok(())
         })
@@ -1011,14 +1013,14 @@ fn microscopic_placeholders_have_no_press_targets_and_zero_runs_seek_to_the_end(
     assert_eq!(work.admitted, 512);
     assert!(painted(cx, &entity, id(FIRST + 1000)).is_none());
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let position = point(px(50.0), px(10.0));
-            surface.renderer.press(&surface.tree, position);
+            surface.renderer.press(surface.tree(cx), position);
             assert!(surface.renderer.pressed().is_empty());
             assert!(
                 surface
                     .renderer
-                    .release(&surface.tree, position, true)
+                    .release(surface.tree(cx), position, true)
                     .target
                     .is_none()
             );
@@ -1100,14 +1102,14 @@ fn stale_children_become_placeholders_until_the_new_signature_is_ready() -> Test
     );
     assert!(painted(cx, &entity, id(FIRST + 90)).is_none());
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let position = point(px(50.0), px(90.5));
-            surface.renderer.press(&surface.tree, position);
+            surface.renderer.press(surface.tree(cx), position);
             assert!(surface.renderer.pressed().is_empty());
             assert!(
                 surface
                     .renderer
-                    .release(&surface.tree, position, true)
+                    .release(surface.tree(cx), position, true)
                     .target
                     .is_none()
             );

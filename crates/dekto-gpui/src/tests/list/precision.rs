@@ -13,7 +13,7 @@ fn check_accessibility_bounds(
         .update(|window, cx| {
             let surface = entity.read(cx);
             surface.renderer.accessibility_bounds(
-                &surface.tree,
+                surface.tree(cx),
                 target,
                 Bounds {
                     origin: point(px(0.0), px(0.0)),

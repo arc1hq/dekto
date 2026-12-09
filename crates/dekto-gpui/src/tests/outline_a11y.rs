@@ -196,7 +196,7 @@ fn update(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> accesskit::Tr
     cx.update(|window, cx| {
         let surface = entity.read(cx);
         surface.renderer.accessibility_update(
-            &surface.tree,
+            surface.tree(cx),
             Bounds::default(),
             window.scale_factor(),
         )
@@ -403,10 +403,10 @@ fn publication_stays_bounded_by_the_list_window() -> TestResult {
 fn the_focused_outline_publishes_its_cursor_tree_item_as_active_descendant() -> TestResult {
     with_list(WINDOWED, |cx, entity, _| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 surface
                     .renderer
-                    .change_focus(&surface.tree, Some(id(LIST)), true);
+                    .change_focus(surface.tree(cx), Some(id(LIST)), true);
             });
         });
         commit(
@@ -632,7 +632,7 @@ fn only_branches_listen_for_expand_and_collapse() -> TestResult {
     with_list(WINDOWED, |cx, entity, _| {
         let targets = cx.update(|_, cx| {
             let surface = entity.read(cx);
-            Snapshot::build(&surface.tree, &surface.renderer, Bounds::default(), 1.0)
+            Snapshot::build(surface.tree(cx), &surface.renderer, Bounds::default(), 1.0)
                 .publish(|target| accesskit::NodeId(target.get()))
                 .targets
         });

@@ -20,7 +20,7 @@ fn check(harness: &mut Harness, builds: usize) {
             .key
             .expect("published cache key");
         Snapshot::build(
-            &surface.tree,
+            surface.tree(cx),
             &surface.renderer,
             key.bounds,
             f32::from_bits(key.scale),
@@ -200,46 +200,44 @@ fn cache_reuses_across_frame_handoffs_and_invalidates_all_native_inputs() -> Tes
     harness.redraw();
     check(&mut harness, 0);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            assert!(
-                surface
-                    .renderer
-                    .pointer_moved(&surface.tree, gpui::point(gpui::px(10.0), gpui::px(10.0)))
-            );
+        harness.view.update(cx, |surface, cx| {
+            assert!(surface.renderer.pointer_moved(
+                surface.tree(cx),
+                gpui::point(gpui::px(10.0), gpui::px(10.0))
+            ));
         });
     });
     harness.redraw();
     check(&mut harness, 1);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            assert!(
-                surface
-                    .renderer
-                    .press(&surface.tree, gpui::point(gpui::px(10.0), gpui::px(10.0)))
-            );
+        harness.view.update(cx, |surface, cx| {
+            assert!(surface.renderer.press(
+                surface.tree(cx),
+                gpui::point(gpui::px(10.0), gpui::px(10.0))
+            ));
         });
     });
     harness.redraw();
     check(&mut harness, 1);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
+        harness.view.update(cx, |surface, cx| {
             surface.renderer.release(
-                &surface.tree,
+                surface.tree(cx),
                 gpui::point(gpui::px(10.0), gpui::px(10.0)),
                 true,
             );
             surface
                 .renderer
-                .change_focus(&surface.tree, Some(overlay), true);
+                .change_focus(surface.tree(cx), Some(overlay), true);
         });
     });
     harness.redraw();
     check(&mut harness, 1);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
+        harness.view.update(cx, |surface, cx| {
             surface
                 .renderer
-                .change_focus(&surface.tree, Some(input), true);
+                .change_focus(surface.tree(cx), Some(input), true);
         });
     });
     harness.redraw();
@@ -247,14 +245,16 @@ fn cache_reuses_across_frame_handoffs_and_invalidates_all_native_inputs() -> Tes
     // Native edits do not advance the committed tree revision or require a
     // subscriber. The focused edit revision must invalidate independently.
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            surface.tree.edit_input(
-                input,
-                dekto_core::editing::EditCommand::Replace {
-                    range: None,
-                    text: "new value",
-                },
-            )
+        harness.view.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.tree.edit_input(
+                    input,
+                    dekto_core::editing::EditCommand::Replace {
+                        range: None,
+                        text: "new value",
+                    },
+                )
+            })
         })
     })?;
     harness.redraw();
@@ -382,46 +382,56 @@ fn cached_snapshots_carry_the_value_after_a_drag_a_key_and_an_action() -> TestRe
     assert_eq!(published_value(&harness, slider), Some(0.0));
     // The thumb centre travels from x 10 to x 190: x 100 is 50, x 150 snaps to 80.
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            assert!(renderer.press_slider(tree, gpui::point(gpui::px(100.0), gpui::px(10.0))));
+        harness.view.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                assert!(renderer.press_slider(tree, gpui::point(gpui::px(100.0), gpui::px(10.0))));
+            });
         });
     });
     check_value(&mut harness, slider, 50.0);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            assert!(renderer.drag_slider(tree, gpui::point(gpui::px(150.0), gpui::px(10.0))));
-            renderer.end_slider_drag(tree);
+        harness.view.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                assert!(renderer.drag_slider(tree, gpui::point(gpui::px(150.0), gpui::px(10.0))));
+                renderer.end_slider_drag(tree);
+            });
         });
     });
     check_value(&mut harness, slider, 80.0);
     // Focus is in the cache key, so moving it rebuilds once; the key then only
     // refreshes the value.
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            renderer.change_focus(tree, Some(slider), true);
+        harness.view.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                renderer.change_focus(tree, Some(slider), true);
+            });
         });
     });
     harness.redraw();
     check(&mut harness, 1);
     check(&mut harness, 1);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            assert!(renderer.slider_key(tree, "right", dekto_core::Modifiers::default()));
+        harness.view.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                assert!(renderer.slider_key(tree, "right", dekto_core::Modifiers::default()));
+            });
         });
     });
     check_value(&mut harness, slider, 90.0);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            assert!(renderer.accessibility_action(
-                tree,
-                slider,
-                actions::AccessibilityAction::SetValue(21.0),
-            ));
+        harness.view.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                assert!(renderer.accessibility_action(
+                    tree,
+                    slider,
+                    actions::AccessibilityAction::SetValue(21.0),
+                ));
+            });
         });
     });
     check_value(&mut harness, slider, 20.0);
@@ -527,7 +537,7 @@ fn assert_row_is_estimated(harness: &Harness, row: u64) {
         let rows =
             surface
                 .renderer
-                .accessible_rows(&surface.tree, slot, Some(id(SLIDER_ROW + 900)));
+                .accessible_rows(surface.tree(cx), slot, Some(id(SLIDER_ROW + 900)));
         let published = rows
             .rows
             .iter()
@@ -567,8 +577,10 @@ fn check_estimated_slider(nested: bool, disabled: bool) -> TestResult {
     let events = Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = Rc::clone(&events);
     harness.context.update(|_, cx| {
-        harness.view.update(cx, |surface, _| {
-            surface.event = Rc::new(move |event| recorded.borrow_mut().push(event));
+        harness.view.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.event = Rc::new(move |event| recorded.borrow_mut().push(event));
+            });
         });
     });
     harness.apply(estimated_slider_fixture(nested, disabled)?)?;
@@ -736,23 +748,25 @@ fn a_cached_snapshot_whose_slider_is_gone_is_not_refreshed_in_place() -> TestRes
     check(&mut harness, 1);
     check(&mut harness, 0);
     harness.context.update(|_, cx| -> TestResult {
-        harness.view.update(cx, |surface, _| -> TestResult {
-            let Surface { tree, renderer, .. } = surface;
-            let Some(snapshot) = renderer.a11y_cache.snapshot.as_ref() else {
-                unreachable!("published snapshot is cached");
-            };
-            assert!(snapshot.native_values_live(tree));
-            // Straight to core, bypassing the renderer: the guard must not rely
-            // on a commit having invalidated the cache key.
-            tree.apply(batch(vec![
-                Op::Remove {
-                    parent: id(0),
-                    child: slider,
-                },
-                Op::Destroy { id: slider },
-            ]))?;
-            assert!(!snapshot.native_values_live(tree));
-            Ok(())
+        harness.view.update(cx, |surface, cx| -> TestResult {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                let Some(snapshot) = renderer.a11y_cache.snapshot.as_ref() else {
+                    unreachable!("published snapshot is cached");
+                };
+                assert!(snapshot.native_values_live(tree));
+                // Straight to core, bypassing the renderer: the guard must not rely
+                // on a commit having invalidated the cache key.
+                tree.apply(batch(vec![
+                    Op::Remove {
+                        parent: id(0),
+                        child: slider,
+                    },
+                    Op::Destroy { id: slider },
+                ]))?;
+                assert!(!snapshot.native_values_live(tree));
+                Ok(())
+            })
         })
     })?;
     Ok(())

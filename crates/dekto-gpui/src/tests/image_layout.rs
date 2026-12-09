@@ -62,21 +62,20 @@ fn parent(width: f64, height: f64) -> Op {
 
 fn harness(app: &mut TestAppContext) -> (gpui::Entity<Surface>, &mut gpui::VisualTestContext) {
     app.add_active_window_view(|window, cx| {
-        let mut surface = surface(Rc::new(|_| {}), window, cx);
-        surface.controlled_images = Some(Vec::new());
+        let surface = surface(Rc::new(|_| {}), window, cx);
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
         surface
     })
 }
 
 fn jobs(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> Vec<Job> {
     cx.update(|_, cx| {
-        view.update(cx, |surface, _| {
-            std::mem::take(
-                surface
-                    .controlled_images
-                    .as_mut()
-                    .expect("controlled loader"),
-            )
+        view.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                std::mem::take(core.controlled_images.as_mut().expect("controlled loader"))
+            })
         })
     })
 }
@@ -152,7 +151,7 @@ fn logical(width: f32, height: f32) -> gpui::Size<gpui::Pixels> {
 }
 
 fn revision(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> u64 {
-    cx.update(|_, cx| view.read(cx).tree.revision())
+    cx.update(|_, cx| view.read(cx).tree(cx).revision())
 }
 
 #[test]

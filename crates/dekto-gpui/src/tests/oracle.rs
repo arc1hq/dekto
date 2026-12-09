@@ -548,7 +548,7 @@ impl Oracle {
     /// Every node of the retained renderer's tree.
     fn ids(&mut self) -> Vec<NodeId> {
         let (cx, view) = &mut self.retained;
-        cx.update(|_, cx| view.read(cx).tree.nodes().map(NodeRef::id).collect())
+        cx.update(|_, cx| view.read(cx).tree(cx).nodes().map(NodeRef::id).collect())
     }
 
     /// `escaped_ink` of the paragraphs the retained renderer painted, which
@@ -624,6 +624,6 @@ impl Oracle {
 
     pub(super) fn tree<R>(&mut self, read: impl FnOnce(&Tree) -> R) -> R {
         let (cx, view) = &mut self.retained;
-        cx.update(|_, cx| read(&view.read(cx).tree))
+        cx.update(|_, cx| read(view.read(cx).tree(cx)))
     }
 }

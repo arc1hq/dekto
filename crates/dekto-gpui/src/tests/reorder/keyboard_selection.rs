@@ -31,8 +31,8 @@ fn open(
 
 fn focus(window: &mut Window, target: u64) {
     window.base.cx.update(|_, cx| {
-        window.base.entity.update(cx, |surface, _| {
-            surface.renderer.budget_focus(&surface.tree, id(target));
+        window.base.entity.update(cx, |surface, cx| {
+            surface.renderer.budget_focus(surface.tree(cx), id(target));
             surface.renderer.focus_events();
         });
     });
@@ -41,24 +41,26 @@ fn focus(window: &mut Window, target: u64) {
 fn key(window: &mut Window, name: &str, modifiers: Modifiers, repeat: bool) -> bool {
     window.base.cx.update(|_, cx| {
         window.base.entity.update(cx, |surface, cx| {
-            let consumed = surface.renderer.key_with_character(
-                &mut surface.tree,
-                &gpui::Keystroke {
-                    key: name.to_owned(),
-                    ..gpui::Keystroke::default()
-                },
-                dekto_core::Modifiers {
-                    shift: modifiers.shift,
-                    platform: modifiers.platform,
-                    alt: modifiers.alt,
-                    control: modifiers.control,
-                    function: modifiers.function,
-                },
-                true,
-                repeat,
-            );
+            let consumed = surface.lease(cx, |renderer, core, _| {
+                renderer.key_with_character(
+                    &mut core.tree,
+                    &gpui::Keystroke {
+                        key: name.to_owned(),
+                        ..gpui::Keystroke::default()
+                    },
+                    dekto_core::Modifiers {
+                        shift: modifiers.shift,
+                        platform: modifiers.platform,
+                        alt: modifiers.alt,
+                        control: modifiers.control,
+                        function: modifiers.function,
+                    },
+                    true,
+                    repeat,
+                )
+            });
             for event in surface.renderer.focus_events() {
-                (surface.event)(event);
+                (surface.core.read(cx).event)(event);
             }
             cx.notify();
             consumed
@@ -67,9 +69,9 @@ fn key(window: &mut Window, name: &str, modifiers: Modifiers, repeat: bool) -> b
 }
 
 fn state(window: &mut Window) -> (Vec<SelectionRange>, Option<u32>, Option<u32>) {
-    window.read(|surface| {
+    window.read_with(|surface, cx| {
         let selection = surface
-            .tree
+            .tree(cx)
             .list_selection(id(LIST))
             .expect("test selection");
         (

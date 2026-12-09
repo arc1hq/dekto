@@ -524,7 +524,7 @@ fn a_text_cell_flips_its_text_colour_and_fill_with_emphasis() -> TestResult {
         harness.base.cx.update(|_, cx| {
             let surface = harness.base.entity.read(cx);
             let paragraph = crate::paragraph::styled(
-                surface.tree.get(id(CELL + 1)).expect("test paragraph"),
+                surface.tree(cx).get(id(CELL + 1)).expect("test paragraph"),
                 crate::selection_colors::TextInks::LIGHT.label,
                 |node| surface.renderer.interaction.activity(node),
             );

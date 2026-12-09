@@ -548,9 +548,11 @@ fn assert_inert(
     let list = offset_y(cx, entity, LIST);
     for action in [Click, Focus, ScrollIntoView, Blur] {
         let inert = cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                let Surface { tree, renderer, .. } = surface;
-                !renderer.accessibility_action(tree, id(node), action)
+            entity.update(cx, |surface, cx| {
+                surface.lease(cx, |renderer, core, _| {
+                    let tree = &mut core.tree;
+                    !renderer.accessibility_action(tree, id(node), action)
+                })
             })
         });
         assert!(inert, "{case}: {action:?} acted");
@@ -865,7 +867,7 @@ fn advertised_actions_follow_press_text_input_focus_and_scroll_ancestry() -> Tes
             let surface = entity.read(cx);
             let published = surface
                 .renderer
-                .accessibility_node(&surface.tree, id(node), Bounds::default(), 1.0)
+                .accessibility_node(surface.tree(cx), id(node), Bounds::default(), 1.0)
                 .unwrap_or_else(|| unreachable!("node {node} is published"));
             [
                 Action::Click,
@@ -949,7 +951,7 @@ fn consumer_with_host_focus(
     let update = cx.update(|window, cx| {
         let surface = entity.read(cx);
         surface.renderer.accessibility_update(
-            &surface.tree,
+            surface.tree(cx),
             Bounds::default(),
             window.scale_factor(),
         )

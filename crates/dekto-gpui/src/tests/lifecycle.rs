@@ -102,8 +102,10 @@ fn successful_destruction_retires_only_existing_channel_owners() -> TestResult {
     let retired = Rc::new(RefCell::new(Vec::new()));
     let observed = retired.clone();
     let (view, cx) = cx.add_active_window_view(move |window, cx| {
-        let mut surface = surface(Rc::new(|_| {}), window, cx);
-        surface.retired = Box::new(move |nodes| observed.borrow_mut().push(nodes.to_vec()));
+        let surface = surface(Rc::new(|_| {}), window, cx);
+        surface.core.update(cx, |core, _| {
+            core.retired = Box::new(move |nodes| observed.borrow_mut().push(nodes.to_vec()));
+        });
         surface
     });
     commit(
@@ -151,7 +153,7 @@ fn successful_destruction_retires_only_existing_channel_owners() -> TestResult {
         .is_err()
     );
     assert_eq!(*retired.borrow(), [vec![id(65537)]]);
-    assert!(cx.update(|_, cx| view.read(cx).tree.get(id(65538)).is_some()));
+    assert!(cx.update(|_, cx| view.read(cx).tree(cx).get(id(65538)).is_some()));
     commit(cx, &view, vec![Op::Destroy { id: id(65538) }])?;
     assert_eq!(retired.borrow().len(), 1, "frozen surfaces cannot retire");
     Ok(())

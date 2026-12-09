@@ -130,7 +130,9 @@ impl Sessions {
     pub fn inspect<R>(&mut self, read: impl FnOnce(&Tree) -> R) -> Option<R> {
         self.process
             .window
-            .update(&mut self.context.cx, |surface, _, _| read(&surface.tree))
+            .update(&mut self.context.cx, |surface, _, cx| {
+                read(surface.tree(cx))
+            })
             .ok()
     }
 

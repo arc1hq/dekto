@@ -134,9 +134,9 @@ impl Harness {
 
     fn head(&mut self) -> TestResult<usize> {
         Ok(self
-            .read(|surface| {
+            .read_with(|surface, cx| {
                 surface
-                    .tree
+                    .tree(cx)
                     .edit_state(id(INPUT))
                     .map(|edit| edit.selection().head.0)
             })
@@ -150,7 +150,7 @@ impl Harness {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Surface>,
     ) -> Option<Bounds<Pixels>> {
-        let head = surface.tree.edit_state(id(INPUT)).map(|edit| {
+        let head = surface.tree(cx).edit_state(id(INPUT)).map(|edit| {
             edit.text()
                 .get(..edit.selection().head.0)
                 .map_or(0, |before| before.encode_utf16().count())
@@ -201,16 +201,18 @@ impl Harness {
         self.cx.update(|_, cx| {
             entity.update(cx, |surface, cx| {
                 let length = surface
-                    .tree
+                    .tree(cx)
                     .edit_state(id(INPUT))
                     .map_or(0, |edit| edit.text().encode_utf16().count());
-                surface.tree.edit_input(
-                    id(INPUT),
-                    EditCommand::Replace {
-                        range: Some(Utf16Offset(0)..Utf16Offset(length)),
-                        text,
-                    },
-                )?;
+                surface.core.update(cx, |core, _| {
+                    core.tree.edit_input(
+                        id(INPUT),
+                        EditCommand::Replace {
+                            range: Some(Utf16Offset(0)..Utf16Offset(length)),
+                            text,
+                        },
+                    )
+                })?;
                 cx.notify();
                 Ok::<_, dekto_core::editing::InputEditError>(())
             })

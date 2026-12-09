@@ -90,7 +90,7 @@ fn snapshot(
     cx.update(|window, cx| {
         let surface = entity.read(cx);
         surface.renderer.accessibility_update(
-            &surface.tree,
+            surface.tree(cx),
             Bounds::default(),
             window.scale_factor(),
         )
@@ -331,10 +331,10 @@ fn windowed_accessibility_far_focused_mounted_row_survives_placeholder_viewport(
 
 fn cache_frame(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> u64 {
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let before = surface.renderer.counters().a11y_builds;
             crate::retained::a11y::SharedSnapshot::default().build(
-                &surface.tree,
+                surface.tree(cx),
                 &mut surface.renderer,
                 Bounds::default(),
                 1.0,
@@ -374,12 +374,14 @@ fn windowed_accessibility_stale_or_hidden_placeholder_requests_are_noops() -> Te
     commit(cx, &entity, vec![declaration(1_000_000, 1, 100, 1, &[])])?;
     let request = |cx: &mut gpui::VisualTestContext, target| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                surface.renderer.accessibility_action(
-                    &mut surface.tree,
-                    target,
-                    AccessibilityAction::ScrollIntoView,
-                )
+            entity.update(cx, |surface, cx| {
+                surface.lease(cx, |renderer, core, _| {
+                    renderer.accessibility_action(
+                        &mut core.tree,
+                        target,
+                        AccessibilityAction::ScrollIntoView,
+                    )
+                })
             })
         })
     };

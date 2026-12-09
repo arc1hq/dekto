@@ -199,13 +199,15 @@ impl Harness {
         self.cx.update(|_, cx| {
             entity.update(cx, |surface, cx| {
                 cx.notify();
-                surface.tree.set_selection(
-                    id(node),
-                    Selection {
-                        anchor: ByteOffset(anchor),
-                        head: ByteOffset(head),
-                    },
-                )
+                surface.core.update(cx, |core, _| {
+                    core.tree.set_selection(
+                        id(node),
+                        Selection {
+                            anchor: ByteOffset(anchor),
+                            head: ByteOffset(head),
+                        },
+                    )
+                })
             })
         })?;
         self.redraw();
@@ -253,9 +255,9 @@ impl Harness {
     }
 
     fn edit(&mut self, node: u64) -> Result<(Selection, u64), Box<dyn Error>> {
-        self.read(|surface| {
+        self.read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .edit_state(id(node))
                 .map(|edit| (edit.selection(), edit.revision()))
         })

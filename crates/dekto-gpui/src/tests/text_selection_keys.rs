@@ -145,7 +145,7 @@ impl Harness {
     }
 
     fn focused_input(&mut self) -> Option<NodeId> {
-        self.read(|surface| surface.renderer.focused_input(&surface.tree))
+        self.read_with(|surface, cx| surface.renderer.focused_input(surface.tree(cx)))
     }
 
     /// Whether each Edit item is available, asked as `AppKit`'s validation asks.
@@ -385,10 +385,16 @@ fn an_alert_sheet_withdraws_the_text_selection_items() -> TestResult {
     let mut app = TestAppContext::single();
     let mut harness = Harness::new(&mut app)?;
     let range = harness.select_partial()?;
-    let gate = harness
-        .base
-        .cx
-        .update(|_, cx| harness.base.entity.read(cx).alert_open.clone());
+    let gate = harness.base.cx.update(|_, cx| {
+        harness
+            .base
+            .entity
+            .read(cx)
+            .core
+            .read(cx)
+            .alert_open
+            .clone()
+    });
     let redraw = |harness: &mut Harness| {
         harness.cx.update(|window, _| window.refresh());
         harness.cx.run_until_parked();

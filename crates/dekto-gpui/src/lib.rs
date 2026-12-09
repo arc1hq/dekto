@@ -80,6 +80,7 @@ mod retained;
 mod scroller;
 mod selection_colors;
 mod session;
+mod session_core;
 mod stopped;
 mod style;
 mod transport;

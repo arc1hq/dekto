@@ -100,8 +100,8 @@ fn fifo_write_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
     assert_eq!(results.try_recv(), Ok((Ok(ClipboardResult::Written), 2)));
     cx.read(|cx| {
         let surface = view.read(cx);
-        assert!(surface.alert_open.get());
-        assert_eq!(surface.tree.revision(), 2);
+        assert!(surface.core.read(cx).alert_open.get());
+        assert_eq!(surface.tree(cx).revision(), 2);
         assert_eq!(cx.read_from_clipboard().unwrap().entries().len(), 1);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text(),

@@ -339,9 +339,9 @@ fn slider_drags_are_untouched_and_a_file_drag_moves_no_slider() -> TestResult {
         append(0, SLIDER),
     ])?;
     let value = |window: &mut Window| {
-        window.read(|surface| {
+        window.read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .slider_state(id(SLIDER))
                 .map(dekto_core::SliderState::value)
         })
@@ -375,8 +375,10 @@ fn slider_drags_are_untouched_and_a_file_drag_moves_no_slider() -> TestResult {
 fn a_policy_without_file_drops_resolves_nothing_but_still_suppresses_hover() -> TestResult {
     let mut window = Window::open(page()?)?;
     window.base.cx.update(|_, cx| {
-        window.base.entity.update(cx, |surface, _| {
-            surface.clipboard.policy.file_drops = false;
+        window.base.entity.update(cx, |surface, cx| {
+            surface
+                .core
+                .update(cx, |core, _| core.clipboard.policy.file_drops = false);
         });
     });
     let over = window.at(INNER, 150.0, 80.0)?;
@@ -592,9 +594,10 @@ fn a_move_before_the_next_frame_skips_a_target_hidden_since_the_last_one() -> Te
                 }]),
                 cx,
             )?;
-            let Surface { tree, renderer, .. } = surface;
-            renderer.file_drag_moved(tree, over, true);
-            Ok::<_, dekto_core::ApplyError>(renderer.drop_target())
+            surface
+                .renderer
+                .file_drag_moved(surface.tree(cx), over, true);
+            Ok::<_, dekto_core::ApplyError>(surface.renderer.drop_target())
         })
     })?;
     assert_eq!(target, None);
@@ -646,13 +649,13 @@ fn host_drop_and_element_release_produce_the_same_outcome_in_both_orders() -> Te
                 // ExternalPaths, before and after the host has ended Dekto's session.
                 let element_release = |surface: &mut Surface, cx: &mut gpui::Context<Surface>| {
                     if !cx.has_active_drag() {
-                        assert!(surface.release(leaf, true).0.is_none());
+                        assert!(surface.release(leaf, true, cx).0.is_none());
                     }
                 };
                 if !host_first {
                     element_release(surface, cx);
                 }
-                let (event, _) = surface.finish_file_drop(&["/private/photo.png".into()], leaf);
+                let (event, _) = surface.finish_file_drop(&["/private/photo.png".into()], leaf, cx);
                 if host_first {
                     element_release(surface, cx);
                 }

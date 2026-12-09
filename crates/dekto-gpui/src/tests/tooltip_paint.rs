@@ -493,8 +493,8 @@ fn a_text_change_reshapes_on_the_next_frame_even_at_a_reused_address() -> TestRe
             // Before any paint, make the old shaping's key match the new text exactly,
             // as if the allocator had reused the freed address: same owner, length and
             // scale, and now the same address.
-            let content =
-                super::text_of(&view.tree, id(OWNER)).ok_or("the owner keeps its tooltip text")?;
+            let content = super::text_of(view.tree(cx), id(OWNER))
+                .ok_or("the owner keeps its tooltip text")?;
             let shown = view
                 .renderer
                 .tooltip

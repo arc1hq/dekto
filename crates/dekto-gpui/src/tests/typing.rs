@@ -97,7 +97,7 @@ impl Field {
         let entity = self.entity.clone();
         self.cx.update(|_, cx| {
             let surface = entity.read(cx);
-            surface.renderer.focused_input(&surface.tree)
+            surface.renderer.focused_input(surface.tree(cx))
         })
     }
 
@@ -114,7 +114,7 @@ impl Field {
         self.cx.update(|_, cx| {
             let edit = entity
                 .read(cx)
-                .tree
+                .tree(cx)
                 .edit_state(id(INPUT))
                 .expect("the test input is live");
             let selection = edit.selection();
@@ -697,11 +697,13 @@ fn typing_and_painting_continue_while_js_consumes_nothing() -> TestResult {
     let counted = refused.clone();
     let entity = field.entity.clone();
     field.cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
-            surface.event = Rc::new(move |event| {
-                if sender.try_send(event).is_err() {
-                    counted.set(counted.get() + 1);
-                }
+        entity.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.event = Rc::new(move |event| {
+                    if sender.try_send(event).is_err() {
+                        counted.set(counted.get() + 1);
+                    }
+                });
             });
         });
     });
@@ -848,18 +850,20 @@ fn a_never_recorded_input_without_a_known_content_box_returns_none() -> TestResu
     let mut field = field(&mut app, "", |_| {})?;
     field.handler(|surface, window, cx| {
         // Rebuild renderer storage without painting, then focus through the native key path.
-        surface.renderer = crate::retained::Renderer::new(&surface.tree, id(0));
-        surface.renderer.key(
-            &mut surface.tree,
-            "tab",
-            dekto_core::Modifiers::default(),
-            true,
-            false,
-        );
+        surface.renderer = crate::retained::Renderer::new(surface.tree(cx), id(0));
+        surface.lease(cx, |renderer, core, _| {
+            renderer.key(
+                &mut core.tree,
+                "tab",
+                dekto_core::Modifiers::default(),
+                true,
+                false,
+            )
+        });
         assert_eq!(surface.renderer.input_content_bounds(id(INPUT)), None);
         assert_eq!(
             surface.renderer.input_range_bounds(
-                &surface.tree,
+                surface.tree(cx),
                 id(INPUT),
                 dekto_core::editing::Utf16Offset(0)..dekto_core::editing::Utf16Offset(0)
             ),
@@ -1181,7 +1185,7 @@ fn multiline_ime_immediate_native_composition_matches_next_paint() -> Result<(),
             cx,
         );
         let end = surface
-            .tree
+            .tree(cx)
             .edit_state(id(INPUT))
             .map(|edit| edit.text().encode_utf16().count())
             .unwrap_or_default();
@@ -1190,7 +1194,7 @@ fn multiline_ime_immediate_native_composition_matches_next_paint() -> Result<(),
     field.redraw();
     let after = field.handler(|surface, window, cx| {
         let end = surface
-            .tree
+            .tree(cx)
             .edit_state(id(INPUT))
             .map(|edit| edit.text().encode_utf16().count())
             .unwrap_or_default();

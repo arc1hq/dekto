@@ -97,7 +97,7 @@ impl Harness {
 
     fn edit<R>(&mut self, read: impl FnOnce(&editing::EditState) -> R) -> TestResult<R> {
         self.base
-            .read(|surface| surface.tree.edit_state(id(INPUT)).map(read))
+            .read_with(|surface, cx| surface.tree(cx).edit_state(id(INPUT)).map(read))
             .ok_or_else(|| "edit state".into())
     }
 

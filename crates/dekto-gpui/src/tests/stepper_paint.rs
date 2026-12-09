@@ -84,10 +84,10 @@ impl Window {
     }
 
     fn divider(&mut self, node: u64) -> Option<Pixels> {
-        self.read(|surface| {
+        self.read_with(|surface, cx| {
             surface
                 .renderer
-                .stepper_geometry(&surface.tree, id(node))
+                .stepper_geometry(surface.tree(cx), id(node))
                 .map(|(_, divider)| divider)
         })
     }
@@ -808,9 +808,9 @@ fn a_js_value_request_across_a_bound_flips_the_dim_in_its_commit() -> TestResult
         (5.0, vec![LIGHT.ink]),
     ] {
         let revision = window
-            .read(|surface| {
+            .read_with(|surface, cx| {
                 surface
-                    .tree
+                    .tree(cx)
                     .stepper_state(id(STEPPER))
                     .map(dekto_core::StepperState::revision)
             })

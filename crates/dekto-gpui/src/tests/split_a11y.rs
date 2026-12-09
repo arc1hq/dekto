@@ -2,7 +2,6 @@
 //! in the split's children, its value and range in points, and Increment, Decrement
 //! and `SetValue` moving it as a drag would without collapsing a pane.
 use super::{AccessibilityAction, SharedSnapshot, actions::ActionTarget};
-use crate::application::Surface;
 use crate::tests::fixtures::{hide, number};
 use crate::tests::id;
 use crate::tests::support::node;
@@ -163,7 +162,7 @@ impl Window {
     fn pane(&mut self, node: u64) -> Option<(f64, bool)> {
         let entity = self.entity.clone();
         self.cx.update(|_, cx| {
-            let state = entity.read(cx).tree.pane_state(id(node))?;
+            let state = entity.read(cx).tree(cx).pane_state(id(node))?;
             Some((state.size?.get(), state.collapsed))
         })
     }
@@ -396,8 +395,13 @@ fn a_value_change_refreshes_the_cached_snapshot_in_place() -> TestResult {
     let entity = window.entity.clone();
     let build = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                shared.build(&surface.tree, &mut surface.renderer, Bounds::default(), 1.0);
+            entity.update(cx, |surface, cx| {
+                shared.build(
+                    surface.tree(cx),
+                    &mut surface.renderer,
+                    Bounds::default(),
+                    1.0,
+                );
                 surface.renderer.counters().a11y_builds
             })
         })
@@ -418,13 +422,15 @@ fn a_value_change_refreshes_the_cached_snapshot_in_place() -> TestResult {
     // The renderer's action path without the frame it would request: the stored
     // sizes move, the layout has not run yet.
     let moved = window.cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            renderer.accessibility_action(
-                tree,
-                ActionTarget::divider(id(SPLIT), 0),
-                AccessibilityAction::Increment,
-            )
+        entity.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                renderer.accessibility_action(
+                    tree,
+                    ActionTarget::divider(id(SPLIT), 0),
+                    AccessibilityAction::Increment,
+                )
+            })
         })
     });
     assert!(moved);

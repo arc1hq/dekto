@@ -650,9 +650,11 @@ fn deactivation_disarms() -> TestResult {
     harness.press((100.0, 20.0));
     let entity = harness.entity.clone();
     harness.cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
-            let Surface { tree, renderer, .. } = surface;
-            renderer.window_active(tree, false);
+        entity.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                renderer.window_active(tree, false);
+            });
         });
     });
     harness.drag((120.0, 20.0));
@@ -787,9 +789,11 @@ fn the_window_moves_while_the_js_queue_is_blocked() -> TestResult {
     let (sender, _receiver) = std::sync::mpsc::sync_channel::<Event>(0);
     let entity = harness.entity.clone();
     harness.cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
-            surface.event = Rc::new(move |event| {
-                let _ = sender.try_send(event);
+        entity.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.event = Rc::new(move |event| {
+                    let _ = sender.try_send(event);
+                });
             });
         });
     });
@@ -1189,9 +1193,9 @@ fn a_claim_ends_a_drag_whose_release_never_arrived() -> TestResult {
     let mut app = TestAppContext::single();
     let mut harness = harness(&mut app, created(slider()))?;
     let value = |harness: &mut Harness| {
-        harness.read(|surface| {
+        harness.read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .slider_state(id(ITEM))
                 .map(dekto_core::SliderState::value)
         })

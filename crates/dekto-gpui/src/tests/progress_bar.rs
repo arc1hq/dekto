@@ -110,7 +110,7 @@ fn node(
         let surface = view.read(cx);
         surface
             .renderer
-            .accessibility_node(&surface.tree, id(node), Bounds::default(), 1.0)
+            .accessibility_node(surface.tree(cx), id(node), Bounds::default(), 1.0)
     })
 }
 

@@ -188,7 +188,7 @@ fn native_pointer_key_and_at_refresh_cached_values_without_tree_revision_or_rebu
     let revision = harness
         .base
         .cx
-        .update(|_, cx| harness.base.entity.read(cx).tree.revision());
+        .update(|_, cx| harness.base.entity.read(cx).tree(cx).revision());
     harness.cx.simulate_mouse_down(
         point(px(10.0), px(5.0)),
         MouseButton::Left,
@@ -220,7 +220,7 @@ fn native_pointer_key_and_at_refresh_cached_values_without_tree_revision_or_rebu
         harness
             .base
             .cx
-            .update(|_, cx| harness.base.entity.read(cx).tree.revision()),
+            .update(|_, cx| harness.base.entity.read(cx).tree(cx).revision()),
         revision
     );
     Ok(())
@@ -393,7 +393,7 @@ fn presented_bounds_match_clipped_arrow_geometry_in_scroll_and_sheet() -> TestRe
             let surface = harness.base.entity.read(cx);
             surface
                 .renderer
-                .stepper_geometry(&surface.tree, id(STEPPER))
+                .stepper_geometry(surface.tree(cx), id(STEPPER))
                 .map(|(bounds, _)| {
                     let scale = f64::from(window.scale_factor());
                     let x = f64::from(f32::from(bounds.origin.x)) * scale;
@@ -545,11 +545,18 @@ fn prepaint_snapshot_uses_current_layout_after_a_size_patch() -> TestResult {
                     cx,
                 )?;
                 let viewport = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
-                surface.renderer.layout(&mut surface.tree, viewport, window);
+                surface.lease(cx, |renderer, core, _| {
+                    renderer.layout(&mut core.tree, viewport, window);
+                });
                 // The host builds in prepaint, before this frame replaces painted boxes.
                 surface
                     .renderer
-                    .accessibility_node(&surface.tree, id(STEPPER), viewport, window.scale_factor())
+                    .accessibility_node(
+                        surface.tree(cx),
+                        id(STEPPER),
+                        viewport,
+                        window.scale_factor(),
+                    )
                     .ok_or_else(|| "prepaint stepper".into())
             })
     })?;

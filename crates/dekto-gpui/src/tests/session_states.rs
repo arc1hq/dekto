@@ -171,7 +171,7 @@ fn failed_batch(stage: &mut Stage) -> Setup {
             .count()
     };
     assert_eq!(failed(stage), 1);
-    assert!(stage.read(|surface| surface.failed));
+    assert!(stage.read_with(|surface, cx| surface.core.read(cx).failed));
     settled_then(move |stage| assert_eq!(failed(stage), 1))
 }
 
@@ -198,7 +198,7 @@ fn open_alert(stage: &mut Stage) -> Setup {
         .alert_blocking(alert())
         .expect("open transport");
     stage.park();
-    assert!(stage.read(|surface| surface.alert_open.get()));
+    assert!(stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
     let ended = stage.shared.log.borrow().len();
     let applied = stage.shared.close_button.borrow().len();
     settled_then(move |stage| {
@@ -214,7 +214,7 @@ fn open_alert(stage: &mut Stage) -> Setup {
             assert!(answer.try_send(0).is_err());
         }
         stage.park();
-        assert!(!stage.read(|surface| surface.alert_open.get()));
+        assert!(!stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
         assert_eq!(stage.shared.close_button.borrow().last(), Some(&true));
     })
 }
@@ -232,7 +232,7 @@ fn about_with_a_deferred_alert(stage: &mut Stage) -> Setup {
     settled_then(move |stage| {
         assert_eq!(stage.shared.log.borrow().len(), ended + 1);
         assert_eq!(stage.shared.answers.borrow().len(), prompts);
-        assert!(!stage.read(|surface| surface.alert_open.get()));
+        assert!(!stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
     })
 }
 
@@ -503,16 +503,20 @@ fn loaded_image(stage: &mut Stage) -> Setup {
 
 /// Decodes started and not finished: their results find no session.
 fn decoding_images(stage: &mut Stage) -> Setup {
-    stage.update(|surface, _, _| surface.controlled_images = Some(Vec::new()));
+    stage.update(|surface, _, cx| {
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
+    });
     let mut ops = image(NODE, ImageSource::Bundle("a.png".into()));
     ops.extend(image(OTHER, ImageSource::Bundle("b.png".into())));
     ops.extend(image(OTHER + 1, ImageSource::Bundle("waiting.png".into())));
     stage.mount(ops);
     let surface = stage.surface();
-    let jobs = stage.update(|surface, _, _| {
+    let jobs = stage.update(|surface, _, cx| {
         surface
-            .controlled_images
-            .replace(Vec::new())
+            .core
+            .update(cx, |core, _| core.controlled_images.replace(Vec::new()))
             .expect("controlled loader")
     });
     assert_eq!(jobs.len(), 2);
@@ -531,7 +535,15 @@ fn decoding_images(stage: &mut Stage) -> Setup {
                         }),
                         cx,
                     );
-                    assert_eq!(surface.controlled_images.as_ref().map(Vec::len), Some(0));
+                    assert_eq!(
+                        surface
+                            .core
+                            .read(cx)
+                            .controlled_images
+                            .as_ref()
+                            .map(Vec::len),
+                        Some(0)
+                    );
                 });
             });
         }
@@ -590,7 +602,7 @@ fn file_drag(stage: &mut Stage) -> Setup {
     let surface = stage.surface();
     let files = stage
         .cx
-        .update(|_, cx| surface.read(cx).dropped_files.clone());
+        .update(|_, cx| surface.read(cx).core.read(cx).dropped_files.clone());
     let handle = dekto_core::DroppedFileHandle::new(1).expect("first handle");
     assert!(files.read().expect("no panic").contains(handle));
     enter(stage);
@@ -826,17 +838,17 @@ fn assert_held(stage: &mut Stage, number: u32, picture: &Picture) {
     let held = stage.held().expect("the new session is held");
     stage.cx.update(|_, cx| {
         let surface = held.read(cx);
-        assert!(surface.failed);
+        assert!(surface.core.read(cx).failed);
         assert!(surface.stepper_timer.key.is_none());
         assert!(surface.date_timer.key.is_none());
         assert!(surface.modal_timer.key.is_none());
         assert!(surface.tooltip_timer.key.is_none());
         assert!(surface.indicator_timer.key.is_none());
         assert!(surface.caret_timer.key.is_none());
-        assert!(surface.menu_timer.is_none());
+        assert!(surface.core.read(cx).menu_timer.is_none());
         assert!(surface.environment.is_none());
         assert!(surface.selection_colors.is_none());
-        assert!(!surface.images.awaits_workers());
+        assert!(!surface.core.read(cx).images.awaits_workers());
         assert!(!surface.session.composing());
     });
     assert_eq!(stage.picture(), *picture);
@@ -856,9 +868,9 @@ fn assert_fresh(stage: &mut Stage, number: u32, tree: &Tree) {
             f64::from(f32::from(viewport.width)).to_bits()
         );
     }
-    stage.read(|surface| {
-        assert!(!surface.failed);
-        assert_eq!(surface.tree, *tree);
+    stage.read_with(|surface, cx| {
+        assert!(!surface.core.read(cx).failed);
+        assert_eq!(*surface.tree(cx), *tree);
         assert!(surface.renderer.pressed().is_empty());
         assert!(surface.renderer.stepper_deadline().is_none());
         assert!(surface.renderer.modal_deadline().is_none());
@@ -975,7 +987,7 @@ fn fifty_replacements_in_awkward_states_leave_nothing_behind() -> TestResult {
             before
         };
         old.assert_gone(&stage, false);
-        assert!(stage.read(|surface| surface.tree == first_tree()));
+        assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
         stage.down((10.0, 10.0));
         stage.up((10.0, 10.0));
         stage.park();

@@ -374,6 +374,12 @@ impl Stage {
         self.cx.update(|_, cx| read(surface.read(cx)))
     }
 
+    /// Runs `read` on the surface with the app, which reads its session.
+    pub(crate) fn read_with<R>(&mut self, read: impl FnOnce(&Surface, &gpui::App) -> R) -> R {
+        let surface = self.surface();
+        self.cx.update(|_, cx| read(surface.read(cx), cx))
+    }
+
     pub(crate) fn update<R>(
         &mut self,
         update: impl FnOnce(&mut Surface, &mut gpui::Window, &mut gpui::Context<Surface>) -> R,

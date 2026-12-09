@@ -209,7 +209,11 @@ impl Field {
 
     fn arrows(&mut self) -> Result<Bounds<Pixels>, Box<dyn Error>> {
         Ok(self
-            .read(|surface| surface.renderer.stepper_geometry(&surface.tree, id(DATE)))
+            .read_with(|surface, cx| {
+                surface
+                    .renderer
+                    .stepper_geometry(surface.tree(cx), id(DATE))
+            })
             .ok_or("arrow geometry")?
             .0)
     }
@@ -720,9 +724,9 @@ fn a_controlled_replacement_drops_the_buffer_without_committing() -> TestResult 
     let mut field = Field::focused(&mut app, controlled(nov_15()))?;
     field.keys(&["1"]);
     let revision = field
-        .read(|surface| {
+        .read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .stepper_state(id(DATE))
                 .map(dekto_core::StepperState::revision)
         })

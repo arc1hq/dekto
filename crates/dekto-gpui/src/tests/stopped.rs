@@ -142,7 +142,7 @@ fn only_a_stopped_app_s_surface_hands_the_notice_to_its_accessibility_publicatio
     let mut app = TestAppContext::single();
     let mut window = TestWindow::new(&mut app, filled())?;
     let handed =
-        |window: &mut TestWindow| window.handler(|surface, _, _| surface.stop_announcement());
+        |window: &mut TestWindow| window.handler(|surface, _, cx| surface.stop_announcement(cx));
     assert!(
         handed(&mut window).is_none(),
         "a running app publishes no notice"

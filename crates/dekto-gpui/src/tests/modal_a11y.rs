@@ -19,7 +19,7 @@ fn consumer(
     let update = cx.update(|window, cx| {
         let surface = entity.read(cx);
         surface.renderer.accessibility_update(
-            &surface.tree,
+            surface.tree(cx),
             Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
             window.scale_factor(),
         )
@@ -197,8 +197,13 @@ fn empty_modal_scope_changes_invalidate_cached_snapshots_without_focus_change() 
     let shared = SharedSnapshot::default();
     let build = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                shared.build(&surface.tree, &mut surface.renderer, Bounds::default(), 1.0);
+            entity.update(cx, |surface, cx| {
+                shared.build(
+                    surface.tree(cx),
+                    &mut surface.renderer,
+                    Bounds::default(),
+                    1.0,
+                );
                 surface.renderer.counters().a11y_builds
             })
         })
@@ -333,13 +338,15 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
         vec![view(MODAL, modal(true)), append(0, MODAL)],
     )?;
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let before = surface.renderer.logical_scroll_offset(id(PAGE));
-            assert!(!surface.renderer.accessibility_action(
-                &mut surface.tree,
-                ActionTarget::placeholder(id(PAGE), 90),
-                AccessibilityAction::ScrollIntoView
-            ));
+            assert!(!surface.lease(cx, |renderer, core, _| {
+                renderer.accessibility_action(
+                    &mut core.tree,
+                    ActionTarget::placeholder(id(PAGE), 90),
+                    AccessibilityAction::ScrollIntoView,
+                )
+            }));
             assert_eq!(surface.renderer.logical_scroll_offset(id(PAGE)), before);
         });
     });

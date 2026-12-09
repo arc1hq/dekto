@@ -238,7 +238,7 @@ impl Field {
     }
 
     fn revision(&mut self) -> u64 {
-        self.read(|surface| surface.tree.revision())
+        self.read_with(|surface, cx| surface.tree(cx).revision())
     }
 
     /// The field's value changes since the log was last read, as (epoch day, sync).
@@ -611,7 +611,7 @@ fn the_consumer_reads_a_text_input_with_a_plain_string_value_and_step_actions() 
     let update = field.cx.update(|window, cx| {
         let surface = view.read(cx);
         surface.renderer.accessibility_update(
-            &surface.tree,
+            surface.tree(cx),
             Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
             window.scale_factor(),
         )

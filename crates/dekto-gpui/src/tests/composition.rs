@@ -110,7 +110,7 @@ fn pair(app: &mut TestAppContext) -> Result<Pair, Box<dyn Error>> {
 
 impl Pair {
     fn focused(&mut self) -> Option<NodeId> {
-        self.read(|surface| surface.renderer.focused_input(&surface.tree))
+        self.read_with(|surface, cx| surface.renderer.focused_input(surface.tree(cx)))
     }
 
     /// The input method sets marked text over the mark (or the selection).
@@ -136,8 +136,8 @@ impl Pair {
     }
 
     fn state(&mut self, node: u64) -> Option<State> {
-        self.read(|surface| {
-            let edit = surface.tree.edit_state(id(node))?;
+        self.read_with(|surface, cx| {
+            let edit = surface.tree(cx).edit_state(id(node))?;
             let selection = edit.selection();
             Some((
                 edit.text().to_owned(),
@@ -522,9 +522,11 @@ fn marked_text_is_underlined_exactly_under_the_marked_range() -> TestResult {
     let (left, right) = pair.cx.update(|_, cx| {
         let surface = entity.read(cx);
         let caret = |offset: usize| {
-            surface
-                .renderer
-                .input_range_bounds(&surface.tree, id(A), utf16(offset)..utf16(offset))
+            surface.renderer.input_range_bounds(
+                surface.tree(cx),
+                id(A),
+                utf16(offset)..utf16(offset),
+            )
         };
         (caret(2), caret(4))
     });

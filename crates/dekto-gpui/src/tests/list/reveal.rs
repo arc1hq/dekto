@@ -57,13 +57,13 @@ fn row_hit(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, y: 
 /// Presses and releases at `y`, returning whether anything took the press.
 fn press_hits(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, y: f32) -> bool {
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let position = point(px(50.0), px(y));
-            surface.renderer.press(&surface.tree, position);
+            surface.renderer.press(surface.tree(cx), position);
             let pressed = !surface.renderer.pressed().is_empty();
             let released = surface
                 .renderer
-                .release(&surface.tree, position, true)
+                .release(surface.tree(cx), position, true)
                 .target
                 .is_some();
             pressed || released
@@ -89,7 +89,7 @@ fn pending_reveal_after(
     assert_eq!(spent.len(), 32);
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(TARGET));
+            surface.renderer.budget_focus(surface.tree(cx), id(TARGET));
             surface.renderer.queue_measurement_retry();
             surface.renderer.focus_events();
             cx.notify();
@@ -191,11 +191,13 @@ fn newer_navigation_cancels_an_obsolete_pending_reveal() -> TestResult {
                 assert!(cx.update(|_, cx| {
                     entity.update(cx, |surface, cx| {
                         cx.notify();
-                        surface.renderer.accessibility_action(
-                            &mut surface.tree,
-                            id(FIRST + 10),
-                            AccessibilityAction::ScrollIntoView,
-                        )
+                        surface.lease(cx, |renderer, core, _| {
+                            renderer.accessibility_action(
+                                &mut core.tree,
+                                id(FIRST + 10),
+                                AccessibilityAction::ScrollIntoView,
+                            )
+                        })
                     })
                 }));
                 cx.run_until_parked();
@@ -270,7 +272,9 @@ fn a_focused_row_that_turns_stale_draws_no_ring_until_it_is_ready_again() -> Tes
     estimated_commit(cx, &entity, ops, 1.0)?;
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(FIRST + 90));
+            surface
+                .renderer
+                .budget_focus(surface.tree(cx), id(FIRST + 90));
             cx.notify();
         });
     });
@@ -329,7 +333,7 @@ fn frames_until_idle(cx: &mut gpui::VisualTestContext, limit: usize) -> usize {
 fn focus_now(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, target: u64) {
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(target));
+            surface.renderer.budget_focus(surface.tree(cx), id(target));
             surface.renderer.focus_events();
             cx.notify();
         });
@@ -492,7 +496,7 @@ fn rejected_and_admission_limited_reveal_targets_settle_and_stop() -> TestResult
     );
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(FAR));
+            surface.renderer.budget_focus(surface.tree(cx), id(FAR));
             surface.renderer.queue_measurement_retry();
             surface.renderer.focus_events();
             cx.notify();
@@ -586,7 +590,7 @@ fn nested_pending_reveals_converge_within_the_shared_budget() -> TestResult {
                 for &list in &lists {
                     surface.renderer.estimate_list(id(list), 50.0);
                 }
-                surface.renderer.budget_focus(&surface.tree, id(target));
+                surface.renderer.budget_focus(surface.tree(cx), id(target));
                 surface.renderer.focus_events();
                 cx.notify();
                 Ok(())
@@ -775,25 +779,31 @@ fn navigate(
                             .scroll(point(px(50.0), px(50.0)), point(px(0.0), px(800.0)))
                     ),
                     Navigation::Tab => {
-                        surface.renderer.key(
-                            &mut surface.tree,
-                            "tab",
-                            dekto_core::Modifiers::default(),
-                            true,
-                            false,
-                        );
+                        surface.lease(cx, |renderer, core, _| {
+                            renderer.key(
+                                &mut core.tree,
+                                "tab",
+                                dekto_core::Modifiers::default(),
+                                true,
+                                false,
+                            )
+                        });
                     }
-                    Navigation::ScrollIntoView => assert!(surface.renderer.accessibility_action(
-                        &mut surface.tree,
-                        id(FIRST + 10),
-                        AccessibilityAction::ScrollIntoView,
-                    )),
+                    Navigation::ScrollIntoView => {
+                        assert!(surface.lease(cx, |renderer, core, _| {
+                            renderer.accessibility_action(
+                                &mut core.tree,
+                                id(FIRST + 10),
+                                AccessibilityAction::ScrollIntoView,
+                            )
+                        }));
+                    }
                     Navigation::Press => {
                         // The placeholder takes no press; pressing nothing clears focus.
                         let position = point(px(50.0), px(99.0));
-                        surface.renderer.press(&surface.tree, position);
+                        surface.renderer.press(surface.tree(cx), position);
                         assert!(surface.renderer.pressed().is_empty());
-                        surface.renderer.release(&surface.tree, position, true);
+                        surface.renderer.release(surface.tree(cx), position, true);
                     }
                 }
             }
@@ -867,7 +877,7 @@ fn a_wheel_that_moves_nothing_at_a_boundary_keeps_the_pending_reveal() -> TestRe
     estimated_commit(cx, &entity, reveal_rows()?, 2.0)?;
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(LAST));
+            surface.renderer.budget_focus(surface.tree(cx), id(LAST));
             surface.renderer.queue_measurement_retry();
             surface.renderer.focus_events();
             cx.notify();
@@ -907,7 +917,7 @@ fn a_pending_focus_placeholder_is_published_at_its_estimated_geometry() -> TestR
         };
         surface
             .renderer
-            .accessibility_node(&surface.tree, id(TARGET), viewport, 2.0)
+            .accessibility_node(surface.tree(cx), id(TARGET), viewport, 2.0)
     });
     let node = node.ok_or("the focused placeholder row is published")?;
     // Offset 870 and an estimated 968..970: the viewport's last two points.
@@ -985,7 +995,9 @@ fn horizontal_start_aligned_reveals_include_gap_and_padding() -> TestResult {
     );
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(FIRST + 50));
+            surface
+                .renderer
+                .budget_focus(surface.tree(cx), id(FIRST + 50));
             surface.renderer.queue_measurement_retry();
             surface.renderer.focus_events();
             cx.notify();

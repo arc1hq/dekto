@@ -73,13 +73,15 @@ pub(super) fn wheel(cx: &mut gpui::VisualTestContext, distance: f32, horizontal:
 fn tab(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) -> Vec<NodeId> {
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.key(
-                &mut surface.tree,
-                "tab",
-                dekto_core::Modifiers::default(),
-                true,
-                false,
-            );
+            surface.lease(cx, |renderer, core, _| {
+                renderer.key(
+                    &mut core.tree,
+                    "tab",
+                    dekto_core::Modifiers::default(),
+                    true,
+                    false,
+                )
+            });
             cx.notify();
             surface
                 .renderer

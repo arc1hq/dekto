@@ -170,20 +170,20 @@ fn one_rebuild_per_batch_and_one_latest_trailing_rebuild() -> TestResult {
     let (entity, cx) =
         app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     advance(cx, 250);
-    let before = cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt);
+    let before = cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt);
     commit(
         cx,
         &entity,
         vec![declaration(1, false), declaration(2, false)],
     )?;
-    let first = cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt);
+    let first = cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt);
     assert_eq!(first - before, 17); // Includes every repeated role action.
     for value in 3..103 {
         advance(cx, 1);
         commit(cx, &entity, vec![declaration(value, false)])?;
     }
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt),
+        cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt),
         first
     );
     assert_eq!(selected(cx), "Command 2");
@@ -192,12 +192,12 @@ fn one_rebuild_per_batch_and_one_latest_trailing_rebuild() -> TestResult {
     advance(cx, 1);
     assert_eq!(selected(cx), "Command 102");
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt),
+        cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt),
         first + (first - before)
     );
     advance(cx, 1000);
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt),
+        cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt),
         first + (first - before)
     );
     Ok(())
@@ -275,21 +275,25 @@ fn budget_reports_once_restores_defaults_and_retains_new_declarations() -> TestR
     let diagnostics = Rc::new(RefCell::new(Vec::new()));
     let sink = diagnostics.clone();
     let (entity, cx) = app.add_active_window_view(move |window, cx| {
-        let mut view = surface(Rc::new(|_| {}), window, cx);
-        view.diagnostic = Rc::new(move |diagnostic| sink.borrow_mut().push(diagnostic));
+        let view = surface(Rc::new(|_| {}), window, cx);
+        view.core.update(cx, |core, _| {
+            core.diagnostic = Rc::new(move |diagnostic| sink.borrow_mut().push(diagnostic));
+        });
         view
     });
     advance(cx, 250);
     commit(cx, &entity, vec![declaration(1, false)])?;
     cx.update(|_, cx| {
-        entity.update(cx, |view, _| {
-            view.menu_budget.rebuilt = app_menu::RebuildBudget::CAP - 17;
+        entity.update(cx, |view, cx| {
+            view.core.update(cx, |core, _| {
+                core.menu_budget.rebuilt = app_menu::RebuildBudget::CAP - 17;
+            });
         });
     });
     advance(cx, 250);
     commit(cx, &entity, vec![declaration(2, false)])?;
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt),
+        cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt),
         app_menu::RebuildBudget::CAP
     );
     assert!(diagnostics.borrow().is_empty());
@@ -300,20 +304,20 @@ fn budget_reports_once_restores_defaults_and_retains_new_declarations() -> TestR
     }
     assert_eq!(names(cx), ["Dekto", "Edit", "Window"]);
     cx.cx.update(|cx| assert_default_native_bar(cx))?;
-    let final_count = cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt);
+    let final_count = cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt);
     assert_eq!(
         final_count,
         app_menu::RebuildBudget::CAP + app_menu::action_count(&app_menu::menus("Dekto"))
     );
     advance(cx, 1000);
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt),
+        cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt),
         final_count
     );
     assert_eq!(*diagnostics.borrow(), [RenderDiagnostic::MenuBudget]);
     cx.update(|_, cx| {
         assert_eq!(
-            entity.read(cx).tree.menu_bar(id(0)),
+            entity.read(cx).tree(cx).menu_bar(id(0)),
             match declaration(4, false) {
                 Op::MenuBar { menu, .. } => menu,
                 _ => unreachable!(),
@@ -507,7 +511,7 @@ fn startup_interval_equal_declarations_and_native_only_work() -> TestResult {
     assert_eq!(names(cx), ["Notes", "Edit", "Window"]);
     advance(cx, 1);
     assert_eq!(selected(cx), "Command 1");
-    let count = cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt);
+    let count = cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt);
     commit(
         cx,
         &entity,
@@ -522,7 +526,7 @@ fn startup_interval_equal_declarations_and_native_only_work() -> TestResult {
     )?;
     advance(cx, 250);
     assert_eq!(
-        cx.update(|_, cx| entity.read(cx).menu_budget.rebuilt),
+        cx.update(|_, cx| entity.read(cx).core.read(cx).menu_budget.rebuilt),
         count
     );
     let after = cx.update(|_, cx| entity.read(cx).renderer.counters());

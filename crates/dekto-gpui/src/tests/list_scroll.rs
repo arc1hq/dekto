@@ -472,29 +472,31 @@ fn a_request_replaces_the_keyed_anchor_of_its_own_commit() -> TestResult {
 fn commit_then(
     cx: &mut gpui::VisualTestContext,
     entity: &gpui::Entity<Surface>,
-    before: impl FnOnce(&mut Surface),
+    before: impl FnOnce(&mut Surface, &mut gpui::App),
     ops: Vec<Op>,
-    after: impl FnOnce(&mut Surface),
+    after: impl FnOnce(&mut Surface, &mut gpui::App),
 ) -> Result<(), dekto_core::ApplyError> {
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            before(surface);
+            before(surface, cx);
             let applied = surface.apply(batch(ops), cx);
-            after(surface);
+            after(surface, cx);
             cx.notify();
             applied
         })
     })
 }
 
-fn tab(surface: &mut Surface) {
-    surface.renderer.key(
-        &mut surface.tree,
-        "tab",
-        dekto_core::Modifiers::default(),
-        true,
-        false,
-    );
+fn tab(surface: &mut Surface, cx: &mut gpui::App) {
+    surface.lease(cx, |renderer, core, _| {
+        renderer.key(
+            &mut core.tree,
+            "tab",
+            dekto_core::Modifiers::default(),
+            true,
+            false,
+        );
+    });
 }
 
 #[::core::prelude::v1::test]
@@ -509,18 +511,20 @@ fn a_request_cancels_a_pending_reveal_in_its_list_but_a_later_tab_wins() -> Test
     commit_then(
         cx,
         &entity,
-        |surface| {
-            surface.renderer.budget_focus(&surface.tree, id(FIRST + 80));
+        |surface, cx| {
+            surface
+                .renderer
+                .budget_focus(surface.tree(cx), id(FIRST + 80));
         },
         vec![to_index(10, 0.0, 0.0)?],
-        |_| {},
+        |_, _| {},
     )?;
     assert_eq!(offset(cx, &entity), 200.0, "the request wins");
     let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().target);
     assert_eq!(focused, Some(id(FIRST + 80)), "focus does not move");
     events.borrow_mut().clear();
     // Tab after the commit, before its frame, starts a newer reveal: it wins.
-    commit_then(cx, &entity, |_| {}, vec![to_index(10, 0.0, 0.0)?], tab)?;
+    commit_then(cx, &entity, |_, _| {}, vec![to_index(10, 0.0, 0.0)?], tab)?;
     let focused = cx.update(|_, cx| entity.read(cx).renderer.focus_state().target);
     assert_eq!(focused, Some(id(FIRST + 81)));
     // Row 81 ends at 1,640: the reveal aligns its end with the viewport's.
@@ -543,7 +547,9 @@ fn a_request_never_moves_focus_or_posts_focus_events() -> TestResult {
         let (entity, cx, events) = open(&mut app, &shape)?;
         cx.update(|_, cx| {
             entity.update(cx, |surface, cx| {
-                surface.renderer.budget_focus(&surface.tree, id(FIRST + 2));
+                surface
+                    .renderer
+                    .budget_focus(surface.tree(cx), id(FIRST + 2));
                 cx.notify();
             });
         });
@@ -570,12 +576,14 @@ fn a_request_cancels_a_tab_waiting_on_its_list() -> TestResult {
     let (entity, cx, events) = open(&mut app, &shape)?;
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, id(FIRST + 4));
+            surface
+                .renderer
+                .budget_focus(surface.tree(cx), id(FIRST + 4));
             cx.notify();
         });
     });
     // Tab from the last mounted row waits on logical row 5.
-    cx.update(|_, cx| entity.update(cx, |surface, _| tab(surface)));
+    cx.update(|_, cx| entity.update(cx, |surface, cx| tab(surface, cx)));
     settle(cx)?;
     events.borrow_mut().clear();
     commit(cx, &entity, vec![to_index(500, 0.0, 0.0)?])?;
@@ -895,9 +903,9 @@ fn a_windowed_hold_waits_for_its_row_and_survives_a_mount_only_commit() -> TestR
     commit_then(
         cx,
         &entity,
-        |_| {},
+        |_, _| {},
         answer,
-        |surface| {
+        |surface, _| {
             kept = surface.renderer.list_scroll_state(id(LIST)).holding;
         },
     )?;
@@ -915,10 +923,10 @@ fn a_scroll_only_commit_republishes_accessibility() -> TestResult {
     let (entity, cx, _) = open(&mut app, &Shape::fixed(100))?;
     let snapshot = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let before = surface.renderer.counters().a11y_builds;
                 let update = surface.renderer.accessibility_update(
-                    &surface.tree,
+                    surface.tree(cx),
                     Bounds::default(),
                     window.scale_factor(),
                 );

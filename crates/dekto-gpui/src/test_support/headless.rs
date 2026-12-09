@@ -281,7 +281,7 @@ impl Headless {
         self.context.update(|_, cx| {
             let surface = self.view.read(cx);
             let (owner, _) = surface.renderer.shown_tooltip()?;
-            let node = surface.tree.get(owner)?;
+            let node = surface.tree(cx).get(owner)?;
             let declaration = crate::retained::props(node)?.accessibility.as_ref()?;
             Some((owner, declaration.tooltip.as_ref()?.as_str().to_owned()))
         })
@@ -382,7 +382,7 @@ impl Headless {
         let window = context.open_window(
             gpui::size(gpui::px(640.0), gpui::px(480.0)),
             move |window, cx| {
-                let mut surface = Surface::new(
+                let surface = Surface::new(
                     tree,
                     root,
                     super::Options::default().background,
@@ -393,8 +393,10 @@ impl Headless {
                     window,
                     cx,
                 );
-                surface.diagnostic = Rc::new(move |diagnostic| {
-                    captured.borrow_mut().push(diagnostic);
+                surface.core.update(cx, |core, _| {
+                    core.diagnostic = Rc::new(move |diagnostic| {
+                        captured.borrow_mut().push(diagnostic);
+                    });
                 });
                 surface
             },
@@ -425,8 +427,10 @@ impl Headless {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .limiter
             .clone();
-        view.update(&mut context, |surface, _| {
-            surface.clipboard.limiter = limiter;
+        view.update(&mut context, |surface, cx| {
+            surface
+                .core
+                .update(cx, |core, _| core.clipboard.limiter = limiter);
         });
         let mut context = VisualTestContext::from_window(window.into(), &context);
         // A test window opens inactive. This harness stands for a frontmost app, so it
@@ -521,15 +525,18 @@ impl Headless {
                 Ok(Command::Stopped) => self.show_stopped(),
                 Ok(Command::Link(pending)) => {
                     let result = self.context.update(|_, cx| {
-                        self.view
-                            .update(cx, |surface, _| surface.execute_linking(&pending))
+                        self.view.update(cx, |surface, cx| {
+                            surface.core.read(cx).execute_linking(&pending)
+                        })
                     });
                     (pending.complete)(result);
                 }
                 Ok(Command::Clipboard(pending)) => {
                     let result = self.context.update(|_, cx| {
                         self.view.update(cx, |surface, cx| {
-                            surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                            surface.core.update(cx, |core, cx| {
+                                core.execute_clipboard(pending.command, &pending.stopped, cx)
+                            })
                         })
                     });
                     (pending.complete)(result);
@@ -612,7 +619,7 @@ impl Headless {
     pub fn list_window(&mut self, list: NodeId) -> Option<ListWindow> {
         self.context.update(|_, cx| {
             let surface = self.view.read(cx);
-            surface.renderer.measurement_window(&surface.tree, list)
+            surface.renderer.measurement_window(surface.tree(cx), list)
         })
     }
 
@@ -725,15 +732,18 @@ impl Headless {
                 Command::Stopped => self.show_stopped(),
                 Command::Link(pending) => {
                     let result = self.context.update(|_, cx| {
-                        self.view
-                            .update(cx, |surface, _| surface.execute_linking(&pending))
+                        self.view.update(cx, |surface, cx| {
+                            surface.core.read(cx).execute_linking(&pending)
+                        })
                     });
                     (pending.complete)(result);
                 }
                 Command::Clipboard(pending) => {
                     let result = self.context.update(|_, cx| {
                         self.view.update(cx, |surface, cx| {
-                            surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                            surface.core.update(cx, |core, cx| {
+                                core.execute_clipboard(pending.command, &pending.stopped, cx)
+                            })
                         })
                     });
                     (pending.complete)(result);
@@ -770,7 +780,8 @@ impl Headless {
 
     /// Reads the retained tree without exposing renderer types.
     pub fn inspect<R>(&mut self, read: impl FnOnce(&Tree) -> R) -> R {
-        self.context.update(|_, cx| read(&self.view.read(cx).tree))
+        self.context
+            .update(|_, cx| read(self.view.read(cx).tree(cx)))
     }
 
     /// Draws a frame, then clicks the center of the bounds `node` was painted with.
@@ -826,20 +837,22 @@ impl Headless {
     #[cfg(test)]
     pub(crate) fn focus_steps(&mut self, steps: usize, reverse: bool) {
         self.context.update(|_, cx| {
-            self.view.update(cx, |surface, _| {
-                for _ in 0..steps {
-                    surface.renderer.key(
-                        &mut surface.tree,
-                        "tab",
-                        dekto_core::Modifiers {
-                            shift: reverse,
-                            ..Default::default()
-                        },
-                        true,
-                        false,
-                    );
-                    surface.renderer.focus_events();
-                }
+            self.view.update(cx, |surface, cx| {
+                surface.lease(cx, |renderer, core, _| {
+                    for _ in 0..steps {
+                        renderer.key(
+                            &mut core.tree,
+                            "tab",
+                            dekto_core::Modifiers {
+                                shift: reverse,
+                                ..Default::default()
+                            },
+                            true,
+                            false,
+                        );
+                        renderer.focus_events();
+                    }
+                });
             });
         });
     }
@@ -866,15 +879,20 @@ impl Headless {
     pub fn native_key_frame(&mut self, name: &str) {
         let (events, callback) = self.context.update(|_, cx| {
             self.view.update(cx, |surface, cx| {
-                surface.renderer.key(
-                    &mut surface.tree,
-                    name,
-                    dekto_core::Modifiers::default(),
-                    true,
-                    false,
-                );
+                surface.lease(cx, |renderer, core, _| {
+                    renderer.key(
+                        &mut core.tree,
+                        name,
+                        dekto_core::Modifiers::default(),
+                        true,
+                        false,
+                    );
+                });
                 cx.notify();
-                (surface.renderer.focus_events(), surface.event.clone())
+                (
+                    surface.renderer.focus_events(),
+                    surface.core.read(cx).event.clone(),
+                )
             })
         });
         for event in events {
@@ -896,7 +914,9 @@ impl Headless {
         self.context.update(|_, cx| {
             self.view.update(cx, |surface, cx| {
                 let start = Instant::now();
-                surface.tree.edit_input(id, command)?;
+                surface
+                    .core
+                    .update(cx, |core, _| core.tree.edit_input(id, command))?;
                 let editing = start.elapsed();
                 cx.notify();
                 Ok(editing)

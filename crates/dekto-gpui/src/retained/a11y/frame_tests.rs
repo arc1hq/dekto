@@ -100,7 +100,7 @@ fn inactive_frames_build_nothing_and_active_builder_visits_only_rows_in_view()
         assert_eq!(surface.renderer.counters().a11y_listeners, 0);
         let realised = surface.renderer.list_window(list);
         assert_eq!(realised.len(), 5);
-        let snapshot = Snapshot::build(&surface.tree, &surface.renderer, Bounds::default(), 2.0);
+        let snapshot = Snapshot::build(surface.tree(cx), &surface.renderer, Bounds::default(), 2.0);
         let first = snapshot
             .entries
             .iter()

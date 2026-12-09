@@ -53,16 +53,19 @@ impl Mounted5k {
         let view = &self.view;
         self.cx.update(|_, cx| {
             let surface = view.read(cx);
-            surface
-                .renderer
-                .accessibility_node(&surface.tree, node, gpui::Bounds::default(), 1.0)
+            surface.renderer.accessibility_node(
+                surface.tree(cx),
+                node,
+                gpui::Bounds::default(),
+                1.0,
+            )
         })
     }
 
     fn visible(&mut self) -> u64 {
         let view = &self.view;
         self.cx.update(|_, cx| {
-            let tree = &view.read(cx).tree;
+            let tree = view.read(cx).tree(cx);
             tree.roots().next().map_or(0, |root| {
                 root.walk()
                     .filter(|node| {
@@ -267,7 +270,7 @@ fn structural_edits_reread_only_the_changed_child_list() -> TestResult {
     let rows = tree.cx.update(|_, cx| {
         tree.view
             .read(cx)
-            .tree
+            .tree(cx)
             .get(id(0))
             .map_or(0, |root| root.children().count() as u64)
     });
@@ -312,7 +315,7 @@ fn unmount_frees_all_derived_state() -> TestResult {
     let top_level: Vec<NodeId> = tree.cx.update(|_, cx| {
         tree.view
             .read(cx)
-            .tree
+            .tree(cx)
             .get(id(0))
             .map(|root| root.children().map(NodeRef::id).collect())
             .unwrap_or_default()

@@ -73,13 +73,10 @@ fn replace(request: u64, path: &str) -> Op {
 
 fn take(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<Surface>) -> Vec<Job> {
     cx.update(|_, cx| {
-        view.update(cx, |surface, _| {
-            std::mem::take(
-                surface
-                    .controlled_images
-                    .as_mut()
-                    .expect("controlled loader"),
-            )
+        view.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                std::mem::take(core.controlled_images.as_mut().expect("controlled loader"))
+            })
         })
     })
 }
@@ -140,13 +137,17 @@ fn real_png_data_and_sanitized_errors_reach_surface() -> TestResult {
         let mut app = TestAppContext::single();
         let roots = root.roots()?;
         let (view, cx) = app.add_active_window_view(|window, cx| {
-            let mut surface = surface(
+            let surface = surface(
                 Rc::new(move |event| output.borrow_mut().push(event)),
                 window,
                 cx,
             );
-            surface.controlled_images = Some(Vec::new());
-            surface.image_roots = Some(roots.clone());
+            surface
+                .core
+                .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
+            surface
+                .core
+                .update(cx, |core, _| core.image_roots = Some(roots.clone()));
             surface
         });
         commit(
@@ -194,12 +195,14 @@ fn superseded_destroyed_unsubscribed_and_failed_commits() -> TestResult {
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.controlled_images = Some(Vec::new());
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
         surface
     });
     commit(
@@ -275,12 +278,14 @@ fn two_active_sixty_four_pending_fifo_and_newest_rejected() -> TestResult {
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.controlled_images = Some(Vec::new());
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
         surface
     });
     // Separate commits establish a deterministic FIFO independent of change-set order.
@@ -337,12 +342,14 @@ fn production_executor_loads_hidden_image_and_reveal_keeps_pixels() -> TestResul
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.image_roots = Some(roots);
+        surface
+            .core
+            .update(cx, |core, _| core.image_roots = Some(roots));
         surface
     });
     commit(
@@ -398,12 +405,14 @@ fn production_executor_without_asset_grant_decodes_data_and_denies_paths() -> Te
             let output = events.clone();
             let mut app = TestAppContext::single();
             let (view, cx) = app.add_active_window_view(|window, cx| {
-                let mut surface = surface(
+                let surface = surface(
                     Rc::new(move |event| output.borrow_mut().push(event)),
                     window,
                     cx,
                 );
-                surface.image_roots = roots.clone();
+                surface
+                    .core
+                    .update(cx, |core, _| core.image_roots = roots.clone());
                 surface
             });
             commit(
@@ -452,12 +461,14 @@ fn dedup_and_cache_hits_have_independent_lifecycle_sequences() -> TestResult {
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.controlled_images = Some(Vec::new());
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
         surface
     });
     commit(
@@ -535,13 +546,15 @@ fn eviction_defers_actual_atlas_drop_until_after_current_update() -> TestResult 
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.controlled_images = Some(Vec::new());
-        surface.images.set_budget(4);
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
+        surface.core.update(cx, |core, _| core.images.set_budget(4));
         surface
     });
     commit(
@@ -585,7 +598,7 @@ fn eviction_defers_actual_atlas_drop_until_after_current_update() -> TestResult 
         view.update(cx, |surface, cx| {
             surface.finish_image(&second, Ok(decoded()), cx);
             assert_eq!(
-                surface.images.drops.get(),
+                surface.core.read(cx).images.drops.get(),
                 0,
                 "drop cannot run inside assembly update"
             );
@@ -593,7 +606,7 @@ fn eviction_defers_actual_atlas_drop_until_after_current_update() -> TestResult 
         assert!(window.has_image_atlas_entry(&bitmap));
     });
     cx.update(|window, cx| {
-        assert_eq!(view.read(cx).images.drops.get(), 1);
+        assert_eq!(view.read(cx).core.read(cx).images.drops.get(), 1);
         assert!(!window.has_image_atlas_entry(&bitmap));
         assert_eq!(window.rendered_scene().polychrome_sprites.len(), 1);
     });
@@ -606,12 +619,14 @@ fn negative_hit_skips_worker_and_reports_same_error() -> TestResult {
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.controlled_images = Some(Vec::new());
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
         surface
     });
     commit(
@@ -650,9 +665,11 @@ fn negative_hit_skips_worker_and_reports_same_error() -> TestResult {
 fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(Rc::new(|_| {}), window, cx);
-        surface.controlled_images = Some(Vec::new());
-        surface.images.set_budget(4);
+        let surface = surface(Rc::new(|_| {}), window, cx);
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
+        surface.core.update(cx, |core, _| core.images.set_budget(4));
         surface
     });
     commit(
@@ -671,7 +688,7 @@ fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() ->
         let surface = view.read(cx);
         (
             surface.renderer.ready_images_for_test(id(65537)),
-            surface.images.bookkeeping,
+            surface.core.read(cx).images.bookkeeping,
         )
     });
     commit(
@@ -682,7 +699,7 @@ fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() ->
             child: id(65536),
         }],
     )?;
-    cx.update(|_, cx| assert_eq!(view.read(cx).images.bookkeeping, bookkeeping));
+    cx.update(|_, cx| assert_eq!(view.read(cx).core.read(cx).images.bookkeeping, bookkeeping));
     // A detached live source still consumes the entire resident budget.
     commit(
         cx,
@@ -691,14 +708,14 @@ fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() ->
     )?;
     let second = take(cx, &view).pop().ok_or("second decode")?;
     finish(cx, &view, &second, Ok(decoded()));
-    let before_reattach = cx.update(|_, cx| view.read(cx).images.bookkeeping);
+    let before_reattach = cx.update(|_, cx| view.read(cx).core.read(cx).images.bookkeeping);
     assert!(before_reattach > bookkeeping);
     commit(cx, &view, vec![append(0, 65536)])?;
     assert!(take(cx, &view).is_empty());
     cx.update(|window, cx| {
         let surface = view.read(cx);
-        assert_eq!(surface.images.bookkeeping, before_reattach);
-        assert_eq!(surface.images.drops.get(), 0);
+        assert_eq!(surface.core.read(cx).images.bookkeeping, before_reattach);
+        assert_eq!(surface.core.read(cx).images.drops.get(), 0);
         assert!(Arc::ptr_eq(
             &bitmap,
             &surface.renderer.ready_images_for_test(id(65537))
@@ -714,7 +731,12 @@ fn detached_live_image_keeps_pixels_and_non_image_commits_do_no_bookkeeping() ->
             append(0, 65539),
         ],
     )?;
-    cx.update(|_, cx| assert_eq!(view.read(cx).images.bookkeeping, before_reattach));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).core.read(cx).images.bookkeeping,
+            before_reattach
+        );
+    });
     Ok(())
 }
 
@@ -724,12 +746,14 @@ fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> Tes
     let output = events.clone();
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| {
-        let mut surface = surface(
+        let surface = surface(
             Rc::new(move |event| output.borrow_mut().push(event)),
             window,
             cx,
         );
-        surface.controlled_images = Some(Vec::new());
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
         surface
     });
     let mut ops = vec![super::fixtures::view(65536, Props::default())];
@@ -739,7 +763,7 @@ fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> Tes
     }
     ops.push(append(0, 65536));
     commit(cx, &view, ops)?;
-    cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 0));
+    cx.update(|_, cx| assert_eq!(view.read(cx).core.read(cx).image_kind_reads, 0));
     assert!(take(cx, &view).is_empty());
 
     // A transient Image must not schedule work or leave an identity to read.
@@ -751,7 +775,7 @@ fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> Tes
             Op::Destroy { id: id(70537) },
         ],
     )?;
-    cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 0));
+    cx.update(|_, cx| assert_eq!(view.read(cx).core.read(cx).image_kind_reads, 0));
     assert!(take(cx, &view).is_empty());
     assert!(events.borrow().is_empty());
 
@@ -774,7 +798,7 @@ fn image_scan_skips_non_image_mounts_and_loads_images_in_large_subtrees() -> Tes
         events.borrow().last().map(|event| &event.kind),
         Some(EventKind::ImageLoadStart { .. })
     ));
-    cx.update(|_, cx| assert_eq!(view.read(cx).image_kind_reads, 5002));
+    cx.update(|_, cx| assert_eq!(view.read(cx).core.read(cx).image_kind_reads, 5002));
     Ok(())
 }
 
@@ -794,12 +818,18 @@ fn production_worker_loads_dropped_image_without_file_roots() -> TestResult {
         )
     });
     let handle = cx.update(|_, cx| {
-        view.update(cx, |surface, _| {
+        view.update(cx, |surface, cx| {
             let payload = surface
+                .core
+                .read(cx)
                 .dropped_files
                 .write()
                 .expect("test table lock")
-                .payload(&[path], point(px(0.0), px(0.0)), &surface.clipboard.policy)
+                .payload(
+                    &[path],
+                    point(px(0.0), px(0.0)),
+                    &surface.core.read(cx).clipboard.policy,
+                )
                 .expect("fixture admitted");
             payload.files.first().expect("fixture file").handle
         })

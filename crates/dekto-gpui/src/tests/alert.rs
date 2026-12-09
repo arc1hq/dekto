@@ -212,8 +212,8 @@ fn commit_alert_commit_stay_fifo_and_the_alert_never_touches_the_tree(cx: &mut T
     );
     cx.read(|cx| {
         let surface = view.read(cx);
-        assert_eq!(surface.tree.revision(), 3);
-        assert_eq!(surface.tree.nodes().count(), 2);
+        assert_eq!(surface.tree(cx).revision(), 3);
+        assert_eq!(surface.tree(cx).nodes().count(), 2);
     });
     assert!(completions.borrow().is_empty());
 }
@@ -432,7 +432,7 @@ fn completion_runs_outside_surface_leases_while_frames_continue(cx: &mut TestApp
             presenter,
             Rc::new(move |token, result| {
                 // This read panics if the completion ran with the surface leased.
-                callback_context.read(|cx| assert_eq!(reentrant.read(cx).tree.revision(), 2));
+                callback_context.read(|cx| assert_eq!(reentrant.read(cx).tree(cx).revision(), 2));
                 recorded.borrow_mut().push((token, result));
             }),
         )

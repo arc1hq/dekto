@@ -157,9 +157,9 @@ fn with_list(
 
 fn scroll(cx: &mut VisualTestContext, entity: &Entity<Surface>, offset: f64) {
     cx.update(|window, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let slot = surface.renderer.nodes.slot(id(LIST)).unwrap();
-            let horizontal = props(surface.tree.get(id(LIST)).expect("list"))
+            let horizontal = props(surface.tree(cx).get(id(LIST)).expect("list"))
                 .and_then(|props| props.list.as_ref())
                 .is_some_and(|config| config.axis == ListAxis::Horizontal);
             surface
@@ -204,7 +204,7 @@ fn snapshot(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> Snapshot {
     cx.update(|_, cx| {
         let surface = entity.read(cx);
         let scale = surface.renderer.scale.unwrap_or(1.0);
-        let mut snapshot = Snapshot::build(&surface.tree, &surface.renderer, viewport(), scale);
+        let mut snapshot = Snapshot::build(surface.tree(cx), &surface.renderer, viewport(), scale);
         // Build with the actual device scale, then compare logical-point boxes.
         for entry in &mut snapshot.entries {
             if let Some(bounds) = entry.node.bounds() {
@@ -352,12 +352,14 @@ fn pin_is_unique_translated_with_descendants_in_both_axes_and_modes() -> TestRes
                             id(FIRST)
                         );
                         cx.update(|_, cx| {
-                            entity.update(cx, |surface, _| {
-                                assert!(surface.renderer.accessibility_action(
-                                    &mut surface.tree,
-                                    id(FIRST),
-                                    actions::AccessibilityAction::ScrollIntoView
-                                ));
+                            entity.update(cx, |surface, cx| {
+                                assert!(surface.lease(cx, |renderer, core, _| {
+                                    renderer.accessibility_action(
+                                        &mut core.tree,
+                                        id(FIRST),
+                                        actions::AccessibilityAction::ScrollIntoView,
+                                    )
+                                }));
                                 assert_eq!(surface.renderer.focus.reveal, None);
                             });
                         });
@@ -408,13 +410,15 @@ fn million_rows_ten_thousand_sections_publish_bounded_unnamed_header_placeholder
         assert_eq!(header.node.bounds().map(|bounds| bounds.y0), Some(0.0));
         let target = header.target();
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let before = surface.renderer.logical_scroll_offset(id(LIST));
-                assert!(surface.renderer.accessibility_action(
-                    &mut surface.tree,
-                    target,
-                    actions::AccessibilityAction::ScrollIntoView
-                ));
+                assert!(surface.lease(cx, |renderer, core, _| {
+                    renderer.accessibility_action(
+                        &mut core.tree,
+                        target,
+                        actions::AccessibilityAction::ScrollIntoView,
+                    )
+                }));
                 assert_eq!(surface.renderer.logical_scroll_offset(id(LIST)), before);
             });
         });

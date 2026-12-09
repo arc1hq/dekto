@@ -305,8 +305,8 @@ fn cancel_press_and_release_keep_selection_but_end_drag() -> TestResult {
             harness.cx.deactivate_window();
         } else if cancel == 1 {
             harness.base.cx.update(|_, cx| {
-                harness.base.entity.update(cx, |surface, _| {
-                    surface.renderer.cancel_press(&surface.tree);
+                harness.base.entity.update(cx, |surface, cx| {
+                    surface.renderer.cancel_press(surface.tree(cx));
                 });
             });
         } else {
@@ -332,7 +332,7 @@ fn modal_and_menu_occlude_selection_and_ax_consumer_is_unchanged() -> TestResult
         let update = harness.base.cx.update(|window, cx| {
             let surface = harness.base.entity.read(cx);
             surface.renderer.accessibility_update(
-                &surface.tree,
+                surface.tree(cx),
                 Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
                 window.scale_factor(),
             )

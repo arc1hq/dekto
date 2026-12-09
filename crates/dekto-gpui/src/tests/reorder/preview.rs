@@ -507,7 +507,7 @@ type InputGeometry = (
 fn input_geometry(window: &mut Window) -> InputGeometry {
     let view = window.entity.clone();
     window.cx.update(|gpui_window, cx| {
-        view.update(cx, |surface, _| {
+        view.update(cx, |surface, cx| {
             let origin = surface
                 .renderer
                 .painted_input(id(INPUT))
@@ -515,7 +515,7 @@ fn input_geometry(window: &mut Window) -> InputGeometry {
             let content = surface.renderer.input_content_bounds(id(INPUT));
             let offset = dekto_core::editing::Utf16Offset(1);
             let ime = surface.renderer.input_ime_bounds(
-                &surface.tree,
+                surface.tree(cx),
                 id(INPUT),
                 offset..offset,
                 gpui_window.text_system(),

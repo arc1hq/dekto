@@ -7,7 +7,7 @@
 use crate::application::Surface;
 use crate::retained::{LayerPress, focus::LastInput, stepper::StepperPress, window_drag};
 use dekto_core::Event;
-use gpui::{Context, MouseButton, MouseDownEvent, Window};
+use gpui::{App, Context, MouseButton, MouseDownEvent, Window};
 
 /// One step of the press walk. [`PRESS`] gives the order.
 #[derive(Clone, Copy)]
@@ -117,10 +117,9 @@ impl Surface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Event> {
-        let Self { tree, renderer, .. } = self;
-        renderer.end_file_drag(tree);
-        renderer.cancel_reorder();
-        renderer.tooltip_press();
+        self.renderer.end_file_drag(self.tree(cx));
+        self.renderer.cancel_reorder();
+        self.renderer.tooltip_press();
         self.arm_pointer_timers(cx);
         cx.notify();
         if matches!(event.button, MouseButton::Left | MouseButton::Right) {
@@ -152,12 +151,12 @@ impl Surface {
         let position = event.position;
         let end_if = |ends: bool| if ends { Step::Done } else { Step::Next };
         match claimant {
-            Claimant::Layer => self.layer_press(event, window),
+            Claimant::Layer => self.layer_press(event, window, cx),
             Claimant::ContextMenu => {
                 if event.button == MouseButton::Right
                     || (event.button == MouseButton::Left && event.modifiers.control)
                 {
-                    self.renderer.context_press(&self.tree, position);
+                    self.renderer.context_press(self.tree(cx), position);
                     return Step::Done;
                 }
                 Step::Next
@@ -171,39 +170,42 @@ impl Surface {
             }
             Claimant::WindowMove => {
                 let press = window_drag::Press::new(self, window, event.click_count, false);
-                let Self { tree, renderer, .. } = self;
-                end_if(renderer.claim_window_drag(tree, position, press))
+                end_if(
+                    self.renderer
+                        .claim_window_drag(self.tree(cx), position, press),
+                )
             }
             Claimant::Commit => {
                 self.commit_composition(cx);
                 // The steps that end the walk below still repaint the committed segment.
-                if self.renderer.press_date(&mut self.tree) {
+                if self.lease(cx, |renderer, core, _| renderer.press_date(&mut core.tree)) {
                     cx.notify();
                 }
                 Step::Next
             }
-            Claimant::Divider => end_if(self.renderer.press_divider(&self.tree, position)),
+            Claimant::Divider => end_if(self.renderer.press_divider(self.tree(cx), position)),
             Claimant::Disclosure => end_if(self.renderer.press_disclosure(
-                &self.tree,
+                self.tree(cx),
                 position,
                 event.modifiers.alt,
             )),
             Claimant::Stepper => self.stepper_press(event, cx),
             Claimant::Press => {
-                self.renderer.press(&self.tree, position);
+                self.renderer.press(self.tree(cx), position);
                 Step::Next
             }
             Claimant::Input => {
-                let Self { tree, renderer, .. } = self;
-                if renderer.press_input(tree, position, event.modifiers.shift, window.text_system())
-                {
+                let shift = event.modifiers.shift;
+                if self.lease(cx, |renderer, core, _| {
+                    renderer.press_input(&mut core.tree, position, shift, window.text_system())
+                }) {
                     window.invalidate_character_coordinates();
                 }
                 Step::Next
             }
             Claimant::Text => {
                 self.renderer.press_text(
-                    &self.tree,
+                    self.tree(cx),
                     position,
                     event.click_count,
                     event.modifiers.shift,
@@ -212,27 +214,31 @@ impl Surface {
                 Step::Next
             }
             Claimant::Slider => {
-                self.renderer.press_slider(&mut self.tree, position);
+                self.lease(cx, |renderer, core, _| {
+                    renderer.press_slider(&mut core.tree, position)
+                });
                 Step::Next
             }
             Claimant::ListSelection => {
-                self.renderer.press_list_selection(
-                    &mut self.tree,
-                    position,
-                    event.modifiers,
-                    event.click_count,
-                );
+                self.lease(cx, |renderer, core, _| {
+                    renderer.press_list_selection(
+                        &mut core.tree,
+                        position,
+                        event.modifiers,
+                        event.click_count,
+                    );
+                });
                 Step::Next
             }
             Claimant::Reorder => {
-                self.renderer.arm_reorder(&self.tree, position);
+                self.renderer.arm_reorder(self.tree(cx), position);
                 Step::Next
             }
         }
     }
 
     /// [`Claimant::Layer`].
-    fn layer_press(&mut self, event: &MouseDownEvent, window: &Window) -> Step {
+    fn layer_press(&mut self, event: &MouseDownEvent, window: &Window, cx: &App) -> Step {
         let Some(consumed) = self.renderer.consume_layer_press(event.position) else {
             return Step::Next;
         };
@@ -242,22 +248,24 @@ impl Surface {
         }
         if primary && consumed == LayerPress::Dismissed {
             let press = window_drag::Press::new(self, window, event.click_count, true);
-            let Self { tree, renderer, .. } = self;
-            renderer.claim_window_drag(tree, event.position, press);
+            self.renderer
+                .claim_window_drag(self.tree(cx), event.position, press);
         }
         Step::Done
     }
 
     /// [`Claimant::Stepper`].
     fn stepper_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> Step {
-        let Self { tree, renderer, .. } = self;
         let now = cx.background_executor().now();
-        let stepper = renderer.press_stepper(tree, event.position, now);
+        let stepper = self.lease(cx, |renderer, core, _| {
+            let stepper = renderer.press_stepper(&mut core.tree, event.position, now);
+            if stepper == StepperPress::DateText {
+                renderer.press(&core.tree, event.position);
+            }
+            stepper
+        });
         if stepper == StepperPress::None {
             return Step::Next;
-        }
-        if stepper == StepperPress::DateText {
-            renderer.press(tree, event.position);
         }
         self.arm_stepper_timer(cx);
         self.deliver_frame_output(cx);

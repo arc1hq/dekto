@@ -183,12 +183,12 @@ fn click(
     position: (f32, f32),
 ) -> Option<NodeId> {
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let position = gpui::point(gpui::px(position.0), gpui::px(position.1));
-            surface.renderer.press(&surface.tree, position);
+            surface.renderer.press(surface.tree(cx), position);
             surface
                 .renderer
-                .release(&surface.tree, position, true)
+                .release(surface.tree(cx), position, true)
                 .target
         })
     })
@@ -467,7 +467,7 @@ fn slide_accessibility_uses_unanimated_bounds_and_leaves_at_close_apply() -> Tes
         cx.update(|window, cx| {
             let surface = entity.read(cx);
             let update = surface.renderer.accessibility_update(
-                &surface.tree,
+                surface.tree(cx),
                 Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
                 window.scale_factor(),
             );

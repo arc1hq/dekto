@@ -379,7 +379,7 @@ fn context_presses_on_a_text_input_keep_its_caret_selection_and_focus() -> TestR
                 .base
                 .entity
                 .read(cx)
-                .tree
+                .tree(cx)
                 .edit_state(id(INNER))
                 .map(dekto_core::editing::EditState::selection)
         })

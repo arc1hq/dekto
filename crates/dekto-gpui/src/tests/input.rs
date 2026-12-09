@@ -77,7 +77,7 @@ fn selection(
     cx.update(|_, cx| {
         entity
             .read(cx)
-            .tree
+            .tree(cx)
             .edit_state(id(node))
             .map_or((usize::MAX, usize::MAX), |state| {
                 let selection = state.selection();
@@ -128,13 +128,15 @@ fn select(
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
             cx.notify();
-            surface.tree.set_selection(
-                id(node),
-                Selection {
-                    anchor: ByteOffset(anchor),
-                    head: ByteOffset(head),
-                },
-            )
+            surface.core.update(cx, |core, _| {
+                core.tree.set_selection(
+                    id(node),
+                    Selection {
+                        anchor: ByteOffset(anchor),
+                        head: ByteOffset(head),
+                    },
+                )
+            })
         })
     })?;
     redraw(cx);
@@ -265,10 +267,10 @@ fn clicks_land_on_the_nearest_grapheme_boundary_never_inside_one() -> TestResult
         let surface = entity.read(cx);
         let renderer = &surface.renderer;
         (
-            renderer.input_x_for_utf16(&surface.tree, id(INPUT), 4),
-            renderer.input_x_for_utf16(&surface.tree, id(INPUT), 5),
-            renderer.input_utf16_for_x(&surface.tree, id(INPUT), px(10_000.0)),
-            renderer.input_x_for_utf16(&surface.tree, id(INPUT), usize::MAX),
+            renderer.input_x_for_utf16(surface.tree(cx), id(INPUT), 4),
+            renderer.input_x_for_utf16(surface.tree(cx), id(INPUT), 5),
+            renderer.input_utf16_for_x(surface.tree(cx), id(INPUT), px(10_000.0)),
+            renderer.input_x_for_utf16(surface.tree(cx), id(INPUT), usize::MAX),
         )
     });
     assert_eq!(x_inside, x_after);
@@ -394,7 +396,7 @@ fn horizontal_scroll_keeps_the_head_visible_and_hits_follow_it() -> TestResult {
             let units = dekto_core::editing::utf8_to_utf16(text, ByteOffset(head)).0;
             surface
                 .renderer
-                .input_x_for_utf16(&surface.tree, id(INPUT), units)
+                .input_x_for_utf16(surface.tree(cx), id(INPUT), units)
         })
         .ok_or("geometry")?;
     assert!(
@@ -483,7 +485,7 @@ fn padding_ancestor_scroll_and_scale_keep_hit_and_paint_consistent() -> TestResu
         let surface = entity.read(cx);
         surface
             .renderer
-            .input_caret_bounds(&surface.tree, id(INPUT))
+            .input_caret_bounds(surface.tree(cx), id(INPUT))
     });
     assert_eq!(reported, Some(caret));
     // At scale 2 the caret snaps to a device pixel within half a point of the glyph edge.

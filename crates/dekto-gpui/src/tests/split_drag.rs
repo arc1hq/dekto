@@ -144,8 +144,8 @@ impl Window {
 
     /// Pane `node`'s native size and collapse.
     fn pane(&mut self, node: u64) -> Option<(f64, bool)> {
-        self.read(|surface| {
-            let state = surface.tree.pane_state(id(node))?;
+        self.read_with(|surface, cx| {
+            let state = surface.tree(cx).pane_state(id(node))?;
             Some((state.size?.get(), state.collapsed))
         })
     }
@@ -180,11 +180,13 @@ impl Window {
     fn cursor(&mut self) -> Option<(CursorStyle, bool)> {
         let entity = self.entity.clone();
         self.cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                let Surface { tree, renderer, .. } = surface;
-                renderer
-                    .divider_cursor(tree)
-                    .map(|cursor| (cursor.style, cursor.held))
+            entity.update(cx, |surface, cx| {
+                surface.lease(cx, |renderer, core, _| {
+                    let tree = &mut core.tree;
+                    renderer
+                        .divider_cursor(tree)
+                        .map(|cursor| (cursor.style, cursor.held))
+                })
             })
         })
     }

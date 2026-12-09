@@ -229,8 +229,8 @@ impl Window {
     }
 
     fn selection(&mut self) -> (Vec<SelectionRange>, Option<u32>, Option<u32>) {
-        self.read(|surface| {
-            surface.tree.list_selection(id(LIST)).map_or_else(
+        self.read_with(|surface, cx| {
+            surface.tree(cx).list_selection(id(LIST)).map_or_else(
                 || (Vec::new(), None, None),
                 |selection| {
                     (
@@ -260,9 +260,9 @@ impl Window {
 
     fn revision(&mut self) -> Result<u64, Box<dyn Error>> {
         Ok(self
-            .read(|surface| {
+            .read_with(|surface, cx| {
                 surface
-                    .tree
+                    .tree(cx)
                     .list_rows(id(LIST))
                     .map(dekto_core::ListRowsState::revision)
             })

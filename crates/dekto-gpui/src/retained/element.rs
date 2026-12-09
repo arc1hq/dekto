@@ -81,19 +81,21 @@ impl Element for SurfaceElement {
     ) -> Self::PrepaintState {
         self.surface.update(cx, |surface, cx| {
             surface.arm_modal_timer(cx);
-            let Surface { tree, renderer, .. } = surface;
-            renderer.animation.begin_frame(cx);
-            // Offsets move before layout, so this frame draws them, the owner's paint
-            // moves the head to the content now under the still pointer and a reorder
-            // drag finds its gap there.
-            renderer.autoscroll_text(tree, cx);
-            renderer.autoscroll_reorder(tree, cx);
-            renderer.layout(tree, bounds, window);
-            if window.is_a11y_active()
-                && let Some(snapshot) = &self.snapshot
-            {
-                snapshot.build(tree, renderer, bounds, window.scale_factor());
-            }
+            surface.lease(cx, |renderer, core, cx| {
+                let tree = &mut core.tree;
+                renderer.animation.begin_frame(cx);
+                // Offsets move before layout, so this frame draws them, the owner's paint
+                // moves the head to the content now under the still pointer and a
+                // reorder drag finds its gap there.
+                renderer.autoscroll_text(tree, cx);
+                renderer.autoscroll_reorder(tree, cx);
+                renderer.layout(tree, bounds, window);
+                if window.is_a11y_active()
+                    && let Some(snapshot) = &self.snapshot
+                {
+                    snapshot.build(tree, renderer, bounds, window.scale_factor());
+                }
+            });
         });
         // GPUI resolves cursor requests against hitboxes, and only prepaint inserts them.
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
@@ -122,24 +124,31 @@ impl Element for SurfaceElement {
             .unwrap_or_default();
         let (cursor, divider, input) = self.surface.update(cx, |surface, cx| {
             let fill = surface.renderer.window_fill(surface.background);
-            let Surface { tree, renderer, .. } = surface;
-            renderer.paint(tree, fill, bounds, window, cx);
-            if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {
-                window.request_animation_frame();
-            }
-            renderer.layers.painted_blocking = renderer.layers.topmost_blocking;
-            renderer.count_a11y_listeners(&targets);
-            // The platform text handler exists only while a TextInput is focused. Its
-            // element bounds are the field's content box; a field culled this frame
-            // keeps its last box, or the surface's before it was ever recorded.
-            let input = renderer.focused_input(tree).map(|id| {
-                (
-                    surface.focus_handle.clone(),
-                    renderer.input_content_bounds(id).unwrap_or(bounds),
-                )
+            let Surface {
+                core,
+                renderer,
+                focus_handle,
+                ..
+            } = surface;
+            let (cursor, divider, input) = core.update(cx, |core, cx| {
+                let tree = &mut core.tree;
+                renderer.paint(tree, fill, bounds, window, cx);
+                if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {
+                    window.request_animation_frame();
+                }
+                renderer.layers.painted_blocking = renderer.layers.topmost_blocking;
+                renderer.count_a11y_listeners(&targets);
+                // The platform text handler exists only while a TextInput is focused.
+                // Its element bounds are the field's content box; a field culled this
+                // frame keeps its last box, or the surface's before it was ever recorded.
+                let input = renderer.focused_input(tree).map(|id| {
+                    (
+                        focus_handle.clone(),
+                        renderer.input_content_bounds(id).unwrap_or(bounds),
+                    )
+                });
+                (renderer.cursor(), renderer.divider_cursor(tree), input)
             });
-            let cursor = renderer.cursor();
-            let divider = renderer.divider_cursor(tree);
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);
@@ -148,15 +157,7 @@ impl Element for SurfaceElement {
             surface.arm_caret_timer(cx);
             // Modal show is produced by the first recorded frame. Deliver after the
             // frame and entity lease end, like range requests and apply-time events.
-            let events = surface.renderer.focus_events();
-            if !events.is_empty() {
-                let callback = surface.event.clone();
-                cx.defer(move |_| {
-                    for event in events {
-                        callback(event);
-                    }
-                });
-            }
+            surface.deliver_deferred(cx);
             (cursor, divider, input)
         });
         match divider {
@@ -222,44 +223,48 @@ impl Element for SurfaceElement {
                     // selection drag sees it.
                     let external = cx.has_active_drag();
                     if external || surface.renderer.file_dragging() {
-                        let Surface {
-                            tree,
-                            renderer,
-                            clipboard,
-                            ..
-                        } = surface;
+                        let core = surface.core.read(cx);
+                        let renderer = &mut surface.renderer;
                         let repaint = if external {
                             // A file drag over the window ends any reorder gesture; its
                             // first move ends the other claims and a list-selection press.
                             renderer.cancel_reorder();
                             // The packager's policy lives with the other host grants.
                             renderer.file_drag_moved(
-                                tree,
+                                &core.tree,
                                 event.position,
-                                clipboard.policy.file_drops,
+                                core.clipboard.policy.file_drops,
                             )
                         } else {
                             // GPUI dropped its drag without a drop or exit reaching us.
-                            renderer.end_file_drag(tree)
+                            renderer.end_file_drag(&core.tree)
                         };
+                        let callback = core.event.clone();
                         if repaint {
                             cx.notify();
                         }
                         if external {
-                            return (surface.renderer.focus_events(), surface.event.clone());
+                            return (surface.renderer.focus_events(), callback);
                         }
                     }
-                    let Surface { tree, renderer, .. } = surface;
-                    let hidden = renderer.tooltip_button_held(event.pressed_button.is_some());
-                    let selection_changed = renderer.combobox_pointer_moved(tree, event.position);
-                    let mut repaint =
-                        renderer.pointer_moved(tree, event.position) || hidden || selection_changed;
-                    let moved = renderer.move_claim(
-                        tree,
-                        event.position,
-                        event.pressed_button == Some(MouseButton::Left),
-                        window.text_system(),
-                    );
+                    let pressed = event.pressed_button;
+                    let (repaint, moved) = surface.lease(cx, |renderer, core, _| {
+                        let tree = &mut core.tree;
+                        let hidden = renderer.tooltip_button_held(pressed.is_some());
+                        let selection_changed =
+                            renderer.combobox_pointer_moved(tree, event.position);
+                        let repaint = renderer.pointer_moved(tree, event.position)
+                            || hidden
+                            || selection_changed;
+                        let moved = renderer.move_claim(
+                            tree,
+                            event.position,
+                            pressed == Some(MouseButton::Left),
+                            window.text_system(),
+                        );
+                        (repaint, moved)
+                    });
+                    let mut repaint = repaint;
                     if moved.caret_moved {
                         window.invalidate_character_coordinates();
                     }
@@ -268,7 +273,10 @@ impl Element for SurfaceElement {
                     if repaint {
                         cx.notify();
                     }
-                    (surface.renderer.focus_events(), surface.event.clone())
+                    (
+                        surface.renderer.focus_events(),
+                        surface.core.read(cx).event.clone(),
+                    )
                 });
                 if let Ok((events, callback)) = delivery {
                     for event in events {
@@ -293,7 +301,8 @@ impl Element for SurfaceElement {
                     return;
                 }
                 let _ = surface.update(cx, |surface, cx| {
-                    let Surface { tree, renderer, .. } = surface;
+                    let tree = surface.tree(cx);
+                    let renderer = &mut surface.renderer;
                     let mut repaint = renderer.end_file_drag(tree);
                     if matches!(event, FileDropEvent::Exited) {
                         repaint |= renderer.pointer_left(tree);
@@ -312,8 +321,7 @@ impl Element for SurfaceElement {
                     return;
                 }
                 let _ = surface.update(cx, |surface, cx| {
-                    let Surface { tree, renderer, .. } = surface;
-                    if renderer.pointer_left(tree) {
+                    if surface.renderer.pointer_left(surface.tree(cx)) {
                         cx.notify();
                     }
                     surface.arm_pointer_timers(cx);
@@ -327,7 +335,8 @@ impl Element for SurfaceElement {
                     return;
                 }
                 let delivery = surface.update(cx, |surface, cx| {
-                    (surface.press_down(event, window, cx), surface.event.clone())
+                    let events = surface.press_down(event, window, cx);
+                    (events, surface.core.read(cx).event.clone())
                 });
                 if let Ok((events, callback)) = delivery {
                     for event in events {
@@ -357,16 +366,16 @@ impl Element for SurfaceElement {
             let Ok((press, ended, callback)) = surface.update(cx, |surface, cx| {
                 // A drag cancelled its press at its start, so this release completes
                 // none; an armed press completes as usual.
-                let dropped =
-                    surface
-                        .renderer
-                        .reorder_released(&surface.tree, event.position, primary);
-                surface.renderer.release_list_selection(
-                    &mut surface.tree,
-                    event.position,
-                    primary && !dropped,
-                );
-                let (press, repaint) = surface.release(event.position, primary);
+                let dropped = surface.lease(cx, |renderer, core, _| {
+                    let dropped = renderer.reorder_released(&core.tree, event.position, primary);
+                    renderer.release_list_selection(
+                        &mut core.tree,
+                        event.position,
+                        primary && !dropped,
+                    );
+                    dropped
+                });
+                let (press, repaint) = surface.release(event.position, primary, cx);
                 surface.arm_stepper_timer(cx);
                 if repaint || dropped {
                     cx.notify();
@@ -374,7 +383,7 @@ impl Element for SurfaceElement {
                 (
                     press,
                     surface.renderer.focus_events(),
-                    surface.event.clone(),
+                    surface.core.read(cx).event.clone(),
                 )
             }) else {
                 return;
@@ -412,8 +421,8 @@ impl LastFrame {
     /// The frame `surface` has just drawn into `window`.
     pub(crate) fn of(surface: Entity<Surface>, window: &Window, cx: &mut App) -> Self {
         let bounds = Bounds::new(Point::default(), window.viewport_size());
-        let still = surface.update(cx, |surface, _| {
-            surface.renderer.still(&surface.tree, bounds)
+        let still = surface.update(cx, |surface, cx| {
+            surface.renderer.still(surface.tree(cx), bounds)
         });
         Self { surface, still }
     }
@@ -431,8 +440,10 @@ impl Render for LastFrame {
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 frame.update(cx, |Self { surface, still }, cx| {
-                    surface.update(cx, |Surface { tree, renderer, .. }, cx| {
-                        renderer.replay(still, tree, bounds, window, cx);
+                    surface.update(cx, |surface, cx| {
+                        surface.lease(cx, |renderer, core, cx| {
+                            renderer.replay(still, &core.tree, bounds, window, cx);
+                        });
                     });
                 });
             },

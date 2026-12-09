@@ -352,14 +352,14 @@ fn input_descendant_uses_the_pinned_frame_for_caret_and_ime() -> TestResult {
             let surface = entity.read(cx);
             surface
                 .renderer
-                .input_caret_bounds(&surface.tree, id(300_000))
+                .input_caret_bounds(surface.tree(cx), id(300_000))
         });
         assert_eq!(reported, Some(caret));
         let ime = cx.update(|window, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 let offset = dekto_core::editing::Utf16Offset(0);
                 surface.renderer.input_ime_bounds(
-                    &surface.tree,
+                    surface.tree(cx),
                     id(300_000),
                     offset..offset,
                     window.text_system(),

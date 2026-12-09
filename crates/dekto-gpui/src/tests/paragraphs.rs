@@ -363,7 +363,7 @@ fn text_line_limits_shape_modes_resize_and_accessibility() -> TestResult {
             .update(|window, cx| {
                 let surface = entity.read(cx);
                 surface.renderer.accessibility_node(
-                    &surface.tree,
+                    surface.tree(cx),
                     id(65536),
                     Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
                     window.scale_factor(),

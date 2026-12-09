@@ -81,7 +81,9 @@ fn immediate_delay_cadence_late_wake_and_release() -> TestResult {
     harness.base.cx.update(|_, cx| {
         harness.base.entity.update(cx, |surface, cx| {
             let now = cx.background_executor().now() + Duration::from_millis(900);
-            assert!(surface.renderer.expire_stepper(now, &mut surface.tree));
+            assert!(surface.lease(cx, |renderer, core, _| {
+                renderer.expire_stepper(now, &mut core.tree)
+            }));
             let (_, deadline) = surface
                 .renderer
                 .stepper_deadline()
@@ -93,12 +95,12 @@ fn immediate_delay_cadence_late_wake_and_release() -> TestResult {
     harness.base.cx.update(|_, cx| {
         harness.base.entity.update(cx, |surface, cx| {
             let now = cx.background_executor().now() + Duration::from_millis(999);
-            assert!(!surface.renderer.expire_stepper(now, &mut surface.tree));
-            assert!(
-                surface
-                    .renderer
-                    .expire_stepper(now + Duration::from_millis(1), &mut surface.tree)
-            );
+            assert!(!surface.lease(cx, |renderer, core, _| {
+                renderer.expire_stepper(now, &mut core.tree)
+            }));
+            assert!(surface.lease(cx, |renderer, core, _| {
+                renderer.expire_stepper(now + Duration::from_millis(1), &mut core.tree)
+            }));
         });
     });
     assert!(
@@ -357,21 +359,23 @@ fn focus_deactivation_alert_and_fatal_stop_owned_session() -> TestResult {
             harness.base.entity.update(cx, |surface, cx| {
                 match stop {
                     0 => {
-                        surface.renderer.key(
-                            &mut surface.tree,
-                            "tab",
-                            dekto_core::Modifiers::default(),
-                            true,
-                            false,
-                        );
+                        surface.lease(cx, |renderer, core, _| {
+                            renderer.key(
+                                &mut core.tree,
+                                "tab",
+                                dekto_core::Modifiers::default(),
+                                true,
+                                false,
+                            )
+                        });
                     }
-                    1 => surface.renderer.window_active(&surface.tree, false),
+                    1 => surface.renderer.window_active(surface.tree(cx), false),
                     2 => {
-                        surface.alert_open.set(true);
+                        surface.core.read(cx).alert_open.set(true);
                         surface.cancel_press(cx);
                     }
                     _ => {
-                        surface.failed = true;
+                        surface.core.update(cx, |core, _| core.failed = true);
                     }
                 }
                 surface.arm_stepper_timer(cx);
@@ -515,12 +519,14 @@ fn undrained_latest_sink_keeps_only_newest_snapshot_while_native_hold_runs() -> 
     let latest = Rc::new(RefCell::new(None::<dekto_core::ValueChange>));
     let posted = latest.clone();
     harness.base.cx.update(|_, cx| {
-        harness.base.entity.update(cx, |surface, _| {
-            surface.event = Rc::new(move |event| {
-                if let EventKind::ValueChange(change) = event.kind {
-                    let previous = posted.take();
-                    posted.replace(Some(previous.map_or(change, |old| old.coalesce(change))));
-                }
+        harness.base.entity.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.event = Rc::new(move |event| {
+                    if let EventKind::ValueChange(change) = event.kind {
+                        let previous = posted.take();
+                        posted.replace(Some(previous.map_or(change, |old| old.coalesce(change))));
+                    }
+                });
             });
         });
     });
@@ -807,7 +813,7 @@ fn window_close_cancels_timer_even_when_test_retains_surface_entity() -> TestRes
             harness
                 .entity
                 .read(cx)
-                .tree
+                .tree(cx)
                 .stepper_state(id(STEPPER))
                 .map(dekto_core::StepperState::value),
             Some(1.0)

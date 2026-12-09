@@ -170,7 +170,7 @@ fn consumer(
         let surface = entity.read(cx);
         surface
             .renderer
-            .accessibility_update(&surface.tree, viewport, window.scale_factor())
+            .accessibility_update(surface.tree(cx), viewport, window.scale_factor())
     });
     accesskit_consumer::Tree::new(update, true)
 }
@@ -438,9 +438,14 @@ fn cache_frame(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>)
     let (_, _, scale) = window(cx);
     let viewport = viewport(cx);
     cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
+        entity.update(cx, |surface, cx| {
             let before = surface.renderer.counters().a11y_builds;
-            SharedSnapshot::default().build(&surface.tree, &mut surface.renderer, viewport, scale);
+            SharedSnapshot::default().build(
+                surface.tree(cx),
+                &mut surface.renderer,
+                viewport,
+                scale,
+            );
             surface.renderer.counters().a11y_builds - before
         })
     })
@@ -622,11 +627,13 @@ fn commit_through_prepaint(
         let scale = window.scale_factor();
         entity.update(cx, |surface, cx| {
             surface.apply(batch(ops), cx)?;
-            let Surface { tree, renderer, .. } = surface;
-            renderer.layout(tree, viewport, window);
-            let before = renderer.counters().a11y_builds;
-            SharedSnapshot::default().build(tree, renderer, viewport, scale);
-            Ok(renderer.counters().a11y_builds - before)
+            Ok(surface.lease(cx, |renderer, core, _| {
+                let tree = &mut core.tree;
+                renderer.layout(tree, viewport, window);
+                let before = renderer.counters().a11y_builds;
+                SharedSnapshot::default().build(tree, renderer, viewport, scale);
+                renderer.counters().a11y_builds - before
+            }))
         })
     })
 }
@@ -893,7 +900,7 @@ fn passive_content_and_padding_commit_composition_without_taking_focus() -> Test
                 surface.replace_and_mark_text_in_range(None, "marked", None, window, cx);
                 assert!(
                     surface
-                        .tree
+                        .tree(cx)
                         .edit_state(id(TRIGGER))
                         .is_some_and(|state| state.marked_range().is_some())
                 );
@@ -904,12 +911,12 @@ fn passive_content_and_padding_commit_composition_without_taking_focus() -> Test
         cx.update(|_, cx| {
             let surface = entity.read(cx);
             assert_eq!(
-                surface.renderer.focused_input(&surface.tree),
+                surface.renderer.focused_input(surface.tree(cx)),
                 Some(id(TRIGGER))
             );
             assert!(
                 surface
-                    .tree
+                    .tree(cx)
                     .edit_state(id(TRIGGER))
                     .is_some_and(|state| state.marked_range().is_none())
             );

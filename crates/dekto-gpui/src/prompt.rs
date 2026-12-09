@@ -210,13 +210,17 @@ impl Controller {
             })),
             alert_open: window
                 .read(cx)
-                .map(|surface| surface.alert_open.clone())
+                .map(|surface| surface.core.read(cx).alert_open.clone())
                 .unwrap_or_default(),
             #[cfg(test)]
             invocations: Rc::default(),
         };
         if let Ok(surface) = window.read(cx) {
-            surface.alerts.replace(Some(controller.clone()));
+            surface
+                .core
+                .read(cx)
+                .alerts
+                .replace(Some(controller.clone()));
         }
         let observer = controller.clone();
         let id = window.window_id();
@@ -230,11 +234,11 @@ impl Controller {
         controller
     }
 
-    /// Makes this the controller of `surface`, which its window did not have when it was
+    /// Makes this the controller of `session`, which its window did not have when it was
     /// installed.
-    pub(crate) fn serve(&self, surface: &mut Surface) {
-        surface.alert_open = self.alert_open.clone();
-        surface.alerts.replace(Some(self.clone()));
+    pub(crate) fn serve(&self, session: &mut crate::session_core::SessionCore) {
+        session.alert_open = self.alert_open.clone();
+        session.alerts.replace(Some(self.clone()));
     }
 
     /// Presents `request`, or completes it at once when it cannot be presented: the

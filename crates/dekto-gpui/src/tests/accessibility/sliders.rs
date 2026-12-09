@@ -57,7 +57,7 @@ fn slider_value(
     cx.update(|_, cx| {
         entity
             .read(cx)
-            .tree
+            .tree(cx)
             .slider_state(id(node))
             .map_or(f64::NAN, dekto_core::SliderState::value)
     })
@@ -86,7 +86,7 @@ fn sliders_publish_their_role_range_step_jump_orientation_and_live_value() -> Te
             let surface = entity.read(cx);
             surface
                 .renderer
-                .accessibility_node(&surface.tree, id(node), Bounds::default(), 1.0)
+                .accessibility_node(surface.tree(cx), id(node), Bounds::default(), 1.0)
                 .unwrap_or_else(|| unreachable!("slider {node} is published"))
         })
     };
@@ -162,9 +162,11 @@ fn increment_decrement_and_set_value_adjust_and_post_only_value_changes() -> Tes
         AccessibilityAction::SetValue(f64::INFINITY),
     ] {
         let acted = cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
-                let Surface { tree, renderer, .. } = surface;
-                renderer.accessibility_action(tree, id(STEPPED), action)
+            entity.update(cx, |surface, cx| {
+                surface.lease(cx, |renderer, core, _| {
+                    let tree = &mut core.tree;
+                    renderer.accessibility_action(tree, id(STEPPED), action)
+                })
             })
         });
         assert!(!acted, "{action:?}");
@@ -241,9 +243,11 @@ fn adjust_actions_are_inert_on_disabled_stale_hidden_and_other_targets() -> Test
             AccessibilityAction::SetValue(7.0),
         ] {
             let acted = cx.update(|_, cx| {
-                entity.update(cx, |surface, _| {
-                    let Surface { tree, renderer, .. } = surface;
-                    renderer.accessibility_action(tree, id(node), action)
+                entity.update(cx, |surface, cx| {
+                    surface.lease(cx, |renderer, core, _| {
+                        let tree = &mut core.tree;
+                        renderer.accessibility_action(tree, id(node), action)
+                    })
                 })
             });
             assert!(!acted, "{node}: {action:?} acted");

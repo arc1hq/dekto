@@ -52,12 +52,15 @@ fn set_text(
     cx: &mut App,
 ) {
     let delivery = surface.update(cx, |surface, cx| {
-        if surface.renderer.text_settable(&surface.tree, id) {
-            let composing = surface.session.owner() == Some(id);
-            let Some(edit) = surface.tree.edit_state(id) else {
+        let tree = surface.tree(cx);
+        let settable = surface.renderer.text_settable(tree, id).then(|| {
+            let Some(edit) = tree.edit_state(id) else {
                 unreachable!("a settable target is a live TextInput, which owns edit state");
             };
-            let end = utf8_to_utf16(edit.text(), ByteOffset(edit.text().len()));
+            utf8_to_utf16(edit.text(), ByteOffset(edit.text().len()))
+        });
+        if let Some(end) = settable {
+            let composing = surface.session.owner() == Some(id);
             let command = EditCommand::Replace {
                 range: Some(Utf16Offset(0)..end),
                 text,
@@ -71,7 +74,10 @@ fn set_text(
                 }
             }
         }
-        (surface.renderer.focus_events(), surface.event.clone())
+        (
+            surface.renderer.focus_events(),
+            surface.core.read(cx).event.clone(),
+        )
     });
     if let Ok((events, callback)) = delivery {
         for event in events {
@@ -93,8 +99,10 @@ pub(crate) fn accessibility_action(
 ) {
     let node = node.into();
     let delivery = surface.update(cx, |surface, cx| {
-        let Surface { tree, renderer, .. } = surface;
-        if renderer.accessibility_action(tree, node, action) {
+        let acted = surface.lease(cx, |renderer, core, _| {
+            renderer.accessibility_action(&mut core.tree, node, action)
+        });
+        if acted {
             // Dekto focus reaches keys only while the surface holds GPUI focus. Blur
             // never touches GPUI focus, so keys keep reaching the surface.
             if action == AccessibilityAction::Focus && !surface.focus_handle.is_focused(window) {
@@ -107,7 +115,10 @@ pub(crate) fn accessibility_action(
         // A refused Stepper step (revision exhaustion) queues a diagnostic but draws no
         // frame, so deliver it now rather than at the next unrelated frame.
         surface.deliver_diagnostics(cx);
-        (surface.renderer.focus_events(), surface.event.clone())
+        (
+            surface.renderer.focus_events(),
+            surface.core.read(cx).event.clone(),
+        )
     });
     if let Ok((events, callback)) = delivery {
         for event in events {

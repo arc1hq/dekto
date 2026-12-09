@@ -159,16 +159,18 @@ impl Window {
     fn key(&mut self, name: &str) {
         self.base.cx.update(|_, cx| {
             self.base.entity.update(cx, |surface, cx| {
-                surface.renderer.key(
-                    &mut surface.tree,
-                    name,
-                    dekto_core::Modifiers::default(),
-                    true,
-                    false,
-                );
+                surface.lease(cx, |renderer, core, _| {
+                    renderer.key(
+                        &mut core.tree,
+                        name,
+                        dekto_core::Modifiers::default(),
+                        true,
+                        false,
+                    )
+                });
                 let events = surface.renderer.focus_events();
                 for event in events {
-                    (surface.event)(event);
+                    (surface.core.read(cx).event)(event);
                 }
                 cx.notify();
             });

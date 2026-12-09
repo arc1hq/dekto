@@ -144,9 +144,9 @@ impl Window {
     }
 
     fn value(&mut self, node: u64) -> Option<f64> {
-        self.read(|surface| {
+        self.read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .slider_state(id(node))
                 .map(dekto_core::SliderState::value)
         })
@@ -243,7 +243,7 @@ fn track_fill_and_thumb_follow_the_live_value() -> TestResult {
     // The renderer's own geometry agrees with the scene.
     let parts = window.base.cx.update(|_, cx| {
         let surface = window.base.entity.read(cx);
-        surface.renderer.slider_parts(&surface.tree, id(OTHER))
+        surface.renderer.slider_parts(surface.tree(cx), id(OTHER))
     });
     assert_eq!(
         parts.map(|parts| (parts.track, parts.fill, parts.thumb)),

@@ -29,7 +29,7 @@ fn mounted() -> Result<Stage, Box<dyn Error>> {
 fn assert_shown_empty(stage: &mut Stage, frame: &gpui::WeakEntity<Surface>) {
     assert!(stage.held().is_none());
     assert!(frame.upgrade().is_none());
-    assert!(stage.read(|surface| surface.tree == rooted_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == rooted_tree()));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn the_first_commit_replaces_the_held_frame_in_one_update() -> TestResult {
     stage.park();
     assert!(stage.held().is_none());
     assert!(frame.upgrade().is_none());
-    assert!(stage.read(|surface| surface.tree.get(id(BLOCK)).is_some()));
+    assert!(stage.read_with(|surface, cx| surface.tree(cx).get(id(BLOCK)).is_some()));
     // Its first frame applied the close button before anything the commit deferred ran, so
     // no frame and no effect came between the swap, the commit and that frame.
     let at_first_event = stage.shared.close_button_at_event.borrow()[events];
@@ -99,7 +99,7 @@ fn the_bound_shows_a_session_that_commits_nothing() -> TestResult {
     // A commit after that is an ordinary one.
     stage.handle().submit(first_batch())?;
     stage.park();
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     Ok(())
 }
 
@@ -113,7 +113,7 @@ fn a_rejected_first_commit_shows_the_failed_session() -> TestResult {
         .submit(batch(vec![Op::Destroy { id: id(99_999) }]))?;
     stage.park();
     assert_shown_empty(&mut stage, &frame);
-    assert!(stage.read(|surface| surface.failed));
+    assert!(stage.read_with(|surface, cx| surface.core.read(cx).failed));
     let calls = stage.calls_of(number);
     assert!(matches!(&*calls, [call] if call.starts_with("error")));
     // Its failed frame is the next one held.
@@ -157,12 +157,12 @@ fn an_alert_before_the_first_commit_shows_its_session_first() -> TestResult {
     stage.handle().submit(first_batch())?;
     stage.park();
     assert!(frame.upgrade().is_none());
-    assert!(stage.read(|surface| surface.alert_open.get()));
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     let answer = stage.shared.answers.borrow().last().cloned();
     answer.expect("the alert was presented").try_send(0)?;
     stage.park();
-    assert!(!stage.read(|surface| surface.alert_open.get()));
+    assert!(!stage.read_with(|surface, cx| surface.core.read(cx).alert_open.get()));
     assert_eq!(stage.calls_of(number).len(), 2, "applied and answered");
     Ok(())
 }
@@ -283,7 +283,7 @@ fn a_replacement_while_held_keeps_the_frame_and_drops_the_held_session() -> Test
     assert_eq!(stage.empty_frames(), 0);
     assert_eq!(stage.calls_of(last), ["applied 2"]);
     stage.advance(10_000);
-    assert!(stage.read(|surface| surface.tree == first_tree()));
+    assert!(stage.read_with(|surface, cx| *surface.tree(cx) == first_tree()));
     Ok(())
 }
 
@@ -750,7 +750,11 @@ fn the_held_frame_has_no_listener_even_before_gpui_draws_again() -> TestResult {
 fn images_live_as_long_as_the_held_frame_and_no_load_starts() -> TestResult {
     let mut stage = mounted()?;
     stage.mount(image(NODE, ImageSource::Data(PNG.into())));
-    stage.update(|surface, _, _| surface.controlled_images = Some(Vec::new()));
+    stage.update(|surface, _, cx| {
+        surface
+            .core
+            .update(cx, |core, _| core.controlled_images = Some(Vec::new()));
+    });
     let mut waiting = image(OTHER, ImageSource::Bundle("a.png".into()));
     waiting.extend(image(OTHER + 1, ImageSource::Bundle("b.png".into())));
     waiting.extend(image(OTHER + 2, ImageSource::Bundle("c.png".into())));
@@ -759,8 +763,10 @@ fn images_live_as_long_as_the_held_frame_and_no_load_starts() -> TestResult {
     let bitmap = stage
         .cx
         .update(|_, cx| surface.read(cx).renderer.ready_images_for_test(id(NODE)));
-    let jobs = stage.update(|surface, _, _| {
-        let jobs = surface.controlled_images.replace(Vec::new());
+    let jobs = stage.update(|surface, _, cx| {
+        let jobs = surface
+            .core
+            .update(cx, |core, _| core.controlled_images.replace(Vec::new()));
         jobs.expect("controlled loader")
     });
     assert_eq!(jobs.len(), 2);
@@ -780,7 +786,15 @@ fn images_live_as_long_as_the_held_frame_and_no_load_starts() -> TestResult {
                     bgra: vec![0, 0, 255, 255],
                 };
                 surface.finish_image(job, Ok(decoded), cx);
-                assert_eq!(surface.controlled_images.as_ref().map(Vec::len), Some(0));
+                assert_eq!(
+                    surface
+                        .core
+                        .read(cx)
+                        .controlled_images
+                        .as_ref()
+                        .map(Vec::len),
+                    Some(0)
+                );
             });
         });
     }

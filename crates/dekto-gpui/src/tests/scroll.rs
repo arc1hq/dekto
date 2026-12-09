@@ -544,7 +544,7 @@ fn scroll_frame(rows: usize) -> Result<(Counters, Vec<usize>, u64), Box<dyn Erro
     let viewport = painted(cx, &entity, list.viewport).ok_or("viewport not painted")?;
     // A first input settles the order check, which runs once per layout generation.
     wheel(cx, viewport.center(), pixels(0.0, -1_000.0));
-    let revision = cx.update(|_, cx| entity.read(cx).tree.revision());
+    let revision = cx.update(|_, cx| entity.read(cx).tree(cx).revision());
     let frames = cx.update(|_, cx| entity.read(cx).renderer.frames());
     let before = counters(cx, &entity);
     wheel(cx, viewport.center(), pixels(0.0, -1_000.0));
@@ -553,7 +553,10 @@ fn scroll_frame(rows: usize) -> Result<(Counters, Vec<usize>, u64), Box<dyn Erro
         cx.update(|_, cx| entity.read(cx).renderer.frames()),
         frames + 1
     );
-    assert_eq!(cx.update(|_, cx| entity.read(cx).tree.revision()), revision);
+    assert_eq!(
+        cx.update(|_, cx| entity.read(cx).tree(cx).revision()),
+        revision
+    );
     let painted_rows: Vec<usize> = list
         .rows
         .iter()

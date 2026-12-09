@@ -223,7 +223,7 @@ fn consumer(cx: &mut VisualTestContext, entity: &Entity<Surface>) -> accesskit_c
         let surface = entity.read(cx);
         surface
             .renderer
-            .accessibility_update(&surface.tree, viewport, window.scale_factor())
+            .accessibility_update(surface.tree(cx), viewport, window.scale_factor())
     });
     accesskit_consumer::Tree::new(update, true)
 }
@@ -418,7 +418,7 @@ fn controls_name_only_a_published_list_through_the_host_map_on_fresh_and_cached_
             let (cached, fresh) = cx.update(|window, cx| {
                 let surface = entity.read(cx);
                 let snapshot = Snapshot::build(
-                    &surface.tree,
+                    surface.tree(cx),
                     &surface.renderer,
                     viewport,
                     window.scale_factor(),
@@ -545,9 +545,9 @@ fn native_cursor_moves_clears_and_dismissals_refresh_the_cached_snapshot() -> Te
             let shared = SharedSnapshot::default();
             let build = |cx: &mut VisualTestContext| {
                 cx.update(|window, cx| {
-                    entity.update(cx, |surface, _| {
+                    entity.update(cx, |surface, cx| {
                         shared.build(
-                            &surface.tree,
+                            surface.tree(cx),
                             &mut surface.renderer,
                             viewport,
                             window.scale_factor(),
@@ -622,7 +622,7 @@ fn snapshots_without_a_combobox_do_no_combobox_work() -> TestResult {
             let link = cx.update(|window, cx| {
                 let surface = entity.read(cx);
                 let snapshot = Snapshot::build(
-                    &surface.tree,
+                    surface.tree(cx),
                     &surface.renderer,
                     viewport,
                     window.scale_factor(),

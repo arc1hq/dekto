@@ -44,9 +44,9 @@ fn click(window: &mut Window, index: u32, modifiers: Modifiers) -> TestResult {
 }
 
 fn selected(window: &mut Window) -> Vec<SelectionRange> {
-    window.read(|surface| {
+    window.read_with(|surface, cx| {
         surface
-            .tree
+            .tree(cx)
             .list_selection(id(LIST))
             .expect("selectable test list")
             .ranges()
@@ -55,9 +55,9 @@ fn selected(window: &mut Window) -> Vec<SelectionRange> {
 }
 
 fn endpoints(window: &mut Window) -> (Option<u32>, Option<u32>) {
-    window.read(|surface| {
+    window.read_with(|surface, cx| {
         let selection = surface
-            .tree
+            .tree(cx)
             .list_selection(id(LIST))
             .expect("selectable test list");
         (selection.anchor(), selection.cursor())

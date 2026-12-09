@@ -186,9 +186,9 @@ fn arrows_step_the_selected_segment_and_a_hold_stops_at_max() -> TestResult {
     field.click(up);
     assert_eq!(ymd(field.date()), (2026, 10, 16));
     let revision = field
-        .read(|surface| {
+        .read_with(|surface, cx| {
             surface
-                .tree
+                .tree(cx)
                 .stepper_state(id(DATE))
                 .map(dekto_core::StepperState::revision)
         })
@@ -310,7 +310,7 @@ fn the_field_registers_no_text_input_handler() -> TestResult {
     let mut field = Field::focused(&mut app, date(nov_15()))?;
     assert_eq!(field.focus_target(), Some(id(DATE)));
     assert_eq!(
-        field.read(|surface| surface.renderer.focused_input(&surface.tree)),
+        field.read_with(|surface, cx| surface.renderer.focused_input(surface.tree(cx))),
         None
     );
     // A full-width digit is not a digit of the en-US locale.

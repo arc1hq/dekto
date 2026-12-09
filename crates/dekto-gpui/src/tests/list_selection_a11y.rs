@@ -205,7 +205,7 @@ fn consumer(
     let update = cx.update(|window, cx| {
         let surface = entity.read(cx);
         surface.renderer.accessibility_update(
-            &surface.tree,
+            surface.tree(cx),
             Bounds::default(),
             window.scale_factor(),
         )
@@ -241,7 +241,7 @@ fn selection_state(
     cx.update(|_, cx| {
         let selection = entity
             .read(cx)
-            .tree
+            .tree(cx)
             .list_selection(id(LIST))
             .expect("a selectable list");
         (
@@ -485,10 +485,10 @@ fn click_selects_placeholders_but_never_headers_or_rows_of_other_lists() -> Test
     fixture.focusable = false;
     with_list(&fixture, |cx, entity, events| {
         cx.update(|_, cx| {
-            entity.update(cx, |surface, _| {
+            entity.update(cx, |surface, cx| {
                 surface
                     .renderer
-                    .change_focus(&surface.tree, Some(id(OTHER)), true);
+                    .change_focus(surface.tree(cx), Some(id(OTHER)), true);
             });
         });
         act(
@@ -622,8 +622,13 @@ fn a_selection_change_rebuilds_the_snapshot_once_and_quiet_frames_reuse_it() -> 
         let shared = SharedSnapshot::default();
         let build = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
-                entity.update(cx, |surface, _| {
-                    shared.build(&surface.tree, &mut surface.renderer, Bounds::default(), 1.0);
+                entity.update(cx, |surface, cx| {
+                    shared.build(
+                        surface.tree(cx),
+                        &mut surface.renderer,
+                        Bounds::default(),
+                        1.0,
+                    );
                     surface.renderer.counters().a11y_builds
                 })
             })
@@ -633,7 +638,7 @@ fn a_selection_change_rebuilds_the_snapshot_once_and_quiet_frames_reuse_it() -> 
                 let surface = entity.read(cx);
                 surface
                     .renderer
-                    .accessibility_node(&surface.tree, id(FIRST + row), Bounds::default(), 1.0)
+                    .accessibility_node(surface.tree(cx), id(FIRST + row), Bounds::default(), 1.0)
                     .and_then(|node| node.is_selected())
             })
         };

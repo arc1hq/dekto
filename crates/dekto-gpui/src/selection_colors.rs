@@ -633,7 +633,7 @@ impl Surface {
         let read = reader(cx);
         let appearance = crate::appearance::effective(cx);
         self.renderer
-            .set_selection_colors(&self.tree, &read(window, appearance));
+            .set_selection_colors(self.tree(cx), &read(window, appearance));
         self.renderer.set_tooltip_appearance(appearance);
         let caret = caret_reader(window, cx);
         self.renderer.set_caret_settings(caret());
@@ -676,9 +676,10 @@ impl Surface {
         let Some(controller) = &self.selection_colors else {
             return;
         };
-        let colors = self
-            .renderer
-            .set_selection_colors(&self.tree, &(controller.reader)(window, appearance));
+        let colors = self.renderer.set_selection_colors(
+            &self.core.read(cx).tree,
+            &(controller.reader)(window, appearance),
+        );
         let tooltip = self.renderer.set_tooltip_appearance(appearance);
         let caret = self.renderer.set_caret_settings((controller.caret)());
         if colors || tooltip || caret {

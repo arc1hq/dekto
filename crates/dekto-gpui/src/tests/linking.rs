@@ -32,8 +32,10 @@ fn fifo_query_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
         )
     });
     let view = window.root(cx).unwrap();
-    view.update(cx, |surface, _| {
-        surface.linking_adapter = Some(|_, _| Ok(true));
+    view.update(cx, |surface, cx| {
+        surface
+            .core
+            .update(cx, |core, _| core.linking_adapter = Some(|_, _| Ok(true)));
     });
     let (commands, receiver) = async_channel::bounded(4);
     let (quit, _) = async_channel::bounded(1);
@@ -101,8 +103,8 @@ fn fifo_query_with_sheet_emits_no_revision_or_event(cx: &mut TestAppContext) {
     assert_eq!(results.try_recv(), Ok((Ok(LinkResult::CanOpen(true)), 2)));
     cx.read(|cx| {
         let surface = view.read(cx);
-        assert!(surface.alert_open.get());
-        assert_eq!(surface.tree.revision(), 2);
+        assert!(surface.core.read(cx).alert_open.get());
+        assert_eq!(surface.tree(cx).revision(), 2);
     });
     assert_eq!(*revisions.borrow(), [2]);
     assert!(events.borrow().is_empty());
@@ -113,8 +115,10 @@ fn queued_query_after_close_or_fatal_never_calls_adapter(cx: &mut TestAppContext
     for close_window in [true, false] {
         let window = cx.add_active_window(|window, cx| surface(Rc::new(|_| {}), window, cx));
         let view = window.root(cx).unwrap();
-        view.update(cx, |surface, _| {
-            surface.linking_adapter = Some(|_, _| unreachable!("revoked adapter"));
+        view.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.linking_adapter = Some(|_, _| unreachable!("revoked adapter"));
+            });
         });
         let (commands, receiver) = async_channel::bounded(2);
         let (quit, _) = async_channel::bounded(1);

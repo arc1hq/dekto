@@ -118,10 +118,10 @@ impl Harness {
         let mut builds = 0;
         let start = Instant::now();
         self.context.update(|window, cx| {
-            self.view.update(cx, |surface, _| {
+            self.view.update(cx, |surface, cx| {
                 let before = surface.renderer.counters.a11y_builds;
                 self.shared.build(
-                    &surface.tree,
+                    &surface.core.read(cx).tree,
                     &mut surface.renderer,
                     Bounds::new(
                         gpui::point(gpui::px(0.0), gpui::px(0.0)),

@@ -123,14 +123,16 @@ impl crate::application::Surface {
         &mut self,
         paths: &[PathBuf],
         position: Point<Pixels>,
+        cx: &gpui::App,
     ) -> (Option<dekto_core::Event>, bool) {
-        let policy = &self.clipboard.policy;
+        let core = self.core.read(cx);
+        let policy = &core.clipboard.policy;
         self.renderer
-            .file_drag_moved(&self.tree, position, policy.file_drops);
+            .file_drag_moved(&core.tree, position, policy.file_drops);
         let event = self.renderer.drop_target().and_then(|node| {
             // Workers only read, and every write leaves the table consistent, so a
             // poisoned lock still guards a valid table.
-            let mut table = self
+            let mut table = core
                 .dropped_files
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -141,7 +143,7 @@ impl crate::application::Surface {
                     kind: dekto_core::EventKind::DropFiles(Box::new(payload)),
                 })
         });
-        let repaint = self.renderer.end_file_drag(&self.tree);
+        let repaint = self.renderer.end_file_drag(&core.tree);
         (event, repaint)
     }
 }

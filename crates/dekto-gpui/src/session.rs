@@ -218,13 +218,17 @@ impl Launch {
         cx: &mut Context<Surface>,
     ) -> Surface {
         let mut surface = Surface::new(tree, root, self.background, view.event, window, cx);
-        surface.clipboard = clipboard;
+        surface
+            .core
+            .update(cx, |core, _| core.clipboard = clipboard);
         surface.launch_title.clone_from(&self.title);
         surface.follow_motion((self.platform.motion)(), cx);
         surface.follow_scroller_style((self.platform.scroller)(), cx);
-        surface.retired = view.retired;
-        surface.diagnostic = view.diagnostic;
-        surface.image_roots = view.image_roots;
+        surface.core.update(cx, |core, _| {
+            core.retired = view.retired;
+            core.diagnostic = view.diagnostic;
+            core.image_roots = view.image_roots;
+        });
         surface
     }
 }
@@ -560,7 +564,9 @@ impl Commands {
             Command::Link(pending) => {
                 let result = self.host_request(|| {
                     self.window
-                        .update(cx, |surface, _, _| surface.execute_linking(&pending))
+                        .update(cx, |surface, _, cx| {
+                            surface.core.read(cx).execute_linking(&pending)
+                        })
                         .unwrap_or(Err(HostApiError::WindowClosed))
                 });
                 (pending.complete)(result);
@@ -569,7 +575,9 @@ impl Commands {
                 let result = self.host_request(|| {
                     self.window
                         .update(cx, |surface, _, cx| {
-                            surface.execute_clipboard(pending.command, &pending.stopped, cx)
+                            surface.core.update(cx, |core, cx| {
+                                core.execute_clipboard(pending.command, &pending.stopped, cx)
+                            })
                         })
                         .unwrap_or(Err(HostApiError::WindowClosed))
                 });
@@ -724,7 +732,9 @@ impl Held {
                 surface
             });
             let result = surface.update(cx, |surface, cx| {
-                commands.alerts.serve(surface);
+                surface
+                    .core
+                    .update(cx, |core, _| commands.alerts.serve(core));
                 surface.install_sampled(window, cx, environment, environment_error, first);
                 // Nothing followed the window since `first`.
                 surface.resample(window, locale, cx);
@@ -779,16 +789,19 @@ impl Surface {
         if self.session.composing() {
             self.discard_composition(cx);
         }
-        self.failed = true;
-        self.event = Rc::new(|_| {});
-        self.retired = Box::new(|_| {});
-        self.diagnostic = Rc::new(|_| {});
+        let event = self.core.update(cx, |core, _| {
+            core.failed = true;
+            core.event = Rc::new(|_| {});
+            core.retired = Box::new(|_| {});
+            core.diagnostic = Rc::new(|_| {});
+            core.event.clone()
+        });
         // Until the next surface takes it over: an item of this session's bar is inert.
         let session = cx.entity_id();
         cx.set_global(crate::app_menu::CommandTarget {
             session,
             root: self.root,
-            event: self.event.clone(),
+            event,
         });
         self.environment = None;
         self.selection_colors = None;
@@ -796,14 +809,16 @@ impl Surface {
             &mut self.subscriptions,
             gpui::Subscription::new(|| {}),
         ));
-        self.alerts.take();
-        self.menu_timer = None;
-        // A worker may still hold the table; emptied, it resolves no path for it.
-        *self
-            .dropped_files
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = crate::dropped_files::Table::default();
-        self.images.shut_down();
+        self.core.update(cx, |core, _| {
+            core.alerts.take();
+            core.menu_timer = None;
+            // A worker may still hold the table; emptied, it resolves no path for it.
+            *core
+                .dropped_files
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = crate::dropped_files::Table::default();
+            core.images.shut_down();
+        });
     }
 
     /// Drops every armed wake; a frame drawn after [`Surface::end_session`] arms them.
@@ -819,12 +834,16 @@ impl Surface {
     /// Releases the images of an ended surface's last frame, which the next surface's
     /// first frame replaces in this update, and the window's state it passes on.
     fn bequeath(&mut self, cx: &mut Context<Self>) -> Heir {
-        self.clear_evicted_images(cx);
+        let window = self.window;
+        let menu = self.lease(cx, |renderer, core, cx| {
+            core.clear_evicted_images(renderer, window, cx);
+            (core.menu_budget.rebuilt, core.menu_budget.declared)
+        });
         Heir {
             close_button_effect: self.close_button_effect.clone(),
             input: self.session.successor(),
-            menu_rebuilt: self.menu_budget.rebuilt,
-            menu_declared: self.menu_budget.declared,
+            menu_rebuilt: menu.0,
+            menu_declared: menu.1,
         }
     }
 
@@ -836,25 +855,12 @@ impl Surface {
         // alert's native one may have disabled it.
         self.close_button_enabled = None;
         self.session = heir.input;
-        self.menu_budget.rebuilt = heir.menu_rebuilt;
-        self.menu_budget.declared = heir.menu_declared;
-        self.restore_default_menu(cx);
+        self.core.update(cx, |core, cx| {
+            core.menu_budget.rebuilt = heir.menu_rebuilt;
+            core.menu_budget.declared = heir.menu_declared;
+            core.restore_default_menu(cx);
+        });
         self.update_window_declaration(cx);
-    }
-
-    /// Installs the default menu bar if a session's declaration is installed.
-    fn restore_default_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.menu_budget.declared {
-            return;
-        }
-        let app_name = cx
-            .try_global::<crate::app_menu::WindowMenu>()
-            .map_or("Dekto", |menu| menu.app_name.as_str());
-        let defaults = crate::app_menu::declared_menus(None, app_name, cx);
-        debug_assert!(defaults.is_ok(), "default shortcuts must load");
-        if let Ok((menus, bindings)) = defaults {
-            self.menu_budget.install(menus, bindings, false, cx);
-        }
     }
 }
 

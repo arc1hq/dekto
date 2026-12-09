@@ -431,7 +431,7 @@ fn nothing_wakes_without_a_blinking_caret() -> TestResult {
     // Focus on a View drops the timer.
     field.keys("right");
     field.keys("tab");
-    let focused = field.read(|surface| surface.renderer.focused_input(&surface.tree));
+    let focused = field.read_with(|surface, cx| surface.renderer.focused_input(surface.tree(cx)));
     assert_eq!(focused, None, "the View took focus");
     let (frames, starts) = (field.frames(), field.starts());
     field.advance(5_000);

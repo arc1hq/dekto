@@ -257,13 +257,15 @@ fn native_edits_only_relayout_when_clamped_height_changes() -> TestResult {
     let edit = |cx: &mut gpui::VisualTestContext, id, insertion: &str| -> TestResult {
         cx.update(|_, cx| {
             entity.update(cx, |surface, cx| {
-                surface.tree.edit_input(
-                    id,
-                    EditCommand::Replace {
-                        range: None,
-                        text: insertion,
-                    },
-                )?;
+                surface.core.update(cx, |core, _| {
+                    core.tree.edit_input(
+                        id,
+                        EditCommand::Replace {
+                            range: None,
+                            text: insertion,
+                        },
+                    )
+                })?;
                 cx.notify();
                 Ok::<_, dekto_core::editing::InputEditError>(())
             })

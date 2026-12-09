@@ -346,16 +346,18 @@ fn tab(
 ) -> Vec<Event> {
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.key(
-                &mut surface.tree,
-                "tab",
-                dekto_core::Modifiers {
-                    shift: reverse,
-                    ..Default::default()
-                },
-                down,
-                repeat,
-            );
+            surface.lease(cx, |renderer, core, _| {
+                renderer.key(
+                    &mut core.tree,
+                    "tab",
+                    dekto_core::Modifiers {
+                        shift: reverse,
+                        ..Default::default()
+                    },
+                    down,
+                    repeat,
+                )
+            });
             cx.notify();
             surface.renderer.focus_events()
         })
@@ -365,7 +367,7 @@ fn tab(
 fn focus(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, target: NodeId) {
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {
-            surface.renderer.budget_focus(&surface.tree, target);
+            surface.renderer.budget_focus(surface.tree(cx), target);
             cx.notify();
         });
     });

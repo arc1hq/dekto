@@ -248,9 +248,11 @@ fn typing_echoes_while_js_is_stalled_and_the_value_wins_on_resume() -> TestResul
     let (sender, receiver) = std::sync::mpsc::sync_channel::<Event>(4);
     let entity = field.entity.clone();
     field.cx.update(|_, cx| {
-        entity.update(cx, |surface, _| {
-            surface.event = Rc::new(move |event| {
-                let _ = sender.try_send(event);
+        entity.update(cx, |surface, cx| {
+            surface.core.update(cx, |core, _| {
+                core.event = Rc::new(move |event| {
+                    let _ = sender.try_send(event);
+                });
             });
         });
     });

@@ -59,8 +59,11 @@ fn set_text(window: &mut TestWindow, node: u64, text: &str) {
 }
 
 fn state(window: &mut TestWindow) -> State {
-    window.read(|surface| {
-        let edit = surface.tree.edit_state(id(INPUT)).expect("a live input");
+    window.read_with(|surface, cx| {
+        let edit = surface
+            .tree(cx)
+            .edit_state(id(INPUT))
+            .expect("a live input");
         let selection = edit.selection();
         (
             edit.text().to_owned(),
@@ -72,9 +75,9 @@ fn state(window: &mut TestWindow) -> State {
 }
 
 fn revision(window: &mut TestWindow) -> u64 {
-    window.read(|surface| {
+    window.read_with(|surface, cx| {
         surface
-            .tree
+            .tree(cx)
             .edit_state(id(INPUT))
             .expect("a live input")
             .revision()
