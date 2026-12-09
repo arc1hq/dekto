@@ -164,7 +164,10 @@ A zip an older `dekto package` wrote with `._` entries is still recognised and r
 
 The bundle and assets follow the update caps of [ota.md](ota.md): the bundle size, each
 asset's size, the file count, the total size and the path rule. An asset that breaks a cap
-is refused by name. No source map is written. launch.json is at most 16 KiB, which is
+is refused by name. Fonts in `assets/fonts/` are checked as `dekto build` checks them
+([ota.md](ota.md#building-and-publishing)); an embedded package is not checked again. Fonts
+ride in `Resources/dekto/package/assets/fonts/`, the code signature covers them, and the
+app loads them for itself only: they are never installed for other apps. No source map is written. launch.json is at most 16 KiB, which is
 `MAX_LAUNCH_SETTINGS_BYTES`; a title (or update source) that would make it larger is
 refused.
 

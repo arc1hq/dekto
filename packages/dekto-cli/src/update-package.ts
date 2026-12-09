@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { checkFonts } from "./fonts.js";
 import { errorCode, strictLstatOrNull } from "./fs-errors.js";
 import type { ModuleVersions } from "./native-modules.js";
 import { MAX_SIGNATURE_BYTES, signatureVerifies } from "./update-keys.js";
@@ -178,8 +179,9 @@ function write(out: string, contents: PackageContents): Manifest {
 
 /**
  * The assets below `assets` that a package with `bundle` would carry, once the bundle, each
- * asset and their total are within an update's caps; see {@link findAssets}. Nothing is
- * written, so a refusal leaves no trace.
+ * asset and their total are within an update's caps (see {@link findAssets}) and its fonts
+ * are what the runner loads (see {@link checkFonts}). Nothing is written, so a refusal
+ * leaves no trace.
  */
 export function checkContents(bundle: Uint8Array, assets: string): FoundFile[] {
   if (bundle.byteLength > MAX_BUNDLE_BYTES)
@@ -189,6 +191,7 @@ export function checkContents(bundle: Uint8Array, assets: string): FoundFile[] {
   const found = findAssets(assets);
   // As found; checked again from the bytes read, which are what a manifest states.
   checkTotal([bundle.byteLength, ...found.map(({ size }) => size)]);
+  checkFonts(found);
   return found;
 }
 

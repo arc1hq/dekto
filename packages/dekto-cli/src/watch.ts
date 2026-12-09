@@ -11,6 +11,7 @@ import { listAssets } from "./assets.js";
 import type { BundleFiles } from "./bundle-files.js";
 import { bundleOptions } from "./bundler.js";
 import type { DevSettings } from "./config.js";
+import { fontWarnings } from "./fonts.js";
 import { errorMessage } from "./fs-errors.js";
 import {
   buildFailure,
@@ -142,12 +143,14 @@ function buildReport(
     const reason = errorMessage(error);
     return failed([buildFailure(`cannot write the bundle: ${reason}`)]);
   }
+  const assets = listAssets(settings.app)?.directory ?? null;
   return {
     type: "build_succeeded",
     build,
     bundle,
-    assets: listAssets(settings.app)?.directory ?? null,
+    assets,
     milliseconds,
-    warnings,
+    // The runner skips a bad font with a warning, so it never fails a dev build.
+    warnings: [...warnings, ...fontWarnings(assets)],
   };
 }

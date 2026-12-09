@@ -356,6 +356,20 @@ bundle, total or manifest over its cap. Every file of `assets` ships, `.DS_Store
 the build adds nothing it does not find and skips nothing it finds. Assets are listed in
 byte order of their paths, so a build of the same files writes the same manifest.
 
+Fonts are ordinary assets: the runner finds them among the manifest's `files`, as
+`assets/fonts/<Family>/<face>.ttf` or `.otf` ([FONTS-1](decisions/FONTS-1.md)), so the
+manifest format does not change. `dekto build` refuses the font mistakes that would
+otherwise ship silently, by name: a `.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, `.woff2` or
+`.dfont` directly in `assets/fonts/`; a family folder holding one of those whose name is not an
+ASCII letter followed by at most 31 ASCII letters, digits, `-` or `_`, or is `system` or
+`monospace` in any case; a `.ttc`, `.otc`, `.woff`, `.woff2` or `.dfont` in a family folder;
+a `.ttf` or `.otf` that does not start with `00 01 00 00` or `OTTO`; and more than
+`MAX_FONT_FACES` faces, `MAX_FONT_FAMILIES` families or `MAX_FONT_TOTAL_BYTES` of faces.
+Other files in `assets/fonts/`, and folders below a family folder, ship and are not fonts.
+Everything else about a face (its tables, names, glyphs and weight, and two faces with
+one weight and style) only the runner checks, when it loads the package: it skips a face it
+cannot use, with a warning.
+
 An app that declares native modules in package.json `"dekto".native` (`{ "crate": <the
 runner crate's directory, relative to the app>, "modules": { <name>: <minimum version> } }`,
 each name by the module name rule, each version an integer from 1 to `u32::MAX`, at most

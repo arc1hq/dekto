@@ -69,6 +69,14 @@ that cannot be used, stops the command with one line that names the key. The con
 read once, at the start. If the app has a directory `assets`, it is where
 `{ bundle: "…" }` image sources are read.
 
+Fonts are the `.ttf` and `.otf` faces in `assets/fonts/<Family>/`, and the runner loads them
+for each session ([FONTS-1](decisions/FONTS-1.md)). Every successful build also checks them
+the way `dekto build` does ([ota.md](ota.md#building-and-publishing)), but prints each problem
+as a warning, so a bad font never stops a build. The runner's own font check is deeper: it
+skips a face it cannot use, prints a `fonts:` warning, and the family falls back to the system
+font. Adding, changing or removing a font is a change in `assets`, so it starts a build and a
+reload, and the new session shows the change without a restart.
+
 ## While it runs
 
 Bundles are development bundles: `process.env.NODE_ENV` is `"development"`, React is its

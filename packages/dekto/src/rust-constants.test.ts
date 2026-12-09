@@ -338,6 +338,26 @@ const UPDATE_PINS: readonly Pin[] = [
   rust: { file: UPDATES_LIB, name },
 }));
 
+const ASSETS_FONTS = "crates/dekto-assets/src/fonts.rs";
+
+/** The font caps `dekto build` refuses and `dekto dev` warns of, read as text. */
+const FONT_PINS: readonly Pin[] = [
+  { name: "MAX_FONT_FAMILY_BYTES", file: `${CORE}/font_family.rs` },
+  { name: "MAX_FONT_FAMILIES", file: `${CORE}/font_family.rs` },
+  { name: "MAX_FONT_BYTES", file: ASSETS_FONTS },
+  { name: "MAX_FONT_FACES", file: ASSETS_FONTS },
+  { name: "MAX_FONT_TOTAL_BYTES", file: ASSETS_FONTS },
+].map(({ name, file }) => ({
+  typescript: `${CLI_UPDATE_LIMITS} ${name}`,
+  value: () =>
+    typescriptConstant(
+      readRepoFile(CLI_UPDATE_LIMITS),
+      name,
+      CLI_UPDATE_LIMITS,
+    ),
+  rust: { file, name },
+}));
+
 const CLI_MODULE_LIMITS = "packages/dekto-cli/src/module-limits.ts";
 
 const MODULE_LIMITS = "crates/dekto-module/src/limits.rs";
@@ -497,9 +517,9 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     const declared = [
       ...readRepoFile(CLI_UPDATE_LIMITS).matchAll(/^export const (\w+)/gm),
     ].map(([, name]) => `${CLI_UPDATE_LIMITS} ${name}`);
-    expect(UPDATE_PINS.map(({ typescript }) => typescript).sort()).toEqual(
-      declared.sort(),
-    );
+    expect(
+      [...UPDATE_PINS, ...FONT_PINS].map(({ typescript }) => typescript).sort(),
+    ).toEqual(declared.sort());
   });
 
   test("every constant of the CLI's module limits has a pin", () => {
@@ -528,6 +548,7 @@ describe("TypeScript wire limits equal the Rust constants they mirror", () => {
     ...PACKAGE_PINS,
     ...RUNNER_PINS,
     ...UPDATE_PINS,
+    ...FONT_PINS,
     ...MODULE_PINS,
     ...APP_ID_PINS,
     ...SOURCE_PINS,
