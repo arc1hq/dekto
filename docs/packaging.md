@@ -97,6 +97,12 @@ Rules:
   also have every module its `modules` names, at that version or newer, because the bundle
   calls them; a module it lacks or has older is refused by name (`the runner … has
   greeting 1, but package.json "dekto".native needs greeting 2 or newer; …`).
+  With `"dekto".native`, the command also asks the runner for its module types
+  (`--module-types`) and compares them with `"dekto".native.types` (default
+  `src/native-modules.d.ts`) as `dekto native types --check` does, without writing it. A
+  missing or stale file, a runner older than the flag, and types the CLI refuses are each
+  a warning, and the app is still packaged. Each module the runner states newer than
+  package.json needs is a warning too ([dev.md](dev.md#module-types-on-start)).
   The `launch` member of `--version --json` lists the `launch.json` keys the runner reads,
   by object (`"launch": {"window": ["title", "width", "height", "titlebar", "minWidth",
   "minHeight"]}`); a runner that states no `launch` reads the original four window keys,

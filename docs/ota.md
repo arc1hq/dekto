@@ -376,7 +376,10 @@ each name by the module name rule, each version an integer from 1 to `u32::MAX`,
 `MAX_MODULES` of them, which the CLI checks when it reads package.json) gets a format 2
 manifest whose `modules` are those, so every update states what it needs. With no
 `"dekto".native`, or an empty `modules`, the build writes format 1, byte for byte what it
-wrote before format 2 existed.
+wrote before format 2 existed. With `"dekto".native`, `dekto build` also reads the header of
+the module types file (`"dekto".native.types`) and warns for each module it states newer
+than the minimum the update signs ([dev.md](dev.md#module-types-on-start)); without the
+file, or without a header dekto wrote, it says nothing.
 
 `manifest.json` is two-space-indented JSON with its keys in the order of the example above
 (`modules` last, its members sorted by name in byte order) and a final newline. That form

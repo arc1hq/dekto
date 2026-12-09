@@ -18,7 +18,9 @@ that compare it with a runner's output compare parsed values, not bytes. It cove
 Integer ranges are those of real Rust types (`u32`, `i32`, and ±(2^53 − 1) for `u64` and
 `i64`), and definitions come in the order the runner first describes them: each function's
 parameters then its result, then the events, a record before the definitions its fields
-name. So a runner whose modules are declared this way prints the same values.
+name. So a runner whose modules are declared this way prints the same values:
+`crates/dekto-runner/src/modules/types_json_tests.rs` declares them in Rust and checks that
+`module_types_json` prints this file's values.
 
 `example.d.ts.golden` is the declaration file `packages/dekto-cli/src/module-types.ts`
 renders from `example.json`'s exact bytes; its header's hash is the sha256 of the file as

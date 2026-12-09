@@ -33,6 +33,7 @@ records explain why it is that way.
 | [RECONCILER-PATCH](RECONCILER-PATCH.md) | dekto-cli patches react-reconciler 0.34.0 so a run of placements is linear    |
 | [MW-1](MW-1.md)                         | Several native windows in one app, as roots of one tree                       |
 | [FONTS-1](FONTS-1.md)                   | Dekto checks app fonts and renames them in memory before CoreText reads them  |
+| [TYPED-MODULES](TYPED-MODULES.md)       | Native modules are typed from their Rust, and checked on their worker         |
 
 ## Stage IDs cited in code
 

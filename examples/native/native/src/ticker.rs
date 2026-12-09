@@ -1,13 +1,15 @@
 //! `ticker`: a module that sends events on its own, from a thread it starts, after the call
 //! that started it has returned.
 
-use dekto_module::{Arguments, Context, EmitError, Emitter, Finite, Module, ModuleError, Value};
+use dekto_module::{
+    Context, EmitError, EventName, Events, Functions, ModuleError, SendError, TypedModule,
+};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// The event the ticker's thread emits, with the number of ticks since `start` as its value.
-const TICK: &str = "tick";
+const TICK: EventName<u32> = EventName::new("tick");
 
 /// Counts: `start()` starts a thread that emits `tick` with the count (1, 2, 3, …) once a
 /// period until `stop()`, and `running()` says whether that thread runs. Both `start` and
@@ -33,12 +35,13 @@ impl Ticker {
         }
     }
 
-    fn start(&mut self, emitter: Emitter) -> Result<(), ModuleError> {
+    fn start(&mut self, context: &Context) -> Result<(), ModuleError> {
         if self.clock.is_some() {
             return Ok(());
         }
         let (stop, stopped) = mpsc::channel::<()>();
         let period = self.period;
+        let emitter = context.emitter();
         let thread = thread::Builder::new()
             .name("ticker-clock".to_owned())
             .spawn(move || {
@@ -47,12 +50,17 @@ impl Ticker {
                 // sender's drop wakes the thread at once to end it.
                 while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(period) {
                     count = count.saturating_add(1);
-                    match emitter.emit(TICK, Value::Number(Finite::from(count))) {
+                    match emitter.send(TICK, count) {
                         // JS has not taken the ticks before this one yet, or no session
                         // takes events now (`dekto dev` is reloading): this tick is lost
                         // and the count goes on.
-                        Ok(()) | Err(EmitError::Full | EmitError::NoSession) => {}
-                        Err(error @ (EmitError::InvalidName(_) | EmitError::TooLarge(_))) => {
+                        Ok(()) | Err(SendError::Emit(EmitError::Full | EmitError::NoSession)) => {}
+                        Err(
+                            error @ (SendError::Encode(_)
+                            | SendError::Emit(
+                                EmitError::InvalidName(_) | EmitError::TooLarge(_),
+                            )),
+                        ) => {
                             eprintln!("ticker: {error}; the ticker stops");
                             break;
                         }
@@ -64,8 +72,16 @@ impl Ticker {
         Ok(())
     }
 
+    fn stop(&mut self, _context: &Context) -> Result<(), ModuleError> {
+        self.stop_clock()
+    }
+
+    fn running(&mut self, _context: &Context) -> Result<bool, ModuleError> {
+        Ok(self.clock.is_some())
+    }
+
     /// Ends the thread, if any, and waits for it, so no tick follows.
-    fn stop(&mut self) -> Result<(), ModuleError> {
+    fn stop_clock(&mut self) -> Result<(), ModuleError> {
         let Some(Clock { stop, thread }) = self.clock.take() else {
             return Ok(());
         };
@@ -76,37 +92,22 @@ impl Ticker {
     }
 }
 
-impl Module for Ticker {
-    fn name(&self) -> &'static str {
-        "ticker"
-    }
+impl TypedModule for Ticker {
+    const NAME: &'static str = "ticker";
+    const VERSION: u32 = 1;
 
-    fn version(&self) -> u32 {
-        1
-    }
-
-    fn functions(&self) -> &'static [&'static str] {
-        &["start", "stop", "running"]
-    }
-
-    fn call(
-        &mut self,
-        function: &str,
-        _arguments: Arguments,
-        context: &Context,
-    ) -> Result<Value, ModuleError> {
-        match function {
-            "start" => self.start(context.emitter()).map(|()| Value::Null),
-            "stop" => self.stop().map(|()| Value::Null),
-            "running" => Ok(Value::Bool(self.clock.is_some())),
-            _ => Err(ModuleError::unknown_function()),
-        }
+    fn declare(functions: &mut Functions<Self>, events: &mut Events) {
+        functions
+            .add("start", [], Self::start)
+            .add("stop", [], Self::stop)
+            .add("running", [], Self::running);
+        events.add(TICK);
     }
 }
 
 impl Drop for Ticker {
     fn drop(&mut self) {
-        if let Err(error) = self.stop() {
+        if let Err(error) = self.stop_clock() {
             eprintln!("ticker: {error}");
         }
     }

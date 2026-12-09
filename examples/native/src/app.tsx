@@ -1,7 +1,6 @@
 import {
   Button,
   NativeModules,
-  type NativeValue,
   StyleSheet,
   Text,
   TextInput,
@@ -10,7 +9,9 @@ import {
 import { useEffect, useState } from "react";
 
 // The app's own runner (native/) registers `greeting` and `ticker`. The stock runner has
-// neither, so every part of the window says what is missing instead of calling.
+// neither, so every part of the window says what is missing instead of calling. Their
+// types come from native-modules.d.ts, which `dekto dev` writes from the runner, so `tsc`
+// checks each call's function name, arguments and result.
 
 const styles = StyleSheet.create({
   container: { padding: 24, gap: 12, alignItems: "flex-start" },
@@ -78,7 +79,7 @@ function Greeting() {
     if (greeting === null) return setOutcome(missing("greeting"));
     try {
       const text = await greeting.call("hello", name);
-      setOutcome({ text: `greeting.hello: ${String(text)}`, failed: false });
+      setOutcome({ text: `greeting.hello: ${text}`, failed: false });
     } catch (error) {
       setOutcome({ text: failure("greeting.hello", error), failed: true });
     }
@@ -116,14 +117,12 @@ function Ticker() {
   useEffect(() => {
     if (ticker === null) return;
     // The module outlives a reload of the bundle, so its thread may already tick.
-    ticker.call("running").then(
-      (value) => setRunning(value === true),
-      (error: unknown) =>
+    ticker
+      .call("running")
+      .then(setRunning, (error: unknown) =>
         setOutcome({ text: failure("ticker.running", error), failed: true }),
-    );
-    return ticker.addListener("tick", (value: NativeValue) => {
-      if (typeof value === "number") setTicks(value);
-    });
+      );
+    return ticker.addListener("tick", setTicks);
   }, [ticker]);
   const toggle = async () => {
     if (ticker === null) return;

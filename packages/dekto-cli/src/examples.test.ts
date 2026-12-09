@@ -9,6 +9,15 @@ import {
   runnerArguments,
 } from "./config.js";
 import { findDekto } from "./dekto-package.js";
+import {
+  MODULE_TYPES_RENDERER,
+  type ModuleTypes,
+  moduleTypesVersions,
+  readModuleTypes,
+  readModuleTypesHeader,
+  renderModuleTypes,
+} from "./module-types.js";
+import { moduleTypesPath } from "./module-types-file.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { buildUpdate } from "./update-build.js";
 
@@ -36,6 +45,23 @@ const WINDOWS = {
 
 const scriptsOf = (directory: string) =>
   readManifest(join(directory, "package.json")).scripts;
+
+const NATIVE = join(ROOT, "examples/native");
+
+/**
+ * What native's runner prints for `--module-types`. Its crate commits the line laid out by
+ * biome as module-types.json, and its test compares that file with what the runner prints;
+ * `JSON.stringify` gives the line back byte for byte, so the hash is the runner's.
+ */
+function nativeModuleTypes(): ModuleTypes {
+  const laidOut = readFileSync(
+    join(NATIVE, "native/module-types.json"),
+    "utf8",
+  );
+  return readModuleTypes(
+    new TextEncoder().encode(`${JSON.stringify(JSON.parse(laidOut))}\n`),
+  );
+}
 
 test.each(Object.entries(WINDOWS))("%s", (name, window) => {
   const app = join(ROOT, "examples", name);
@@ -91,7 +117,7 @@ test("updates runs with dekto dev, and its production script sets up the update 
 });
 
 test("native runs with dekto dev, which builds its own runner crate, and declares both modules that crate registers", () => {
-  const app = join(ROOT, "examples/native");
+  const app = NATIVE;
   expect(scriptsOf(app)).toMatchObject({
     dev: "dekto dev",
     package: "dekto package",
@@ -107,16 +133,11 @@ test("native runs with dekto dev, which builds its own runner crate, and declare
     ["greeting", 1],
     ["ticker", 1],
   ]);
-  // The crate registers what package.json declares: each module's name and version.
-  const sources = ["main.rs", "ticker.rs"]
-    .map((file) => readFileSync(join(app, "native/src", file), "utf8"))
-    .join("\n");
-  for (const [name, version] of settings.native?.modules ?? [])
-    expect(sources).toMatch(
-      new RegExp(
-        `fn name\\(&self\\) -> &'static str \\{\\s*"${name}"\\s*\\}\\s*fn version\\(&self\\) -> u32 \\{\\s*${version}\\s*\\}`,
-      ),
-    );
+  // The crate registers what package.json declares, each module's name and version, as
+  // the types its runner prints say.
+  expect([...moduleTypesVersions(nativeModuleTypes())]).toEqual([
+    ...(settings.native?.modules ?? []),
+  ]);
   expect(runnerArguments(settings)).toEqual([
     "--dev",
     "--app",
@@ -130,11 +151,32 @@ test("native runs with dekto dev, which builds its own runner crate, and declare
   });
 });
 
+test("native's declaration file is what dekto native types renders from its runner's module types, and its tsconfig includes it", () => {
+  const settings = resolveSettings(NATIVE, NATIVE, readConfig(NATIVE), {});
+  if (settings.native === undefined)
+    throw new Error("native has no runner crate");
+  const path = moduleTypesPath(NATIVE, settings.native);
+  expect(path).toBe(join(NATIVE, "src/native-modules.d.ts"));
+  const types = nativeModuleTypes();
+  const declarations = readFileSync(path, "utf8");
+  expect(readModuleTypesHeader(declarations)).toEqual({
+    renderer: MODULE_TYPES_RENDERER,
+    hash: types.hash,
+    modules: moduleTypesVersions(types),
+  });
+  // biome leaves the renderer's text as it is, so the file is that text exactly.
+  expect(declarations).toBe(renderModuleTypes(types));
+  const tsconfig = JSON.parse(
+    readFileSync(join(NATIVE, "tsconfig.json"), "utf8"),
+  );
+  expect(tsconfig.include).toContain("src/**/*.d.ts");
+});
+
 test("dekto build makes native a format 2 update that needs both modules", async () => {
   // As in update-build.test.ts: pnpm's shims put this repository's packages in NODE_PATH.
   vi.stubEnv("NODE_PATH", "");
   onTestFinished(() => void vi.unstubAllEnvs());
-  const app = join(ROOT, "examples/native");
+  const app = NATIVE;
   const settings = resolveSettings(app, app, readConfig(app), {});
   const out = join(temporaryDirectory(), "update");
   const result = await buildUpdate(settings, await findDekto(settings), {

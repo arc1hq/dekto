@@ -293,8 +293,10 @@ by `NativeModules::new` from the runner's modules (anything implementing
 receives only its own module's calls and never looks a module up. `new` runs
 `dekto_module::check_registry`, so an invalid registry (more than `MAX_MODULES`, a module
 listing more than `MAX_FUNCTIONS` (64) functions, a name that breaks the name rule, a
-module or function listed twice) is the embedder's typed
-`RegistryError` before any session exists. `modules` lists them in registration order as
+module or function listed twice, or a typed module whose declarations break a rule of
+[Names](native-modules.md#names)) is the embedder's typed `RegistryError` before any
+session exists. `new` copies each module's function list, so the registry borrows nothing
+from the modules. `modules` lists them in registration order as
 frozen own data: the array, each entry and each `functions` array are frozen. With the
 default registry it is an empty frozen array and every call is `no_module`.
 
@@ -338,6 +340,10 @@ anything is allocated, into `dekto_module::Arguments`:
 
 A decode failure restores admission; memory exhaustion and interrupts keep the fatal
 heap policy.
+
+A typed module decodes these `Arguments` against its declared types inside its own
+`Module::call`, on its worker, so the host treats it as any other module and nothing here
+depends on types ([native-modules.md](native-modules.md#what-a-call-checks)).
 
 **Submission.** The Promise resolvers are stored on the JS thread under the call's token,
 which never wraps, and the owned `dekto_js::ModuleCall` (registered module and function

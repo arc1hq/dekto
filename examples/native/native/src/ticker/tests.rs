@@ -1,6 +1,6 @@
 use super::Ticker;
 use dekto_module::{
-    Arguments, Context, Emitter, Event, EventSink, Finite, Module, PostError, Value,
+    Arguments, Context, Emitter, Event, EventSink, Finite, Module, PostError, Typed, Value,
 };
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -19,21 +19,24 @@ impl EventSink for Events {
     }
 }
 
+/// Each event the ticker sent, by name and value.
+type Ticks = Receiver<(String, Value)>;
+
 /// A ticker with a short period, the context its calls get, its events, and the sink, whose
 /// count of owners tells whether the ticker's thread still holds an emitter.
-fn ticker() -> (Ticker, Context, Receiver<(String, Value)>, Arc<Events>) {
+fn ticker() -> (Typed<Ticker>, Context, Ticks, Arc<Events>) {
     let (sender, events) = mpsc::channel();
     let sink = Arc::new(Events(Mutex::new(sender)));
     let context = Context::new(Emitter::new("ticker", sink.clone()));
     (
-        Ticker::every(Duration::from_millis(1)),
+        Typed::new(Ticker::every(Duration::from_millis(1))),
         context,
         events,
         sink,
     )
 }
 
-fn call(ticker: &mut Ticker, context: &Context, function: &str) -> Value {
+fn call(ticker: &mut Typed<Ticker>, context: &Context, function: &str) -> Value {
     ticker
         .call(function, Arguments::new(Vec::new()), context)
         .unwrap()

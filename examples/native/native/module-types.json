@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "modules": [
+    {
+      "name": "greeting",
+      "version": 1,
+      "typed": true,
+      "functions": [
+        {
+          "name": "hello",
+          "parameters": [{ "name": "name", "type": { "kind": "string" } }],
+          "result": { "kind": "string" }
+        },
+        { "name": "crash", "parameters": [], "result": { "kind": "null" } }
+      ],
+      "events": [],
+      "definitions": []
+    },
+    {
+      "name": "ticker",
+      "version": 1,
+      "typed": true,
+      "functions": [
+        { "name": "start", "parameters": [], "result": { "kind": "null" } },
+        { "name": "stop", "parameters": [], "result": { "kind": "null" } },
+        { "name": "running", "parameters": [], "result": { "kind": "boolean" } }
+      ],
+      "events": [
+        {
+          "name": "tick",
+          "type": { "kind": "integer", "min": 0, "max": 4294967295 }
+        }
+      ],
+      "definitions": []
+    }
+  ]
+}
