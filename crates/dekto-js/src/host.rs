@@ -46,19 +46,19 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
     context.with(|ctx| -> rquickjs::Result<_> {
         let expected = options.startup.version;
         let ack_keys = Rc::downgrade(keys);
-        let commit_keys = Rc::downgrade(keys);
         let ack_state = state.clone();
         let ack_sink = sink.clone();
         let acknowledge = Function::new(ctx.clone(), move |ctx: Ctx<'_>, value: Value<'_>| {
             let ack_keys = ack_keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
             ack_state.acknowledge(&ctx, value, expected, ack_sink.as_ref(), &ack_keys)
         })?;
-        let commit_state = state.clone();
-        let commit_sink = sink.clone();
-        let commit = Function::new(ctx.clone(), move |ctx: Ctx<'_>, value: Value<'_>| {
-            let keys = commit_keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
-            commit_state.commit(&ctx, value, commit_sink.as_ref(), &keys)
-        })?;
+        let commit = commit_function(
+            &ctx,
+            state.clone(),
+            sink.clone(),
+            Rc::downgrade(keys),
+            options.startup.fonts.clone(),
+        )?;
         let caught = caught_function(&ctx, state.clone(), sink.clone())?;
         let alert = alert_function(
             &ctx,
@@ -370,6 +370,20 @@ fn console_output<'js>(
             Ok::<(), rquickjs::Error>(())
         },
     )
+}
+
+/// `__dekto.commit`: decodes each batch against the session's declared font `families`.
+fn commit_function<'js>(
+    ctx: &Ctx<'js>,
+    state: Rc<Session>,
+    sink: Rc<dyn Fn(Output)>,
+    keys: std::rc::Weak<decode::Keys>,
+    families: dekto_core::FontFamilies,
+) -> rquickjs::Result<Function<'js>> {
+    Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| {
+        let keys = keys.upgrade().ok_or(rquickjs::Error::Unknown)?;
+        state.commit(&ctx, value, sink.as_ref(), &keys, &families)
+    })
 }
 
 fn alert_function<'js>(

@@ -365,6 +365,18 @@ fn bundle_app(entry: &[u8]) -> Result<String, Box<dyn StdError>> {
 #[path = "../../../dekto-core/tests/integration/support/fixture.rs"]
 mod fixture;
 
+/// The families a shared fixture's session declares under `fonts`, as its `Startup`
+/// would hold them; none when it has no `fonts`.
+fn fixture_fonts(
+    fixture: &serde_json::Value,
+) -> Result<dekto_core::FontFamilies, Box<dyn StdError>> {
+    Ok(fixture
+        .get("fonts")
+        .map(|fonts| serde_json::from_value(fonts.clone()))
+        .transpose()?
+        .unwrap_or_default())
+}
+
 mod appearance;
 mod aspect_ratio;
 mod borders;

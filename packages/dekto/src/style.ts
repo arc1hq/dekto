@@ -333,8 +333,12 @@ export interface TextStyle extends LayoutStyle {
   color?: string;
   fontSize?: number;
   fontWeight?: "normal" | "medium" | "semibold" | "bold";
-  /** A generic family, not a font name: "monospace" is the system monospaced font. */
-  fontFamily?: "system" | "monospace";
+  /**
+   * "system", "monospace" (the system monospaced font), or a family the app ships in
+   * `assets/fonts/<Family>/`, by its folder name. A family the app does not declare
+   * throws at commit.
+   */
+  fontFamily?: "system" | "monospace" | (string & NonNullable<unknown>);
   /** The family's italic face at the same weight; there is no "oblique". */
   fontStyle?: "normal" | "italic";
   /**
@@ -707,9 +711,14 @@ handlers.fontWeight = (output, value, component, key) => {
     invalid(component, key, value);
   output.font_weight = value;
 };
+/** The families this session declares, read from the host once; none without one. */
+let declaredFamilies: ReadonlySet<string> | undefined;
 handlers.fontFamily = (output, value, component, key) => {
-  if (value !== "system" && value !== "monospace")
-    invalid(component, key, value);
+  if (typeof value !== "string") invalid(component, key, value);
+  if (value !== "system" && value !== "monospace") {
+    declaredFamilies ??= new Set(globalThis.__dekto?.startup.fonts ?? []);
+    if (!declaredFamilies.has(value)) invalid(component, key, value);
+  }
   output.font_family = value;
 };
 handlers.fontStyle = (output, value, component, key) => {

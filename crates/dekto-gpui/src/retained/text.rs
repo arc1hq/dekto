@@ -746,11 +746,13 @@ impl ParagraphState {
     }
 
     /// Re-reads the paragraph rooted at `node`, drawing the root and its spans with the
-    /// effective styles of their `activity` and text no span colours in `ink`, and
-    /// reports the strongest consequence. A new `ink` alone is a repaint.
+    /// effective styles of their `activity`, declared families in their `fonts` faces and
+    /// text no span colours in `ink`, and reports the strongest consequence. A new `ink`
+    /// alone is a repaint.
     pub(super) fn rebuild(
         &mut self,
         node: NodeRef<'_>,
+        fonts: &crate::fonts::SessionFonts,
         ink: gpui::Hsla,
         activity: impl Fn(NodeId) -> Activity,
     ) -> Rebuild {
@@ -763,7 +765,7 @@ impl ParagraphState {
         let style = overlay::effective(props, root);
         let metrics = Metrics::of(&style);
         let align = style::text_align(style.text_align);
-        let built = paragraph::styled(node, ink, activity);
+        let built = paragraph::styled(node, fonts, ink, activity);
         let targets = Targets {
             own: props.press.then_some(node.id()),
             press: Spans {

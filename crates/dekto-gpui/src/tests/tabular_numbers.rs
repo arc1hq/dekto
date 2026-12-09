@@ -12,6 +12,7 @@ use super::{
     },
     *,
 };
+use crate::fonts::SessionFonts;
 use dekto_core::{
     FontFamily, FontNumericSpacing, FontStyle, Overlay, Patch, PropsPatch, TextInputProps,
 };
@@ -90,7 +91,7 @@ fn tabular_digits_widen_a_measured_paragraph_and_nested_spans_inherit_them() -> 
         (
             65608,
             Style {
-                font_family: Some(FontFamily::Monospace),
+                font_family: Some(FontFamily::MONOSPACE),
                 ..spacing(FontNumericSpacing::Tabular)
             },
             tabular(MONOSPACE),
@@ -391,13 +392,19 @@ fn every_tabular_run_shares_one_feature_list() -> TestResult {
         features[0].tag_value_list(),
         [("tnum".to_owned(), 1)].as_slice()
     );
-    let shared = &style::font_of(&spacing(FontNumericSpacing::Tabular)).features;
+    let shared = &style::font_of(
+        &SessionFonts::default(),
+        &spacing(FontNumericSpacing::Tabular),
+    )
+    .features;
     for tabular in [features[0], features[1], features[3]] {
         assert!(Arc::ptr_eq(&tabular.0, &shared.0), "{tabular:?}");
     }
     assert!(Arc::ptr_eq(&features[2].0, &FontFeatures::default().0));
     assert!(Arc::ptr_eq(
-        &style::font_of(&Style::default()).features.0,
+        &style::font_of(&SessionFonts::default(), &Style::default())
+            .features
+            .0,
         &FontFeatures::default().0
     ));
     Ok(())

@@ -178,7 +178,7 @@ fn typed_encoders_match_all_core_wire_variants() -> TestResult {
             dekto_core::PROTOCOL_VERSION
         ))?;
         assert_eq!(
-            crate::decode::batch(value, &keys)?,
+            crate::decode::batch(value, &keys, &dekto_core::FontFamilies::default())?,
             dekto_core::Batch {
                 version: dekto_core::PROTOCOL_VERSION,
                 ops: Vec::new(),
@@ -375,7 +375,7 @@ fn default_style_round_trips_through_live_decode_and_serde() -> TestResult {
         });
         let serde_batch: dekto_core::Batch = serde_json::from_value(wire.clone())?;
         let value: Value = ctx.eval(format!("({wire})"))?;
-        let live_batch = crate::decode::batch(value, &keys)?;
+        let live_batch = crate::decode::batch(value, &keys, &dekto_core::FontFamilies::default())?;
         assert_eq!(live_batch, serde_batch);
         let canonical = serde_json::json!({
             "version": dekto_core::PROTOCOL_VERSION,

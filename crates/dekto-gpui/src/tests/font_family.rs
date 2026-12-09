@@ -69,16 +69,16 @@ fn monospace_text_measures_and_paints_one_advance_per_glyph() -> TestResult {
     let cases = [
         (65600, None, "iiii"),
         (65602, None, "WWWW"),
-        (65604, Some(FontFamily::System), "WWWW"),
-        (65606, Some(FontFamily::Monospace), "iiii"),
-        (65608, Some(FontFamily::Monospace), "WWWW"),
+        (65604, Some(FontFamily::SYSTEM), "WWWW"),
+        (65606, Some(FontFamily::MONOSPACE), "iiii"),
+        (65608, Some(FontFamily::MONOSPACE), "WWWW"),
     ];
     for (node, declared, content) in cases {
         ops.extend(paragraph_of(node, styled(family(declared)), content));
     }
     let mut window = TestWindow::new(&mut app, ops)?;
     for (node, declared, content) in cases {
-        let font = if declared == Some(FontFamily::Monospace) {
+        let font = if declared == Some(FontFamily::MONOSPACE) {
             MONOSPACE
         } else {
             SYSTEM
@@ -116,11 +116,11 @@ fn a_monospace_span_shapes_only_its_own_run_and_nested_spans_inherit_it() -> Tes
             append(0, 65536),
             text(65600, Props::default()),
             raw(65601, "ii"),
-            text(65602, styled(family(Some(FontFamily::Monospace)))),
+            text(65602, styled(family(Some(FontFamily::MONOSPACE)))),
             text(65603, Props::default()),
             raw(65604, "WW"),
             raw(65605, "WW"),
-            text(65606, styled(family(Some(FontFamily::System)))),
+            text(65606, styled(family(Some(FontFamily::SYSTEM)))),
             raw(65607, "ii"),
             append(65603, 65604),
             append(65602, 65603),
@@ -164,7 +164,7 @@ fn a_font_family_patch_or_hover_overlay_remeasures_the_paragraph() -> TestResult
     let mut ops = vec![column(), append(0, 65536)];
     ops.extend(paragraph_of(65600, Props::default(), "WWWW"));
     let hover = Props {
-        hover_style: Overlay::new(family(Some(FontFamily::Monospace))),
+        hover_style: Overlay::new(family(Some(FontFamily::MONOSPACE))),
         ..Props::default()
     };
     ops.extend(paragraph_of(65602, hover, "WWWW"));
@@ -177,7 +177,7 @@ fn a_font_family_patch_or_hover_overlay_remeasures_the_paragraph() -> TestResult
     window.commit(vec![Op::Patch {
         id: id(65600),
         props: PropsPatch {
-            style: Patch::Set(family(Some(FontFamily::Monospace)).into()),
+            style: Patch::Set(family(Some(FontFamily::MONOSPACE)).into()),
             ..PropsPatch::default()
         },
     }])?;
@@ -221,8 +221,8 @@ fn a_monospace_text_input_shapes_its_value_and_places_its_caret_in_monospace() -
     let cases = [
         (65600, None, "iiii"),
         (65601, None, "WWWW"),
-        (65602, Some(FontFamily::Monospace), "iiii"),
-        (65603, Some(FontFamily::Monospace), "WWWW"),
+        (65602, Some(FontFamily::MONOSPACE), "iiii"),
+        (65603, Some(FontFamily::MONOSPACE), "WWWW"),
     ];
     for (node, declared, value) in cases {
         ops.extend(input(node, declared, value));
@@ -286,7 +286,7 @@ fn a_list_s_inherited_family_change_remeasures_its_rows() -> TestResult {
             props: PropsPatch {
                 style: Patch::Set(
                     (Style {
-                        font_family: Some(FontFamily::Monospace),
+                        font_family: Some(FontFamily::MONOSPACE),
                         ..sized(100.0, 100.0)
                     })
                     .into(),
@@ -321,7 +321,7 @@ fn a_family_hover_overlay_on_a_measured_row_remeasures_it() -> TestResult {
         } = op
             && *node == id(LABEL)
         {
-            props.hover_style = Overlay::new(family(Some(FontFamily::Monospace)));
+            props.hover_style = Overlay::new(family(Some(FontFamily::MONOSPACE)));
         }
     }
     estimated_commit(cx, &entity, ops, 40.0)?;

@@ -99,6 +99,8 @@ export interface RealmOptions {
   readonly version?: number;
   /** The roots the startup declares. */
   readonly roots?: number[];
+  /** The font families the startup declares, sorted and unique; none by default. */
+  readonly fonts?: string[];
   /**
    * Serves `getEnvironment` and `listenEnvironment` (host interface 3).
    * `getEnvironment` returns the snapshot last delivered, the startup one before.
@@ -425,7 +427,7 @@ export function createRealm(code: string, options: RealmOptions = {}): Realm {
     environment: startupEnvironment(options.environment),
     version: options.version ?? PROTOCOL_VERSION,
     roots: options.roots ?? [0],
-    fonts: [],
+    fonts: options.fonts ?? [],
   };
   let current = startup.environment;
 

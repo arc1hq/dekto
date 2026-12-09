@@ -407,6 +407,11 @@ pub(crate) struct Renderer {
     // the shared change bit: the only nodes an activation change restyles, so a window
     // that declares none does no per-node work when it gains or loses key status.
     inactive_styled: NodeSet,
+    /// The session's font families that paragraph runs and input looks were built with.
+    fonts: crate::fonts::SessionFonts,
+    /// Counts the times `fonts` changed. Measured lists take it as a constraint, so every
+    /// row measured with other faces, realized or not, measures again.
+    font_revision: u64,
 }
 
 /// What selection fills and the tooltip read each frame.
@@ -467,6 +472,8 @@ impl Renderer {
             date_fields: date_field::DateFields::default(),
             ready_images: dekto_core::NodeMap::default(),
             inactive_styled: NodeSet::default(),
+            fonts: crate::fonts::SessionFonts::default(),
+            font_revision: 0,
         };
         debug_assert!(
             tree.get(root)
@@ -494,14 +501,27 @@ impl Renderer {
         let inks_changed = self.selection_look.colors.ink != colors.ink;
         self.selection_look.colors = *colors;
         if inks_changed {
-            self.refresh_text_inks(tree);
+            self.refresh_text(tree);
         }
         changed
     }
 
-    /// Re-reads every paragraph and input with the current text inks. Only an
-    /// appearance change calls it, so one pass over the live nodes is the whole cost.
-    fn refresh_text_inks(&mut self, tree: &Tree) {
+    /// Builds text with the session's `fonts` from now on. When text was built with other
+    /// fonts, re-reads every paragraph and input, so a run or look that names another face
+    /// remeasures; the same fonts, or two sets that declare nothing, change nothing.
+    pub(crate) fn use_fonts(&mut self, tree: &Tree, fonts: &crate::fonts::SessionFonts) {
+        if self.fonts.same(fonts) {
+            return;
+        }
+        self.fonts = fonts.clone();
+        self.font_revision = self.font_revision.wrapping_add(1);
+        self.refresh_text(tree);
+    }
+
+    /// Re-reads every paragraph and input with the current text inks and fonts. Only an
+    /// appearance change or new session fonts call it, so one pass over the live nodes
+    /// is the whole cost.
+    fn refresh_text(&mut self, tree: &Tree) {
         let slots: Vec<Slot> = self.nodes.slots().collect();
         for slot in slots {
             let state = self.nodes.get(slot);
@@ -1346,6 +1366,7 @@ impl Renderer {
             layout,
             interaction,
             counters,
+            fonts,
             ..
         } = self;
         let state = nodes.get_mut(slot);
@@ -1360,7 +1381,7 @@ impl Renderer {
             .as_ref()
             .filter(|selection| selection.owner == node.id())
             .map(|_| paragraph.content_shared());
-        let remeasure = paragraph.rebuild(node, ink, |id| {
+        let remeasure = paragraph.rebuild(node, fonts, ink, |id| {
             let mut activity = interaction.activity(id);
             activity.inactive = self.focus.inactive;
             activity.focused = self.focus.shows_ring_on(id);

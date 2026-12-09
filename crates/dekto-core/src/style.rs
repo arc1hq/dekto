@@ -1,6 +1,6 @@
 use crate::{
-    AspectRatio, Finite, ListAxis, NonNegative, Opacity, ShadowBlur, ShadowOffset,
-    TransitionDuration,
+    AspectRatio, FamilyName, Finite, ListAxis, NonNegative, Opacity, ShadowBlur, ShadowOffset,
+    TransitionDuration, WireEnum,
 };
 
 #[cfg(feature = "serde")]
@@ -172,14 +172,44 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Generic text families. A font name never reaches the wire, so a bundle cannot
-    /// name a font the host lacks.
+    /// The two generic text families, the spellings `font_family` takes besides a
+    /// declared family's name.
     #[derive(Debug, Clone, PartialEq, Eq, Copy)]
-    pub enum FontFamily {
+    pub enum GenericFontFamily {
         /// The platform's proportional UI font.
         System = "system",
         /// The platform's monospaced UI font, every glyph one advance wide.
         Monospace = "monospace",
+    }
+}
+
+/// A text family: one of the two generic families, or a family the app declares in
+/// `assets/fonts/<Family>/`. A declared name can never spell a generic one, so every
+/// `font_family` string means exactly one value. Whether a session declares the name is
+/// the decoder's check, against that session's `Startup::fonts`; this type checks only
+/// the name's grammar. `Copy` and inline, so styles and overlays copy it without
+/// allocating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontFamily {
+    /// `"system"` or `"monospace"`.
+    Generic(GenericFontFamily),
+    /// A declared family, by its folder name.
+    Named(FamilyName),
+}
+
+impl FontFamily {
+    /// The platform's proportional UI font, the family text without one inherits.
+    pub const SYSTEM: Self = Self::Generic(GenericFontFamily::System);
+    /// The platform's monospaced UI font.
+    pub const MONOSPACE: Self = Self::Generic(GenericFontFamily::Monospace);
+
+    /// The wire string: a generic spelling or the declared family's name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Generic(generic) => generic.as_wire(),
+            Self::Named(name) => name.as_str(),
+        }
     }
 }
 
@@ -567,7 +597,7 @@ style! {
     pub font_size: Option<NonNegative> => decode_style_font_size => "decode_style_font_size",
     /// Text weight 400, 500, 600 or 700; inherits, otherwise normal.
     pub font_weight: Option<FontWeight> => decode_style_font_weight => "decode_style_font_weight",
-    /// Generic text family; inherits, otherwise system.
+    /// Generic or declared text family; inherits, otherwise system.
     pub font_family: Option<FontFamily> => decode_style_font_family => "decode_style_font_family",
     /// Upright or italic face; inherits, otherwise normal.
     pub font_style: Option<FontStyle> => decode_style_font_style => "decode_style_font_style",

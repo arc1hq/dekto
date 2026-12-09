@@ -47,7 +47,15 @@ export function mountAndSet<Value>(
   first: Value,
   ...next: Value[]
 ): Realm {
-  const realm = createRealm(bundle);
+  return mountAndSetIn(createRealm(bundle), first, ...next);
+}
+
+/** {@link mountAndSet} in `realm`, which the caller built with options of its own. */
+export function mountAndSetIn<Value>(
+  realm: Realm,
+  first: Value,
+  ...next: Value[]
+): Realm {
   const api = realm.globals.api as MountSetApi;
   api.mount(first);
   realm.drain();

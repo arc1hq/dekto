@@ -32,7 +32,8 @@ pub(crate) struct Paragraph {
 struct Span<'a> {
     node: NodeRef<'a>,
     color: gpui::Hsla,
-    weight: gpui::FontWeight,
+    /// Inherited span by span; `None` is normal.
+    weight: Option<dekto_core::FontWeight>,
     /// Inherited like `weight`; `None` is the system family.
     family: Option<dekto_core::FontFamily>,
     /// Inherited like `weight`; `None` is the upright face.
@@ -53,20 +54,25 @@ struct Span<'a> {
 /// Light label ink.
 #[cfg(test)]
 pub(crate) fn paragraph(node: NodeRef<'_>) -> Paragraph {
-    styled(node, crate::selection_colors::TextInks::LIGHT.label, |_| {
-        Activity::IDLE
-    })
+    styled(
+        node,
+        &crate::fonts::SessionFonts::default(),
+        crate::selection_colors::TextInks::LIGHT.label,
+        |_| Activity::IDLE,
+    )
 }
 
 /// Builds the paragraph rooted at `node`, drawing each span with the effective style of
 /// its `activity`, which is asked only of spans that declare an overlay. A span with no
 /// colour takes its parent span's; the root, which has none to inherit, takes `ink`,
 /// the window's label colour, so only the root of an unset chain follows the system
-/// and an explicit ancestor colour, black included, always wins. Hidden spans
+/// and an explicit ancestor colour, black included, always wins. A span's family resolves
+/// through `fonts`, the session's declared families, as `style::font` does. Hidden spans
 /// contribute nothing; the walk uses an explicit stack, so nesting depth costs heap,
 /// not native stack.
 pub(crate) fn styled(
     node: NodeRef<'_>,
+    fonts: &crate::fonts::SessionFonts,
     ink: gpui::Hsla,
     activity: impl Fn(NodeId) -> Activity,
 ) -> Paragraph {
@@ -84,7 +90,7 @@ pub(crate) fn styled(
     let mut pending = vec![Span {
         node,
         color: ink,
-        weight: gpui::FontWeight::NORMAL,
+        weight: None,
         family: None,
         face: None,
         spacing: None,
@@ -109,8 +115,8 @@ pub(crate) fn styled(
                 };
                 let color = overlay::field(props, active, |style| style.color)
                     .map_or(span.color, style::color);
-                let weight = overlay::field(props, active, |style| style.font_weight)
-                    .map_or(span.weight, |value| style::weight(Some(value)));
+                let weight =
+                    overlay::field(props, active, |style| style.font_weight).or(span.weight);
                 let family =
                     overlay::field(props, active, |style| style.font_family).or(span.family);
                 let face = overlay::field(props, active, |style| style.font_style).or(span.face);
@@ -154,7 +160,7 @@ pub(crate) fn styled(
                     opacity,
                 }));
             }
-            NodeKind::Element(Kind::Raw(content)) => paragraph.push_run(&span, content),
+            NodeKind::Element(Kind::Raw(content)) => paragraph.push_run(&span, content, fonts),
             NodeKind::Root
             | NodeKind::Element(
                 Kind::View(_)
@@ -174,7 +180,7 @@ pub(crate) fn styled(
 impl Paragraph {
     /// Appends one raw run drawn as `span`, and its range to every interest the span
     /// carries.
-    fn push_run(&mut self, span: &Span<'_>, content: &str) {
+    fn push_run(&mut self, span: &Span<'_>, content: &str, fonts: &crate::fonts::SessionFonts) {
         let start = self.content.len();
         self.content.push_str(content);
         let (underline, strikethrough) = style::decorations(
@@ -188,7 +194,7 @@ impl Paragraph {
         self.runs.push(TextRun {
             len: content.len(),
             color: span.color.opacity(span.opacity),
-            font: style::font(span.family, span.weight, span.face, span.spacing),
+            font: style::font(fonts, span.family, span.weight, span.face, span.spacing),
             background_color: None,
             underline,
             strikethrough,

@@ -27,7 +27,7 @@ fn menu_live_bounds_and_hostile_values() -> Result<(), Box<dyn std::error::Error
             ("(()=>{let item={label:'cycle',items:[]};item.items.push(item);return {app_items:[item],menus:[]}})()", false),
         ] {
             let source = format!("({{version:{},ops:[{{op:'menu_bar',root:0,menu:{menu}}}]}})", dekto_core::PROTOCOL_VERSION);
-            assert_eq!(batch(ctx.eval(source)?, &keys).is_ok(), accepted, "{menu}");
+            assert_eq!(batch(ctx.eval(source)?, &keys, &dekto_core::FontFamilies::default()).is_ok(), accepted, "{menu}");
         }
         Ok(())
     })

@@ -521,6 +521,7 @@ fn text_and_inline_spans_receive_selected_activity_without_remeasuring_colors() 
     harness.read_with(|surface, cx| {
         let paragraph = crate::paragraph::styled(
             surface.tree(cx).get(id(80_000)).expect("test paragraph"),
+            &crate::fonts::SessionFonts::default(),
             crate::selection_colors::TextInks::LIGHT.label,
             |node| surface.renderer.interaction.activity(node),
         );

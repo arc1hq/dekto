@@ -94,7 +94,23 @@ export const alignContent = z.enum([
 export const alignSelf = z.enum(["auto", "start", "center", "end", "stretch"]);
 export const textAlign = z.enum(["start", "center", "end"]);
 export const fontWeight = z.enum(["normal", "medium", "semibold", "bold"]);
-export const fontFamily = z.enum(["system", "monospace"]);
+export const genericFontFamily = z.enum(["system", "monospace"]);
+/**
+ * A declared font family name: an ASCII letter, then ASCII letters, digits, `-` or `_`, at
+ * most `MAX_FONT_FAMILY_BYTES` in all, and never `system` or `monospace` in any case.
+ */
+export const fontFamilyName = z
+  .string()
+  .regex(new RegExp(`^[A-Za-z][A-Za-z0-9_-]{0,${MAX_FONT_FAMILY_BYTES - 1}}$`))
+  .refine((name) => {
+    const lower = name.toLowerCase();
+    return lower !== "system" && lower !== "monospace";
+  });
+/**
+ * A generic family or a declared family's name, by the name grammar only: whether the
+ * session declares the name is a decode check, against `Startup.fonts`.
+ */
+export const fontFamily = z.union([genericFontFamily, fontFamilyName]);
 export const fontStyle = z.enum(["normal", "italic"]);
 export const fontNumericSpacing = z.enum(["proportional", "tabular"]);
 export const borderStyle = z.enum(["solid", "dashed"]);
@@ -1260,17 +1276,6 @@ export const environmentSchema = exactHostObject({
     font_scale: z.literal(1),
   }),
 });
-/**
- * A declared font family name: an ASCII letter, then ASCII letters, digits, `-` or `_`, at
- * most `MAX_FONT_FAMILY_BYTES` in all, and never `system` or `monospace` in any case.
- */
-export const fontFamilyName = z
-  .string()
-  .regex(new RegExp(`^[A-Za-z][A-Za-z0-9_-]{0,${MAX_FONT_FAMILY_BYTES - 1}}$`))
-  .refine((name) => {
-    const lower = name.toLowerCase();
-    return lower !== "system" && lower !== "monospace";
-  });
 export const startupSchema = exactHostObject({
   version: z
     .number()

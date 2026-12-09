@@ -157,7 +157,7 @@ fn italic_widens_a_measured_paragraph_and_nested_spans_inherit_it() -> TestResul
         (
             65606,
             Style {
-                font_family: Some(FontFamily::Monospace),
+                font_family: Some(FontFamily::MONOSPACE),
                 ..face(FontStyle::Italic)
             },
             MONOSPACE_ITALIC,

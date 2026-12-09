@@ -9,8 +9,8 @@
 //! scan lists every decoder reads through and the primitive readers. Each shape's
 //! decoder lives in a submodule.
 use dekto_core::{
-    Acknowledgement, Batch, Finite, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES, NodeId,
-    NonNegative, ValueError,
+    Acknowledgement, Batch, Finite, FontFamilies, MAX_BATCH_TEXT_BYTES, MAX_OPS, MAX_TEXT_BYTES,
+    NodeId, NonNegative, ValueError,
 };
 use rquickjs::{Atom, Ctx, Object, Persistent, Value};
 
@@ -858,6 +858,9 @@ scan_list! {
 
 struct Decoder<'keys> {
     keys: &'keys Keys,
+    /// The families this session's `Startup::fonts` declares: the only names
+    /// `font_family` accepts besides the generic two.
+    families: &'keys FontFamilies,
     text_left: usize,
     image_left: usize,
     metadata_left: std::cell::Cell<usize>,
@@ -1114,6 +1117,7 @@ pub(crate) fn acknowledgement(
 
     let decoder = Decoder {
         keys,
+        families: &FontFamilies::default(),
         text_left: 0,
         image_left: 0,
         metadata_left: std::cell::Cell::new(0),
@@ -1125,11 +1129,18 @@ pub(crate) fn acknowledgement(
     Ok(Acknowledgement { version })
 }
 
-pub(crate) fn batch(value: Value<'_>, keys: &Keys) -> Result<Batch, DecodeError> {
+/// Decodes one commit's batch. A `font_family` name decodes only when `families`, the
+/// session's declared set, holds it.
+pub(crate) fn batch(
+    value: Value<'_>,
+    keys: &Keys,
+    families: &FontFamilies,
+) -> Result<Batch, DecodeError> {
     scan_list! { batch { version, ops } }
 
     let mut decoder = Decoder {
         keys,
+        families,
         text_left: MAX_BATCH_TEXT_BYTES,
         image_left: dekto_core::MAX_BATCH_IMAGE_BYTES,
         metadata_left: std::cell::Cell::new(dekto_core::MAX_BATCH_LIST_METADATA_ENTRIES),

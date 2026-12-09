@@ -56,6 +56,8 @@ ones). A wire-shape/numeric rejection is `{ "batch": unknown, "decode_error": tr
 both languages must reject decoding, without applying. `startup.json` also checks
 Startup and Acknowledgement messages. Native state semantics are tested in Rust, not reimplemented in JS.
 
+`font-family.json` covers the v67 declared `font_family` names. Its session declares `"fonts": ["Inter", "Lora"]`, as its Startup would: the live JS decoder's run gives its session those fonts, and serde and the TypeScript schema, which have no session, ignore the key. Steps create a paragraph, its overlays and a TextInput with declared and generic families, patch them, and refuse names that break the family-name grammar (a space, a leading digit or `_`, a non-ASCII letter, a case variant of `system` or `monospace`, 33 bytes, the empty string) on every decoder. A grammatical name the session does not declare fails only the live decoder, so dekto-js's own tests cover it.
+
 `hidden.json` covers retained visibility, `magnitude.json` the scalar magnitude boundaries, and `depth-*.json` rooted depth acceptance and rejection for append and insert, as a leaf and as a subtree, including detached subtrees.
 
 `scroll.json` covers the View-only `scroll` prop (set, patch, reset) and the `overflow` style field, the `kind` apply error for a scroll patch on Text, and decode errors for `scroll` on Text, unknown or null `scroll` and `overflow` values.

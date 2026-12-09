@@ -59,7 +59,7 @@ const ROWS: readonly Row[] = [
   { rust: "AlignSelf", sites: [declared("alignSelf")] },
   { rust: "TextAlign", sites: [declared("textAlign")] },
   { rust: "FontWeight", sites: [declared("fontWeight")] },
-  { rust: "FontFamily", sites: [declared("fontFamily")] },
+  { rust: "GenericFontFamily", sites: [declared("genericFontFamily")] },
   { rust: "FontStyle", sites: [declared("fontStyle")] },
   { rust: "FontNumericSpacing", sites: [declared("fontNumericSpacing")] },
   { rust: "BorderStyle", sites: [declared("borderStyle")] },

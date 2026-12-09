@@ -957,17 +957,57 @@ fn font_weights_round_trip_with_exact_spellings() {
 #[test]
 fn font_families_are_exactly_the_two_generic_names() {
     for (family, spelling) in [
-        (FontFamily::System, "system"),
-        (FontFamily::Monospace, "monospace"),
+        (GenericFontFamily::System, "system"),
+        (GenericFontFamily::Monospace, "monospace"),
+    ] {
+        assert_eq!(json!(family), json!(spelling));
+        assert_eq!(
+            serde_json::from_value::<GenericFontFamily>(json!(spelling)).unwrap(),
+            family
+        );
+    }
+    for invalid in [json!("Monospace"), json!("Menlo"), json!(""), json!(0)] {
+        assert_not_a_spelling::<GenericFontFamily>(&invalid);
+    }
+}
+
+#[test]
+fn a_font_family_is_a_generic_spelling_or_a_family_name_by_its_grammar() {
+    let inter = FamilyName::new("Inter").unwrap();
+    for (family, spelling) in [
+        (FontFamily::SYSTEM, "system"),
+        (FontFamily::MONOSPACE, "monospace"),
+        (FontFamily::Named(inter), "Inter"),
     ] {
         assert_eq!(json!(family), json!(spelling));
         assert_eq!(
             serde_json::from_value::<FontFamily>(json!(spelling)).unwrap(),
             family
         );
+        assert_eq!(family.as_str(), spelling);
     }
-    for invalid in [json!("Monospace"), json!("Menlo"), json!(""), json!(0)] {
-        assert_not_a_spelling::<FontFamily>(&invalid);
+    // Serde has no session, so any name the grammar allows decodes; membership is the
+    // live decoder's check.
+    let longest = "A".repeat(MAX_FONT_FAMILY_BYTES);
+    assert_eq!(
+        serde_json::from_value::<FontFamily>(json!(longest)).unwrap(),
+        FontFamily::Named(FamilyName::new(&longest).unwrap())
+    );
+    for (invalid, reason) in [
+        (json!("Monospace"), "reserved"),
+        (json!("SYSTEM"), "reserved"),
+        (json!(""), "empty"),
+        (json!("1Inter"), "must start with an ASCII letter"),
+        (json!("Inter Display"), "at byte 5"),
+        (json!("A".repeat(MAX_FONT_FAMILY_BYTES + 1)), "over 32"),
+    ] {
+        let message = serde_json::from_value::<FontFamily>(invalid.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains(reason), "{invalid}: {message}");
+    }
+    for invalid in [json!(0), json!(null), json!(["Inter"])] {
+        assert!(serde_json::from_value::<FontFamily>(invalid).is_err());
     }
 }
 

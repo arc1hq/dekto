@@ -1,6 +1,6 @@
-# Dekto protocol version 66
+# Dekto protocol version 67
 
-This is the wire contract between the JS bundle and the native host at protocol version 66
+This is the wire contract between the JS bundle and the native host at protocol version 67
 (`PROTOCOL_VERSION` in `dekto_core` and `packages/dekto/src/protocol.ts`). Sections are by
 topic and describe the current version only. [Versions](#versions) lists what each version
 added. The embedded host functions are in [host.md](host.md), the app-facing host APIs in
@@ -29,20 +29,20 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 - Enforce resource budgets before allocating: check `ops` length, key counts and string lengths against their caps before building vectors or copying strings.
 - A decode failure precedes application. Report its path/op index when available; never submit partial batches.
 - Numeric style failures include the field and constraint. Rust constructors return typed constraints; serde Style decoding adds the style field.
-- Version values decode as u32, then startup/application checks agreement. TypeScript `isBatch` checks decode outcome, not semantic acceptance.
+- Version values decode as u32, then startup/application checks agreement. TypeScript `isBatch` checks decode outcome, not semantic acceptance. It has no session, so it checks a `font_family` name by its grammar only; whether the session declares it is a decode check.
 
 ## Startup
 
 | Message                                | Required fields                                                              | Example                         |
 | -------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------- |
 | Native startup (`Startup`)             | version: u32; roots: ID[]; environment: EnvironmentSnapshot; fonts: string[] | See [Environment](#environment) |
-| JS acknowledgement (`Acknowledgement`) | version: u32                                                                 | `{"version":66}`                |
+| JS acknowledgement (`Acknowledgement`) | version: u32                                                                 | `{"version":67}`                |
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
 - The protocol requires host interface 8 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 added the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate); host interface 5 added native module calls and events (modules, module, listenModules); host interface 6 added the app's own appearance (setColorScheme); host interface 7 added the app's key-value storage (storage) and the web globals, fetch among them; host interface 8 adds an environment per window root (getEnvironment(root)). None changes a wire type.
 - Startup has exactly one root, with its environment snapshot. Decoding `Startup` validates the snapshot against `roots`, so invalid initial samples fail startup.
-- `fonts` lists the font families the app declares, one per folder `assets/fonts/<Family>/` that holds a face file, whether or not its faces later load; it is `[]` when the app declares none. Each name is an ASCII letter, then ASCII letters, digits, `-` or `_`, at most `MAX_FONT_FAMILY_BYTES` (32) bytes, and never `system` or `monospace` in any case. Names compare case-sensitively. The list is sorted by bytes, holds no name twice and at most `MAX_FONT_FAMILIES` (32) names. Native builds it from names it has already checked; decoding a `Startup` (the serde mirror and the TypeScript schema) refuses a missing or `null` list, a name that breaks the grammar, an unsorted or repeated list and one over the cap. The bundle reads it as `__dekto.startup.fonts`, a frozen array.
+- `fonts` lists the font families the app declares, one per folder `assets/fonts/<Family>/` that holds a face file, whether or not its faces later load; it is `[]` when the app declares none. Each name is an ASCII letter, then ASCII letters, digits, `-` or `_`, at most `MAX_FONT_FAMILY_BYTES` (32) bytes, and never `system` or `monospace` in any case. Names compare case-sensitively. The list is sorted by bytes, holds no name twice and at most `MAX_FONT_FAMILIES` (32) names. Native builds it from names it has already checked; decoding a `Startup` (the serde mirror and the TypeScript schema) refuses a missing or `null` list, a name that breaks the grammar, an unsorted or repeated list and one over the cap. The bundle reads it as `__dekto.startup.fonts`, a frozen array. A style's `font_family` (v67) accepts exactly these names besides `"system"` and `"monospace"` ([Style values](#style-values)).
 
 ### Environment
 
@@ -51,7 +51,7 @@ revision:
 
 ```json
 {
-  "version": 66,
+  "version": 67,
   "roots": [0],
   "fonts": ["Inter", "Lora"],
   "environment": {
@@ -875,7 +875,7 @@ is `undefined`, as an update resets it.
 | color                                        | Color                                                                                 | inherited or the system label colour      |
 | font_size                                    | nonnegative points                                                                    | inherited or 14                           |
 | font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
-| font_family                                  | `"system"`, `"monospace"`                                                             | inherited or system                       |
+| font_family                                  | `"system"`, `"monospace"` or a declared family's name (v67)                           | inherited or system                       |
 | font_style                                   | `"normal"`, `"italic"`                                                                | inherited or normal                       |
 | font_numeric_spacing                         | `"proportional"`, `"tabular"`                                                         | inherited or proportional                 |
 | line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
@@ -916,7 +916,7 @@ is `undefined`, as an update resets it.
 - `overflow` (v5): `overflow: "hidden"` on a View clips the painting and hit testing of its descendants to its padding box, intersected with every clip around it, and lays the View out as Taffy `Overflow::Hidden` (automatic minimum size zero). The clip is the rectangle: GPUI content masks have no corner radii, so `border_radius` does not round it.
 - Layout fields on inline Text spans are stored without effect; text styles, overlays, cursor and press interest apply.
 - Text fields inherit through nested Text only.
-- `font_family` (v54) names a generic family, never a font: `"system"` is the platform UI font and `"monospace"` the platform's monospaced UI font (on macOS what `NSFont.monospacedSystemFont` returns, SF Mono, with its own Regular, Medium, Semibold and Bold faces). Any other value, including a font name, a different case, `null` or a number, fails decode with `unknown variant` or `expected string`; JS throws `Text style.fontFamily: invalid value <value>` at commit. Like `font_weight` it is a text key: View rejects it in JS (`unsupported on View`), Text and TextInput apply it, nested Text inherits it span by span, and every overlay (hover, pressed, focus, drop, selected, inactive) may set it. A change is a layout change (`NodeChange::layout_style`): it reshapes and remeasures the paragraph or input. Stepper's date field stores it without effect, as it does other kinds' text keys.
+- `font_family` (v54) names a generic family or (v67) a family the app declares: `"system"` is the platform UI font, `"monospace"` the platform's monospaced UI font (on macOS what `NSFont.monospacedSystemFont` returns, SF Mono, with its own Regular, Medium, Semibold and Bold faces), and any other accepted value is one of the session's [Startup](#startup) `fonts`, compared exactly (case-sensitively). A declared family draws the face of its folder that CSS font matching picks for the run's `font_weight` and `font_style`, with no synthetic bold or italic; a family none of whose faces loaded draws as `"system"` at the requested weight and style, so a family that failed at runtime never turns a commit into an error. Any other value, including a name the session does not declare, a different case of a declared name, a case variant of a generic name, `null` or a number, fails decode with `unknown variant` or `expected string`, and a string over `MAX_FONT_FAMILY_BYTES` (32) with the string budget's error; JS throws `Text style.fontFamily: invalid value <value>` at commit. Membership is a decode check: the serde mirror and the TypeScript schema, which have no session, check a name by the grammar of Startup's `fonts` only. Like `font_weight` it is a text key: View rejects it in JS (`unsupported on View`), Text and TextInput apply it, nested Text inherits it span by span, and every overlay (hover, pressed, focus, drop, selected, inactive) may set it. A change is a layout change (`NodeChange::layout_style`): it reshapes and remeasures the paragraph or input. Stepper's date field stores it without effect, as it does other kinds' text keys.
 - An absent `color` (v51) is not black. The root of an unset colour chain (a Text whose own style and every enclosing Text leave it unset) draws in the window's system label colour, `NSColor.labelColor` resolved under the window's effective appearance with its alpha: black at 216/255 in Light and white at 216/255 in Dark. Nested Text with no colour inherits its parent span's ink, whichever it is. Opacity still multiplies the ink. A TextInput without `color` draws its value (single-line and multiline), caret and marked-text underline in the same label colour, as an editable `NSTextField` does on screen, and its placeholder in `NSColor.placeholderTextColor` (black at 0.5 in Light, white at 140/255 in Dark); a TextInput with an explicit `color` draws its placeholder in that colour at half its alpha in both appearances. Any explicit colour, `[0,0,0,255]` included, is drawn as declared in every appearance, and an explicit colour on a Text is inherited by its nested Text as before. JS sends a declared colour as its value and never elides one equal to an old default. **An app that draws its own light background in Dark mode, or its own dark background in Light mode, must set a text colour on the Text and TextInput it draws there.**
 - The window itself, unless the native host sets `Options.background` (optional, unset by default), is filled, including unoccupied space, with `NSColor.windowBackgroundColor` resolved under the window's effective appearance (white in Light, `[30, 30, 30]` in Dark), so an app with no background of its own needs no text colour. A host that sets `Options.background` gets exactly that colour in every appearance, white included; text it draws there follows the rule above.
 - Native caches both inks and the window fill per window, resolved with the selection colours (outside render, layout and paint), and re-resolves them when the window's appearance changes (Light, Dark, Increase Contrast), with no commit. A change re-reads every paragraph and input: their run colours change and they repaint in the same frame as the fill, with no relayout and no JS involvement. The inks and their measured values are in [appearance](gpui/components/appearance.md#default-text-inks).
@@ -3568,7 +3568,7 @@ buckets; open session caps are rechecked at execution.
 
 ## Ordered operations
 
-A Batch is `{"version":66,"ops":[]}`. Both fields are required.
+A Batch is `{"version":67,"ops":[]}`. Both fields are required.
 
 | Op                 | Exact example                                                                                              | Semantics                                                                                                              |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -3598,7 +3598,7 @@ Initial mount example:
 
 ```json
 {
-  "version": 66,
+  "version": 67,
   "ops": [
     { "op": "create", "id": 65536, "kind": { "text": {} } },
     { "op": "create", "id": 65537, "kind": { "raw": "0" } },
@@ -3801,7 +3801,7 @@ Event transport budgets (`Limits::message_capacity` and the latest-value budgets
 
 ## Stable application error catalogue
 
-Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":66}}`.
+Batch error example: `{"level":"batch","reason":{"code":"version","actual":1,"expected":67}}`.
 Op error example: `{"level":"op","op":0,"reason":{"code":"missing","id":65536}}`.
 Native root registration returns a Reason directly.
 
@@ -3887,7 +3887,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects. The number itself is written by hand in `PROTOCOL_VERSION` (dekto-core's `lib.rs` and `protocol.ts`), in `packages/dekto/package.json` `dektoRunner.protocol`, in this document's title, version table and examples, and in the example manifest of [ota.md](ota.md); the two signed update package fixtures are written again with `DEKTO_UPDATE_GOLDENS=1` ([update fixtures](../fixtures/updates/README.md)). Tests read `PROTOCOL_VERSION`, and protocol fixtures leave the current version out for the loaders to fill in, so a bump edits neither ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Version 66 runs with host interface 8.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Versions 66 and 67 run with host interface 8.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |
@@ -3955,3 +3955,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 64      | The `shadow` style field ([Style values](#style-values))                                                                                                                                                                                 | No                                                                                            |
 | 65      | The `open_window` and `close_window` ops, the `window_key` event, the `window` apply error and the `windows` limit ([Atomicity and limits](#atomicity-and-limits))                                                                       | No                                                                                            |
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                              | Yes: startup requires `fonts`                                                                 |
+| 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                          | No                                                                                            |

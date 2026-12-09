@@ -150,9 +150,13 @@ const viewLine: ViewProps = {
 const hoverLine: TextProps = {
   hoverStyle: { textDecorationLine: "underline", textDecorationColor: "#00f" },
 };
+// A family's name type-checks; whether the app declares it is checked at commit.
 const fontName: TextProps = {
-  // @ts-expect-error: fontFamily takes a generic family, never a font name.
   style: { color: "#000", fontFamily: "Inter" },
+};
+const fontNumber: TextProps = {
+  // @ts-expect-error: fontFamily is a name, never a number.
+  style: { fontFamily: 1 },
 };
 const viewFamily: ViewProps = {
   // @ts-expect-error: fontFamily is a text key, so View rejects it.
@@ -337,6 +341,7 @@ export const styleTypeChecks = [
   viewLine,
   hoverLine,
   fontName,
+  fontNumber,
   viewFamily,
   inlineHover,
   autoMargins,

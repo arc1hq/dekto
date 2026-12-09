@@ -29,7 +29,6 @@ import {
   environmentSchema,
   eventSchema,
   flexWrap,
-  fontFamily,
   fontWeight,
   layer,
   propsPatch,
@@ -1832,16 +1831,6 @@ test("an aspect ratio is a number in MIN_ASPECT_RATIO..=MAX_ASPECT_RATIO", () =>
     "16 / 9",
   ])
     expect(styleSchema.safeParse({ aspect_ratio: ratio }).success).toBe(false);
-});
-
-test("font families are exactly the two generic names", () => {
-  for (const family of ["system", "monospace"]) {
-    const decoded = fontFamily.parse(JSON.parse(JSON.stringify(family)));
-    expect(JSON.stringify(decoded)).toBe(JSON.stringify(family));
-  }
-  for (const family of ["Monospace", "Menlo", "", null, 0]) {
-    expect(fontFamily.safeParse(family).success).toBe(false);
-  }
 });
 
 test("font weights preserve exact spellings through decode and encode", () => {

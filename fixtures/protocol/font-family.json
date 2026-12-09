@@ -1,0 +1,354 @@
+{
+  "roots": [0],
+  "fonts": ["Inter", "Lora"],
+  "steps": [
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "text": {
+                "style": {
+                  "font_family": "Inter"
+                },
+                "hover_style": {
+                  "font_family": "Lora"
+                },
+                "focus_style": {
+                  "font_family": "system"
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "raw": "Aa"
+            }
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65537
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text_input": {
+                "style": {
+                  "font_family": "Lora",
+                  "font_weight": "semibold"
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65538]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text": {
+              "style": {
+                "font_family": "Inter"
+              },
+              "hover_style": {
+                "font_family": "Lora"
+              },
+              "focus_style": {
+                "font_family": "system"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "raw": "Aa"
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text_input": {
+              "style": {
+                "font_family": "Lora",
+                "font_weight": "semibold"
+              },
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "",
+              "editable": true,
+              "change_text": false,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "Lora"
+                }
+              },
+              "pressed_style": {
+                "set": {
+                  "font_family": "monospace"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65538]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "text": {
+              "style": {
+                "font_family": "Lora"
+              },
+              "hover_style": {
+                "font_family": "Lora"
+              },
+              "focus_style": {
+                "font_family": "system"
+              },
+              "pressed_style": {
+                "font_family": "monospace"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "raw": "Aa"
+          },
+          "parent": 65536,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text_input": {
+              "style": {
+                "font_family": "Lora",
+                "font_weight": "semibold"
+              },
+              "hover_style": {},
+              "focus_style": {},
+              "pressed_style": {},
+              "press": false,
+              "focusable": true,
+              "hidden": false,
+              "default_value": "",
+              "placeholder": "",
+              "editable": true,
+              "change_text": false,
+              "submit": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "Inter Display"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "1Inter"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "SYSTEM"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "Monospace"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "_Inter"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "Ïnter"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "font_family": ""
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    }
+  ]
+}

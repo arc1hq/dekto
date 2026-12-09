@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 66 as const;
+export const PROTOCOL_VERSION = 67 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -36,7 +36,15 @@ export type AlignContent = Justify | "stretch";
 export type AlignSelf = "auto" | "start" | "center" | "end" | "stretch";
 export type TextAlign = "start" | "center" | "end";
 export type FontWeight = "normal" | "medium" | "semibold" | "bold";
-export type FontFamily = "system" | "monospace";
+/** The two generic families. */
+export type GenericFontFamily = "system" | "monospace";
+/**
+ * A generic family or the name of a family the session declares in `Startup.fonts`
+ * (v67): an ASCII letter, then ASCII letters, digits, `-` or `_`, at most
+ * `MAX_FONT_FAMILY_BYTES`, never a case variant of a generic name. Decode refuses a
+ * name the session does not declare.
+ */
+export type FontFamily = GenericFontFamily | string;
 /** Upright or italic face (v61); there is no oblique. */
 export type FontStyle = "normal" | "italic";
 /** Digit advances (v62): the font's own, or one for every digit (`tnum`). */

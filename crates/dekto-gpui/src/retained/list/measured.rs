@@ -111,6 +111,7 @@ impl Renderer {
             cross: list_cross(geometry).to_bits(),
             scale: window.scale_factor().to_bits(),
             inherited,
+            fonts: self.font_revision,
         });
     }
 

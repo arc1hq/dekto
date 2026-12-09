@@ -82,13 +82,21 @@ fn measurements() -> Result<()> {
             )?;
             let value: Value = ctx.eval(expression(count))?;
             ctx.globals().set("retainedBatch", value.clone())?;
-            std::hint::black_box(decode::batch(value.clone(), &keys)?);
+            std::hint::black_box(decode::batch(
+                value.clone(),
+                &keys,
+                &dekto_core::FontFamilies::default(),
+            )?);
             let mut samples = Vec::new();
             let repeats = if count == 0 { 1000 } else { 1 };
             for sample in 0..41 {
                 let start = Instant::now();
                 for _ in 0..repeats {
-                    std::hint::black_box(decode::batch(value.clone(), &keys)?);
+                    std::hint::black_box(decode::batch(
+                        value.clone(),
+                        &keys,
+                        &dekto_core::FontFamilies::default(),
+                    )?);
                 }
                 let elapsed = start.elapsed().as_secs_f64() * 1000.0 / f64::from(repeats);
                 if sample >= 10 {
@@ -201,7 +209,11 @@ fn main() -> Result<()> {
             println!("profile-ready");
             let start = Instant::now();
             while start.elapsed().as_secs() < 10 {
-                std::hint::black_box(decode::batch(value.clone(), &keys)?);
+                std::hint::black_box(decode::batch(
+                    value.clone(),
+                    &keys,
+                    &dekto_core::FontFamilies::default(),
+                )?);
             }
             Ok(())
         });

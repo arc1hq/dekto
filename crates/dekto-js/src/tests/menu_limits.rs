@@ -25,9 +25,13 @@ fn decode_menu(menu: &str) -> Result<Result<(), String>, Box<dyn StdError>> {
             "({{version:{},ops:[{{op:'menu_bar',root:0,menu:{menu}}}]}})",
             dekto_core::PROTOCOL_VERSION
         );
-        Ok(crate::decode::batch(ctx.eval(source)?, &keys)
-            .map(|_| ())
-            .map_err(|error| error.to_string()))
+        Ok(crate::decode::batch(
+            ctx.eval(source)?,
+            &keys,
+            &dekto_core::FontFamilies::default(),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string()))
     })
 }
 

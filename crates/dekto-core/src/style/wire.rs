@@ -1,9 +1,11 @@
 //! Serde-only `style` helpers, compiled only with the `serde` feature: the `MapOnly`
 //! conversions, the null check and field diagnostic the `style!` macro's per-field
-//! decoders use, the margin edge's number-or-`"auto"` form, and the number-or-tuple
-//! form of border widths and radii.
-use super::{Corners, Edges, MarginEdge, Overlay, Style, StyleStorage};
-use crate::{Finite, NonNegative};
+//! decoders use, the margin edge's number-or-`"auto"` form, the number-or-tuple form of
+//! border widths and radii, and the font family's generic-or-name string.
+use super::{
+    Corners, Edges, FontFamily, GenericFontFamily, MarginEdge, Overlay, Style, StyleStorage,
+};
+use crate::{FamilyName, Finite, NonNegative, WireEnum};
 
 impl From<crate::protocol::wire::MapOnly<Style>> for Overlay {
     fn from(crate::protocol::wire::MapOnly(style): crate::protocol::wire::MapOnly<Style>) -> Self {
@@ -91,6 +93,26 @@ impl<'de> serde::Deserialize<'de> for MarginEdge {
         }
 
         deserializer.deserialize_any(Visitor)
+    }
+}
+
+// One string either way. With no session at hand, a name is checked by its grammar
+// only; whether a session declares it is the live decoder's check.
+impl serde::Serialize for FontFamily {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FontFamily {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let spelling = <String as serde::Deserialize>::deserialize(deserializer)?;
+        if let Some(generic) = GenericFontFamily::from_wire(&spelling) {
+            return Ok(Self::Generic(generic));
+        }
+        FamilyName::new(&spelling)
+            .map(Self::Named)
+            .map_err(serde::de::Error::custom)
     }
 }
 

@@ -78,7 +78,7 @@ const STYLE: readonly [string, string][] = [
   ["border_style", "BorderStyle"],
   ["transition_easing", "TransitionEasing"],
   ["font_weight", "FontWeight"],
-  ["font_family", "FontFamily"],
+  ["font_family", "GenericFontFamily"],
   ["font_style", "FontStyle"],
   ["font_numeric_spacing", "FontNumericSpacing"],
   ["text_align", "TextAlign"],

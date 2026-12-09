@@ -55,8 +55,10 @@ decode hot path does not change.
   `Patch` (`"keep"`, `"reset"` or an object), `Checked` (a boolean or `"mixed"`),
   `AlertButtonStyle` (`"destructive"` and a second `"cancel"` are their own errors), the
   `"auto"` lengths and margin edge, the tagged `Op`, `Kind`, `EventKind`, `Reason` and
-  `ApplyError` forms, and `ClipboardOperation`. `ColorScheme` is a `wire_enum!`, but
-  `setColorScheme` also takes `"unspecified"`, so its decoder matches that first.
+  `ApplyError` forms, `ClipboardOperation`, and `FontFamily` (a generic spelling, which
+  the `GenericFontFamily` `wire_enum!` holds, or since v67 a declared family's name).
+  `ColorScheme` is a `wire_enum!`, but `setColorScheme` also takes `"unspecified"`, so
+  its decoder matches that first.
 - Reordering a `wire_enum!` changes serde's "expected one of" text and, for enums that
   derive `Ord` (`MenuModifier`, `ToolbarPriority`), their order; it is not a free
   refactor.

@@ -1,3 +1,4 @@
+use crate::fonts::SessionFonts;
 use dekto_core as core;
 use gpui::{
     BoxShadow, Font, FontFeatures, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle,
@@ -31,35 +32,52 @@ pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {
 /// "SF Mono" name is not installed system-wide, so Menlo is not needed as a stand-in.
 pub(crate) const MONOSPACE_FAMILY: &str = ".AppleSystemUIFontMonospaced";
 
-/// The GPUI font of a run: the system UI font unless the style names `monospace`, in
-/// its italic face when the style names `italic`, with tabular digits when it names
-/// `tabular`. The family is a static name and the tabular features one shared list, so
-/// building a font allocates nothing, and GPUI's text system caches the face it
-/// resolves per `Font` (on macOS, one family load per feature list).
+/// The GPUI font of a run: the system UI font, the monospaced one for `monospace`, or
+/// for a declared family the verified face `fonts` picks for `weight` and `face`, named
+/// by its face name and with that face's own weight and slant. A declared family with no
+/// verified face, or one `fonts` does not hold, draws as `system` at the requested
+/// weight and slant, so a name GPUI has not verified never reaches it. Tabular digits
+/// when `spacing` names them. The generic families are static names and the tabular
+/// features one shared list, so building their font allocates nothing; a face's font is
+/// a clone of the one registration built. GPUI's text system caches the face it resolves
+/// per `Font` (on macOS, one family load per feature list).
 pub(crate) fn font(
+    fonts: &SessionFonts,
     family: Option<core::FontFamily>,
-    weight: FontWeight,
+    weight: Option<core::FontWeight>,
     face: Option<core::FontStyle>,
     spacing: Option<core::FontNumericSpacing>,
 ) -> Font {
+    let features = match spacing {
+        None | Some(core::FontNumericSpacing::Proportional) => FontFeatures::default(),
+        Some(core::FontNumericSpacing::Tabular) => TABULAR.clone(),
+    };
+    if let Some(core::FontFamily::Named(name)) = family
+        && let Some(chosen) = fonts.font(name, weight, face)
+    {
+        return Font {
+            features,
+            ..chosen.clone()
+        };
+    }
     let font = Font {
-        weight,
+        weight: self::weight(weight),
         style: match face {
             None | Some(core::FontStyle::Normal) => gpui::FontStyle::Normal,
             Some(core::FontStyle::Italic) => gpui::FontStyle::Italic,
         },
-        features: match spacing {
-            None | Some(core::FontNumericSpacing::Proportional) => FontFeatures::default(),
-            Some(core::FontNumericSpacing::Tabular) => TABULAR.clone(),
-        },
+        features,
         ..Font::default()
     };
     match family {
-        None | Some(core::FontFamily::System) => font,
-        Some(core::FontFamily::Monospace) => Font {
+        Some(core::FontFamily::Generic(core::GenericFontFamily::Monospace)) => Font {
             family: SharedString::new_static(MONOSPACE_FAMILY),
             ..font
         },
+        None
+        | Some(
+            core::FontFamily::Generic(core::GenericFontFamily::System) | core::FontFamily::Named(_),
+        ) => font,
     }
 }
 
@@ -68,11 +86,13 @@ pub(crate) fn font(
 static TABULAR: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
-/// The font of one style's text: its family, weight, face and digit spacing.
-pub(crate) fn font_of(style: &core::Style) -> Font {
+/// The font of one style's text: its family, weight, face and digit spacing, a declared
+/// family's face chosen from `fonts` as [`font`] does.
+pub(crate) fn font_of(fonts: &SessionFonts, style: &core::Style) -> Font {
     font(
+        fonts,
         style.font_family,
-        weight(style.font_weight),
+        style.font_weight,
         style.font_style,
         style.font_numeric_spacing,
     )

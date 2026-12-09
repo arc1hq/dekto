@@ -18,7 +18,11 @@ fn scroll_numbers_preserve_bounds_and_error_paths() -> Result<(), Box<dyn std::e
                 "({{version:{},ops:[{{op:'scroll_list',id:65536,{target}}}]}})",
                 dekto_core::PROTOCOL_VERSION
             );
-            let decoded = batch(ctx.eval(source)?, &keys)?;
+            let decoded = batch(
+                ctx.eval(source)?,
+                &keys,
+                &dekto_core::FontFamilies::default(),
+            )?;
             assert!(matches!(decoded.ops.first(), Some(Op::ScrollList(_))));
         }
         for value in ["NaN", "Infinity", "-Infinity", "undefined", "null"] {
@@ -32,7 +36,11 @@ fn scroll_numbers_preserve_bounds_and_error_paths() -> Result<(), Box<dyn std::e
                     "({{version:{},ops:[{{op:'scroll_list',id:65536,{target}}}]}})",
                     dekto_core::PROTOCOL_VERSION
                 );
-                let decoded = batch(ctx.eval(source)?, &keys);
+                let decoded = batch(
+                    ctx.eval(source)?,
+                    &keys,
+                    &dekto_core::FontFamilies::default(),
+                );
                 assert!(decoded.is_err(), "{target}");
                 if let Err(error) = decoded {
                     assert!(

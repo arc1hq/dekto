@@ -68,6 +68,7 @@ pub(crate) fn alert(
 
     let decoder = Decoder {
         keys,
+        families: &dekto_core::FontFamilies::default(),
         text_left: 0,
         image_left: 0,
         metadata_left: std::cell::Cell::new(0),

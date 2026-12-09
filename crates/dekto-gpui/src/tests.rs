@@ -411,6 +411,8 @@ mod input_caret;
 
 mod font_family;
 
+mod declared_fonts;
+
 mod text_emphasis;
 
 mod tabular_numbers;

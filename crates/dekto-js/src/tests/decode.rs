@@ -14,15 +14,18 @@ fn fixtures_agree_with_core_serde() -> TestResult {
             continue;
         }
         let fixture = fixture::parse(&std::fs::read_to_string(&path)?)?;
+        let fonts = fixture_fonts(&fixture)?;
         if let Some(steps) = fixture.get("steps").and_then(serde_json::Value::as_array) {
             for step in steps {
                 let Some(batch) = step.get("batch") else {
                     continue;
                 };
-                let outputs = evaluate(&try_commit(
+                let mut options = options(&try_commit(
                     &batch.to_string(),
                     "error instanceof TypeError",
-                ))?;
+                ));
+                options.startup.fonts = fonts.clone();
+                let outputs = evaluate_options(options)?;
                 if step.get("decode_error").is_some() {
                     assert!(
                         outputs

@@ -18,6 +18,7 @@
 //! text model, and only rows inside the scrolled viewport are shaped and painted.
 use super::{Counters, Renderer, layout, text::Metrics};
 use crate::{
+    fonts::SessionFonts,
     overlay::{self, Activity},
     selection_colors::TextInks,
     style,
@@ -74,8 +75,14 @@ impl Look {
     /// The input's look in its effective style. A style with no colour takes the
     /// window's label ink for the value and its placeholder ink for the placeholder, as
     /// an editable `NSTextField` draws them; an explicit colour always wins, with its
-    /// placeholder at [`PLACEHOLDER_ALPHA`].
-    fn of(props: &Props, activity: Activity, placeholder: &str, ink: TextInks) -> Self {
+    /// placeholder at [`PLACEHOLDER_ALPHA`]. A declared family's face comes from `fonts`.
+    fn of(
+        props: &Props,
+        activity: Activity,
+        placeholder: &str,
+        ink: TextInks,
+        fonts: &SessionFonts,
+    ) -> Self {
         let style = overlay::effective(props, activity);
         let explicit = style.color.map(style::color);
         Self {
@@ -83,7 +90,7 @@ impl Look {
             color: explicit.unwrap_or(ink.label),
             placeholder_color: explicit
                 .map_or(ink.placeholder, |color| color.opacity(PLACEHOLDER_ALPHA)),
-            font: style::font_of(&style),
+            font: style::font_of(fonts, &style),
             placeholder: SharedString::from(placeholder.to_owned()),
         }
     }
@@ -230,7 +237,13 @@ impl InputState {
     pub(super) fn new() -> Self {
         Self {
             multiline: None,
-            look: Look::of(&Props::default(), Activity::IDLE, "", TextInks::LIGHT),
+            look: Look::of(
+                &Props::default(),
+                Activity::IDLE,
+                "",
+                TextInks::LIGHT,
+                &SessionFonts::default(),
+            ),
             shaped: None,
             generations: 0,
             shape_dirty: true,
@@ -245,17 +258,18 @@ impl InputState {
         }
     }
 
-    /// Re-reads the effective text style, placeholder and default `ink`. Invalidates the
-    /// shaping when they changed; returns whether the line height changed, which changes
-    /// the measure.
+    /// Re-reads the effective text style, placeholder, default `ink` and the session's
+    /// `fonts`. Invalidates the shaping when they changed; returns whether the line height
+    /// changed, which changes the measure.
     pub(super) fn refresh(
         &mut self,
         props: &Props,
         activity: Activity,
         placeholder: &str,
         ink: TextInks,
+        fonts: &SessionFonts,
     ) -> bool {
-        let look = Look::of(props, activity, placeholder, ink);
+        let look = Look::of(props, activity, placeholder, ink, fonts);
         if look == self.look {
             return false;
         }
@@ -959,7 +973,7 @@ impl Renderer {
             multiline.config = config;
             multiline.fixed = input.props.style.height.is_some();
         }
-        if input_state.refresh(&input.props, activity, &input.placeholder, ink)
+        if input_state.refresh(&input.props, activity, &input.placeholder, ink, &self.fonts)
             && self.layout.mark_dirty(layout)
         {
             self.counters.layout_writes += 1;

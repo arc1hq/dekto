@@ -219,6 +219,7 @@ impl Session {
         value: Value<'_>,
         sink: &dyn Fn(Output),
         keys: &decode::Keys,
+        families: &dekto_core::FontFamilies,
     ) -> rquickjs::Result<()> {
         if !matches!(*self.phase.borrow(), Phase::Running) {
             return Err(Exception::throw_message(
@@ -227,7 +228,7 @@ impl Session {
             ));
         }
         *self.phase.borrow_mut() = Phase::Decoding;
-        let batch = decode::batch(value, keys);
+        let batch = decode::batch(value, keys, families);
         *self.phase.borrow_mut() = Phase::Running;
         match batch {
             Ok(batch) => {

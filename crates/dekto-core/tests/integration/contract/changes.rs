@@ -992,7 +992,7 @@ fn layout_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
-            font_family: Some(FontFamily::Monospace),
+            font_family: Some(FontFamily::MONOSPACE),
             ..Style::default()
         },
         // Another face reshapes, even where it keeps every advance.

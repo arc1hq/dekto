@@ -42,7 +42,7 @@ fn style_defaults_and_families() -> TestResult {
         color: Some([7, 8, 9, 255].into()),
         font_size: Some(number),
         font_weight: Some(dekto_core::FontWeight::Bold),
-        font_family: Some(dekto_core::FontFamily::Monospace),
+        font_family: Some(dekto_core::FontFamily::MONOSPACE),
         font_style: Some(dekto_core::FontStyle::Italic),
         font_numeric_spacing: Some(dekto_core::FontNumericSpacing::Tabular),
         line_height: Some(number),

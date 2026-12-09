@@ -6,9 +6,10 @@ use super::{
 };
 use dekto_core::{
     Align, AlignContent, AlignSelf, AspectRatio, BorderStyle, Corners, Cursor, Direction, Edges,
-    FlexWrap, FontFamily, FontNumericSpacing, FontStyle, FontWeight, Justify, Length, MarginEdge,
-    NonNegative, Opacity, Overflow, Position, Shadow, ShadowBlur, ShadowOffset, SignedLength,
-    Style, TextAlign, TextDecorationLine, TransitionDuration, TransitionEasing,
+    FamilyName, FlexWrap, FontFamily, FontNumericSpacing, FontStyle, FontWeight, GenericFontFamily,
+    Justify, Length, MAX_FONT_FAMILY_BYTES, MarginEdge, NonNegative, Opacity, Overflow, Position,
+    Shadow, ShadowBlur, ShadowOffset, SignedLength, Style, TextAlign, TextDecorationLine,
+    TransitionDuration, TransitionEasing, WireEnum,
 };
 use rquickjs::Value;
 
@@ -97,7 +98,8 @@ impl Decoder<'_> {
             color: object.optional(style::field::color, |value| self.color(value))?,
             opacity: object.optional(style::field::opacity, opacity)?,
             font_weight: object.optional(style::field::font_weight, variant::<FontWeight, 32>)?,
-            font_family: object.optional(style::field::font_family, variant::<FontFamily, 32>)?,
+            font_family: object
+                .optional(style::field::font_family, |value| self.font_family(value))?,
             text_align: object.optional(style::field::text_align, variant::<TextAlign, 32>)?,
             overflow: object.optional(style::field::overflow, variant::<Overflow, 32>)?,
             cursor: object.optional(style::field::cursor, variant::<Cursor, 32>)?,
@@ -137,6 +139,21 @@ impl Decoder<'_> {
 
     /// A drop shadow: an object with exactly a colour, two signed offsets and a blur,
     /// each bounded by its `dekto_core` constant.
+    /// `"system"`, `"monospace"`, or a family this session declares, compared exactly.
+    /// Any other string, a grammatical name included, is an unknown variant; a longer or
+    /// non-string value fails as [`text()`] does.
+    fn font_family(&self, value: Value<'_>) -> Result<FontFamily, DecodeError> {
+        let spelling = text(value, MAX_FONT_FAMILY_BYTES)?;
+        if let Some(generic) = GenericFontFamily::from_wire(&spelling) {
+            return Ok(FontFamily::Generic(generic));
+        }
+        FamilyName::new(&spelling)
+            .ok()
+            .filter(|&name| self.families.contains(name))
+            .map(FontFamily::Named)
+            .ok_or_else(|| fail(Reason::UnknownVariant))
+    }
+
     fn shadow(&self, value: Value<'_>) -> Result<Shadow, DecodeError> {
         scan_list! { shadow { color, offset_x, offset_y, blur } }
 

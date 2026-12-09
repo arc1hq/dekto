@@ -262,6 +262,12 @@ impl FamilyFaces {
 pub(crate) struct SessionFonts(Arc<[FamilyFaces]>);
 
 impl SessionFonts {
+    /// Whether text built with `self` and with `other` names the same faces: one
+    /// registration shared, or two that declare no family.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || (self.0.is_empty() && other.0.is_empty())
+    }
+
     /// The GPUI font for text in `family` at `weight` and `style` (`None` meaning normal):
     /// the verified face the CSS rule picks, named by its face name and with its own
     /// weight and slant, never a synthesized one. `None` when the family is not declared

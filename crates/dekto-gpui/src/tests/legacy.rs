@@ -52,10 +52,17 @@ pub(super) fn text(style: &core::Style) -> TextStyleRefinement {
         ),
         font_weight: Some(style::weight(style.font_weight)),
         font_family: Some(
-            style::font(style.font_family, gpui::FontWeight::NORMAL, None, None).family,
+            style::font(
+                &crate::fonts::SessionFonts::default(),
+                style.font_family,
+                None,
+                None,
+                None,
+            )
+            .family,
         ),
-        font_style: Some(style::font_of(style).style),
-        font_features: Some(style::font_of(style).features),
+        font_style: Some(style::font_of(&crate::fonts::SessionFonts::default(), style).style),
+        font_features: Some(style::font_of(&crate::fonts::SessionFonts::default(), style).features),
         line_height: Some(style.line_height.map_or_else(
             || relative(1.2),
             |value| px(style::number(value.get())).into(),

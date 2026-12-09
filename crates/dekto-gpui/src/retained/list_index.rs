@@ -103,6 +103,9 @@ pub(super) struct Constraints {
     pub(super) scale: u32,
     /// Effective text metrics along the core ancestor chain, including the list.
     pub(super) inherited: Vec<Style>,
+    /// The renderer's session-fonts revision: a declared family's faces decide text
+    /// metrics as the scale does.
+    pub(super) fonts: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1003,6 +1006,7 @@ mod rebuild_tests {
             cross: 100.0_f32.to_bits(),
             scale: 2.0_f32.to_bits(),
             inherited: Vec::new(),
+            fonts: 0,
         });
         for (position, id) in identities.iter().copied().enumerate() {
             assert!(old.needs_measurement(id, 100.0, 7));

@@ -521,8 +521,8 @@ fn style() -> impl Strategy<Value = Style> {
         maybe(nonnegative(0..160)),
         maybe(font_weight()),
         maybe(prop_oneof![
-            Just(dekto_core::FontFamily::System),
-            Just(dekto_core::FontFamily::Monospace),
+            Just(dekto_core::FontFamily::SYSTEM),
+            Just(dekto_core::FontFamily::MONOSPACE),
         ]),
         maybe(nonnegative(0..192)),
         maybe(prop_oneof![

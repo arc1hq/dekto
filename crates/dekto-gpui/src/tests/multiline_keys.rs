@@ -577,6 +577,7 @@ fn a_vertical_move_in_ten_thousand_paragraphs_shapes_two_rows_at_most() -> TestR
         Activity::IDLE,
         "",
         crate::selection_colors::TextInks::LIGHT,
+        &crate::fonts::SessionFonts::default(),
     );
     // The caret starts at the end, far below the painted rows.
     let source = "one two three four five six seven\n".repeat(10_000) + "one two";

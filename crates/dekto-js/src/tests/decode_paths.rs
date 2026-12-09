@@ -1,8 +1,8 @@
 //! A decode error names the value that is wrong: whatever a bundle puts at one place of a
 //! batch or an alert, the reported path is the path of that place.
-use super::{TestResult, fixture};
+use super::{TestResult, fixture, fixture_fonts};
 use crate::decode::{self, DecodeError, Keys};
-use dekto_core::{AlertRequestId, PROTOCOL_VERSION};
+use dekto_core::{AlertRequestId, FontFamilies, PROTOCOL_VERSION};
 use rquickjs::{Ctx, Function, Value};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -189,8 +189,9 @@ fn with_keys(check: impl FnOnce(&Ctx<'_>, &Keys) -> TestResult) -> TestResult {
     context.with(|ctx| check(&ctx, &Keys::new(&ctx)?))
 }
 
-/// Every op of every fixture, in a fixed order: the first op of a shape stands for it.
-fn fixture_ops() -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
+/// Every op of every fixture, in a fixed order, with the families its fixture declares:
+/// the first op of a shape stands for it.
+fn fixture_ops() -> Result<Vec<(serde_json::Value, FontFamilies)>, Box<dyn std::error::Error>> {
     let mut ops = Vec::new();
     for directory in ["protocol", "reconciler"] {
         let directory = format!("{}/../../fixtures/{directory}", env!("CARGO_MANIFEST_DIR"));
@@ -203,6 +204,7 @@ fn fixture_ops() -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
                 continue;
             }
             let fixture = fixture::parse(&std::fs::read_to_string(&path)?)?;
+            let families = fixture_fonts(&fixture)?;
             let entries = |key| {
                 let array = fixture.get(key).and_then(serde_json::Value::as_array);
                 array.into_iter().flatten()
@@ -210,7 +212,12 @@ fn fixture_ops() -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
             let stepped = entries("steps").filter_map(|step| step.get("batch"));
             for batch in stepped.chain(entries("batches")) {
                 let array = batch.get("ops").and_then(serde_json::Value::as_array);
-                ops.extend(array.into_iter().flatten().cloned());
+                ops.extend(
+                    array
+                        .into_iter()
+                        .flatten()
+                        .map(|op| (op.clone(), families.clone())),
+                );
             }
         }
     }
@@ -264,11 +271,15 @@ fn supplementary_ops() -> Vec<serde_json::Value> {
 #[test]
 fn a_batch_error_names_the_value_that_is_wrong() -> TestResult {
     let mut ops = fixture_ops()?;
-    ops.extend(supplementary_ops());
+    ops.extend(
+        supplementary_ops()
+            .into_iter()
+            .map(|op| (op, FontFamilies::default())),
+    );
     with_keys(|ctx, keys| {
         let mut seen = BTreeSet::new();
         let mut wrong = Vec::new();
-        for op in ops {
+        for (op, families) in ops {
             let name = op["op"].to_string();
             let batch = json!({"version": PROTOCOL_VERSION, "ops": [op]});
             if serde_json::from_value::<dekto_core::Batch>(batch.clone()).is_err() {
@@ -276,7 +287,7 @@ fn a_batch_error_names_the_value_that_is_wrong() -> TestResult {
             }
             let places = places(&name, &batch, &mut seen);
             wrong.extend(misreported(ctx, &batch, &places, |value| {
-                decode::batch(value, keys).map(drop)
+                decode::batch(value, keys, &families).map(drop)
             })?);
         }
         assert!(seen.len() > 700, "{} shapes", seen.len());
@@ -339,7 +350,9 @@ fn a_broken_rule_of_an_op_names_the_place_it_holds_for() -> TestResult {
     with_keys(|ctx, keys| {
         for (op, expected) in &cases {
             let source = format!("{{version:{PROTOCOL_VERSION},ops:[{{{op}}}]}}");
-            let actual = message(ctx, &source, |value| decode::batch(value, keys).map(drop))?;
+            let actual = message(ctx, &source, |value| {
+                decode::batch(value, keys, &FontFamilies::default()).map(drop)
+            })?;
             assert_eq!(actual, format!("ops[0].{expected}"));
         }
         Ok(())
@@ -365,7 +378,9 @@ fn an_unknown_field_is_named_cut_to_32_bytes_on_a_scalar_boundary() -> TestResul
             let source = format!(
                 "{{version:{PROTOCOL_VERSION},ops:[{{op:'create',id:65536,kind:{{view:{{[{key}]:1}}}}}}]}}"
             );
-            let actual = message(ctx, &source, |value| decode::batch(value, keys).map(drop))?;
+            let actual = message(ctx, &source, |value| {
+                decode::batch(value, keys, &FontFamilies::default()).map(drop)
+            })?;
             assert_eq!(
                 actual,
                 format!("ops[0].kind.view.{name}: unknown field"),

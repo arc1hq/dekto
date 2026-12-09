@@ -46,6 +46,10 @@ pub(crate) struct SessionCore {
     /// The surfaces of the secondary windows that draw this session, by window root; a
     /// root a commit routes to with no live surface here has its renderer work dropped.
     pub(crate) windows: Vec<SecondaryWindow>,
+    /// The session's declared font families and the verified face each draws; every
+    /// window adopts them before it lays out text. Empty until the session's fonts are
+    /// registered, so a declared family draws as the system font.
+    pub(crate) fonts: crate::fonts::SessionFonts,
 }
 
 /// A secondary window's surface, which takes its root's slice of each commit.
@@ -85,6 +89,7 @@ impl SessionCore {
             menu_timer: None,
             router: crate::window_router::WindowRouter::new(root),
             windows: Vec::new(),
+            fonts: crate::fonts::SessionFonts::default(),
         }
     }
 

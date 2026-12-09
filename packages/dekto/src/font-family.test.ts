@@ -2,15 +2,17 @@ import { expect, test } from "vitest";
 import {
   boundarySource,
   mountAndSet,
+  mountAndSetIn,
   reportedMessage,
 } from "./app-source.test-helper.js";
 import { ops } from "./batch-ops.test-helper.js";
-import type { Batch } from "./protocol.js";
-import { compile } from "./realm.test-helper.js";
+import { type Batch, MAX_FONT_FAMILY_BYTES } from "./protocol.js";
+import { fontFamily, genericFontFamily } from "./protocol.schema.js";
+import { compile, createRealm } from "./realm.test-helper.js";
 
 // `fontFamily` through the real reconciler and op emitter: the create declarations, a
-// nested span, a TextInput, an overlay, the patch a change sends, and a value outside
-// the two names refused at render.
+// nested span, a TextInput, an overlay, the patch a change sends, a family the session
+// declares in `startup.fonts`, and a value that is neither refused at render.
 const source = `
 import { Component, createElement as h, useState } from "react";
 import { render, Text, TextInput, View } from "./src/index.ts";
@@ -76,3 +78,69 @@ test.each(["Menlo", "Monospace", "serif", 1, null])(
     );
   },
 );
+
+test("a family the session declares reaches Text, its overlay and TextInput", () => {
+  const realm = mountAndSetIn(
+    createRealm(bundle, { fonts: ["Inter", "Lora"] }),
+    "Inter",
+    "Lora",
+  );
+  expect(realm.errors).toEqual([]);
+  expect(created(realm.batches)).toEqual([
+    { text: { font_family: "Inter" }, hover: { font_family: "system" } },
+    { text: undefined, hover: null },
+    { input: { font_family: "Inter" } },
+  ]);
+  for (const op of realm.batches.at(-1)?.ops ?? [])
+    expect(op.op === "patch" && op.props.style).toEqual({
+      set: { font_family: "Lora" },
+    });
+});
+
+test.each([
+  ["Roboto", ["Inter", "Lora"]],
+  ["inter", ["Inter", "Lora"]],
+  ["Inter", []],
+])(
+  "fontFamily %s throws at render in a session declaring %j",
+  (family, fonts) => {
+    const realm = mountAndSetIn(createRealm(bundle, { fonts }), family);
+    expect(JSON.stringify(realm.batches)).not.toContain("font_family");
+    expect(realm.errors.flat().map(reportedMessage)).toContain(
+      `Text style.fontFamily: invalid value ${family}`,
+    );
+  },
+);
+
+// The wire schema, apart from any session.
+test("font families are exactly the two generic names", () => {
+  for (const family of ["system", "monospace"]) {
+    const decoded = genericFontFamily.parse(JSON.parse(JSON.stringify(family)));
+    expect(JSON.stringify(decoded)).toBe(JSON.stringify(family));
+  }
+  for (const family of ["Monospace", "Menlo", "", null, 0]) {
+    expect(genericFontFamily.safeParse(family).success).toBe(false);
+  }
+});
+
+// Membership in the session's declared families is a decode check (v67); the schema
+// checks only the grammar, as Rust's serde shim does.
+test("a font family is a generic spelling or a family name by its grammar", () => {
+  for (const family of ["system", "monospace", "Inter", "EB-Garamond_2"]) {
+    expect(fontFamily.parse(family)).toBe(family);
+  }
+  for (const family of [
+    "Monospace",
+    "SYSTEM",
+    "Inter Display",
+    "1Inter",
+    "_Inter",
+    "Ïnter",
+    "A".repeat(MAX_FONT_FAMILY_BYTES + 1),
+    "",
+    null,
+    0,
+  ]) {
+    expect(fontFamily.safeParse(family).success).toBe(false);
+  }
+});

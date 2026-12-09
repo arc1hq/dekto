@@ -82,6 +82,9 @@ impl Element for SurfaceElement {
         self.surface.update(cx, |surface, cx| {
             surface.arm_modal_timer(cx);
             surface.lease(cx, |renderer, core, cx| {
+                // Before anything this frame shapes text, so no line shapes with fonts the
+                // session has replaced.
+                renderer.use_fonts(&core.tree, &core.fonts);
                 let tree = &mut core.tree;
                 renderer.animation.begin_frame(cx);
                 // Offsets move before layout, so this frame draws them, the owner's paint
