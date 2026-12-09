@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Font family folders are named by dekto-core's FamilyName, the name `fontFamily` carries.
+dekto-core = { path = "../dekto-core" }
 # Confined opens and the bounded read, shared with the update store and app storage.
 dekto-fs = { path = "../dekto-fs" }
 image.workspace = true

@@ -11,6 +11,11 @@
 
 mod check;
 mod name_table;
+mod set;
+
+pub use set::{
+    EntryName, Face, FacePath, Family, Folder, FolderProblem, FontSet, FontWarning, ReadProblem,
+};
 
 use std::fmt;
 
@@ -27,6 +32,10 @@ pub const MAX_FONT_NAME_BYTES: usize = 256;
 pub const MAX_FONT_FACES: usize = 64;
 /// Maximum total size of the face files one session reads.
 pub const MAX_FONT_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+/// Maximum entries a font scan examines in one folder, `fonts/` or a family folder: the
+/// first that many in byte order. Equals `dekto_updates::MAX_FILES`, the most files an
+/// update package lists.
+pub const MAX_FONT_DIRECTORY_ENTRIES: usize = 4096;
 
 /// Every face name starts with this prefix, which no system or fallback font uses.
 const FACE_NAME_PREFIX: &str = "DektoFace-";
@@ -242,5 +251,9 @@ pub fn renamed(bytes: &[u8], name: &FaceName) -> Result<Vec<u8>, FontError> {
     name_table::renamed(bytes, name)
 }
 
+#[cfg(test)]
+mod set_tests;
+#[cfg(test)]
+mod test_font;
 #[cfg(test)]
 mod tests;

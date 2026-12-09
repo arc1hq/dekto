@@ -64,6 +64,13 @@ impl Root {
         read_bounded(file)
     }
 
+    /// The root's retained directory handle, for scans that open entries relative to it
+    /// with `dekto_fs`, never by path.
+    #[cfg(unix)]
+    pub(crate) fn directory(&self) -> &File {
+        &self.directory
+    }
+
     #[cfg(all(test, unix))]
     pub(crate) fn open_for_test(&self, path: &Path) -> Result<File, LoadError> {
         self.open_confined(path)

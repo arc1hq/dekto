@@ -4,95 +4,13 @@
 
 use ttf_parser::{Face, PlatformId};
 
+use super::test_font::{
+    FIRA_MONO, GARAMOND_ITALIC, HEAD_MAC_STYLE, INTER, NOTO_HEBREW, OS2_FS_SELECTION, OS2_WEIGHT,
+    POST_ITALIC_ANGLE, TestFont,
+};
 use super::*;
 
-const FIRA_MONO: &[u8] = include_bytes!("../../../../fixtures/fonts/FiraMono-Medium.ttf");
-const INTER: &[u8] = include_bytes!("../../../../fixtures/fonts/Inter-Regular.ttf");
-const NOTO_HEBREW: &[u8] = include_bytes!("../../../../fixtures/fonts/NotoSansHebrew.ttf");
-const GARAMOND_ITALIC: &[u8] = include_bytes!("../../../../fixtures/fonts/EBGaramond12-Italic.otf");
 const FIXTURES: [&[u8]; 4] = [FIRA_MONO, INTER, NOTO_HEBREW, GARAMOND_ITALIC];
-
-const OS2_WEIGHT: usize = 4;
-const OS2_FS_SELECTION: usize = 62;
-const HEAD_MAC_STYLE: usize = 44;
-const POST_ITALIC_ANGLE: usize = 4;
-
-/// A copy of a font whose table directory the test reads and patches by hand.
-struct TestFont(Vec<u8>);
-
-impl TestFont {
-    fn new(bytes: &[u8]) -> Self {
-        Self(bytes.to_vec())
-    }
-
-    fn u16_at(&self, at: usize) -> u16 {
-        u16::from_be_bytes([self.0[at], self.0[at + 1]])
-    }
-
-    fn u32_at(&self, at: usize) -> u32 {
-        u32::from_be_bytes(self.0[at..at + 4].try_into().unwrap())
-    }
-
-    fn set_u16(&mut self, at: usize, value: u16) {
-        self.0[at..at + 2].copy_from_slice(&value.to_be_bytes());
-    }
-
-    fn set_u32(&mut self, at: usize, value: u32) {
-        self.0[at..at + 4].copy_from_slice(&value.to_be_bytes());
-    }
-
-    fn tags(&self) -> Vec<[u8; 4]> {
-        (0..usize::from(self.u16_at(4)))
-            .map(|index| self.0[12 + 16 * index..16 + 16 * index].try_into().unwrap())
-            .collect()
-    }
-
-    fn record(&self, tag: &[u8]) -> usize {
-        let index = self
-            .tags()
-            .iter()
-            .position(|each| each[..] == *tag)
-            .unwrap();
-        12 + 16 * index
-    }
-
-    fn offset(&self, tag: &[u8]) -> usize {
-        self.u32_at(self.record(tag) + 8) as usize
-    }
-
-    fn table(&self, tag: &[u8]) -> &[u8] {
-        let record = self.record(tag);
-        let offset = self.u32_at(record + 8) as usize;
-        let length = self.u32_at(record + 12) as usize;
-        &self.0[offset..offset + length]
-    }
-
-    fn set_table_u16(&mut self, tag: &[u8], at: usize, value: u16) {
-        let offset = self.offset(tag);
-        self.set_u16(offset + at, value);
-    }
-
-    fn retag(&mut self, from: &[u8], to: &[u8]) {
-        let record = self.record(from);
-        self.0[record..record + 4].copy_from_slice(to);
-    }
-
-    /// Appends `table` and points `tag`'s record at it.
-    fn replace(&mut self, tag: &[u8], table: &[u8]) {
-        while !self.0.len().is_multiple_of(4) {
-            self.0.push(0);
-        }
-        let record = self.record(tag);
-        let offset = u32::try_from(self.0.len()).unwrap();
-        self.0.extend_from_slice(table);
-        self.set_u32(record + 8, offset);
-        self.set_u32(record + 12, u32::try_from(table.len()).unwrap());
-    }
-
-    fn check(&self) -> Result<FaceInfo, FontError> {
-        check(&self.0)
-    }
-}
 
 /// The test's own OpenType checksum.
 fn sum_words(bytes: &[u8]) -> u32 {
