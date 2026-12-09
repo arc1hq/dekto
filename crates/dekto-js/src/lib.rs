@@ -62,7 +62,12 @@ use watchdog::Watchdog;
 /// package` and update packages refuse a runner of another version, so a bundle that uses
 /// them reaches an older runner only through a bare run, where the `dekto` facade finds no
 /// `storage` and throws `unavailable`.
-pub const HOST_INTERFACE_VERSION: u32 = 7;
+///
+/// Version 8 is version 7 with an environment per window root (MW-1): `getEnvironment`
+/// takes an optional root, defaulting to the startup root and throwing `invalid_argument`
+/// for a root no snapshot has reached, and the environment listener receives the
+/// snapshots of every root.
+pub const HOST_INTERFACE_VERSION: u32 = 8;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///

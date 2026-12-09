@@ -1,10 +1,10 @@
-//! The window-level declarations: a root's window title and edited state, and its
-//! menu bar.
+//! The window-level ops: a root's window title and edited state, its menu bar, and the
+//! windows a bundle opens and closes beside the startup window (MW-1).
 use super::{
     At, Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, boolean, fail, id,
-    integer, text, true_only, variant,
+    integer, number, text, true_only, variant,
 };
-use dekto_core::Op;
+use dekto_core::{Op, WindowExtent, WindowSpec, WindowTitlebar};
 use rquickjs::{Object, Value};
 
 impl Decoder<'_> {
@@ -23,6 +23,84 @@ impl Decoder<'_> {
             })?,
             edited: object.required(window_op::field::edited, boolean)?,
         })
+    }
+
+    /// Decodes `open_window`: the new root and its exact spec. The root's range, the
+    /// window count and a minimum above the initial size are apply's checks.
+    pub(super) fn open_window(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { open_window_op { op, root, window } }
+
+        let object = self.exact_object(object, &open_window_op::keys(self.keys))?;
+        Ok(Op::OpenWindow {
+            root: object.required(open_window_op::field::root, id)?,
+            window: object.required(open_window_op::field::window, |value| {
+                self.window_spec(value)
+            })?,
+        })
+    }
+
+    pub(super) fn close_window(&self, object: Object<'_>) -> Result<Op, DecodeError> {
+        scan_list! { close_window_op { op, root } }
+
+        let object = self.exact_object(object, &close_window_op::keys(self.keys))?;
+        Ok(Op::CloseWindow {
+            root: object.required(close_window_op::field::root, id)?,
+        })
+    }
+
+    /// The `window` of `open_window`, the shape core's serde accepts: `width` and
+    /// `height` required, every other key optional but never `null`, and no other key.
+    /// Nothing in it is a string or collection to budget except the titlebar spelling,
+    /// which is bounded before it is copied.
+    fn window_spec(&self, value: Value<'_>) -> Result<WindowSpec, DecodeError> {
+        scan_list! {
+            window_spec { width, height, min_width, min_height, resizable, closable, titlebar }
+        }
+
+        let object = self.scanned(value, &window_spec::keys(self.keys))?;
+        object.require(window_spec::field::width)?;
+        let width = object.required(window_spec::field::width, window_extent)?;
+        object.require(window_spec::field::height)?;
+        let height = object.required(window_spec::field::height, window_extent)?;
+        // Absent keys take the wire defaults.
+        Ok(WindowSpec {
+            width,
+            height,
+            min_width: object.optional(window_spec::field::min_width, window_extent)?,
+            min_height: object.optional(window_spec::field::min_height, window_extent)?,
+            resizable: object
+                .optional(window_spec::field::resizable, boolean)?
+                .unwrap_or(true),
+            closable: object
+                .optional(window_spec::field::closable, boolean)?
+                .unwrap_or(true),
+            titlebar: object
+                .optional(window_spec::field::titlebar, |value| self.titlebar(value))?
+                .unwrap_or(WindowTitlebar::Standard),
+        })
+    }
+
+    /// `"standard"` or `{"transparent":{"height":H}}`, both exact.
+    fn titlebar(&self, value: Value<'_>) -> Result<WindowTitlebar, DecodeError> {
+        scan_list! { titlebar_body { transparent } }
+        scan_list! { transparent_body { height } }
+
+        if value.is_string() {
+            // Bounded before the copy; every spelling is shorter.
+            return if text(value, 16)? == "standard" {
+                Ok(WindowTitlebar::Standard)
+            } else {
+                Err(fail(Reason::UnknownVariant))
+            };
+        }
+        let titlebar = self.exact(value, &titlebar_body::keys(self.keys))?;
+        let height = titlebar.required(titlebar_body::field::transparent, |value| {
+            let transparent = self.exact(value, &transparent_body::keys(self.keys))?;
+            transparent.required(transparent_body::field::height, |value| {
+                dekto_core::TitlebarHeight::new(number(value)?).map_err(|error| fail(error.into()))
+            })
+        })?;
+        Ok(WindowTitlebar::Transparent { height })
     }
 
     pub(super) fn menu_bar(&self, object: Object<'_>) -> Result<Op, DecodeError> {
@@ -208,6 +286,10 @@ impl Decoder<'_> {
         })?;
         Ok(dekto_core::MenuShortcut { key, mods })
     }
+}
+
+fn window_extent(value: Value<'_>) -> Result<WindowExtent, DecodeError> {
+    WindowExtent::new(number(value)?).map_err(|error| fail(error.into()))
 }
 
 fn menu_item_token(value: Value<'_>) -> Result<dekto_core::MenuItemToken, DecodeError> {

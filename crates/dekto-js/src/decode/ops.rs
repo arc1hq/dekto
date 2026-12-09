@@ -85,6 +85,8 @@ impl Decoder<'_> {
             }
             tag if tag == self.keys.menu_bar => self.menu_bar(object),
             tag if tag == self.keys.window => self.window(object),
+            tag if tag == self.keys.open_window => self.open_window(object),
+            tag if tag == self.keys.close_window => self.close_window(object),
             tag if tag == self.keys.scroll_list => self.scroll_list(object),
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_list_selection => self.list_selection(object),

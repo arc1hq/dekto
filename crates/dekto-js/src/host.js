@@ -128,6 +128,21 @@
     freeze(modules[index]);
   }
   freeze(modules);
+  // Each window root's latest snapshot beside the startup root's `environment` (MW-1).
+  // Native never says a window closed, so past `environmentRoots` the lowest root, the
+  // window opened first, makes room. Integer keys enumerate in ascending order.
+  const windowEnvironments = Object.create(null);
+  const environmentRoots = session.environmentRoots;
+  const invalidArgument = () => {
+    const error = new ErrorType("host API: invalid_argument");
+    define(error, "code", {
+      value: "invalid_argument",
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    return error;
+  };
   const host = {};
   for (const [key, value] of Object.entries({
     startup,
@@ -137,7 +152,13 @@
     alert,
     clipboard,
     linking,
-    getEnvironment: () => environment,
+    getEnvironment(root) {
+      if (root === undefined || root === environment.root) return environment;
+      const snapshot =
+        typeof root === "number" ? windowEnvironments[root] : undefined;
+      if (snapshot === undefined) throw invalidArgument();
+      return snapshot;
+    },
     listenEnvironment(listener) {
       if (typeof listener !== "function")
         throw new TypeErrorType("listenEnvironment requires a function");
@@ -173,12 +194,21 @@
   return {
     native(kind, data) {
       if (kind === "environment") {
-        if (data.revision <= environment.revision) return;
+        const root = data.root;
+        const main = root === environment.root;
+        const current = main ? environment : windowEnvironments[root];
+        if (current !== undefined && data.revision <= current.revision) return;
         freeze(data.window);
         freezeLocale(data.locale);
-        environment = freeze(data);
-        if (environmentHandler)
-          apply(environmentHandler, undefined, [environment]);
+        freeze(data);
+        if (main) environment = data;
+        else {
+          const held = keys(windowEnvironments);
+          if (current === undefined && held.length >= environmentRoots - 1)
+            delete windowEnvironments[held[0]];
+          windowEnvironments[root] = data;
+        }
+        if (environmentHandler) apply(environmentHandler, undefined, [data]);
         return;
       }
       if (kind === "updates") {

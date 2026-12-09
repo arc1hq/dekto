@@ -274,15 +274,6 @@ fn a_batch_error_names_the_value_that_is_wrong() -> TestResult {
             if serde_json::from_value::<dekto_core::Batch>(batch.clone()).is_err() {
                 continue;
             }
-            if super::decode::names_window_op(&batch) {
-                // The live decoder learns the window ops in mw-2 (MW-1) and refuses them
-                // whole until then; `message` fails the day it accepts one, and mw-2
-                // deletes this branch.
-                message(ctx, &batch.to_string(), |value| {
-                    decode::batch(value, keys).map(drop)
-                })?;
-                continue;
-            }
             let places = places(&name, &batch, &mut seen);
             wrong.extend(misreported(ctx, &batch, &places, |value| {
                 decode::batch(value, keys).map(drop)

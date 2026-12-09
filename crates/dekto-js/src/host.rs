@@ -1,4 +1,5 @@
 use crate::properties::define_own;
+use crate::transport::MAX_ENVIRONMENT_ROOTS;
 
 use super::{
     Clock, ConsoleLevel, Context, Ctx, Exception, Function, Object, Options, Output, Persistent,
@@ -115,6 +116,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "modules", modules)?;
         define_own(&session, "setColorScheme", set_color_scheme)?;
         define_own(&session, "storage", storage)?;
+        define_own(&session, "environmentRoots", MAX_ENVIRONMENT_ROOTS)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let web = web_globals(&ctx, state, &options.http)?;

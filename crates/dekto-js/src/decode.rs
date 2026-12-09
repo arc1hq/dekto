@@ -364,6 +364,8 @@ pub(crate) enum Reason {
     Alert(#[from] dekto_core::AlertValidationError),
     #[error(transparent)]
     Scroll(#[from] dekto_core::ScrollError),
+    #[error(transparent)]
+    Window(#[from] dekto_core::WindowSpecError),
     #[error("expected {0}")]
     Type(&'static str),
     #[error(transparent)]
@@ -527,6 +529,12 @@ keys! {
     index,
     menu_bar,
     window,
+    open_window,
+    close_window,
+    resizable,
+    closable,
+    titlebar,
+    transparent,
     menu,
     edited,
     app_items,

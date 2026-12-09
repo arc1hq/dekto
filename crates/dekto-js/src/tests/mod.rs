@@ -407,6 +407,7 @@ mod web_globals;
 mod web_text;
 mod web_url;
 mod windowed_heap;
+mod windows;
 
 mod alert;
 mod host_api;

@@ -37,19 +37,60 @@ pub(super) struct Inbox {
     pub(super) http: Arc<crate::http::HttpLane>,
 }
 
+/// Most roots whose latest environment the lane keeps at once (MW-1): room for every open
+/// window, the startup window included, and as many closed ones whose last sample still
+/// waits for JS.
+pub(crate) const MAX_ENVIRONMENT_ROOTS: usize = 2 * dekto_core::MAX_WINDOWS;
+
 /// Independent of `EventLog`: ordered presses must never seal environment samples.
 #[derive(Default)]
 pub(super) struct EnvironmentSlot(Mutex<EnvironmentState>);
 
 #[derive(Default)]
 struct EnvironmentState {
-    mailbox: Option<EnvironmentMailbox>,
+    lane: Option<EnvironmentLane>,
     closed: bool,
+}
+
+/// The latest snapshot of each root native samples, at most [`MAX_ENVIRONMENT_ROOTS`].
+/// Native closes windows without telling the engine, so a full lane makes room for a new
+/// window root by replacing another window root's mailbox; the startup root's stays.
+struct EnvironmentLane {
+    startup: EnvironmentMailbox,
+    /// Window roots, at most `MAX_ENVIRONMENT_ROOTS - 1`, in no order.
+    windows: Vec<EnvironmentMailbox>,
+    /// The order of the next admitted sample; JS takes pending samples in this order.
+    next_post: u64,
 }
 
 struct EnvironmentMailbox {
     latest: dekto_core::EnvironmentSnapshot,
-    pending: bool,
+    /// When `latest` was admitted, while JS has not taken it.
+    pending: Option<u64>,
+}
+
+impl EnvironmentLane {
+    fn mailboxes(&mut self) -> impl Iterator<Item = &mut EnvironmentMailbox> {
+        std::iter::once(&mut self.startup).chain(&mut self.windows)
+    }
+
+    /// Stores the first sample of a window root. In a full lane it replaces the lowest
+    /// root among those JS has taken, whose only use left is refusing a stale revision,
+    /// which JS refuses too; else the lowest root's pending sample. Root identities only
+    /// grow, so the lowest is the window opened first, the likeliest to be closed.
+    fn add(&mut self, mailbox: EnvironmentMailbox) {
+        if self.windows.len() < MAX_ENVIRONMENT_ROOTS - 1 {
+            self.windows.push(mailbox);
+        } else if let Some(victim) = self
+            .windows
+            .iter_mut()
+            .min_by_key(|window| (window.pending.is_some(), window.latest.root))
+        {
+            *victim = mailbox;
+        } else {
+            unreachable!("a full lane holds MAX_ENVIRONMENT_ROOTS - 1 > 0 window roots");
+        }
+    }
 }
 
 impl EnvironmentSlot {
@@ -58,42 +99,63 @@ impl EnvironmentSlot {
         initial: &dekto_core::EnvironmentSnapshot,
     ) -> Result<(), Error> {
         let mut state = self.0.lock().map_err(|_| Error::Thread)?;
-        if !state.closed && state.mailbox.is_none() {
-            state.mailbox = Some(EnvironmentMailbox {
-                latest: initial.clone(),
-                pending: false,
+        if !state.closed && state.lane.is_none() {
+            state.lane = Some(EnvironmentLane {
+                startup: EnvironmentMailbox {
+                    latest: initial.clone(),
+                    pending: None,
+                },
+                windows: Vec::new(),
+                next_post: 0,
             });
         }
         Ok(())
     }
 
+    /// Admits a sample of any root in the native root range, the startup root or a window
+    /// root; whether that window is open is native's business. A revision at or below the
+    /// root's latest is ignored.
     pub(super) fn post(&self, snapshot: dekto_core::EnvironmentSnapshot) -> Result<bool, Error> {
         let mut state = self.0.lock().map_err(|_| Error::Thread)?;
         // An uninitialized or closed slot cannot admit samples.
-        let mailbox = state.mailbox.as_mut().ok_or(Error::Stopped)?;
+        let lane = state.lane.as_mut().ok_or(Error::Stopped)?;
         snapshot
-            .validate(&[mailbox.latest.root])
+            .validate(&[snapshot.root])
             .map_err(Error::Environment)?;
-        if snapshot.revision <= mailbox.latest.revision {
-            return Ok(false);
+        let order = lane.next_post;
+        if let Some(mailbox) = lane
+            .mailboxes()
+            .find(|mailbox| mailbox.latest.root == snapshot.root)
+        {
+            if snapshot.revision <= mailbox.latest.revision {
+                return Ok(false);
+            }
+            mailbox.latest = snapshot;
+            mailbox.pending = Some(order);
+        } else {
+            lane.add(EnvironmentMailbox {
+                latest: snapshot,
+                pending: Some(order),
+            });
         }
-        mailbox.latest = snapshot;
-        mailbox.pending = true;
+        lane.next_post = order.saturating_add(1);
         Ok(true)
     }
 
+    /// The pending sample admitted first, of whichever root.
     pub(super) fn take(&self) -> Result<Option<dekto_core::EnvironmentSnapshot>, Error> {
         let mut state = self.0.lock().map_err(|_| Error::Thread)?;
-        match state.mailbox.as_mut() {
-            Some(mailbox) => {
-                if std::mem::take(&mut mailbox.pending) {
-                    Ok(Some(mailbox.latest.clone()))
-                } else {
-                    Ok(None)
-                }
-            }
-            None => Ok(None),
-        }
+        let Some(lane) = state.lane.as_mut() else {
+            return Ok(None);
+        };
+        Ok(lane
+            .mailboxes()
+            .filter(|mailbox| mailbox.pending.is_some())
+            .min_by_key(|mailbox| mailbox.pending)
+            .map(|mailbox| {
+                mailbox.pending = None;
+                mailbox.latest.clone()
+            }))
     }
 
     fn pending(&self) -> Result<bool, Error> {
@@ -101,15 +163,15 @@ impl EnvironmentSlot {
             .0
             .lock()
             .map_err(|_| Error::Thread)?
-            .mailbox
-            .as_ref()
-            .is_some_and(|mailbox| mailbox.pending))
+            .lane
+            .as_mut()
+            .is_some_and(|lane| lane.mailboxes().any(|mailbox| mailbox.pending.is_some())))
     }
 
     pub(super) fn close(&self) {
         if let Ok(mut state) = self.0.lock() {
             state.closed = true;
-            state.mailbox = None;
+            state.lane = None;
         }
     }
 }
@@ -537,11 +599,13 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// Replaces the sole pending environment snapshot without sealing node events.
-    /// Stale/equal revisions are ignored; accepted samples wake idle JS.
+    /// Replaces the pending environment snapshot of the sample's root without sealing node
+    /// events. The root is the startup root or a window root, any identity below
+    /// `dekto_core::FIRST_NODE_ID`. Stale/equal revisions of a root are ignored; accepted
+    /// samples wake idle JS, which takes them in admission order.
     ///
     /// # Errors
-    /// Returns `Environment` for invalid root/payload, Stopped after fatal/shutdown,
+    /// Returns `Environment` for an invalid root or payload, Stopped after fatal/shutdown,
     /// or Thread for an unexpected poisoned transport mutex.
     pub fn environment(&self, snapshot: dekto_core::EnvironmentSnapshot) -> Result<(), Error> {
         self.running()?;

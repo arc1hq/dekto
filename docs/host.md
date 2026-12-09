@@ -1,4 +1,4 @@
-# Dekto host interface version 7
+# Dekto host interface version 8
 
 This is the contract between the JS engine crate (`dekto-js`) and the JavaScript that
 runs inside it (`packages/dekto` and app bundles). `docs/protocol.md` defines the data
@@ -108,7 +108,7 @@ clipboard(request: {root: number; op: "get_string"}): Promise<string>;
 clipboard(request: {root: number; op: "set_string"; text: string}): Promise<undefined>;
 linking(request: {root: number; op: "open_url"; url: string}): Promise<undefined>;
 linking(request: {root: number; op: "can_open_url"; url: string}): Promise<boolean>;
-getEnvironment(): EnvironmentSnapshot;
+getEnvironment(root?: number): EnvironmentSnapshot;
 listenEnvironment(listener: (snapshot: EnvironmentSnapshot) => void): void;
 ```
 
@@ -172,6 +172,16 @@ geometry is unsupported, and JS forces its own appearance through `setColorSchem
 ([App appearance](#app-appearance-host-interface-6)), never by editing a snapshot.
 Hooks subscribe only callers; responsive subscriptions should sit outside stable
 memoized large List boundaries.
+
+Host interface 8 gives each window root its own environment (MW-1). `getEnvironment()`
+and `getEnvironment(startup root)` read the startup root's cache, as before;
+`getEnvironment(root)` reads the latest snapshot delivered for a window root and throws
+an `Error` with `code` `invalid_argument` for any other value, including a window root
+no snapshot has reached yet. The listener receives the snapshots of every root, each
+carrying its `root`, and revisions are compared per root. The engine's lane and the JS
+cache each keep at most 32 roots (`MAX_ENVIRONMENT_ROOTS`, twice `MAX_WINDOWS`); native
+does not tell the engine that a window closed, so a new root beyond that replaces the
+lowest window root, preferring one whose snapshot JS already has.
 
 Native launch policy owns clipboard grants and URL schemes; OTA bundles cannot grant
 themselves authority. Reads remain unavailable after H7's bounded-read gate failed,

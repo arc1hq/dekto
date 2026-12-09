@@ -958,7 +958,8 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
         };
         assert_eq!(session.finish(Ok(())), outcome);
     }
-    // A sample a running engine refuses for a reason other than a stop still warns.
+    // A sample a running engine refuses for a reason other than a stop still warns: an
+    // element identity is no native root.
     let mut session = observed_session(printed.clone());
     session.start(
         options("__dekto.acknowledge({version:__dekto.startup.version})"),
@@ -966,7 +967,11 @@ fn environment_samples_after_a_js_stop_are_dropped_without_warnings() -> TestRes
     );
     let foreign = dekto_core::EnvironmentSnapshot {
         revision: 1,
-        ..crate::initial_environment(dekto_core::NodeId::new(1)?, 800.0, 600.0)
+        ..crate::initial_environment(
+            dekto_core::NodeId::new(dekto_core::FIRST_NODE_ID)?,
+            800.0,
+            600.0,
+        )
     };
     session.environment(foreign);
     assert!(matches!(

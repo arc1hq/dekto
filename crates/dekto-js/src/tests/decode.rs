@@ -32,17 +32,6 @@ fn fixtures_agree_with_core_serde() -> TestResult {
                         path.display()
                     );
                     assert!(outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text == "true")), "{outputs:?}");
-                } else if names_window_op(batch) {
-                    // The live decoder learns `open_window` and `close_window` in mw-2
-                    // (MW-1). Until then it refuses them; the day it accepts one this
-                    // fails, and mw-2 deletes this branch.
-                    assert!(
-                        outputs
-                            .iter()
-                            .all(|output| !matches!(output, Output::Batch(_))),
-                        "{}: {batch}",
-                        path.display()
-                    );
                 } else {
                     let expected: Batch = serde_json::from_value(batch.clone())?;
                     assert!(
@@ -57,14 +46,6 @@ fn fixtures_agree_with_core_serde() -> TestResult {
         }
     }
     Ok(())
-}
-
-/// Whether a fixture batch holds a window op, which the live decoder learns in mw-2.
-pub(super) fn names_window_op(batch: &serde_json::Value) -> bool {
-    batch["ops"].as_array().is_some_and(|ops| {
-        ops.iter()
-            .any(|op| matches!(op["op"].as_str(), Some("open_window" | "close_window")))
-    })
 }
 
 #[test]

@@ -31,7 +31,7 @@ fn slot_is_bounded_validated_monotonic_and_cleared() -> TestResult {
         assert!(!inbox.environment.post(snapshot(revision))?);
     }
     let mut invalid = snapshot(1001);
-    invalid.root = NodeId::new(1)?;
+    invalid.root = NodeId::new(dekto_core::FIRST_NODE_ID)?;
     assert!(matches!(
         inbox.environment.post(invalid),
         Err(Error::Environment(EnvironmentError::Root))
