@@ -269,22 +269,10 @@ appear under `dekto dev`.
 
 ## Menu-bar-only apps (not reachable yet)
 
-`dekto_gpui::Options::menu_bar_app`, off by default, runs an app from the menu bar only
-(TRAY-1 Stage B). No runner flag, `launch.json` key or CLI option sets it yet, so no app
-can turn it on; it waits for the on-screen gate. When it is set, on macOS:
-
-- the app starts with the Accessory activation policy, so it has no Dock icon, and its
-  main window opens hidden without activating the app (`main_window.rs`);
-- the main window's close button and Close Window hide it instead of closing it; the
-  `open` role and re-opening the app show it again;
-- while the shown declaration has no items, the bar shows a fallback item titled with
-  the app's name, whose menu is "Open _Name_" and "Quit _Name_" (the stopped menu once
-  the session stopped): from 1 s after launch if no item shows by then, and at once when
-  a declaration goes to no items. The first declared item takes its place in slot 0;
-- when no declared menu has the `quit` role, the first item's menu ends with a
-  separator and "Quit _Name_", or is just that if the item has no menu.
-
-On other platforms the option is ignored and the app launches as a windowed app.
+`dekto_gpui::Options::menu_bar_app`, off by default, asks for an app that runs from the
+menu bar only (TRAY-1 Stage B). It exists behind that option only: no runner flag,
+`launch.json` key or CLI option sets it yet, so no app can turn it on until the Stage B
+on-screen gate has passed. What it changes is in `main_window.rs` and `status_item.rs`.
 
 ## Other platforms
 
