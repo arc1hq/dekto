@@ -359,8 +359,8 @@ const PACKAGE_PINS: readonly Pin[] = [
     "MAX_FILE_WRITE_BYTES",
   ),
   pin(
-    "host FileListing doc entries",
-    () => readPackageLiteral("host.ts", /At most (\d+) regular files/),
+    "files FileListing doc entries",
+    () => readPackageLiteral("files.ts", /At most (\d+) regular files/),
     "files.rs",
     "MAX_LIST_ENTRIES",
   ),

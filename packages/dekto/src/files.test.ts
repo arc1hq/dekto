@@ -4,8 +4,8 @@ import {
   expectWithinBudget,
   measure,
 } from "./bundle.test-helper.js";
-import type { Files } from "./files.js";
-import type { FileHandle, FilesMember, HostApiErrorCode } from "./host.js";
+import type { FileHandle, Files } from "./files.js";
+import type { FilesMember, HostApiErrorCode } from "./host.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 const code = await compile(`

@@ -55,9 +55,7 @@ export { dateToISO, isoToDate } from "./date-iso.js";
 export { DatePicker, type DatePickerProps } from "./date-picker.js";
 export {
   Dialogs,
-  type FileHandle,
   type OpenOptions,
-  type PickedFile,
   type SaveOptions,
   type SaveTarget,
   useDialogs,
@@ -79,7 +77,12 @@ export type {
   DroppedFileHandle,
   FileDropEvent,
 } from "./events.js";
-export { type FileListing, Files } from "./files.js";
+export {
+  type FileHandle,
+  type FileListing,
+  Files,
+  type PickedFile,
+} from "./files.js";
 export type { HostApiErrorCode } from "./host.js";
 export { Linking } from "./linking.js";
 export {

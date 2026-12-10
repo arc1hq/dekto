@@ -1,7 +1,34 @@
 import { environmentError } from "./environment.js";
-import type { FileHandle, FileListing, FilesMember } from "./host.js";
+import type { DroppedFileHandle } from "./events.js";
+import type { FilesMember } from "./host.js";
 
-export type { FileHandle, FileListing } from "./host.js";
+/**
+ * A file the person picked, saved to, dropped or found in a picked folder. It is valid
+ * only in the session that issued it and dies with it; `Image source={{ dropped }}`
+ * takes any of them.
+ */
+export type FileHandle = DroppedFileHandle;
+
+/** A file or folder from an open dialog, or an entry of a listed folder. */
+export interface PickedFile {
+  readonly handle: FileHandle;
+  /** The basename; invalid UTF-8 in it shows as U+FFFD. */
+  readonly name: string;
+  readonly kind: "file" | "directory";
+  /** The absolute path, or null unless the packager grants `reveal_picked_paths`. */
+  readonly path: string | null;
+}
+
+/** One level of a picked folder. */
+export interface FileListing {
+  /**
+   * At most 1024 regular files and folders, those whose names come first in byte
+   * order, in that order; symlinks and special files are left out.
+   */
+  readonly entries: readonly PickedFile[];
+  /** Every regular file and folder the folder holds, so more than `entries` when cut. */
+  readonly total: number;
+}
 
 /** The host member, read at each call. Native checks the handle and every limit. */
 function host(): FilesMember {
@@ -48,6 +75,7 @@ export const Files = {
    * lists, and both write when the folder was picked writable.
    */
   async list(handle: FileHandle): Promise<FileListing> {
-    return host()({ op: "list", handle });
+    // Native validated the listing; its handles are the session's file handles.
+    return host()({ op: "list", handle }) as Promise<FileListing>;
   },
 };

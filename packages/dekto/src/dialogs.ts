@@ -1,20 +1,37 @@
 import { useContext } from "react";
 import { environmentError, WindowContext } from "./environment.js";
-import type {
-  DialogMember,
-  OpenOptions,
-  PickedFile,
-  SaveOptions,
-  SaveTarget,
-} from "./host.js";
+import type { FileHandle, PickedFile } from "./files.js";
+import type { DialogMember, DialogText } from "./host.js";
 
-export type {
-  FileHandle,
-  OpenOptions,
-  PickedFile,
-  SaveOptions,
-  SaveTarget,
-} from "./host.js";
+/** What an open dialog lets the person pick. */
+export interface OpenOptions extends DialogText {
+  /** Whether files can be picked; default true. `files` and `folders` cannot both be false. */
+  readonly files?: boolean;
+  /** Whether folders can be picked; default false. */
+  readonly folders?: boolean;
+  /** Whether several can be picked at once; default false. */
+  readonly multiple?: boolean;
+  /** File extensions without the dot, such as "png". Absent or empty: any file. */
+  readonly types?: readonly string[];
+  /** Default false. True also lets `Files.write*` replace the picked files. */
+  readonly writable?: boolean;
+}
+
+/** What a save dialog offers. */
+export interface SaveOptions extends DialogText {
+  /** Filled into the name field, such as "Untitled.txt". */
+  readonly defaultName?: string;
+  /** Extensions the saved file may have; the first is added when the name has none. */
+  readonly types?: readonly string[];
+}
+
+/** Where a save dialog says to save. Nothing is written until a `Files.write*` call. */
+export interface SaveTarget {
+  readonly handle: FileHandle;
+  readonly name: string;
+  /** The absolute path, or null unless the packager grants `reveal_picked_paths`. */
+  readonly path: string | null;
+}
 
 /** Open and save dialogs, shown as a sheet on one window. One at a time per session. */
 export interface Dialogs {
@@ -117,6 +134,7 @@ function bind(root: () => number | null): Dialogs {
       const request = target(root);
       // Each option is read once; an absent text is left out, since native refuses a
       // key whose value is undefined.
+      // Native validated the picks; their handles are the session's file handles.
       return request.member({
         root: request.root,
         op: "open",
@@ -127,7 +145,7 @@ function bind(root: () => number | null): Dialogs {
         ...(message === undefined ? {} : { message }),
         ...(buttonLabel === undefined ? {} : { buttonLabel }),
         writable,
-      });
+      }) as Promise<PickedFile[] | null>;
     },
     async save(options) {
       check(options, SAVE_KEYS, "save");
@@ -141,7 +159,7 @@ function bind(root: () => number | null): Dialogs {
         types: extensions(types, "save"),
         ...(message === undefined ? {} : { message }),
         ...(buttonLabel === undefined ? {} : { buttonLabel }),
-      });
+      }) as Promise<SaveTarget | null>;
     },
   };
 }
