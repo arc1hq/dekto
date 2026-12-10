@@ -350,8 +350,9 @@ its usage and exit with 2. A runner that is killed removes nothing.
 
 Not verified on screen yet: that macOS lets the unsigned dev app ask for permission and post,
 the name and icon the Dock shows, that Spotlight skips the folder, and that the removal reaches
-Notification Center before the runner ends. If macOS refuses the dev app, `requestPermission`
-rejects `notification_failed` there; test notifications in a packaged app instead
+Notification Center before the runner ends. If macOS refuses the dev app, Dekto turns that into
+`requestPermission` rejecting `notification_failed`, or `post` rejecting `not_allowed`; test
+notifications in a packaged app instead
 ([packaging.md](packaging.md#notifications)).
 
 ## The app's own runner

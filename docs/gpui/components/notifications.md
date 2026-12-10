@@ -137,8 +137,8 @@ of the process, rejects `stopped`. `notification_failed` carries no detail: the
 - `UNNotificationSound.defaultSound` when `sound` is true.
 
 The request is `requestWithIdentifier:content:trigger:` with the id and a nil trigger,
-which asks for delivery at once. A request with the id of a delivered notification
-replaces it. The centre only ever receives bounded strings and that nil trigger: a
+which asks for delivery at once. A request with the id of a delivered notification asks
+macOS to replace it. The centre only ever receives bounded strings and that nil trigger: a
 centre method that raised on its input would abort the process as the missing bundle
 does.
 
@@ -153,7 +153,7 @@ release; the fallback is defensive.
 
 The delegate's `userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:`
 counts only `UNNotificationDefaultActionIdentifier`, a click on the notification. No
-categories are registered, so no other action can arrive, and one that does is ignored.
+categories are registered, so no other action is expected, and one that comes is ignored.
 The id is the request's identifier, and the data is the user info's `dekto.data` entry
 when that is an `NSString`. `center::clicked` checks each against its cap by UTF-16 length
 before converting it: an id over `MAX_NOTIFICATION_ID_BYTES` drops the click, and data
@@ -185,8 +185,9 @@ removes nothing. The runner sets the option for `--dev` only: a click on a notif
 a dev run left behind would start the dev app with no arguments
 ([dev.md](../../dev.md#notifications-under-dekto-dev)).
 
-Otherwise a quit leaves delivered notifications in Notification Center, and replies still
-pending are dropped with the sessions' queues.
+Otherwise Dekto removes nothing at quit, and replies still pending are dropped with the
+sessions' queues. With the option set, `removeAllDeliveredNotifications` removes every
+delivered notification of the bundle id, so two `dekto dev` runs of one app share them.
 
 ## Limits
 
@@ -209,7 +210,8 @@ No TypeScript mirrors any of them: native refuses, and the facade checks no limi
 
 ## Threads
 
-- Every centre call is made on the main thread and returns at once. The main thread never
+- Every centre call is made on the main thread and is expected to return at once (the
+  centre's calls are asynchronous; that none blocks is not verified). The main thread never
   waits on a completion or on JS.
 - Completions and delegate callbacks run on the system's threads. Each settles a reply,
   or posts on a bounded channel, and returns; a foreground task takes the second steps
@@ -237,12 +239,13 @@ No TypeScript mirrors any of them: native refuses, and the facade checks no limi
   before it, a full or closed queue refuses at once, a held session's calls are
   answered without showing it, and a superseded session's queued call completes
   `stopped`.
-- **The guard in this process** (`src/notifications/center/tests.rs`, macOS):
-  `center::eligible` on identifier and path pairs; the test binary itself is not
-  eligible; and `the_production_platform_is_unavailable_in_a_test_process` sends every op
-  through `notifications::native()`. Without the guard that test binary aborts. The plain
-  rules (`plan`, user info, `text`, `bounded`, `clicked`, `os_error`, `new_id`, `Once`)
-  are tested without the centre.
+- **The guard in this process** (macOS). `src/notifications/center/tests.rs` checks
+  `center::eligible` on identifier and path pairs and that the test binary itself is not
+  eligible; `the_production_platform_is_unavailable_in_a_test_process`, in
+  `src/notifications/tests.rs`, sends every op through `notifications::native()`. Without
+  the guard the test binary aborts. `center/tests.rs` also tests the plain rules
+  (`plan`, user info, `text`, `bounded`, `clicked`, `os_error`, `new_id`, `Once`) without
+  the centre.
 - **Harnesses.** `Headless` makes no slot of its own, so its calls answer as
   unavailable unless the test creates one with a fake platform.
   `headless::Sessions` makes the slot with the production platform, as `run_process`
@@ -279,6 +282,7 @@ window server and a person, and none of it runs in `pnpm check`:
 - that `UNErrorDomain` code 1 is the code for an app macOS does not allow;
 - that `removeAllDeliveredNotifications` reaches the notification daemon before the
   dev runner's shutdown hook ends the process;
+- that no centre call blocks the main thread;
 - whether the system ever releases a completion block without calling it.
 
 Until someone checks them on screen, these are expectations, not facts.
