@@ -1,6 +1,7 @@
 /**
  * What every gallery card builds on: the Light and Dark sheets, the accent table, the
- * page's stacking breakpoint, and the Card, Button, Chips and MenuTrigger components.
+ * page's stacking breakpoint, the Card, Button, Chips and MenuTrigger components, and
+ * `codeOf` for host rejections.
  * Only helpers two or more cards (or the page and a card) share live here; a card's
  * own constants stay in its file under `cards/`.
  */
@@ -281,6 +282,16 @@ export const accents = {
   sections: "#4c6ef5",
   segments: "#7048e8",
 } as const;
+
+/**
+ * A rejection's `code` as text, or "unknown" without one. Read by name: a rejection can
+ * come from another realm, where `instanceof Error` is false.
+ */
+export function codeOf(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error
+    ? String(error.code)
+    : "unknown";
+}
 
 /** `accent` mixed halfway to white: the accents and link inks are tuned for white cards. */
 export function lifted(accent: string): string {

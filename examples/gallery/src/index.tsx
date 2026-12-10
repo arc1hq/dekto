@@ -10,6 +10,7 @@ import { ControlsSection } from "./cards/controls.js";
 import { DatePickerSection } from "./cards/date-picker.js";
 import { DisclosureSection } from "./cards/disclosure.js";
 import { FileDropSection } from "./cards/file-drop.js";
+import { FilesSection } from "./cards/files.js";
 import { FlexSection } from "./cards/flex.js";
 import { FocusSection } from "./cards/focus.js";
 import { FontsSection } from "./cards/fonts.js";
@@ -135,6 +136,7 @@ function GalleryPage(): ReactNode {
             <ComboBoxSection />
             <DatePickerSection />
             <NotificationsSection />
+            <FilesSection />
           </>
         }
         right={

@@ -9,20 +9,10 @@ import {
   View,
 } from "dekto";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { accents, Card, useStyles } from "../kit.js";
+import { accents, Card, codeOf, useStyles } from "../kit.js";
 
 /** The id every "Post replace" press reuses, so each one replaces the last. */
 const REPLACE_ID = "gallery-replace";
-
-/**
- * A rejection's `code` as text. Read by name: a rejection can come from another realm,
- * where `instanceof Error` is false.
- */
-function codeOf(error: unknown): string {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String(error.code)
-    : "unknown";
-}
 
 /** The card's line for the latest click, its id and data as JSON shows them. */
 function describeClick(response: NotificationResponse | null): string {
