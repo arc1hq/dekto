@@ -360,6 +360,31 @@ test("removing the second item by hand cancels its pending relabel, and it comes
   expect(realm.errors).toEqual([]);
 });
 
+test("removing the relabelled second item by hand cancels its pending removal, and it comes back with its first label", () => {
+  const realm = gallery();
+  toggleSecond(realm);
+  choose(realm, token(realm, 1, ["Relabel in 3 s, remove 3 s later"]));
+  fire(realm, 3000);
+  expect(items(realm)[1]?.menu?.[0]).toMatchObject({
+    label: "Say hello (relabelled)",
+  });
+  toggleSecond(realm);
+  expect(held(realm, 3000)).toBe(0);
+  toggleSecond(realm);
+  expect(items(realm)[1]?.menu?.[0]).toMatchObject({ label: "Say hello" });
+  expect(realm.errors).toEqual([]);
+});
+
+test("choosing the timed command twice keeps one pending relabel", () => {
+  const realm = gallery();
+  toggleSecond(realm);
+  const relabel = token(realm, 1, ["Relabel in 3 s, remove 3 s later"]);
+  choose(realm, relabel);
+  choose(realm, relabel);
+  expect(held(realm, 3000)).toBe(1);
+  expect(realm.errors).toEqual([]);
+});
+
 test("Busy JS 3 s blocks the JS thread for three seconds of the realm's clock", () => {
   let milliseconds = 0;
   const realm = gallery(() => milliseconds++);

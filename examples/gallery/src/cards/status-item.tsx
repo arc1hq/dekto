@@ -79,8 +79,6 @@ export function StatusItemSection(): ReactNode {
     return () => clearTimeout(tick);
   }, [counting, count]);
 
-  useEffect(() => () => clearTimeout(churn.current), []);
-
   const showSecond = (look: number | null) => {
     clearTimeout(churn.current);
     setRelabelled(false);
