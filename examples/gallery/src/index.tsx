@@ -41,6 +41,7 @@ import { SelectionSection } from "./cards/selection.js";
 import { SheetSection } from "./cards/sheet.js";
 import { SizingSection } from "./cards/sizing.js";
 import { SplitViewSection } from "./cards/split-view.js";
+import { StatusItemSection } from "./cards/status-item.js";
 import { StepperSection } from "./cards/stepper.js";
 import { TableSection } from "./cards/table.js";
 import { TabsSection } from "./cards/tabs.js";
@@ -113,6 +114,7 @@ function GalleryPage(): ReactNode {
             <NetworkSection />
             <WindowsSection />
             <FontsSection />
+            <StatusItemSection />
           </>
         }
         middle={
