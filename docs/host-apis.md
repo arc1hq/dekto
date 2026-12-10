@@ -356,6 +356,13 @@ function App() {
 }
 ```
 
+The gallery's card 48, Menu bar icon (`examples/gallery/src/cards/status-item.tsx`),
+shows a star titled with a counter while the card is mounted. Its menu has checked,
+disabled and nested commands, opens a window with and without `activates`, and ends
+with the `open` and `quit` roles; the card's buttons add, restyle and remove a second
+item and block JS for 3 s, to show the menu still opens, and it shows the last command
+chosen.
+
 `StatusItemProps`:
 
 | Prop                 | Meaning                                                                                                               |
@@ -806,6 +813,13 @@ Open panel and `save` the Save panel, as a sheet on that window. A result is a h
 a name, never a path, and the app reads and writes it with [Files](#files). An app that
 imports none of `Dialogs`, `useDialogs` and `Files` pays nothing for them in its bundle.
 
+The gallery's card 49, Files (`examples/gallery/src/cards/files.tsx`), opens a text file
+and shows its first lines, opens several images and shows them by handle, saves a note
+with Save As and again with Save again (reading each write back), lists a picked
+folder's images, opens a second window whose panels sheet on it through `useDialogs`,
+and shows `cancelled`, `busy` and every other code it gets. It asks for nothing until
+you press a button.
+
 | Call                                                     | What it does                                                                                                                                                                              |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `open(options?): Promise<readonly PickedFile[] \| null>` | Shows the Open panel. Resolves what the person chose, in the panel's order (one entry unless `multiple`, at most 256), or `null` when they cancel (Cancel or Escape).                     |
@@ -1096,6 +1110,12 @@ async function announce(message: Message) {
 (needs host interface 9). Notifications belong to the app, not to a window: a call names
 no window, and a click goes to whatever session runs when it comes. An app that imports
 neither name pays nothing for them in its bundle.
+
+The gallery's card 47, Notifications (`examples/gallery/src/cards/notifications.tsx`),
+reads the permission without asking, asks for it with Request permission, posts with
+Post, replaces one notification with each Post replace, and shows the last post's id,
+the last click's id and data, and the last error code. Nothing is asked until you press
+Request permission; a bare runner shows `unavailable`.
 
 | Call                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -38,6 +38,7 @@ This directory is the reference for that crate:
 | Tooltip                                                                       | [tooltip.md](components/tooltip.md)                   |
 | Alerts                                                                        | [alert.md](components/alert.md)                       |
 | Sheets                                                                        | [sheet.md](components/sheet.md)                       |
+| Open and save panels                                                          | [file-dialog.md](components/file-dialog.md)           |
 | App menu bar                                                                  | [menu-bar.md](components/menu-bar.md)                 |
 | Status items (menu bar icons)                                                 | [status-item.md](components/status-item.md)           |
 | System notifications (permission, posts, clicks)                              | [notifications.md](components/notifications.md)       |
@@ -122,6 +123,7 @@ windows, and how a commit reaches each window, lives in these modules:
 | `notifications.rs`     | The process's system notifications ([NTF-1](../decisions/NTF-1.md)): `Notifications`, a GPUI `Global` created by `run_process` before the main window opens, which outlives sessions and installs the notification centre at the first call; the `Platform` and `Centre` seam (`UNUserNotificationCenter` in `notifications/center.rs`, one of the modules allowed `unsafe_code`), the process-wide rate buckets and the bounded queues whose tasks take second steps and clicks to the main thread ([notifications](components/notifications.md#modules))                                                                                                                |
 | `status_item.rs`       | The process's status items ([TRAY-1](../decisions/TRAY-1.md)): `StatusBar`, a GPUI `Global` created when the main window opens, which outlives sessions; the `StatusPlatform` seam (AppKit in `status_item/native.rs`, one of the modules allowed `unsafe_code`; `Recorded` in tests), the bounded selection queue and the task that delivers choices; a session's icon loads in `status_item/icons.rs` ([status item](components/status-item.md#modules))                                                                                                                                                                                                                |
 | `status_item/model.rs` | What native shows for a `status_items` declaration and the diff to platform calls: chrome, flat menu rows and selection tables, the stopped menu, build-and-row tags; pure, no GPUI type (`check:repo` `GPUI_FREE_MODULES`); its tests are `src/tests/status_item_model.rs`, through the module's crate API, so the module carries no `#[cfg(test)]`                                                                                                                                                                                                                                                                                                                      |
+| `main_window.rs`       | The main window's part in a menu-bar-only app ([TRAY-1](../decisions/TRAY-1.md) Stage B, not reachable yet): `MenuBarApp`, a GPUI `Global` present only in that mode, which makes the main window's close button and Close Window hide it; `LaunchMode`, what `run_process` decides before the run loop (Accessory policy, hidden unfocused launch window, no launch activation); `reveal`, which the status `open` role and re-opening the app use; hides and shows go through `PlatformEffects::{hide_main, show_main}` ([status item](components/status-item.md#menu-bar-only-apps-not-reachable-yet))                                                                 |
 | `windows.rs`           | The windows a session opens beside its main window. A commit records its window changes and the opened windows' slices on `SessionCore::windows` inside its lease; `windows::settle`, after the commit's update, closes then opens platform windows with no lease held. Spec to `WindowOptions` (`window_options`), cascade placement, the per-window surface (`Surface::secondary`), what a hand close does (`close_requested`), the refused-open report, the injectable opener (`SessionWindows::opener`), each window's environment from its open (`environment::lend`, `Surface::install_beside`) and the key record that posts `window_key` (`Surface::key_changed`) |
 
 [window.md](components/window.md#several-windows) describes the behaviour.
@@ -314,12 +316,22 @@ crates/gpui_platform/src/gpui_platform.rs:62;
 `dekto_gpui::headless::Headless::with_platform_text`).
 
 macOS-only dependencies are pinned to objc2 0.6.5, objc2-app-kit 0.3.2 and
-raw-window-handle 0.6.2 (root `Cargo.toml` `[workspace.dependencies]`; objc2-foundation and
-block2 are pinned there too). They are used only in the macOS modules of `dekto_gpui`:
-`appkit` (`appkit::native_window` finds a window's GPUI view), `input_method`, `motion`,
-`scroller`, `non_blinking`, `selection_colors`, `locale`, `linking`, `prompt` and
-`quit_event`. The rows below are the window and input-method lookups; the later AppKit
-reads are listed in the component docs that rely on them:
+raw-window-handle 0.6.2 (root `Cargo.toml` `[workspace.dependencies]`; objc2-foundation,
+objc2-uniform-type-identifiers, objc2-user-notifications and block2 are pinned there too).
+objc2-uniform-type-identifiers turns a dialog's file extensions into the `UTType`s an
+open or save panel filters by; objc2-user-notifications is the system notification
+centre (`UNUserNotificationCenter`), which Dekto drives itself instead of through GPUI
+([notifications](components/notifications.md#never-gpuis-notification-functions)). They
+are used only in the macOS code of `dekto_gpui`: `appkit` (`appkit::native_window`
+finds a window's GPUI view), `input_method`, `motion`, `scroller`, `non_blinking`,
+`selection_colors`, `locale`, `linking`, `prompt`, `quit_event`, `file_dialog::macos`
+(the open and save panels, [file dialog](components/file-dialog.md#appkit-panels)),
+`notifications::center`, `status_item::native`
+([status item](components/status-item.md#appkit)), `status_item::install_native` (its
+main-thread marker) and `app_menu`'s `PlatformEffects::hide_main` (`orderOut:`), and in
+macOS-only tests, test support and the `dekto-gpui-platform-status-menu` check bin. The
+rows below are the window and input-method lookups; the later AppKit reads are listed
+in the component docs that rely on them:
 
 | Item and pinned definition                                                                                                                                                                                                 | Representative Dekto use            | Reliance                                                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |

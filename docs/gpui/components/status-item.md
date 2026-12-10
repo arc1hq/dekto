@@ -33,6 +33,12 @@ after every applied batch, `stopped.rs` (`Surface::show_stopped` arms a sync) an
 `session.rs` (`install_native` right after the main window opens, `status_item::end`
 when a session ends).
 
+In a [menu-bar-only app](#menu-bar-only-apps-not-reachable-yet), `status_item.rs`
+applies the safety net (`StatusModel::with_safety_net` in `status_item/model.rs`, and
+`StatusModel::fallback` before any session declared items) to every shown model, and
+shows the fallback item `STATUS_FALLBACK_WAIT` (1 s) after `install` if no item shows by
+then. `main_window.rs` decides the mode and holds the main window's part in it.
+
 ## Sync
 
 - **Commit.** After a batch applies, `commit.rs` calls
@@ -153,8 +159,10 @@ replaced or removed menu resolves to nothing and does nothing.
   session-wide space, as [the menu bar](menu-bar.md#js-declarations) does.
 - **`quit`.** `PlatformEffects::quit`, which is `application::Exit`, as the app menu's
   Quit ([window](window.md#quit)). It posts nothing.
-- **`open`.** `PlatformEffects::activate`, then `activate_window()` on the main window
-  the bar was installed with. It posts nothing.
+- **`open`.** `main_window::reveal`: `PlatformEffects::activate`, then
+  `PlatformEffects::show_main` on the main window the bar was installed with (in
+  production `activate_window()`, whose `makeKeyAndOrderFront:` also shows a hidden
+  window). It posts nothing.
 
 Roles act whatever the session's state: during a held frame, after a replacement and
 after a stop. Neither waits on JS.
@@ -298,7 +306,9 @@ the AppKit features are `cfg(target_os = "macos")`.
 - **Model** (`src/tests/status_item_model.rs`, through the module's crate API): the
   model of a declaration, fallback titles, rows and tables, tag packing, the diff
   (chrome only, a reshaped menu, the same shape with new tokens, add and remove at the
-  end) and the stopped menu. Pure, no GPUI.
+  end) and the stopped menu; the safety net: the fallback item (running and stopped),
+  the appended Quit (a menu without one, an item without a menu, a full menu), a Quit
+  anywhere keeping every menu, and the fallback's slot taken in place. Pure, no GPUI.
 - **Wiring** (`src/tests/status_items.rs`, with `Headless` and `Recorded`): a commit
   shows its declaration from a task after the commit; changes inside the interval are
   coalesced into one sync of the latest, driven by the test clock, no sleeps; a choice
@@ -315,7 +325,16 @@ the AppKit features are `cfg(target_os = "macos")`.
   first batch that declares nothing removes the items, a session shown without a commit
   takes nothing over, the old items are inert while their roles work, a session that
   stops before its first commit gives the old items the stopped menu, and a replaced
-  session's armed sync is dropped.
+  session's armed sync is dropped. In a menu-bar-only app (`Options::menu_bar_app` in
+  `Sessions::run`): the fallback a second after launch and its roles, the first declared
+  items taking its place, no fallback when an item is declared in time, the fallback
+  again when every item goes, the appended Quit, the stopped fallback, the close button
+  and Close Window hiding the main window while the session runs, and `open` and
+  re-opening showing it.
+- **Launch** (`src/tests/main_window.rs`): `LaunchMode`, what a menu-bar-only app
+  decides at launch. The process wiring that consumes it (the Accessory policy, the
+  hidden window, no activation, the reopen handler) runs only in `run_process` on the
+  real platform, so only the Stage B on-screen checks cover it.
 - **AppKit without a status bar.** The plain rules (`symbol_name`, `shown_title`,
   `image_position`, `icon_points`) are libtest tests in `src/status_item/native/tests.rs`
   (macOS only). Menus, buttons and icon images are checked on the main thread by the
@@ -327,7 +346,11 @@ the AppKit features are `cfg(target_os = "macos")`.
 - **Test API.** `Headless` and `headless::Sessions` install a `Recorded` bar and offer
   `status_items()` (what the platform was told to show), `take_status_calls()` and
   `select_status(tag)`, which queues a choice as a click does. `Sessions` also offers
-  `menu_effects()`, `window_active()` and `deactivate()` for the roles and `activates`.
+  `menu_effects()`, `window_active()` and `deactivate()` for the roles and `activates`,
+  and `press_close_button()`, `choose_close_window()`, `reopen()` and
+  `take_main_window_calls()` (`headless::MainWindowCall::{Hide, Show}`) for a
+  menu-bar-only app, which it runs on every platform when its `Options` ask for one
+  (unlike `run_process`, which ignores the option off macOS).
 
 ## Not verified
 
@@ -345,7 +368,11 @@ that no test here checks:
 - the process's items disappear when it exits;
 - template images follow the menu bar's ink in Light, Dark and highlighted, and a sRGB
   colour icon looks right on a wide-gamut display;
-- VoiceOver reads the accessibility label.
+- VoiceOver reads the accessibility label;
+- for a menu-bar-only app: a `show: false` main window samples, applies commits and
+  draws a correct first frame when `activate_window()` first shows it; `orderOut:`
+  (deferred out of `windowShouldClose:`) leaves GPUI's window state consistent; GPUI's
+  `with_windowing(Headless)` on macOS sets only the Accessory policy.
 
 ## Invariants
 

@@ -168,11 +168,12 @@ does nothing for GPUI test windows, changes only
 `standardWindowButton(CloseButton).setEnabled` (never the yellow or green control) and
 never runs from layout, prepaint or paint.
 
-While `alert_open` holds, AppKit owns the button through its real NSAlert sheet: Dekto
-makes no chrome call and forgets its remembered value. The first render after the alert
-ends reconciles again, because AppKit may have re-enabled it: disabled if a Dekto sheet
-remains, enabled if none does, so a sheet that opens or finishes dismissing under the
-alert cannot override AppKit's control. Window removal and Quit follow
+While `sheet_open` holds, AppKit owns the button through its real NSAlert sheet or file
+panel ([file dialog](file-dialog.md)): Dekto makes no chrome call and forgets its
+remembered value. The first render after the alert or panel ends reconciles again,
+because AppKit may have re-enabled it: disabled if a Dekto sheet remains, enabled if none
+does, so a sheet that opens or finishes dismissing under the alert or panel cannot
+override AppKit's control. Window removal and Quit follow
 [alert](alert.md#window-close-and-quit) and need no enabled write: the Surface and its
 native window are disposed together and never reused, and a new Surface starts enabled.
 

@@ -8,8 +8,8 @@ use dekto_core::files::{
     MAX_PICKED_FILES, OpenDialog, PickedEntry, PickedFile, Right, SaveDialog, SaveTarget,
 };
 use dekto_core::{
-    FIRST_NODE_ID, HostApiError, HostApiPolicy, HostApiReplyError, MAX_DROP_HANDLES,
-    MAX_DROP_NAME_BYTES, MAX_DROP_PATH_BYTES, NodeId,
+    FIRST_NODE_ID, HostApiError, HostApiPolicy, HostApiReplyError, MAX_DROP_NAME_BYTES,
+    MAX_DROP_PATH_BYTES, NodeId,
 };
 use std::path::{Path, PathBuf};
 
@@ -289,7 +289,6 @@ fn a_listed_name_that_is_not_utf8_reaches_js_lossy_and_keeps_its_bytes() {
 
 #[test]
 fn whole_groups_are_evicted_oldest_first_across_drops_picks_and_listings() {
-    assert_eq!(MAX_FILE_HANDLES, MAX_DROP_HANDLES);
     let mut grants = Grants::default();
     let oldest = grants.admit_drop(&drops(3), false).unwrap();
     let pick = grants.admit_open(&files(200), false, false);

@@ -713,7 +713,7 @@ test("public package gzip delta and unused Window leaves 0 B", async () => {
 const HELD_WINDOW_ROOTS = 2 * MAX_WINDOWS - 1;
 
 /**
- * A realm whose host keeps the environment as host.js does under host interface 8: the
+ * A realm whose host keeps the environment as host.js does since host interface 8: the
  * startup root's snapshot plus at most 31 window roots' (the lowest forgotten first),
  * per-root revisions, `getEnvironment(root)` throwing `invalid_argument` for a root it
  * does not hold, and one listener for every root. It counts window-root reads.
