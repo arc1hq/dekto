@@ -9,15 +9,19 @@ import type { DialogMember, HostApiErrorCode } from "./host.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 const code = await compile(`
-  import { createElement as h, useState } from "react";
+  import { createElement as h, useEffect, useLayoutEffect, useState } from "react";
   import { createRoot, Dialogs, useDialogs, Window } from "./src/index.ts";
   // Every Dialogs object each named probe rendered with, in order.
   const seen = {};
   // What a probe's dialog call during its first render resolved or rejected with.
   const early = {};
+  // What a probe's dialog call from its first layout or passive effect settled as.
+  const effects = {};
+  const settled = (promise) =>
+    promise.then((value) => ({ value }), (error) => ({ error }));
   // Each probe's own rerender, so a probe inside a Window renders again too.
   const rerenders = [];
-  function Probe({ name, call }) {
+  function Probe({ name, call, effect }) {
     const [, setRound] = useState(0);
     rerenders.push(() => setRound((round) => round + 1));
     const dialogs = useDialogs();
@@ -28,17 +32,30 @@ const code = await compile(`
         (error) => ({ error }),
       );
     renders.push(dialogs);
+    useLayoutEffect(() => {
+      if (effect === "layout") effects[name] = settled(dialogs.open({ message: name }));
+    }, []);
+    useEffect(() => {
+      if (effect === "passive") effects[name] = settled(dialogs.save({ message: name }));
+    }, []);
     return null;
   }
-  function App({ windows }) {
+  function App({ windows, effects }) {
     return [
       h(Probe, { key: "main", name: "main" }),
       ...windows.map((key) =>
         h(
           Window,
           { key, title: key, width: 320, height: 240 },
-          h(Probe, { name: key + "1", call: true }),
-          h(Probe, { name: key + "2" }),
+          effects
+            ? [
+                h(Probe, { key: 1, name: key + "1", effect: "layout" }),
+                h(Probe, { key: 2, name: key + "2", effect: "passive" }),
+              ]
+            : [
+                h(Probe, { key: 1, name: key + "1", call: true }),
+                h(Probe, { key: 2, name: key + "2" }),
+              ],
         ),
       ),
     ];
@@ -48,18 +65,27 @@ const code = await compile(`
     Dialogs,
     seen,
     early,
-    mount(windows = []) { root ??= createRoot(0); root.render(h(App, { windows })); },
+    effects,
+    mount(windows = [], effects = false) {
+      root ??= createRoot(0);
+      root.render(h(App, { windows, effects }));
+    },
     rerender() { for (const rerender of rerenders.splice(0)) rerender(); },
   };
 `);
 
+/** How a call the bundle made itself settled. */
+interface Settled {
+  readonly value?: unknown;
+  readonly error?: unknown;
+}
+
 interface Api {
   readonly Dialogs: Dialogs;
   readonly seen: Readonly<Record<string, readonly Dialogs[]>>;
-  readonly early: Readonly<
-    Record<string, Promise<{ value?: unknown; error?: unknown }>>
-  >;
-  mount(windows?: readonly string[]): void;
+  readonly early: Readonly<Record<string, Promise<Settled>>>;
+  readonly effects: Readonly<Record<string, Promise<Settled>>>;
+  mount(windows?: readonly string[], effects?: boolean): void;
   rerender(): void;
 }
 
@@ -79,6 +105,8 @@ interface RuntimeOptions {
    * native admission does synchronously. Resolves null (a cancel) when absent.
    */
   readonly answer?: (request: Request) => unknown;
+  /** The startup roots; the main window's alone by default. */
+  readonly roots?: number[];
 }
 
 /** A bundle whose host serves the dialog member through `answer`. */
@@ -94,6 +122,7 @@ function runtime(options: RuntimeOptions = {}) {
     settle: true,
     // A <Window> follows its environment.
     environmentService: true,
+    ...(options.roots === undefined ? {} : { roots: options.roots }),
     services: () => (options.member === false ? {} : { dialog }),
   });
   return { api: realm.globals.api as Api, realm, requests };
@@ -217,6 +246,21 @@ test.each([
   },
 );
 
+test("a symbol or non-enumerable option key is refused as any other", async () => {
+  const { api, requests } = runtime();
+  await expect(
+    api.Dialogs.open({ [Symbol("writable")]: true }),
+  ).rejects.toEqual(
+    invalidArgument("Dialogs.open: unsupported option Symbol(writable)"),
+  );
+  await expect(
+    api.Dialogs.save(
+      Object.defineProperty({}, "hidden", { value: true, enumerable: false }),
+    ),
+  ).rejects.toEqual(invalidArgument("Dialogs.save: unsupported option hidden"));
+  expect(requests).toEqual([]);
+});
+
 test.each([null, "png"])(
   "open and save reject the options %j before sending anything",
   async (options) => {
@@ -240,6 +284,24 @@ test("a type written with its dot is refused with the fix, before sending anythi
   );
   await expect(api.Dialogs.save({ types: [".txt"] })).rejects.toEqual(
     invalidArgument('Dialogs.save: write "txt", not ".txt"'),
+  );
+  expect(requests).toEqual([]);
+});
+
+test("types that are not a list of strings reach native as given, for native to refuse", async () => {
+  const { api, requests } = runtime();
+  // Neither is a dotted extension the facade can name a fix for.
+  // @ts-expect-error: types is a list, not a string.
+  await expect(api.Dialogs.open({ types: ".png" })).resolves.toBeNull();
+  // @ts-expect-error: each type is a string.
+  await expect(api.Dialogs.open({ types: [5] })).resolves.toBeNull();
+  expect(requests.map((request) => request.types)).toEqual([".png", [5]]);
+});
+
+test("with no startup root the main window's dialogs reject invalid_root", async () => {
+  const { api, requests } = runtime({ roots: [] });
+  await expect(api.Dialogs.save()).rejects.toEqual(
+    expect.objectContaining({ code: "invalid_root" }),
   );
   expect(requests).toEqual([]);
 });
@@ -332,6 +394,22 @@ test("a Window's dialogs called before its opening commit reject invalid_root", 
     }),
   });
   expect(requests).toEqual([]);
+});
+
+test("a Window's dialogs called from its content's first layout and passive effects sheet on it", async () => {
+  const { api, realm, requests } = runtime();
+  api.mount(["e"], true);
+  realm.drain();
+  const opened = realm.batches
+    .flatMap((batch) => batch.ops)
+    .flatMap((op) => (op.op === "open_window" ? [op.root] : []));
+  expect(opened).toHaveLength(1);
+  await expect(api.effects.e1).resolves.toEqual({ value: null });
+  await expect(api.effects.e2).resolves.toEqual({ value: null });
+  expect(requests).toEqual([
+    { ...OPEN_DEFAULTS, root: opened[0], message: "e1" },
+    { root: opened[0], op: "save", types: [], message: "e2" },
+  ]);
 });
 
 test("the Dialogs facade stays within its gzip budget and is dropped when unused", async () => {
