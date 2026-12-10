@@ -1,3 +1,4 @@
+import type { DroppedFileHandle } from "./events.js";
 import type { NativeModuleInfo, NativeValue } from "./native-modules.js";
 import type {
   Acknowledgement,
@@ -113,6 +114,111 @@ export interface NotificationsMember {
   (request: NotificationContent & { op: "post" }): Promise<string>;
 }
 
+/**
+ * A file the person picked, saved to, dropped or found in a picked folder. It is valid
+ * only in the session that issued it and dies with it; `Image source={{ dropped }}`
+ * takes any of them.
+ */
+export type FileHandle = DroppedFileHandle;
+
+/** A file or folder from an open dialog, or an entry of a listed folder. */
+export interface PickedFile {
+  readonly handle: FileHandle;
+  /** The basename; invalid UTF-8 in it shows as U+FFFD. */
+  readonly name: string;
+  readonly kind: "file" | "directory";
+  /** The absolute path, or null unless the packager grants `reveal_picked_paths`. */
+  readonly path: string | null;
+}
+
+/** Where a save dialog says to save. Nothing is written until a `Files.write*` call. */
+export interface SaveTarget {
+  readonly handle: FileHandle;
+  readonly name: string;
+  /** The absolute path, or null unless the packager grants `reveal_picked_paths`. */
+  readonly path: string | null;
+}
+
+/** One level of a picked folder. */
+export interface FileListing {
+  /**
+   * At most 1024 regular files and folders, those whose names come first in byte
+   * order, in that order; symlinks and special files are left out.
+   */
+  readonly entries: readonly PickedFile[];
+  /** Every regular file and folder the folder holds, so more than `entries` when cut. */
+  readonly total: number;
+}
+
+/** The text a dialog shows; native checks every field's size and characters. */
+interface DialogText {
+  /** Text above the file list. */
+  readonly message?: string;
+  /** The default button's label, such as "Import". */
+  readonly buttonLabel?: string;
+}
+
+/** What an open dialog lets the person pick. */
+export interface OpenOptions extends DialogText {
+  /** Whether files can be picked; default true. `files` and `folders` cannot both be false. */
+  readonly files?: boolean;
+  /** Whether folders can be picked; default false. */
+  readonly folders?: boolean;
+  /** Whether several can be picked at once; default false. */
+  readonly multiple?: boolean;
+  /** File extensions without the dot, such as "png". Absent or empty: any file. */
+  readonly types?: readonly string[];
+  /** Default false. True also lets `Files.write*` replace the picked files. */
+  readonly writable?: boolean;
+}
+
+/** What a save dialog offers. */
+export interface SaveOptions extends DialogText {
+  /** Filled into the name field, such as "Untitled.txt". */
+  readonly defaultName?: string;
+  /** Extensions the saved file may have; the first is added when the name has none. */
+  readonly types?: readonly string[];
+}
+
+/** The dialog member (host interface 9); native accepts exactly these own keys. */
+export interface DialogMember {
+  (
+    request: DialogText & {
+      root: number;
+      op: "open";
+      files: boolean;
+      folders: boolean;
+      multiple: boolean;
+      types: readonly string[];
+      writable: boolean;
+    },
+  ): Promise<PickedFile[] | null>;
+  (
+    request: DialogText & {
+      root: number;
+      op: "save";
+      defaultName?: string;
+      types: readonly string[];
+    },
+  ): Promise<SaveTarget | null>;
+}
+
+/** The files member (host interface 9); native accepts exactly these own keys. */
+export interface FilesMember {
+  (request: { op: "read"; handle: FileHandle; text: true }): Promise<string>;
+  (request: {
+    op: "read";
+    handle: FileHandle;
+    text: false;
+  }): Promise<Uint8Array>;
+  (
+    request:
+      | { op: "write"; handle: FileHandle; text: string }
+      | { op: "write"; handle: FileHandle; bytes: Uint8Array },
+  ): Promise<undefined>;
+  (request: { op: "list"; handle: FileHandle }): Promise<FileListing>;
+}
+
 /** Renderer session surface. A fatal failure requires a fresh runtime. */
 export interface Host {
   readonly startup: Startup;
@@ -212,6 +318,10 @@ export interface ServiceHost extends Host {
   listenNotifications?(
     listener: (response: NotificationResponse) => void,
   ): void;
+  /** Shows an open or save dialog as a sheet; absent on a runner before them. */
+  dialog?: DialogMember;
+  /** Reads, replaces and lists what file handles name; absent on a runner before them. */
+  files?: FilesMember;
 }
 
 declare global {

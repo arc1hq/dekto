@@ -468,6 +468,11 @@ export interface PropsPatch {
   focus_entry?: Patch<number>;
   toolbar?: Patch<Toolbar>;
 }
+/**
+ * Where an image's bytes come from. `dropped` takes any `FileHandle`, not only a dropped
+ * file's: a file picked with `Dialogs.open`, a save target written to, or an entry of a
+ * listed folder.
+ */
 export type ImageSource =
   | { dropped: number; bundle?: never; file?: never; data?: never }
   | { bundle: string; file?: never; data?: never; dropped?: never }

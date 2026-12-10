@@ -111,10 +111,12 @@ const PROTOCOL_PINS: readonly Pin[] = [
     () => protocol.MAX_DROP_BYTES,
     "protocol/drop_files.rs",
   ),
+  // Drops share their handle table with picks, save targets and listings (DLG-1).
   pin(
     "MAX_DROP_HANDLES",
     () => protocol.MAX_DROP_HANDLES,
-    "protocol/drop_files.rs",
+    "files.rs",
+    "MAX_FILE_HANDLES",
   ),
   pin("MAX_TABLE_COLUMN", () => protocol.MAX_TABLE_COLUMN, "table.rs"),
   pin("MAX_KEY_BYTES", () => protocol.MAX_KEY_BYTES, "lib.rs"),
@@ -342,6 +344,25 @@ const PACKAGE_PINS: readonly Pin[] = [
       readPackageLiteral("list-diff.ts", /if \(splices\.length > ([^)]+)\)/),
     "list.rs",
     "MAX_LIST_SPLICES",
+  ),
+  // The Files and FileListing docs state the caps an app plans around.
+  pin(
+    "files Files doc read cap",
+    () => readPackageLiteral("files.ts", /write past (\d+) MiB\./) * 2 ** 20,
+    "files.rs",
+    "MAX_FILE_READ_BYTES",
+  ),
+  pin(
+    "files Files doc write cap",
+    () => readPackageLiteral("files.ts", /write past (\d+) MiB\./) * 2 ** 20,
+    "files.rs",
+    "MAX_FILE_WRITE_BYTES",
+  ),
+  pin(
+    "host FileListing doc entries",
+    () => readPackageLiteral("host.ts", /At most (\d+) regular files/),
+    "files.rs",
+    "MAX_LIST_ENTRIES",
   ),
 ];
 

@@ -54,6 +54,15 @@ export { DateCalendar, type DateCalendarProps } from "./date-calendar.js";
 export { dateToISO, isoToDate } from "./date-iso.js";
 export { DatePicker, type DatePickerProps } from "./date-picker.js";
 export {
+  Dialogs,
+  type FileHandle,
+  type OpenOptions,
+  type PickedFile,
+  type SaveOptions,
+  type SaveTarget,
+  useDialogs,
+} from "./dialogs.js";
+export {
   Dimensions,
   type DimensionsChange,
   type ScaledSize,
@@ -70,6 +79,7 @@ export type {
   DroppedFileHandle,
   FileDropEvent,
 } from "./events.js";
+export { type FileListing, Files } from "./files.js";
 export type { HostApiErrorCode } from "./host.js";
 export { Linking } from "./linking.js";
 export {
