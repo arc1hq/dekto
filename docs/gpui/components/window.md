@@ -614,7 +614,10 @@ of each live node a window beside the main one holds; the main window needs no e
   - once the session failed or stopped, or was replaced, any window closes natively,
     `closable: false` ones included (their close button turns on with the stop notice),
     and nothing is posted;
-  - the main window closes, which quits, as before.
+  - the main window closes, which quits, as before. In a menu-bar-only app
+    (`Options::menu_bar_app`, not reachable from any runner yet;
+    [status item](status-item.md#menu-bar-only-apps-not-reachable-yet)) the main window
+    hides instead, and only a quit closes it.
 
   While an in-window sheet is up, that window's close button is off and Close Window is
   withdrawn in it; while the session's alert is up, Close Window is withdrawn in every

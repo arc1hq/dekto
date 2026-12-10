@@ -611,3 +611,159 @@ fn a_tag_whose_row_has_no_entry_resolves_nothing() {
     let far = slot.tag(Tag::from_native(0xFFFF).unwrap().row());
     assert_eq!(installed.resolve(far), None);
 }
+
+/// The labels of `slot`'s rows, separators as `-`, submenu bounds as `[` and `]`.
+fn labels(model: &StatusModel, slot: usize) -> Vec<String> {
+    model.slots()[slot]
+        .rows()
+        .iter()
+        .map(|row| match row {
+            Row::Item { label, .. } => label.clone(),
+            Row::Separator => "-".to_owned(),
+            Row::SubmenuStart { .. } => "[".to_owned(),
+            Row::SubmenuEnd => "]".to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn the_safety_net_gives_a_model_without_items_the_fallback_item() {
+    let model = running(Vec::new()).with_safety_net(APP);
+    let [slot] = model.slots() else {
+        panic!("one fallback slot");
+    };
+    assert_eq!(slot.chrome().title.as_deref(), Some(APP));
+    assert_eq!(slot.chrome().fallback_title, APP);
+    assert_eq!(slot.chrome().icon, None);
+    assert_eq!(labels(&model, 0), ["Open Notes", "Quit Notes"]);
+    assert_eq!(
+        slot.selections(),
+        [
+            Selection::Role(StatusRole::Open),
+            Selection::Role(StatusRole::Quit),
+        ]
+    );
+    assert_eq!(StatusModel::fallback(APP), model);
+}
+
+#[test]
+fn a_stopped_model_without_items_gets_the_fallback_item_with_the_stopped_menu() {
+    let model = model(Vec::new(), SessionState::Stopped).with_safety_net(APP);
+    assert_eq!(model.slots().len(), 1);
+    assert_eq!(model.slots()[0].chrome().title.as_deref(), Some(APP));
+    assert_eq!(
+        labels(&model, 0),
+        [STOPPED_TEXT, "-", "Open Notes", "Quit Notes"]
+    );
+    let stopped = Installed::default().stopped(APP).with_safety_net(APP);
+    assert_eq!(labels(&stopped, 0), labels(&model, 0));
+}
+
+#[test]
+fn the_safety_net_appends_a_quit_to_the_first_menu_when_no_menu_has_one() {
+    let model = running(vec![
+        titled("a", vec![command(1, "One")]),
+        titled("b", vec![command(2, "Two")]),
+    ])
+    .with_safety_net(APP);
+    assert_eq!(labels(&model, 0), ["One", "-", "Quit Notes"]);
+    assert_eq!(labels(&model, 1), ["Two"]);
+    assert_eq!(
+        model.slots()[0].selections(),
+        [select(1), Selection::Role(StatusRole::Quit)]
+    );
+    let mut installed = Installed::default();
+    installed.update(model);
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 0, "Quit Notes")),
+        Some(Selection::Role(StatusRole::Quit))
+    );
+}
+
+#[test]
+fn an_item_without_a_menu_gets_a_menu_of_just_quit() {
+    let model = running(vec![titled("a", Vec::new())]).with_safety_net(APP);
+    assert_eq!(labels(&model, 0), ["Quit Notes"]);
+    assert_eq!(
+        model.slots()[0].selections(),
+        [Selection::Role(StatusRole::Quit)]
+    );
+}
+
+#[test]
+fn a_quit_anywhere_keeps_every_menu_as_declared() {
+    let declared = vec![
+        titled("a", vec![command(1, "One")]),
+        titled(
+            "b",
+            vec![StatusMenuItem::Submenu {
+                label: "More".to_owned(),
+                items: vec![StatusMenuItem::Role {
+                    role: StatusRole::Quit,
+                }],
+            }],
+        ),
+    ];
+    assert_eq!(
+        running(declared.clone()).with_safety_net(APP),
+        running(declared)
+    );
+    let stopped = model(
+        vec![titled("a", vec![command(1, "One")])],
+        SessionState::Stopped,
+    );
+    assert_eq!(stopped.clone().with_safety_net(APP), stopped);
+}
+
+#[test]
+fn the_first_declared_item_takes_the_fallback_s_place() {
+    let mut installed = Installed::default();
+    installed.update(StatusModel::fallback(APP));
+    let open = tag_of(&installed, 0, "Open Notes");
+    let changes = installed.update(
+        running(vec![titled(
+            "a",
+            vec![StatusMenuItem::Role {
+                role: StatusRole::Quit,
+            }],
+        )])
+        .with_safety_net(APP),
+    );
+    assert_eq!(
+        changes,
+        [
+            SlotChange::Chrome(SlotIndex(0)),
+            SlotChange::Menu(SlotIndex(0)),
+        ]
+    );
+    assert_eq!(installed.resolve(open), None);
+    let changes = installed.update(running(Vec::new()).with_safety_net(APP));
+    assert_eq!(
+        changes,
+        [
+            SlotChange::Chrome(SlotIndex(0)),
+            SlotChange::Menu(SlotIndex(0)),
+        ]
+    );
+    assert_eq!(installed.slots()[0].chrome().title.as_deref(), Some(APP));
+}
+
+#[test]
+fn a_full_menu_still_takes_the_appended_quit() {
+    let full = u64::try_from(dekto_core::MAX_STATUS_MENU_ITEMS).unwrap();
+    let menu = (1..=full).map(|value| command(value, "Row")).collect();
+    let model = running(vec![titled("a", menu)]).with_safety_net(APP);
+    let slot = &model.slots()[0];
+    // The separator and Quit after every declared row.
+    assert_eq!(
+        slot.selections().len(),
+        dekto_core::MAX_STATUS_MENU_ITEMS + 1
+    );
+    assert_eq!(slot.rows().len(), dekto_core::MAX_STATUS_MENU_ITEMS + 2);
+    let mut installed = Installed::default();
+    installed.update(model);
+    assert_eq!(
+        installed.resolve(tag_of(&installed, 0, "Quit Notes")),
+        Some(Selection::Role(StatusRole::Quit))
+    );
+}

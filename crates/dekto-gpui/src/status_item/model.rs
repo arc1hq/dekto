@@ -16,6 +16,11 @@
 //!
 //! An item's bundle icon is part of its chrome once the session has loaded it
 //! ([`StatusModel::show_icons`]), so the icon arriving is a chrome change like any other.
+//!
+//! A menu-bar-only app always gets a way to open and quit it
+//! ([`StatusModel::with_safety_net`]): a fallback item when none is declared, and a Quit
+//! appended to the first item's menu when no menu has one. The fallback is slot 0 like
+//! any first item, so the first declared item takes its place without moving.
 
 use crate::stopped::STOPPED_TEXT;
 use dekto_core::{
@@ -325,11 +330,70 @@ fn stopped_slot(chrome: Chrome, app_name: &str) -> Slot {
     menu.finish(chrome)
 }
 
-/// The items native should show for one declaration, in declaration order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The item a menu-bar-only app shows while none is declared: the app's name, and a
+/// menu to open and quit it, or the stopped menu once its session stopped.
+fn fallback_slot(app_name: &str, state: SessionState) -> Slot {
+    let chrome = Chrome {
+        icon: None,
+        pixels: None,
+        title: Some(app_name.to_owned()),
+        tooltip: None,
+        label: None,
+        fallback_title: app_name.to_owned(),
+    };
+    let mut menu = MenuBuilder::new(app_name);
+    match state {
+        SessionState::Running => {
+            menu.role(StatusRole::Open);
+            menu.role(StatusRole::Quit);
+        }
+        SessionState::Stopped => menu.stopped(),
+    }
+    menu.finish(chrome)
+}
+
+impl Slot {
+    /// Ends the menu with a separator and "Quit _App_", or makes it just that when the
+    /// item has no menu.
+    fn append_quit(&mut self, app_name: &str) {
+        debug_assert!(
+            self.table.len() <= MAX_STATUS_MENU_ITEMS,
+            "a validated menu fits"
+        );
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a validated declaration has at most MAX_STATUS_MENU_ITEMS (256) entries, so with the appended Quit the table index still fits 16 bits"
+        )]
+        let row = RowIndex(self.table.len() as u16);
+        if !self.rows.is_empty() {
+            self.rows.push(Row::Separator);
+        }
+        self.table.push(Selection::Role(StatusRole::Quit));
+        self.rows.push(Row::Item {
+            label: format!("Quit {app_name}"),
+            checked: false,
+            row: Some(row),
+        });
+    }
+}
+
+/// The items native should show for one declaration, in declaration order. Two models
+/// are equal when they show the same slots: the state they were built for only decides
+/// the menu of the fallback item that the safety net gives a model without slots.
+#[derive(Clone, Debug)]
 pub(crate) struct StatusModel {
     slots: Vec<Slot>,
+    /// The state the menus were built for, which the fallback item's menu follows.
+    state: SessionState,
 }
+
+impl PartialEq for StatusModel {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots == other.slots
+    }
+}
+
+impl Eq for StatusModel {}
 
 impl StatusModel {
     /// The model of `items`, a declaration core has validated, for an app named
@@ -346,7 +410,37 @@ impl StatusModel {
                 .iter()
                 .map(|item| slot(item, app_name, state))
                 .collect(),
+            state,
         }
+    }
+
+    /// What a menu-bar-only app shows before any session declared items: the fallback
+    /// item alone ([`StatusModel::with_safety_net`]).
+    pub(crate) fn fallback(app_name: &str) -> Self {
+        Self {
+            slots: Vec::new(),
+            state: SessionState::Running,
+        }
+        .with_safety_net(app_name)
+    }
+
+    /// This model with the ways out a menu-bar-only app, which has no Dock icon and no
+    /// visible app menu, must always offer (TRAY-1). Without items it shows one fallback
+    /// item titled `app_name` whose menu is "Open _App_" and "Quit _App_" (the stopped
+    /// menu once the session stopped). With items of which no menu has the `quit` role,
+    /// the first item's menu gets a separator and "Quit _App_" at its end, or becomes
+    /// just that when it has no menu. Linear in the rows.
+    pub(crate) fn with_safety_net(mut self, app_name: &str) -> Self {
+        let quits = self
+            .slots
+            .iter()
+            .any(|slot| slot.table.contains(&Selection::Role(StatusRole::Quit)));
+        match self.slots.first_mut() {
+            None => self.slots.push(fallback_slot(app_name, self.state)),
+            Some(_) if quits => {}
+            Some(first) => first.append_quit(app_name),
+        }
+        self
     }
 
     /// The slots, in declaration order.
@@ -588,6 +682,7 @@ impl Installed {
                 .iter()
                 .map(|installed| stopped_slot(installed.slot.chrome.clone(), app_name))
                 .collect(),
+            state: SessionState::Stopped,
         }
     }
 

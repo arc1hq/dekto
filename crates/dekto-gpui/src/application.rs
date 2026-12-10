@@ -1181,7 +1181,7 @@ impl Surface {
                 }
                 // A window beside the main one asks its app instead, while JS can answer.
                 if crate::windows::close_requested(&core, root, cx) {
-                    window.remove_window();
+                    crate::main_window::close(window, cx);
                 }
             })
         };

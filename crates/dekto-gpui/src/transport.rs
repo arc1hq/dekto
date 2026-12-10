@@ -131,6 +131,14 @@ pub struct Options {
     /// notifications a click cannot bring back to the run that posted them. Off by
     /// default; a process without a shutdown hook removes nothing.
     pub remove_delivered_notifications_at_quit: bool,
+    /// Whether the app runs from the menu bar only (TRAY-1 Stage B). On macOS it then has
+    /// no Dock icon (the Accessory activation policy, applied before the run loop), its
+    /// main window opens hidden without activating the app, closing the main window hides
+    /// it, the `open` status role and re-opening the app show it, and the status items
+    /// always offer a way to open and quit it: a fallback item while none is declared,
+    /// and a Quit appended when no declared menu has one. Ignored on other platforms,
+    /// where status items show nothing. Off by default; no runner sets it yet.
+    pub menu_bar_app: bool,
 }
 
 impl Options {
@@ -201,6 +209,7 @@ impl Default for Options {
             background: None,
             notification_responses: crate::NotificationResponses::default(),
             remove_delivered_notifications_at_quit: false,
+            menu_bar_app: false,
         }
     }
 }

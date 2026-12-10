@@ -271,6 +271,16 @@ pub struct MenuEffects {
     pub show_all: usize,
 }
 
+/// A platform call that hides or shows the main window, which a harness records in
+/// order. The show also activates the test window, as production's does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainWindowCall {
+    /// The main window of a menu-bar-only app left the screen and kept running.
+    Hide,
+    /// The main window came to the front and became key.
+    Show,
+}
+
 /// One alert completion as the production callback received it.
 pub type AlertCompletion = (
     dekto_core::AlertRequestId,

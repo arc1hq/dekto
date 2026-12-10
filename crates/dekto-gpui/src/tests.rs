@@ -449,6 +449,8 @@ mod session_support;
 
 mod status_icons;
 mod status_item_model;
+
+mod main_window;
 mod status_items;
 
 #[cfg(target_os = "macos")]

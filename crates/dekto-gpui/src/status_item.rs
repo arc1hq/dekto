@@ -42,6 +42,10 @@ pub(crate) const STATUS_SELECTION_QUEUE: usize = 16;
 /// the latest declaration is shown.
 pub(crate) const STATUS_SYNC_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How long a menu-bar-only app waits for its first session to show an item before it
+/// shows the fallback item, so an app that declares one early never shows the fallback.
+pub(crate) const STATUS_FALLBACK_WAIT: Duration = Duration::from_secs(1);
+
 /// Whether a platform could show the SF Symbol an item's chrome declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
@@ -111,6 +115,9 @@ pub(crate) struct StatusBar {
     session: Option<gpui::EntityId>,
     /// The process's main window, which `open` shows.
     main: gpui::AnyWindowHandle,
+    /// The app's name in a menu-bar-only app, whose every shown model gets the safety net
+    /// ([`StatusModel::with_safety_net`]); `None` in any other app.
+    menu_bar_app: Option<String>,
     platform: Rc<dyn StatusPlatform>,
     /// The queue as a test harness offers to it; the platform's menu target holds its
     /// own clone.
@@ -136,6 +143,16 @@ impl StatusBar {
     /// that takes over unchanged items still learns of them.
     fn show(&mut self, model: StatusModel, session: gpui::EntityId) -> Vec<UnknownSymbol> {
         self.session = Some(session);
+        self.apply(model)
+    }
+
+    /// Makes the platform show `model`, with the safety net in a menu-bar-only app, and
+    /// returns the shown items whose SF Symbol the platform lacks.
+    fn apply(&mut self, model: StatusModel) -> Vec<UnknownSymbol> {
+        let model = match &self.menu_bar_app {
+            Some(app_name) => model.with_safety_net(app_name),
+            None => model,
+        };
         for change in self.installed.update(model) {
             let (index, shown) = match change {
                 SlotChange::Create(index) => (index, self.platform.create(index, self.slot(index))),
@@ -215,8 +232,10 @@ pub(crate) fn queue() -> (Offers, async_channel::Receiver<i64>) {
 
 /// Makes the platform `make` returns the process's status bar, with `main` the window
 /// `open` shows, and starts the task that delivers chosen items. `make` receives the
-/// queue the platform's menus offer chosen tags to. Call once, before the first session
-/// commits.
+/// queue the platform's menus offer chosen tags to. In a menu-bar-only app (the process
+/// installed [`crate::main_window::MenuBarApp`] first) every shown model gets the safety
+/// net, and the fallback item shows [`STATUS_FALLBACK_WAIT`] after this call unless an
+/// item shows by then. Call once, before the first session commits.
 pub(crate) fn install(
     make: impl FnOnce(Offers) -> Rc<dyn StatusPlatform>,
     main: gpui::AnyWindowHandle,
@@ -229,16 +248,42 @@ pub(crate) fn install(
             cx.update(|cx| deliver(tag, cx));
         }
     });
+    let menu_bar_app = crate::main_window::MenuBarApp::app_name(cx);
+    if menu_bar_app.is_some() {
+        let wait = cx.background_executor().timer(STATUS_FALLBACK_WAIT);
+        cx.spawn(async move |cx| {
+            wait.await;
+            cx.update(show_fallback);
+        })
+        .detach();
+    }
     cx.set_global(StatusBar {
         installed: Installed::default(),
         unknown_symbols: Vec::new(),
         session: None,
         main,
+        menu_bar_app,
         platform,
         #[cfg(any(test, feature = "test-support"))]
         selections,
         _delivery: delivery,
     });
+}
+
+/// Shows a menu-bar-only app's fallback item if no item shows yet: no session has
+/// synced a declaration, so nothing would let the person open or quit the app. Its
+/// roles work for whichever session runs; the first session's first applied batch
+/// takes the item over.
+fn show_fallback(cx: &mut gpui::App) {
+    if let Some(bar) = cx.try_global::<StatusBar>()
+        && bar.installed.is_empty()
+        && let Some(app_name) = bar.menu_bar_app.clone()
+    {
+        cx.update_global::<StatusBar, _>(|bar, _| {
+            // The fallback has no SF Symbol to lack.
+            let _ = bar.apply(StatusModel::fallback(&app_name));
+        });
+    }
 }
 
 /// Makes the platform this system shows status items with the process's status bar:
@@ -320,7 +365,7 @@ fn deliver(tag: i64, cx: &mut gpui::App) {
                 return;
             }
             let (root, event) = (target.root, target.event.clone());
-            if activates && let Some(effects) = effects(cx) {
+            if activates && let Some(effects) = crate::app_menu::effects(cx) {
                 effects.activate(cx);
             }
             event(dekto_core::Event {
@@ -329,23 +374,10 @@ fn deliver(tag: i64, cx: &mut gpui::App) {
             });
         }
         Selection::Role(StatusRole::Quit) => {
-            if let Some(effects) = effects(cx) {
+            if let Some(effects) = crate::app_menu::effects(cx) {
                 effects.quit(cx);
             }
         }
-        Selection::Role(StatusRole::Open) => {
-            if let Some(effects) = effects(cx) {
-                effects.activate(cx);
-            }
-            // A closed main window has nothing to show; the app is quitting then.
-            let _ = main.update(cx, |_, window, _| window.activate_window());
-        }
+        Selection::Role(StatusRole::Open) => crate::main_window::reveal(main, cx),
     }
-}
-
-/// The app-level platform calls the app menu makes, which the roles and `activates`
-/// share; `None` in a harness that installed no app menu.
-fn effects(cx: &gpui::App) -> Option<Rc<dyn crate::app_menu::PlatformEffects>> {
-    cx.try_global::<crate::app_menu::WindowMenu>()
-        .map(|menu| menu.effects.clone())
 }

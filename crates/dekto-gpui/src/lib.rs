@@ -71,6 +71,7 @@ mod image_loading;
 mod input_method;
 mod linking;
 mod locale;
+mod main_window;
 mod motion;
 #[cfg(target_os = "macos")]
 mod non_blinking;

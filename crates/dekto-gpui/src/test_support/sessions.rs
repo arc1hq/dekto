@@ -80,6 +80,9 @@ impl Sessions {
         // The slot only, with the production platform, as `run_process` makes it: the first
         // notification call takes the centre through its eligibility guard (NTF-1).
         app.update(|cx| crate::notifications::create(crate::notifications::native(), &options, cx));
+        // On every platform, unlike `run_process`: the recorded effects and status items
+        // stand for macOS's.
+        let menu_bar_app = options.menu_bar_app.then(|| options.app_name.clone());
         let launch = Rc::new(Launch::new(options, platform));
         let (view, link) = first.split();
         let window = app.open_window(
@@ -91,6 +94,9 @@ impl Sessions {
                 surface
             },
         );
+        if let Some(app_name) = menu_bar_app {
+            app.update(|cx| crate::main_window::install(window.into(), app_name, cx));
+        }
         // The status items belong to the process and outlive each session, as in
         // production.
         let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
@@ -281,8 +287,45 @@ impl Sessions {
             .update(|window, _| window.set_scale_factor(scale));
     }
 
-    /// Closes the window as its close button does, unsettled.
+    /// Closes the window as the platform does once its close button was answered yes,
+    /// unsettled: whatever the app's mode, nothing is asked.
     pub fn close_window(&mut self) {
         self.context.update(|window, _| window.remove_window());
+    }
+
+    /// Clicks the main window's close button, unsettled: the platform asks the window's
+    /// close handler, and returns whether it may close. Returns false, as the platform
+    /// does, when nothing was asked.
+    pub fn press_close_button(&mut self) -> bool {
+        self.context.simulate_close()
+    }
+
+    /// Chooses Close Window, as its menu item and shortcut do with the main window key,
+    /// then settles.
+    pub fn choose_close_window(&mut self) {
+        // A drawn frame registers the window's action listeners; the update's end draws
+        // the frame it made necessary. A closed window has none to dispatch to.
+        if self
+            .process
+            .window
+            .update(&mut self.context.cx, |_, _, cx| cx.notify())
+            .is_ok()
+        {
+            self.context.dispatch_action(crate::app_menu::CloseWindow);
+        }
+        self.settle();
+    }
+
+    /// Opens the running app again, as Finder, Spotlight or Launchpad do while no window
+    /// is visible, through the handler the process registers for that, then settles.
+    pub fn reopen(&mut self) {
+        // At app level, as the platform calls it: no window is being updated.
+        self.context.cx.update(crate::main_window::reopen);
+        self.settle();
+    }
+
+    /// The hides and shows of the main window since the previous call, in order.
+    pub fn take_main_window_calls(&mut self) -> Vec<super::MainWindowCall> {
+        self.menu_effects.main_window.take()
     }
 }

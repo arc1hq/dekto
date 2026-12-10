@@ -109,6 +109,26 @@ pub(crate) trait PlatformEffects {
 
     /// Toggles the selected window's zoom.
     fn zoom(&self, window: &Window);
+
+    /// Hides the main window of a menu-bar-only app without closing it: its session
+    /// keeps running in it, and [`PlatformEffects::show_main`] shows it again (TRAY-1).
+    fn hide_main(&self, window: &Window) {
+        // `orderOut:` takes the window off screen and keeps it, unlike a close. A window
+        // with no AppKit view (GPUI's test window) has nothing to hide.
+        #[cfg(target_os = "macos")]
+        if let Some(native) = crate::appkit::native_window(window) {
+            native.window.orderOut(None);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
+    }
+
+    /// Shows the main window, hidden or not, in front and key, as the status menu's
+    /// `open` role and re-opening a menu-bar-only app ask (TRAY-1). The app is activated
+    /// first, separately.
+    fn show_main(&self, window: &Window) {
+        window.activate_window();
+    }
 }
 
 /// The real platform calls. Quit goes through the runner's exit, which ends an
@@ -145,6 +165,14 @@ impl PlatformEffects for Native {
     fn zoom(&self, window: &Window) {
         window.zoom_window();
     }
+}
+
+/// The app-level platform calls the installed app menu makes, which the status menus
+/// and the main window's menu-bar-app paths share; `None` in a harness that installed no
+/// app menu.
+pub(crate) fn effects(cx: &App) -> Option<Rc<dyn PlatformEffects>> {
+    cx.try_global::<WindowMenu>()
+        .map(|menu| menu.effects.clone())
 }
 
 /// Window menu configuration shared by the Surface listeners.
@@ -330,6 +358,8 @@ pub(crate) struct Recorded {
     pub(crate) minimizes: std::cell::Cell<usize>,
     pub(crate) zooms: std::cell::Cell<usize>,
     pub(crate) window_declarations: std::cell::RefCell<Vec<dekto_core::WindowDeclaration>>,
+    /// Every hide and show of the main window, in order.
+    pub(crate) main_window: std::cell::RefCell<Vec<crate::headless::MainWindowCall>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -383,6 +413,21 @@ impl PlatformEffects for Recorded {
 
     fn zoom(&self, _: &Window) {
         self.zooms.set(self.zooms.get() + 1);
+    }
+
+    fn hide_main(&self, _: &Window) {
+        self.main_window
+            .borrow_mut()
+            .push(crate::headless::MainWindowCall::Hide);
+    }
+
+    /// Records the show, then shows the test window as production does, so a test sees
+    /// it become active.
+    fn show_main(&self, window: &Window) {
+        self.main_window
+            .borrow_mut()
+            .push(crate::headless::MainWindowCall::Show);
+        window.activate_window();
     }
 }
 

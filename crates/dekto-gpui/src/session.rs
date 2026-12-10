@@ -1223,7 +1223,21 @@ pub(crate) fn run_process(
     let transport = Transport::new(&options.host_api_policy)?;
     let result: RunResult = Rc::new(RefCell::new(Err(RunError::Startup)));
     let result_out = result.clone();
-    gpui_platform::application().run(move |cx| {
+    let mode = crate::main_window::LaunchMode::of(&options);
+    let application = gpui_platform::application();
+    // Before the run loop, so a menu-bar-only app never shows a Dock icon, and GPUI
+    // re-applies this policy when launching finishes. On macOS "headless" is GPUI's name
+    // for the Accessory policy; elsewhere it would mean no display server.
+    #[cfg(target_os = "macos")]
+    let application = if mode.accessory() {
+        application.with_windowing(gpui::WindowingRequest::Headless)
+    } else {
+        application
+    };
+    if mode == crate::main_window::LaunchMode::MenuBarOnly {
+        application.on_reopen(crate::main_window::reopen);
+    }
+    application.run(move |cx| {
         let submissions = Submissions::of(transport.receiver);
         if let Some(shutdown) = hooks.shutdown {
             install_shutdown(cx, submissions.clone(), result.clone(), shutdown);
@@ -1239,9 +1253,12 @@ pub(crate) fn run_process(
         }
         // Before the window opens: the surface takes its first activation state from
         // whether the window is key when it is built, and only an active app's window is.
-        cx.activate(true);
+        if mode.activates() {
+            cx.activate(true);
+        }
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
-        let window_options = window_options(&options, bounds);
+        let window_options = mode.window_options(window_options(&options, bounds));
+        let app_name = options.app_name.clone();
         // The slot only: the first notification call takes the centre (NTF-1).
         crate::notifications::create(crate::notifications::native(), &options, cx);
         let launch = Rc::new(Launch::new(options, Platform::native()));
@@ -1267,6 +1284,9 @@ pub(crate) fn run_process(
                 return;
             }
         };
+        if mode == crate::main_window::LaunchMode::MenuBarOnly {
+            crate::main_window::install(window.into(), app_name, cx);
+        }
         crate::status_item::install_native(window.into(), cx);
         let process = Rc::new(Process {
             window,
