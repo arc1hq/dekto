@@ -20,7 +20,9 @@ Five of its types exist only to type native modules and add nothing to a bundle:
 `NativeFunctionType` ([Typed native modules](#typed-native-modules)). The menu bar
 icon's types, `StatusItemProps`, `StatusItemIcon`, `StatusMenuItem` and
 `StatusMenuRole`, are the package's own, beside the `StatusItem` component
-([Menu bar icons](#menu-bar-icons)).
+([Menu bar icons](#menu-bar-icons)), and so are `NotificationContent`,
+`NotificationError`, `NotificationPermission` and `NotificationResponse`, beside
+`Notifications` and `useNotificationResponse` ([Notifications](#notifications)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -731,6 +733,139 @@ A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects wit
 - `reentrant` or `stopped`, host states a running app does not meet;
 - `unavailable`: the runner is older than host interface 7, so it has no storage.
 
+## Notifications
+
+```tsx
+import { useState } from "react";
+import { Notifications, useNotificationResponse } from "dekto";
+
+function Inbox({ chats }: { chats: Chat[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  // In the root component, so clicks reach the app from its first commit on.
+  useNotificationResponse(({ data }) => {
+    if (data !== null && chats.some((chat) => chat.id === data)) setOpen(data);
+  });
+  // …
+}
+
+async function announce(message: Message) {
+  let permission = await Notifications.getPermission();
+  if (permission === "undetermined")
+    permission = await Notifications.requestPermission();
+  if (permission !== "granted") return; // "denied", or "unavailable" on a bare runner
+  await Notifications.post({
+    id: `chat-${message.chatId}`, // one notification per chat, replaced by the newest
+    title: message.from,
+    body: message.text,
+    data: message.chatId,
+    sound: true,
+  });
+}
+```
+
+`Notifications` posts macOS notifications for the whole app and hears the clicks on them
+(needs host interface 9). Notifications belong to the app, not to a window: a call names
+no window, and a click goes to whatever session runs when it comes. An app that imports
+neither name pays nothing for them in its bundle.
+
+| Call                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Notifications.getPermission(): Promise<NotificationPermission>`     | The permission, without a prompt. Where notifications cannot work it resolves `"unavailable"` instead of rejecting, so it is the feature check an app runs before it offers a "Notify me" switch. Other refusals (`rate_limited`, `busy`, …) reject.                                                                                                              |
+| `Notifications.requestPermission(): Promise<NotificationPermission>` | Asks macOS for permission to show alerts and play sounds, and resolves the permission that leaves. macOS is expected to show its prompt only while the permission is `"undetermined"`. Rejects `unavailable` where notifications cannot work.                                                                                                                     |
+| `Notifications.post(content): Promise<string>`                       | Posts a notification and resolves its id once macOS accepted it. Never prompts: it rejects `not_allowed` unless the permission is `"granted"`.                                                                                                                                                                                                                    |
+| `Notifications.addResponseListener(listener): { remove(): void }`    | Calls `listener({ id, data })` for each later click on one of this app's notifications, whichever session posted it, after the listeners added before it. Each call adds a separate subscription; `remove()` is idempotent. A listener that is not a function throws `invalid_argument` (a `TypeError`). On a runner without notifications it subscribes nothing. |
+| `useNotificationResponse(handler)`                                   | The same while the component is mounted. The latest handler is called, so a new handler each render subscribes nothing new.                                                                                                                                                                                                                                       |
+
+`NotificationPermission` is `"granted"` (provisional and ephemeral permission count as
+granted), `"denied"` (refused, or turned off in System Settings), `"undetermined"`
+(nobody has asked yet) or `"unavailable"`.
+
+`NotificationContent` is `{ title, subtitle?, body?, id?, data?, sound? }`:
+
+- `title` is required and not empty.
+- Posting again with the same `id` asks macOS to replace the earlier notification.
+  Without an `id`, native makes a new one (a UUID), so a new notification never replaces
+  one left from an earlier run.
+- `data` is one string that comes back with the click. Native keeps it in the
+  notification's user info, so a click after a reload, an update or a relaunch still carries
+  it. Apps that need structure use `JSON.stringify`.
+- `sound: true` plays the default notification sound.
+- A field whose value is `undefined` is left out. Any other key, a typo, a symbol or a
+  non-enumerable key included, rejects `invalid_argument` before anything is sent.
+- Native checks every type, size and character: title and subtitle at most 1,024 UTF-8
+  bytes, body and data at most 4,096, id 1 to 256. NUL is refused in every field; other C0
+  controls are refused in the title, subtitle and id, and in the body except line feed
+  and tab. Over a
+  cap is `too_large`; any other rule is `invalid_argument`.
+
+### Clicks
+
+- A click changes no window. JS decides what to show, also in an app whose only UI is a
+  menu bar icon.
+- The first `Notifications` call of the launch, or the first response listener (the
+  hook's first mount included), installs the app's notification centre, which is what
+  lets clicks reach the app. Until one of them runs, a click on a notification left from
+  an earlier launch is lost. An app that cares adds its listener in its root component.
+- The click that launched the app is not delivered: the app starts as it always does.
+- Clicks follow the running session: a click on a notification posted before a
+  `dekto dev` reload or an update apply reaches the session that runs now. Expect ids
+  this session never posted; `data` is how the app recognises them.
+- A listener that throws is reported (`console.error("Dekto Notifications listener
+  failed", …)`), and the others still run.
+- If installing fails for a reason other than `unavailable` (for example `not_ready`,
+  when a listener is added at the bundle's top level before the first render), the
+  facade reports it with `console.error("Dekto Notifications listen failed", …)` and the
+  next listener added asks again.
+
+### Where notifications work
+
+macOS gives notifications only to a process inside a `.app` with a bundle identifier.
+Outside one, touching the notification system would end the process, so Dekto checks
+first and answers `unavailable` without touching it
+([NTF-1](decisions/NTF-1.md)).
+
+| How the app runs                                                | Notifications                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A bare runner: `dekto-runner bundle.js`, `pnpm gallery`, a test | `unavailable`, and the runner prints one `[notifications]` line on stderr, the first time a call is answered so ([host.md](host.md#notifications-host-interface-9))                                                                                                                                |
+| `dekto dev` with `"dekto".app`, on macOS                        | The runner runs as `<Name> Dev.app`, id `<app id>.dev`, so Dekto uses the notification centre, under a permission of its own apart from the packaged app's ([dev.md](dev.md#notifications-under-dekto-dev)). When the run quits, the runner asks macOS to remove the run's delivered notifications |
+| `dekto dev` without `"dekto".app`                               | `unavailable`, as a bare runner                                                                                                                                                                                                                                                                    |
+| A packaged app (`dekto package`), ad hoc or Developer ID signed | Inside `<Name>.app`, id `"dekto".app`, so Dekto uses the notification centre ([packaging.md](packaging.md#notifications))                                                                                                                                                                          |
+| An app's own runner (`"dekto".native`)                          | As the rows above, by how it was started                                                                                                                                                                                                                                                           |
+| Any platform but macOS                                          | `unavailable`                                                                                                                                                                                                                                                                                      |
+
+**Not verified.** Nobody has yet watched notifications on screen. Dekto's side is tested:
+a real bare runner answers `unavailable` and goes on, and what a packaged app's runner
+asks of macOS's notification centre is tested against a stand-in for it. What macOS does with those requests is expected, not checked: the
+prompt, the banner with the app's name and icon, the sound, replacing a notification by
+id, bringing the app forward on a click, and above all whether macOS lets an ad hoc
+signed app, or the unsigned dev app, ask for permission and post. If macOS refuses one,
+Dekto turns that into `requestPermission` rejecting `notification_failed`, or `post`
+rejecting `not_allowed`.
+
+### Limits and errors
+
+Every `Notifications` method but `addResponseListener` returns a Promise and never
+throws synchronously; each refusal rejects with a `NotificationError` (`code: HostApiErrorCode`)
+([Concurrency, rates and errors](#concurrency-rates-and-errors)):
+
+- `unavailable`: notifications cannot work here (above), the native policy turned them
+  off, or the runner is older than host interface 9. `getPermission` resolves
+  `"unavailable"` instead.
+- `not_allowed`: a post while the permission is not `"granted"`, or macOS refused this
+  app.
+- `notification_failed`: macOS refused an allowed call for another reason, or native
+  lost the call's answer. The error does not say which macOS error it was.
+- `invalid_argument`, `too_large`: the content, above.
+- `busy`: 8 calls of this session are in flight (a call is in flight until JS takes its
+  answer), or too many answers wait for the main thread.
+- `rate_limited`: posts take one token from a bucket of 10 that refills one every 3 s;
+  `getPermission` and `requestPermission` share a bucket of 2 that refills 10 a second.
+  Both buckets are the process's, so a reload or an update apply does not refill them.
+- `not_ready`, `reentrant`, `stopped`, `token_exhausted`, `submission` and
+  `window_closed`: host states a running app does not meet.
+
+Nothing here stops the app, and an uncaught rejection is reported as any other is.
+
 ## Networking
 
 ```ts
@@ -928,7 +1063,7 @@ and then uses its server defaults for retries and for how long unused data is ke
 Call services from handlers or effects, never during render; a `Storage` read is the
 one exception ([Storage](#storage)). All four async facades turn ordinary synchronous
 host admission throws into Promise rejections, and so do a native module's `call`,
-every `AsyncStorage` function and `fetch`. Catch errors and use their stable own
+every `AsyncStorage` function, every `Notifications` method and `fetch`. Catch errors and use their stable own
 enumerable `code`, rather than matching message text:
 
 ```ts
@@ -953,40 +1088,40 @@ consume no rate tokens; admitted failures do. A granted clipboard read consumes 
 token even though the reader remains unavailable. Sequential awaits can still hit
 `rate_limited`; JS timers cannot refill native buckets.
 
-| Code                                                               | Meaning                                                                                                                                                               |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_argument`                                                 | Wrong type, malformed text/URL, or invalid facade argument.                                                                                                           |
-| `too_large`                                                        | Text, URL, a request or a response exceeds its limit.                                                                                                                 |
-| `invalid_utf8`                                                     | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                                                                 |
-| `busy`                                                             | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight; for `fetch`, see [Errors](#errors).            |
-| `rate_limited`                                                     | Native rate bucket or the session open cap is exhausted.                                                                                                              |
-| `not_ready`                                                        | The runtime has not acknowledged the protocol.                                                                                                                        |
-| `invalid_root`                                                     | There is no sole matching startup window.                                                                                                                             |
-| `reentrant`                                                        | Admission was attempted during another decode/admission.                                                                                                              |
-| `stopped`                                                          | The runtime session has stopped.                                                                                                                                      |
-| `window_closed`                                                    | The owning window closed while JS was still active.                                                                                                                   |
-| `unavailable`                                                      | Backend/feature is unsupported, including clipboard reads after a grant, screen dimensions, Storage on a runner built without it, and `fetch` without an HTTP client. |
-| `permission_denied`                                                | Native policy denies explicit clipboard access.                                                                                                                       |
-| `submission`                                                       | The bounded native command queue refused submission.                                                                                                                  |
-| `open_failed`                                                      | The OS refused URL opening.                                                                                                                                           |
-| `token_exhausted`                                                  | Native request identities cannot advance safely in this session.                                                                                                      |
-| `denied`                                                           | Native URL policy forbids the requested open, or the URL `fetch` asked for.                                                                                           |
-| `no_module`                                                        | The runner has no native module of that name, or the module no function of that name.                                                                                 |
-| `module_failed`                                                    | The native module returned its own error; `error.reason` is the module's code.                                                                                        |
-| `module_crashed`                                                   | The native module panicked in this call or an earlier one, or lost the call's reply.                                                                                  |
-| `storage_full`                                                     | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                                                          |
-| `not_allowed`                                                      | A notification post while the person has not allowed notifications, or macOS refused this app.                                                                        |
-| `notification_failed`                                              | macOS refused an allowed notification call for another reason.                                                                                                        |
-| `timeout`, `connect`, `tls`, `certificate`, `protocol`, `redirect` | A `fetch` failed on the network ([Errors](#errors)).                                                                                                                  |
-| `crashed`                                                          | The runner's HTTP client lost a `fetch` request.                                                                                                                      |
-| `unsupported`                                                      | `blob()` or `formData()` on a `Request` or `Response`.                                                                                                                |
+| Code                                                               | Meaning                                                                                                                                                                                               |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_argument`                                                 | Wrong type, malformed text/URL, or invalid facade argument.                                                                                                                                           |
+| `too_large`                                                        | Text, URL, a request or a response exceeds its limit.                                                                                                                                                 |
+| `invalid_utf8`                                                     | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                                                                                                 |
+| `busy`                                                             | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight; for Notifications, 8 calls are in flight; for `fetch`, see [Errors](#errors).  |
+| `rate_limited`                                                     | Native rate bucket or the session open cap is exhausted.                                                                                                                                              |
+| `not_ready`                                                        | The runtime has not acknowledged the protocol.                                                                                                                                                        |
+| `invalid_root`                                                     | There is no sole matching startup window.                                                                                                                                                             |
+| `reentrant`                                                        | Admission was attempted during another decode/admission.                                                                                                                                              |
+| `stopped`                                                          | The runtime session has stopped.                                                                                                                                                                      |
+| `window_closed`                                                    | The owning window closed while JS was still active.                                                                                                                                                   |
+| `unavailable`                                                      | Backend/feature is unsupported, including clipboard reads after a grant, screen dimensions, Storage on a runner built without it, notifications outside a `.app`, and `fetch` without an HTTP client. |
+| `permission_denied`                                                | Native policy denies explicit clipboard access.                                                                                                                                                       |
+| `submission`                                                       | The bounded native command queue refused submission.                                                                                                                                                  |
+| `open_failed`                                                      | The OS refused URL opening.                                                                                                                                                                           |
+| `token_exhausted`                                                  | Native request identities cannot advance safely in this session.                                                                                                                                      |
+| `denied`                                                           | Native URL policy forbids the requested open, or the URL `fetch` asked for.                                                                                                                           |
+| `no_module`                                                        | The runner has no native module of that name, or the module no function of that name.                                                                                                                 |
+| `module_failed`                                                    | The native module returned its own error; `error.reason` is the module's code.                                                                                                                        |
+| `module_crashed`                                                   | The native module panicked in this call or an earlier one, or lost the call's reply.                                                                                                                  |
+| `storage_full`                                                     | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                                                                                          |
+| `not_allowed`                                                      | A notification post while the person has not allowed notifications, or macOS refused this app.                                                                                                        |
+| `notification_failed`                                              | macOS refused an allowed notification call for another reason, or native lost the call's reply.                                                                                                       |
+| `timeout`, `connect`, `tls`, `certificate`, `protocol`, `redirect` | A `fetch` failed on the network ([Errors](#errors)).                                                                                                                                                  |
+| `crashed`                                                          | The runner's HTTP client lost a `fetch` request.                                                                                                                                                      |
+| `unsupported`                                                      | `blob()` or `formData()` on a `Request` or `Response`.                                                                                                                                                |
 
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
 results without running JS; a catch does not revive a stopped runtime.
 
-An uncaught rejection of Clipboard, Linking, `Alert.show`, a native module's `call` or
-`fetch` is reported with its message and stack and the app goes on. So is a throw inside a promise
+An uncaught rejection of Clipboard, Linking, `Alert.show`, a native module's `call`,
+`Notifications` or `fetch` is reported with its message and stack and the app goes on. So is a throw inside a promise
 callback (`.then`, an `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
@@ -999,9 +1134,14 @@ other stop of the app's JavaScript says so the same way.
 ## Native packager policy
 
 The native launcher controls `dekto_gpui::Options::host_api_policy`, a
-`HostApiPolicy` with `read_clipboard`, `write_clipboard`, `allow_https`, `allow_http`
-and `allow_mailto` booleans. Defaults are false, true, true, false and false,
-respectively. A packager can deny writes and HTTPS too. A read grant does not enable
+`HostApiPolicy` of independent grants: `file_drops` (default true),
+`reveal_dropped_paths` (false), `file_dialogs` (true), `reveal_picked_paths` (false),
+`read_clipboard` (false), `write_clipboard` (true), `allow_https` (true), `allow_http`
+(false), `allow_mailto` (false) and `notifications` (true). With `notifications` false,
+every notification call answers as outside a `.app`, before the notification centre is
+touched; it is on by default because the person's own macOS prompt gates every post.
+The stock runner and `dekto_runner::main` use these defaults: no package.json or
+launch.json key sets a grant yet. A launcher can deny writes and HTTPS too. A read grant does not enable
 the unavailable reader. This is native configuration, never a commit prop or a JS
 permission-setting API: an OTA bundle cannot grant itself authority. Development
 bundles do not receive broader grants automatically.

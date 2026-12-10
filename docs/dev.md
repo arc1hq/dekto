@@ -308,7 +308,8 @@ rule ([native-modules.md](native-modules.md#names)), so they carry no control ch
 
 macOS gives notifications only to a process inside a `.app` with a bundle identifier. A bare
 runner has none: every `Notifications` call answers `unavailable`, and the runner prints one
-`[notifications]` line the first time.
+`[notifications]` line on stderr the first time a call is answered so; a click listener
+alone prints nothing ([host.md](host.md#notifications-host-interface-9) quotes the line).
 
 On macOS, an app with `"dekto".app` gets a dev app, and the command starts the runner through
 it: `<app>/node_modules/.cache/dekto/dev-app.noindex/<Name> Dev.app`. It holds two things:
@@ -320,12 +321,13 @@ it: `<app>/node_modules/.cache/dekto/dev-app.noindex/<Name> Dev.app`. It holds t
 
 `<Name>` is `"dekto".name`, else the window title (a `--title` flag's too), else the app id:
 the first for which `<Name> Dev` follows `dekto package`'s name rule
-([packaging.md](packaging.md#what-it-reads)). `.noindex` keeps Spotlight from offering it as
-an app.
+([packaging.md](packaging.md#what-it-reads)). The `.noindex` folder is there to keep
+Spotlight from offering it as an app.
 
 The runner gets the same arguments, input and output as without the dev app. The Dock and the
-app menu call it `<Name> Dev`, with a generic icon. The notification permission belongs to
-`<app id>.dev`, apart from the packaged app's `<app id>`, as dev storage is apart.
+app menu are expected to call it `<Name> Dev`, with a generic icon. The notification
+permission belongs to `<app id>.dev`, apart from the packaged app's `<app id>`, as dev storage
+is apart.
 
 The dev app stays between runs, so macOS sees one app, not one per run. Each start uses it
 as it is when it is current, and makes it again when its Info.plist or its link differs, as
@@ -341,10 +343,16 @@ what it makes. In these cases it starts the bare runner after one line on stderr
 
 Off macOS, and without `"dekto".app`, nothing changes.
 
-A runner started with `--dev` removes the app's delivered notifications from Notification
-Center when it quits, if it installed the notification centre. A click on a dev notification
-left behind would start the dev app with no arguments, and the runner would print its usage
-and exit with 2. A runner that is killed removes nothing.
+A runner started with `--dev` asks macOS to remove the app's delivered notifications from
+Notification Center when it quits, if it installed the notification centre. A click on a dev
+notification left behind would start the dev app with no arguments, and the runner would print
+its usage and exit with 2. A runner that is killed removes nothing.
+
+Not verified on screen yet: that macOS lets the unsigned dev app ask for permission and post,
+the name and icon the Dock shows, that Spotlight skips the folder, and that the removal reaches
+Notification Center before the runner ends. If macOS refuses the dev app, `requestPermission`
+rejects `notification_failed` there; test notifications in a packaged app instead
+([packaging.md](packaging.md#notifications)).
 
 ## The app's own runner
 

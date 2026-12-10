@@ -404,6 +404,37 @@ Apple notarized dist/Notes.app (submission 2efe2717-52ef-43a5-96dc-0797e4ca1041)
 Zipped it as dist/Notes.zip.
 ```
 
+### Notifications
+
+In a packaged app, `Notifications` ([host APIs](host-apis.md#notifications)) uses macOS's
+notification centre: the runner is inside `<Name>.app` with a bundle identifier, which
+macOS requires. Nothing extra is packaged for them. `dekto package` adds no key,
+entitlement or usage string, and the Info.plist above is all Dekto relies on:
+
+- `CFBundleIdentifier`, the app id, is the identity macOS is expected to keep the
+  person's answer under.
+- `CFBundleDisplayName` and `CFBundleName` are the name, and `CFBundleIconFile` the icon,
+  that macOS is expected to show in the prompt, the banners and System Settings ›
+  Notifications.
+
+Dekto asks macOS for permission only when the app calls
+`Notifications.requestPermission()`, never at launch and never from a post. Signing ad
+hoc or with a Developer ID does not change what Dekto does: both apps are inside a `.app`
+and use the notification centre. The Developer ID app keeps the hardened runtime and no
+entitlements.
+
+If macOS keys the answer by app id, as expected, a re-packaged or re-signed app, whose
+code signature changed, keeps it, and an app with another id asks again.
+`dekto dev` runs under `<app id>.dev`, so permission given while developing is apart from
+the packaged app's ([dev.md](dev.md#notifications-under-dekto-dev)).
+
+**Not verified.** Nobody has watched a packaged app's notifications on screen yet. These
+are expectations: that macOS lets an ad hoc signed app ask for permission and post, that
+a Developer ID signed and notarized app needs no entitlement for them, the name and icon
+macOS shows, and that the answer survives re-packaging. If macOS refuses an ad hoc app,
+`requestPermission` rejects `notification_failed` or `post` rejects `not_allowed`, and
+signing with a Developer ID is the fallback to try.
+
 ### Updates over the air
 
 An app with `"dekto".updates` checks every update against the key the app itself carries,

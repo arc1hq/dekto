@@ -701,11 +701,13 @@ listenNotifications(listener: (response: { id: string; data: string | null }) =>
 ```
 
 `listen` installs native's notification centre, so clicks reach this process, and
-resolves `undefined`. `get_permission` and `request_permission` resolve the permission's
-name, `"granted"`, `"denied"`, `"undetermined"` or `"unavailable"`
-(`dekto_core::NotificationPermission`). A post resolves the id the system accepted it
-under: the request's `id`, or one native made. Notifications are app-wide, so a request
-names no root.
+resolves `undefined`, also where notifications are unavailable. `get_permission` resolves
+the permission's name (`dekto_core::NotificationPermission`): `"granted"`, `"denied"`,
+`"undetermined"`, or `"unavailable"` where notifications cannot work. `request_permission`
+resolves the permission the request left, and rejects `unavailable` where notifications
+cannot work, as a post does. A post resolves the id the system accepted it under: the
+request's `id`, or one native made. Notifications are app-wide, so a request names no
+root.
 
 **Admission** throws synchronously, with the services' own enumerable `code`, before any
 member of the request is read: `not_ready` before `acknowledge`, `reentrant` while a
@@ -773,9 +775,38 @@ policy.
 Fatal, shutdown and heap exhaustion clear the resolvers and close both queues without
 running JS: replies completed later, or not yet taken, and queued clicks are dropped.
 
-A runner without a notification centre completes every call `unavailable` at once; that
-is the answer of the `dekto-runner` session until its notification centre is wired. The
-wire is unchanged: a notification emits no batch, op or event.
+The `dekto` facade owns `listenNotifications`, since it replaces a single callback, and
+sends `{ op: "listen" }` once per session when the first click listener is added, again
+only after a refusal other than `unavailable`. It never sends a post key whose value is
+`undefined`, and the request it builds has only own enumerable data properties.
+
+The `dekto-runner` session forwards each call to `dekto_gpui::Handle::notification` with
+the session's failure flag, behind earlier commits, as clipboard work goes, and
+completes `reply` once with native's answer (the order native runs a call in is in
+`docs/gpui/components/notifications.md`, "Running a call"). A call of a session that has
+failed completes `stopped` at once and reaches nothing native, so it neither installs the
+process's centre nor takes a token. Native's centre is the process's, not a session's:
+the first call of any session installs it, its rate buckets are shared by every session,
+and a reload or an update apply refills nothing. The runner fills the window's
+`dekto_gpui::Options::notification_responses` once per process and routes clicks as it
+routes native modules' events ([Native modules](#native-modules-host-interface-5)): to the
+session whose JS runs, so a click on a notification an earlier session posted (before a
+`dekto dev` reload, an update apply or a trial rollback) reaches the session running when
+it is clicked, never an ended one, and with no session running it is dropped. The first
+answer of a process that says notifications are unavailable (`get_permission` resolving
+`"unavailable"`, or a call rejecting `unavailable`) prints one line on stderr, once per
+process:
+
+```text
+[notifications] notifications are unavailable: this runner is not inside a .app with a bundle identifier; they work in a packaged app (dekto package), and under dekto dev when package.json sets "dekto".app
+```
+
+`listen` resolves either way, so it alone prints nothing. A bare runner
+(`dekto-runner bundle.js`, a test) is never inside a `.app`; a packaged app is, and so is
+the runner `dekto dev` starts through its dev app for an app with `"dekto".app`
+([dev.md](dev.md#notifications-under-dekto-dev)). With `--dev` the runner sets
+`dekto_gpui::Options::remove_delivered_notifications_at_quit`. The wire is unchanged: a
+notification emits no batch, op or event.
 
 ### Files (host interface 9)
 
