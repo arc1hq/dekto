@@ -139,7 +139,8 @@ can submit another request. No resolver or engine handle crosses threads.
 Results settle in later native tasks after the current task and its microtasks.
 Native turns rotate through Alert, Clipboard, Linking, Dialog, environment, update status, native
 module replies and events (one queue, in the order they were posted), notification
-replies, notification clicks, HTTP completions (in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
+replies, notification clicks, file completions (in completion order), HTTP completions
+(in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. A request whose session takes no more
@@ -678,10 +679,12 @@ The `dekto-runner` session hands `command.request` to `dekto_gpui::Handle::dialo
 the session's failure flag and completes `reply` once, with native's answer: the panel's
 result, or the reason none was shown (`docs/gpui/components/file-dialog.md`, "Checks
 before a panel"). A failed session's request completes `stopped` at once and never
-reaches the window; one queued before its session failed completes `stopped` natively.
-Until AppKit panels are built, the production panel shows nothing, so a request native
-lets through completes `unavailable`. A runner that shows no panel completes every
-request `unavailable` at once. Each runner session brings its own file handle table to
+reaches the window; one queued before its session failed completes `stopped` natively,
+and a session still waiting for its first commit is not shown for it. On macOS the panel
+is AppKit's, as a sheet on the window that draws the request's root; on other platforms,
+and on a window without an AppKit view, a request native lets through completes
+`unavailable`. A runner that shows no panel completes every request `unavailable` at
+once. Each runner session brings its own file handle table to
 its window (`dekto_gpui::Session::files`), which its picks are admitted to. The wire is
 unchanged: a dialog emits no batch, op or event.
 
@@ -1119,8 +1122,13 @@ latch of the session that made them, and nothing of a replaced session reaches a
 - A JS thread that never ends delays neither a replacement nor a quit. Quit waits only for
   the running session's thread, then at most 200 ms for native module workers
   ([Native modules](#native-modules-host-interface-5)), then at most 200 ms for the HTTP
-  workers ([Fetch in the runner](#fetch-in-the-runner)); an older JS thread, a module still inside a
+  workers ([Fetch in the runner](#fetch-in-the-runner)), then at most 1 s for the file
+  worker (`FILES_STOP_WAIT`, [Files](#files-host-interface-9)); an older JS thread, a module still inside a
   call and an HTTP worker inside a name lookup or a TCP connect end with the process.
+- Every session's file calls go to the process's one file worker
+  (`crates/dekto-runner/src/files.rs`). A replaced session's queued calls complete
+  `stopped`, and quit stops the worker after the HTTP client: queued calls complete
+  `stopped`.
 - `Observer::observe` is called on the main thread and on JS threads and must return
   promptly.
 - `dekto-runner <bundle.js>` exits 1 if its session failed, so not for an unhandled
@@ -1392,7 +1400,7 @@ request reject `unavailable`.
   statuses and HTTP completions have no ordering fence with node input or commits and may
   overtake queued events.
 - Native turns rotate among ready service replies, environment, update status, native
-  module replies and events, HTTP completions, and node events, delivering at most one before draining microtasks. Timers and immediates retain
+  module replies and events, file completions, HTTP completions, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

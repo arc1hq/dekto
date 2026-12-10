@@ -9,7 +9,10 @@ APIs. Native sampling is `dekto_gpui::environment` (`capture`, `Controller`), Cl
 `HostApiError`, the rate constants). The JS facades are
 `packages/dekto/src/environment.ts`, `clipboard.ts` and `linking.ts`. The app-facing
 contract (methods, results, error codes, URL grammar, busy slots, policy defaults) is
-[host-apis.md](../../host-apis.md); this doc holds the native side.
+[host-apis.md](../../host-apis.md); this doc holds the native side. Open and save panels
+are in [file dialog](file-dialog.md) and notifications in
+[notifications](notifications.md); file reads and writes run on the runner's worker
+([host.md](../../host.md#files-host-interface-9)), not in dekto-gpui.
 
 ## Environment
 
@@ -66,8 +69,10 @@ consumes no rate token. Clipboard and Linking use the same core limiter implemen
 
 ## Queueing
 
-Clipboard writes and Linking requests run in the bounded commit and alert FIFO
-([alert](alert.md#ordering)) and may run while an alert sheet is up. Queued work keeps
+Clipboard writes, Linking requests and file panel requests
+([file dialog](file-dialog.md#ordering)) run in the bounded commit and alert FIFO
+([alert](alert.md#ordering)); clipboard and Linking work may run while an alert sheet is
+up. Queued work keeps
 its admission ordinal and rechecks policy, root and fatal or window liveness before any
 OS call, so work is cancelled before it runs on window close (`window_closed`), fatal
 session revocation or a channel closed while the window stays, as a

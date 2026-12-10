@@ -52,9 +52,6 @@ pub const MAX_FILE_CALLS: usize = 8;
 /// Maximum entries one folder listing admits; `total` still counts the rest.
 pub const MAX_LIST_ENTRIES: usize = 1024;
 
-// The drop docs and the TypeScript pin keep the old name; it must stay the same number.
-const _: () = assert!(crate::MAX_DROP_HANDLES == MAX_FILE_HANDLES);
-
 /// One thing a handle may let the app do with its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Right {

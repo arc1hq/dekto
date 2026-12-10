@@ -59,8 +59,12 @@ Picking is a deliberate choice by the person, but it does not change that.
 - **Atomic replace.** A write creates a temporary sibling, writes and syncs it, renames
   it over the name and syncs the folder. A failed write leaves the old file and no
   temporary. The file gets a new inode: hard links to it split and extended attributes
-  and ACLs are lost; permission bits are copied. A save target's own name is never
-  followed, so an existing symlink there rejects `not_a_file` instead of being replaced.
+  and ACLs are lost; permission bits are copied. A write never follows the file's own
+  name, so an existing symlink there rejects `not_a_file` instead of being replaced. This
+  holds for every write handle, a writable open pick as well as a save target: once a
+  save target has been written, `Grants` cannot tell it from a writable pick, so the
+  runner applies one rule. A picked symlink therefore reads (a read follows it to its
+  target) but does not write.
 - **Three new error codes** on `HostApiError`: `not_found`, `not_a_file` and `io_failed`
   (any other OS error; the message names the error kind, never the path).
 - **Versions.** The dialogs and files add `__dekto` members, so the host interface moves
@@ -93,8 +97,9 @@ file; a half-written document is worse than a lost hard link.
 
 ## Consequences
 
-- `dekto_core::MAX_DROP_HANDLES` stays as a literal beside `MAX_FILE_HANDLES` because the
-  TypeScript pin reads it; a compile-time assertion keeps the two equal.
+- `dekto_core::MAX_DROP_HANDLES` is an alias of `dekto_core::files::MAX_FILE_HANDLES`,
+  kept for the drop docs; the TypeScript pin of `protocol.ts`'s `MAX_DROP_HANDLES` reads
+  `MAX_FILE_HANDLES`.
 - dekto-gpui's drop path keeps the GPUI drop position and the `drop_files` payload; it
   asks `Grants::admit_drop` for the entries.
 - A hostile bundle that a person opened a file with, writable, can overwrite that file;

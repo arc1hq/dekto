@@ -121,11 +121,12 @@ bundle could do under the same consent: it cannot grant itself anything.
   ntf-7 (docs), ntf-8 (the gallery card).
 - No test may run inside a `.app`: only the guard keeps the test suites away from the
   notification daemon.
-- `notification_failed`'s message names the system error's domain and code, never its
-  text; `HostApiError` stays a fieldless code, so the unit that maps system errors adds
-  that detail.
+- `notification_failed` carries no detail: `HostApiError` is a fieldless code, and the
+  adapter's `OsError` (domain and code) is used only to tell `not_allowed` apart.
+  `notification_failed` also answers a call whose reply native lost.
 - Residual risk: a `UNUserNotificationCenter` method that raises on some input Dekto
   thinks valid would abort the process the same way. Dekto passes only bounded, non-empty
-  strings and no trigger.
+  strings and no trigger. The data value in user info may be empty; it is a dictionary
+  value, not one of the centre's text setters.
 - The behaviour cannot be tested without a desktop: the prompt, banners, sound, clicks
   and the System Settings entry go on the on-screen checklist.

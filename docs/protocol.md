@@ -40,7 +40,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 
 - Register each native root with `Tree::add_root` before publishing its ID.
 - Both peers reject a version mismatch before app execution/commits.
-- The protocol requires host interface 9 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 added the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate); host interface 5 added native module calls and events (modules, module, listenModules); host interface 6 added the app's own appearance (setColorScheme); host interface 7 added the app's key-value storage (storage) and the web globals, fetch among them; host interface 8 added an environment per window root (getEnvironment(root)); host interface 9 adds open and save dialogs (dialog). None changes a wire type.
+- The protocol requires host interface 9 ([host.md](host.md)); there is no separate host negotiation or fallback. Host interface 4 added the update status (getUpdates, listenUpdates) and the request to apply the pending package now (applyUpdate); host interface 5 added native module calls and events (modules, module, listenModules); host interface 6 added the app's own appearance (setColorScheme); host interface 7 added the app's key-value storage (storage) and the web globals, fetch among them; host interface 8 added an environment per window root (getEnvironment(root)); host interface 9 adds open and save dialogs (dialog), file access (files) and notifications (notifications, listenNotifications). None changes a wire type.
 - Startup has exactly one root, with its environment snapshot. Decoding `Startup` validates the snapshot against `roots`, so invalid initial samples fail startup.
 - `fonts` lists the font families the app declares, one per folder `assets/fonts/<Family>/` that holds a face file, whether or not its faces later load; it is `[]` when the app declares none. Each name is an ASCII letter, then ASCII letters, digits, `-` or `_`, at most `MAX_FONT_FAMILY_BYTES` (32) bytes, and never `system` or `monospace` in any case. Names compare case-sensitively. The list is sorted by bytes, holds no name twice and at most `MAX_FONT_FAMILIES` (32) names. Native builds it from names it has already checked; decoding a `Startup` (the serde mirror and the TypeScript schema) refuses a missing or `null` list, a name that breaks the grammar, an unsorted or repeated list and one over the cap. The bundle reads it as `__dekto.startup.fonts`, a frozen array. A style's `font_family` (v67) accepts exactly these names besides `"system"` and `"monospace"` ([Style values](#style-values)).
 
@@ -3686,25 +3686,35 @@ The native packager policy (`HostApiPolicy`, see
 [Policy, rates and errors](#policy-rates-and-errors)) has `file_drops=true` and
 `reveal_dropped_paths=false` by default. The first gates file-drop targets,
 styles and events; the second alone permits non-null paths. OTA bundles cannot
-change these grants. Only names and opaque handles reach JS by default; no size,
-kind or bytes are exposed. A native session holds at most 4096 live handles
-(`MAX_DROP_HANDLES`), evicting whole drops oldest-first.
+change these grants. Only names and opaque handles reach JS by default. A dropped
+file's bytes reach JS only when the bundle reads its handle through `Files` (host
+interface 9, [DLG-1](decisions/DLG-1.md)), read only, under the same `file_drops` grant;
+no size or kind is exposed. A native session holds at most 4096 live file handles
+(`MAX_FILE_HANDLES`; `MAX_DROP_HANDLES` is the same number), shared with picked files,
+save targets and folder listings, evicting whole groups (a drop, a pick, a save target, a
+listing) oldest-first ([Open and save dialogs and files](#open-and-save-dialogs-and-files)).
 
 ## Host services
 
 Alert, Clipboard and Linking are imperative host services, independent of Batch, Op,
-Event and tree revision. They emit no commit, batch, revision or node event. Every
-request names the sole native startup root as `root`. Native rejects a request with any
-other root, or when more than one native root exists. Window roots that `open_window`
-opened are not native roots: a request never names one, and an alert is a sheet on the
-main window ([Windows](#windows)). Exact-object/key policy follows batches. Undefined is
-never a request payload. No request IDs cross JS: native `AlertRequestId`,
-`ClipboardRequestId` and `LinkRequestId` tokens are monotonic, never wrap, and have
-distinct identity spaces, separate from each other and from node IDs. Each service
-family has one outstanding operation, including completion waiting for JS. The host
-functions, admission, slots, Promise scheduling and ordering against node events are in
-[host.md](host.md); the app-facing `Alert`, `Clipboard` and `Linking` APIs are in
-[host-apis.md](host-apis.md).
+Event and tree revision, and so are open and save dialogs, file access and notifications
+(host interface 9). They emit no commit, batch, revision or node event. Every Alert,
+Clipboard and Linking request names the sole native startup root as `root`. Native
+rejects such a request with any other root, or when more than one native root exists.
+Window roots that `open_window` opened are not native roots: those requests never name
+one, and an alert is a sheet on the main window ([Windows](#windows)). A dialog request
+names the startup root or a window root, and its panel is a sheet on the window that
+draws that root; a file call names a file handle and no root, and a notification call
+names neither ([host.md](host.md#notifications-host-interface-9)). Exact-object/key
+policy follows batches. Undefined is never a request payload. No request IDs cross JS:
+native `AlertRequestId`, `ClipboardRequestId`, `LinkRequestId` and `DialogRequestId`
+tokens are monotonic, never wrap, and have distinct identity spaces, separate from each
+other and from node IDs. The Alert, Clipboard, Linking and dialog families each have one
+outstanding operation, including completion waiting for JS; file access allows
+`MAX_FILE_CALLS` (8) calls in flight per session, and notifications have their own
+bound. The host functions, admission, slots, Promise scheduling and ordering against
+node events are in [host.md](host.md); the app-facing `Alert`, `Clipboard`, `Linking`,
+`Dialogs`, `Files` and `Notifications` APIs are in [host-apis.md](host-apis.md).
 
 ### Alert
 
@@ -3764,12 +3774,43 @@ The macOS adapter parses the exact checked string into the `NSURL` it dispatches
 rejects it with `invalid_argument` when Foundation reads its string, scheme, host or
 port differently, or finds credentials or a base URL.
 
+### Open and save dialogs and files
+
+The dialog service is `__dekto.dialog` and file access is `__dekto.files`, both since
+host interface 9 ([DLG-1](decisions/DLG-1.md)). A dialog request is exactly
+`{root,op:"open",files,folders,multiple,types,message?,buttonLabel?,writable}` or
+`{root,op:"save",defaultName?,types,message?,buttonLabel?}`. Open resolves the picks,
+`[{handle,name,kind:"file"|"directory",path}]` in the panel's order, save resolves
+`{handle,name,path}`, and both resolve null when the person cancels. A file call is
+exactly `{op:"read",handle,text:BOOLEAN}`, `{op:"write",handle,text:STRING}`,
+`{op:"write",handle,bytes:Uint8Array}` or `{op:"list",handle}`; a list resolves
+`{entries,total}` with entries shaped as picks. Handles are the [file drop](#file-drops)
+handles: one table per session, whose entries carry read, write and list rights by origin,
+and `path` is null unless native grants `reveal_picked_paths`.
+
+Types are file extensions of 1–32 ASCII bytes (`MAX_DIALOG_TYPE_BYTES`) matching
+`[A-Za-z0-9][A-Za-z0-9_+-]*`, at most 64 (`MAX_DIALOG_TYPES`). A message is at most 4096
+UTF-8 bytes (`MAX_DIALOG_MESSAGE_BYTES`), a button label 1–256 without CR, LF or NUL
+(`MAX_DIALOG_LABEL_BYTES`), a default name 1–255 without `/` or NUL and not starting with
+`.` (`MAX_DIALOG_NAME_BYTES`). A result holds at most 256 picks (`MAX_PICKED_FILES`) and
+262144 name and path bytes (`MAX_PICK_BYTES`). A read or write is at most 16 MiB
+(`MAX_FILE_READ_BYTES`, `MAX_FILE_WRITE_BYTES`), a listing admits at most 1024 entries
+(`MAX_LIST_ENTRIES`) while its `total` counts all, and a session has at most
+`MAX_FILE_CALLS` (8) file calls in flight and `MAX_FILE_HANDLES` (4096) live handles.
+These are `dekto_core::files` constants. The decoders and the runner's file worker are in
+[host.md](host.md#dialogs-host-interface-9) and [host.md](host.md#files-host-interface-9);
+the panels in [file dialog](gpui/components/file-dialog.md).
+
 ### Policy, rates and errors
 
 Native `HostApiPolicy` is launcher configuration, never a commit prop or a JS API. It
 defaults to read_clipboard=false, write_clipboard=true and HTTPS only; HTTP/mailto need
-explicit native grants. Its `file_drops` and `reveal_dropped_paths` grants are under
-[File drops](#file-drops). File/javascript/data/custom schemes are always denied.
+explicit native grants. Its `notifications` grant (default true,
+[NTF-1](decisions/NTF-1.md)) answers every notification call as outside a `.app` when
+false. Its `file_drops` and `reveal_dropped_paths` grants are under
+[File drops](#file-drops). `file_dialogs` (default true) permits open and save dialogs;
+`reveal_picked_paths` (default false) alone permits non-null paths in picks, save targets
+and listings. File/javascript/data/custom schemes are always denied.
 Syntactically valid denied can-open resolves false without OS probing; open rejects
 denied. Invalid syntax/type/size rejects. A missing backend rejects with unavailable;
 OS refusal rejects open_failed. Open success means OS acceptance, never page load.
@@ -3780,9 +3821,15 @@ rate_limited, not_ready, invalid_root, reentrant, stopped, window_closed, unavai
 permission_denied, submission, open_failed, token_exhausted and denied
 (`HostApiError::code`; meanings in [host-apis.md](host-apis.md)). Open and save dialogs
 and `Files` (host interface 9, [DLG-1](decisions/DLG-1.md)) add three: not_found (the
-file handle is unknown or evicted, or its file is gone), not_a_file (a read or write
-found a folder, symlink or special file, or a list found a file) and io_failed (any
-other OS error, never naming the path). Native module calls
+file handle is unknown or evicted, or its file or folder is gone), not_a_file (a read or
+write of a folder or special file, a write that found a symlink at the file's name, or a
+list of a file, or of a folder since replaced by a file or special file) and io_failed
+(any other OS error, or a lost native answer; its message names the OS error kind, for
+example `host API: io_failed (permission denied)`, never the path). Notifications (host
+interface 9, [NTF-1](decisions/NTF-1.md)) add two: not_allowed (a post while the person
+has not allowed notifications, or macOS refused this app) and notification_failed (macOS
+refused an allowed call for another reason, or native lost the call's reply). Native
+module calls
 (host interface 5) add no_module, module_failed (whose Error also carries the module's own
 code as `reason`) and module_crashed
 ([host.md](host.md#native-modules-host-interface-5)). Key-value storage adds
@@ -4031,6 +4078,9 @@ The other bounds are not `limit` resources. Each is specified in the section nam
 | `MAX_EDIT_REVISION`                                                                                                            | 2^53−1                                     | [Events](#events)                                                       |
 | `MAX_DROP_FILES`, `MAX_DROP_NAME_BYTES`, `MAX_DROP_PATH_BYTES`, `MAX_DROP_BYTES`, `MAX_DROP_HANDLES`                           | 256, 1024, 4096, 262144, 4096              | [File drops](#file-drops)                                               |
 | `MAX_ALERT_TITLE_BYTES`, `MAX_ALERT_MESSAGE_BYTES`, `MAX_ALERT_LABEL_BYTES`, `MAX_ALERT_PAYLOAD_BYTES`, `MAX_ALERT_BUTTONS`    | 4096, 16384, 256, 21248, 3                 | [Alert](#alert)                                                         |
+| `files::MAX_DIALOG_MESSAGE_BYTES`, `MAX_DIALOG_LABEL_BYTES`, `MAX_DIALOG_NAME_BYTES`, `MAX_DIALOG_TYPES`                       | 4096, 256, 255, 64                         | [Open and save dialogs and files](#open-and-save-dialogs-and-files)     |
+| `files::MAX_DIALOG_TYPE_BYTES`, `MAX_PICKED_FILES`, `MAX_PICK_BYTES`, `MAX_FILE_HANDLES`                                       | 32, 256, 262144, 4096                      | [Open and save dialogs and files](#open-and-save-dialogs-and-files)     |
+| `files::MAX_FILE_READ_BYTES`, `MAX_FILE_WRITE_BYTES`, `MAX_LIST_ENTRIES`, `MAX_FILE_CALLS`                                     | 16777216, 16777216, 1024, 8                | [Open and save dialogs and files](#open-and-save-dialogs-and-files)     |
 | `MAX_CLIPBOARD_BYTES`                                                                                                          | 1048576                                    | [Clipboard](#clipboard)                                                 |
 | `MAX_URL_BYTES`                                                                                                                | 8192                                       | [Linking](#linking)                                                     |
 | `HOST_API_QUERY_RATE`, `HOST_API_QUERY_BURST`, `HOST_API_OPEN_RATE`, `HOST_API_OPEN_BURST`, `MAX_SESSION_URL_OPENS`            | 10, 2, 1, 1, 60                            | [Policy, rates and errors](#policy-rates-and-errors)                    |
@@ -4137,7 +4187,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Every wire change increments the version and updates both mirrors, schema, spec and the fixtures it affects. The number itself is written by hand in `PROTOCOL_VERSION` (dekto-core's `lib.rs` and `protocol.ts`), in `packages/dekto/package.json` `dektoRunner.protocol`, in this document's title, version table and examples, and in the example manifest of [ota.md](ota.md); the two signed update package fixtures are written again with `DEKTO_UPDATE_GOLDENS=1` ([update fixtures](../fixtures/updates/README.md)). Tests read `PROTOCOL_VERSION`, and protocol fixtures leave the current version out for the loaders to fill in, so a bump edits neither ([Versions](../fixtures/protocol/README.md#versions)). No implicit negotiation/fallback.
 - Future data must preserve owned transport, native frame work and atomic commits.
 - Both peers compare versions at startup (see [Startup](#startup)), so a bundle and a host of different versions never run together. The **breaking** column therefore marks something narrower: a message that was valid at the previous version and is invalid now, or an existing field whose meaning changed. "No" means the version only added shapes.
-- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Versions 66 and 67 run with host interface 8, and version 67 then runs with host interface 9, which adds open and save dialogs; that is no wire change either. Version 68 runs with host interface 9.
+- Version 28 requires host interface 2 and version 31 requires host interface 3 ([host.md](host.md)); later versions keep 3, and version 54 runs with host interface 4, which adds the update status and the apply request, then with host interface 5, which adds native module calls, and then with host interface 6, which adds the app's own appearance (setColorScheme); none is a wire change. Versions 55 through 64 run with host interface 6, and version 64 then runs with host interface 7, which adds the app's key-value storage and the web globals, fetch among them; that is no wire change either. Version 65 runs with host interface 7, then with host interface 8, which adds an environment per window root; that is no wire change either. Versions 66 and 67 run with host interface 8, and version 67 then runs with host interface 9, which adds open and save dialogs, file access and notifications; that is no wire change either. Version 68 runs with host interface 9.
 - The base wire (ops, View, Text and Raw, Style, press interest and events) predates version 4; no record of versions 1 to 3 was kept.
 
 | version | adds                                                                                                                                                                                                                                     | breaking                                                                                      |

@@ -82,6 +82,10 @@ wait was dropped with the request. Then, with no controller borrow held:
   under the `reveal_picked_paths` grant. A choice of which nothing could be admitted
   completes `unavailable`.
 
+The grants a choice is admitted to are the session's own table, `dekto_gpui::Session::files`,
+which the runner makes per session and keeps a clone of for its file worker; the legacy
+`application::run_with_environment` path makes a fresh table.
+
 ## AppKit panels
 
 `file_dialog::macos::AppKitPanel` is the production `Panel` on macOS
@@ -110,7 +114,10 @@ each with a `// SAFETY:` proof. It then applies the request's settings, in order
 
 An empty `types` sets no filter. An extension the system does not know maps to a
 dynamic type (`dyn.…`), which still filters; were every extension to map to nil, the
-panel shows unfiltered rather than offering nothing to choose. Then it calls
+panel shows unfiltered rather than offering nothing to choose. Nothing is logged then:
+the `Panel` seam has no route to the session's diagnostics. A probe on macOS 27.2.1 found
+that an unknown extension maps to a non-nil dynamic type, so the nil case has not been
+seen. Then it calls
 `beginSheetModalForWindow:completionHandler:` on the window.
 
 The completion handler only posts the response code on a bounded channel; the
@@ -134,7 +141,11 @@ callback:
   dot-separated parts whose last part starts the middle one (`a.txt.txt`, `a.sql.s`)
   loses its last part. Dekto adds one condition: with `types`, the middle part must be
   one of them (ASCII case-insensitive), so `a.txtx.txt` under `["txt"]`, which the panel
-  produced on purpose, stays.
+  produced on purpose, stays. The rule has a cost: the stripped name is not the one the
+  panel asked "Replace?" about. A person who means `a.txt.txt` gets `a.txt`, and if
+  `a.txt` exists, the app's write replaces it without that question (GPUI has the same
+  risk). Whether macOS still doubles names with `allowedContentTypes` set has not been
+  checked; if it no longer does, the rule can go.
 
 The admission rules of [Answers](#answers) then apply to every path, which stays
 untrusted.
@@ -179,6 +190,22 @@ The AppKit panel's rules are plain functions in `file_dialog/macos.rs` (`open_se
 needs a window server and showing one a person, so neither runs in `pnpm check`; the
 on-screen checklist covers the sheet, the filter, the save name and quitting with a panel
 up.
+
+## Not verified on screen
+
+Nobody has yet run a panel on screen; the checklists are from the units that built the
+AppKit panel and the panels beside the main window. Not seen:
+
+- the sheet on the main window and on a window beside it, and the main window staying
+  usable while a panel is on another;
+- the filter greying files, an unknown extension's dynamic type included;
+- the extension AppKit adds to a bare save name, and whether names are still doubled;
+- `endSheet:returnCode:` ending a panel at quit, at a `dekto dev` reload with the panel on
+  a window beside the main one, and when a commit closes the panel's window, and the
+  completion handler firing for that teardown code;
+- AppKit disabling the close button of the panel's window;
+- a document package chosen when the request offers files and folders, which reads as a
+  folder if its URL ends in a slash.
 
 ## Invariants
 

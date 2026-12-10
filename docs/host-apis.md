@@ -23,6 +23,10 @@ icon's types, `StatusItemProps`, `StatusItemIcon`, `StatusMenuItem` and
 ([Menu bar icons](#menu-bar-icons)), and so are `NotificationContent`,
 `NotificationError`, `NotificationPermission` and `NotificationResponse`, beside
 `Notifications` and `useNotificationResponse` ([Notifications](#notifications)).
+`OpenOptions`, `SaveOptions` and `SaveTarget` sit beside `Dialogs` and `useDialogs`
+([Open and save dialogs](#open-and-save-dialogs)), and `FileHandle`, `PickedFile` and
+`FileListing` beside `Files` ([Files](#files)); `Dialogs` is also the type of
+`useDialogs()`'s result.
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -246,14 +250,16 @@ next launch.
 calendar open in the window they are rendered in. `useWindowTitle` there sets that
 window's title. `useMenuBar` declares the app's one menu bar wherever it is called,
 and a `StatusItem` is the app's wherever it renders ([Menu bar icons](#menu-bar-icons)).
+`useDialogs()` shows its open and save panels on the window it is called in
+([Open and save dialogs](#which-window-a-dialog-shows-on)).
 Each window keeps its own focus: when the person switches windows, the focused field
 of the window left behind keeps focus and gets no blur. Put an error boundary inside
 each `Window`: a render error no boundary catches stops the whole app, every window
 included.
 
 **Main window only.** The menu bar, `Alert.alert` (a sheet on the main window),
-`Dimensions.get("window")` and `Dimensions.addEventListener` describe or use the main
-window wherever they are called.
+`Dialogs` (whose panels are sheets on the main window), `Dimensions.get("window")` and
+`Dimensions.addEventListener` describe or use the main window wherever they are called.
 
 **Limits.** These throw at render, for the nearest error boundary:
 
@@ -733,6 +739,329 @@ A refused call changes nothing. `Storage` throws, and `AsyncStorage` rejects wit
 - `reentrant` or `stopped`, host states a running app does not meet;
 - `unavailable`: the runner is older than host interface 7, so it has no storage.
 
+## Open and save dialogs
+
+```tsx
+import { useState } from "react";
+import {
+  type FileHandle,
+  Files,
+  TextInput,
+  useDialogs,
+  useMenuBar,
+} from "dekto";
+
+function Editor() {
+  const dialogs = useDialogs();
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<FileHandle | null>(null);
+
+  async function open() {
+    const picked = await dialogs.open({ types: ["txt", "md"], writable: true });
+    const first = picked?.[0];
+    if (!first) return; // cancelled
+    setText(await Files.readText(first.handle));
+    setFile(first.handle);
+  }
+
+  async function save(saveAs: boolean) {
+    let target = saveAs ? null : file;
+    if (target === null) {
+      const chosen = await dialogs.save({
+        defaultName: "Untitled.txt",
+        types: ["txt"],
+      });
+      if (!chosen) return;
+      target = chosen.handle;
+      setFile(target);
+    }
+    await Files.writeText(target, text);
+  }
+
+  useMenuBar({
+    menus: [
+      {
+        label: "File",
+        items: [
+          { label: "Open…", shortcut: "cmd+o", onSelect: open },
+          { label: "Save", shortcut: "cmd+s", onSelect: () => save(false) },
+          {
+            label: "Save As…",
+            shortcut: "cmd+shift+s",
+            onSelect: () => save(true),
+          },
+        ],
+      },
+      "edit",
+      "window",
+    ],
+  });
+  return <TextInput multiline value={text} onChangeText={setText} />;
+}
+```
+
+`useDialogs()` returns the dialogs of the window the calling component renders in, and
+`Dialogs` those of the main window (both need host interface 9). `open` shows the macOS
+Open panel and `save` the Save panel, as a sheet on that window. A result is a handle and
+a name, never a path, and the app reads and writes it with [Files](#files). An app that
+imports none of `Dialogs`, `useDialogs` and `Files` pays nothing for them in its bundle.
+
+| Call                                                     | What it does                                                                                                                                                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open(options?): Promise<readonly PickedFile[] \| null>` | Shows the Open panel. Resolves what the person chose, in the panel's order (one entry unless `multiple`, at most 256), or `null` when they cancel (Cancel or Escape).                     |
+| `save(options?): Promise<SaveTarget \| null>`            | Shows the Save panel. Resolves where to save, or `null` when they cancel. It writes nothing: the file changes only when the app writes the target with `Files.writeText` or `writeBytes`. |
+
+`OpenOptions`, every field optional:
+
+| Option        | Default | Meaning                                                                                                                              |
+| ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `files`       | `true`  | Files can be chosen. `files` and `folders` cannot both be false.                                                                     |
+| `folders`     | `false` | Folders can be chosen; `Files.list` lists a chosen folder.                                                                           |
+| `multiple`    | `false` | Several can be chosen at once.                                                                                                       |
+| `types`       | `[]`    | File extensions that can be chosen, such as `["png", "jpg"]` ([below](#how-dialog-types-are-spelled)). Empty: any file.              |
+| `message`     | none    | Text above the file list, at most 4,096 UTF-8 bytes.                                                                                 |
+| `buttonLabel` | none    | The default button's label, such as `"Import"`: 1 to 256 bytes, no line break.                                                       |
+| `writable`    | `false` | Also lets `Files.writeText` and `writeBytes` replace the chosen files, and the files of a chosen folder. The panel does not show it. |
+
+`SaveOptions`, every field optional:
+
+| Option                   | Meaning                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `defaultName`            | The name filled in, such as `"Untitled.txt"`: 1 to 255 bytes, without `/` or NUL, not starting with `.`.                                         |
+| `types`                  | Extensions the saved name may have. The panel adds the first to a name typed without one, and the person cannot choose another. Empty: any name. |
+| `message`, `buttonLabel` | As for `open`.                                                                                                                                   |
+
+A `PickedFile` is `{ handle, name, kind, path }`: `handle` is a `FileHandle`, `name` the
+basename (invalid UTF-8 in it shows as U+FFFD), `kind` `"file"` or `"directory"`. A
+`SaveTarget` is `{ handle, name, path }`. `path` is always `null` in this version: only
+the native `reveal_picked_paths` grant fills it, and no runner sets it
+([Native packager policy](#native-packager-policy)). An alias the person chooses opens its
+target, as in Finder, and a document package chosen as a file stays a file.
+
+The options object is read once, and a field whose value is `undefined` counts as absent.
+An option the dialog does not take (a typo, a symbol or non-enumerable key, `multiple` on
+`save`) rejects `invalid_argument` before anything is shown; so do options that are not an
+object.
+
+### How dialog types are spelled
+
+`types` holds file extensions, not Uniform Type Identifiers: `"png"`, not `"public.png"`.
+Each is 1 to 32 ASCII letters, digits, `_`, `+` and `-`, starting with a letter or a
+digit, and matching ignores case; at most 64. A type written with its dot is refused with
+the fix in its message: `Dialogs.open: write "png", not ".png"`. macOS maps an extension it
+does not know, such as `"myformat"`, to a type of its own, which is expected to filter as
+well (not yet checked on screen).
+
+### Which window a dialog shows on
+
+- `useDialogs()` inside a `<Window>` shows its panels on that window, and outside any
+  `<Window>` on the main window, where it returns the `Dialogs` object itself. The object
+  is the same for every component of a window and across renders, so it is safe in effect
+  dependency lists.
+- `Dialogs` shows its panels on the main window, wherever it is called, code outside
+  components included.
+- A `<Window>` has no native window before the commit that opens it, so its dialogs called
+  from its first render reject `invalid_root` ("Dialogs: the window is not open yet; call
+  from an event"). Call them from an event handler or an effect; the layout and passive
+  effects of the window's content already find it open.
+- A request reaches native only after every commit the app made before it.
+- If the window closes while its panel is up, because the app unmounts the `<Window>` or
+  quits, the panel ends and the call rejects `window_closed`. The person cannot close a
+  window while its panel is up.
+- A `dekto dev` reload or an applied update ends a panel that is up; the session that
+  asked never gets an answer.
+
+### One dialog at a time
+
+- One `open` or `save` per session at a time, from the call until JS takes its result. A
+  second call meanwhile rejects `busy`; there is no queue.
+- An alert, the About box and a panel exclude each other: while an alert or About is up a
+  dialog rejects `busy`, and while a panel is up an alert is refused `submission` and
+  About does nothing.
+- While a panel is up, the Edit menu items and Close Window are withdrawn in every window
+  of the app.
+- A `Sheet` or `Modal` does not block a panel: macOS draws the panel above the window's
+  content.
+- There is no rate limit: each panel waits for the person to dismiss it.
+
+### Save names on macOS 15 and later
+
+macOS 15's Save panel sometimes doubles a name's extension, so `notes.txt` comes back as
+`notes.txt.txt` (Zed issue 16969). On macOS 15 and later Dekto applies GPUI's workaround: a
+name of exactly three dot-separated parts whose last part starts the middle one
+(`notes.txt.txt`, `query.sql.s`) loses its last part. With `types`, it does so only when
+the middle part is one of them, so the name keeps an allowed extension. The cost is
+real: a person who means `notes.txt.txt` gets `notes.txt`, and if `notes.txt` exists, the
+app's write replaces it although the panel asked "Replace?" about `notes.txt.txt`, if it
+asked at all. Whether current macOS versions still double names has not been checked.
+
+### Dialog errors
+
+Every refusal is a rejection, never a synchronous throw, with an `Error` whose own
+enumerable `code` is ([Concurrency, rates and errors](#concurrency-rates-and-errors)):
+
+- `invalid_argument` (a `TypeError` when the facade refuses it): options that are not an
+  object, an unknown option, a type written with its dot, `files` and `folders` both false,
+  a value of the wrong type, or a character a field does not allow;
+- `too_large`: a text over its limit above, more than 64 types, or a type over 32 bytes;
+- `busy`: another dialog of this session, an alert or the About box is up;
+- `invalid_root`: a `<Window>`'s dialogs before the window opened, or `Dialogs` with no
+  startup window;
+- `window_closed`: the window closed, or the app quit, while the panel was up, or the
+  window was already closed;
+- `permission_denied`: the native launcher turned the `file_dialogs` grant off;
+- `unavailable`: the runner is older than host interface 9, the platform shows no panels
+  (any but macOS), or macOS gave no panel or a choice the session cannot hold;
+- `stopped`, `not_ready`, `reentrant`, `token_exhausted` and `submission`: host states a
+  running app does not meet.
+
+**Not verified.** Nobody has yet watched a panel on screen. Dekto's side is tested: the
+requests and their checks, the order against commits, the one-sheet rule, a window
+closing, a reload and a quit with a panel up, and the panel settings as plain functions.
+What macOS does is expected, not checked: the sheet on the right window, the filter
+greying files (an unknown extension's included), the extension added to a bare save name,
+whether names are still doubled, and the sheet ending when its window closes, the app
+reloads or it quits.
+
+## Files
+
+```ts
+import { Files } from "dekto";
+
+const text = await Files.readText(picked.handle);
+await Files.writeText(target.handle, text.toUpperCase());
+const { entries, total } = await Files.list(folder.handle);
+```
+
+`Files` reads and replaces the files that handles name, and lists the folders they name
+(needs host interface 9). A handle comes from `Dialogs.open`, `Dialogs.save`, a file drop
+(`onFileDrop`'s `files[i].handle`) or `Files.list`. All of them have the type
+`FileHandle`, which a plain number does not type-check as, and `Image source={{ dropped:
+handle }}` shows any of them that can be read: a picked or listed image as well as a
+dropped one.
+
+| Call                                       | What it does                                                                                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `readText(handle): Promise<string>`        | The whole file, decoded as strict UTF-8. Bytes that are not UTF-8 reject `invalid_utf8`; a byte order mark stays as U+FEFF; line ends are kept. |
+| `readBytes(handle): Promise<Uint8Array>`   | The whole file's bytes.                                                                                                                         |
+| `writeText(handle, text): Promise<void>`   | Replaces the whole file with `text` as UTF-8 ([writing](#writing-a-file)).                                                                      |
+| `writeBytes(handle, bytes): Promise<void>` | Replaces the whole file with `bytes`, copied when the call is made, so a later change to the array does not reach the file.                     |
+| `list(handle): Promise<FileListing>`       | One level of a folder ([listing](#listing-a-folder)).                                                                                           |
+
+Each call runs on a worker thread of the runner, never on the JS or main thread, so
+neither the window nor the app's JavaScript waits on the disk.
+
+### Handles and rights
+
+A handle carries the rights its origin gives:
+
+| Where it came from       | Rights                                                 |
+| ------------------------ | ------------------------------------------------------ |
+| A dropped file           | read                                                   |
+| `Dialogs.open`, a file   | read, and write when the request said `writable: true` |
+| `Dialogs.open`, a folder | list                                                   |
+| `Files.list`, a file     | read, and write when the folder was picked writable    |
+| `Files.list`, a folder   | list; its own entries write when the first folder did  |
+| `Dialogs.save`           | write, and read once a write to it succeeded           |
+
+A call the handle's rights do not allow rejects `permission_denied`: reading a save target
+before writing it, writing a dropped file or a pick made without `writable`, listing a save
+target. Reading or writing a folder, or listing a file, rejects `not_a_file`; so does
+listing a dropped folder, since a drop gives a read right only. An unknown handle, or one
+that is gone, rejects `not_found`.
+
+Handles last as long as the session that issued them. A `dekto dev` reload, an applied
+update or the error screen's restart starts with none, and nothing carries over to the
+next launch. A session holds at most 4,096 handles, shared by drops, picks, save targets
+and listings; past that, the oldest groups go whole (one drop, one pick, one save target,
+one listing), and their handles reject `not_found`. A handle number is never reused within
+a session.
+
+### Reading a file
+
+A read takes the whole file, at most 16 MiB (16,777,216 bytes). A larger file rejects
+`too_large` before anything is read, and so does one that grows past it during the read.
+A handle that names a symlink reads the file it points to at the time of the call; a
+folder, a FIFO, a socket or a device rejects `not_a_file`, and a file that is gone
+`not_found`.
+
+### Writing a file
+
+A write replaces the whole file atomically: the bytes go to a hidden temporary beside it,
+`.<name>.dekto-<16 hex digits>`, which is flushed to storage and renamed over the name, and
+then the folder is flushed. Another program reading the file sees the old content or the
+new, never a mix. A failed write leaves the old file as it was and removes the temporary.
+If the app is killed mid-write, the temporary can stay beside the file; it is safe to
+delete.
+
+The replaced file keeps its permission bits (read, write and execute for owner, group and
+others). It does not keep set-user-ID, set-group-ID or sticky bits, its owner (the file
+becomes the app user's), extended attributes (Finder tags, quarantine) or ACLs. A hard
+link to the old file keeps the old content. A new file gets the usual mode, 0o666 less the
+umask.
+
+The old file's own read-only flag does not stop a write: only the folder's permission
+counts, as for any app that saves by renaming. A file whose name is longer than 231 bytes
+gets a temporary whose name part is cut short so it fits the 255-byte name limit.
+
+- A write never follows the file's own name. If a folder, a symlink, a FIFO, a socket or a
+  device is at the name, the write rejects `not_a_file` before anything is written. That
+  holds for a writable pick too: a picked symlink reads, but writing it rejects
+  `not_a_file`.
+- A write is at most 16 MiB; `writeText` counts the text's UTF-8 bytes, and text with a
+  lone surrogate rejects `invalid_argument`.
+- A write whose folder is gone rejects `not_found`. A file whose name is not valid UTF-8
+  can be read but not written: it rejects `io_failed`.
+- If flushing the folder fails after the rename, the write rejects `io_failed`, but the
+  file already holds the new bytes, and a save target becomes readable anyway.
+- At quit, a write still running gets at most 1 s; after that the process ends without it,
+  the file keeps its old content and the temporary can stay.
+
+### Listing a folder
+
+`Files.list` resolves `{ entries, total }`, a `FileListing`. It is one level of the folder,
+with no recursion: `entries` holds at most 1,024 (`PickedFile`s, each with a new handle),
+those whose names come first in byte order (UTF-8 bytes, so `"B"` before `"a"` before
+`"é"`, and `.hidden` first), in that order. `total` counts every regular file and folder
+in it, so `total > entries.length` means the listing was cut.
+
+- Hidden (dot) entries are included. Symlinks and special files (FIFOs, sockets, devices)
+  are left out and not counted, even a symlink to a file inside the folder.
+- A listed file reads and a listed folder lists, and both write when the picked folder was
+  `writable: true`, at every level.
+- A listing's handles are one group of the session's 4,096. Listing the same folder again
+  makes new handles each time, and a listing can evict the oldest groups, the listed
+  folder's own pick included: after a pick, the fourth listing of 1,024 entries evicts it,
+  and listing it again rejects `not_found`.
+- A picked symlink to a folder lists the folder it points to.
+- A save target rejects `permission_denied`; a file, or a folder since replaced by a file
+  or a special file, `not_a_file`; a folder that is gone `not_found`; an unreadable folder
+  `io_failed (permission denied)`.
+
+### File errors
+
+Every `Files` method returns a Promise and never throws synchronously; each refusal
+rejects with an `Error` whose own enumerable `code` is
+([Concurrency, rates and errors](#concurrency-rates-and-errors)):
+
+- `not_found`, `not_a_file`, `permission_denied`, `too_large` and `invalid_utf8`: above.
+  `permission_denied` comes only from the handle's rights;
+- `io_failed`: any other OS error, such as a disk that is full or a folder the app user
+  cannot read. The message names the error's kind, for example `host API: io_failed (no
+  storage space)`, never the path. It also covers a native answer that was lost;
+- `busy`: 8 calls of this session are in flight (a call is in flight until JS takes its
+  result);
+- `invalid_argument`: a handle that is not a whole number from 1 to 2^32 - 1, text with a
+  lone surrogate, or bytes that are not a `Uint8Array`;
+- `unavailable`: the runner is older than host interface 9, or has no file access on this
+  platform;
+- `stopped`: the session stopped, was replaced, or the app is quitting;
+- `not_ready`, `reentrant` and `token_exhausted`: host states a running app does not meet.
+
+**Not verified.** The file work is tested against real files in temporary folders, and the
+rights, limits and errors above with it. A pick reaches `Files` only through a real panel,
+and nobody has yet run one on screen.
+
 ## Notifications
 
 ```tsx
@@ -1062,7 +1391,8 @@ and then uses its server defaults for retries and for how long unused data is ke
 Call services from handlers or effects, never during render; a `Storage` read is the
 one exception ([Storage](#storage)). All four async facades turn ordinary synchronous
 host admission throws into Promise rejections, and so do a native module's `call`,
-every `AsyncStorage` function, every `Notifications` method and `fetch`. Catch errors and use their stable own
+every `AsyncStorage` function, every `Notifications`, `Dialogs` and `Files` method and
+`fetch`. Catch errors and use their stable own
 enumerable `code`, rather than matching message text:
 
 ```ts
@@ -1087,40 +1417,43 @@ consume no rate tokens; admitted failures do. A granted clipboard read consumes 
 token even though the reader remains unavailable. Sequential awaits can still hit
 `rate_limited`; JS timers cannot refill native buckets.
 
-| Code                                                               | Meaning                                                                                                                                                                                               |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_argument`                                                 | Wrong type, malformed text/URL, or invalid facade argument.                                                                                                                                           |
-| `too_large`                                                        | Text, URL, a request or a response exceeds its limit.                                                                                                                                                 |
-| `invalid_utf8`                                                     | Native text is not valid UTF-8; reserved for a bounded reader, currently unavailable.                                                                                                                 |
-| `busy`                                                             | This service family's outstanding slot is occupied; for a native module, its queue is full or 256 calls are in flight; for Notifications, 8 calls are in flight; for `fetch`, see [Errors](#errors).  |
-| `rate_limited`                                                     | Native rate bucket or the session open cap is exhausted.                                                                                                                                              |
-| `not_ready`                                                        | The runtime has not acknowledged the protocol.                                                                                                                                                        |
-| `invalid_root`                                                     | There is no sole matching startup window.                                                                                                                                                             |
-| `reentrant`                                                        | Admission was attempted during another decode/admission.                                                                                                                                              |
-| `stopped`                                                          | The runtime session has stopped.                                                                                                                                                                      |
-| `window_closed`                                                    | The owning window closed while JS was still active.                                                                                                                                                   |
-| `unavailable`                                                      | Backend/feature is unsupported, including clipboard reads after a grant, screen dimensions, Storage on a runner built without it, notifications outside a `.app`, and `fetch` without an HTTP client. |
-| `permission_denied`                                                | Native policy denies explicit clipboard access.                                                                                                                                                       |
-| `submission`                                                       | The bounded native command queue refused submission.                                                                                                                                                  |
-| `open_failed`                                                      | The OS refused URL opening.                                                                                                                                                                           |
-| `token_exhausted`                                                  | Native request identities cannot advance safely in this session.                                                                                                                                      |
-| `denied`                                                           | Native URL policy forbids the requested open, or the URL `fetch` asked for.                                                                                                                           |
-| `no_module`                                                        | The runner has no native module of that name, or the module no function of that name.                                                                                                                 |
-| `module_failed`                                                    | The native module returned its own error; `error.reason` is the module's code.                                                                                                                        |
-| `module_crashed`                                                   | The native module panicked in this call or an earlier one, or lost the call's reply.                                                                                                                  |
-| `storage_full`                                                     | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                                                                                          |
-| `not_allowed`                                                      | A notification post while the person has not allowed notifications, or macOS refused this app.                                                                                                        |
-| `notification_failed`                                              | macOS refused an allowed notification call for another reason, or native lost the call's reply.                                                                                                       |
-| `timeout`, `connect`, `tls`, `certificate`, `protocol`, `redirect` | A `fetch` failed on the network ([Errors](#errors)).                                                                                                                                                  |
-| `crashed`                                                          | The runner's HTTP client lost a `fetch` request.                                                                                                                                                      |
-| `unsupported`                                                      | `blob()` or `formData()` on a `Request` or `Response`.                                                                                                                                                |
+| Code                                                               | Meaning                                                                                                                                                                                              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_argument`                                                 | Wrong type, malformed text/URL, or invalid facade argument.                                                                                                                                          |
+| `too_large`                                                        | Text, URL, a request, a response or a file exceeds its limit.                                                                                                                                        |
+| `invalid_utf8`                                                     | `Files.readText` read bytes that are not valid UTF-8.                                                                                                                                                |
+| `busy`                                                             | The family's slot is taken; a native module's queue is full or has 256 calls in flight; 8 Notifications or `Files` calls are in flight; a dialog met a sheet; `fetch`: [Errors](#errors).            |
+| `rate_limited`                                                     | Native rate bucket or the session open cap is exhausted.                                                                                                                                             |
+| `not_ready`                                                        | The runtime has not acknowledged the protocol.                                                                                                                                                       |
+| `invalid_root`                                                     | There is no sole matching startup window, or a `<Window>`'s dialogs were called before it opened.                                                                                                    |
+| `reentrant`                                                        | Admission was attempted during another decode/admission.                                                                                                                                             |
+| `stopped`                                                          | The runtime session has stopped.                                                                                                                                                                     |
+| `window_closed`                                                    | The owning window closed while JS was still active, or while its dialog was up.                                                                                                                      |
+| `unavailable`                                                      | Backend/feature is unsupported: clipboard reads after a grant, screen dimensions, Storage, dialogs or `Files` on a runner without them, notifications outside a `.app`, `fetch` with no HTTP client. |
+| `permission_denied`                                                | Native policy denies explicit clipboard access or file dialogs, or a file handle lacks the right the call needs.                                                                                     |
+| `submission`                                                       | The bounded native command queue refused submission.                                                                                                                                                 |
+| `open_failed`                                                      | The OS refused URL opening.                                                                                                                                                                          |
+| `token_exhausted`                                                  | Native request identities cannot advance safely in this session.                                                                                                                                     |
+| `denied`                                                           | Native URL policy forbids the requested open, or the URL `fetch` asked for.                                                                                                                          |
+| `no_module`                                                        | The runner has no native module of that name, or the module no function of that name.                                                                                                                |
+| `module_failed`                                                    | The native module returned its own error; `error.reason` is the module's code.                                                                                                                       |
+| `module_crashed`                                                   | The native module panicked in this call or an earlier one, or lost the call's reply.                                                                                                                 |
+| `storage_full`                                                     | The call would take the app's key-value store past 8 MiB or 65,536 keys; none of it applied.                                                                                                         |
+| `not_allowed`                                                      | A notification post while the person has not allowed notifications, or macOS refused this app.                                                                                                       |
+| `notification_failed`                                              | macOS refused an allowed notification call for another reason, or native lost the call's reply.                                                                                                      |
+| `not_found`                                                        | A file handle is unknown or evicted, or its file or folder is gone.                                                                                                                                  |
+| `not_a_file`                                                       | A file call met a folder or special file to read or write, a symlink at a written name, or a file to list.                                                                                           |
+| `io_failed`                                                        | Any other OS error during file access, or a lost native answer; the message names the error kind, never the path.                                                                                    |
+| `timeout`, `connect`, `tls`, `certificate`, `protocol`, `redirect` | A `fetch` failed on the network ([Errors](#errors)).                                                                                                                                                 |
+| `crashed`                                                          | The runner's HTTP client lost a `fetch` request.                                                                                                                                                     |
+| `unsupported`                                                      | `blob()` or `formData()` on a `Request` or `Response`.                                                                                                                                               |
 
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
 results without running JS; a catch does not revive a stopped runtime.
 
 An uncaught rejection of Clipboard, Linking, `Alert.show`, a native module's `call`,
-`Notifications` or `fetch` is reported with its message and stack and the app goes on. So is a throw inside a promise
+`Notifications`, `Dialogs`, `Files` or `fetch` is reported with its message and stack and the app goes on. So is a throw inside a promise
 callback (`.then`, an `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
@@ -1139,6 +1472,8 @@ The native launcher controls `dekto_gpui::Options::host_api_policy`, a
 (false), `allow_mailto` (false) and `notifications` (true). With `notifications` false,
 every notification call answers as outside a `.app`, before the notification centre is
 touched; it is on by default because the person's own macOS prompt gates every post.
+With `file_dialogs` false, every open and save dialog rejects `permission_denied` before
+any panel; `reveal_picked_paths` alone fills `path` in picks, save targets and listings.
 The stock runner and `dekto_runner::main` use these defaults: no package.json or
 launch.json key sets a grant yet. A launcher can deny writes and HTTPS too. A read grant does not enable
 the unavailable reader. This is native configuration, never a commit prop or a JS

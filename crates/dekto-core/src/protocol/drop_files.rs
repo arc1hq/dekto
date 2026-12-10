@@ -23,9 +23,9 @@ pub const MAX_DROP_PATH_BYTES: usize = 4096;
 /// Maximum combined basename and path bytes per event.
 pub const MAX_DROP_BYTES: usize = 256 * 1024;
 /// Maximum live native file handles per session: the drop docs' name for
-/// [`crate::files::MAX_FILE_HANDLES`], which drops now share with picks and listings and
-/// which a compile-time assertion keeps equal.
-pub const MAX_DROP_HANDLES: usize = 4096;
+/// [`crate::files::MAX_FILE_HANDLES`], which drops share with picks, save targets and
+/// listings.
+pub const MAX_DROP_HANDLES: usize = crate::files::MAX_FILE_HANDLES;
 
 /// Nonzero opaque dropped-file identity, distinct from node and request identities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

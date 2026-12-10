@@ -6,7 +6,8 @@ overlay and builds the payload; JS gets one `drop_files` event per drop and no m
 events. Session: `dekto_gpui::retained::drag` (`FileDrag`, `file_drag_moved`,
 `end_file_drag`). Payload: `dekto_gpui::dropped_files` (`DropPayload::payload`,
 `finish_file_drop`). Handles: `dekto_core::files::Grants` (`admit_drop`), the table
-drops share with picked files ([DLG-1](../../decisions/DLG-1.md)). Caps:
+drops share with picked files ([DLG-1](../../decisions/DLG-1.md)), which the session
+brings as `dekto_gpui::Session::files`. Caps:
 `dekto_core::protocol` (`MAX_DROP_*`).
 
 ## Session
@@ -56,18 +57,26 @@ authority memory. Paths are null unless the packager grants `reveal_dropped_path
 ## Handles and images
 
 Each entry carries an opaque handle with the read right. A window session keeps at most
-`MAX_FILE_HANDLES` (4,096; `MAX_DROP_HANDLES` is the same number) across drops and
-picked files and evicts whole groups, oldest first. Handles only increase and are never
-reused; u32 exhaustion stops admission.
+`MAX_FILE_HANDLES` (4,096; `MAX_DROP_HANDLES` is the same number) across drops, picked
+files, save targets and folder listings and evicts whole groups, oldest first. Handles
+only increase and are never reused; u32 exhaustion stops admission.
 
-`Image` takes `source={{ dropped: file.handle }}`. The handle needs the read right: an
-unknown or evicted one fails `not_found`, one without read fails `denied`. Only the
+The bundle reads a dropped file with `Files.readText` or `Files.readBytes`
+([host APIs](../../host-apis.md#files)), read only, under the same `file_drops` grant: the
+runner's file worker resolves the handle in the same table, follows a symlink to its
+target and reads at most 16 MiB. A drop gives no write or list right, so writing a dropped
+file rejects `permission_denied`, and reading or listing a dropped folder `not_a_file`.
+
+`Image` takes `source={{ dropped: file.handle }}`, and the same key takes any file handle:
+a pick from an open panel, a save target once written, or a listed entry. The handle
+needs the read right: an unknown or evicted one fails `not_found`, one without read fails
+`denied`. Only the
 background image worker resolves the path: it grants the canonical parent and uses the bounded,
 descriptor-relative regular-file PNG/JPEG loader. Unknown or evicted handles report the
 sanitized `not_found` error. Cache admission checks membership without resolving, so a
 request cannot reuse an evicted handle or cache a failure for an unissued one or for a
 handle that may not be read yet. Eviction
-keeps already decoded pixels. There is no JS file reader or host function.
+keeps already decoded pixels.
 
 ## Invariants
 

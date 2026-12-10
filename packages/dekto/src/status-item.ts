@@ -57,7 +57,10 @@ export interface StatusItemProps {
   title?: string;
   /** The text shown on hover; repaired and cut to 256 UTF-8 bytes. */
   tooltip?: string;
-  /** What VoiceOver reads; defaults to the title, else the app's name. */
+  /**
+   * What VoiceOver reads. Without it, VoiceOver reads what macOS makes of the item, such
+   * as its title.
+   */
   accessibilityLabel?: string;
   /** The menu a click opens; without one the item is an indicator. */
   menu?: readonly StatusMenuItem[];

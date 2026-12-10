@@ -54,16 +54,25 @@ has nothing for status items, so native has to build them itself.
   keyboard shortcuts. A violation is the apply error `status_items` with one of `count`,
   `depth`, `label`, `label_budget`, `text`, `symbol`, `path`, `content` or
   `duplicate_item`.
+
+  The live decoder and the TypeScript schema refuse every one of these at decode, as
+  both do for `menu_bar`. The live decoder checks each rule as it meets the value, in
+  `StatusItems::validate`'s order, so its decode error names the reason apply would give,
+  at the value that breaks it. Core's serde decoder, the test oracle, leaves the text,
+  grammar and cross-list rules to `validate`, so the shared protocol fixtures cannot hold
+  those cases: each language's unit tests cover them.
 - **Its own types.** dekto-core's status menu is not the menu bar's `MenuItem`: it has no
   shortcuts, its roles are `open` and `quit` rather than the menu bar's, and only it has
   `activates`. The two share the token type, the separator, the label rule, the depth
   limit and the label limit.
 - **Native items belong to the process, not to a session.** A `dekto dev` reload or an
-  applied update keeps the items on screen, inert, until the new session's first commit
-  declares its own list; native then updates the same items in place, so nothing
-  flickers and a ⌘-dragged position is kept. Items the new session does not declare are
-  removed then. When the app stops because of an error, each item keeps its icon and its
-  menu becomes the stop notice line, "Open _App_" and "Quit _App_".
+  applied update keeps the items on screen, inert, until the new session's first applied
+  batch, whether or not it changes the declaration; native then shows that session's
+  declaration on the same items, in place, so nothing flickers and Dekto does not move
+  them. Items the new session does not declare are removed then, so a batch that leaves
+  the list empty removes them all. When the app stops because of an error, each item
+  keeps its icon and its menu becomes the stop notice line, "Open _App_" and "Quit
+  _App_".
 - **Native applies changes at most every 100 ms**, so a title can tick like a clock.
   Only the latest declaration is applied.
 - **`activates`.** Opening a `<Window>` does not activate the app, and a status menu is
@@ -77,7 +86,10 @@ has nothing for status items, so native has to build them itself.
   width from the aspect ratio, at most 4:1. A PNG is a template, drawn in the menu bar's
   own ink, unless `template: false`. Native builds the image from pixels dekto-assets has
   already checked, never from the file's bytes. An unknown symbol or a bad PNG is a
-  reported warning, not an error: the item shows its title, or the app's name.
+  reported warning, not an error: the item shows its title, or the app's name. A sync
+  waits at most 250 ms for the icon loads it started, so an item does not show its text
+  first unless the file is slow. A session reports at most 16 failing icon sources, each
+  once.
 - **No packager grant.** Any app may show status items, as it may declare a menu bar or
   open windows. A bundle can show at most four items with at most 256 entries, change
   them ten times a second, and activate the app only when the person picks a command
@@ -136,6 +148,10 @@ has nothing for status items, so native has to build them itself.
   `StatusRole`, `Op::StatusItems`, `Reason::StatusItems`, `ChangeSet::status_items` and
   `Tree::status_items`. Validation is one iterative walk, linear in the entries.
 - An app without `<StatusItem>` sends the same bytes as before.
+- The JS side is one module, `status-item.ts`, installed into the main root's
+  declarations through an `extend` hook the first time a `<StatusItem>` renders, so an
+  app that never imports it ships none of it (`minimalApp` +39 B for the hook and the
+  fatal-message row; `statusItem` 1223 B gzip at tray-2).
 - dekto-gpui gains one more module allowed `unsafe_code`, for the AppKit status item,
   menu target and image building. All AppKit calls stay in dekto-gpui, on the main
   thread.
