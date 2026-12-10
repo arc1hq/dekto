@@ -3,13 +3,13 @@ import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   Batch,
   EnvironmentSnapshot,
-  Op,
 } from "../../../packages/dekto/src/protocol.js";
 import { startupEnvironment } from "../../../packages/dekto/src/realm.test-helper.js";
 import {
   compileGallery,
   createGalleryRealm,
   typed,
+  windowOps,
 } from "./gallery.test-helper.js";
 
 // Card 45 opens real `<Window>`s from the production gallery bundle, so these tests see
@@ -160,15 +160,6 @@ function pressTargetAbove(
     node = parent.get(node);
   }
   throw new Error(`No press target above ${text}`);
-}
-
-/** The `open_window` and `close_window` ops of `batches`, in order. */
-function windowOps(...batches: (Batch | undefined)[]): Op[] {
-  return batches.flatMap((batch) =>
-    (batch?.ops ?? []).filter(
-      (op) => op.op === "open_window" || op.op === "close_window",
-    ),
-  );
 }
 
 /** The `window` declaration `batch` sends for `root`, if any. */

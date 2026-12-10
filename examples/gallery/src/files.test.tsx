@@ -10,9 +10,11 @@ import {
   compileGallery,
   createGalleryRealm,
   creates,
+  expectQuiet,
   galleryCard,
   pressCardButton,
   settleGallery,
+  windowOps,
 } from "./gallery.test-helper.js";
 
 // Card 49 drives the production `Dialogs`, `useDialogs` and `Files` facades; native is
@@ -120,8 +122,6 @@ async function gallery(options: HostOptions = {}) {
   };
 }
 
-type Gallery = Awaited<ReturnType<typeof gallery>>;
-
 /** The card's lines before anything was asked. */
 const NOTHING_YET = [
   "Text file: none",
@@ -152,26 +152,12 @@ function imageHandles(batches: readonly Batch[]): (number | undefined)[] {
   );
 }
 
-/** The `open_window` and `close_window` ops of `batches`, in order. */
-function windowOps(batches: readonly Batch[]) {
-  return batches.flatMap((batch) =>
-    batch.ops.filter(
-      (op) => op.op === "open_window" || op.op === "close_window",
-    ),
-  );
-}
-
-function expectQuiet(runtime: Gallery) {
-  expect(runtime.realm.errors).toEqual([]);
-  expect(runtime.realm.caught).toEqual([]);
-}
-
 test("on mount the card asks native for nothing and every line says none", async () => {
   const runtime = await gallery();
   expect(runtime.dialogs).toEqual([]);
   expect(runtime.files).toEqual([]);
   expect(runtime.shown()).toEqual(NOTHING_YET);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Open text file asks the main window for one text file, reads it as text and shows its first lines", async () => {
@@ -187,7 +173,7 @@ test("Open text file asks the main window for one text file, reads it as text an
     "one\ntwo\nthree",
     ...shownWith("Last result: opened notes.md").slice(1),
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test.each([
@@ -202,7 +188,26 @@ test.each([
   expect(runtime.dialogs).toHaveLength(1);
   expect(runtime.files).toEqual([]);
   expect(runtime.shown()).toEqual(shownWith("Last result: cancelled"));
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
+});
+
+test("the preview of a one-line file stops at 300 characters, never halving a character at the cut", async () => {
+  const line = `${"x".repeat(299)}\u{1F600}${"y".repeat(2_000_000)}`;
+  const runtime = await gallery({
+    dialog: [
+      { resolve: [entry(3, "long.txt")] },
+      { resolve: [entry(4, "long.txt")] },
+    ],
+    files: [{ resolve: line }, { resolve: `${"z".repeat(400)}\nnext` }],
+  });
+  await runtime.press("Open text file…");
+  expect(runtime.shown().slice(0, 2)).toEqual([
+    "Text file: long.txt · 2000301 characters",
+    "x".repeat(299),
+  ]);
+  await runtime.press("Open text file…");
+  expect(runtime.shown()[1]).toBe("z".repeat(300));
+  expectQuiet(runtime.realm);
 });
 
 test("a text file native cannot decode shows invalid_utf8 and no preview", async () => {
@@ -212,7 +217,7 @@ test("a text file native cannot decode shows invalid_utf8 and no preview", async
   });
   await runtime.press("Open text file…");
   expect(runtime.shown()).toEqual(shownWith("Last error: invalid_utf8"));
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Open images asks for several images and shows each pick as an Image of its handle", async () => {
@@ -236,7 +241,7 @@ test("Open images asks for several images and shows each pick as an Image of its
   expect(runtime.shown()).toEqual(
     shownWith("Images: a.png, b.jpg", "Last result: picked 2 images"),
   );
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("an image that fails to load shows its code", async () => {
@@ -254,7 +259,7 @@ test("an image that fails to load shows its code", async () => {
     priority: "default",
   });
   expect(runtime.shown().at(-1)).toBe("Last error: unsupported_format");
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Save As writes a note to the target, reads it back, and Save again writes the next note to the same target", async () => {
@@ -289,7 +294,7 @@ test("Save As writes a note to the target, reads it back, and Save again writes 
   expect(runtime.shown()[2]).toBe(
     'Saved: Gallery note.txt · save 2 · read back "Dekto gallery note, save 2."',
   );
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Save again with no target yet asks where to save first", async () => {
@@ -301,7 +306,7 @@ test("Save again with no target yet asks where to save first", async () => {
   expect(runtime.dialogs).toEqual([{ root: 0, ...SAVE }]);
   expect(runtime.files[0]).toEqual({ op: "write", handle: 4, text: NOTE_1 });
   expect(runtime.shown().at(-2)).toBe("Last result: saved x.txt");
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("a write native refuses shows its code and reads nothing back", async () => {
@@ -312,7 +317,7 @@ test("a write native refuses shows its code and reads nothing back", async () =>
   await runtime.press("Save As…");
   expect(runtime.files).toEqual([{ op: "write", handle: 4, text: NOTE_1 }]);
   expect(runtime.shown()).toEqual(shownWith("Last error: io_failed"));
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Open folder picks one folder, lists it, shows its total and the first four of its images", async () => {
@@ -358,7 +363,7 @@ test("Open folder picks one folder, lists it, shows its total and the first four
       "Last result: listed Pictures",
     ),
   );
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Open two at once: native refuses the second as busy while the first panel is up, and the first still lands", async () => {
@@ -379,15 +384,15 @@ test("Open two at once: native refuses the second as busy while the first panel 
     "first",
     ...shownWith("Last result: opened first.txt", "Last error: busy").slice(1),
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
-test("on a runner without the members every button shows unavailable", async () => {
+test("on a runner without the members Open text file, Save As and Open folder each show unavailable", async () => {
   for (const label of ["Open text file…", "Save As…", "Open folder…"]) {
     const runtime = await gallery({ members: false });
     await runtime.press(label);
     expect(runtime.shown()).toEqual(shownWith("Last error: unavailable"));
-    expectQuiet(runtime);
+    expectQuiet(runtime.realm);
   }
 });
 
@@ -402,7 +407,7 @@ test("the files window's buttons sheet their panels on it, and the card's on the
   });
   const before = runtime.realm.batches.length;
   await runtime.press("Show or close files window");
-  expect(windowOps(runtime.realm.batches.slice(before))).toEqual([
+  expect(windowOps(...runtime.realm.batches.slice(before))).toEqual([
     {
       op: "open_window",
       root: 1,
@@ -419,7 +424,7 @@ test("the files window's buttons sheet their panels on it, and the card's on the
     { root: 0, ...TEXT_OPEN },
   ]);
   expect(runtime.shown()[0]).toBe("Text file: here.txt · 5 characters");
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("closing the files window with its panel up shows window_closed in the card", async () => {
@@ -429,7 +434,7 @@ test("closing the files window with its panel up shows window_closed in the card
   expect(runtime.dialogs).toEqual([{ root: 1, ...TEXT_OPEN }]);
   const before = runtime.realm.batches.length;
   await runtime.press("Show or close files window");
-  expect(windowOps(runtime.realm.batches.slice(before))).toEqual([
+  expect(windowOps(...runtime.realm.batches.slice(before))).toEqual([
     { op: "close_window", root: 1 },
   ]);
   // Native ends the panel of a window that closed and rejects its request.
@@ -437,7 +442,7 @@ test("closing the files window with its panel up shows window_closed in the card
   await runtime.settle();
   expect(runtime.shown()).toEqual(shownWith("Last error: window_closed"));
   expect(runtime.files).toEqual([]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("the files window's close button closes it", async () => {
@@ -445,11 +450,11 @@ test("the files window's close button closes it", async () => {
   await runtime.press("Show or close files window");
   const before = runtime.realm.batches.length;
   runtime.realm.event({ node: 1, kind: "request_close", priority: "discrete" });
-  expect(windowOps(runtime.realm.batches.slice(before))).toEqual([
+  expect(windowOps(...runtime.realm.batches.slice(before))).toEqual([
     { op: "close_window", root: 1 },
   ]);
   expect(galleryCard(runtime.realm.batches, TITLE).texts).toContain(
     "Files window: closed",
   );
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });

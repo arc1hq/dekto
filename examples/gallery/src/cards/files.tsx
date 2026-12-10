@@ -22,6 +22,11 @@ const TEXT_TYPES = ["txt", "md", "dekto"];
 const IMAGE_TYPES = ["png", "jpg", "jpeg"];
 /** How many of an opened text file's lines the card shows. */
 const PREVIEW_LINES = 3;
+/**
+ * The most UTF-16 units of them it shows. A file of up to 16 MiB may be one line, and
+ * one Text holds at most 1 MiB (dekto-core's MAX_TEXT_BYTES).
+ */
+const PREVIEW_CHARACTERS = 300;
 /** How many picked or listed images the card shows. */
 const THUMBNAILS = 4;
 /** Save As's name, bare: the panel adds `.txt`, the first of its types. */
@@ -30,6 +35,15 @@ const DEFAULT_NAME = "Gallery note";
 /** What the card's `save`th write puts in the save target. */
 function note(save: number): string {
   return `Dekto gallery note, save ${save}.\nCard 49 wrote this file; Save again replaces it.\n`;
+}
+
+/** The first lines of `content`, cut first to PREVIEW_CHARACTERS without halving a pair. */
+function preview(content: string): string {
+  const head = content.slice(0, PREVIEW_CHARACTERS);
+  const last = head.charCodeAt(head.length - 1);
+  // A cut after a high surrogate would leave half a character.
+  const whole = last >= 0xd800 && last <= 0xdbff ? head.slice(0, -1) : head;
+  return whole.split("\n").slice(0, PREVIEW_LINES).join("\n");
 }
 
 function isImage(entry: PickedFile): boolean {
@@ -141,7 +155,7 @@ export function FilesSection(): ReactNode {
         setText({
           name: file.name,
           characters: content.length,
-          preview: content.split("\n").slice(0, PREVIEW_LINES).join("\n"),
+          preview: preview(content),
         });
         return `opened ${file.name}`;
       }),

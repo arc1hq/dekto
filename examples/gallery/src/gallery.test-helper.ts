@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { expect } from "vitest";
 import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   Batch,
@@ -216,6 +217,21 @@ export function galleryCard(
     button: (label) =>
       order.find((id) => kinds.get(id)?.view?.accessibility?.label === label),
   };
+}
+
+/** The `open_window` and `close_window` ops of `batches`, in commit order. */
+export function windowOps(...batches: (Batch | undefined)[]): Op[] {
+  return batches.flatMap((batch) =>
+    (batch?.ops ?? []).filter(
+      (op) => op.op === "open_window" || op.op === "close_window",
+    ),
+  );
+}
+
+/** Asserts that `realm` told the developer of no error and handed native nothing caught. */
+export function expectQuiet(realm: Pick<Realm, "errors" | "caught">): void {
+  expect(realm.errors).toEqual([]);
+  expect(realm.caught).toEqual([]);
 }
 
 /** The texts of the card titled `title` below its title and its one caption. */

@@ -9,6 +9,7 @@ import {
   cardBody,
   compileGallery,
   createGalleryRealm,
+  expectQuiet,
   pressCardButton,
   settleGallery,
 } from "./gallery.test-helper.js";
@@ -113,13 +114,6 @@ async function gallery(options: HostOptions = {}) {
   };
 }
 
-type Gallery = Awaited<ReturnType<typeof gallery>>;
-
-function expectQuiet(runtime: Gallery) {
-  expect(runtime.realm.errors).toEqual([]);
-  expect(runtime.realm.caught).toEqual([]);
-}
-
 test("on a bare runner without the members the card says unavailable, explains why, and its buttons show the unavailable code", async () => {
   const runtime = await gallery({ members: false });
   expect(runtime.shown()).toEqual([
@@ -143,7 +137,7 @@ test("on a bare runner without the members the card says unavailable, explains w
     "Last click: none",
     "Last error: unavailable",
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("native's unavailable refusal of the permission read and of listen shows unavailable with its explanation, and nothing as an error", async () => {
@@ -160,7 +154,7 @@ test("native's unavailable refusal of the permission read and of listen shows un
     UNAVAILABLE,
     ...NOTHING_YET,
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("on mount the card reads the permission without a prompt and registers one click listener; Request shows the answer", async () => {
@@ -174,7 +168,7 @@ test("on mount the card reads the permission without a prompt and registers one 
   await runtime.press("Request permission");
   expect(runtime.requests.at(-1)).toEqual({ op: "request_permission" });
   expect(runtime.shown()).toEqual(["Permission: granted", ...NOTHING_YET]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("a denied permission shows denied, and a post then shows the not_allowed refusal", async () => {
@@ -190,7 +184,7 @@ test("a denied permission shows denied, and a post then shows the not_allowed re
     "Last click: none",
     "Last error: not_allowed",
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("with permission granted, Post sends title, subtitle, body, data and sound without an id, and shows the id native accepted", async () => {
@@ -213,7 +207,7 @@ test("with permission granted, Post sends title, subtitle, body, data and sound 
     "Last click: none",
     "Last error: none",
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("Post replace sends the fixed id each time with the next number, silently", async () => {
@@ -240,7 +234,7 @@ test("Post replace sends the fixed id each time with the next number, silently",
     },
   ]);
   expect(runtime.shown()[1]).toBe("Last post: gallery-replace");
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test.each(["not_allowed", "rate_limited"] as const)(
@@ -257,7 +251,7 @@ test.each(["not_allowed", "rate_limited"] as const)(
       "Last click: none",
       `Last error: ${code}`,
     ]);
-    expectQuiet(runtime);
+    expectQuiet(runtime.realm);
   },
 );
 
@@ -269,7 +263,7 @@ test("a refused permission read keeps the permission checking and shows its code
     "Last click: none",
     "Last error: rate_limited",
   ]);
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });
 
 test("a click shows its id and data, and a later click with no data replaces it", async () => {
@@ -285,5 +279,5 @@ test("a click shows its id and data, and a later click with no data replaces it"
   expect(runtime.shown()[2]).toBe(
     'Last click: {"id":"0b9f2c1e-click","data":null}',
   );
-  expectQuiet(runtime);
+  expectQuiet(runtime.realm);
 });

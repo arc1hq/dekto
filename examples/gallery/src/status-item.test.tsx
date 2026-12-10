@@ -5,7 +5,6 @@ import {
 } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   Batch,
-  Op,
   StatusItemDeclaration,
   StatusMenuEntry,
 } from "../../../packages/dekto/src/protocol.js";
@@ -17,6 +16,7 @@ import {
   creates,
   galleryCard,
   pressCardButton,
+  windowOps,
 } from "./gallery.test-helper.js";
 
 // Card 48 declares the production `StatusItem`; native is the realm's host, so each
@@ -143,12 +143,6 @@ const toggleSecond = (realm: Realm) => press(realm, "Add second item");
 const lastSays = (realm: Realm, text: string) =>
   JSON.stringify(realm.batches.at(-1)).includes(JSON.stringify(text));
 
-/** The windows `batches` open and close, in commit order. */
-const windowOps = (batches: readonly Batch[]): Op[] =>
-  ops(batches).filter(
-    (op) => op.op === "open_window" || op.op === "close_window",
-  );
-
 test("the mount batch declares the star with its counter title, every row kind and both roles, and arms no timer", () => {
   const realm = gallery();
   expect(statusOps(realm.batches)).toHaveLength(1);
@@ -235,7 +229,7 @@ test("Show window… and its non-activating twin each open the card's window, an
     const realm = gallery();
     const before = realm.batches.length;
     choose(realm, token(realm, 0, [command]));
-    const opened = windowOps(realm.batches.slice(before));
+    const opened = windowOps(...realm.batches.slice(before));
     expect(opened).toEqual([
       {
         op: "open_window",
@@ -254,7 +248,7 @@ test("Show window… and its non-activating twin each open the card's window, an
     ]);
     const closing = realm.batches.length;
     realm.event({ node: 1, kind: "request_close", priority: "discrete" });
-    expect(windowOps(realm.batches.slice(closing))).toEqual([
+    expect(windowOps(...realm.batches.slice(closing))).toEqual([
       { op: "close_window", root: 1 },
     ]);
     expect(body(realm).at(-2)).toBe("Window: closed");
