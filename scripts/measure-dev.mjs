@@ -135,11 +135,15 @@ class Run {
       );
     });
     await new Promise((listening) => run.#server.listen(socket, listening));
-    run.child = spawn(process.execPath, [cli, "dev", "--runner", proxy], {
-      cwd: run.app,
-      env: { ...process.env, NODE_PATH: "", NO_COLOR: "1" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    run.child = spawn(
+      process.execPath,
+      [cli, "dev", "--no-fast-refresh", "--runner", proxy],
+      {
+        cwd: run.app,
+        env: { ...process.env, NODE_PATH: "", NO_COLOR: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     for (const stream of [run.child.stdout, run.child.stderr])
       stream.setEncoding("utf8").on("data", (text) => {
         run.output += text;
