@@ -407,6 +407,10 @@ pub(crate) struct Renderer {
     tooltip: Option<Box<interaction::Tooltip>>,
     text_selection: Option<Box<selection::TextSelection>>,
     selection_look: SelectionLook,
+    /// What declared colour pairs and system colour names draw as in this window, replaced
+    /// with `selection_look.colors`. Beside them, not in them: every paint copies those, and
+    /// no paint reads this (HUE-1).
+    system_colors: crate::system_colors::SystemColors,
     /// The file drag from another app over this window, while one is.
     file_drag: Option<drag::FileDrag>,
     pointer_selection: Option<Box<list_selection::PointerSelection>>,
@@ -436,15 +440,11 @@ pub(crate) struct Renderer {
     font_revision: u64,
 }
 
-/// What selection fills and the tooltip read each frame, and what colour pairs resolve by.
+/// What selection fills and the tooltip read each frame.
 #[derive(Clone, Copy)]
 struct SelectionLook {
     /// The system selection colours, replaced only outside render, layout and paint.
     colors: crate::selection_colors::SelectionColors,
-    /// The window's own choice between the members of a declared colour pair, recorded
-    /// with `colors` on the appearance lane. Beside them, not in them: every paint copies
-    /// `colors`, and no paint reads this. One byte, in the same padding as `tooltip`.
-    scheme: dekto_core::ColorScheme,
     /// Whether the surface holds GPUI focus, recorded at render; selections show their
     /// active colour only while it does.
     surface_focused: bool,
@@ -511,6 +511,9 @@ impl Renderer {
             tooltip: None,
             text_selection: None,
             selection_look: SelectionLook::INITIAL,
+            system_colors: crate::system_colors::SystemColors::measured(
+                dekto_core::ColorScheme::Light,
+            ),
             file_drag: None,
             pointer_selection: None,
             outline_rows: None,
@@ -650,7 +653,7 @@ impl Renderer {
                 self.declare_end(node, true);
             }
             if change.created || change.indicator {
-                self.animation.refresh(node, self.selection_look.scheme);
+                self.animation.refresh(node, &self.system_colors);
             }
         }
     }
@@ -941,7 +944,7 @@ impl Renderer {
     }
 
     fn create(&mut self, node: NodeRef<'_>, role: Role) -> Slot {
-        self.animation.refresh(node, self.selection_look.scheme);
+        self.animation.refresh(node, &self.system_colors);
         let container = self.layout.container();
         let slot = match role {
             Role::View => self
@@ -1390,13 +1393,13 @@ impl Renderer {
     fn rebuild_paragraph(&mut self, tree: &Tree, slot: Slot) -> bool {
         self.a11y_dirty = true;
         let ink = self.selection_look.colors.ink.label;
-        let scheme = self.selection_look.scheme;
         let Self {
             nodes,
             layout,
             interaction,
             counters,
             fonts,
+            system_colors,
             ..
         } = self;
         let state = nodes.get_mut(slot);
@@ -1406,7 +1409,7 @@ impl Renderer {
             unreachable!("only paragraphs are queued for rebuilds");
         };
         counters.paragraphs += 1;
-        let remeasure = paragraph.rebuild(node, fonts, ink, scheme, |id| {
+        let remeasure = paragraph.rebuild(node, fonts, ink, system_colors, |id| {
             let mut activity = interaction.activity(id);
             activity.inactive = self.focus.inactive;
             activity.focused = self.focus.shows_ring_on(id);
@@ -1653,7 +1656,7 @@ impl Renderer {
                             id,
                             effective,
                             date.arrows,
-                            self.selection_look.scheme,
+                            &self.system_colors,
                             &mut self.counters,
                         );
                         layout::native_intrinsic(&mut style, native, scale);

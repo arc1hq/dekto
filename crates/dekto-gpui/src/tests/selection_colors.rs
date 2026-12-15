@@ -1,5 +1,6 @@
 //! Conversion and fallback of platform selection colours, without `AppKit`.
 use super::{FALLBACK, SelectionColors, platform, srgb};
+use crate::system_colors::SystemColors;
 use gpui::{Hsla, TestAppContext};
 
 fn rgba(color: Hsla) -> gpui::Rgba {
@@ -73,9 +74,18 @@ fn a_failed_member_falls_back_alone() {
 fn a_window_without_an_appkit_view_reads_the_fallback() {
     let mut app = TestAppContext::single();
     let window = app.add_empty_window();
-    let colors = window.update(|window, _| platform(window, gpui::WindowAppearance::Light));
-    assert_eq!(colors, SelectionColors::FALLBACK);
-    assert!(close(colors.active.a, 0.35));
+    for (appearance, scheme) in [
+        (
+            gpui::WindowAppearance::Light,
+            dekto_core::ColorScheme::Light,
+        ),
+        (gpui::WindowAppearance::Dark, dekto_core::ColorScheme::Dark),
+    ] {
+        let colors = window.update(|window, _| platform(window, appearance));
+        assert_eq!(colors.selection, SelectionColors::FALLBACK);
+        assert_eq!(colors.system, SystemColors::measured(scheme));
+        assert!(close(colors.selection.active.a, 0.35));
+    }
 }
 
 #[test]
@@ -249,4 +259,102 @@ fn the_system_insertion_point_replaces_the_measured_one_and_a_failed_read_keeps_
             ..dark
         }
     );
+}
+
+/// What `AppKit` itself answers, with no window and so no display: a name is the very
+/// colour native draws itself where it has one, and the pressed effect changes a colour.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_names_read_appkit() {
+    use dekto_core::SystemColor;
+    use gpui::WindowAppearance;
+    use objc2_foundation::ns_string;
+    for (appearance, name, ink) in [
+        (
+            WindowAppearance::Light,
+            ns_string!("NSAppearanceNameAqua"),
+            0.0,
+        ),
+        (
+            WindowAppearance::Dark,
+            ns_string!("NSAppearanceNameDarkAqua"),
+            1.0,
+        ),
+    ] {
+        let native = objc2_app_kit::NSAppearance::appearanceNamed(name).expect("a system name");
+        let colors = super::native::under(&native, appearance);
+        let (selection, system) = (colors.selection, colors.system);
+        assert_eq!(system.scheme(), crate::appearance::scheme(appearance));
+        let label = system.get(SystemColor::Label);
+        assert_eq!((label.s, label.l), (0.0, ink));
+        let same: [(SystemColor, Hsla); 7] = [
+            (SystemColor::Label, selection.ink.label),
+            (SystemColor::Placeholder, selection.ink.placeholder),
+            (SystemColor::SecondaryLabel, selection.secondary_label),
+            (SystemColor::WindowBackground, selection.window_background),
+            (SystemColor::Selection, selection.content_active),
+            (
+                SystemColor::SelectedLabel,
+                selection.alternate_selected_text,
+            ),
+            (SystemColor::FocusRing, selection.stepper.ring),
+        ];
+        for (name, native) in same {
+            assert_eq!(system.get(name), native, "{name:?}");
+        }
+        for (rest, pressed) in [
+            (SystemColor::Accent, SystemColor::AccentPressed),
+            (SystemColor::Destructive, SystemColor::DestructivePressed),
+        ] {
+            assert_ne!(system.get(rest), system.get(pressed), "{pressed:?}");
+        }
+        // Still a red, whatever accent the person has.
+        let red = system.get(SystemColor::DestructivePressed);
+        assert!(red.s > 0.5 && !(0.05..0.95).contains(&red.h), "{red:?}");
+    }
+}
+
+/// Which of `AppKit`'s catalogue colours each name asks for, as the colour itself says.
+/// Comparing what they draw would not do: the three backgrounds, for one, look alike.
+#[cfg(target_os = "macos")]
+#[test]
+fn each_name_is_the_appkit_colour_it_stands_for() {
+    use dekto_core::{SystemColor, WireEnum};
+    use objc2::runtime::NSObjectProtocol;
+    use objc2_foundation::NSString;
+    let catalogue = [
+        (SystemColor::Label, "labelColor"),
+        (SystemColor::SecondaryLabel, "secondaryLabelColor"),
+        (SystemColor::TertiaryLabel, "tertiaryLabelColor"),
+        (SystemColor::Placeholder, "placeholderTextColor"),
+        (SystemColor::Link, "linkColor"),
+        (SystemColor::Separator, "separatorColor"),
+        (SystemColor::WindowBackground, "windowBackgroundColor"),
+        (SystemColor::ControlBackground, "controlBackgroundColor"),
+        (SystemColor::TextBackground, "textBackgroundColor"),
+        (SystemColor::Fill, "secondarySystemFillColor"),
+        (SystemColor::Accent, "controlAccentColor"),
+        (SystemColor::Selection, "selectedContentBackgroundColor"),
+        (
+            SystemColor::SelectedLabel,
+            "alternateSelectedControlTextColor",
+        ),
+        (SystemColor::Destructive, "systemRedColor"),
+        (SystemColor::FocusRing, "keyboardFocusIndicatorColor"),
+    ];
+    // The two pressed colours are made, not listed, and `the_names_read_appkit` has them.
+    assert_eq!(catalogue.len() + 2, SystemColor::SPELLINGS.len());
+    for (name, expected) in catalogue {
+        let color = crate::system_colors::native::color(name).expect("macOS 14 or newer");
+        let description = color
+            .description()
+            .downcast::<NSString>()
+            .expect("a string");
+        let description = description.to_string();
+        assert_eq!(
+            description.split(' ').next_back(),
+            Some(expected),
+            "{name:?}: {description}"
+        );
+    }
 }

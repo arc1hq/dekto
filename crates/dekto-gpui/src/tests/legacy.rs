@@ -43,7 +43,10 @@ fn length(value: Option<core::Length>) -> Length {
 
 /// The tests that render through it stay in Light.
 fn light(color: core::ColorValue) -> gpui::Hsla {
-    style::resolve(color, core::ColorScheme::Light)
+    style::resolve(
+        color,
+        &crate::system_colors::SystemColors::measured(core::ColorScheme::Light),
+    )
 }
 
 pub(super) fn text(style: &core::Style) -> TextStyleRefinement {

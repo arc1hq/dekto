@@ -9,9 +9,10 @@
 //! not draw (hidden, culled, detached, outside a list window), so its node shows the
 //! target from then on.
 use super::nodes::Decoration;
+use crate::system_colors::SystemColors;
 use dekto_core::{
-    ColorScheme, ColorValue, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef,
-    NodeSet, TransitionEasing,
+    ColorValue, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef, NodeSet,
+    TransitionEasing,
 };
 use gpui::{App, Bounds, Hsla, Path, PathBuilder, Pixels, Rgba, Window, point, px};
 use std::time::{Duration, Instant};
@@ -259,13 +260,13 @@ impl Animations {
         self.recorded
     }
 
-    pub(super) fn refresh(&mut self, node: NodeRef<'_>, scheme: ColorScheme) {
+    pub(super) fn refresh(&mut self, node: NodeRef<'_>, system: &SystemColors) {
         if let NodeKind::Element(Kind::ActivityIndicator(indicator)) = node.kind() {
             if indicator.animating {
                 self.running
                     .entry(node.id())
                     .or_insert_with(|| Running::Loop {
-                        color: crate::style::resolve(indicator.color(), scheme),
+                        color: crate::style::resolve(indicator.color(), system),
                     });
             } else {
                 self.remove(node.id());
@@ -592,13 +593,13 @@ impl Animations {
         self.dimmed = None;
     }
 
-    pub(super) fn set_color(&mut self, id: NodeId, color: ColorValue, scheme: ColorScheme) {
+    pub(super) fn set_color(&mut self, id: NodeId, color: ColorValue, system: &SystemColors) {
         // Restyles of every node pass through here; skip hashing while nothing runs.
         if self.running.is_empty() {
             return;
         }
         if let Some(Running::Loop { color: current }) = self.running.get_mut(&id) {
-            *current = crate::style::resolve(color, scheme);
+            *current = crate::style::resolve(color, system);
         }
     }
 

@@ -524,7 +524,7 @@ fn text_and_inline_spans_receive_selected_activity_without_remeasuring_colors() 
             surface.tree(cx).get(id(80_000)).expect("test paragraph"),
             &crate::fonts::SessionFonts::default(),
             crate::selection_colors::TextInks::LIGHT.label,
-            dekto_core::ColorScheme::Light,
+            &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
             |node| surface.renderer.interaction.activity(node),
         );
         assert_eq!(

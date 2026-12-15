@@ -72,8 +72,28 @@ export const nonnegative = z.number().min(0).max(MAX_LAYOUT_POINTS);
 export const finite = z.number().min(-MAX_LAYOUT_POINTS).max(MAX_LAYOUT_POINTS);
 const channel = z.int().min(0).max(255);
 export const color = z.tuple([channel, channel, channel, channel]);
+export const systemColor = z.enum([
+  "label",
+  "secondary_label",
+  "tertiary_label",
+  "placeholder",
+  "link",
+  "separator",
+  "window_background",
+  "control_background",
+  "text_background",
+  "fill",
+  "accent",
+  "accent_pressed",
+  "selection",
+  "selected_label",
+  "destructive",
+  "destructive_pressed",
+  "focus_ring",
+]);
 export const colorValue = z.union([
   color,
+  systemColor,
   z.tuple([
     channel,
     channel,

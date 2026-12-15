@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { created, currentStyles } from "./batch-styles.test-helper.js";
+import { systemColor } from "./protocol.schema.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { normalizeOverlay, normalizeStyle, StyleSheet } from "./style.js";
 
-// Colour pairs (HUE-1): four style keys take `{ light, dark }` and send both colours as
-// one array of eight, which native chooses from. Every other colour is one plain string
-// and refuses a pair by name.
+// Colour pairs and system colours (HUE-1): four style keys take `{ light, dark }` and send
+// both colours as one array of eight, which native chooses from, and the name of a colour
+// macOS defines, which native reads. Every other colour is one plain string and refuses
+// both, by its own name.
 
 const pair = { light: "#fff4ce", dark: "rgba(74, 61, 18, 0.5)" };
 const wire = [255, 244, 206, 255, 74, 61, 18, 128];
@@ -64,6 +66,60 @@ describe("a style's colour", () => {
       expect(() =>
         normalizeStyle({ backgroundColor: value } as never, "View", prop),
       ).toThrow(new TypeError(`View ${prop}.${error}`));
+  });
+
+  // `wire-enums.test.ts` pins the schema's names to dekto-core's.
+  test.each(systemColor.options)("%s is sent by name", (name) => {
+    const written = name.replace(/_./g, (pair) => pair.slice(1).toUpperCase());
+    for (const [key, field] of KEYS) {
+      const style = { [key]: written };
+      expect(normalizeStyle(style, "Text")).toEqual({ [field]: name });
+      const sheet = StyleSheet.create({ note: style });
+      expect(
+        normalizeOverlay({ [key]: pair }, sheet.note, "Text", "hoverStyle"),
+      ).toEqual({ [field]: name });
+    }
+    expect(() =>
+      normalizeStyle(
+        { backgroundColor: { light: "#fff", dark: written } },
+        "View",
+      ),
+    ).toThrow(
+      new TypeError(
+        `View style.backgroundColor.dark: invalid value ${written}`,
+      ),
+    );
+  });
+
+  test.each([
+    "lable",
+    "Label",
+    "label ",
+    "secondary_label",
+    "secondaryLabel,tertiaryLabel",
+    "constructor",
+    "red",
+    "",
+  ])("%j is no colour's name", (name) => {
+    for (const [key] of KEYS)
+      for (const prop of ["style", "pressedStyle"] as const)
+        expect(() => normalizeStyle({ [key]: name }, "Text", prop)).toThrow(
+          new TypeError(`Text ${prop}.${key}: invalid value ${name}`),
+        );
+  });
+
+  test("shadowColor refuses a name, in a base and in an overlay", () => {
+    for (const shadow of [
+      { shadowColor: "label" },
+      { shadowColor: "label", shadowOpacity: 1 },
+    ]) {
+      expect(() => normalizeStyle(shadow, "View")).toThrow(
+        new TypeError("View style.shadowColor: invalid value label"),
+      );
+      expect(() => normalizeOverlay({}, shadow, "View", "hoverStyle")).toThrow(
+        new TypeError("View hoverStyle.shadowColor: invalid value label"),
+      );
+    }
   });
 
   test("shadowColor refuses a pair, in a base and in an overlay", () => {
@@ -179,18 +235,23 @@ const COLOR_PROPS: [
 ];
 
 test.each(COLOR_PROPS)(
-  "%s %s takes a plain colour and refuses a pair by name",
+  "%s %s takes a plain colour and refuses a pair and a system colour by name",
   (component, name, base, prop) => {
     const plain = mounted(component, { ...base, ...prop("#123456") });
     expect(plain.realm.errors).toEqual([]);
     expect(plain.realm.batches).not.toEqual([]);
-    for (const state of [{}, { disabled: true, enabled: false }]) {
-      const refused = mounted(component, { ...base, ...state, ...prop(pair) });
-      expect(String(refused.realm.errors[0]?.[1])).toContain(
-        `TypeError: ${component} ${name}: invalid value [object Object]`,
-      );
-      expect(refused.realm.batches).toEqual([]);
-    }
+    for (const state of [{}, { disabled: true, enabled: false }])
+      for (const color of [pair, "accent"]) {
+        const refused = mounted(component, {
+          ...base,
+          ...state,
+          ...prop(color),
+        });
+        expect(String(refused.realm.errors[0]?.[1])).toContain(
+          `TypeError: ${component} ${name}: invalid value ${color}`,
+        );
+        expect(refused.realm.batches).toEqual([]);
+      }
   },
 );
 
@@ -209,6 +270,42 @@ test("a change of appearance sends nothing for a view whose colours are pairs", 
     hoverStyle: { borderColor: { ...pair } },
   });
   expect(realm.batches).toHaveLength(settled);
+  expect(realm.errors).toEqual([]);
+});
+
+test("a change of appearance sends nothing for a view whose colours are names, and only a new name is sent", () => {
+  const { realm, render } = mounted("View", {
+    style: { backgroundColor: "separator" },
+    hoverStyle: { borderColor: "focusRing" },
+  });
+  const id = created(realm.batches)[0]?.id ?? 0;
+  expect(created(realm.batches)[0]?.props).toMatchObject({
+    style: { background: "separator" },
+    hover_style: { border_color: "focus_ring" },
+  });
+  expect(realm.listensToEnvironment()).toBe(false);
+  const settled = realm.batches.length;
+  realm.publish({ color_scheme: "dark" });
+  render({
+    style: [{ backgroundColor: "separator" }],
+    hoverStyle: { borderColor: "focusRing" },
+  });
+  expect(realm.batches).toHaveLength(settled);
+  // A name as long as the last one, a plain colour, a pair, and a name again.
+  for (const [index, [color, sent]] of [
+    ["selection", "selection"],
+    ["#123456", [18, 52, 86, 255]],
+    ["accentPressed", "accent_pressed"],
+    [pair, wire],
+    ["label", "label"],
+  ].entries()) {
+    render({
+      style: { backgroundColor: color },
+      hoverStyle: { borderColor: "focusRing" },
+    });
+    expect(realm.batches).toHaveLength(settled + index + 1);
+    expect(currentStyles(realm.batches).get(id)?.background).toEqual(sent);
+  }
   expect(realm.errors).toEqual([]);
 });
 
@@ -257,3 +354,17 @@ test.each([
     ).toEqual([wire]);
   },
 );
+
+// Its chevrons draw one plain colour, and only native knows what a name draws.
+test("a Picker refuses a system colour as its itemStyle colour", () => {
+  for (const enabled of [true, false]) {
+    const { realm } = mounted("Picker", {
+      enabled,
+      itemStyle: { color: "link" },
+    });
+    expect(String(realm.errors[0]?.[1])).toContain(
+      "TypeError: Picker itemStyle.color: unsupported system colour",
+    );
+    expect(realm.batches).toEqual([]);
+  }
+});

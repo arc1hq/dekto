@@ -9,7 +9,7 @@
   "errorGuard": 390,
   "filesFacade": 310,
   "locale": 360,
-  "minimalApp": 63890,
+  "minimalApp": 64020,
   "nativeModulesFacade": 500,
   "notificationsFacade": 770,
   "quitRequest": 390,
@@ -21,7 +21,7 @@
   "storageFacade": 570,
   "table": 2330,
   "toolbar": 1510,
-  "toolbarApp": 3440,
+  "toolbarApp": 3450,
   "updatesFacade": 440,
   "window": 1750,
   "windowHooks": 1760

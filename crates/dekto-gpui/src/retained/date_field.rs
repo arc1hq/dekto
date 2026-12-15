@@ -12,6 +12,7 @@
 //! branch, both behind `Interest::STEPPER` or a Stepper kind match, and key routing
 //! reaches it only after one emptiness test while the tree has no date leaf.
 use super::{Counters, Renderer};
+use crate::system_colors::SystemColors;
 use dekto_core::{
     CivilDate, DateSegment, Kind, Locale, Modifiers, NodeId, NodeKind, NodeMap, PatternKind,
     PatternToken, PendingDigits, PushOutcome, StepperDirection, StepperProps, Tree,
@@ -675,22 +676,22 @@ struct Look {
 }
 
 impl Look {
-    fn of(style: &dekto_core::Style, arrows: bool, scheme: dekto_core::ColorScheme) -> Self {
+    fn of(style: &dekto_core::Style, arrows: bool, system: &SystemColors) -> Self {
         Self {
             font_size: px(style
                 .font_size
                 .map_or(DEFAULT_FONT_SIZE, |size| crate::style::number(size.get()))),
             weight: crate::style::weight(style.font_weight),
-            color: Self::declared(style, scheme),
+            color: Self::declared(style, system),
             arrows,
         }
     }
 
-    /// The declared text colour as `scheme` draws it.
-    fn declared(style: &dekto_core::Style, scheme: dekto_core::ColorScheme) -> Option<Hsla> {
+    /// The declared text colour as the window whose colours `system` are draws it.
+    fn declared(style: &dekto_core::Style, system: &SystemColors) -> Option<Hsla> {
         style
             .color
-            .map(|color| crate::style::resolve(color, scheme))
+            .map(|color| crate::style::resolve(color, system))
     }
 
     fn font(&self) -> FontKey {
@@ -1207,25 +1208,20 @@ impl DateFields {
         id: NodeId,
         style: &dekto_core::Style,
         arrows: bool,
-        scheme: dekto_core::ColorScheme,
+        system: &SystemColors,
         counters: &mut Counters,
     ) -> gpui::Size<Pixels> {
-        let look = Look::of(style, arrows, scheme);
+        let look = Look::of(style, arrows, system);
         self.leaves.entry(id).or_default().look = Some(look);
         let metrics = self.metrics(&look, counters);
         intrinsic(metrics.text, &look)
     }
 
-    /// Draws `id`'s declared colour as `scheme` has it from the next frame on, when `id`
+    /// Draws `id`'s declared colour as `system` has it from the next frame on, when `id`
     /// is a date leaf with a style. It measures nothing, as no colour changes a width.
-    pub(super) fn recolor(
-        &mut self,
-        id: NodeId,
-        style: &dekto_core::Style,
-        scheme: dekto_core::ColorScheme,
-    ) {
+    pub(super) fn recolor(&mut self, id: NodeId, style: &dekto_core::Style, system: &SystemColors) {
         if let Some(look) = self.leaves.get_mut(&id).and_then(|leaf| leaf.look.as_mut()) {
-            look.color = Look::declared(style, scheme);
+            look.color = Look::declared(style, system);
         }
     }
 

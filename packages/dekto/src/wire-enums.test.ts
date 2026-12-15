@@ -68,6 +68,7 @@ const ROWS: readonly Row[] = [
   { rust: "Cursor", sites: [declared("cursor")] },
   { rust: "Position", sites: [declared("position")] },
   { rust: "TransitionEasing", sites: [keyed("transition_easing")] },
+  { rust: "SystemColor", sites: [declared("systemColor")] },
   // Props and View declarations
   { rust: "Scroll", sites: [declared("scroll")] },
   {

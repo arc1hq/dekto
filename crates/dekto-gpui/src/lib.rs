@@ -94,6 +94,7 @@ mod session_core;
 mod status_item;
 mod stopped;
 mod style;
+mod system_colors;
 mod transport;
 mod window_router;
 mod windows;

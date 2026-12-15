@@ -577,7 +577,7 @@ fn a_vertical_move_in_ten_thousand_paragraphs_shapes_two_rows_at_most() -> TestR
         Activity::IDLE,
         "",
         crate::selection_colors::TextInks::LIGHT,
-        dekto_core::ColorScheme::Light,
+        &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
         &crate::fonts::SessionFonts::default(),
     );
     // The caret starts at the end, far below the painted rows.

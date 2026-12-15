@@ -21,12 +21,41 @@ use crate::retained::{
     Counters, RecordedPath, Renderer,
     a11y::{AccessibilityAction, ActionTarget, SharedSnapshot},
 };
-use dekto_core::{Color, Event, NodeId, Op, Tree};
+use crate::selection_colors::{Reader, SelectionColors, WindowColors};
+use crate::system_colors::SystemColors;
+use dekto_core::{Color, ColorScheme, Event, NodeId, Op, Tree};
 use gpui::{
-    Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, ScaledPixels, TestAppContext,
+    App, Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, ScaledPixels, TestAppContext,
     VisualTestContext, accesskit, point, px, size,
 };
 use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
+
+/// Replaces the measured system colours of every surface that a `TestReader` serves and
+/// that is created while this is set.
+pub(crate) struct TestSystemColors(pub(crate) Rc<dyn Fn(ColorScheme) -> SystemColors>);
+
+impl gpui::Global for TestSystemColors {}
+
+/// What a `TestReader` reads: the selection colours alone.
+pub(crate) type SelectionReader =
+    Rc<dyn Fn(&gpui::Window, gpui::WindowAppearance) -> SelectionColors>;
+
+/// A reader of `selection` and, beside it, of [`TestSystemColors`] or else the measured
+/// colours.
+pub(crate) fn with_system_colors(selection: SelectionReader, cx: &App) -> Reader {
+    let system = cx
+        .try_global::<TestSystemColors>()
+        .map(|TestSystemColors(system)| system.clone());
+    Rc::new(move |window, appearance| {
+        let scheme = crate::appearance::scheme(appearance);
+        WindowColors {
+            selection: selection(window, appearance),
+            system: system
+                .as_ref()
+                .map_or_else(|| SystemColors::measured(scheme), |system| system(scheme)),
+        }
+    })
+}
 
 /// Events a test window's surface posted, in order.
 pub(crate) type Events = Rc<RefCell<Vec<Event>>>;

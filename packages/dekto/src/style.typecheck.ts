@@ -1,6 +1,9 @@
 import type { TextInputProps, TextProps, ViewProps } from "./components.js";
+import type { SystemColor as WireSystemColor } from "./protocol.js";
 import {
+  type ColorValue,
   StyleSheet,
+  type SystemColor,
   type TextStyle,
   type UnsupportedStyle,
   type ViewStyle,
@@ -280,6 +283,39 @@ const pairedShadow: ViewProps = {
   // @ts-expect-error: a shadow takes one plain colour.
   style: { shadowColor: { light: "#000", dark: "#fff" } },
 };
+// A name macOS defines (HUE-1), in the same places as a pair. A misspelt one is a string
+// like any other and throws at commit.
+const named: ViewProps = {
+  style: { backgroundColor: "fill", borderColor: "separator" },
+  hoverStyle: { backgroundColor: "accentPressed" },
+};
+const namedText = StyleSheet.create({
+  note: { color: "secondaryLabel", textDecorationColor: "link" },
+});
+const namedPair: ViewProps = {
+  // @ts-expect-error: a pair's colours are strings, not other pairs.
+  style: { backgroundColor: { light: { light: "#fff", dark: "#000" } } },
+};
+/** A public name's spelling on the wire. */
+type Snake<Name extends string> = Name extends `${infer First}${infer Rest}`
+  ? First extends Lowercase<First>
+    ? `${First}${Snake<Rest>}`
+    : `_${Lowercase<First>}${Snake<Rest>}`
+  : "";
+// Each public name is one of the wire's, and each of the wire's has its public name.
+export const everyNameIsWired: Snake<SystemColor> extends WireSystemColor
+  ? true
+  : false = true;
+export const everyWireNameIsPublic: WireSystemColor extends Snake<SystemColor>
+  ? true
+  : false = true;
+// The names survive in `ColorValue`, or an editor could not complete them.
+export const namesAreListed: "secondaryLabel" extends Extract<
+  ColorValue,
+  SystemColor
+>
+  ? true
+  : false = true;
 // The four iOS shadow keys (v64) on View, Text and Image and in an overlay.
 const shadowView: ViewProps = {
   style: {
@@ -387,6 +423,9 @@ export const styleTypeChecks = [
   pairedText,
   halfPair,
   pairedShadow,
+  named,
+  namedText,
+  namedPair,
   shadowView,
   shadowText,
   halfOffset,

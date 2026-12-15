@@ -1,4 +1,5 @@
 use crate::fonts::SessionFonts;
+use crate::system_colors::SystemColors;
 use dekto_core as core;
 use gpui::{
     BoxShadow, Font, FontFeatures, FontWeight, Hsla, Pixels, SharedString, StrikethroughStyle,
@@ -18,15 +19,18 @@ pub(crate) fn color(value: core::Color) -> Hsla {
     rgba(u32::from_be_bytes(value.into())).into()
 }
 
-/// The colour a declared `value` draws in a window whose appearance is `scheme`. Called
-/// when a style is applied or the appearance changes, never from paint, which reads the
+/// The colour a declared `value` draws in the window whose colours `system` are. Called
+/// when a style is applied or those colours change, never from paint, which reads the
 /// result (HUE-1).
-pub(crate) fn resolve(value: core::ColorValue, scheme: core::ColorScheme) -> Hsla {
-    color(match (value, scheme) {
-        (core::ColorValue::Rgba(color), _) => color,
-        (core::ColorValue::Pair { light, .. }, core::ColorScheme::Light) => light,
-        (core::ColorValue::Pair { dark, .. }, core::ColorScheme::Dark) => dark,
-    })
+pub(crate) fn resolve(value: core::ColorValue, system: &SystemColors) -> Hsla {
+    match value {
+        core::ColorValue::Rgba(value) => color(value),
+        core::ColorValue::Pair { light, dark } => color(match system.scheme() {
+            core::ColorScheme::Light => light,
+            core::ColorScheme::Dark => dark,
+        }),
+        core::ColorValue::System(name) => system.get(name),
+    }
 }
 
 pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {

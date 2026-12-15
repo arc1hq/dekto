@@ -7,7 +7,7 @@ mod color_value;
 #[cfg(feature = "serde")]
 mod wire;
 
-pub use color_value::ColorValue;
+pub use color_value::{ColorValue, SystemColor};
 
 wire_enum! {
     /// Native transition curves; these are not CSS cubic-bezier curves.

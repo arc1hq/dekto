@@ -90,10 +90,9 @@ pub(super) enum Palette {
 
 impl super::SelectionLook {
     /// A new renderer's look, before its surface reads the window: the fallback
-    /// selection colours, the Light scheme, a focused surface and the Light tooltip.
+    /// selection colours, a focused surface and the Light tooltip.
     pub(super) const INITIAL: Self = Self {
         colors: crate::selection_colors::SelectionColors::FALLBACK,
-        scheme: dekto_core::ColorScheme::Light,
         surface_focused: true,
         tooltip: Palette::Light,
     };

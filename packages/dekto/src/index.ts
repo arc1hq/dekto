@@ -212,6 +212,7 @@ export type {
   ColorValue,
   Dimension,
   StyleInput,
+  SystemColor,
   TextStyle,
   ViewStyle,
 } from "./style.js";

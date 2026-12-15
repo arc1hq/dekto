@@ -849,7 +849,7 @@ is `undefined`, as an update resets it.
 | Length                     | `"auto"`, `{"points":12}`, `{"percent":150}`               | Finite nonnegative numbers; magnitude at most 16777216       |
 | SignedLength               | `"auto"`, `{"points":-4}`, `{"percent":-50}`               | Finite signed numbers; magnitude at most 16777216            |
 | Color                      | `[255,0,0,255]`                                            | Four integer channels in 0..255, straight RGBA               |
-| ColorValue                 | `[255,0,0,255]`, `[255,244,206,255,74,61,18,255]`          | A Color, or a light Color's four channels and a dark one's   |
+| ColorValue                 | `[255,0,0,255]`, `[255,255,255,255,0,0,0,255]`, `"label"`  | A Color; a light and a dark one's channels; or a name        |
 | Padding                    | `[1,2,3,4]`                                                | Top/right/bottom/left, finite nonnegative points             |
 | Margin                     | `[-1,"auto",0,0]`                                          | Top/right/bottom/left, each finite signed points or `"auto"` |
 | Inset                      | `[{"points":0},"auto","auto",{"percent":-10}]`             | Top/right/bottom/left, each a SignedLength                   |
@@ -861,10 +861,10 @@ is `undefined`, as an update resets it.
 
 - Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
 - Measurements are logical points, independent of device scale.
-- A ColorValue (v69, [HUE-1](decisions/HUE-1.md)) is what `background`, `border_color`, `color` and `text_decoration_color` take, in a base style and in every overlay. Four channels are one colour, with the bytes it always had. Eight are a pair, and native draws the light or the dark one by the window's effective appearance, the one `useColorScheme` reports. It resolves a pair when it applies the style, so paint reads finished colours. A change of appearance resolves every live node's colours again in one pass: no batch, no JS and no layout. The change snaps: it starts no transition, and a `background` or `border_color` in flight whose colour it moves stops and draws the new target, while an opacity, a margin and a colour it leaves alone run on. Any other number of channels fails decode (`ops[0].kind.view.style.background: expected four or eight tuple entries, got 5`; over eight, `array entries budget exceeded`), as does a channel that is no integer in 0..=255, with its index. Every other colour (`shadow.color`, a slider's three, a split's `divider_color`, a chevron's two) is a Color and refuses a pair. JS sends a pair for `{ light, dark }` and refuses one by name where a plain colour belongs: `View style.shadowColor: invalid value [object Object]`.
+- A ColorValue (v69, [HUE-1](decisions/HUE-1.md)) is what `background`, `border_color`, `color` and `text_decoration_color` take, in a base style and in every overlay. Four channels are one colour, with the bytes it always had. Eight are a pair, and native draws the light or the dark one by the window's effective appearance, the one `useColorScheme` reports. A string is one of the [colour names](#colour-names), and native draws what macOS has for it in that window. It resolves a pair or a name when it applies the style, so paint reads finished colours. A change of appearance, and for a name also of the accent colour or of Increase Contrast, resolves every live node's colours again in one pass: no batch, no JS and no layout. The change snaps: it starts no transition, and a `background` or `border_color` in flight whose colour it moves stops and draws the new target, while an opacity, a margin and a colour it leaves alone run on. Any other number of channels fails decode (`ops[0].kind.view.style.background: expected four or eight tuple entries, got 5`; over eight, `array entries budget exceeded`), as does a channel that is no integer in 0..=255, with its index. A string that is no name fails with `unknown variant`, and one over 32 bytes with `string bytes budget exceeded`. Every other colour (`shadow.color`, a slider's three, a split's `divider_color`, a chevron's two) is a Color and refuses a pair and a name. JS sends a pair for `{ light, dark }` and a name for its camelCase spelling, and refuses either, naming the prop, where a plain colour belongs: `View style.shadowColor: invalid value accent`.
 - Percent units are percentage points, resolved against the containing block (flex basis uses its main axis).
 - Auto min/max denotes unconstrained intrinsic/default bounds.
-- JS parses color strings. Core accepts only numeric channels; renderers normalize/premultiply as needed.
+- JS parses color strings. Core accepts numeric channels and, in a ColorValue, a name; renderers normalize/premultiply as needed.
 - Every Style field is optional; absence selects these defaults.
 
 | Fields                                       | Type                                                                                  | Default                                   |
@@ -946,6 +946,37 @@ is `undefined`, as an update resets it.
 - Opacity multiplies down the ancestor chain.
 - GPUI preserves ordinary percentages, including 300%, but bounds at 2^24 the product of the factors by which percentages, stretching absolute insets and aspect ratios multiply sizes along an ancestor path (point sizes, flex growth and a fixed list row's own factors are not counted: its declared extent and the list's cross size fix both of its sizes). A measured list row counts its own factors like any node: its ratio derives its extent, and its percentages and insets, which the list overrides, count too, conservatively. Each node multiplies the growth it passes on by every factor that can multiply a size through it, each counted as at least one, in a fixed order: the larger of its two stretching absolute inset factors, then its aspect ratio's factor (the ratio or its reciprocal, whichever is larger, since it multiplies one axis's size into the other), then its largest percentage among width, height, min/max sizes and basis. A factor is admitted only while the product stays within 2^24; past it, that axis's inset percentages become 0%, the ratio is dropped for that node and a percentage becomes 100%. So `width: "300%", aspectRatio: 0.5` passes on 3 × 2 = 6 times its parent's growth, and where a ratio and a percentage on one node each fit but not together, the ratio stays and the percentage becomes 100%. The product is conservative: it also multiplies factors that size different axes, and counts a ratio on a node that declares both sizes. Inline span layout remains ignored. This prevents observed non-finite Taffy bounds for 256 nested maximum percentages and for 256 nested extreme ratios. Point geometry and flex factors have no additional clamp.
 - Min greater than max is legal; renderer flex layout applies min precedence.
+
+### Colour names
+
+The names a ColorValue takes (v69, [HUE-1](decisions/HUE-1.md)), each with the `NSColor` it
+stands for. "Pressed" is that colour with `NSColorSystemEffectPressed`. JS spells them in
+camelCase. Native reads all of them with the window's selection colours, outside render,
+layout and paint, and again when the appearance changes and when the window becomes active.
+
+| System colour         | `NSColor`                           | For                                         |
+| --------------------- | ----------------------------------- | ------------------------------------------- |
+| `label`               | `labelColor`                        | Text; what text with no colour draws in     |
+| `secondary_label`     | `secondaryLabelColor`               | Text of less importance, such as a subtitle |
+| `tertiary_label`      | `tertiaryLabelColor`                | Text of still less importance               |
+| `placeholder`         | `placeholderTextColor`              | The hint in an empty field                  |
+| `link`                | `linkColor`                         | A link                                      |
+| `separator`           | `separatorColor`                    | A line between two parts of one content     |
+| `window_background`   | `windowBackgroundColor`             | What a window fills itself with             |
+| `control_background`  | `controlBackgroundColor`            | Behind a list or a table                    |
+| `text_background`     | `textBackgroundColor`               | Behind text that can be edited              |
+| `fill`                | `secondarySystemFillColor`          | The translucent grey face of a push button  |
+| `accent`              | `controlAccentColor`                | The accent colour chosen in System Settings |
+| `accent_pressed`      | `controlAccentColor`, pressed       | The accent under a held mouse button        |
+| `selection`           | `selectedContentBackgroundColor`    | Behind a selected row                       |
+| `selected_label`      | `alternateSelectedControlTextColor` | Text on `accent` or `selection`             |
+| `destructive`         | `systemRedColor`                    | What deletes something                      |
+| `destructive_pressed` | `systemRedColor`, pressed           | The same under a held mouse button          |
+| `focus_ring`          | `keyboardFocusIndicatorColor`       | The ring around what takes keys             |
+
+`fill` needs macOS 14. On an older macOS, off macOS and where AppKit gives no finite value, a
+name draws the value measured for the window's appearance
+([appearance](gpui/components/appearance.md#colour-pairs)).
 
 ## Lists
 

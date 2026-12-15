@@ -1,7 +1,7 @@
 //! Values more than one decoder reads: four-entry tuples and colours, slider and
 //! stepper numbers and line counts.
-use super::{At, DecodeError, Decoder, Reason, fail, integer, number};
-use dekto_core::{Color, ColorValue};
+use super::{At, DecodeError, Decoder, Reason, fail, integer, number, variant};
+use dekto_core::{Color, ColorValue, SystemColor};
 use rquickjs::Value;
 
 impl Decoder<'_> {
@@ -22,10 +22,13 @@ impl Decoder<'_> {
         self.tuple(value, channel).map(Color::from)
     }
 
-    /// A style colour the window's appearance may choose: four channels, or eight for a
-    /// light and a dark colour. Only the four style fields that resolve one read it, so a
-    /// pair anywhere else is refused (HUE-1).
+    /// A style colour that a window resolves: four channels, eight for a light and a dark
+    /// colour, or a system colour's name. Only the four style fields that resolve one read
+    /// it, so a pair or a name anywhere else is refused (HUE-1).
     pub(super) fn color_value(&self, value: Value<'_>) -> Result<ColorValue, DecodeError> {
+        if value.is_string() {
+            return variant::<SystemColor, 32>(value).map(ColorValue::System);
+        }
         let (object, length) = self.array(value, 8)?;
         let item = |index| channel(self.element(&object, index)?).index(index);
         let color = |first: usize| -> Result<Color, DecodeError> {

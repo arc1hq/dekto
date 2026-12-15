@@ -187,12 +187,32 @@ export type SignedLength =
   | { points: number; percent?: never }
   | { percent: number; points?: never };
 export type Color = [number, number, number, number];
+/** A colour macOS defines, which native reads for the window that draws it (HUE-1). */
+export type SystemColor =
+  | "label"
+  | "secondary_label"
+  | "tertiary_label"
+  | "placeholder"
+  | "link"
+  | "separator"
+  | "window_background"
+  | "control_background"
+  | "text_background"
+  | "fill"
+  | "accent"
+  | "accent_pressed"
+  | "selection"
+  | "selected_label"
+  | "destructive"
+  | "destructive_pressed"
+  | "focus_ring";
 /**
  * A style's colour: one colour, or the light one and then the dark one, which native
- * chooses between by the window's appearance (HUE-1).
+ * chooses between by the window's appearance, or a colour macOS defines (HUE-1).
  */
 export type ColorValue =
   | Color
+  | SystemColor
   | [number, number, number, number, number, number, number, number];
 export type Edges = [number, number, number, number];
 /** One margin edge (v60): finite signed points, or `"auto"` for a share of free space. */

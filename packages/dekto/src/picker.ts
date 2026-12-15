@@ -21,7 +21,7 @@ import {
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import type { FocusTargetProps } from "./focus-props.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
-import type { Chevron, Color, ColorValue } from "./protocol.js";
+import type { Chevron, Color, ColorValue, SystemColor } from "./protocol.js";
 import {
   normalizeStyle,
   plainColor,
@@ -57,7 +57,8 @@ export interface PickerProps
   /**
    * Text style shared by item titles and the trigger's value; its colour wins, and the
    * trigger's chevrons take it too, so a Picker on the app's own surface reads in
-   * either appearance. The chevrons follow a `ColorPair` with the next render.
+   * either appearance. The chevrons follow a `ColorPair` with the next render. They
+   * draw one plain colour, so a `SystemColor` is refused as the colour here.
    */
   itemStyle?: StyleInput<TextStyle>;
   /** The open list's highlighted-item fill; see `Menu`'s `highlightColor`. */
@@ -247,7 +248,10 @@ const DARK_CHEVRON = {
 } as const satisfies Chevron;
 
 /** The member of a declared colour that one appearance draws. */
-function colorMember(color: ColorValue, dark: boolean): Color {
+function colorMember(
+  color: Exclude<ColorValue, SystemColor>,
+  dark: boolean,
+): Color {
   if (color.length === 4) return color;
   const [red, green, blue, alpha, ...darkMember] = color;
   return dark ? darkMember : [red, green, blue, alpha];
@@ -280,7 +284,11 @@ export function Picker(props: PickerProps): ReactNode {
   // default chevron ink is chosen for the default face only. `style` is a ViewStyle
   // and has no colour, so `itemStyle` is the one source.
   const appColor = normalizeStyle(props.itemStyle, "Text").color;
-  // A chevron takes one colour, so a pair's member is chosen here, not natively.
+  // A chevron takes one colour, so a pair's member is chosen here, not natively. No
+  // script knows what a name draws, and chevrons in another ink would be a silent miss
+  // (HUE-1).
+  if (typeof appColor === "string")
+    throw new TypeError("Picker itemStyle.color: unsupported system colour");
   const appInk = appColor && colorMember(appColor, dark);
   // Checked while the list is closed too, under this component's name.
   plainColor(props.highlightColor, "Picker", "highlightColor");

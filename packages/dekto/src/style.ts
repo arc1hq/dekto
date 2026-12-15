@@ -11,10 +11,34 @@ import {
   MIN_ASPECT_RATIO,
   type Style,
   type TransitionEasing,
+  type SystemColor as WireSystemColor,
 } from "./protocol.js";
 
 /** Maximum supported layout measurement in logical points (2^24). */
 export const MAX_LAYOUT_POINTS = 2 ** 24;
+
+/**
+ * A colour macOS defines, by name. Native reads it for the window, so it follows the
+ * appearance, the accent colour and Increase Contrast without running any JS.
+ */
+export type SystemColor =
+  | "label"
+  | "secondaryLabel"
+  | "tertiaryLabel"
+  | "placeholder"
+  | "link"
+  | "separator"
+  | "windowBackground"
+  | "controlBackground"
+  | "textBackground"
+  | "fill"
+  | "accent"
+  | "accentPressed"
+  | "selection"
+  | "selectedLabel"
+  | "destructive"
+  | "destructivePressed"
+  | "focusRing";
 
 /**
  * Two plain colours, one for each appearance. Native draws the one for the window's
@@ -28,9 +52,14 @@ export interface ColorPair {
 /**
  * What `backgroundColor`, `borderColor`, `color` and `textDecorationColor` take, in a
  * style, in every overlay and in `StyleSheet.create`: a CSS hex, `rgb()` or `rgba()`
- * colour, `"transparent"`, or a pair of them. Every other colour takes one plain string.
+ * colour, `"transparent"`, a pair of them, or the name of a colour macOS defines. Every
+ * other colour takes one plain string.
  */
-export type ColorValue = string | ColorPair;
+export type ColorValue =
+  | SystemColor
+  // Not `string`, which would swallow the names above and their completion.
+  | (string & NonNullable<unknown>)
+  | ColorPair;
 
 export type Dimension = number | "auto" | `${number}%`;
 /** A box offset: points, `"N%"` or `"auto"`; unlike a dimension it may be negative. */
@@ -306,8 +335,8 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   /**
    * The drop shadow's colour, black by default. The shadow follows the border box and
    * its corner radii, under the fill; it is drawn only while `shadowOpacity` times the
-   * colour's alpha is above zero. One plain colour, never a `ColorPair`. Not on
-   * TextInput, ActivityIndicator, Slider or Stepper.
+   * colour's alpha is above zero. One plain colour, never a `ColorPair` or a
+   * `SystemColor`. Not on TextInput, ActivityIndicator, Slider or Stepper.
    */
   shadowColor?: string;
   /**
@@ -568,16 +597,31 @@ export function parseColor(
     return invalid(component, key, value);
   return [red, green, blue, alpha];
 }
+/** The wire's name of each `SystemColor`, which is the same name in snake case. */
+const systemColors = new Map<unknown, WireSystemColor>(
+  "label secondaryLabel tertiaryLabel placeholder link separator windowBackground controlBackground textBackground fill accent accentPressed selection selectedLabel destructive destructivePressed focusRing"
+    .split(" ")
+    .map((name) => [
+      name,
+      // Any letter but a small one: the capitals' own range reads as a stage ID to
+      // `check:repo`.
+      name.replace(
+        /[^a-z]/g,
+        (letter) => `_${letter.toLowerCase()}`,
+      ) as WireSystemColor,
+    ]),
+);
 /**
  * Internal: a component's colour prop, which takes one plain colour. Checked before it
- * goes on into a style key, which would take a `ColorPair` as well (HUE-1).
+ * goes on into a style key, which would take a `ColorPair` or a `SystemColor` as well
+ * (HUE-1).
  */
 export function plainColor<Value extends string | undefined>(
   color: Value,
   component: string,
   key: string,
 ): Value {
-  return color && typeof color === "object"
+  return systemColors.has(color) || (color && typeof color === "object")
     ? invalid(component, key, color)
     : color;
 }
@@ -645,8 +689,8 @@ handlers.flexBasis = (output, value, component, key) => {
   output.basis = length(value, component, key);
 };
 /**
- * The handler of a style key whose colour may be a pair, which is sent as its light
- * colour and then its dark one.
+ * The handler of a style key whose colour native resolves for its window: a name, or a
+ * pair, which is sent as its light colour and then its dark one.
  */
 const appearanceColor =
   (
@@ -662,7 +706,9 @@ const appearanceColor =
         ...parseColor(light, component, `${key}.light`),
         ...parseColor(dark, component, `${key}.dark`),
       ];
-    } else output[field] = parseColor(value, component, key);
+    } else
+      output[field] =
+        systemColors.get(value) ?? parseColor(value, component, key);
   };
 handlers.backgroundColor = appearanceColor("background");
 handlers.borderColor = appearanceColor("border_color");

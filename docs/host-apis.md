@@ -3,9 +3,9 @@
 Import these APIs from `dekto`. They describe the main window, the native startup
 window, except where [Windows](#windows) says otherwise, and require a protocol-v31
 binary (`Window` and `useIsKeyWindow` need protocol v65, `StatusItem` protocol v68, the
-`secureTextEntry` prop and colour pairs protocol v69). Their familiar names do not imply
-full React Native compatibility. There is no browser `window` or `navigator`. `fetch`
-and the web globals around it are globals, not imports ([Networking](#networking)).
+`secureTextEntry` prop, colour pairs and colour names protocol v69). Their familiar names
+do not imply full React Native compatibility. There is no browser `window` or `navigator`.
+`fetch` and the web globals around it are globals, not imports ([Networking](#networking)).
 
 ## What the `dekto` entry exports
 
@@ -33,9 +33,9 @@ what one on a `ScrollView` holds ([Scrolling](refs-and-layout.md#scrolling)), an
 `LayoutEvent` is what `onLayout` receives ([Layout events](refs-and-layout.md#layout-events)).
 `QuitRequestHandler` is what `useQuitRequest` takes
 ([Asking before the app quits](#asking-before-the-app-quits)). `ColorValue` is what a
-style's colours take and `ColorPair` the two-colour form of it
-([Colours for Light and Dark](#colours-for-light-and-dark)). `DektoError` is what
-`isDektoError` tells from any other error
+style's colours take, `ColorPair` the two-colour form of it and `SystemColor` the names
+macOS defines ([Colours for Light and Dark](#colours-for-light-and-dark)). `DektoError` is
+what `isDektoError` tells from any other error
 ([Concurrency, rates and errors](#concurrency-rates-and-errors)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
@@ -178,32 +178,64 @@ other display. One point is a macOS separator's width.
 
 ### Colours for Light and Dark
 
-`backgroundColor`, `borderColor`, `color` and `textDecorationColor` take a pair of colours
-as well as one, in `style`, in every overlay (`hoverStyle`, `selectedStyle` and the rest)
-and in `StyleSheet.create`:
+`backgroundColor`, `borderColor`, `color` and `textDecorationColor` take, besides a plain
+colour, the name of a colour macOS defines or a pair of your own, in `style`, in every
+overlay (`hoverStyle`, `selectedStyle` and the rest) and in `StyleSheet.create`:
 
 ```tsx
 const styles = StyleSheet.create({
+  subtitle: { color: "secondaryLabel" },
+  row: { borderColor: "separator" },
   notice: { backgroundColor: { light: "#fff4ce", dark: "#4a3d12" } },
 });
 ```
 
-Native draws the one for the window's appearance. When the appearance changes, by the
-system or by `Appearance.setColorScheme`, it swaps them itself: no component renders, and it
-works while JS is busy. The change is immediate; a `transitionDuration` animates other
-changes, such as a hover, and not this one.
+Native draws what the name or the pair means in the window's appearance. When the
+appearance changes, by the system or by `Appearance.setColorScheme`, it swaps the colours
+itself: no component renders, and it works while JS is busy. The change is immediate; a
+`transitionDuration` animates other changes, such as a hover, and not this one.
 
-Both members are plain colours: `"#rgb"`, `"#rrggbb"` with or without alpha, `rgb()`,
-`rgba()` or `"transparent"`. A missing or wrong member, or a third key, throws at commit with
-its name: `View style.backgroundColor.dark: invalid value navy`.
+**Names.** `SystemColor` is the type of these seventeen, and an editor completes them:
 
-Only those four keys take a pair. `shadowColor` and the colour props of components
-(`Button`'s `color`, `Switch`'s `trackColor`, `Menu`'s `highlightColor` and the others) take
-one string and refuse a pair by name. `useColorScheme()` remains the way to choose those, and
-anything that is not a colour. It answers a render later than native does, so in one view a
-colour chosen with the hook can change a moment after a pair. A `Picker` whose `itemStyle`
-has a pair as its `color` is such a case: its value follows at once, and its chevrons with
-the next render.
+| Name                   | `NSColor`                           | For                                         |
+| ---------------------- | ----------------------------------- | ------------------------------------------- |
+| `"label"`              | `labelColor`                        | Text; what text with no colour draws in     |
+| `"secondaryLabel"`     | `secondaryLabelColor`               | Text of less importance, such as a subtitle |
+| `"tertiaryLabel"`      | `tertiaryLabelColor`                | Text of still less importance               |
+| `"placeholder"`        | `placeholderTextColor`              | The hint in an empty field                  |
+| `"link"`               | `linkColor`                         | A link                                      |
+| `"separator"`          | `separatorColor`                    | A line between two parts of one content     |
+| `"windowBackground"`   | `windowBackgroundColor`             | What a window fills itself with             |
+| `"controlBackground"`  | `controlBackgroundColor`            | Behind a list or a table                    |
+| `"textBackground"`     | `textBackgroundColor`               | Behind text that can be edited              |
+| `"fill"`               | `secondarySystemFillColor`          | The translucent grey face of a push button  |
+| `"accent"`             | `controlAccentColor`                | The accent colour chosen in System Settings |
+| `"accentPressed"`      | `controlAccentColor`, pressed       | The accent under a held mouse button        |
+| `"selection"`          | `selectedContentBackgroundColor`    | Behind a selected row                       |
+| `"selectedLabel"`      | `alternateSelectedControlTextColor` | Text on `"accent"` or `"selection"`         |
+| `"destructive"`        | `systemRedColor`                    | What deletes something                      |
+| `"destructivePressed"` | `systemRedColor`, pressed           | The same under a held mouse button          |
+| `"focusRing"`          | `keyboardFocusIndicatorColor`       | The ring around what takes keys             |
+
+They also follow the accent colour and Increase Contrast, which native reads again when the
+window becomes active. "Pressed" is the colour AppKit gives a control held down. Some names
+are translucent, such as `"secondaryLabel"`, `"separator"` and `"fill"`, so they take on what is
+behind them. A name is spelled exactly so; any other word throws at commit:
+`Text style.color: invalid value secondarylabel`. `"fill"` is macOS's own from macOS 14 and a
+measured grey before it.
+
+**Pairs.** Both members are plain colours: `"#rgb"`, `"#rrggbb"` with or without alpha,
+`rgb()`, `rgba()` or `"transparent"`. A name, a missing member or a third key throws at commit
+with its name: `View style.backgroundColor.dark: invalid value accent`.
+
+Only those four keys take a name or a pair. `shadowColor` and the colour props of components
+(`Button`'s `color`, `Switch`'s `trackColor`, `Menu`'s `highlightColor` and the others) take one
+plain colour and refuse both, naming the prop. `useColorScheme()` remains the way to choose
+those, and anything that is not a colour. It answers a render later than native does, so in
+one view a colour chosen with the hook can change a moment after a name or a pair.
+
+A `Picker` draws its chevrons in the `color` of its `itemStyle`, and they take one plain colour.
+A pair there works, with chevrons that follow at the next render; a name throws.
 
 ## Windows
 

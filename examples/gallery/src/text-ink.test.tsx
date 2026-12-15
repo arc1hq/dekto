@@ -48,9 +48,13 @@ function mount(
 
 type Rgba = readonly [number, number, number, number];
 
-/** A style's colour as painted. The gallery declares no pair, which would need a scheme. */
+/**
+ * A style's colour as painted. The gallery declares no pair, which would need a scheme,
+ * and no system colour, which only native can read.
+ */
 function plain(color: ColorValue): Rgba {
-  if (color.length !== 4) throw new Error(`A colour pair: ${color}`);
+  if (typeof color === "string" || color.length !== 4)
+    throw new Error(`Not a plain colour: ${color}`);
   return color;
 }
 

@@ -25,9 +25,10 @@ use crate::{
     overlay::{self, Activity},
     selection_colors::TextInks,
     style,
+    system_colors::SystemColors,
 };
 use dekto_core::{
-    ColorScheme, NodeId, Props, Tree,
+    NodeId, Props, Tree,
     editing::{self, ByteOffset, EditState, Utf16Offset},
 };
 use gpui::{
@@ -83,18 +84,18 @@ impl Look {
     /// The input's look in its effective style. A style with no colour takes the
     /// window's label ink for the value and its placeholder ink for the placeholder, as
     /// an editable `NSTextField` draws them; an explicit colour always wins, with its
-    /// placeholder at [`PLACEHOLDER_ALPHA`], and a pair draws its member for `scheme`. A
+    /// placeholder at [`PLACEHOLDER_ALPHA`], and a pair or a name draws as `system` has it. A
     /// declared family's face comes from `fonts`.
     fn of(
         props: &Props,
         activity: Activity,
         placeholder: &str,
         ink: TextInks,
-        scheme: ColorScheme,
+        system: &SystemColors,
         fonts: &SessionFonts,
     ) -> Self {
         let style = overlay::effective(props, activity);
-        let explicit = style.color.map(|color| style::resolve(color, scheme));
+        let explicit = style.color.map(|color| style::resolve(color, system));
         Self {
             metrics: Metrics::of(&style),
             color: explicit.unwrap_or(ink.label),
@@ -256,7 +257,7 @@ impl InputState {
                 Activity::IDLE,
                 "",
                 TextInks::LIGHT,
-                ColorScheme::Light,
+                &SystemColors::measured(dekto_core::ColorScheme::Light),
                 &SessionFonts::default(),
             ),
             secure: false,
@@ -274,19 +275,19 @@ impl InputState {
         }
     }
 
-    /// Re-reads the effective text style as `scheme` draws it, placeholder, default `ink`
-    /// and the session's `fonts`. Invalidates the shaping when they changed; returns
-    /// whether the line height changed, which changes the measure.
+    /// Re-reads the effective text style, its colour out of `system`, the placeholder, the
+    /// default `ink` and the session's `fonts`. Invalidates the shaping when they changed;
+    /// returns whether the line height changed, which changes the measure.
     pub(super) fn refresh(
         &mut self,
         props: &Props,
         activity: Activity,
         placeholder: &str,
         ink: TextInks,
-        scheme: ColorScheme,
+        system: &SystemColors,
         fonts: &SessionFonts,
     ) -> bool {
-        let look = Look::of(props, activity, placeholder, ink, scheme, fonts);
+        let look = Look::of(props, activity, placeholder, ink, system, fonts);
         if look == self.look {
             return false;
         }
@@ -990,7 +991,7 @@ impl Renderer {
             unreachable!("input state belongs to a TextInput");
         };
         let activity = self.activity(node.id(), &input.props);
-        let (ink, scheme) = (self.selection_look.colors.ink, self.selection_look.scheme);
+        let ink = self.selection_look.colors.ink;
         let state = self.nodes.get_mut(slot);
         let layout = state.layout;
         let Some(input_state) = state.input_mut() else {
@@ -1010,7 +1011,7 @@ impl Renderer {
             activity,
             &input.placeholder,
             ink,
-            scheme,
+            &self.system_colors,
             &self.fonts,
         ) && self.layout.mark_dirty(layout)
         {

@@ -1,12 +1,56 @@
-//! A style colour as JS declares it: one colour, or a pair the window's appearance
-//! chooses from (HUE-1).
+//! A style colour as JS declares it: one colour, a pair the window's appearance chooses
+//! from, or the name of a colour the system defines (HUE-1).
 use super::Color;
 
 #[cfg(feature = "serde")]
 mod wire;
 
-/// A declared style colour that a renderer resolves for one window's appearance. Plain
-/// paint that no appearance changes (a shadow, a slider's parts) is a [`Color`] instead,
+wire_enum! {
+    /// A colour macOS defines, by its role. Its value is the platform's and belongs to one
+    /// window: it follows the appearance, the accent colour and Increase Contrast, so only
+    /// a renderer can resolve it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SystemColor {
+        /// `NSColor.labelColor`: text, and what text with no colour draws in.
+        Label = "label",
+        /// `NSColor.secondaryLabelColor`: text of less importance, as a subtitle.
+        SecondaryLabel = "secondary_label",
+        /// `NSColor.tertiaryLabelColor`: text of still less importance.
+        TertiaryLabel = "tertiary_label",
+        /// `NSColor.placeholderTextColor`: the hint in an empty field.
+        Placeholder = "placeholder",
+        /// `NSColor.linkColor`.
+        Link = "link",
+        /// `NSColor.separatorColor`: a line between two parts of one content.
+        Separator = "separator",
+        /// `NSColor.windowBackgroundColor`, which a window fills itself with.
+        WindowBackground = "window_background",
+        /// `NSColor.controlBackgroundColor`: behind a list or a table.
+        ControlBackground = "control_background",
+        /// `NSColor.textBackgroundColor`: behind text that can be edited.
+        TextBackground = "text_background",
+        /// `NSColor.secondarySystemFillColor`, a translucent grey: a push button's face.
+        Fill = "fill",
+        /// `NSColor.controlAccentColor`, which the person chooses in System Settings.
+        Accent = "accent",
+        /// The accent with `NSColorSystemEffectPressed`.
+        AccentPressed = "accent_pressed",
+        /// `NSColor.selectedContentBackgroundColor`: behind a selected row in the list that
+        /// takes keys.
+        Selection = "selection",
+        /// `NSColor.alternateSelectedControlTextColor`: text on `Selection`.
+        SelectedLabel = "selected_label",
+        /// `NSColor.systemRedColor`: an action that destroys something.
+        Destructive = "destructive",
+        /// The system red with `NSColorSystemEffectPressed`.
+        DestructivePressed = "destructive_pressed",
+        /// `NSColor.keyboardFocusIndicatorColor`: the ring of the control that takes keys.
+        FocusRing = "focus_ring",
+    }
+}
+
+/// A declared style colour that a renderer resolves for one window. Plain paint that
+/// nothing about a window changes (a shadow, a slider's parts) is a [`Color`] instead,
 /// so a signature says whether a colour still has to be resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ColorValue {
@@ -19,6 +63,8 @@ pub enum ColorValue {
         /// Drawn while it is dark.
         dark: Color,
     },
+    /// What the system draws for this role in the window: its name on the wire.
+    System(SystemColor),
 }
 
 impl From<Color> for ColorValue {
@@ -30,5 +76,11 @@ impl From<Color> for ColorValue {
 impl From<[u8; 4]> for ColorValue {
     fn from(channels: [u8; 4]) -> Self {
         Self::Rgba(channels.into())
+    }
+}
+
+impl From<SystemColor> for ColorValue {
+    fn from(name: SystemColor) -> Self {
+        Self::System(name)
     }
 }

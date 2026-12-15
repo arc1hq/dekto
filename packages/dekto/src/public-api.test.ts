@@ -179,6 +179,7 @@ const TYPES = [
   "StorageError",
   "StyleInput",
   "SwitchProps",
+  "SystemColor",
   "TableCellInfo",
   "TableColumn",
   "TableHandle",

@@ -769,7 +769,11 @@ fn chevron_palette_tracks_selected_emphasis_and_preserves_ordinary_rows() -> Tes
         renderer.window_active(tree, true);
         renderer.set_surface_focused(true);
         renderer.change_focus(tree, Some(id(LIST)), false);
-        renderer.set_selection_colors(tree, &palette, dekto_core::ColorScheme::Light);
+        let colors = crate::selection_colors::WindowColors {
+            selection: palette,
+            system: crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
+        };
+        renderer.set_selection_colors(tree, &colors);
     });
     let colors = |window: &mut Window| {
         window

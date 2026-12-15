@@ -747,14 +747,14 @@ impl ParagraphState {
 
     /// Re-reads the paragraph rooted at `node`, drawing the root and its spans with the
     /// effective styles of their `activity`, declared families in their `fonts` faces,
-    /// text no span colours in `ink` and colour pairs as `scheme` has them, and reports
-    /// the strongest consequence. A new `ink` or `scheme` alone is a repaint.
+    /// text no span colours in `ink` and pairs and names as `system` has them, and reports
+    /// the strongest consequence. A new `ink` or `system` alone is a repaint.
     pub(super) fn rebuild(
         &mut self,
         node: NodeRef<'_>,
         fonts: &crate::fonts::SessionFonts,
         ink: gpui::Hsla,
-        scheme: dekto_core::ColorScheme,
+        system: &crate::system_colors::SystemColors,
         activity: impl Fn(NodeId) -> Activity,
     ) -> Rebuild {
         let props = props(node);
@@ -766,7 +766,7 @@ impl ParagraphState {
         let style = overlay::effective(props, root);
         let metrics = Metrics::of(&style);
         let align = style::text_align(style.text_align);
-        let built = paragraph::styled(node, fonts, ink, scheme, activity);
+        let built = paragraph::styled(node, fonts, ink, system, activity);
         let targets = Targets {
             own: props.press.then_some(node.id()),
             press: Spans {

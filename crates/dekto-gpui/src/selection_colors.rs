@@ -5,11 +5,22 @@
 //! app is in front), never from a render, layout or paint path; the non-blinking caret
 //! setting is also re-read when the system reports its change. The renderer keeps the
 //! result as plain values, including the appearance-specific sheet wash, that paint reads.
+//! The colours an app may name ([`crate::system_colors`]) are read in the same moment.
 
 use crate::application::Surface;
 use crate::retained::CaretSettings;
+use crate::system_colors::SystemColors;
 use gpui::{App, Context, Hsla, Window};
 use std::rc::Rc;
+
+/// What one read of the system gives a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WindowColors {
+    /// What paint and native chrome draw in of their own.
+    pub(crate) selection: SelectionColors,
+    /// What the colours that styles declare resolve by.
+    pub(crate) system: SystemColors,
+}
 
 /// Selection backgrounds and outline foregrounds for one window's appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,10 +66,10 @@ pub(crate) const INSERTION_POINT: Hsla = Hsla {
 };
 
 /// DARK-TEXT-1's offscreen probe of `windowBackgroundColor`: 255 under `aqua`.
-const LIGHT_WINDOW_BACKGROUND: Hsla = grey(1.0);
+pub(crate) const LIGHT_WINDOW_BACKGROUND: Hsla = grey(1.0);
 
 /// The same probe under `darkAqua`: 30.
-const DARK_WINDOW_BACKGROUND: Hsla = grey(30.0 / 255.0);
+pub(crate) const DARK_WINDOW_BACKGROUND: Hsla = grey(30.0 / 255.0);
 
 /// The inks native draws text in when neither the text nor an ancestor Text declares a
 /// colour (protocol v51), so unset text follows the window's appearance as `AppKit`
@@ -436,25 +447,26 @@ fn srgb(red: f64, green: f64, blue: f64, alpha: f64) -> Option<Hsla> {
     )
 }
 
-/// Resolves a window's selection colours under its effective appearance
-/// ([`crate::appearance::effective`]), which picks the measured fallbacks. Called only
-/// outside render, layout and paint.
-pub(crate) type Reader = Rc<dyn Fn(&Window, gpui::WindowAppearance) -> SelectionColors>;
+/// Resolves a window's colours under its effective appearance
+/// ([`crate::appearance::effective`]), which picks the measured fallbacks and the member of
+/// a colour pair. Called only outside render, layout and paint.
+pub(crate) type Reader = Rc<dyn Fn(&Window, gpui::WindowAppearance) -> WindowColors>;
 
 /// The reader a new surface resolves with: the platform's, or a test's replacement.
 pub(crate) fn reader(cx: &App) -> Reader {
     #[cfg(test)]
     if let Some(TestReader(reader)) = cx.try_global::<TestReader>() {
-        return reader.clone();
+        return crate::tests::support::with_system_colors(reader.clone(), cx);
     }
     #[cfg(not(test))]
     let _ = cx;
     Rc::new(platform)
 }
 
-/// Replaces the platform reader for every surface created while it is set.
+/// Replaces the platform reader for every surface created while it is set. The system
+/// colours are the measured ones, unless the test replaces those as well.
 #[cfg(test)]
-pub(crate) struct TestReader(pub(crate) Reader);
+pub(crate) struct TestReader(pub(crate) crate::tests::support::SelectionReader);
 
 #[cfg(test)]
 impl gpui::Global for TestReader {}
@@ -463,28 +475,38 @@ impl gpui::Global for TestReader {}
 use native::read as platform;
 
 #[cfg(not(target_os = "macos"))]
-fn platform(_window: &Window, appearance: gpui::WindowAppearance) -> SelectionColors {
-    SelectionColors::FALLBACK.with_appearance(appearance)
+fn platform(_window: &Window, appearance: gpui::WindowAppearance) -> WindowColors {
+    WindowColors {
+        selection: SelectionColors::FALLBACK.with_appearance(appearance),
+        system: SystemColors::measured(crate::appearance::scheme(appearance)),
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::{SelectionColors, StripeColors, srgb};
-    use objc2_app_kit::{NSAppearanceCustomization, NSColor, NSColorSpace};
+    use super::{SelectionColors, StripeColors, SystemColors, WindowColors, srgb};
+    use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSColor, NSColorSpace};
     use std::cell::Cell;
 
-    /// Resolves all eleven dynamic colours and the alternating content background pair
-    /// under the window's effective appearance, which carries light or dark, Increase
-    /// Contrast and the accent colour. A dynamic colour is converted inside that
-    /// scope: outside it, it resolves for whatever appearance is current instead.
-    /// `appearance`, the effective one, picks the measured fallbacks.
-    pub(super) fn read(
-        window: &gpui::Window,
-        appearance: gpui::WindowAppearance,
-    ) -> SelectionColors {
+    /// Resolves `window`'s colours under its effective appearance, which carries light or
+    /// dark, Increase Contrast and the accent colour. `appearance`, the effective one,
+    /// picks the measured fallbacks.
+    pub(super) fn read(window: &gpui::Window, appearance: gpui::WindowAppearance) -> WindowColors {
         let Some(native) = crate::appkit::native_window(window) else {
-            return SelectionColors::FALLBACK;
+            return WindowColors {
+                selection: SelectionColors::FALLBACK,
+                system: SystemColors::measured(crate::appearance::scheme(appearance)),
+            };
         };
+        under(&native.window.effectiveAppearance(), appearance)
+    }
+
+    /// Resolves all eleven dynamic colours of the selection look, the alternating content
+    /// background pair and the system colours an app may name under `native`, which is
+    /// `appearance` to GPUI. A dynamic colour is converted inside that scope: outside it,
+    /// it resolves for whatever appearance is current instead.
+    pub(super) fn under(native: &NSAppearance, appearance: gpui::WindowAppearance) -> WindowColors {
+        let scheme = crate::appearance::scheme(appearance);
         let resolved = Cell::new(None);
         let block = block2::StackBlock::new(|| {
             let space = NSColorSpace::sRGBColorSpace();
@@ -516,6 +538,9 @@ mod native {
             let insertion_point = objc2::available!(macos = 14.0)
                 .then(|| convert(&NSColor::textInsertionPointColor()))
                 .flatten();
+            let system = SystemColors::of(scheme, |name| {
+                convert(&*crate::system_colors::native::color(name)?)
+            });
             resolved.set(Some((
                 SelectionColors::resolved(
                     convert(&NSColor::selectedTextBackgroundColor()),
@@ -530,24 +555,31 @@ mod native {
                 inks,
                 window_background,
                 insertion_point,
+                system,
             )));
         });
-        native
-            .window
-            .effectiveAppearance()
-            .performAsCurrentDrawingAppearance(&block);
+        native.performAsCurrentDrawingAppearance(&block);
         // AppKit runs the block before returning; the fallback covers a platform
         // that did not, rather than trusting it.
-        let (colors, stripes, (label, placeholder), window_background, insertion_point) = resolved
-            .get()
-            .unwrap_or((SelectionColors::FALLBACK, None, (None, None), None, None));
+        let (colors, stripes, (label, placeholder), window_background, insertion_point, system) =
+            resolved.get().unwrap_or((
+                SelectionColors::FALLBACK,
+                None,
+                (None, None),
+                None,
+                None,
+                SystemColors::measured(scheme),
+            ));
         // The system members replace the measured fallbacks `with_appearance` picks.
-        colors
-            .with_appearance(appearance)
-            .with_stripes(stripes)
-            .with_text_inks(label, placeholder)
-            .with_window_background(window_background)
-            .with_insertion_point(insertion_point)
+        WindowColors {
+            selection: colors
+                .with_appearance(appearance)
+                .with_stripes(stripes)
+                .with_text_inks(label, placeholder)
+                .with_window_background(window_background)
+                .with_insertion_point(insertion_point),
+            system,
+        }
     }
 }
 
@@ -632,11 +664,8 @@ impl Surface {
     pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = reader(cx);
         let appearance = crate::appearance::effective(cx);
-        self.renderer.set_selection_colors(
-            self.tree(cx),
-            &read(window, appearance),
-            crate::appearance::scheme(appearance),
-        );
+        self.renderer
+            .set_selection_colors(self.tree(cx), &read(window, appearance));
         self.renderer.set_tooltip_appearance(appearance);
         let caret = caret_reader(window, cx);
         self.renderer.set_caret_settings(caret());
@@ -682,7 +711,6 @@ impl Surface {
         let colors = self.renderer.set_selection_colors(
             &self.core.read(cx).tree,
             &(controller.reader)(window, appearance),
-            crate::appearance::scheme(appearance),
         );
         let tooltip = self.renderer.set_tooltip_appearance(appearance);
         let caret = self.renderer.set_caret_settings((controller.caret)());

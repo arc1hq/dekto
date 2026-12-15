@@ -8,11 +8,11 @@ use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, TestReader};
 use dekto_core::{
     ActivityIndicatorProps, Color, ColorScheme, ColorValue, DateMode, Opacity, Overlay,
-    StepperProps, TextDecorationLine, TextInputProps, WindowExtent, WindowSpec,
+    StepperProps, SystemColor, TextDecorationLine, TextInputProps, WindowExtent, WindowSpec,
 };
 use gpui::{Hsla, WindowAppearance};
 
-const BOX: u64 = 65536;
+pub(super) const BOX: u64 = 65536;
 const RING: u64 = 65537;
 const LABEL: u64 = 65538;
 const LABEL_TEXT: u64 = 65539;
@@ -58,7 +58,7 @@ const OTHER: ColorValue = ColorValue::Pair {
     },
 };
 
-fn filled(color: ColorValue, width: f64, height: f64) -> Style {
+pub(super) fn filled(color: ColorValue, width: f64, height: f64) -> Style {
     Style {
         background: Some(color),
         ..sized(width, height)
@@ -66,13 +66,13 @@ fn filled(color: ColorValue, width: f64, height: f64) -> Style {
 }
 
 /// An active window whose system palette is the same in both appearances.
-fn open(app: &mut TestAppContext) -> TestWindow {
+pub(super) fn open(app: &mut TestAppContext) -> TestWindow {
     app.update(|cx| cx.set_global(TestReader(Rc::new(|_, _| SelectionColors::FALLBACK))));
     TestWindow::open(app)
 }
 
 /// Makes `scheme` the app's appearance, which no window has read yet.
-fn force(window: &mut TestWindow, scheme: ColorScheme) {
+pub(super) fn force(window: &mut TestWindow, scheme: ColorScheme) {
     let appearance = match scheme {
         ColorScheme::Light => WindowAppearance::Light,
         ColorScheme::Dark => WindowAppearance::Dark,
@@ -85,7 +85,7 @@ fn force(window: &mut TestWindow, scheme: ColorScheme) {
 
 /// What `observe_window_appearance` runs in `window`; the pinned test window cannot
 /// dispatch the platform's own callback.
-fn notice(window: &mut TestWindow) {
+pub(super) fn notice(window: &mut TestWindow) {
     let entity = window.entity.clone();
     window.cx.update(|window, cx| {
         entity.update(cx, |surface, cx| {
@@ -94,7 +94,7 @@ fn notice(window: &mut TestWindow) {
     });
 }
 
-fn flip(window: &mut TestWindow, scheme: ColorScheme) {
+pub(super) fn flip(window: &mut TestWindow, scheme: ColorScheme) {
     force(window, scheme);
     notice(window);
 }
@@ -127,14 +127,14 @@ fn underline(window: &mut TestWindow, node: u64) -> Option<Hsla> {
     })
 }
 
-/// One node of each kind that draws a declared style colour, each with [`PAIR`].
-fn every_kind() -> Vec<Op> {
+/// One node of each kind that draws a declared style colour, each with `color`.
+pub(super) fn every_kind(color: ColorValue) -> Vec<Op> {
     let mut input = TextInputProps {
         default_value: "value".into(),
         ..TextInputProps::default()
     };
     *input.props.style = Style {
-        color: Some(PAIR),
+        color: Some(color),
         ..sized(200.0, 30.0)
     };
     let mut date = StepperProps {
@@ -144,20 +144,20 @@ fn every_kind() -> Vec<Op> {
         value: Some(0.0),
         ..StepperProps::default()
     };
-    date.props.style.color = Some(PAIR);
+    date.props.style.color = Some(color);
     let spinner = ActivityIndicatorProps {
         props: styled(Style {
-            color: Some(PAIR),
+            color: Some(color),
             ..sized(20.0, 20.0)
         }),
         ..ActivityIndicatorProps::default()
     };
     vec![
-        view(BOX, styled(filled(PAIR, 100.0, 20.0))),
+        view(BOX, styled(filled(color, 100.0, 20.0))),
         view(
             RING,
             styled(Style {
-                border_color: Some(PAIR),
+                border_color: Some(color),
                 border_width: Some([number(2.0); 4].into()),
                 ..sized(100.0, 20.0)
             }),
@@ -166,7 +166,7 @@ fn every_kind() -> Vec<Op> {
         text(
             LABEL,
             styled(Style {
-                color: Some(PAIR),
+                color: Some(color),
                 text_decoration_line: Some(TextDecorationLine::Underline),
                 ..Style::default()
             }),
@@ -178,7 +178,7 @@ fn every_kind() -> Vec<Op> {
         text(
             LINED_SPAN,
             styled(Style {
-                text_decoration_color: Some(PAIR),
+                text_decoration_color: Some(color),
                 text_decoration_line: Some(TextDecorationLine::Underline),
                 ..Style::default()
             }),
@@ -210,8 +210,7 @@ fn every_kind() -> Vec<Op> {
 
 /// Asserts that every node of [`every_kind`] draws `expected`.
 #[track_caller]
-fn assert_every_kind(window: &mut TestWindow, expected: Color) {
-    let expected = hsla(expected);
+pub(super) fn assert_every_kind(window: &mut TestWindow, expected: Hsla) {
     assert_eq!(window.fill(BOX), Some(expected), "background");
     assert_eq!(ring(window, RING), Some(expected), "border");
     assert_eq!(underline(window, LABEL), Some(expected), "text");
@@ -233,15 +232,15 @@ fn assert_every_kind(window: &mut TestWindow, expected: Color) {
 fn an_appearance_change_redraws_every_pair_with_no_batch_no_event_and_no_layout() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = open(&mut app);
-    window.commit(every_kind())?;
-    assert_every_kind(&mut window, LIGHT);
+    window.commit(every_kind(PAIR))?;
+    assert_every_kind(&mut window, hsla(LIGHT));
     window.take_events();
 
     for (scheme, expected) in [(ColorScheme::Dark, DARK), (ColorScheme::Light, LIGHT)] {
         let (before, frames) = (window.counters(), window.frames());
         flip(&mut window, scheme);
         let work = window.counters() - before;
-        assert_every_kind(&mut window, expected);
+        assert_every_kind(&mut window, hsla(expected));
         assert_eq!(window.frames(), frames + 1, "one frame draws the change");
         // The root and every node that draws, once each: a nested span draws in its
         // paragraph, and a raw text has no colour of its own.
@@ -259,7 +258,7 @@ fn an_appearance_change_redraws_every_pair_with_no_batch_no_event_and_no_layout(
 fn a_notice_that_changes_nothing_resolves_and_draws_nothing() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = open(&mut app);
-    window.commit(every_kind())?;
+    window.commit(every_kind(PAIR))?;
     flip(&mut window, ColorScheme::Dark);
     let (before, frames) = (window.counters(), window.frames());
     notice(&mut window);
@@ -273,8 +272,8 @@ fn a_window_that_opens_in_dark_draws_dark_members_from_its_first_frame() -> Test
     let mut app = TestAppContext::single();
     app.update(|cx| crate::appearance::force(cx, Some(WindowAppearance::Dark)));
     let mut window = open(&mut app);
-    window.commit(every_kind())?;
-    assert_every_kind(&mut window, DARK);
+    window.commit(every_kind(PAIR))?;
+    assert_every_kind(&mut window, hsla(DARK));
     assert_eq!(
         window.counters().recolored,
         1,
@@ -477,9 +476,13 @@ fn the_pass_visits_each_live_node_once_however_many_there_are() -> TestResult {
 }
 
 #[test]
-fn a_commit_does_the_same_work_for_pairs_as_for_plain_colours() -> TestResult {
+fn a_commit_does_the_same_work_for_pairs_and_names_as_for_plain_colours() -> TestResult {
     let mut readings = Vec::new();
-    for color in [ColorValue::Rgba(LIGHT), PAIR] {
+    for color in [
+        ColorValue::Rgba(LIGHT),
+        PAIR,
+        ColorValue::System(SystemColor::Accent),
+    ] {
         let mut app = TestAppContext::single();
         let mut window = open(&mut app);
         let before = window.counters();
@@ -489,10 +492,11 @@ fn a_commit_does_the_same_work_for_pairs_as_for_plain_colours() -> TestResult {
         window.commit(vec![restyle(BOX, filled(OTHER, 100.0, 20.0))])?;
         readings.push((mounted, window.counters() - before));
     }
-    let [plain, pairs] = readings.as_slice() else {
-        return Err("two readings".into());
+    let [plain, pairs, names] = readings.as_slice() else {
+        return Err("three readings".into());
     };
     assert_eq!(plain, pairs);
+    assert_eq!(plain, names);
     assert_eq!((pairs.0.recolored, pairs.1.recolored), (0, 0));
     Ok(())
 }

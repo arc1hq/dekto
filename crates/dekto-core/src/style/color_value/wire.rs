@@ -1,6 +1,8 @@
 //! The serde form of a declared colour, compiled only with the `serde` feature: one
-//! array of four channels, or of eight for a pair, as the live decoder reads it.
-use super::ColorValue;
+//! array of four channels, or of eight for a pair, or a system colour's name, as the live
+//! decoder reads it.
+use super::{ColorValue, SystemColor};
+use serde::{Deserialize, de::IntoDeserializer};
 
 // A plain colour keeps the bytes it had before pairs.
 impl serde::Serialize for ColorValue {
@@ -11,6 +13,7 @@ impl serde::Serialize for ColorValue {
                 let (light, dark): ([u8; 4], [u8; 4]) = (light.into(), dark.into());
                 serializer.collect_seq(light.into_iter().chain(dark))
             }
+            Self::System(name) => name.serialize(serializer),
         }
     }
 }
@@ -23,7 +26,14 @@ impl<'de> serde::Deserialize<'de> for ColorValue {
             type Value = ColorValue;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("four colour channels, or eight for a light and a dark colour")
+                formatter.write_str(
+                    "four colour channels, eight for a light and a dark colour, \
+                     or a system colour's name",
+                )
+            }
+
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<ColorValue, E> {
+                SystemColor::deserialize(name.into_deserializer()).map(ColorValue::System)
             }
 
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
@@ -53,6 +63,6 @@ impl<'de> serde::Deserialize<'de> for ColorValue {
             }
         }
 
-        deserializer.deserialize_seq(Visitor)
+        deserializer.deserialize_any(Visitor)
     }
 }

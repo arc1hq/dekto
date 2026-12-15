@@ -9,8 +9,8 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 and hue-2 are in; the rest of this record
-is what was settled before they were built. A unit that learns otherwise changes it here.
+The stream is nine units, hue-1 to hue-9. hue-1, hue-2 and hue-3 are in; the rest of this
+record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
 
@@ -38,17 +38,22 @@ is what was settled before they were built. A unit that learns otherwise changes
 
 **Colours (hue-2, hue-3, hue-8a, hue-8b).**
 
-- A colour can be a name macOS defines (`"secondaryLabel"`), a plain string that TypeScript
-  checks, or a pair `{ light, dark }` of two plain colours. No names inside a pair.
+- A colour can be a name macOS defines (`"secondaryLabel"`), which an editor completes, or a
+  pair `{ light, dark }` of two plain colours. No names inside a pair. The type keeps plain
+  strings for hex and `rgb()`, so it cannot catch a misspelt name; the commit refuses one.
 - Rust resolves them per window when a style is applied, never in paint. A change of
   appearance, accent or contrast is one pass over the live nodes. It runs no JS, lays
   nothing out, and snaps: a colour transition in flight whose target moves is dropped, and
   opacity, margins and other colours run on.
+- There are seventeen names, each one `NSColor`. They are read with the window's selection
+  colours, at the same moments: before the first frame, at a change of appearance and when
+  the window becomes active, since the accent and Increase Contrast change in System Settings.
+  Pressed is `colorWithSystemEffect`, so no shade of the accent is computed.
 - dekto-core keeps `Color` and adds `ColorValue` for the four style fields that take one.
   Slider, split, chevron and spinner colours, which paint reads itself, follow in hue-8b.
   Until then a name or a pair there is refused, never ignored. So is one in every colour
   prop of a component, by the component's and the prop's name. A spinner's arc already
-  resolves a pair natively, as its colour is a style field; only its prop refuses one.
+  resolves both natively, as its colour is a style field; only its prop refuses them.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
@@ -97,7 +102,11 @@ needs.
 - An input's text is shaped again when its colour changes, as it has been since v51.
 - `Picker` draws its chevrons in its value's colour, and a chevron takes one plain colour. For
   a pair it therefore sends the member `useColorScheme` names, so the chevrons follow a
-  change with a commit, until hue-8b.
+  change with a commit, until hue-8b. No script knows what a name draws, so a name in
+  `itemStyle.color` is refused until then.
+- macOS has the colour of `"fill"` from version 14, so before it that one name draws a measured
+  value. Off macOS and on GPUI's test window all of them do: there they follow Light and Dark,
+  but not the accent.
 - AppKit's own first focus, measured on macOS 27.2 on alerts that were never shown, is Cancel in
   every alert of one other button and Cancel. Dekto keeps GPUI's rule for buttons that are not
   destructive, so in an alert of Cancel and an ordinary Delete, Space deletes. The answer is

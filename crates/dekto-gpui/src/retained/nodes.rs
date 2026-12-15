@@ -2,7 +2,8 @@
 //! window root, every `View`, and every `Text` whose parent is a `View` or the root (a
 //! paragraph). Nested spans and raw strings belong to their paragraph and own nothing.
 use super::{input::InputState, layout::LayoutNode, scroll::ScrollState, text::ParagraphState};
-use dekto_core::{ColorScheme, ColorValue, NodeId, NodeMap, NodeSet, Style};
+use crate::system_colors::SystemColors;
+use dekto_core::{ColorValue, NodeId, NodeMap, NodeSet, Style};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, Pixels};
 use std::collections::HashMap;
 
@@ -66,9 +67,9 @@ impl Decoration {
         shadow: false,
     };
 
-    /// The decoration of an effective style in a window whose appearance is `scheme`:
-    /// absent fields take the protocol defaults.
-    pub(super) fn of(style: &Style, scheme: ColorScheme) -> Self {
+    /// The decoration of an effective style in a window whose colours are `system`: absent
+    /// fields take the protocol defaults.
+    pub(super) fn of(style: &Style, system: &SystemColors) -> Self {
         let points = |value: dekto_core::NonNegative| gpui::px(crate::style::number(value.get()));
         let widths = style
             .border_width
@@ -86,7 +87,7 @@ impl Decoration {
                 bottom_right: points(corners.bottom_right),
                 bottom_left: points(corners.bottom_left),
             });
-        let color = |value: ColorValue| crate::style::resolve(value, scheme);
+        let color = |value: ColorValue| crate::style::resolve(value, system);
         Self {
             background: style.background.map(color),
             border_color: style.border_color.map(color),
@@ -643,18 +644,18 @@ impl Nodes {
         state
     }
 
-    /// Writes `slot`'s decoration and shadow from its effective `style` as `scheme` draws
-    /// it, and returns its decoration before and after.
+    /// Writes `slot`'s decoration and shadow from its effective `style`, with its
+    /// colours out of `system`, and returns its decoration before and after.
     pub(super) fn decorate(
         &mut self,
         slot: Slot,
         style: &Style,
-        scheme: ColorScheme,
+        system: &SystemColors,
     ) -> (Decoration, Decoration) {
         let shadow = style.shadow.as_ref().and_then(crate::style::shadow);
         let next = Decoration {
             shadow: shadow.is_some(),
-            ..Decoration::of(style, scheme)
+            ..Decoration::of(style, system)
         };
         let state = self.get_mut(slot);
         let previous = std::mem::replace(&mut state.decoration, next);

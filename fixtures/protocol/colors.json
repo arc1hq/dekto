@@ -174,6 +174,206 @@
       "batch": {
         "ops": [
           {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "background": "fill",
+                  "border_color": "separator"
+                }
+              },
+              "hover_style": {
+                "set": {
+                  "background": "accent_pressed",
+                  "border_color": [1, 2, 3, 4]
+                }
+              },
+              "pressed_style": {
+                "set": {
+                  "background": "accent"
+                }
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "style": {
+                "set": {
+                  "color": "secondary_label",
+                  "text_decoration_color": "link"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": "fill",
+                "border_color": "separator"
+              },
+              "hover_style": {
+                "background": "accent_pressed",
+                "border_color": [1, 2, 3, 4]
+              },
+              "pressed_style": {
+                "background": "accent"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "color": "secondary_label",
+                "text_decoration_color": "link"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "style": {
+                "set": {
+                  "background": "label",
+                  "border_color": "tertiary_label"
+                }
+              },
+              "hover_style": {
+                "set": {
+                  "background": "placeholder",
+                  "border_color": "window_background"
+                }
+              },
+              "pressed_style": {
+                "set": {
+                  "background": "control_background",
+                  "border_color": "text_background"
+                }
+              },
+              "focus_style": {
+                "set": {
+                  "background": "selection",
+                  "border_color": "selected_label"
+                }
+              },
+              "inactive_style": {
+                "set": {
+                  "background": "destructive",
+                  "border_color": "destructive_pressed"
+                }
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "style": {
+                "set": {
+                  "color": "focus_ring",
+                  "text_decoration_color": [0, 0, 0, 216, 255, 255, 255, 216]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": "label",
+                "border_color": "tertiary_label"
+              },
+              "hover_style": {
+                "background": "placeholder",
+                "border_color": "window_background"
+              },
+              "pressed_style": {
+                "background": "control_background",
+                "border_color": "text_background"
+              },
+              "focus_style": {
+                "background": "selection",
+                "border_color": "selected_label"
+              },
+              "inactive_style": {
+                "background": "destructive",
+                "border_color": "destructive_pressed"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "color": "focus_ring",
+                "text_decoration_color": [0, 0, 0, 216, 255, 255, 255, 216]
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
             "op": "create",
             "id": 65538,
             "kind": {
@@ -359,24 +559,6 @@
             "kind": {
               "view": {
                 "style": {
-                  "background": "label"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "decode_error": true
-    },
-    {
-      "batch": {
-        "ops": [
-          {
-            "op": "create",
-            "id": 65538,
-            "kind": {
-              "view": {
-                "style": {
                   "background": null
                 }
               }
@@ -532,6 +714,265 @@
                   "direction": "column",
                   "thickness": 1,
                   "divider_color": [255, 244, 206, 255, 74, 61, 18, 255]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": "lable"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": "secondaryLabel"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": "label "
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": ""
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": "labellabellabellabellabellabellabel"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": ["label"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "background": ["label", "fill"]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "border_color": "lable"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text": {
+                "style": {
+                  "color": "lable"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "text": {
+                "style": {
+                  "text_decoration_color": "lable"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {
+                  "shadow": {
+                    "color": "label",
+                    "offset_x": 0,
+                    "offset_y": 0,
+                    "blur": 0
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {},
+                "chevron": {
+                  "color": "label"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "slider": {
+                "track_color": "label"
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "view": {
+                "style": {},
+                "split": {
+                  "direction": "column",
+                  "thickness": 1,
+                  "divider_color": "separator"
                 }
               }
             }

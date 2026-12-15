@@ -114,6 +114,7 @@ interface Column {
 
 const COLUMNS: readonly Column[] = [
   { rust: "ResizeMode", section: "Image", table: "Mode" },
+  { rust: "SystemColor", section: "Colour names", table: "System colour" },
   { rust: "Resource", section: "Atomicity and limits", table: "Budget name" },
 ];
 

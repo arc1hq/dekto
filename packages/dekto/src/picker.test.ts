@@ -394,7 +394,7 @@ test.each([undefined, "missing"])(
     expect(rawId(runtime.batches, "Choose")).toBeGreaterThan(0);
     expect(
       created(runtime.batches).some(
-        (node) => node.props.style?.color?.join() === "128,128,128,255",
+        (node) => String(node.props.style?.color) === "128,128,128,255",
       ),
     ).toBe(true);
     open(runtime);
