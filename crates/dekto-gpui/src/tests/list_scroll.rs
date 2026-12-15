@@ -8,9 +8,9 @@
 use super::{fixtures::*, *};
 use crate::headless::ListScrollState;
 use dekto_core::{
-    EstimatedItemExtent, IndexTarget, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata,
-    ListRowKind, ListRowMetadata, ListRowsRequest, ListRun, ListScroll, ListSplice, Overscan,
-    Patch, PropsPatch, ScrollOffset, ScrollTarget,
+    DateMode, DateSegment, EstimatedItemExtent, IndexTarget, ItemExtent, ListAxis, ListConfig,
+    ListExtent, ListMetadata, ListRowKind, ListRowMetadata, ListRowsRequest, ListRun, ListScroll,
+    ListSplice, Overscan, Patch, PropsPatch, ScrollOffset, ScrollTarget, StepperProps,
 };
 
 /// A focusable node outside every list, created first.
@@ -613,6 +613,203 @@ fn a_request_cancels_a_tab_waiting_on_its_list() -> TestResult {
     assert_eq!(target, Some(id(FIRST + 4)));
     assert_eq!(offset(cx, &entity), 10_000.0, "nothing scrolls back");
     assert_eq!(focus_changes(&events), 0);
+    Ok(())
+}
+
+/// A `focus` op is newer than a Tab that still waits for its row, so mounting the row
+/// later moves nothing. A refused one leaves the Tab waiting.
+#[::core::prelude::v1::test]
+fn a_focus_request_replaces_a_waiting_tab() -> TestResult {
+    // Whether the request also comes with the row the Tab waits for.
+    for (request, with_row, expected) in [
+        (focus(OUTSIDE, true), false, OUTSIDE),
+        (focus(OUTSIDE, true), true, OUTSIDE),
+        // The element that has focus already.
+        (focus(FIRST + 4, true), true, FIRST + 4),
+        (focus(LIST, true), false, FIRST + 5),
+        (focus(LIST, true), true, FIRST + 5),
+    ] {
+        let mut app = TestAppContext::single();
+        let shape = Shape {
+            focusable: true,
+            ..Shape::windowed(1_000, 5)
+        };
+        let (entity, cx, events) = open(&mut app, &shape)?;
+        commit(cx, &entity, vec![focus(FIRST + 4, true)])?;
+        cx.update(|_, cx| entity.update(cx, |surface, cx| tab(surface, cx)));
+        settle(cx)?;
+        events.borrow_mut().clear();
+        let mut mount = vec![
+            view(
+                FIRST + 5,
+                Props {
+                    focusable: true,
+                    ..Props::default()
+                },
+            ),
+            append(LIST, FIRST + 5),
+            rows(1_000, &[(0, 6)], false)?,
+        ];
+        if with_row {
+            mount.push(request);
+        } else {
+            commit(cx, &entity, vec![request])?;
+        }
+        commit(cx, &entity, mount)?;
+        settle(cx)?;
+        let FocusState { target, .. } = cx.update(|_, cx| entity.read(cx).renderer.focus_state());
+        assert_eq!(target, Some(id(expected)), "with the row: {with_row}");
+        let pair = if expected == FIRST + 4 { 0 } else { 2 };
+        assert_eq!(focus_changes(&events), pair, "one pair at most");
+    }
+    Ok(())
+}
+
+/// A Shift-Tab enters a date field at its last segment. One that still waits for a row
+/// when a request focuses the field does not count as that entry.
+#[::core::prelude::v1::test]
+fn a_focus_request_enters_a_date_field_at_its_first_segment_while_a_shift_tab_waits() -> TestResult
+{
+    const DATE: u64 = FIRST + 5;
+    let mut app = TestAppContext::single();
+    let shape = Shape {
+        focusable: true,
+        ..Shape::windowed(1_000, 5)
+    };
+    let (entity, cx, _) = open(&mut app, &shape)?;
+    let date = StepperProps {
+        date: Some(Box::new(DateMode { arrows: true })),
+        min: f64::from(dekto_core::MIN_DAY),
+        max: f64::from(dekto_core::MAX_DAY),
+        default_value: Some(0.0),
+        ..StepperProps::default()
+    };
+    commit(
+        cx,
+        &entity,
+        vec![
+            Op::Create {
+                id: id(DATE),
+                kind: Kind::Stepper(Box::new(date)),
+            },
+            append(0, DATE),
+            // The mounted nodes now stand for rows 10 to 14.
+            rows(1_000, &[(10, 5)], false)?,
+            focus(FIRST, true),
+        ],
+    )?;
+    let shift = dekto_core::Modifiers {
+        shift: true,
+        ..dekto_core::Modifiers::default()
+    };
+    cx.update(|_, cx| {
+        entity.update(cx, |surface, cx| {
+            surface.lease(cx, |renderer, core, _| {
+                renderer.key(&mut core.tree, "tab", shift, true, false);
+            });
+        });
+    });
+    let FocusState { target, .. } = cx.update(|_, cx| entity.read(cx).renderer.focus_state());
+    assert_eq!(target, Some(id(FIRST)), "row 9 is not mounted");
+    commit(cx, &entity, vec![focus(DATE, true)])?;
+    let (state, cursor) = cx.update(|_, cx| {
+        let renderer = &entity.read(cx).renderer;
+        (renderer.focus_state(), renderer.date_cursor(id(DATE)))
+    });
+    assert_eq!(state.target, Some(id(DATE)));
+    assert_eq!(
+        cursor.map(|cursor| cursor.segment),
+        Some(DateSegment::Month)
+    );
+    Ok(())
+}
+
+/// A settling programmatic scroll goes on when focus moves by program outside its list,
+/// and ends when the list itself has to reveal the target.
+#[::core::prelude::v1::test]
+fn only_a_focus_request_inside_the_list_ends_its_measured_hold() -> TestResult {
+    let shape = Shape {
+        focusable: true,
+        ..Shape::measured(2_000, 30.0, 1_000.0)
+    };
+    for (name, ops, after) in [
+        ("outside", vec![focus(OUTSIDE, true)], HOLDING),
+        (
+            "outside and away again",
+            vec![focus(OUTSIDE, true), focus(OUTSIDE, false)],
+            HOLDING,
+        ),
+        ("refused", vec![focus(LIST, true)], HOLDING),
+        ("inside", vec![focus(FIRST + 3, true)], IDLE),
+    ] {
+        let mut app = TestAppContext::single();
+        let (entity, cx, _) = open(&mut app, &shape)?;
+        commit(cx, &entity, vec![to_end()])?;
+        assert_eq!(state(cx, &entity), HOLDING, "{name}");
+        let mut observed = IDLE;
+        commit_then(
+            cx,
+            &entity,
+            |_, _| {},
+            ops,
+            |surface, _| observed = surface.renderer.list_scroll_state(id(LIST)),
+        )?;
+        assert_eq!(observed, after, "{name}");
+        settle(cx)?;
+        if after == HOLDING {
+            assert_eq!(top(cx, &entity, 1_999), Some(70.0), "{name}: at the end");
+        } else {
+            let top = top(cx, &entity, 3).ok_or("the focused row is in view")?;
+            assert!((0.0..=70.0).contains(&top), "{name}: {top}");
+        }
+    }
+
+    // Blurring the element that has focus ends no hold either.
+    let mut app = TestAppContext::single();
+    let (entity, cx, _) = open(&mut app, &shape)?;
+    commit(cx, &entity, vec![focus(OUTSIDE, true)])?;
+    commit(cx, &entity, vec![to_end()])?;
+    commit_then(
+        cx,
+        &entity,
+        |_, _| {},
+        vec![focus(OUTSIDE, false)],
+        |surface, _| {
+            assert_eq!(surface.renderer.list_scroll_state(id(LIST)), HOLDING);
+            assert_eq!(surface.renderer.focus_state().target, None);
+        },
+    )?;
+    Ok(())
+}
+
+/// A commit that scrolls a list and focuses one of its rows ends with that row in view,
+/// whether the list knows its extents or measures them.
+#[::core::prelude::v1::test]
+fn a_requested_focus_wins_over_a_scroll_of_its_list_in_the_same_commit() -> TestResult {
+    for measured in [false, true] {
+        for focus_first in [false, true] {
+            let mut app = TestAppContext::single();
+            let shape = if measured {
+                Shape::measured(2_000, 30.0, 1_000.0)
+            } else {
+                Shape::fixed(2_000)
+            };
+            let shape = Shape {
+                focusable: true,
+                ..shape
+            };
+            let (entity, cx, _) = open(&mut app, &shape)?;
+            let mut ops = vec![to_end(), focus(FIRST + 3, true)];
+            if focus_first {
+                ops.reverse();
+            }
+            commit(cx, &entity, ops)?;
+            settle(cx)?;
+            let case = format!("measured: {measured}, focus first: {focus_first}");
+            let row = top(cx, &entity, 3).ok_or_else(|| format!("{case}: out of view"))?;
+            assert!((0.0..=70.0).contains(&row), "{case}: {row}");
+        }
+    }
     Ok(())
 }
 

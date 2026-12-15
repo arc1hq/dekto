@@ -319,7 +319,7 @@ fn hiding_the_composing_input_commits_and_ends_the_session() -> TestResult {
 
 #[test]
 fn programmatic_focus_loss_commits_and_ends_the_session() -> TestResult {
-    // The protocol has no imperative focus op; JS takes focus away with `focusable`.
+    // JS takes focus away with `focusable`; a `focus` op is tested below.
     commit_ends_composition(
         patch_a(PropsPatch {
             focusable: Patch::Set(false),
@@ -327,6 +327,43 @@ fn programmatic_focus_loss_commits_and_ends_the_session() -> TestResult {
         }),
         true,
     )
+}
+
+/// A `focus` op that takes focus from the composing input, secure or not, ends the
+/// composition as Tab does: the mark becomes plain text there, after the blur, and no
+/// late callback reaches another input.
+#[test]
+fn a_focus_request_commits_the_composition_and_ends_the_session() -> TestResult {
+    for secure in [false, true] {
+        for (op, focused) in [(focus(B, true), Some(id(B))), (focus(A, false), None)] {
+            let mut app = TestAppContext::single();
+            let mut pair = pair_with(&mut app, |props| props.secure = secure, |_| {})?;
+            pair.mark(COMPOSED);
+            pair.take_events();
+            // A request that changes nothing ends nothing.
+            pair.commit(vec![focus(A, true), focus(B, false)])?;
+            assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), Some((0, 7)))));
+            assert!(!pair.resetting());
+
+            pair.commit(vec![op])?;
+            assert_eq!(pair.focused(), focused);
+            assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+            let events = pair.take_events();
+            let expected: &[&str] = if focused.is_some() {
+                &["blur", "focus", "text"]
+            } else {
+                &["blur", "text"]
+            };
+            assert_eq!(kinds(&events), expected, "secure {secure}");
+            assert!(pair.resetting());
+            pair.late_callbacks();
+            assert_eq!(pair.state(B), Some((String::new(), (0, 0), None)));
+            assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+            pair.cx.run_until_parked();
+            assert_eq!((pair.prepared.get(), pair.discarded.get()), (1, 1));
+        }
+    }
+    Ok(())
 }
 
 #[test]

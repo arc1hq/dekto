@@ -256,6 +256,23 @@ impl TestWindow {
         self.events.take()
     }
 
+    /// Focus events and close requests since the last take, as `kind:node`. Drops every
+    /// other event.
+    pub(crate) fn focus_and_closes(&self) -> Vec<String> {
+        self.take_events()
+            .into_iter()
+            .filter_map(|event| {
+                let kind = match event.kind {
+                    dekto_core::EventKind::Focus => "focus",
+                    dekto_core::EventKind::Blur => "blur",
+                    dekto_core::EventKind::RequestClose => "close",
+                    _ => return None,
+                };
+                Some(format!("{kind}:{}", event.node.get()))
+            })
+            .collect()
+    }
+
     /// Bounds the renderer painted `node` with in the latest frame.
     pub(crate) fn painted(&mut self, node: u64) -> Option<Bounds<Pixels>> {
         self.read(|surface| surface.renderer.painted_bounds(id(node)))

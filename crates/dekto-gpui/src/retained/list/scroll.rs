@@ -104,9 +104,10 @@ impl Renderer {
 
     /// Applies list `slot`'s waiting request, or re-solves its settling hold, as an
     /// absolute offset clamped into the content. Runs after keyed anchoring, so the
-    /// request wins over the anchor, and before the focus reveal, which only a reveal
-    /// started after the commit can still hold. A windowed list posts its next range
-    /// without travel hysteresis; a measured list holds an index or end request.
+    /// request wins over the anchor, and before the focus reveal. A reveal still pending
+    /// here is newer than the request: it comes from the same commit's focus requests or
+    /// from later input. A windowed list posts its next range without travel hysteresis; a
+    /// measured list holds an index or end request, unless that reveal is of one of its rows.
     pub(super) fn apply_list_scroll(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
         let id = self.nodes.get(slot).id;
         let target = if let Some(target) = self.lists.scrolls.remove(&id) {
@@ -123,7 +124,10 @@ impl Renderer {
                     // absolute offset still while it is measured.
                     dekto_core::ScrollTarget::Offset(_) => None,
                 };
-                if let Some(hold) = hold {
+                // A hold would scroll a newly revealed row away again as rows settle.
+                if let Some(hold) = hold
+                    && list_row_of(tree, id, self.focus.reveal).is_none()
+                {
                     self.focus.scroll_holds.insert(id, hold);
                 }
             }

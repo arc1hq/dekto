@@ -306,6 +306,7 @@ pub(crate) mod probe;
 pub(crate) mod support;
 
 mod focus;
+mod focus_requests;
 
 mod accessibility;
 

@@ -97,7 +97,16 @@ struct ModalTransition {
     returned: Option<NodeId>,
 }
 
-/// Input modality used when a newly opened menu chooses its initial focus.
+/// Where the layer rule puts focus after a blocking layer opened or closed.
+#[derive(Clone, Copy)]
+pub(super) struct LayerFocus {
+    pub(super) target: Option<NodeId>,
+    /// Whether the target shows keyboard focus.
+    pub(super) visible: bool,
+}
+
+/// Input modality used when a newly opened menu chooses its initial focus, and when a
+/// focus request arrives with nothing focused.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum LastInput {
     #[default]
@@ -136,7 +145,8 @@ pub(super) struct Focus {
     pub(super) space: Option<NodeId>,
     pub(super) traversal: Option<PendingTraversal>,
     /// Measured lists settling a programmatic scroll, at most one hold per list. Like
-    /// `revealed`, any newer navigation or user scroll ends every hold.
+    /// `revealed`, any newer navigation or user scroll ends every hold; a focus request
+    /// ends only those of the lists around its target (CTL-1).
     pub(super) scroll_holds: NodeMap<ScrollHold>,
     pub(super) returns: NodeMap<ReturnTarget>,
     reorder_reveal: Option<ReorderReveal>,
@@ -233,11 +243,16 @@ impl Focus {
     /// Newer navigation supersedes an earlier reveal, pending or settling, and every
     /// settling programmatic scroll, so neither can scroll a list back later.
     pub(super) fn cancel_reveal(&mut self) {
+        self.supersede_reveal();
+        self.scroll_holds.clear();
+    }
+
+    /// `cancel_reveal` without the settling programmatic scrolls, which go on.
+    fn supersede_reveal(&mut self) {
         self.reveal = None;
         self.reorder_reveal = None;
         self.revealed = None;
         self.caret = None;
-        self.scroll_holds.clear();
     }
 
     /// True only for the focus target of an active window, and only while it is
@@ -372,9 +387,21 @@ impl Renderer {
 
     /// Apply the prepared transition after all derived nodes are ready for restyling.
     pub(super) fn settle_modal_focus(&mut self, tree: &Tree) {
-        let Some(ModalTransition { returned }) = self.focus.transition.take() else {
-            return;
-        };
+        if let Some(choice) = self.choose_layer_focus(tree) {
+            self.apply_layer_focus(tree, choice);
+        }
+    }
+
+    /// Moves focus to the layer rule's choice, revealed in the next layout.
+    pub(super) fn apply_layer_focus(&mut self, tree: &Tree, choice: LayerFocus) {
+        self.change_focus(tree, choice.target, choice.visible);
+        self.focus.reveal = choice.target;
+    }
+
+    /// Takes the prepared transition and resolves its focus without moving it. `None`
+    /// when no blocking layer opened or closed.
+    pub(super) fn choose_layer_focus(&mut self, tree: &Tree) -> Option<LayerFocus> {
+        let ModalTransition { returned } = self.focus.transition.take()?;
         if returned.is_none_or(|id| !self.eligible(tree, id))
             && let Some(menu) = self.menu_scope()
         {
@@ -386,9 +413,10 @@ impl Renderer {
                     Some(menu).filter(|id| self.eligible(tree, *id))
                 }
             });
-            self.change_focus(tree, target, keyboard);
-            self.focus.reveal = target;
-            return;
+            return Some(LayerFocus {
+                target,
+                visible: keyboard,
+            });
         }
         let target = returned
             .filter(|id| self.eligible(tree, *id))
@@ -407,20 +435,26 @@ impl Renderer {
                     }
                 }
             });
-        // A sheet's initial text field is an editing destination, like pointer
-        // focus on TextInput, even when the opener did not use the keyboard.
-        let sheet_input = self
-            .layers
+        Some(LayerFocus {
+            target,
+            visible: self.focus.visible
+                || target.is_some_and(|target| self.is_sheet_input(tree, target)),
+        })
+    }
+
+    /// Whether the topmost layer is a sheet and `target` a `TextInput`. A sheet's initial
+    /// text field is an editing destination, like pointer focus on `TextInput`, even when
+    /// the opener did not use the keyboard.
+    pub(super) fn is_sheet_input(&self, tree: &Tree, target: NodeId) -> bool {
+        self.layers
             .topmost_blocking
             .is_some_and(|id| self.layers.sheets.contains(id))
-            && target.and_then(|id| tree.get(id)).is_some_and(|node| {
+            && tree.get(target).is_some_and(|node| {
                 matches!(
                     node.kind(),
                     dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(_))
                 )
-            });
-        self.change_focus(tree, target, self.focus.visible || sheet_input);
-        self.focus.reveal = target;
+            })
     }
 
     pub(super) fn validate_focus(&mut self, tree: &Tree, changes: &dekto_core::ChangeSet) {
@@ -524,6 +558,16 @@ impl Renderer {
         {
             return;
         }
+        if self.focus.target != target {
+            self.focus.scroll_holds.clear();
+        }
+        self.move_focus(tree, target, visible);
+    }
+
+    /// The focus change itself: one blur and focus pair when the target changes. Unlike
+    /// `change_focus` it clears focus whatever the pointer is doing, and it leaves every
+    /// list's settling scroll alone.
+    pub(super) fn move_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
         let previous = self.focus.target;
         let was_visible = self.focus.visible;
         if previous != target {
@@ -539,7 +583,7 @@ impl Renderer {
                 .and_then(|id| tree.get(id))
                 .is_some_and(is_text_field);
             self.focus.traversal = None;
-            self.focus.cancel_reveal();
+            self.focus.supersede_reveal();
             self.focus.space = None;
             self.set_pressed(tree, self.pointer.press, &mut pending, &mut effect);
             if let Some(node) = previous.filter(|&id| tree.get(id).is_some()) {
@@ -720,7 +764,7 @@ impl Renderer {
 }
 
 /// Passive root layers have no keyboard entry, including a focusable layer itself.
-fn passive(props: &Props) -> bool {
+pub(super) fn passive(props: &Props) -> bool {
     matches!(props.layer.as_deref(), Some(dekto_core::Layer::Popover(layer))
         if layer.navigation == dekto_core::PopoverNavigation::None)
 }

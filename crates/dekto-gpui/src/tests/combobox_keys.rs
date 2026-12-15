@@ -2,7 +2,7 @@
 use super::{Renderer, combobox::RESOLUTIONS};
 use crate::tests::{
     batch,
-    fixtures::{append, view},
+    fixtures::{append, focus, view},
     id,
 };
 use dekto_core::*;
@@ -399,6 +399,54 @@ fn invalid_links_never_capture_keys() -> TestResult {
         }
         assert!(!key(&mut tree, &mut renderer, "down", false), "{case}");
     }
+    Ok(())
+}
+
+/// Focus that leaves the input by a `focus` op closes its popup after the blur, as Tab
+/// does, and focus that comes by one gives the popup its keys. The popup's own rows take
+/// no focus, though they declare that they can.
+#[test]
+fn focus_requests_enter_and_leave_a_combobox_as_tab_does() -> TestResult {
+    let (mut tree, mut renderer) = fixture(false)?;
+    let focusable = (65540..65543).map(|row| Op::Patch {
+        id: id(row),
+        props: PropsPatch {
+            focusable: Patch::Set(true),
+            ..PropsPatch::default()
+        },
+    });
+    let refused = focusable.chain([focus(65540, true), focus(65542, true)]);
+    let changes = tree.apply(batch(refused.collect()))?;
+    renderer.apply(&tree, &changes);
+    assert_eq!(renderer.focus.target, Some(id(65536)));
+    assert_eq!(renderer.focus_events(), []);
+
+    let changes = tree.apply(batch(vec![focus(65537, true)]))?;
+    renderer.apply(&tree, &changes);
+    let event = |node, kind| Event {
+        node: id(node),
+        kind,
+    };
+    assert_eq!(
+        renderer.focus_events(),
+        [
+            event(65536, EventKind::Blur),
+            event(65538, EventKind::RequestClose),
+            event(65537, EventKind::Focus),
+        ]
+    );
+
+    // `autoFocus` on an input whose popup the same commit opens.
+    let mut tree = Tree::default();
+    tree.add_root(id(0))?;
+    let mut renderer = Renderer::new(&tree, id(0));
+    let mut created = ops(false);
+    created.push(focus(65536, true));
+    let changes = tree.apply(batch(created))?;
+    renderer.apply(&tree, &changes);
+    assert_eq!(renderer.focus_events(), [event(65536, EventKind::Focus)]);
+    assert!(key(&mut tree, &mut renderer, "down", false));
+    assert_eq!(cursor(&tree), Some(0));
     Ok(())
 }
 

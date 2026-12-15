@@ -1450,55 +1450,38 @@ fn a_drag_that_collapses_a_pane_closes_the_popovers_anchored_in_it_once_per_coll
     Ok(())
 }
 
-/// Focus events and close requests since the last take, as `kind:node`.
-fn focus_and_closes(window: &mut Window) -> Vec<String> {
-    window
-        .take_events()
-        .into_iter()
-        .filter_map(|event| {
-            let kind = match event.kind {
-                EventKind::Focus => "focus",
-                EventKind::Blur => "blur",
-                EventKind::RequestClose => "close",
-                _ => return None,
-            };
-            Some(format!("{kind}:{}", event.node.get()))
-        })
-        .collect()
-}
-
 #[test]
 fn a_drag_that_collapses_the_anchor_of_a_dialog_popover_returns_focus_from_it() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, collapsible_with_boxes())?;
     window.click((400.0, 50.0));
-    assert_eq!(focus_and_closes(&mut window), ["focus:65538"]);
+    assert_eq!(window.focus_and_closes(), ["focus:65538"]);
     window.press((198.0, 50.0));
     // A dialog popover anchored in the leading pane opens while the drag is held and
     // takes focus to its first Tab stop.
     let mut opened = anchored(70_000, INNER, PopoverNavigation::Tab);
     opened.extend([view(70_001, stop()), append(70_000, 70_001)]);
     window.commit(opened)?;
-    assert_eq!(focus_and_closes(&mut window), ["blur:65538", "focus:70001"]);
+    assert_eq!(window.focus_and_closes(), ["blur:65538", "focus:70001"]);
     window.drag((40.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((200.0, true)));
     // Closing is JS's, but focus leaves the layer that stopped drawing at once, for
     // the node it returns to.
     assert_eq!(
-        focus_and_closes(&mut window),
+        window.focus_and_closes(),
         ["close:70000", "blur:70001", "focus:65538"]
     );
     assert_eq!(window.painted(70_000), None);
     // The restore shows the anchor again before JS closed the popover: it draws and
     // is the blocking layer again, as when a commit shows its anchor.
     window.drag((70.0, 50.0));
-    assert_eq!(focus_and_closes(&mut window), ["blur:65538", "focus:70001"]);
+    assert_eq!(window.focus_and_closes(), ["blur:65538", "focus:70001"]);
     assert!(window.painted(70_000).is_some());
     // A collapse and the release in one frame: the move changes the blocking layer
     // with no paint between, and the release still ends the drag.
     window.turn(vec![moved(40.0, 50.0), released(40.0, 50.0)], vec![])?;
     assert_eq!(
-        focus_and_closes(&mut window),
+        window.focus_and_closes(),
         ["close:70000", "blur:70001", "focus:65538"]
     );
     assert_eq!(window.dragged(), None);
@@ -1511,11 +1494,11 @@ fn a_drag_that_collapses_the_focused_pane_clears_focus() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, collapsible_with_boxes())?;
     window.click((100.0, 50.0));
-    assert_eq!(focus_and_closes(&mut window), ["focus:65537"]);
+    assert_eq!(window.focus_and_closes(), ["focus:65537"]);
     window.press((198.0, 50.0));
     window.drag((40.0, 50.0));
     assert_eq!(window.pane(FIRST), Some((200.0, true)));
-    assert_eq!(focus_and_closes(&mut window), ["blur:65537"]);
+    assert_eq!(window.focus_and_closes(), ["blur:65537"]);
     window.release((40.0, 50.0));
     Ok(())
 }

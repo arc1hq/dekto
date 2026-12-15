@@ -10,7 +10,7 @@
 //! last item below 282 points and the last two below 270.
 use super::toolbar_overflow::{
     CHILD, Child, Window, anchored, bar, bar_of, bar_style, child_props, crowded, declaring,
-    focus_and_closes, grouped, rigid,
+    grouped, rigid,
 };
 use super::{fixtures::*, *};
 use dekto_core::{
@@ -61,20 +61,20 @@ fn a_concealed_focused_item_hands_visible_focus_to_the_button_and_back_to_the_la
     window.key("end");
     assert_eq!(window.focus_target(), Some(id(CHILD + 4)));
     assert!(ring_on(&mut window, CHILD + 4));
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     window.resize(281.0);
     assert_eq!(window.hidden(), [4]);
-    assert_eq!(focus_and_closes(&mut window), pair(CHILD + 4, CHILD + 5));
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 4, CHILD + 5));
     assert_eq!(window.focus_target(), Some(id(CHILD + 5)));
     assert!(ring_on(&mut window, CHILD + 5));
     // Narrower, the button stays shown and keeps focus.
     window.resize(269.0);
     assert_eq!(window.hidden(), [3, 4]);
-    assert_eq!(focus_and_closes(&mut window), Vec::<String>::new());
+    assert_eq!(window.focus_and_closes(), Vec::<String>::new());
     // Everything fits: the button conceals and the last item takes focus.
     window.resize(282.0);
     assert_eq!(window.hidden(), [5]);
-    assert_eq!(focus_and_closes(&mut window), pair(CHILD + 5, CHILD + 4));
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 5, CHILD + 4));
     assert_eq!(window.focus_target(), Some(id(CHILD + 4)));
     assert!(ring_on(&mut window, CHILD + 4));
     Ok(())
@@ -86,12 +86,12 @@ fn a_pointer_focused_item_hands_focus_on_without_showing_it() -> TestResult {
     let mut window = Window::new(&mut app, 300.0, ringed_five(Style::default()))?;
     window.click((257.0, 15.0));
     assert_eq!(window.focus_target(), Some(id(CHILD + 4)));
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     window.resize(281.0);
-    assert_eq!(focus_and_closes(&mut window), pair(CHILD + 4, CHILD + 5));
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 4, CHILD + 5));
     assert!(!ring_on(&mut window, CHILD + 5));
     window.resize(282.0);
-    assert_eq!(focus_and_closes(&mut window), pair(CHILD + 5, CHILD + 4));
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 5, CHILD + 4));
     assert!(!ring_on(&mut window, CHILD + 4));
     Ok(())
 }
@@ -126,13 +126,13 @@ fn focus_inside_a_concealed_item_moves_to_the_button_and_returns_to_the_last_foc
     let mut window = Window::new(&mut app, 300.0, ops)?;
     window.click((240.0, 10.0));
     assert_eq!(window.focus_target(), Some(id(INNER)));
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     window.resize(281.0);
     assert_eq!(window.hidden(), [4]);
-    assert_eq!(focus_and_closes(&mut window), pair(INNER, CHILD + 5));
+    assert_eq!(window.focus_and_closes(), pair(INNER, CHILD + 5));
     // The last item cannot take focus, so the one before it does.
     window.resize(282.0);
-    assert_eq!(focus_and_closes(&mut window), pair(CHILD + 5, CHILD + 3));
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 5, CHILD + 3));
     Ok(())
 }
 
@@ -144,7 +144,7 @@ fn a_handoff_from_the_layout_pass_only_queues_and_asks_a_frame_for_a_resizing_fo
     let mut window = Window::new(&mut app, 300.0, ringed_five(sized(44.0, 30.0)))?;
     window.click((25.0, 15.0));
     window.key("end");
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     let computes = window.counters().toolbar_computes;
     let frames = window.frames();
     window.resize(281.0);
@@ -152,7 +152,7 @@ fn a_handoff_from_the_layout_pass_only_queues_and_asks_a_frame_for_a_resizing_fo
     // events were queued for JS without waiting.
     assert_eq!(window.frames() - frames, 1);
     assert_eq!(window.counters().toolbar_computes - computes, 1);
-    assert_eq!(focus_and_closes(&mut window), pair(CHILD + 4, CHILD + 5));
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 4, CHILD + 5));
     // The focus style's colour paints at once; its width waits for the next layout.
     assert!(ring_on(&mut window, CHILD + 5));
     assert_eq!(window.bounds(CHILD + 5)?.size.width, px(38.0));
@@ -461,13 +461,10 @@ fn a_button_that_cannot_take_focus_leaves_the_concealed_focus_cleared() -> TestR
     let ops = grouped(bar_of(bar_style(), children), FocusGroupActivation::Manual);
     let mut window = Window::new(&mut app, 300.0, ops)?;
     window.click((257.0, 15.0));
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     window.resize(281.0);
     assert_eq!(window.hidden(), [4]);
-    assert_eq!(
-        focus_and_closes(&mut window),
-        [format!("blur:{}", CHILD + 4)]
-    );
+    assert_eq!(window.focus_and_closes(), [format!("blur:{}", CHILD + 4)]);
     assert_eq!(window.focus_target(), None);
     Ok(())
 }
@@ -523,17 +520,17 @@ fn an_open_menu_on_a_button_that_conceals_closes_once_and_returns_focus_to_the_l
     assert_eq!(window.focus_target(), Some(id(CHILD + 5)));
     window.commit(menu())?;
     assert_eq!(window.focus_target(), Some(id(ROW)));
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     // A new hidden set closes the menu once; focus stays in it until JS closes it.
     window.resize(269.0);
-    assert_eq!(focus_and_closes(&mut window), ["close:70000"]);
+    assert_eq!(window.focus_and_closes(), ["close:70000"]);
     assert_eq!(window.focus_target(), Some(id(ROW)));
     // Everything fits: the button conceals under the open menu. Revalidation closes the
     // menu once, and focus returns past the concealed button to the last item.
     window.resize(282.0);
     assert_eq!(window.hidden(), [5]);
     assert_eq!(
-        focus_and_closes(&mut window),
+        window.focus_and_closes(),
         [
             "close:70000".to_owned(),
             format!("blur:{ROW}"),

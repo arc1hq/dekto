@@ -29,6 +29,7 @@ pub(crate) mod date_field;
 mod drag;
 mod element;
 mod focus;
+mod focus_request;
 mod hit;
 pub(crate) mod image;
 mod indicator;
@@ -772,7 +773,7 @@ impl Renderer {
         self.commit_toolbars(tree, changes, &mut pending);
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
-        self.settle_modal_focus(tree);
+        self.settle_commit_focus(tree, &changes.focuses);
         self.validate_focus(tree, changes);
         self.refresh_combobox(tree, changes);
         if let Some(popup) = previous_popup {

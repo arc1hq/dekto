@@ -3,7 +3,7 @@
 The shared native focus mechanism, in `retained/focus.rs` (`Renderer::pointer_focus`),
 `retained/focus/traversal.rs` (`Renderer::group_entry`), `retained/focus/group.rs`
 (`Renderer::group_key`, `Renderer::grid_destination`), the key router in
-`retained/focus/keys.rs`,
+`retained/focus/keys.rs`, the commit's focus requests in `retained/focus_request.rs`,
 `retained/a11y/actions.rs` (`accessibility_click`) and the accessibility snapshot in
 `retained/a11y.rs`, whose semantics tests are in `retained/a11y/semantics_tests.rs`.
 A component's own focus look and keys stay in its doc, for example
@@ -138,6 +138,66 @@ them from contents. `retained::a11y::semantics_tests` test
 `focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer` covers both
 role pairs, all three orientations, checked or selected state and child order.
 
+## Focus requests
+
+A commit's `focus` ops ([CTL-1](../../decisions/CTL-1.md)) arrive in
+`ChangeSet::focuses`, in op order and only for this window's elements.
+`Renderer::settle_commit_focus` carries them out where `Renderer::apply` settles layer
+focus, after the whole batch, and moves focus at most once:
+
+1. Start from the layer rule's choice if a blocking layer opened or closed, else from the
+   current target.
+2. `fold` carries out the requests in order. `focused: true` gives focus to its target if
+   that is eligible. `focused: false` takes it from its target if that has it. `fold`
+   reads from the back, because only the last eligible `focused: true` and the blurs
+   after it can matter, and judges each element at most once.
+3. If any request took effect, `move_focus` makes the one change. If none did, the layer
+   rule's choice is applied as without requests.
+
+A commit without requests takes `settle_modal_focus`, as before.
+
+| Target                                                                      | Result                                           |
+| --------------------------------------------------------------------------- | ------------------------------------------------ |
+| Hidden, under a hidden ancestor, or detached                                | ignored                                          |
+| Not `focusable`, a disabled Stepper, or inline Text                         | ignored                                          |
+| A passive popover or anything inside one; a toolbar item overflow concealed | ignored                                          |
+| Behind an open modal, sheet or blocking popover                             | ignored; focus stays in the layer                |
+| In a closed or closing modal or sheet                                       | ignored                                          |
+| Shown or made focusable later in the same batch                             | focused                                          |
+| In another window                                                           | that window's focus changes; no window is raised |
+| Destroyed in the same batch                                                 | core drops the request                           |
+
+A refused request is silent. Eligibility is Tab's: `eligible` plus no passive popover on
+the ancestor path, which `eligible` does not see because Tab never descends into one.
+
+- **Layers.** A request in the commit that opens a layer (`autoFocus`) replaces the
+  layer's own choice before any event is posted, so JS sees one blur and one focus. The
+  layer saved its return target before that, so closing it restores focus as ever. A
+  request in the closing commit replaces the returned focus.
+- **Focus-visible.** The new target keeps the look of the focus it replaces. With nothing
+  focused, it shows only if the last input was a key. A text field shows its ring anyway,
+  and a text area that a sheet opens on shows it as the sheet's own choice would. Asking
+  for the element that focus was going to anyway changes nothing about its look.
+- **Reveal.** The target scrolls into view in every scroll ancestor, also when it had
+  focus already.
+- **List holds.** A list that is still settling a programmatic scroll goes on, unless the
+  target is inside it. Every other focus change ends all holds. When one commit scrolls a
+  list and focuses one of its rows, that row ends up in view.
+- **Tab.** A request that takes effect replaces a Tab that waits for its row. A date field
+  it focuses starts at its first segment, also when that Tab was a Shift-Tab.
+- **Composition.** `settle_history` runs after every commit, so a request that takes focus
+  from a field, `secure` or not, commits its marked text and ends the platform session,
+  as Tab does.
+- **Pointer.** A press held on a passive popover keeps focus against pointer rules only. A
+  requested blur still happens.
+- **Windows.** In a window that is not key the target changes and its ring waits for
+  activation.
+
+The events of one commit reach JS in this order: text, slider and selection replies, then
+`request_close` of a popover the commit invalidated, then `blur`, then the `request_close`
+of a combobox popup the blur closed, then `focus`, then the `change_text` of a composition
+the blur ended. A second window's events come after the main window's.
+
 ## Assistive press focuses its target
 
 An AccessKit Click on a `press` node that can take focus (focusable, shown, in the
@@ -174,8 +234,9 @@ Modal restoration, explicit accessibility Blur, focus invalidation, context pres
 popover dismissal and divider drags keep their own rules. Presses still settle
 composition before dispatch. A SearchField cancel press keeps the field's focus and
 edit routing ([search field](search-field.md)). Apps that relied on a background click
-to blur and commit an edit must use an explicit commit action or move focus to an
-eligible responder; there is no wire prop for this.
+to blur and commit an edit must use an explicit commit action, a blur by
+[focus request](#focus-requests), or move focus to an eligible responder; there is no
+wire prop for this.
 
 ## Invariants
 
@@ -184,9 +245,11 @@ eligible responder; there is no wire prop for this.
 - A grid key costs O(`columns`) visits, never a scan of the group.
 - No group keeps state between keys: no remembered member, map or member vector.
 - Tab never activates.
+- One commit changes focus at most once per window, however many requests it carries.
 
 Not verified on screen: VoiceOver and Accessibility Inspector acceptance of group
 roles, orientation and labels (SEG-6), and a real VoiceOver AXPress (the tests drive
-`application::accessibility_action`).
+`application::accessibility_action`). Focus requests with VoiceOver, with a real input
+method and in a second window (CTL-1).
 
-Stage IDs: AX-PRESS-FOCUS, SEG-2, SEG-3, SEG-4, SEG-6, CAL-ENTRY, DP-0, DP-7, MENU-S10
+Stage IDs: AX-PRESS-FOCUS, CTL-1, SEG-2, SEG-3, SEG-4, SEG-6, CAL-ENTRY, DP-0, DP-7, MENU-S10

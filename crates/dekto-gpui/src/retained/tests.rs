@@ -1,6 +1,7 @@
 //! Unit tests of renderer internals that have no window.
+use super::focus_request::{Folded, fold};
 use super::{hit::HitIndex, hit::RegionKind, input::InputState, layout, nodes::Content};
-use dekto_core::{Length, NodeId, NonNegative, Style};
+use dekto_core::{FocusRequest, Length, NodeId, NonNegative, Style};
 use gpui::{Bounds, point, px, size};
 use proptest::prelude::*;
 
@@ -487,4 +488,71 @@ fn logical_rows_with_accessibility_are_not_accessibility_only()
     change.list_rows = true;
     assert!(!super::accessibility_only(change));
     Ok(())
+}
+
+/// What `requests` do carried out one by one, from focus on `start`.
+fn one_by_one(
+    start: Option<NodeId>,
+    requests: &[FocusRequest],
+    eligible: impl Fn(NodeId) -> bool,
+) -> Folded {
+    let mut target = start;
+    let mut acted = false;
+    for &FocusRequest { id, focused } in requests {
+        if focused && eligible(id) {
+            target = Some(id);
+            acted = true;
+        } else if !focused && target == Some(id) {
+            target = None;
+            acted = true;
+        }
+    }
+    match target {
+        _ if !acted => Folded::Unchanged,
+        Some(target) => Folded::Focused(target),
+        None => Folded::Cleared,
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 2_048,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x666f_6375),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// The fold reads from the back and stops early, yet ends where carrying out every
+    /// request in order ends, and it judges no node twice. Dropping all but the last of
+    /// equal requests, as JS does, changes nothing.
+    #[test]
+    fn focus_requests_fold_to_what_they_do_one_by_one(
+        start in prop::option::of(0_u64..5),
+        eligible in prop::array::uniform5(prop::bool::ANY),
+        sequence in prop::collection::vec((0_u64..5, prop::bool::ANY), 0..12),
+    ) {
+        let node = |index: u64| id(65_536 + index);
+        let start = start.map(node);
+        let allowed: Vec<NodeId> = (0..5).map(node).zip(eligible)
+            .filter_map(|(id, eligible)| eligible.then_some(id))
+            .collect();
+        let requests: Vec<FocusRequest> = sequence.iter()
+            .map(|&(index, focused)| FocusRequest { id: node(index), focused })
+            .collect();
+        let expected = one_by_one(start, &requests, |id| allowed.contains(&id));
+        let mut judged = Vec::new();
+        let folded = fold(start, &requests, |id| {
+            judged.push(id);
+            allowed.contains(&id)
+        });
+        prop_assert_eq!(folded, expected);
+        let unique: std::collections::HashSet<_> = judged.iter().collect();
+        prop_assert_eq!(unique.len(), judged.len());
+
+        let last_of_each: Vec<FocusRequest> = requests.iter().enumerate()
+            .filter(|(index, request)| !requests.iter().skip(index + 1).any(|later| later == *request))
+            .map(|(_, request)| *request)
+            .collect();
+        prop_assert_eq!(fold(start, &last_of_each, |id| allowed.contains(&id)), expected);
+    }
 }

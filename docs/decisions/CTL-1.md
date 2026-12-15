@@ -92,6 +92,8 @@ and the op goes at the end of that commit's one batch.
   text and asks for focus keeps the short text-only path and still delivers the request.
 - The window router hands each request to the window its target is in after the commit, so
   `autoFocus` in a window the commit opens arrives with that window's first content.
+- The native half of focus has landed: the renderer carries out a commit's requests as
+  "One merge rule for focus" says ([how](../gpui/components/focus.md#focus-requests)).
 - Out of v1: `clear()`, `setSelection()`, `selectTextOnFocus`, `measure()`, `onScroll`,
   animated List scrolling, and an event for a refused focus.
 - Units: ctl-1a (the `focus` op, scroll requests on Views, this record), ctl-1b (the props

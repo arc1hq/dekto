@@ -6,8 +6,8 @@ use super::support::TestWindow;
 use super::*;
 use crate::headless::ListScrollState;
 use dekto_core::{
-    FocusRequest, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, ListScroll, Patch,
-    PropsPatch, Scroll, ScrollOffset, ScrollTarget, TextInputProps, WindowExtent, WindowSpec,
+    ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, ListScroll, Patch, PropsPatch,
+    Scroll, ScrollOffset, ScrollTarget, TextInputProps, WindowExtent, WindowSpec,
 };
 
 const LIST: u64 = 65_536;
@@ -39,7 +39,8 @@ fn scrolling(axis: Scroll) -> Props {
     }
 }
 
-fn list() -> ListConfig {
+/// A mounted vertical list of 20-point rows.
+pub(super) fn list() -> ListConfig {
     ListConfig {
         outline: false,
         reorder: false,
@@ -53,18 +54,11 @@ fn list() -> ListConfig {
     }
 }
 
-fn scroll(node: u64, target: ScrollTarget, animated: bool) -> Op {
+pub(super) fn scroll(node: u64, target: ScrollTarget, animated: bool) -> Op {
     Op::ScrollList(ListScroll {
         id: id(node),
         target,
         animated,
-    })
-}
-
-fn focus(node: u64, focused: bool) -> Op {
-    Op::Focus(FocusRequest {
-        id: id(node),
-        focused,
     })
 }
 
@@ -352,12 +346,15 @@ fn a_focus_request_for_any_element_leaves_both_windows_drawing(app: &mut TestApp
         focus(INPUT, false),
     ])
     .unwrap();
+    assert_eq!(main.focus_target(), None);
+    assert_eq!(beside.focus_target(), Some(id(BESIDE_INPUT)));
     main.commit(vec![
         view(LAST, styled(sized(10.0, 10.0))),
         append(0, LAST),
         focus(BESIDE_INPUT, false),
     ])
     .unwrap();
+    assert_eq!(beside.focus_target(), None);
     assert!(main.painted(LAST).is_some());
     assert!(beside.painted(BESIDE_INPUT).is_some());
 }

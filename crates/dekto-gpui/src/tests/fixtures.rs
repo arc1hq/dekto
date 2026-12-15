@@ -92,6 +92,22 @@ pub(crate) fn hide(node: u64, hidden: bool) -> Op {
     )
 }
 
+/// Detaches `child` from `parent` without destroying it.
+pub(crate) fn remove(parent: u64, child: u64) -> Op {
+    Op::Remove {
+        parent: id(parent),
+        child: id(child),
+    }
+}
+
+/// A request to focus (`focused`) or blur `node`.
+pub(crate) fn focus(node: u64, focused: bool) -> Op {
+    Op::Focus(dekto_core::FocusRequest {
+        id: id(node),
+        focused,
+    })
+}
+
 /// A style with only a background.
 pub(crate) fn background(value: dekto_core::Color) -> Style {
     Style {

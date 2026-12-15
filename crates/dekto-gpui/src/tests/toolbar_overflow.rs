@@ -510,23 +510,6 @@ pub(super) fn anchored(popover: u64, anchor: u64) -> Vec<Op> {
     vec![view(popover, layer), append(0, popover)]
 }
 
-/// Focus events and close requests since the last take, as `kind:node`.
-pub(super) fn focus_and_closes(window: &mut Window) -> Vec<String> {
-    window
-        .take_events()
-        .into_iter()
-        .filter_map(|event| {
-            let kind = match event.kind {
-                EventKind::Focus => "focus",
-                EventKind::Blur => "blur",
-                EventKind::RequestClose => "close",
-                _ => return None,
-            };
-            Some(format!("{kind}:{}", event.node.get()))
-        })
-        .collect()
-}
-
 #[test]
 fn concealing_an_item_closes_its_popovers_and_hands_its_focus_to_the_button_in_the_same_frame()
 -> TestResult {
@@ -538,12 +521,12 @@ fn concealing_an_item_closes_its_popovers_and_hands_its_focus_to_the_button_in_t
     popovers.extend(anchored(70_001, CHILD + 3));
     window.commit(popovers)?;
     assert!(window.painted(70_000).is_some());
-    focus_and_closes(&mut window);
+    window.focus_and_closes();
     window.resize(281.0);
     assert_eq!(window.hidden(), [4]);
     // Focus moves on before the popovers are revalidated, so it is never cleared.
     assert_eq!(
-        focus_and_closes(&mut window),
+        window.focus_and_closes(),
         [
             format!("blur:{}", CHILD + 4).as_str(),
             format!("focus:{}", CHILD + 5).as_str(),
@@ -558,7 +541,7 @@ fn concealing_an_item_closes_its_popovers_and_hands_its_focus_to_the_button_in_t
     window.resize(282.0);
     assert_eq!(window.hidden(), [5]);
     assert_eq!(
-        focus_and_closes(&mut window),
+        window.focus_and_closes(),
         [
             format!("blur:{}", CHILD + 5).as_str(),
             format!("focus:{}", CHILD + 4).as_str()
