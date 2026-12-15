@@ -47,8 +47,9 @@ pub(crate) fn is_gzip(headers: &HeaderMap) -> bool {
 ///
 /// A body starts out bounded: it fails `Timeout` once its request's deadline passes or the
 /// connection is quiet for the idle limit, and `TooLarge` past [`MAX_RESPONSE_BYTES`] on
-/// the wire. A stream has none of the three; it fails `Timeout` after the
-/// [`Config`](crate::Config)'s stream idle limit without a byte of body.
+/// the wire. A stream has none of the three; it fails `Timeout` once one wait for the body's
+/// next bytes on the wire has lasted the [`Config`](crate::Config)'s stream idle limit. They
+/// count before inflation, so gzip that inflates to nothing is no silence.
 #[derive(Debug, Clone)]
 pub struct StreamSwitch {
     streaming: Arc<AtomicBool>,

@@ -216,7 +216,7 @@ enum Switched {
 }
 
 /// The whole body `url` answers with under `script`, opened as [`Agent::open`] opens it, on a
-/// deadline that has passed by the first timeout, and read with every piece held back until a
+/// deadline that has passed by the second timeout, and read with every piece held back until a
 /// read has timed out.
 fn read_released_by_timeouts(
     url: &str,
@@ -225,7 +225,7 @@ fn read_released_by_timeouts(
 ) -> Result<String, HttpError> {
     let config = Config::default()
         .with_idle_timeout(TICK)
-        .with_deadline(TICK);
+        .with_deadline(TICK * 2);
     let agent = Agent::with_test_root(&config, TEST_ROOT);
     let cancel = Cancel::new();
     let deadline = Deadline::new(Instant::now(), config.deadline());
@@ -310,12 +310,14 @@ fn a_silent_server_ends_a_stream_at_its_idle_limit() {
     let config = Config::default()
         .with_idle_timeout(TICK)
         .with_stream_idle_timeout(Duration::from_millis(1));
-    let cancel = Cancel::new();
-    let mut response = Agent::new(&config)
-        .open(&get(&server.url("/")), &cancel)
-        .unwrap();
-    response.body.switch().stream();
-    assert_eq!(next(&mut response.body), Err(HttpError::Timeout));
+    let request = get(&server.url("/"));
+    let read = within_hang(move || {
+        let cancel = Cancel::new();
+        let mut response = Agent::new(&config).open(&request, &cancel).unwrap();
+        response.body.switch().stream();
+        next(&mut response.body)
+    });
+    assert_eq!(read, Err(HttpError::Timeout));
 }
 
 /// The chunks of a gzip body flushed after each of `texts`, and the one that ends it.
@@ -377,6 +379,19 @@ fn gzip_cut_off_fails_after_the_pieces_that_arrived() {
     }
 }
 
+/// What `work` returns, on a thread of its own so that a limit that never ends it is a
+/// failure rather than a hang.
+fn within_hang<Out: Send + 'static>(work: impl FnOnce() -> Out + Send + 'static) -> Out {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        // The test has given up if nobody receives.
+        let _ = sender.send(work());
+    });
+    receiver
+        .recv_timeout(HANG)
+        .expect("no limit ended the request")
+}
+
 /// What `run` fails with for `request` on a short deadline, with the idle and connect
 /// limits far beyond [`HANG`]: the deadline alone has to end it.
 fn deadline_failure(
@@ -387,14 +402,7 @@ fn deadline_failure(
         .with_connect_timeout(HANG * 100)
         .with_idle_timeout(HANG * 100)
         .with_deadline(Duration::from_millis(200));
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        // The test has given up if nobody receives.
-        let _ = sender.send(run(&Agent::new(&config), &request));
-    });
-    receiver
-        .recv_timeout(HANG)
-        .expect("the deadline did not end the request")
+    within_hang(move || run(&Agent::new(&config), &request))
 }
 
 fn open_failure(agent: &Agent, request: &HttpRequest) -> Option<HttpError> {

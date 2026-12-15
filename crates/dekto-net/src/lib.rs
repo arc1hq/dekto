@@ -133,7 +133,7 @@ impl Config {
         self.deadline
     }
 
-    /// The bound on the wait for a streamed body's next bytes.
+    /// The bound on the wait for a streamed body's next bytes on the wire.
     #[must_use]
     pub fn stream_idle_timeout(&self) -> Duration {
         self.stream_idle_timeout

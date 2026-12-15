@@ -17,8 +17,8 @@ also fixed at that point, when nobody knows yet whether the app will stream the 
   is there. `Agent::execute` is the same open followed by reading everything.
 - **A body starts out bounded and can be made a stream.** Until its `StreamSwitch` is
   used, it keeps the request's deadline, the idle limit and the 16 MiB wire cap. A stream
-  has none of them. It fails `timeout` after 300 s (`STREAM_IDLE_TIMEOUT`) without a byte
-  of body.
+  has none of them. It fails `timeout` once one wait for the body's next bytes on the wire
+  has lasted 300 s (`STREAM_IDLE_TIMEOUT`).
 - **The idle limit is a tick.** When a read has been quiet for 60 s, `Wire`, below the
   gzip decoder, looks at the switch. A stream's read is made again on the same connection;
   any other body fails `timeout`. The switch is looked at then, not when the read began, so
@@ -64,3 +64,7 @@ and in its data, a `Content-Length` body, and TLS records cut after 7 bytes.
   trailers without end, or one TLS record a byte at a time, keeps a read going, and with it
   the thread, past the deadline and the stream's idle limit. A cancel ends it. `execute` is
   not affected, because `timeout_global` is checked on each of ureq's own reads.
+- A stream of gzip that inflates to nothing is never silent and never yields, so one read
+  goes on for as long as the server sends. A cancel ends it at the next bytes.
+- A connection that a cancel shut down can look like the body's clean end. Whoever reads has
+  to look at the cancel flag before it believes an end.
