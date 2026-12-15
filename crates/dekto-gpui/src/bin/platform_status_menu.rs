@@ -598,7 +598,6 @@ mod checks {
         );
     }
 
-    /// Runs every check and returns how many failed.
     /// The alert as it is built, and as `AppKit` lays it out, which is when it would move
     /// the first focus or give a button a key of its own. Without a focus of our own it
     /// picks one only then, so the one read before shows that the alert sets it.
@@ -642,6 +641,7 @@ mod checks {
         );
     }
 
+    /// Runs every check and returns how many failed.
     pub(super) fn run() -> usize {
         let mut report = Report::default();
         let Some(mtm) = MainThreadMarker::new() else {
