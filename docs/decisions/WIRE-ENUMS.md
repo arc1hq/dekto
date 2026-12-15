@@ -53,7 +53,8 @@ decode hot path does not change.
   quotes its spellings gets a row in `wire-enums-doc.test.ts`, which fails until it has.
 - Not converted, because their wire form is not a plain string-to-variant table:
   `Patch` (`"keep"`, `"reset"` or an object), `Checked` (a boolean or `"mixed"`),
-  `AlertButtonStyle` (`"destructive"` and a second `"cancel"` are their own errors), the
+  `AlertButtonStyle` (a second `"cancel"` is its own error, and `Preferred` comes from the
+  request's `preferred` index and has no spelling), the
   `"auto"` lengths and margin edge, the tagged `Op`, `Kind`, `EventKind`, `Reason` and
   `ApplyError` forms, `ClipboardOperation`, and `FontFamily` (a generic spelling, which
   the `GenericFontFamily` `wire_enum!` holds, or since v67 a declared family's name).

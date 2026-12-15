@@ -3769,8 +3769,10 @@ node events are in [host.md](host.md); the app-facing `Alert`, `Clipboard`, `Lin
 ### Alert
 
 The Alert service is `__dekto.alert`, present since host interface 2. The exact request is
-`{root:ID,title:STRING,message?:STRING,buttons:[{text:STRING,style?:"default"|"cancel"}],level:"info"|"warning"|"critical"}`.
-It has 1–3 buttons (at most one cancel); destructive is rejected. Title/message/label
+`{root:ID,title:STRING,message?:STRING,buttons:[{text:STRING,style?:"default"|"cancel"|"destructive"}],level:"info"|"warning"|"critical",preferred?:INTEGER}`.
+It has 1–3 buttons (at most one cancel). `preferred` is the zero-based index of the button
+Return answers; one past the last button, or of a cancel or destructive button, is refused
+([HUE-1](decisions/HUE-1.md)). Title/message/label
 limits are 4096/16384/256 UTF-8 bytes, and the combined payload is bounded at 21248
 bytes before display-string copying. Empty message is absent; title or message must be
 nonempty. NUL/lone surrogates and CR/LF in labels are rejected.

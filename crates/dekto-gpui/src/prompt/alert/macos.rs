@@ -30,8 +30,8 @@ const RETURN: &str = "\r";
 /// The key equivalent of Escape.
 const ESCAPE: &str = "\u{1b}";
 
-/// Shows `spec` as a sheet on `window` once its answer is polled. `None` for a window without an `AppKit` view, such as
-/// GPUI's test window.
+/// Shows `spec` as a sheet on `window` once its answer is polled. `None` for a window
+/// without an `AppKit` view, such as GPUI's test window.
 pub(in crate::prompt) fn present(spec: &Spec, window: &Window) -> Option<Presented> {
     let native = native_window(window)?.window;
     let spec = spec.clone();

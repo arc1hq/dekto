@@ -333,8 +333,8 @@ centre (`UNUserNotificationCenter`), which Dekto drives itself instead of throug
 ([notifications](components/notifications.md#never-gpuis-notification-functions)). They
 are used only in the macOS code of `dekto_gpui`: `appkit` (`appkit::native_window`
 finds a window's GPUI view), `input_method`, `motion`, `scroller`, `non_blinking`,
-`selection_colors`, `locale`, `linking`, `prompt`, `prompt::quit_alert::macos` (Dekto's
-["Quit Anyway" alert](components/alert.md#dektos-own-alert)), `quit_event`, `file_dialog::macos`
+`selection_colors`, `locale`, `linking`, `prompt`, `prompt::alert::macos` (Dekto's own
+[alerts](components/alert.md#keys-and-the-first-focus)), `quit_event`, `file_dialog::macos`
 (the open and save panels, [file dialog](components/file-dialog.md#appkit-panels)),
 `notifications::center`, `status_item::native`
 ([status item](components/status-item.md#appkit)), `status_item::install_native` (its
@@ -411,8 +411,8 @@ crates/dekto-gpui/
     a11y_measurement_cache_tests.rs  its cache tests
     status_probe.rs              crate::status_probe (macOS): builds status menus and buttons
                                  through the production code, unattached, for the bin below
-    alert_probe.rs               crate::alert_probe (macOS): builds the "Quit Anyway" alert
-                                 the same way, never shown, for the same bin
+    alert_probe.rs               crate::alert_probe (macOS): builds the "Quit Anyway" alert and
+                                 an app's the same way, never shown, for the same bin
     quit_event_probe.rs          crate::quit_event_probe (macOS): installs the quit route and
                                  sends quit Apple Events, for dekto-gpui-platform-quit-event
   tests/*.rs                     integration test binaries (test-support feature); each
@@ -425,7 +425,7 @@ crates/dekto-gpui/
   src/bin/platform_status_menu.rs  dekto-gpui-platform-status-menu (test-support): status menus,
                                  buttons and icon images built by the AppKit code and checked
                                  on the main thread without a status bar, and the keys and
-                                 first focus of the "Quit Anyway" alert;
+                                 first focus of the "Quit Anyway" alert and of an app's alerts;
                                  tests/platform_status_menu.rs starts it the same way
   src/bin/platform_quit_event.rs   dekto-gpui-platform-quit-event (test-support): quit Apple
                                  Events between two processes, and what their sender hears;
