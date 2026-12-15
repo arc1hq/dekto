@@ -58,10 +58,11 @@ export async function installCli(): Promise<InstalledCli> {
   cpSync(join(PACKAGE, "package.json"), join(installed, "package.json"));
   cpSync(join(PACKAGE, "bin"), join(installed, "bin"), { recursive: true });
   await buildCli(join(installed, "dist"));
-  symlinkSync(
-    realpathSync(join(PACKAGE, "node_modules/esbuild")),
-    join(root, "node_modules/esbuild"),
-  );
+  for (const dependency of ["esbuild", "oxc-transform"])
+    symlinkSync(
+      realpathSync(join(PACKAGE, "node_modules", dependency)),
+      join(root, "node_modules", dependency),
+    );
   return {
     bin: join(installed, "bin/dekto.mjs"),
     fakeRunner: writeFakeRunner(root),

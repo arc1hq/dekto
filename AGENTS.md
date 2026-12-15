@@ -130,8 +130,8 @@ The bar is strict. Work that does not meet it is sent back.
 - **Dependencies:** add one only when it earns its place, pin it in the workspace table,
   and say why in your report. The `dekto` package's runtime dependencies are React and
   the reconciler only, and every bundle-size ceiling in `bundle-budgets.json` holds.
-  `dekto-cli` depends on esbuild only, plus its platform's runner package as an
-  optional one.
+  `dekto-cli` depends on esbuild and oxc-transform (`dekto dev` only, for Fast
+  Refresh), plus its platform's runner package as an optional one.
 - **Complexity:** no operation on the tree may be quadratic in the number of children
   of one parent. Lists with tens of thousands of siblings are a normal workload.
 - Keep changes inside the scope you were given. If you find a problem elsewhere, report

@@ -17,6 +17,7 @@ import {
   type InstalledCli,
   installCli,
 } from "./dev-run.test-helper.js";
+import { recordOxcLoads } from "./oxc-loads.test-helper.js";
 import { MAX_ZIP_DIRECTORY_BYTES, runProgram, zip } from "./package.js";
 import { png } from "./png.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
@@ -107,15 +108,18 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
     ...dektoFiles(),
   });
   const { DEKTO_RUNNER: _inherited, ...environment } = process.env;
+  const oxc = recordOxcLoads();
   const packaged = spawnSync(
     process.execPath,
     [cli?.bin ?? "", "package", "--runner", RUNNER, "--build", "7"],
     {
       cwd,
       encoding: "utf8",
-      env: { ...environment, NODE_PATH: "" },
+      env: { ...environment, ...oxc.environment, NODE_PATH: "" },
     },
   );
+  // Only `dekto dev` may load it (refresh-load.test.ts).
+  expect(oxc.loads()).toEqual([]);
   expect(packaged).toMatchObject({
     status: 0,
     stderr: "",

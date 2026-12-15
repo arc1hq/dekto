@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.screen.json"
   },
   "dependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "oxc-transform": "0.161.0"
   },
   "optionalDependencies": {
     "dekto-runner-darwin-arm64": "workspace:*"
