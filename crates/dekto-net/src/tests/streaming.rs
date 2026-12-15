@@ -359,7 +359,11 @@ fn each_flushed_piece_of_gzip_is_inflated_as_it_arrives() {
 #[test]
 fn gzip_cut_off_fails_after_the_pieces_that_arrived() {
     let (pieces, _) = gzip_chunks(&["data: one\n\n"]);
-    for ending in [&b"0\r\n\r\n"[..], b""] {
+    // The body ends and its gzip does not, or the connection ends.
+    for (ending, error) in [
+        (&b"0\r\n\r\n"[..], HttpError::Protocol),
+        (b"", HttpError::Broken),
+    ] {
         let script = Script::new(GZIP_CHUNKED, vec![pieces[0].clone(), ending.to_vec()]);
         let server = plain(&script);
         let cancel = Cancel::new();
@@ -370,11 +374,7 @@ fn gzip_cut_off_fails_after_the_pieces_that_arrived() {
         assert_eq!(next(&mut response.body), Ok("data: one\n\n".to_owned()));
         assert!(script.cue().send_next());
         for _ in 0..2 {
-            assert_eq!(
-                next(&mut response.body),
-                Err(HttpError::Protocol),
-                "{ending:?}"
-            );
+            assert_eq!(next(&mut response.body), Err(error), "{ending:?}");
         }
     }
 }
@@ -471,6 +471,6 @@ fn a_server_dropped_while_a_script_waits_ends_it() {
     drop(tls_server);
     assert!(!script.cue().send_next());
     assert!(!over_tls.cue().send_next());
-    assert_eq!(next(&mut response.body), Err(HttpError::Protocol));
-    assert_eq!(next(&mut tls_response.body), Err(HttpError::Protocol));
+    assert_eq!(next(&mut response.body), Err(HttpError::Broken));
+    assert_eq!(next(&mut tls_response.body), Err(HttpError::Broken));
 }

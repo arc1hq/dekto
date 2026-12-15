@@ -94,9 +94,14 @@ pub enum HttpError {
     /// `timeout`: the connect, idle or deadline limit passed.
     #[error("the request timed out")]
     Timeout,
-    /// `connect`: the name lookup or the TCP connect failed.
+    /// `connect`: the name lookup or the TCP connect failed, or the server closed the
+    /// connection without answering.
     #[error("could not connect to the server")]
     Connect,
+    /// `connect` too, with its own message: the connection ended before the whole body had
+    /// arrived.
+    #[error("the connection broke before the whole response had arrived")]
+    Broken,
     /// `tls`: the TLS handshake failed for a reason other than the certificate.
     #[error("the TLS handshake failed")]
     Tls,
@@ -145,7 +150,7 @@ impl HttpError {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Timeout => "timeout",
-            Self::Connect => "connect",
+            Self::Connect | Self::Broken => "connect",
             Self::Tls => "tls",
             Self::Certificate => "certificate",
             Self::Protocol => "protocol",

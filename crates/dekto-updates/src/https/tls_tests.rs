@@ -163,7 +163,7 @@ fn a_body_that_stalls_ends_in_a_timeout() {
 }
 
 /// A connection that ends partway through a body is reported as a broken connection,
-/// `Connect`, where app fetch reports `Protocol`: the transport's `Failure::BodyBroken`.
+/// `Connect`, where app fetch reports `Broken`: the transport's `Failure::BodyBroken`.
 #[test]
 fn a_body_cut_short_is_a_connect_error() {
     let server = start();

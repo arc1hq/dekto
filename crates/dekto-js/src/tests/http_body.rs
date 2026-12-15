@@ -176,9 +176,10 @@ fn a_failure_rejects_the_read_that_waits_or_is_thrown_by_the_next_one() {
 
 #[test]
 fn text_fails_after_the_head_exactly_as_fetch_does_before_it() {
-    const FAILURES: [HttpError; 8] = [
+    const FAILURES: [HttpError; 9] = [
         HttpError::Timeout,
         HttpError::Connect,
+        HttpError::Broken,
         HttpError::Tls,
         HttpError::Certificate,
         HttpError::Protocol,

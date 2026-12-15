@@ -14,7 +14,7 @@ use std::io;
 /// | Failure                | app fetch         | dekto-updates                        |
 /// | ---------------------- | ----------------- | ------------------------------------ |
 /// | `Timeout(_)`           | `Timeout`         | `Timeout(Connect / Read / Deadline)` |
-/// | [`Failure::BodyBroken`] | `Protocol`        | `Connect`                            |
+/// | [`Failure::BodyBroken`] | `Broken`          | `Connect`                            |
 /// | [`Failure::Refused`]    | `InvalidArgument` | `Protocol`                           |
 ///
 /// Every other variant maps to the class of the same name in both.
@@ -29,9 +29,10 @@ pub enum Failure {
     /// The host was not found or refused the connection, or the connection broke before the
     /// response head arrived.
     Connect,
-    /// The connection broke or ended early while the body was being read. App fetch reports
-    /// the response as malformed (`Protocol`, unit net-d); dekto-updates reports the source
-    /// as unreachable (`Connect`, unit h1), as it did before this split.
+    /// The connection broke or ended early while the body was being read: a reset, or a
+    /// close before the `Content-Length` or the last chunk. ureq gives one error for all of
+    /// them, so nothing here tells a reset from a clean close. App fetch reports a broken
+    /// connection (`Broken`); dekto-updates reports the source as unreachable (`Connect`).
     BodyBroken,
     /// ureq refused to build the request from its parts (`BadUri`, `Http`). App fetch built
     /// them from validated values, so it reports `InvalidArgument`: a value the `http` crate

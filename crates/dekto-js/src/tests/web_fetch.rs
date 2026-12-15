@@ -903,9 +903,10 @@ fn a_manual_redirect_resolves_with_the_redirect_response_itself() -> TestResult 
 }
 
 /// Every way a request fails, in the order [`failed`] gives them.
-const ERRORS: [HttpError; 15] = [
+const ERRORS: [HttpError; 16] = [
     HttpError::Timeout,
     HttpError::Connect,
+    HttpError::Broken,
     HttpError::Tls,
     HttpError::Certificate,
     HttpError::Protocol,
@@ -986,7 +987,7 @@ fn only_a_failure_a_retry_can_mend_has_a_cause_with_the_code_node_gives_it() -> 
         .map(|error| {
             let code = match error {
                 HttpError::Connect => "ECONNREFUSED",
-                HttpError::Protocol => "ECONNRESET",
+                HttpError::Broken | HttpError::Protocol => "ECONNRESET",
                 HttpError::Timeout => "ETIMEDOUT",
                 _ => return json!([false, false]),
             };

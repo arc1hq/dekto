@@ -24,8 +24,8 @@ fn http_error(failure: Failure) -> HttpError {
         Failure::Certificate => HttpError::Certificate,
         Failure::Tls => HttpError::Tls,
         Failure::Connect => HttpError::Connect,
-        // A response whose body breaks off is not the response the server announced.
-        Failure::BodyBroken | Failure::Protocol => HttpError::Protocol,
+        Failure::BodyBroken => HttpError::Broken,
+        Failure::Protocol => HttpError::Protocol,
         // The request was built from validated parts, so ureq refusing it means a value
         // the `http` crate reads more strictly than dekto-core.
         Failure::Refused => HttpError::InvalidArgument,
@@ -37,11 +37,11 @@ mod tests {
     use super::*;
 
     /// The two classes dekto-updates reports differently keep app fetch's mapping: a body
-    /// that breaks off is `Protocol`, a request ureq refuses is `InvalidArgument`.
+    /// that breaks off is `Broken`, a request ureq refuses is `InvalidArgument`.
     #[test]
     fn the_classes_updates_maps_differently_keep_app_fetchs_mapping() {
         let reset = || io::Error::from(io::ErrorKind::ConnectionReset);
-        assert_eq!(classify_io(&reset(), Phase::Body), HttpError::Protocol);
+        assert_eq!(classify_io(&reset(), Phase::Body), HttpError::Broken);
         assert_eq!(classify_io(&reset(), Phase::Exchange), HttpError::Connect);
         assert_eq!(
             classify(&ureq::Error::BadUri("x".to_owned()), Phase::Exchange),

@@ -76,7 +76,7 @@ fn a_wire_error_under_the_gzip_decoder_keeps_its_class() {
     let half = compressed[..compressed.len() / 2].to_vec();
     for (kind, class) in [
         (io::ErrorKind::TimedOut, HttpError::Timeout),
-        (io::ErrorKind::ConnectionReset, HttpError::Protocol),
+        (io::ErrorKind::ConnectionReset, HttpError::Broken),
     ] {
         let wire = Failing {
             bytes: Cursor::new(half.clone()),

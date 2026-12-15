@@ -24,6 +24,7 @@ fn every_error() -> Vec<HttpError> {
     let all = [
         HttpError::Timeout,
         HttpError::Connect,
+        HttpError::Broken,
         HttpError::Tls,
         HttpError::Certificate,
         HttpError::Protocol,
@@ -42,6 +43,7 @@ fn every_error() -> Vec<HttpError> {
         match error {
             HttpError::Timeout
             | HttpError::Connect
+            | HttpError::Broken
             | HttpError::Tls
             | HttpError::Certificate
             | HttpError::Protocol
@@ -93,6 +95,7 @@ fn error_codes_are_pinned() {
         [
             (HttpError::Timeout, "timeout"),
             (HttpError::Connect, "connect"),
+            (HttpError::Broken, "connect"),
             (HttpError::Tls, "tls"),
             (HttpError::Certificate, "certificate"),
             (HttpError::Protocol, "protocol"),

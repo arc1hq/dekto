@@ -23,7 +23,7 @@ export interface Replies {
 /** What to tell the person about a reply that failed. */
 function reasonOf(error: unknown, address: string): string {
   if (isDektoError(error) && error.code === "connect")
-    return `Nothing answers at ${address}. Is the demo server running?`;
+    return `There is no connection to ${address}. Is the demo server running?`;
   return textAt(error, "message") || "The reply failed.";
 }
 

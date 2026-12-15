@@ -96,9 +96,10 @@ impl Agent {
     /// [`MAX_REDIRECTS`](dekto_core::http::MAX_REDIRECTS); `TooLarge` for a body over
     /// [`MAX_RESPONSE_BYTES`](dekto_core::http::MAX_RESPONSE_BYTES) on the wire or
     /// inflated, or a redirect target over the URL limit; `Protocol` for a malformed or
-    /// unsupported response (a head over its cap, a 101, a truncated or corrupt body, a
-    /// `Location` that does not parse); `Timeout`, `Connect`, `Tls` and `Certificate` as
-    /// [`HttpError`] says; `Stopped` once `cancel` is set (see [`Cancel`]).
+    /// unsupported response (a head over its cap, a 101, a corrupt body, a `Location` that
+    /// does not parse); `Broken` for a connection that ends before the body does;
+    /// `Timeout`, `Connect`, `Tls` and `Certificate` as [`HttpError`] says; `Stopped` once
+    /// `cancel` is set (see [`Cancel`]).
     pub fn execute(
         &self,
         request: &HttpRequest,

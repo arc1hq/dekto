@@ -1183,20 +1183,9 @@
     });
   const coded = (message, code) =>
     withOwn(new TypeErrorType(message), "code", code, true);
-  // Node's name for a failure that sending the request again can mend. Libraries made for Node
-  // look for these on an error and on its `cause`, and retry. The names are the nearest ones:
-  // one of our codes covers several of Node's (docs/host.md).
-  const nodeCode = (code) =>
-    code === "connect"
-      ? "ECONNREFUSED"
-      : code === "protocol"
-        ? "ECONNRESET"
-        : code === "timeout"
-          ? "ETIMEDOUT"
-          : null;
   // A refusal from `send` or the network, as fetch rejects with it. The native error's
-  // `message` and `code` are its own data properties; anything else (an engine error)
-  // passes unchanged.
+  // `message`, `code` and, for a failure that a retry can mend, `cause` (Node's name for it)
+  // are its own data properties; anything else (an engine error) passes unchanged.
   const failure = (error) => {
     const code =
       error !== null && typeof error === "object"
@@ -1208,10 +1197,10 @@
       joined("Network request failed: ", reason),
       code.value,
     );
-    const name = nodeCode(code.value);
-    if (name === null) return failed;
+    const name = descriptor(error, "cause");
+    if (name === undefined) return failed;
     // As `new Error(message, { cause })` has it, but for what a bundle put on the prototypes.
-    const cause = withOwn(new ErrorType(reason), "code", name, true);
+    const cause = withOwn(new ErrorType(reason), "code", name.value, true);
     return withOwn(failed, "cause", cause, false);
   };
   // A helper's RangeError (a URL or a body over its limit) is a TypeError with the

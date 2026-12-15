@@ -84,14 +84,41 @@ impl HttpKeys {
 
 /// The error JS receives for `error`: an `Error` whose `message` (the error's text, never
 /// a URL, a header or a body) and `code` ([`HttpError::code`]) are own enumerable data
-/// properties, built as every host service builds its errors. The prelude rejects `fetch`
-/// with a `TypeError` carrying both.
+/// properties, built as every host service builds its errors, and so is `cause`
+/// ([`node_code`]) when there is one. The prelude rejects `fetch` with a `TypeError` made of
+/// them.
 fn http_error<'js>(ctx: &Ctx<'js>, error: HttpError) -> rquickjs::Result<Value<'js>> {
     let message = error.to_string();
     let exception = rquickjs::Exception::from_message(ctx.clone(), &message)?;
     define_own(exception.as_object(), "message", message)?;
     define_own(exception.as_object(), "code", error.code())?;
+    if let Some(cause) = node_code(error) {
+        define_own(exception.as_object(), "cause", cause)?;
+    }
     Ok(exception.into_value())
+}
+
+/// Node's name for a failure that sending the request again can mend. Libraries made for
+/// Node look for these on an error and on its `cause`, and retry. The names are the nearest
+/// ones: one of our errors covers several of Node's (docs/host.md).
+const fn node_code(error: HttpError) -> Option<&'static str> {
+    match error {
+        HttpError::Connect => Some("ECONNREFUSED"),
+        HttpError::Broken | HttpError::Protocol => Some("ECONNRESET"),
+        HttpError::Timeout => Some("ETIMEDOUT"),
+        HttpError::Tls
+        | HttpError::Certificate
+        | HttpError::Redirect
+        | HttpError::TooLarge
+        | HttpError::Denied
+        | HttpError::Busy
+        | HttpError::Stopped
+        | HttpError::Reentrant
+        | HttpError::TokenExhausted
+        | HttpError::Unavailable
+        | HttpError::InvalidArgument
+        | HttpError::Crashed => None,
+    }
 }
 
 fn throw_http(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {

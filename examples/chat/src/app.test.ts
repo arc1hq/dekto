@@ -196,7 +196,7 @@ test("a server that is not there and a connection that breaks are failures too",
   );
   await app.settle();
   expect(app.texts("Transcript")).toContain(
-    "Nothing answers at http://127.0.0.1:4117. Is the demo server running?",
+    "There is no connection to http://127.0.0.1:4117. Is the demo server running?",
   );
   await app.press("Retry");
   const stream = app.request().stream();

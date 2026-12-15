@@ -1653,8 +1653,10 @@ async function ask(
 }
 ```
 
-A connection that breaks in the middle rejects the read with `code: "protocol"`, as a malformed
-response does ([Errors](#errors)). `examples/chat` is a whole app around these two functions, with
+A connection that breaks in the middle rejects the read with `code: "connect"`, as one that was
+never made rejects `fetch`; a malformed response is `protocol` ([Errors](#errors)). The message
+says which of the two it was, and so does where it failed: once `fetch` has resolved, the
+connection had been made. `examples/chat` is a whole app around these two functions, with
 Stop and Retry.
 
 **With a client library.** `openai`, `@anthropic-ai/sdk` and `ai` (with `@ai-sdk/openai` and
@@ -1877,7 +1879,8 @@ read, not `fetch`, with the same `TypeError` and `code`. Reading a body whole wh
 `Content-Length` is over 16 MiB fails at once, and a gzip body fails once it inflates past
 16 MiB, so a decompression bomb costs at most 16 MiB; a body whose compressed size is over
 16 MiB fails too. The text of a `clone()` and of a `Response` made from a stream has the
-same 16 MiB limit. A body shorter than its `Content-Length` is `protocol`. A body that
+same 16 MiB limit. A connection that ends before the body's `Content-Length` or last chunk
+is `connect`, whether the server closed it or it was lost. A body that
 streams may go on for as long as it likes. One that is still coming and that the app
 neither reads nor drops is `timeout` at the 300 s deadline, or after 300 s of silence once
 16 MiB of it wait. Before the head has arrived the deadline bounds each step by itself
@@ -1921,21 +1924,21 @@ A request that fails rejects with a `TypeError` whose message is `"Network reque
 failed: "` and a reason (never a URL, header or body), as in React Native, and whose own
 enumerable `code` is one of these:
 
-| Code                                      | Meaning for `fetch`                                                                                                                                       |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout`                                 | The connect, idle, deadline or silence limit passed.                                                                                                      |
-| `connect`                                 | The host name did not resolve, the connection was refused, or the server closed it without answering.                                                     |
-| `tls`                                     | The TLS handshake failed for a reason other than the certificate, such as a server that does not speak TLS.                                               |
-| `certificate`                             | The server's certificate did not verify.                                                                                                                  |
-| `protocol`                                | A malformed response: a bad status line or header, a status outside 100–599, a 101, a head over its limit, a truncated or corrupt body, a bad `Location`. |
-| `redirect`                                | A redirect under `redirect: "error"`, or more than 20.                                                                                                    |
-| `too_large`                               | The URL, method, headers or a body is over its limit.                                                                                                     |
-| `denied`                                  | The URL, or a redirect target, is not allowed ([Where requests may go](#where-requests-may-go)).                                                          |
-| `busy`                                    | 256 requests in flight, 32 MiB of request bodies held, or 32 MiB of arrived bodies not taken, for the session; or the runner is quitting.                 |
-| `invalid_argument`                        | A request native refuses that the JS classes let through, such as a control character in a header value.                                                  |
-| `crashed`                                 | The runner's HTTP client lost the request.                                                                                                                |
-| `unavailable`                             | The runner gave the engine no HTTP client.                                                                                                                |
-| `stopped`, `reentrant`, `token_exhausted` | Host states a running app does not meet.                                                                                                                  |
+| Code                                      | Meaning for `fetch`                                                                                                                          |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`                                 | The connect, idle, deadline or silence limit passed.                                                                                         |
+| `connect`                                 | The host name did not resolve, the connection was refused, or it ended before the whole response had arrived.                                |
+| `tls`                                     | The TLS handshake failed for a reason other than the certificate, such as a server that does not speak TLS.                                  |
+| `certificate`                             | The server's certificate did not verify.                                                                                                     |
+| `protocol`                                | A malformed response: a bad status line or header, a status outside 100–599, a 101, a head over its limit, a corrupt body, a bad `Location`. |
+| `redirect`                                | A redirect under `redirect: "error"`, or more than 20.                                                                                       |
+| `too_large`                               | The URL, method, headers or a body is over its limit.                                                                                        |
+| `denied`                                  | The URL, or a redirect target, is not allowed ([Where requests may go](#where-requests-may-go)).                                             |
+| `busy`                                    | 256 requests in flight, 32 MiB of request bodies held, or 32 MiB of arrived bodies not taken, for the session; or the runner is quitting.    |
+| `invalid_argument`                        | A request native refuses that the JS classes let through, such as a control character in a header value.                                     |
+| `crashed`                                 | The runner's HTTP client lost the request.                                                                                                   |
+| `unavailable`                             | The runner gave the engine no HTTP client.                                                                                                   |
+| `stopped`, `reentrant`, `token_exhausted` | Host states a running app does not meet.                                                                                                     |
 
 An argument the JS classes refuse rejects with a `TypeError` and no `code`, as in a
 browser: a URL that does not parse ("Invalid URL"), a relative URL, a URL with

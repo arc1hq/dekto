@@ -228,11 +228,11 @@ impl<'cancel> BodyReader<'cancel> {
     /// gzip-labelled body is empty, as browsers treat it.
     ///
     /// # Errors
-    /// `Protocol` for a body that breaks off or gzip that is truncated or corrupt;
-    /// `Stopped` once the request is cancelled; `Timeout` and `TooLarge` as
-    /// [`StreamSwitch`] says. The connection is then closed, and every later call returns
-    /// the same error. A cancel does not interrupt a read that waits on the network (see
-    /// [`Cancel`]).
+    /// `Broken` for a connection that ends before the body does; `Protocol` for a malformed
+    /// body, such as a broken chunk or gzip that is truncated or corrupt; `Stopped` once the
+    /// request is cancelled; `Timeout` and `TooLarge` as [`StreamSwitch`] says. The
+    /// connection is then closed, and every later call returns the same error. A cancel does
+    /// not interrupt a read that waits on the network (see [`Cancel`]).
     ///
     /// The time limits are looked at between ureq's returns, and it returns only with bytes
     /// of the body or after the idle limit without any byte at all. Bytes that yield none

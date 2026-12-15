@@ -188,14 +188,32 @@ fn a_body_over_the_cap_without_a_length_is_too_large() {
 }
 
 #[test]
-fn a_body_shorter_than_its_length_is_a_protocol_error() {
-    let server = Server::start(|_| {
-        Reply::Raw(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc".to_vec(),
-        )
-    })
-    .unwrap();
-    assert_eq!(run(&get(&server.url("/"))), Err(HttpError::Protocol));
+fn a_connection_that_ends_before_the_body_does_is_broken_and_no_malformed_response() {
+    let cut: [&[u8]; 4] = [
+        b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+        // In the middle of a chunk, and between two.
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\na\r\nabc",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+    ];
+    for (reply, error) in cut
+        .map(|reply| (reply, HttpError::Broken))
+        .into_iter()
+        .chain([(
+            // The server goes on, with what is no chunk.
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nno chunk\r\n\r\n"[..],
+            HttpError::Protocol,
+        )])
+    {
+        let bytes = reply.to_vec();
+        let server = Server::start(move |_| Reply::Raw(bytes.clone())).unwrap();
+        assert_eq!(
+            run(&get(&server.url("/"))),
+            Err(error),
+            "{}",
+            String::from_utf8_lossy(reply)
+        );
+    }
 }
 
 #[test]
