@@ -269,8 +269,9 @@ pub(crate) mod sending {
     }
 
     /// Sends a quit Apple Event to the process `target`, or to this one, and waits for the
-    /// reply if it `wants_reply`; otherwise it hears [`Heard::Nothing`] at once. An event to this process is dispatched directly to the registered handler, on
-    /// the calling thread, before the send returns.
+    /// reply if it `wants_reply`; otherwise it hears [`Heard::Nothing`] at once. An event to
+    /// this process is dispatched directly to the registered handler, on the calling thread,
+    /// before the send returns.
     pub(crate) fn quit(target: Option<i32>, wants_reply: bool) -> Heard {
         let target = match target {
             None => NSAppleEventDescriptor::currentProcessDescriptor(),

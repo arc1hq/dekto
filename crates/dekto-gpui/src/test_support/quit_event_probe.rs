@@ -73,7 +73,8 @@ pub fn run(
 }
 
 /// Sends a quit event to the process `target`, or to this one, and returns what its sender
-/// heard, which is [`Heard::Nothing`] at once unless it `wants_reply`. It never asks the person for consent; call it on the main thread.
+/// heard, which is [`Heard::Nothing`] at once unless it `wants_reply`. It never asks the
+/// person for consent.
 #[must_use]
 pub fn send_quit(target: Option<i32>, wants_reply: bool) -> Heard {
     crate::quit_event::sending::quit(target, wants_reply)
