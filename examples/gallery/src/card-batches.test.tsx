@@ -827,7 +827,7 @@ test("gallery Segments & radios card declares each focus group and patches only 
       expect(accessibility(member).role).toBe("radio");
       expect(accessibility(member).state?.checked ?? false).toBe(checked);
       expect(accessibility(member).state?.disabled ?? false).toBe(!enabled);
-      expect(nodes.get(member)?.focusable ?? false).toBe(enabled);
+      expect(nodes.get(member)?.focusable ?? false).toBe(enabled && "keyboard");
       expect(nodes.get(member)?.press ?? false).toBe(enabled);
     }
     return members;

@@ -243,7 +243,7 @@ export function toggle(
   const disabled = props.disabled === true;
   const row: PressableProps = {
     style: [styles.control, props.style, disabled && styles.disabled],
-    focusable: !disabled,
+    focusable: !disabled && "keyboard",
     accessibilityRole: role,
     accessibilityState: { checked, disabled },
   };
@@ -833,7 +833,7 @@ export function Button(props: ButtonProps): ReactNode {
     accessibilityRole: "button",
     accessibilityLabel: props.accessibilityLabel ?? props.title,
     accessibilityState: { disabled },
-    focusable: !disabled,
+    focusable: !disabled && "keyboard",
     style: [
       buttonStyles.body,
       disabled ? buttonStyles.disabled : { backgroundColor: color },

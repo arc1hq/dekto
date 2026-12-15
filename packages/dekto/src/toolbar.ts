@@ -189,6 +189,8 @@ export function Toolbar({
     Pick<HostProps, "toolbar" | "onToolbarOverflow" | "chevron"> = {
     accessibilityLabel: overflowLabel,
     accessibilityState: { expanded: open },
+    // As the items it stands for.
+    focusable: "keyboard",
     toolbar: OVERFLOW,
     onToolbarOverflow: bar.show,
     // NSToolbar's two stroked chevrons, about 15.5 x 14 pt of grey ink: 111 in Light
@@ -357,7 +359,7 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
       props.selected === undefined
         ? { disabled }
         : { checked: props.selected, disabled },
-    focusable: !disabled,
+    focusable: !disabled && "keyboard",
     ...(!disabled && props.onPress ? { onPress: props.onPress } : {}),
     ...(!disabled && interaction(dark)),
     style: {

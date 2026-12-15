@@ -9,7 +9,7 @@ import type {
   FileDropEvent,
   LayoutProps,
 } from "./events.js";
-import type { FocusProps } from "./focus-props.js";
+import type { FocusProps, PressFocusable } from "./focus-props.js";
 import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
   Accessibility,
@@ -105,7 +105,7 @@ export type HostLayer =
 
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps
-  extends FocusProps<ViewStyle | TextStyle>,
+  extends FocusProps<ViewStyle | TextStyle, PressFocusable>,
     LayoutProps,
     HostAccessibilityProps {
   onFileDrop?: (event: FileDropEvent) => void;

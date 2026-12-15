@@ -29,6 +29,15 @@ interest, focus and every interaction overlay, so presses already queued have no
 handler. A `color` that does not parse throws whether or not the button is disabled. Equal declarations, replacement callbacks
 included, emit no batch.
 
+## Focus
+
+Button declares `focusable: "keyboard"` ([focus](focus.md#primary-presses-without-a-focus-destination)):
+Tab and `focus()` reach it, and a click presses it without taking the focus, as a push
+button does on a Mac. Checkbox, Switch, RadioGroup, SegmentedControl, Picker's trigger,
+DisclosureGroup's header and Toolbar's items do the same. A field being edited therefore keeps
+its caret and gets no `onBlur`; an app that commits on blur must also commit in `onPress`
+([what a click focuses](../../refs-and-layout.md#what-a-click-focuses)).
+
 ## Activation keys
 
 These hold for every focused pressable (`Renderer::route_key` in `retained::focus`);

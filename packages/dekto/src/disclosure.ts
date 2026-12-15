@@ -73,7 +73,7 @@ export function DisclosureGroup(props: DisclosureGroupProps): ReactNode {
   const header: PressableProps = {
     accessibilityRole: "button",
     accessibilityState: { expanded, disabled },
-    focusable: !disabled,
+    focusable: !disabled && "keyboard",
     style: [styles.header, props.headerStyle, disabled && styles.disabled],
   };
   if (props.accessibilityLabel !== undefined)

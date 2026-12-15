@@ -296,7 +296,12 @@ const LEAF_WITHOUT_PRESS = {
   hover_style: overlay("hoverStyle"),
   focus_style: overlay("focusStyle"),
   pressed_style: overlay("pressedStyle"),
-  focusable: flag("focusable", true),
+  focusable: {
+    declared: { focusable: true },
+    sends: "patch",
+    changed: { focusable: "keyboard" },
+    removed: { set: false },
+  },
   hidden: flag("hidden", true),
   accessibility: {
     declared: LABELLED,
@@ -346,6 +351,10 @@ const DEFAULT_FOCUSABLE: WireCase = {
   sends: "patch",
   changed: { focusable: true },
   removed: { set: true },
+  variants: [
+    { from: { focusable: false }, to: { focusable: "keyboard" } },
+    { from: { focusable: true }, to: { focusable: "keyboard" } },
+  ],
 };
 
 const black: Color = [0, 0, 0, 255];

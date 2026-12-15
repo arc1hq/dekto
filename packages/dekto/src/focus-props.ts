@@ -2,10 +2,22 @@ import type { Ref } from "react";
 import type { KeyEvent, KeyUpEvent } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 
+/** `focusable` of a View, Text or Pressable. */
+export type PressFocusable = boolean | "keyboard";
+
 /** Native focus and keyboard behavior shared by host components. */
-export interface FocusProps<Style extends ViewStyle | TextStyle> {
-  /** Enables native pointer focus and Tab traversal; inline Text ignores it. */
-  focusable?: boolean;
+export interface FocusProps<
+  Style extends ViewStyle | TextStyle,
+  Focusable extends PressFocusable = boolean,
+> {
+  /**
+   * Enables native pointer focus and Tab traversal; inline Text ignores it. A View, Text
+   * or Pressable also takes `"keyboard"`: Tab and `focus()` reach it, but a click leaves
+   * the focus where it is. Dekto's own buttons, toggles, segments, pickers, disclosure
+   * headers and toolbar items use it, so a click on one does not take the caret out of a
+   * field, and the field gets no `onBlur`.
+   */
+  focusable?: Focusable;
   /** Called when this node gains native focus. */
   onFocus?: () => void;
   /** Called when this live node loses native focus. */

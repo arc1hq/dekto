@@ -78,7 +78,7 @@ test("collapsed content mounts immediately with one focusable button and expande
   expect(runtime.batches).toHaveLength(1);
   expect(header(runtime).props).toMatchObject({
     press: true,
-    focusable: true,
+    focusable: "keyboard",
     accessibility: { role: "button", state: { expanded: false } },
   });
   expect(content(runtime).props.hidden).toBe(true);
@@ -183,7 +183,7 @@ test("disabled headers have no press or focus and reject stale activation", () =
     style: { opacity: 0.2917 },
   });
   expect(header(runtime).props.press).not.toBe(true);
-  expect(header(runtime).props.focusable).not.toBe(true);
+  expect(header(runtime).props.focusable).toBeUndefined();
   runtime.press(header(runtime).id);
   expect(changes).toEqual([]);
   expect(runtime.batches).toHaveLength(1);

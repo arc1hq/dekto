@@ -65,7 +65,11 @@ record is what was settled before they were built. A unit that learns otherwise 
   system's, and an app that wants more contrast uses a pair.
 - A click on one of Dekto's eight button-like controls no longer takes the focus. They use
   `focusable: "keyboard"`, a third value of the prop there is. `onBlur` therefore no longer
-  fires when the next click is on a button, which the docs must say.
+  fires when the next click is on a button, which the docs must say. Toolbar's » counts
+  as one of the items.
+- VoiceOver's press still focuses such a control before pressing it. A menu it opens has to
+  return the focus to its own button, and the cursor is there already. Selecting Text
+  inside such a node still clears the focus, or Command-C would copy from the field.
 - `isDefault` answers Return after everything with a better claim to the key. A field's own
   `onSubmit` wins, so that a form never fires twice. The docs do not call this the Mac's
   behaviour before it has been compared on a screen.

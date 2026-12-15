@@ -86,6 +86,26 @@ answered yet on the line after `focus()`, so it is still `false` there.
 
 After the component unmounts, a handle you kept does nothing and `isFocused()` is `false`.
 
+### What a click focuses
+
+A click on a `TextInput`, a `Slider`, a `Stepper`, a plain `Pressable` or anything
+`focusable` gives it the focus. A click on one of these leaves the focus where it is, as a
+click on a Mac button does: `Button`, `Checkbox`, `Switch`, `RadioGroup`, `SegmentedControl`,
+the button of a `Picker`, the header of a `DisclosureGroup` and the items of a `Toolbar`. The
+caret stays in the field, and the next key goes there. Tab and `focus()` still reach them.
+
+So a field's `onBlur` does not fire when the next click is on one of them. **An app that
+saves on `onBlur` must also save in the button's `onPress`:**
+
+```tsx
+<TextInput value={name} onChangeText={setName} onBlur={save} onSubmit={save} />
+<Button title="Done" onPress={() => { save(); close(); }} />
+```
+
+A button of your own does the same with `focusable="keyboard"`, which `View`, `Text` and
+`Pressable` take. The click does not go on to a focusable parent either, so a button in a
+focusable row does not focus the row. VoiceOver's press still focuses the button it presses.
+
 ### `autoFocus`
 
 `View`, `Text`, `Pressable`, `TextInput`, `SearchField` and `ComboBox` take `autoFocus`. It

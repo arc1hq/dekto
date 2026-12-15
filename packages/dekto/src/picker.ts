@@ -301,7 +301,7 @@ export function Picker(props: PickerProps): ReactNode {
       props.style,
       !enabled && styles.disabled,
     ],
-    focusable: enabled,
+    focusable: enabled && "keyboard",
     accessibilityRole: "combobox",
     // Cut to the wire's limit by the declaration; the visible text is never cut.
     accessibilityValue: { text },

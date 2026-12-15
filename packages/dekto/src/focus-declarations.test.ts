@@ -300,6 +300,39 @@ test.each([
   );
 });
 
+test("View, Text and Pressable declare focusable as a boolean or keyboard, and any other value as a boolean", () => {
+  const created = (focusable: unknown) => {
+    const runtime = realm(script);
+    const declared = { focusable };
+    runtime.api.accessible({
+      view: declared,
+      text: declared,
+      pressable: declared,
+    });
+    runtime.drain();
+    expect(runtime.errors).toEqual([]);
+    return (runtime.batches[0]?.ops ?? []).flatMap((op) => {
+      const props =
+        op.op === "create" ? (op.kind.view ?? op.kind.text) : undefined;
+      return props && "focusable" in props ? [props.focusable] : [];
+    });
+  };
+  for (const [declared, sent] of [
+    ["keyboard", "keyboard"],
+    [true, true],
+    // Only an untyped app can write these; none of them reaches native as it is.
+    ["Keyboard", true],
+    ["mouse", true],
+    [1, true],
+  ] as const)
+    expect(created(declared), String(declared)).toEqual([sent, sent, sent]);
+  for (const declared of [false, 0, ""])
+    expect(created(declared), String(declared)).toEqual([]);
+  // Only a Pressable is focusable when it declares nothing.
+  for (const declared of [undefined, null])
+    expect(created(declared), String(declared)).toEqual([true]);
+});
+
 test("an element keeps a field only for an overlay that sets something", () => {
   const plain = makeElement("View", { hoverStyle: {}, focusStyle: undefined });
   expect(Object.keys(plain).filter((key) => key.endsWith("Style"))).toEqual([]);

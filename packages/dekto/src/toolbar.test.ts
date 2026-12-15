@@ -217,7 +217,7 @@ test("checked action activates; disabling removes press, focus and interaction o
   const item = withRole(runtime.batches, "button")[0];
   expect(item?.props).toMatchObject({
     press: true,
-    focusable: true,
+    focusable: "keyboard",
     accessibility: { label: "Bold", state: { checked: true } },
     style: { background: [229, 229, 234, 255] },
   });
@@ -397,8 +397,9 @@ test("toolbar reconciler golden", () => {
 });
 
 // overflow={false} emits exactly what Toolbar emitted before overflow existed:
-// toolbar-squeeze.json holds the pre-overflow toolbar.json's batches (a887104d), and this
-// test never rewrites it.
+// toolbar-squeeze.json holds the pre-overflow toolbar.json's batches (a887104d), but for
+// the items' `focusable`, edited by hand to `"keyboard"` (HUE-1), and this test never
+// rewrites it.
 test("overflow={false} emits the pre-overflow toolbar batches unchanged", () => {
   const runtime = realm({ style: "transparent", height: 52, leading: 78 });
   runtime.page(
@@ -463,7 +464,7 @@ for (const [titlebar, unified] of [
       expect(nodes.get(button ?? -1)).toEqual({
         toolbar: { overflow: {} },
         press: true,
-        focusable: true,
+        focusable: "keyboard",
         accessibility: {
           role: "button",
           label: "more toolbar items",

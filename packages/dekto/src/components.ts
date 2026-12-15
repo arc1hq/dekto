@@ -9,6 +9,7 @@ import type {
 import type {
   FocusProps,
   FocusTargetProps,
+  PressFocusable,
   ViewHandle,
 } from "./focus-props.js";
 import {
@@ -42,7 +43,7 @@ const hostElement: ForwardHostElement =
     : createElement;
 
 export interface ViewProps
-  extends FocusProps<ViewStyle>,
+  extends FocusProps<ViewStyle, PressFocusable>,
     FocusTargetProps,
     LayoutProps,
     AccessibilityProps {
@@ -307,7 +308,7 @@ export function TextInput(props: TextInputProps): ReactNode {
   });
 }
 export interface TextProps
-  extends FocusProps<TextStyle>,
+  extends FocusProps<TextStyle, PressFocusable>,
     FocusTargetProps,
     LayoutProps,
     AccessibilityProps {
@@ -339,7 +340,7 @@ export interface TextProps
  * evaluated natively so they stay live while JS is busy.
  */
 export interface PressableProps
-  extends FocusProps<ViewStyle>,
+  extends FocusProps<ViewStyle, PressFocusable>,
     FocusTargetProps,
     LayoutProps,
     AccessibilityProps {

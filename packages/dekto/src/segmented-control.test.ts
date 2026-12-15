@@ -104,8 +104,8 @@ test("StrictMode segments declare labelled radio states, disabled focus and hidd
     },
   ]);
   expect(radios.map((node) => node.props.focusable)).toEqual([
-    true,
-    true,
+    "keyboard",
+    "keyboard",
     undefined,
   ]);
   expect(radios.map((node) => node.props.press)).toEqual([

@@ -38,6 +38,23 @@ const ref = createRef<ViewHandle>();
 const source = { bundle: "logo.png" };
 
 createElement(View, { ref, autoFocus: true });
+
+// Only what a click would focus, and is not a control with a focus rule of its own, takes
+// `"keyboard"` (HUE-1).
+const keyboard = { focusable: "keyboard" } as const;
+createElement(View, keyboard);
+createElement(Text, keyboard);
+createElement(Pressable, keyboard);
+// @ts-expect-error: an Image's focusable is a boolean.
+createElement(Image, { source, ...keyboard });
+// @ts-expect-error: a field always takes the caret where it is clicked.
+createElement(TextInput, keyboard);
+// @ts-expect-error: a Slider's focusable is a boolean.
+createElement(Slider, keyboard);
+// @ts-expect-error: a Stepper's focusable is a boolean.
+createElement(Stepper, keyboard);
+// @ts-expect-error: no other name is a way to take focus.
+createElement(View, { focusable: "mouse" });
 createElement(Text, { ref, autoFocus: true });
 createElement(Pressable, { ref, autoFocus: true });
 createElement(TextInput, { ref, autoFocus: true });

@@ -118,7 +118,7 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
   const row = findCreated(batch, hasRole("checkbox"));
   expect(createdProps(batch).get(row)).toMatchObject({
     press: true,
-    focusable: true,
+    focusable: "keyboard",
     focus_style: { border_color: BLUE },
     accessibility: {
       role: "checkbox",
@@ -311,7 +311,7 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
   const nodes = createdProps(mount);
   expect(nodes.get(row)).toMatchObject({
     press: true,
-    focusable: true,
+    focusable: "keyboard",
     accessibility: { role: "switch", state: { checked: false } },
   });
   const motion = readFileSync(
@@ -1442,7 +1442,7 @@ test("Button creates one focusable Pressable with one white Text and native over
   const button = findCreated(batch, hasRole("button"));
   expect(createdProps(batch).get(button)).toMatchObject({
     press: true,
-    focusable: true,
+    focusable: "keyboard",
     style: {
       background: BLUE,
       border_radius: 6,
@@ -1529,7 +1529,7 @@ test("Button native press uses the current handler, equal rerenders emit nothing
       pressed_style: { set: { background: [0, 98, 204, 255] } },
       focus_style: { set: { border_color: [153, 202, 255, 255] } },
       press: { set: true },
-      focusable: { set: true },
+      focusable: { set: "keyboard" },
       accessibility: { set: { role: "button", label: "Save" } },
     },
   });
@@ -1597,7 +1597,7 @@ test("Button darkens custom accents and ignores arbitrary untyped props", () => 
     findCreated(runtime.batches[0], hasRole("button")),
   );
   expect(declaration).toMatchObject({
-    focusable: true,
+    focusable: "keyboard",
     style: { background: [128, 64, 32, 128] },
     hover_style: { background: [115, 58, 29, 128] },
     pressed_style: { background: [102, 51, 26, 128] },

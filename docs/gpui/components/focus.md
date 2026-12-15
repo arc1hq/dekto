@@ -212,6 +212,12 @@ focus-visible off are the pointer's own rules. The blur and focus events queue b
 focus there (`tests::accessibility::click_opening_a_menu_makes_its_trigger_the_return_focus_target`,
 the MENU-S10 defect).
 
+A `focusable: "keyboard"` target is focused as well, though the pointer would leave the
+focus alone. `accessibility_click` sees `PointerFocus::Keep` and moves the focus itself.
+Picker's trigger is such a node, and without this MENU-S10 would be back: an assistive
+press on one Picker with focus on another would return to the wrong one
+(`tests::accessibility::click_opening_a_menu_returns_focus_to_a_keyboard_only_trigger`).
+
 A `press` node that cannot take focus leaves focus where it is. A TextInput takes
 keyboard-visible focus with reveal. Slider and Stepper Click is not a press.
 Revalidation (`actionable`) is unchanged. The Click does not set the last input to
@@ -220,7 +226,20 @@ the user last did.
 
 ## Primary presses without a focus destination
 
-When no eligible hit ancestor accepts focus (`pointer_focus_target` returns `None`), a
+`pointer_focus_target` walks up from the hit and answers one of three things:
+`PointerFocus::Take` for the first eligible `focusable: true` node, `Keep` when it meets an
+eligible `"keyboard"` node first, and `Unclaimed` at the root. Only `Take` moves the focus.
+
+`"keyboard"` ([HUE-1](../../decisions/HUE-1.md)) is what Dekto's button-like controls
+declare: Button, Checkbox, Switch, RadioGroup, SegmentedControl, Picker's trigger,
+DisclosureGroup's header, and Toolbar's items and ». A click on one leaves the caret in the
+field, so a sheet, menu or popover that it opens returns the focus to the field
+(`tests::sheet_focus::a_sheet_opened_by_a_click_on_a_keyboard_only_button_returns_focus_to_the_field`).
+The walk ends at the node, so a Button in a focusable row does not focus the row. Every other
+reader of `focusable` asks `Focusable::takes_focus`, which is true for both values. The tests
+are in `tests/keyboard_focusable.rs`.
+
+When nothing takes the focus, a
 primary press keeps both the current focus target and its focus-visible state. Empty
 background, hover-only Views and unfocusable press targets therefore emit no Blur or
 Focus and do not restyle the retained focus. The last input still becomes Pointer, and
@@ -229,12 +248,17 @@ pending Tab traversal and focus reveal are cancelled.
 Two native selection gestures take the responder explicitly, and an eligible hit
 ancestor wins over both. A valid selectable-Text start clears retained focus, so Text
 Copy, Select All and active emphasis work; invalid or occluded Text hits never take the
-responder. A selectable-list row or background found only by geometry focuses its
-eligible list; an ineligible list keeps the prior focus.
+responder. It does so inside a `"keyboard"` node too: ⌘C must reach the selection the user
+sees, not a field. Dekto's own controls have `press`, which starts no selection.
+A selectable-list row or background found only by geometry focuses its
+eligible list when the hit is `Unclaimed`; an ineligible list keeps the prior focus. A press
+on a `"keyboard"` node in a row still selects the row.
 
 Modal restoration, explicit accessibility Blur, focus invalidation, context presses,
 popover dismissal and divider drags keep their own rules. Presses still settle
-composition before dispatch. A SearchField cancel press keeps the field's focus and
+composition before dispatch, also one that keeps the focus, so `onPress` reads the settled
+text (`tests::composition::a_press_on_a_keyboard_only_button_commits_the_mark_and_keeps_the_focus`).
+A SearchField cancel press keeps the field's focus and
 edit routing ([search field](search-field.md)). Apps that relied on a background click
 to blur and commit an edit must use an explicit commit action, a blur by
 [focus request](#focus-requests), or move focus to an eligible responder; there is no
@@ -254,4 +278,4 @@ roles, orientation and labels (SEG-6), and a real VoiceOver AXPress (the tests d
 `application::accessibility_action`). Focus requests with VoiceOver, with a real input
 method and in a second window (CTL-1).
 
-Stage IDs: AX-PRESS-FOCUS, CTL-1, SEG-2, SEG-3, SEG-4, SEG-6, CAL-ENTRY, DP-0, DP-7, MENU-S10
+Stage IDs: AX-PRESS-FOCUS, CTL-1, HUE-1, SEG-2, SEG-3, SEG-4, SEG-6, CAL-ENTRY, DP-0, DP-7, MENU-S10

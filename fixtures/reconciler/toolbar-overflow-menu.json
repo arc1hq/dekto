@@ -116,7 +116,7 @@
               "pressed_style": {
                 "background": [198, 198, 200, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "button",
                 "label": "Count a press"
@@ -207,7 +207,7 @@
               "pressed_style": {
                 "background": [198, 198, 200, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "button",
                 "label": "Pin",
@@ -384,7 +384,7 @@
               "pressed_style": {
                 "background": [198, 198, 200, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "button",
                 "label": "Star"
@@ -464,7 +464,7 @@
               "pressed_style": {
                 "background": [198, 198, 200, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "button",
                 "label": "more toolbar items",

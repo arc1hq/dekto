@@ -73,7 +73,7 @@
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "tab",
                 "label": "Draft",
@@ -186,7 +186,7 @@
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "tab",
                 "label": "Preview",
@@ -299,7 +299,7 @@
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "tab",
                 "label": "Settings",

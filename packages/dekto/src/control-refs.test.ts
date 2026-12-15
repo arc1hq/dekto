@@ -210,7 +210,8 @@ describe.each(
     const id = aimedAt(runtime, handle);
     const target = element(runtime, id);
     expect(target.kind).toBe(kind);
-    expect(target.props.focusable).toBe(true);
+    // A click focuses a field, a slider and a stepper, and none of the others (HUE-1).
+    expect(target.props.focusable).toBe(kind === "view" ? "keyboard" : true);
     expect(target.props.accessibility?.role).toBe(role);
     expect(handle.isFocused()).toBe(false);
     runtime.signal(id, "focus");

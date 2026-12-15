@@ -282,7 +282,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           role === "tablist"
             ? { selected: active, disabled: !enabled }
             : { checked: active, disabled: !enabled },
-        focusable: enabled,
+        focusable: enabled && "keyboard",
         style: [
           styles.segment,
           {

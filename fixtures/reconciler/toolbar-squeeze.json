@@ -63,7 +63,7 @@
               "pressed_style": {
                 "background": [198, 198, 200, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "button",
                 "label": "Bold",

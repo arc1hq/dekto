@@ -80,7 +80,8 @@ test("tablist declares automatic native arrow activation and labelled tab panels
   });
   expect(
     withRole(runtime, "tab").every(
-      (node) => node.props.focusable === true && node.props.press === true,
+      (node) =>
+        node.props.focusable === "keyboard" && node.props.press === true,
     ),
   ).toBe(true);
   expect(

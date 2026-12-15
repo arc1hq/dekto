@@ -29,7 +29,7 @@
               "focus_style": {
                 "border_color": [0, 122, 255, 255]
               },
-              "focusable": true,
+              "focusable": "keyboard",
               "accessibility": {
                 "role": "combobox",
                 "label": "Size",

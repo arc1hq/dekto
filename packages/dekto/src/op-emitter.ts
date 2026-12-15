@@ -9,7 +9,7 @@ import {
   emitSelections,
   emitSplitPanes,
 } from "./emitter-queues.js";
-import type { ViewHandle } from "./focus-props.js";
+import type { PressFocusable, ViewHandle } from "./focus-props.js";
 import type { Host } from "./host.js";
 import {
   type CanonicalFocusGroup,
@@ -300,11 +300,14 @@ function columnsOf(group: CanonicalFocusGroup | undefined): number | undefined {
 }
 
 /** The `focusable` native holds for `props`; null is absence, which each kind defaults. */
-function focusableOf(type: ElementNode["type"], props: HostProps): boolean {
-  return Boolean(
+function focusableOf(
+  type: ElementNode["type"],
+  props: HostProps,
+): PressFocusable {
+  const focusable =
     props.focusable ??
-      (type === "TextInput" || type === "Slider" || type === "Stepper"),
-  );
+    (type === "TextInput" || type === "Slider" || type === "Stepper");
+  return focusable === "keyboard" ? focusable : Boolean(focusable);
 }
 
 /** The elements `warnUnfocusable` has named. */
@@ -613,7 +616,8 @@ export function createEmitter(
         if (current.pressedStyle) props.pressed_style = current.pressedStyle;
         if (current.selectedStyle) props.selected_style = current.selectedStyle;
         if (current.inactiveStyle) props.inactive_style = current.inactiveStyle;
-        if (current.props.focusable) props.focusable = true;
+        if (current.props.focusable)
+          props.focusable = focusableOf(current.type, current.props);
         if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
           props.focusable = focusableOf(current.type, current.props);
