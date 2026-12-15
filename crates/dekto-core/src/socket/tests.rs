@@ -94,7 +94,7 @@ fn a_request_drops_the_headers_the_client_owns() {
             ("Content-Length", "5"),
             ("Sec-WebSocket-Key", "mine"),
             ("sec-websocket-accept", "mine"),
-            ("SEC-WEBSOCKET-PROTOCOL", "mine"),
+            ("SEC-WebSocket-PROTOCOL", "mine"),
             ("Sec-WebSocket-Version", "8"),
             ("Sec-WebSocket-Extensions", "permessage-deflate"),
             ("X-Sec-WebSocket-Key", "kept"),
