@@ -996,8 +996,8 @@ API key or any other secret. It is React Native's name for the browser's
 only changes it:
 
 ```tsx
-import { useRef, useState } from "react";
-import { Button, TextInput, View, type ViewHandle } from "dekto";
+import { useState } from "react";
+import { Button, TextInput, View } from "dekto";
 
 function ApiKeyField({
   value,
@@ -1007,11 +1007,9 @@ function ApiKeyField({
   onChange: (text: string) => void;
 }) {
   const [shown, setShown] = useState(false);
-  const field = useRef<ViewHandle>(null);
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
       <TextInput
-        ref={field}
         accessibilityLabel="API key"
         value={value}
         onChangeText={onChange}
@@ -1020,18 +1018,14 @@ function ApiKeyField({
       />
       <Button
         title={shown ? "Hide" : "Show"}
-        onPress={() => {
-          setShown(!shown);
-          field.current?.focus();
-        }}
+        onPress={() => setShown(!shown)}
       />
     </View>
   );
 }
 ```
 
-A click on the button takes focus from the field, so the example gives it back
-([`focus()`](refs-and-layout.md#focus-blur-and-isfocused)). The text, the caret and the undo
+A click on the button leaves the focus in the field, and the text, the caret and the undo
 history survive the change. The gallery's card 51, Password field
 (`examples/gallery/src/cards/password.tsx`), is this field.
 
