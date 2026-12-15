@@ -13,7 +13,7 @@ import {
 const script = await compileGallery();
 
 const TITLE = "44 · Network";
-const IDLE = "Idle: nothing is fetched until you press Fetch.";
+const IDLE = "Idle: nothing is fetched until you press Fetch or Stream.";
 
 /** One call the card made to the stubbed `fetch`, settled by the test. */
 interface Call {
@@ -68,10 +68,33 @@ function lastCall(runtime: Runtime): Call {
   return call;
 }
 
+/**
+ * Answers `call` with a head whose body the test writes chunk by chunk. An abort of the
+ * call's signal then breaks the body off with the signal's reason, as the runner's does.
+ */
+function answer(call: Call) {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const body = writable.getWriter();
+  // The card reads the failures; the writer's own promises would be uncaught.
+  body.closed.catch(() => {});
+  const end = (reason: unknown) => void body.abort(reason).catch(() => {});
+  call.signal?.addEventListener("abort", () => end(call.signal?.reason));
+  call.resolve(new Response(readable));
+  return {
+    send: (...bytes: number[]) =>
+      void body.write(new Uint8Array(bytes)).catch(() => {}),
+    sendText: (text: string) =>
+      void body.write(new TextEncoder().encode(text)).catch(() => {}),
+    close: () => void body.close().catch(() => {}),
+    fail: end,
+  };
+}
+
 test("the Network card starts idle with the default URL and fetches nothing", () => {
   const runtime = realm();
   expect(shown(runtime)).toEqual([IDLE]);
   expect(card(runtime).button("Fetch")).toBeDefined();
+  expect(card(runtime).button("Stream")).toBeDefined();
   expect(card(runtime).button("Cancel")).toBeUndefined();
   expect(runtime.calls).toEqual([]);
   expect(runtime.realm.errors).toEqual([]);
@@ -159,5 +182,98 @@ test("a second Fetch after a result replaces it; an empty statusText and a missi
   lastCall(runtime).reject(new TypeError("Invalid URL"));
   await runtime.settle();
   expect(shown(runtime)).toEqual(["Error: Invalid URL (code none)"]);
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("Stream shows the byte count and the text after each chunk, and neither button sends until it ended", async () => {
+  const runtime = realm();
+  press(runtime, "Stream");
+  expect(shown(runtime)).toEqual(["Loading https://example.com/"]);
+  const body = answer(lastCall(runtime));
+  await runtime.settle();
+  expect(shown(runtime)[0]).toBe("200 · 0 bytes so far");
+  // "a" and the first of the three bytes of "€".
+  body.send(0x61, 0xe2);
+  await runtime.settle();
+  expect(shown(runtime)).toEqual(["200 · 2 bytes so far", "a"]);
+  press(runtime, "Stream");
+  press(runtime, "Fetch");
+  await runtime.settle();
+  expect(runtime.calls).toHaveLength(1);
+  body.send(0x82, 0xac, 0x62);
+  await runtime.settle();
+  expect(shown(runtime)).toEqual(["200 · 5 bytes so far", "a€b"]);
+  expect(card(runtime).button("Cancel")).toBeDefined();
+  // The end cuts a character off.
+  body.send(0xe2);
+  body.close();
+  await runtime.settle();
+  expect(shown(runtime)).toEqual(["200 · 6 bytes streamed", "a€b\uFFFD"]);
+  expect(card(runtime).button("Cancel")).toBeUndefined();
+  press(runtime, "Stream");
+  expect(runtime.calls).toHaveLength(2);
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("Stream keeps the last 200 characters", async () => {
+  const runtime = realm();
+  press(runtime, "Stream");
+  const body = answer(lastCall(runtime));
+  // Characters of two code units each, so a cut by units would halve one.
+  body.sendText("😀".repeat(250));
+  await runtime.settle();
+  expect(shown(runtime)).toEqual(["200 · 1000 bytes so far", "😀".repeat(200)]);
+  body.sendText("end");
+  await runtime.settle();
+  expect(shown(runtime)).toEqual([
+    "200 · 1003 bytes so far",
+    `${"😀".repeat(197)}end`,
+  ]);
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("Cancel in the middle of a stream aborts it and the card says it was cancelled", async () => {
+  const runtime = realm();
+  press(runtime, "Stream");
+  const call = lastCall(runtime);
+  const body = answer(call);
+  body.sendText("first");
+  await runtime.settle();
+  expect(shown(runtime)).toEqual(["200 · 5 bytes so far", "first"]);
+  expect(call.signal?.aborted).toBe(false);
+  press(runtime, "Cancel");
+  expect(call.signal?.aborted).toBe(true);
+  await runtime.settle();
+  expect(shown(runtime)).toEqual(["Cancelled: the request was aborted."]);
+  expect(card(runtime).button("Cancel")).toBeUndefined();
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("a stream that breaks off shows the error's message and code", async () => {
+  const runtime = realm();
+  press(runtime, "Stream");
+  const body = answer(lastCall(runtime));
+  body.sendText("first");
+  await runtime.settle();
+  body.fail(
+    Object.assign(new TypeError("Network request failed: cut off"), {
+      code: "protocol",
+    }),
+  );
+  await runtime.settle();
+  expect(shown(runtime)).toEqual([
+    "Error: Network request failed: cut off (code protocol)",
+  ]);
+  expect(card(runtime).button("Cancel")).toBeUndefined();
+  expect(runtime.realm.errors).toEqual([]);
+});
+
+test("a response without a body streams to its end at once", async () => {
+  const runtime = realm();
+  press(runtime, "Stream");
+  lastCall(runtime).resolve(new Response(null, { status: 204 }));
+  await runtime.settle();
+  expect(shown(runtime)[0]).toBe("204 · 0 bytes streamed");
+  expect(card(runtime).button("Cancel")).toBeUndefined();
   expect(runtime.realm.errors).toEqual([]);
 });

@@ -1568,7 +1568,10 @@ of these globals as a configurable, non-enumerable accessor;
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a
   sink with a `type` and a transformer with a `readableType` or `writableType` are refused.
-  Streams cannot be transferred, and there is no `CompressionStream`.
+  Streams cannot be transferred, and there is no `CompressionStream`. When the body of a
+  `for await` loop throws, the stream is cancelled and unlocked at once, but the engine does
+  not wait for the source's `cancel`, as the language says it should. After a `break` or a
+  `return` it does.
 - **Piping and signals.** `pipeTo` and `pipeThrough` take `preventClose`, `preventAbort`,
   `preventCancel` and `signal`. An app listener that stops the signal's event from going
   further does not stop the pipe from ending.

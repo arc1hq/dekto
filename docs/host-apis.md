@@ -1332,15 +1332,125 @@ const items: unknown = await response.json();
 `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `Event`,
 `EventTarget`, `URL`, `URLSearchParams`, `TextEncoder` and `TextDecoder` are globals
 (needs host interface 7), as in a browser, and `atob`, `btoa` and `DOMException` come
-with the engine. Nothing is imported and an app's bundle pays nothing for them, so a
-library that calls the global `fetch` works unchanged. Each class's exact behaviour is in
+with the engine. `ReadableStream`, `WritableStream`, `TransformStream`, `TextDecoderStream`
+and `TextEncoderStream` are globals too (needs host interface 10). Nothing is imported and
+an app's bundle pays nothing for them, so a library that calls the global `fetch` works
+unchanged. Each class's exact behaviour is in
 [host.md](host.md#web-globals-host-interface-7). `fetch` needs no window and no first
 render: a bundle may start requests at module top level. A status outside 200–299
 resolves, as in a browser; only a failure rejects.
 
 The gallery's card 44, Network (`examples/gallery/src/cards/network.tsx`), fetches a URL
-you type, shows the status, header and byte counts and the body's start, and cancels
-with an `AbortController`; it fetches nothing until you press Fetch.
+you type. Fetch shows the status, header and byte counts and the body's start; Stream shows
+the byte count and the latest text while the body arrives. Cancel stops either with an
+`AbortController`. The card fetches nothing until you press a button.
+
+### Streaming a reply
+
+```ts
+async function readReply(
+  url: string,
+  signal: AbortSignal,
+  show: (text: string) => void,
+): Promise<void> {
+  const response = await fetch(url, { signal });
+  if (!response.ok)
+    throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+  if (response.body === null) return;
+  const decoder = new TextDecoder();
+  for await (const chunk of response.body)
+    show(decoder.decode(chunk, { stream: true }));
+  show(decoder.decode());
+}
+```
+
+`fetch` resolves once the response's headers have arrived, and `response.body` gives the rest
+as it comes (needs host interface 10). A chunk is a `Uint8Array` of whatever was there, so
+where it ends means nothing: it can cut a character or a line in two. With `stream: true`
+the decoder keeps a cut character for the next chunk.
+`response.body.pipeThrough(new TextDecoderStream())` gives the same text.
+
+**Server-Sent Events.** Many AI services send a reply as a `text/event-stream`. This gives
+the data of each event:
+
+```ts
+async function* serverSentEvents(response: Response): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let rest = "";
+  let data: string[] = [];
+  for await (const chunk of response.body ?? []) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    rest = lines.pop() ?? "";
+    for (const ended of lines) {
+      const line = ended.endsWith("\r") ? ended.slice(0, -1) : ended;
+      if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      if (line !== "") continue;
+      if (data.length > 0) yield data.join("\n");
+      data = [];
+    }
+  }
+}
+```
+
+It takes events cut anywhere, lines that end in LF or CRLF, and several `data:` lines in one
+event, which it joins with a line break. It leaves out comments and the fields `event`, `id`
+and `retry`, and an event that the body's end cuts off, as the standard says. It does not
+reconnect. It does not take a lone CR as the end of a line, or a `data` line without a colon.
+
+```ts
+async function ask(
+  question: string,
+  signal: AbortSignal,
+  show: (data: string) => void,
+): Promise<void> {
+  const response = await fetch("https://api.example.com/v1/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question, stream: true }),
+    signal,
+  });
+  if (!response.ok)
+    throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+  for await (const data of serverSentEvents(response)) {
+    if (data === "[DONE]") break;
+    show(data);
+  }
+}
+```
+
+**Stopping it.** Give `fetch` the signal of an `AbortController` and call `abort()` from your
+Stop button: the read that waits rejects with `signal.reason` and the connection closes.
+Leaving the loop early, as `break` does, closes it too, and so does `response.body.cancel()`.
+
+- Do not use `AbortSignal.timeout(ms)` for a long reply. It covers the body as well, so a
+  limit of ten seconds cuts off a reply that takes eleven to arrive. To bound only the wait
+  for the headers, abort a controller from a timer and clear the timer once `fetch` has
+  resolved.
+- A failure after the headers rejects the read and not `fetch`, so put both in one `try`.
+
+**Read or cancel every body.** A response counts as one of the 256 requests in flight until
+its body has ended or was let go of.
+
+- A response your code drops is cancelled at once if nothing looked at its `body`. Once
+  something did, or cloned it before the body had arrived, that can wait for a garbage
+  collection. Call `response.body?.cancel()` when you stop early outside a loop.
+- `response.clone()` and `body.tee()` give two readers of one body. What one has read and the
+  other has not stays in memory, without a limit of its own. Read both at about the same
+  pace, or cancel the one you do not need, without waiting for it: that `cancel()` resolves
+  only once both are cancelled or the body has ended. The request is cancelled once both are.
+- If you only want `text()` or `json()`, look at `response.ok` and not at
+  `response.body === null`. The first look at `body` loads the stream code, about 105 KB of
+  JavaScript heap that such an app otherwise never pays for.
+
+**Limits.** A streamed reply has no size limit and no deadline. It fails with `timeout` after
+300 s in which no byte came from the server and your code took none. Before the headers have
+arrived, 60 s of silence are enough ([Limits](#limits)).
+
+**TypeScript.** `for await` over a stream needs `DOM.AsyncIterable` beside `DOM`. A
+tsconfig.json without `lib` has both if its `target` is ES2018 or later. One with `lib` has
+to name both, as in `"lib": ["ES2022", "DOM", "DOM.AsyncIterable"]`; without the second the
+compiler says that `ReadableStream` "must have a '[Symbol.asyncIterator]()' method"
+(TypeScript 5.9).
 
 ### Where requests may go
 
@@ -1386,12 +1496,14 @@ whether a redirect was followed. The fragment is never sent.
 
 ### What differs from a browser
 
-- **A response's body streams, a request's does not.** `fetch` resolves once the headers have
-  arrived, as in a browser. `response.body` is a `ReadableStream` of `Uint8Array` chunks, or
-  `null` for a HEAD request and for status 204, 205 and 304. `text()`, `json()`,
-  `arrayBuffer()` and `bytes()` wait for the rest. Native reads ahead of the app by at most
-  256 KiB once it streams. A request's `body` is always `null`, and a stream as a request body
-  is a `TypeError`.
+- **A response's body streams, a request's does not.** `response.body` is a `ReadableStream`
+  of `Uint8Array` chunks ([Streaming a reply](#streaming-a-reply)), or `null` for a HEAD
+  request and for status 204, 205 and 304. `text()`, `json()`, `arrayBuffer()` and `bytes()`
+  wait for the rest. Native reads ahead of the app by at most 256 KiB once it streams. A
+  request's `body` is always `null`, and a stream as a request body is a `TypeError`.
+- **No byte streams.** `getReader({ mode: "byob" })` and a source with `type: "bytes"` are a
+  `TypeError`. A stream cannot be transferred, and there is no `textStream()` and no
+  `CompressionStream` or `DecompressionStream`.
 - **No `Blob` or `FormData`.** `blob()` and `formData()` reject with `code:
   "unsupported"`, and such a body is a `TypeError`. Build a multipart body yourself as
   bytes. An object that is not a string, `URLSearchParams`, `ArrayBuffer` or view is a
@@ -1416,7 +1528,8 @@ whether a redirect was followed. The fragment is never sent.
   (`invalid_argument`) where browsers refuse only NUL, CR and LF.
 - **No proxy** (system or environment) and **HTTP/1.1 only**.
 - **No `XMLHttpRequest`, `WebSocket` or `EventSource`**, so a library that needs one of
-  them does not work.
+  them does not work. Server-Sent Events are read with `fetch`
+  ([Streaming a reply](#streaming-a-reply)).
 
 If your TypeScript configuration includes the DOM library, it types members Dekto does
 not have (a request's `body` as a stream, `blob()`, `FormData`); they fail at run time as above.
@@ -1493,7 +1606,7 @@ enumerable `code` is one of these:
 
 | Code                                      | Meaning for `fetch`                                                                                                                                       |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout`                                 | The connect, idle or deadline limit passed.                                                                                                               |
+| `timeout`                                 | The connect, idle, deadline or silence limit passed.                                                                                                      |
 | `connect`                                 | The host name did not resolve, the connection was refused, or the server closed it without answering.                                                     |
 | `tls`                                     | The TLS handshake failed for a reason other than the certificate, such as a server that does not speak TLS.                                               |
 | `certificate`                             | The server's certificate did not verify.                                                                                                                  |
