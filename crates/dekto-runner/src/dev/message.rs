@@ -5,6 +5,12 @@ use serde::Serialize;
 /// Bytes a text may have; a longer one is cut.
 pub(crate) const MAX_TEXT_BYTES: usize = 65_536;
 
+/// What `hello` says as `refresh`: the runner takes `refresh` lines.
+pub(crate) const REFRESH_LINES: u32 = 1;
+
+// `refreshed` has no `truncated`, so its result must not need a cut here.
+const _: () = assert!(dekto_js::MAX_REFRESH_RESULT_BYTES <= MAX_TEXT_BYTES);
+
 /// Charged to a message for everything but its texts.
 const OVERHEAD_BYTES: usize = 128;
 
@@ -16,6 +22,7 @@ pub(crate) enum Message {
         line_protocol: u32,
         #[serde(flatten)]
         versions: Versions,
+        refresh: u32,
     },
     Window,
     Started {
@@ -52,6 +59,24 @@ pub(crate) enum Message {
         session: u64,
         reason: Reason,
         detail: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+    },
+    /// A refresh script ran to its end.
+    Refreshed {
+        session: u64,
+        refresh: u64,
+        /// Its value if that is a text, as the engine gives it: at most
+        /// [`dekto_js::MAX_REFRESH_RESULT_BYTES`].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
+    },
+    /// A refresh ended in any other way.
+    RefreshFailed {
+        session: u64,
+        refresh: u64,
+        reason: RefreshFailure,
+        message: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
     },
@@ -113,6 +138,24 @@ pub(crate) enum Reason {
     OutOfMemory,
 }
 
+/// Why a refresh script did not run to its end, as far as the CLI's next step depends on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RefreshFailure {
+    /// The session has failed.
+    Failed,
+    /// A newer refresh or a load goes instead of it.
+    Superseded,
+    /// A load took the window from its session while it was unanswered.
+    Replaced,
+    /// The session's JS has stopped, or the app ends.
+    Stopped,
+    /// Its session does not have the window.
+    NotRunning,
+    /// Its script could not be read; the session goes on as it was.
+    Unreadable,
+}
+
 impl Message {
     pub(crate) fn load_failed(session: u64, message: String) -> Self {
         let mut truncated = false;
@@ -168,6 +211,22 @@ impl Message {
         }
     }
 
+    pub(crate) fn refresh_failed(
+        session: u64,
+        refresh: u64,
+        reason: RefreshFailure,
+        message: String,
+    ) -> Self {
+        let mut truncated = false;
+        Self::RefreshFailed {
+            session,
+            refresh,
+            reason,
+            message: cut(message, &mut truncated),
+            truncated,
+        }
+    }
+
     pub(crate) fn diagnostic(text: String) -> Self {
         let mut truncated = false;
         Self::Diagnostic {
@@ -185,7 +244,9 @@ impl Message {
             | Self::Loaded { .. }
             | Self::Applied { .. }
             | Self::Bye { .. } => 0,
+            Self::Refreshed { result, .. } => result.as_ref().map_or(0, String::len),
             Self::LoadFailed { message: text, .. }
+            | Self::RefreshFailed { message: text, .. }
             | Self::Console { text, .. }
             | Self::Stopped { detail: text, .. }
             | Self::Diagnostic { text, .. } => text.len(),

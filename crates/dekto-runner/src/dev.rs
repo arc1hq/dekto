@@ -9,14 +9,14 @@ mod output;
 mod report;
 
 use crate::{
-    Config, DevArguments, Error, Host, Outcome, StorageLocation, app_name,
+    Config, DevArguments, Error, Host, Loader, Outcome, StorageLocation, app_name,
     modules::{ModuleVersions, Registered, STOP_WAIT},
     sessions::{exit_process, refreshable_host},
     storage::{AppStorage, STORAGE_STOP_WAIT},
 };
 use input::{Request, Requests};
 use loads::Loads;
-use message::{Message, Versions};
+use message::{Message, REFRESH_LINES, Versions};
 use output::Lines;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -159,6 +159,7 @@ impl Process {
         lines.keep(Message::Hello {
             line_protocol: LINE_PROTOCOL,
             versions: Versions::of(modules),
+            refresh: REFRESH_LINES,
         });
         let (loader, host) = refreshable_host(Config {
             window,
@@ -185,6 +186,7 @@ impl Process {
         })?;
         let loading = lines.clone();
         let served = loads.clone();
+        let asking = loader.clone();
         thread("dekto-load", move || {
             served.serve(
                 &loading,
@@ -199,19 +201,20 @@ impl Process {
         })?;
         let refusing = lines.clone();
         thread("dekto-input", move || {
-            receive(input, &loads, &refusing);
+            receive(input, &loads, &asking, &refusing);
             quit();
         })?;
         Ok(Self { lines, host })
     }
 }
 
-/// Serves the CLI's lines until it asks to quit or they end.
-fn receive(input: impl BufRead, loads: &Loads, lines: &Lines) {
+/// Serves the CLI's lines until it asks to quit or they end. Opens no file they name.
+fn receive(input: impl BufRead, loads: &Loads, loader: &Loader, lines: &Lines) {
     let mut requests = Requests::new(input);
     while let Some(request) = requests.next() {
         match request {
             Ok(Request::Load(load)) => loads.put(load),
+            Ok(Request::Refresh(refresh)) => loads.refresh(loader.ask_refresh(refresh)),
             Ok(Request::Quit) => return,
             Err(problem) => lines.offer(Message::diagnostic(format!(
                 "an input line was ignored: {problem}"

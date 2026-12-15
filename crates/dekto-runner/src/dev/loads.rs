@@ -41,13 +41,6 @@ impl Loads {
     /// Makes `asked` the refresh to serve next, in place of one that is not being served yet.
     /// A load that waits will replace the session the refresh is for, so it keeps its place
     /// and the refresh is refused.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the line that asks for a refresh comes with the line protocol's stage"
-        )
-    )]
     pub(crate) fn refresh(&self, asked: Asked) {
         let (ended, end) = {
             let mut slot = self.slot();

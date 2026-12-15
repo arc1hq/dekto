@@ -3,12 +3,14 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import type { RefreshFailure } from "./lines.js";
 
 // A stand-in for `dekto-runner --dev`, run by Node as its own process. It speaks the line
 // protocol on stdin and stdout, and tells the test what happened over a Unix socket the test
 // owns, so the test still hears it when the CLI is dead. It ends with that socket. Asked
 // `--module-types`, it prints the file the test names and exits, or without one answers as
-// a runner older than the flag does.
+// a runner older than the flag does. It answers a load by itself. A refresh can end in
+// many ways, so in either mode it waits for the test to say which.
 
 /** What the fake runner tells the test, one JSON object per line. */
 export type RunnerEvent =
@@ -27,6 +29,14 @@ export type RunnerEvent =
       /** The bundle as it was when the load arrived. */
       readonly source: string;
     }
+  | {
+      readonly event: "refresh";
+      readonly session: number;
+      readonly refresh: number;
+      readonly bundle: string;
+      /** The script as it was when the line arrived. */
+      readonly source: string;
+    }
   | { readonly event: "quit" }
   | { readonly event: "eof" }
   /** Reported by the test's end of the socket: the process is gone. */
@@ -36,7 +46,18 @@ export type RunnerEvent =
 export type RunnerOrder =
   /** Write this line to stdout. */
   | { readonly order: "write"; readonly line: string }
+  /** Answer the oldest refresh that has no answer. */
+  | { readonly order: "answer_refresh"; readonly answer: RefreshAnswer }
   | { readonly order: "exit"; readonly code: number };
+
+/** The answer to a refresh, whose session and number the fake adds. */
+export type RefreshAnswer =
+  | { readonly type: "refreshed"; readonly result?: string }
+  | {
+      readonly type: "refresh_failed";
+      readonly reason: RefreshFailure;
+      readonly message: string;
+    };
 
 /** The environment variable that names the test's socket. */
 export const SOCKET_VARIABLE = "DEKTO_FAKE_RUNNER_SOCKET";
@@ -107,10 +128,24 @@ function run(socketPath: string, manual: boolean): void {
   const leave = (code: number) =>
     process.stdout.write("", () => socket.end(() => process.exit(code)));
 
+  const refreshes: { readonly session: number; readonly refresh: number }[] =
+    [];
+  const answerRefresh = ({ type, ...rest }: RefreshAnswer) => {
+    const oldest = refreshes.shift();
+    if (oldest === undefined) throw new Error("no refresh waits for an answer");
+    answer({ type, ...oldest, ...rest });
+  };
+
   createInterface({ input: socket }).on("line", (text) => {
     const order: RunnerOrder = JSON.parse(text);
-    if (order.order === "write") write(order.line);
-    else leave(order.code);
+    switch (order.order) {
+      case "write":
+        return write(order.line);
+      case "answer_refresh":
+        return answerRefresh(order.answer);
+      case "exit":
+        return leave(order.code);
+    }
   });
 
   let ending = false;
@@ -127,6 +162,12 @@ function run(socketPath: string, manual: boolean): void {
     if (command.type === "quit") return end({ event: "quit" });
     const { session, bundle, assets = null } = command;
     const source = readFileSync(bundle, "utf8");
+    if (command.type === "refresh") {
+      const { refresh } = command;
+      refreshes.push({ session, refresh });
+      tell({ event: "refresh", session, refresh, bundle, source });
+      return;
+    }
     tell({ event: "load", session, bundle, assets, source });
     if (manual) return;
     for (const type of ["started", "loaded", "applied"])
@@ -154,6 +195,7 @@ function run(socketPath: string, manual: boolean): void {
     runner: "0.0.0",
     protocol,
     host_interface: hostInterface,
+    refresh: 1,
   });
   answer({ type: "window" });
 }

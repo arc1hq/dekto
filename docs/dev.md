@@ -501,32 +501,42 @@ cannot use is not fatal: the runner answers a `diagnostic` and ignores the line,
 prints it.
 
 `session` is a whole number above 0 that the command chooses, larger with every `load`.
+`refresh` is one too, larger with every `refresh`. The runner repeats both in its answer and
+reads no order from `refresh`; in a `refresh` line each is at most 9,007,199,254,740,991.
 
 | To the runner | Members                      | Meaning                                                                                                                                                                                                                       |
 | ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `load`        | `session` `bundle` `assets`? | Replace the session with this bundle, and if it names a directory, its assets. Both are absolute paths. `bundle` is also the script's name in stacks, exactly as given. Only the newest load that is not being served is kept |
+| `refresh`     | `session` `refresh` `bundle` | Evaluate the script at this absolute path in the running session `session`, which keeps its state. `bundle` is also its name in stacks. [Refreshes](#refreshes) has the answers                                               |
 | `quit`        |                              | Close the window and exit with 0. The end of stdin means the same                                                                                                                                                             |
 
-| To the command | Members                                                        | Meaning                                                                                                               |
-| -------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `hello`        | `line_protocol` `runner` `protocol` `host_interface` `modules` | The first line, before any window                                                                                     |
-| `window`       |                                                                | The window exists; loads are accepted, also one that came before                                                      |
-| `started`      | `session`                                                      | The session before is stopped and this one's engine was started                                                       |
-| `loaded`       | `session`                                                      | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success        |
-| `applied`      | `session`                                                      | The first batch of the session was applied; once per session                                                          |
-| `load_failed`  | `session` `message`                                            | The bundle could not be read, or the window refused it; the session before goes on                                    |
-| `console`      | `session` `level` `text`                                       | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                  |
-| `exception`    | `session` `message` `stack` `rejection`                        | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name     |
-| `stopped`      | `session` `reason` `detail`                                    | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session |
-| `diagnostic`   | `text`                                                         | Anything else worth a line in the terminal                                                                            |
-| `bye`          | `code`                                                         | The last line of an orderly exit                                                                                      |
+| To the command   | Members                                                                  | Meaning                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`          | `line_protocol` `runner` `protocol` `host_interface` `modules` `refresh` | The first line, before any window. `refresh` is 1 if the runner takes `refresh` lines                                                         |
+| `window`         |                                                                          | The window exists; loads are accepted, also one that came before                                                                              |
+| `started`        | `session`                                                                | The session before is stopped and this one's engine was started                                                                               |
+| `loaded`         | `session`                                                                | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success                                |
+| `applied`        | `session`                                                                | The first batch of the session was applied; once per session                                                                                  |
+| `load_failed`    | `session` `message`                                                      | The bundle could not be read, or the window refused it; the session before goes on                                                            |
+| `console`        | `session` `level` `text`                                                 | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                                          |
+| `exception`      | `session` `message` `stack` `rejection`                                  | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name                             |
+| `stopped`        | `session` `reason` `detail`                                              | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session                         |
+| `refreshed`      | `session` `refresh` `result`?                                            | The refresh script and its microtasks have completed. `result` is its value if that is a text, which the runner passes on unread              |
+| `refresh_failed` | `session` `refresh` `reason` `message`                                   | Any other end of a refresh; `message` is for people. `reason` is `failed`, `superseded`, `replaced`, `stopped`, `not_running` or `unreadable` |
+| `diagnostic`     | `text`                                                                   | Anything else worth a line in the terminal                                                                                                    |
+| `bye`            | `code`                                                                   | The last line of an orderly exit                                                                                                              |
 
 - A line with `"truncated":true` has a `message`, `stack`, `text` or `detail` that was cut, at
   a code point's boundary.
 - A load that a newer one supersedes before it was served, one that comes after the window
   closed, and a last line without `\n` get no answer. A load whose session is not larger than
   that of the last well-formed load is a `diagnostic`.
-- What is sent of a text, and how many lines wait, is bounded: see [Limits](#limits).
+- Every `refresh` line the runner can parse gets exactly one answer, `refreshed` or
+  `refresh_failed`, unless the process exits first. One it cannot parse is a `diagnostic`,
+  as any other line is.
+- What is sent of a text, and how many lines wait, is bounded: see [Limits](#limits). Only a
+  command that writes `refresh` lines and never reads makes more wait: one short answer for
+  each refresh that ended before it was served.
 - `detail` is the decoder's text for `decode`, the reason of the rejection for `apply`, both
   versions for `version`, the engine's message for `engine` and the limit for
   `out_of_memory`.
@@ -536,33 +546,66 @@ prints it.
 - The process exits with 0 after an orderly quit, also if sessions failed, and with another
   code only if the runner itself could not run. SIGTERM ends it without `bye`; closing its
   stdin is the orderly way.
-- A `load` that takes for ever, as one that names a pipe can, delays later loads but neither
-  `quit` nor the end of stdin. At the end the main thread waits for the JavaScript thread, and
-  for the command as long as it reads: its one wait for the command.
+- A `load` or `refresh` that takes for ever to read, as one that names a pipe can, delays later
+  ones but neither `quit` nor the end of stdin. At the end the main thread waits for the
+  JavaScript thread, and for the command as long as it reads: its one wait for the command.
+
+### Refreshes
+
+`dekto dev` does not send `refresh` yet. A refresh script runs in the session that has the
+window, as one more task of its JavaScript ([host.md](host.md#refresh-scripts)).
+
+| `reason`      | The script                            | The session and what follows                                                                            |
+| ------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `failed`      | May have run in part                  | It has failed and shows its last frame. An `exception` or `stopped` line says why                       |
+| `superseded`  | Never ran                             | It goes on until the newer refresh or the load that goes instead. That refresh has an answer of its own |
+| `replaced`    | May have run                          | A load has taken its window, and the `started` of the new session comes next                            |
+| `stopped`     | May have run                          | Its JavaScript has stopped, for which there is a `stopped` line, or the app is ending                   |
+| `not_running` | Never ran                             | It does not have the window: it never had it, or a load or the end of the app has taken it              |
+| `unreadable`  | Never ran: its file could not be read | It goes on as it was                                                                                    |
+
+- The script comes under the bundle's rules: at most 32 MiB of UTF-8. A session that cannot run
+  it refuses it before the file is read.
+- One script runs at a time. Of those asked for behind it, the newest runs next and the others
+  are `superseded` at once. A script that never ends gets no answer until a load or the end of
+  the app interrupts it.
+- What the script and its microtasks throw or reject comes before the answer. What a later task
+  throws comes after it, such as a render error that React does not catch, and so can the
+  `stopped` of a batch that the window rejects: `refreshed` says only that the script ran to its
+  end.
+- `failed` is enough to know that the session has failed. The line that says why comes before
+  it, or soon after it if the session fails while the refresh is being refused. An `exception`
+  is missing only if the command reads too slowly and the session had sent many before
+  ([Limits](#limits)).
+- A `result` is at most 65,536 bytes of UTF-8 (`dekto_js::MAX_REFRESH_RESULT_BYTES`). A longer
+  one is cut at a code point's boundary without `truncated`, so a script that returns much has to
+  return something whose end can be told. JSON can write it six times as long. The limit on a
+  line is for lines to the runner; a line to the command has none, so no result is refused.
 
 ## Limits
 
 Each is a named value in the code, and `packages/dekto-cli/src/dev-doc.test.ts` compares this
 table with it.
 
-| Limit                                                       | Value                       | Where                                                                  |
-| ----------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
-| Wait for a runner that was asked to quit, then it is killed | 3,000 ms                    | `GRACE_MILLISECONDS` in `packages/dekto-cli/src/dev.ts`                |
-| Old frame without a commit of the new session               | 2 s                         | `HOLD` in `crates/dekto-gpui/src/session.rs`                           |
-| Bundle                                                      | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/dekto-runner/src/lib.rs`                 |
-| JavaScript heap of a development session                    | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/dekto-js/src/lib.rs`                  |
-| Line to the runner; a longer one is ignored                 | 65,536 bytes                | `MAX_LINE_BYTES` in `crates/dekto-runner/src/dev/input.rs`             |
-| Each text in a line to the command; a longer one is cut     | 65,536 bytes                | `MAX_TEXT_BYTES` in `crates/dekto-runner/src/dev/message.rs`           |
-| Exceptions of a session that are never dropped              | 16                          | `KEPT_EXCEPTIONS` in `crates/dekto-runner/src/dev/report.rs`           |
-| Lines waiting that may be dropped; dropping ends at half    | 4,096                       | `MAX_OFFERED_LINES` in `crates/dekto-runner/src/dev/output.rs`         |
-| Their bytes; dropping ends at half                          | 4,194,304 bytes (4 MiB)     | `MAX_OFFERED_BYTES` in `crates/dekto-runner/src/dev/output.rs`         |
-| Bytes of other lines waiting, above which no load is served | 1,048,576 bytes (1 MiB)     | `MAX_BACKLOG_BYTES` in `crates/dekto-runner/src/dev/output.rs`         |
-| Wait at the end for a command that reads nothing            | 1 s                         | `PATIENCE` in `crates/dekto-runner/src/dev/output.rs`                  |
-| Build errors on the error screen                            | 10                          | `SCREEN_LIMITS.problems` in `packages/dekto-cli/src/screen-data.ts`    |
-| Message on it, in UTF-16 units                              | 8,192                       | `SCREEN_LIMITS.message` in `packages/dekto-cli/src/screen-data.ts`     |
-| Title, place, frame or source line on it, in UTF-16 units   | 500                         | `SCREEN_LIMITS.line` in `packages/dekto-cli/src/screen-data.ts`        |
-| Frames of one stack on it                                   | 100                         | `SCREEN_LIMITS.frames` in `packages/dekto-cli/src/screen-data.ts`      |
-| Source lines on it                                          | 9                           | `SCREEN_LIMITS.sourceLines` in `packages/dekto-cli/src/screen-data.ts` |
+| Limit                                                                  | Value                       | Where                                                                  |
+| ---------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
+| Wait for a runner that was asked to quit, then it is killed            | 3,000 ms                    | `GRACE_MILLISECONDS` in `packages/dekto-cli/src/dev.ts`                |
+| Old frame without a commit of the new session                          | 2 s                         | `HOLD` in `crates/dekto-gpui/src/session.rs`                           |
+| Bundle                                                                 | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/dekto-runner/src/lib.rs`                 |
+| JavaScript heap of a development session                               | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/dekto-js/src/lib.rs`                  |
+| Line to the runner; a longer one is ignored                            | 65,536 bytes                | `MAX_LINE_BYTES` in `crates/dekto-runner/src/dev/input.rs`             |
+| Each text in a line to the command; a longer one is cut                | 65,536 bytes                | `MAX_TEXT_BYTES` in `crates/dekto-runner/src/dev/message.rs`           |
+| Result of a refresh; a longer one is cut, without `truncated`          | 65,536 bytes                | `MAX_REFRESH_RESULT_BYTES` in `crates/dekto-js/src/refresh.rs`         |
+| Exceptions of a session that are never dropped                         | 16                          | `KEPT_EXCEPTIONS` in `crates/dekto-runner/src/dev/report.rs`           |
+| Lines waiting that may be dropped; dropping ends at half               | 4,096                       | `MAX_OFFERED_LINES` in `crates/dekto-runner/src/dev/output.rs`         |
+| Their bytes; dropping ends at half                                     | 4,194,304 bytes (4 MiB)     | `MAX_OFFERED_BYTES` in `crates/dekto-runner/src/dev/output.rs`         |
+| Bytes of other lines waiting, above which no load or refresh is served | 1,048,576 bytes (1 MiB)     | `MAX_BACKLOG_BYTES` in `crates/dekto-runner/src/dev/output.rs`         |
+| Wait at the end for a command that reads nothing                       | 1 s                         | `PATIENCE` in `crates/dekto-runner/src/dev/output.rs`                  |
+| Build errors on the error screen                                       | 10                          | `SCREEN_LIMITS.problems` in `packages/dekto-cli/src/screen-data.ts`    |
+| Message on it, in UTF-16 units                                         | 8,192                       | `SCREEN_LIMITS.message` in `packages/dekto-cli/src/screen-data.ts`     |
+| Title, place, frame or source line on it, in UTF-16 units              | 500                         | `SCREEN_LIMITS.line` in `packages/dekto-cli/src/screen-data.ts`        |
+| Frames of one stack on it                                              | 100                         | `SCREEN_LIMITS.frames` in `packages/dekto-cli/src/screen-data.ts`      |
+| Source lines on it                                                     | 9                           | `SCREEN_LIMITS.sourceLines` in `packages/dekto-cli/src/screen-data.ts` |
 
 The other bounds of a session are the host's ([host.md](host.md#runtime-rules-and-budgets)) and
 the protocol's ([protocol.md](protocol.md)).

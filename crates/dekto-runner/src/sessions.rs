@@ -100,7 +100,13 @@ impl Loader {
     /// refreshes; every other refuses each without reading its script, as does a session
     /// that has failed or does not have the window.
     pub fn refresh(&self, refresh: Refresh) {
-        self.serve_refresh(self.refreshes.ask(refresh));
+        self.serve_refresh(self.ask_refresh(refresh));
+    }
+
+    /// `refresh`, from here on owed its one [`Observation::Refresh`], for
+    /// [`Loader::serve_refresh`] to serve on a thread that can wait for its script.
+    pub(crate) fn ask_refresh(&self, refresh: Refresh) -> Asked {
+        self.refreshes.ask(refresh)
     }
 
     /// [`Loader::refresh`] for one asked for earlier.

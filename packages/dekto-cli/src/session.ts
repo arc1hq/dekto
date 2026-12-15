@@ -358,7 +358,14 @@ function screenFailed(
 
 function runnerLine(state: SessionState, text: string): Step {
   const line = parseRunnerLine(text);
-  if (line === null) return only(state, print(text));
+  // No refresh is asked for yet, so an answer to one is as unexpected as free text. It must not
+  // settle the load of the session it names either.
+  if (
+    line === null ||
+    line.type === "refreshed" ||
+    line.type === "refresh_failed"
+  )
+    return only(state, print(text));
   if (line.type === "hello") return hello(state, line);
   if (state.runner === "starting" && state.closing === null)
     return close(

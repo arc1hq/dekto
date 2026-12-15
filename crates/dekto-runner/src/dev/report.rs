@@ -1,10 +1,10 @@
 //! What sessions report, as lines for the CLI.
 use super::{
-    message::{Message, Reason},
+    message::{Message, Reason, RefreshFailure},
     output::Lines,
 };
 use crate::{
-    Observation, Observer, Report, SessionNumber, Stop,
+    Observation, Observer, RefreshEnd, RefreshRefusal, Report, SessionNumber, Stop,
     observer::{console_level, stop_reason},
 };
 use dekto_js::StopReason;
@@ -98,8 +98,12 @@ impl Observer for Reports {
             #[cfg(any(target_vendor = "apple", target_os = "linux"))]
             Observation::Update(_) => {}
             Observation::Session { session, report } => self.session(session, report),
-            // No line asks for a refresh yet, so none has ended.
-            Observation::Refresh { .. } => {}
+            // Kept, so that every refresh has its answer however slowly the CLI reads.
+            Observation::Refresh {
+                session,
+                number,
+                end,
+            } => self.lines.keep(answer(session.get(), number.get(), end)),
             Observation::Refused { session, error } => self
                 .lines
                 .keep(Message::load_failed(session.get(), error.to_string())),
@@ -107,6 +111,52 @@ impl Observer for Reports {
             Observation::Failed(error) => {
                 let _ = writeln!(std::io::stderr(), "[fatal] {error}");
             }
+        }
+    }
+}
+
+/// The answer to refresh `refresh` of `session`.
+fn answer(session: u64, refresh: u64, end: RefreshEnd) -> Message {
+    let (reason, message) = match end {
+        RefreshEnd::Done { result } => {
+            return Message::Refreshed {
+                session,
+                refresh,
+                result,
+            };
+        }
+        RefreshEnd::Superseded => (
+            RefreshFailure::Superseded,
+            "a newer refresh or a load took its place".to_owned(),
+        ),
+        RefreshEnd::Failed => (
+            RefreshFailure::Failed,
+            "an exception failed the session first".to_owned(),
+        ),
+        RefreshEnd::Replaced => (
+            RefreshFailure::Replaced,
+            "another session took the window first".to_owned(),
+        ),
+        RefreshEnd::Stopped => (
+            RefreshFailure::Stopped,
+            "the session stopped or the app ended first".to_owned(),
+        ),
+        RefreshEnd::Refused(refusal) => (refused(&refusal), refusal.to_string()),
+    };
+    Message::refresh_failed(session, refresh, reason, message)
+}
+
+/// The code of a refusal. One that leaves the CLI in the same place as another end has that
+/// end's code: a load is on its way, the session has failed, or its JS is gone.
+fn refused(refusal: &RefreshRefusal) -> RefreshFailure {
+    match refusal {
+        RefreshRefusal::LoadWaiting => RefreshFailure::Superseded,
+        RefreshRefusal::Failed => RefreshFailure::Failed,
+        RefreshRefusal::Stopped => RefreshFailure::Stopped,
+        RefreshRefusal::NotRunning => RefreshFailure::NotRunning,
+        RefreshRefusal::Unreadable(_) => RefreshFailure::Unreadable,
+        RefreshRefusal::Disabled => {
+            unreachable!("`--dev`, whose lines these are, turns refresh scripts on")
         }
     }
 }

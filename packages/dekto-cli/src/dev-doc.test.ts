@@ -14,13 +14,13 @@ const read = (path: string) =>
 
 const doc = read("docs/dev.md");
 
-/** The cells of the table rows below a heading. */
+/** The cells of the table rows between a heading, of any level, and the next one. */
 function rowsUnder(heading: string): string[][] {
-  const start = doc.indexOf(`\n## ${heading}\n`);
-  if (start === -1) throw new Error(`docs/dev.md has no heading ${heading}`);
-  const end = doc.indexOf("\n## ", start + 1);
-  return doc
-    .slice(start, end === -1 ? undefined : end)
+  const [, ...sections] = doc.split(/\n#{2,} /);
+  const section = sections.find((text) => text.startsWith(`${heading}\n`));
+  if (section === undefined)
+    throw new Error(`docs/dev.md has no heading ${heading}`);
+  return section
     .split("\n")
     .filter((line) => line.startsWith("| ") && !line.startsWith("| --"))
     .map((line) =>
@@ -83,6 +83,11 @@ const LIMITS = [
   ),
   constant("dev/input.rs", "MAX_LINE_BYTES"),
   constant("dev/message.rs", "MAX_TEXT_BYTES"),
+  limit(
+    "crates/dekto-js/src/refresh.rs",
+    "MAX_REFRESH_RESULT_BYTES",
+    /const MAX_REFRESH_RESULT_BYTES: usize = ([^;]+);/,
+  ),
   constant("dev/report.rs", "KEPT_EXCEPTIONS"),
   constant("dev/output.rs", "MAX_OFFERED_LINES"),
   constant("dev/output.rs", "MAX_OFFERED_BYTES"),
@@ -118,6 +123,8 @@ test("a byte count and the size beside it agree", () => {
 /** A value of each member, as the runner might send it. */
 const MEMBERS: Readonly<Record<string, unknown>> = {
   session: 1,
+  // The number of one, and in `hello` that the runner takes them.
+  refresh: 1,
   bundle: "/app/app.1.js",
   assets: "/app/assets",
   message: "no",
@@ -125,8 +132,8 @@ const MEMBERS: Readonly<Record<string, unknown>> = {
   rejection: false,
   level: "log",
   text: "hi",
-  reason: "engine",
   detail: "gone",
+  result: "{}",
   line_protocol: 1,
   runner: "0.0.0",
   protocol: 1,
@@ -136,10 +143,21 @@ const MEMBERS: Readonly<Record<string, unknown>> = {
   code: 0,
 };
 
+/** A `reason` of the lines that have one. */
+const REASONS: Readonly<Record<string, string>> = {
+  stopped: "engine",
+  refresh_failed: "failed",
+};
+
 const line = (type: string, members: readonly string[]) =>
   JSON.stringify({
     type,
-    ...Object.fromEntries(members.map((name) => [name, MEMBERS[name]])),
+    ...Object.fromEntries(
+      members.map((name) => [
+        name,
+        name === "reason" ? REASONS[type] : MEMBERS[name],
+      ]),
+    ),
   });
 
 const protocolRows = rowsUnder(`Line protocol ${LINE_PROTOCOL}`).map(
@@ -153,8 +171,8 @@ const toRunner = protocolRows.slice(1, heading);
 const toCommand = protocolRows.slice(heading + 1);
 
 test("the lines to the runner are what the CLI writes", () => {
-  expect(toRunner.map(({ type }) => type)).toEqual(["load", "quit"]);
-  const [load, quit] = toRunner;
+  expect(toRunner.map(({ type }) => type)).toEqual(["load", "refresh", "quit"]);
+  const [load, refresh, quit] = toRunner;
   const command = {
     type: "load",
     session: 1,
@@ -163,6 +181,14 @@ test("the lines to the runner are what the CLI writes", () => {
   expect(formatCommand({ ...command, assets: "/app/assets" })).toBe(
     `${line("load", load?.members ?? [])}\n`,
   );
+  expect(
+    formatCommand({
+      type: "refresh",
+      session: 1,
+      refresh: 1,
+      bundle: "/app/app.1.js",
+    }),
+  ).toBe(`${line("refresh", refresh?.members ?? [])}\n`);
   expect(formatCommand({ type: "quit" })).toBe(
     `${line("quit", quit?.members ?? [])}\n`,
   );
@@ -179,6 +205,8 @@ test("the lines to the command are the ones it reads, with the members it needs"
     "console",
     "exception",
     "stopped",
+    "refreshed",
+    "refresh_failed",
     "diagnostic",
     "bye",
   ]);
@@ -207,6 +235,7 @@ test("the levels and the reasons are the ones the CLI knows", () => {
   };
   const levels = values("console", "level");
   const reasons = values("stopped", "reason");
+  const failures = values("refresh_failed", "reason");
   expect(levels).toEqual(["log", "info", "warn", "error", "debug"]);
   expect(reasons).toEqual([
     "decode",
@@ -227,7 +256,46 @@ test("the levels and the reasons are the ones the CLI knows", () => {
         JSON.stringify({ type: "stopped", session: 1, reason, detail: "" }),
       ),
     ).not.toBeNull();
+  for (const reason of failures)
+    expect(
+      parseRunnerLine(
+        JSON.stringify({
+          type: "refresh_failed",
+          session: 1,
+          refresh: 1,
+          reason,
+          message: "",
+        }),
+      ),
+    ).toMatchObject({ reason });
+  expect(failures).toEqual([
+    "failed",
+    "superseded",
+    "replaced",
+    "stopped",
+    "not_running",
+    "unreadable",
+  ]);
+  const explained = rowsUnder("Refreshes").slice(1);
+  expect(explained.flatMap(([reason]) => codeIn(reason))).toEqual(failures);
+  // Both lists are the runner's too, whose enums name them on the wire in snake case.
+  expect(variantsOf("Reason")).toEqual(reasons);
+  expect(variantsOf("RefreshFailure")).toEqual(failures);
 });
+
+/** The variants of an enum in the runner's message.rs that carry nothing, in snake case. */
+function variantsOf(name: string): string[] {
+  const source = read(`${RUNNER}/dev/message.rs`);
+  const [, body = ""] =
+    source
+      .split(
+        `#[serde(rename_all = "snake_case")]\npub(crate) enum ${name} {\n`,
+      )[1]
+      ?.match(/^([^}]*)\n\}/) ?? [];
+  return [...body.matchAll(/^ {4}(\p{Lu}\w*),$/gmu)].map(([, variant = ""]) =>
+    variant.replace(/(?<=.)\p{Lu}/gu, (letter) => `_${letter}`).toLowerCase(),
+  );
+}
 
 test("the options and the configuration are the CLI's", () => {
   const options = rowsUnder("Run it")

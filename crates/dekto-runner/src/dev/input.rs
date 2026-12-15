@@ -1,5 +1,5 @@
 //! The lines the CLI writes to the runner, read and validated.
-use crate::{Load, SessionNumber};
+use crate::{Load, Refresh, RefreshNumber, SessionNumber};
 use serde::Deserialize;
 use std::{
     io::{BufRead, ErrorKind},
@@ -10,6 +10,10 @@ use std::{
 /// Bytes a line may have before its `\n`; a longer one is skipped.
 pub(crate) const MAX_LINE_BYTES: usize = 65_536;
 
+/// The largest number of a refresh or its session: JavaScript's largest exact integer. The
+/// answer repeats both, and the CLI could not read a larger one back.
+pub(crate) const MAX_REFRESH_LINE_NUMBER: u64 = 9_007_199_254_740_991;
+
 /// Characters of an unknown `type` that are repeated.
 const SHOWN_CHARACTERS: usize = 64;
 
@@ -17,6 +21,7 @@ const SHOWN_CHARACTERS: usize = 64;
 #[derive(Debug)]
 pub(crate) enum Request {
     Load(Load),
+    Refresh(Refresh),
     Quit,
 }
 
@@ -35,6 +40,8 @@ pub(crate) enum Problem {
     UnknownType(String),
     #[error("session {session} is not greater than {last}, the last one")]
     Order { session: u64, last: u64 },
+    #[error("{member} {number} is over {MAX_REFRESH_LINE_NUMBER}")]
+    Number { member: &'static str, number: u64 },
 }
 
 /// The requests in a byte stream, one per line.
@@ -120,10 +127,35 @@ impl<Input: BufRead> Requests<Input> {
                     assets,
                 }))
             }
+            // Names a session that was loaded, so it has no part in the order of loads.
+            "refresh" => {
+                let RefreshLine {
+                    session,
+                    refresh,
+                    bundle,
+                } = serde_json::from_str(text)?;
+                Ok(Request::Refresh(Refresh {
+                    session: SessionNumber::new(exact("session", session)?),
+                    number: RefreshNumber::new(exact("refresh", refresh)?.get()),
+                    script: bundle,
+                }))
+            }
             unknown => Err(Problem::UnknownType(
                 unknown.chars().take(SHOWN_CHARACTERS).collect(),
             )),
         }
+    }
+}
+
+/// `number`, the `member` of a refresh, if JavaScript reads it back exactly.
+fn exact(member: &'static str, number: NonZeroU64) -> Result<NonZeroU64, Problem> {
+    if number.get() <= MAX_REFRESH_LINE_NUMBER {
+        Ok(number)
+    } else {
+        Err(Problem::Number {
+            member,
+            number: number.get(),
+        })
     }
 }
 
@@ -143,6 +175,13 @@ struct LoadLine {
     session: NonZeroU64,
     bundle: PathBuf,
     assets: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct RefreshLine {
+    session: NonZeroU64,
+    refresh: NonZeroU64,
+    bundle: PathBuf,
 }
 
 #[cfg(test)]

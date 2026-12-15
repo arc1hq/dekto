@@ -29,6 +29,16 @@ fn read_with(input: impl BufRead) -> Vec<String> {
                 let assets = assets.map_or_else(String::new, |path| format!(" {}", path.display()));
                 format!("load {} {}{assets}", session.get(), bundle.display())
             }
+            Ok(Request::Refresh(Refresh {
+                session,
+                number,
+                script,
+            })) => format!(
+                "refresh {} {} {}",
+                session.get(),
+                number.get(),
+                script.display()
+            ),
             Err(problem) => problem.to_string(),
         });
     }
@@ -74,6 +84,19 @@ fn an_unfinished_line_and_an_input_that_fails_end_the_requests() {
     assert_eq!(read("{\"type\":\"quit\"}"), Vec::<String>::new());
 
     assert_eq!(read_with(BufReader::new(Failing(0))), ["quit"]);
+}
+
+/// Checks that each line is one problem, and that the line after it is read.
+fn skipped(lines: &[(&[u8], &str)]) {
+    for (line, problem) in lines {
+        let mut input = line.to_vec();
+        input.extend_from_slice(b"\n{\"type\":\"quit\"}\n");
+        let all = read(&input);
+        let text = String::from_utf8_lossy(line);
+        assert_eq!(all.len(), 2, "{text}: {all:?}");
+        assert!(all[0].contains(problem), "{text}: {}", all[0]);
+        assert_eq!(all[1], "quit", "{text}");
+    }
 }
 
 #[test]
@@ -127,15 +150,57 @@ fn malformed_lines_are_skipped_one_by_one() {
             "invalid type: integer",
         ),
     ];
-    for (line, problem) in &lines {
-        let mut input = line.to_vec();
-        input.extend_from_slice(b"\n{\"type\":\"quit\"}\n");
-        let all = read(&input);
-        let text = String::from_utf8_lossy(line);
-        assert_eq!(all.len(), 2, "{text}: {all:?}");
-        assert!(all[0].contains(problem), "{text}: {}", all[0]);
-        assert_eq!(all[1], "quit", "{text}");
-    }
+    skipped(&lines);
+}
+
+#[test]
+fn malformed_refreshes_are_skipped_one_by_one() {
+    skipped(&[
+        (
+            b"{\"type\":\"refresh\",\"refresh\":1,\"bundle\":\"a\"}",
+            "missing field `session`",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"bundle\":\"a\"}",
+            "missing field `refresh`",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":1}",
+            "missing field `bundle`",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":0,\"refresh\":1,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":0,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":1.5,\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":\"1\",\"bundle\":\"a\"}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":9007199254740992,\"refresh\":1,\"bundle\":\"a\"}",
+            "session 9007199254740992 is over 9007199254740991",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":9007199254740992,\"bundle\":\"a\"}",
+            "refresh 9007199254740992 is over 9007199254740991",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":1,\"bundle\":7}",
+            "invalid type: integer",
+        ),
+        (
+            b"{\"type\":\"refresh\",\"session\":1,\"refresh\":1,\"bundle\":null}",
+            "invalid type: null",
+        ),
+    ]);
 }
 
 #[test]
@@ -208,6 +273,26 @@ fn sessions_must_grow() {
     assert_eq!(all[4], "load 4 a");
     assert_eq!(all[5], "load 18446744073709551615 a");
     assert!(all[6].contains("not greater"));
+}
+
+#[test]
+fn a_refresh_names_the_running_session_and_takes_no_part_in_the_order_of_loads() {
+    let input = r#"{"type":"load","session":2,"bundle":"a"}
+{"type":"refresh","session":2,"refresh":5,"bundle":"/a b/refresh.5.js"}
+{"bundle":"b","other":[1],"refresh":5,"session":9007199254740991,"type":"refresh"}
+{"type":"refresh","session":1,"refresh":9007199254740991,"bundle":""}
+{"type":"load","session":3,"bundle":"c"}
+"#;
+    assert_eq!(
+        read(input),
+        [
+            "load 2 a",
+            "refresh 2 5 /a b/refresh.5.js",
+            "refresh 9007199254740991 5 b",
+            "refresh 1 9007199254740991 ",
+            "load 3 c",
+        ]
+    );
 }
 
 #[test]

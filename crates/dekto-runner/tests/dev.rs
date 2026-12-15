@@ -6,7 +6,7 @@
 use serde_json::{Value as Json, json};
 use std::{
     error::Error,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc,
@@ -715,6 +715,41 @@ fn the_shipped_binary_has_no_window_less_mode() -> TestResult {
         .args(["--heap-bytes", "1024", "--dev"])
         .output()?;
     assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}
+
+/// The command's lines are for `--dev` only. A file as the process's input shares its offset
+/// with the test, so it tells whether the process has read any of it.
+#[test]
+fn a_plain_run_reads_nothing_of_its_input() -> TestResult {
+    let directory = Directory::new()?;
+    let path = directory.0.join("lines");
+    let line = json!({ "type": "refresh", "session": 1, "refresh": 1, "bundle": "/refresh.js" });
+    std::fs::write(&path, format!("{line}\n"))?;
+    let read = |executable: &str, argument: &str| -> Result<_, Box<dyn Error>> {
+        let mut input = std::fs::File::open(&path)?;
+        let output = Command::new(executable)
+            .arg(argument)
+            .stdin(input.try_clone()?)
+            .output()?;
+        Ok((input.stream_position()?, output))
+    };
+    let runner = env!("CARGO_BIN_EXE_dekto-runner");
+    let (offset, output) = read(runner, "/nonexistent/bundle.js")?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(offset, 0);
+    assert_eq!(String::from_utf8(output.stdout)?, "");
+    let (offset, output) = read(env!("CARGO_BIN_EXE_dekto-runner-headless"), "--dev")?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(offset, std::fs::metadata(&path)?.len());
+    let output = String::from_utf8(output.stdout)?;
+    // No session has the window, unless the end of the input ends the app before that is seen.
+    let answer = r#"{"type":"refresh_failed","session":1,"refresh":1,"reason":""#;
+    let reasons: Vec<_> = output
+        .lines()
+        .filter_map(|line| line.strip_prefix(answer)?.split('"').next())
+        .collect();
+    assert!(matches!(*reasons, ["not_running" | "stopped"]), "{output}");
     Ok(())
 }
 

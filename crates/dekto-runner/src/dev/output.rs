@@ -14,7 +14,7 @@ pub(crate) const MAX_OFFERED_LINES: usize = 4096;
 /// Most bytes of offered lines that wait at a time.
 pub(crate) const MAX_OFFERED_BYTES: usize = 4 * 1024 * 1024;
 
-/// Bytes of kept lines that may wait before loads do.
+/// Bytes of kept lines that may wait before loads and refreshes do.
 pub(crate) const MAX_BACKLOG_BYTES: usize = 1024 * 1024;
 
 /// Bytes of messages one write takes from the queue, if it holds that many.
@@ -27,8 +27,10 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// [`Lines::finish`] waits for the reader.
 ///
 /// Memory is bounded: offered lines by [`MAX_OFFERED_LINES`] and [`MAX_OFFERED_BYTES`],
-/// kept ones because a session keeps a bounded number and no session is loaded while
-/// more than [`MAX_BACKLOG_BYTES`] of them wait.
+/// kept ones because a session keeps a bounded number and no load or refresh is served while
+/// more than [`MAX_BACKLOG_BYTES`] of them wait. A refresh that ends unserved keeps one short
+/// line at once, since the thread that reads the CLI's lines must not wait: a CLI that asks
+/// and never reads makes as many wait as it writes.
 #[derive(Clone)]
 pub(crate) struct Lines(Arc<Shared>);
 
@@ -178,7 +180,7 @@ impl Lines {
     }
 
     /// Queues a line that is never dropped, unless the queue has ended. Whoever calls
-    /// this keeps a bounded number of lines per session.
+    /// this keeps a bounded number of lines per session and one per refresh.
     pub(crate) fn keep(&self, message: Message) {
         let mut state = self.state();
         if state.stage == Stage::Open {
@@ -231,7 +233,7 @@ impl Lines {
             }
             state.stage = Stage::Ending;
             self.0.filled.notify_one();
-            // A load that waits for room waits no more.
+            // A load or refresh that waits for room waits no more.
             self.0.drained.notify_all();
         }
         loop {

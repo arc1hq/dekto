@@ -1,5 +1,5 @@
 use super::*;
-use crate::{JoinError, Report, SessionNumber};
+use crate::{Error, JoinError, RefreshNumber, Report, SessionNumber};
 use dekto_core::ApplyError;
 use dekto_js::ConsoleLevel;
 use std::num::NonZeroU64;
@@ -14,6 +14,15 @@ fn session(session: u64, report: Report) -> Observation {
     Observation::Session {
         session: number(session),
         report,
+    }
+}
+
+/// The end of refresh 8 of session 3.
+fn ended_refresh(end: RefreshEnd) -> Observation {
+    Observation::Refresh {
+        session: number(3),
+        number: RefreshNumber::new(8),
+        end,
     }
 }
 
@@ -102,6 +111,78 @@ fn every_report_is_its_line() {
     ]
     .map(json);
     assert_eq!(all, expected);
+}
+
+#[test]
+fn every_end_of_a_refresh_is_one_line_with_the_code_the_cli_acts_on() {
+    let refused = RefreshEnd::Refused;
+    let ends = [
+        (RefreshEnd::Superseded, "superseded"),
+        (refused(RefreshRefusal::LoadWaiting), "superseded"),
+        (RefreshEnd::Failed, "failed"),
+        (refused(RefreshRefusal::Failed), "failed"),
+        (RefreshEnd::Stopped, "stopped"),
+        (refused(RefreshRefusal::Stopped), "stopped"),
+        (RefreshEnd::Replaced, "replaced"),
+        (refused(RefreshRefusal::NotRunning), "not_running"),
+        (
+            refused(RefreshRefusal::Unreadable(Error::Size)),
+            "unreadable",
+        ),
+    ];
+    for (end, reason) in ends {
+        let what = format!("{end:?}");
+        let says = match &end {
+            RefreshEnd::Refused(refusal) => Some(refusal.to_string()),
+            _ => None,
+        };
+        let all = lines([ended_refresh(end)]);
+        let [line] = all.as_slice() else {
+            panic!("{what}: {all:?}")
+        };
+        let message = line["message"].as_str().unwrap();
+        assert!(!message.is_empty(), "{what}");
+        assert_eq!(message, says.as_deref().unwrap_or(message), "{what}");
+        let expected = serde_json::json!({
+            "type": "refresh_failed", "session": 3, "refresh": 8, "reason": reason,
+            "message": message,
+        });
+        assert_eq!(*line, expected, "{what}");
+    }
+    let done = |result: Option<&str>| {
+        ended_refresh(RefreshEnd::Done {
+            result: result.map(str::to_owned),
+        })
+    };
+    assert_eq!(
+        lines([done(None), done(Some("{}"))]),
+        [
+            json(r#"{"type":"refreshed","session":3,"refresh":8}"#),
+            json(r#"{"type":"refreshed","session":3,"refresh":8,"result":"{}"}"#),
+        ]
+    );
+}
+
+#[test]
+fn no_answer_to_a_refresh_is_dropped() {
+    let filling = (0..=super::super::output::MAX_OFFERED_LINES).map(|_| {
+        session(
+            3,
+            Report::Console {
+                level: ConsoleLevel::Log,
+                text: String::new(),
+            },
+        )
+    });
+    let all = lines(filling.chain([
+        ended_refresh(RefreshEnd::Done { result: None }),
+        ended_refresh(RefreshEnd::Superseded),
+    ]));
+    let last: Vec<_> = all.iter().rev().take(3).rev().collect();
+    assert_eq!(
+        last.iter().map(|line| &line["type"]).collect::<Vec<_>>(),
+        ["diagnostic", "refreshed", "refresh_failed"]
+    );
 }
 
 #[test]

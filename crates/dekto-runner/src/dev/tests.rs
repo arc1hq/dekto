@@ -14,6 +14,8 @@ use std::{
     thread::JoinHandle,
 };
 
+mod refresh;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const BYE: &str = r#"{"type":"bye","code":0}"#;
@@ -155,6 +157,7 @@ fn hello_is_the_first_line_and_window_the_next() -> TestResult {
         "protocol": dekto_core::PROTOCOL_VERSION,
         "host_interface": dekto_js::HOST_INTERFACE_VERSION,
         "modules": {},
+        "refresh": 1,
     });
     let output = dev.output();
     let first: serde_json::Value = serde_json::from_str(&output[0])?;
@@ -170,10 +173,11 @@ fn hello_names_the_native_modules_in_registration_order() -> TestResult {
     dev.send(r#"{"type":"quit"}"#);
     assert_eq!(dev.quits(), [Outcome::Success]);
     let output = dev.output();
-    let modules = output[0]
-        .split_once(r#""modules":"#)
-        .map(|(_, modules)| modules);
-    assert_eq!(modules, Some(r#"{"zeta":2,"alpha":1}}"#));
+    assert!(
+        output[0].contains(r#""modules":{"zeta":2,"alpha":1}"#),
+        "{}",
+        output[0]
+    );
     Ok(())
 }
 

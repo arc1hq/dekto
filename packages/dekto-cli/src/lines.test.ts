@@ -10,6 +10,7 @@ describe("parseRunnerLine", () => {
         lineProtocol: 1,
         versions: { runner: "0.0.0", protocol: 53, hostInterface: 3 },
         modules: new Map(),
+        takesRefreshes: false,
       },
     ],
     [
@@ -22,15 +23,38 @@ describe("parseRunnerLine", () => {
           ["greeting", 2],
           ["files", 0],
         ]),
+        takesRefreshes: false,
+      },
+    ],
+    [
+      '{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3,"modules":{},"refresh":1}',
+      {
+        type: "hello",
+        lineProtocol: 1,
+        versions: { runner: "0.0.0", protocol: 53, hostInterface: 3 },
+        modules: new Map(),
+        takesRefreshes: true,
       },
     ],
     [
       '{"type":"hello","line_protocol":1,"modules":{"a-b":1}}',
-      { type: "hello", lineProtocol: 1, versions: null, modules: null },
+      {
+        type: "hello",
+        lineProtocol: 1,
+        versions: null,
+        modules: null,
+        takesRefreshes: false,
+      },
     ],
     [
       '{"type":"hello","line_protocol":1,"modules":[]}',
-      { type: "hello", lineProtocol: 1, versions: null, modules: null },
+      {
+        type: "hello",
+        lineProtocol: 1,
+        versions: null,
+        modules: null,
+        takesRefreshes: false,
+      },
     ],
     ['{"type":"window"}', { type: "window" }],
     ['{"type":"started","session":1}', { type: "started", session: 1 }],
@@ -72,6 +96,45 @@ describe("parseRunnerLine", () => {
       },
     ],
     [
+      '{"type":"refreshed","session":1,"refresh":7,"result":"{\\"refreshed\\":[\\"a.tsx\\"]}"}',
+      {
+        type: "refreshed",
+        session: 1,
+        refresh: 7,
+        result: '{"refreshed":["a.tsx"]}',
+      },
+    ],
+    [
+      '{"type":"refreshed","session":1,"refresh":7}',
+      { type: "refreshed", session: 1, refresh: 7, result: null },
+    ],
+    [
+      '{"type":"refreshed","session":1,"refresh":7,"result":""}',
+      { type: "refreshed", session: 1, refresh: 7, result: "" },
+    ],
+    [
+      '{"type":"refresh_failed","session":1,"refresh":7,"reason":"not_running","message":"m"}',
+      {
+        type: "refresh_failed",
+        session: 1,
+        refresh: 7,
+        reason: "not_running",
+        message: "m",
+        truncated: false,
+      },
+    ],
+    [
+      '{"type":"refresh_failed","session":1,"refresh":7,"reason":"unreadable","message":"m","truncated":true}',
+      {
+        type: "refresh_failed",
+        session: 1,
+        refresh: 7,
+        reason: "unreadable",
+        message: "m",
+        truncated: true,
+      },
+    ],
+    [
       '{"type":"diagnostic","text":"t"}',
       { type: "diagnostic", text: "t", truncated: false },
     ],
@@ -102,7 +165,20 @@ describe("parseRunnerLine", () => {
         lineProtocol: 2,
         versions: null,
         modules: new Map(),
+        takesRefreshes: false,
       });
+    },
+  );
+
+  // Another number would be other refresh lines than this CLI writes.
+  test.each(["0", "2", "true", '"1"', "null"])(
+    "a hello whose refresh is %s takes no refreshes",
+    (refresh) => {
+      expect(
+        parseRunnerLine(
+          `{"type":"hello","line_protocol":1,"refresh":${refresh}}`,
+        ),
+      ).toMatchObject({ type: "hello", takesRefreshes: false });
     },
   );
 
@@ -131,6 +207,17 @@ describe("parseRunnerLine", () => {
     '{"type":"exception","session":1,"message":"m","stack":null,"rejection":true}',
     '{"type":"stopped","session":1,"reason":"tired","detail":"d"}',
     '{"type":"stopped","session":1,"reason":"apply"}',
+    '{"type":"refreshed","session":1}',
+    '{"type":"refreshed","refresh":1}',
+    '{"type":"refreshed","session":1,"refresh":0}',
+    '{"type":"refreshed","session":1,"refresh":9007199254740992}',
+    '{"type":"refreshed","session":1,"refresh":1,"result":{}}',
+    '{"type":"refreshed","session":1,"refresh":1,"result":null}',
+    '{"type":"refresh_failed","session":1,"refresh":1,"reason":"failed"}',
+    '{"type":"refresh_failed","session":1,"refresh":1,"message":"m"}',
+    '{"type":"refresh_failed","session":1,"refresh":1,"reason":"tired","message":"m"}',
+    '{"type":"refresh_failed","session":1,"reason":"failed","message":"m"}',
+    '{"type":"refresh_failed","refresh":1,"reason":"failed","message":"m"}',
     '{"type":"diagnostic"}',
   ])("does not know %s", (line) => {
     expect(parseRunnerLine(line)).toBeNull();
@@ -146,6 +233,19 @@ test("a command is one line, whatever its strings hold", () => {
   const text = formatCommand(command);
   expect(text.indexOf("\n")).toBe(text.length - 1);
   expect(JSON.parse(text)).toEqual(command);
+});
+
+test("a refresh names its script after its numbers", () => {
+  expect(
+    formatCommand({
+      type: "refresh",
+      session: 3,
+      refresh: 9,
+      bundle: "/app/refresh.9.js",
+    }),
+  ).toBe(
+    '{"type":"refresh","session":3,"refresh":9,"bundle":"/app/refresh.9.js"}\n',
+  );
 });
 
 describe("LineSplitter", () => {
@@ -169,6 +269,21 @@ describe("LineSplitter", () => {
       ]);
     },
   );
+
+  test("the longest result of a refresh is one line, however much escaping adds", () => {
+    // MAX_REFRESH_RESULT_BYTES of a character that JSON writes as six.
+    const result = "\0".repeat(65_536);
+    const line = JSON.stringify({
+      type: "refreshed",
+      session: 1,
+      refresh: 1,
+      result,
+    });
+    expect(line.length).toBeGreaterThan(6 * result.length);
+    expect(split(`${line}\n`, 65_536).map(parseRunnerLine)).toEqual([
+      { type: "refreshed", session: 1, refresh: 1, result },
+    ]);
+  });
 
   test("a terminated last line is not followed by an empty one", () => {
     expect(split("one\ntwo\n", 4)).toEqual(["one", "two"]);

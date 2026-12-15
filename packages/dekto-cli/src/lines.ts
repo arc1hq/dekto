@@ -4,6 +4,9 @@ import { type ModuleVersions, runnerModules } from "./native-modules.js";
 /** The version of the runner's line protocol this CLI speaks. */
 export const LINE_PROTOCOL = 1;
 
+/** What `hello` says as `refresh` if the runner takes `refresh` lines as this CLI writes them. */
+const REFRESH_LINES = 1;
+
 /** One line the CLI writes to the runner's stdin. */
 export type RunnerCommand =
   | {
@@ -11,6 +14,13 @@ export type RunnerCommand =
       readonly session: number;
       readonly bundle: string;
       readonly assets?: string;
+    }
+  /** Evaluate the script at `bundle` in the running session, which keeps its state. */
+  | {
+      readonly type: "refresh";
+      readonly session: number;
+      readonly refresh: number;
+      readonly bundle: string;
     }
   | { readonly type: "quit" };
 
@@ -22,12 +32,23 @@ const STOP_REASONS = [
   "engine",
   "out_of_memory",
 ] as const;
+const REFRESH_FAILURES = [
+  "failed",
+  "superseded",
+  "replaced",
+  "stopped",
+  "not_running",
+  "unreadable",
+] as const;
 
 /** A `console` method of the app. */
 export type ConsoleLevel = (typeof CONSOLE_LEVELS)[number];
 
 /** Why JavaScript stopped. */
 export type StopReason = (typeof STOP_REASONS)[number];
+
+/** Why a refresh script did not run to its end; docs/dev.md says what each one means. */
+export type RefreshFailure = (typeof REFRESH_FAILURES)[number];
 
 /** What a runner says it is. */
 export interface RunnerVersions {
@@ -51,6 +72,8 @@ export type RunnerLine =
        * modules does, and `null` when it states them in a shape this CLI does not read.
        */
       readonly modules: ModuleVersions | null;
+      /** Whether it takes `refresh` lines as this CLI writes them. */
+      readonly takesRefreshes: boolean;
     }
   | { readonly type: "window" }
   | {
@@ -85,6 +108,24 @@ export type RunnerLine =
       readonly detail: string;
       readonly truncated: boolean;
     }
+  /** The refresh script ran to its end. */
+  | {
+      readonly type: "refreshed";
+      readonly session: number;
+      readonly refresh: number;
+      /** The script's value, unread; `null` if it was no text. */
+      readonly result: string | null;
+    }
+  /** The refresh ended in any other way. */
+  | {
+      readonly type: "refresh_failed";
+      readonly session: number;
+      readonly refresh: number;
+      readonly reason: RefreshFailure;
+      /** For a person. */
+      readonly message: string;
+      readonly truncated: boolean;
+    }
   | {
       readonly type: "diagnostic";
       readonly text: string;
@@ -110,7 +151,7 @@ export function parseRunnerLine(line: string): RunnerLine | null {
   }
   if (typeof value !== "object" || value === null) return null;
   const members: Partial<Record<string, unknown>> = { ...value };
-  const { session, message, text, stack, rejection, detail } = members;
+  const { session, refresh, message, text, stack, rejection, detail } = members;
   const truncated = members.truncated === true;
   switch (members.type) {
     case "hello": {
@@ -121,6 +162,7 @@ export function parseRunnerLine(line: string): RunnerLine | null {
             lineProtocol,
             versions: runnerVersions(members),
             modules: runnerModules(members.modules),
+            takesRefreshes: refresh === REFRESH_LINES,
           }
         : null;
     }
@@ -129,21 +171,21 @@ export function parseRunnerLine(line: string): RunnerLine | null {
     case "started":
     case "loaded":
     case "applied":
-      return isSession(session) ? { type: members.type, session } : null;
+      return isChosenNumber(session) ? { type: members.type, session } : null;
     case "load_failed":
-      return isSession(session) && typeof message === "string"
+      return isChosenNumber(session) && typeof message === "string"
         ? { type: "load_failed", session, message, truncated }
         : null;
     case "console": {
       const level = CONSOLE_LEVELS.find((known) => known === members.level);
-      return isSession(session) &&
+      return isChosenNumber(session) &&
         level !== undefined &&
         typeof text === "string"
         ? { type: "console", session, level, text, truncated }
         : null;
     }
     case "exception":
-      return isSession(session) &&
+      return isChosenNumber(session) &&
         typeof message === "string" &&
         typeof stack === "string" &&
         typeof rejection === "boolean"
@@ -151,10 +193,34 @@ export function parseRunnerLine(line: string): RunnerLine | null {
         : null;
     case "stopped": {
       const reason = STOP_REASONS.find((known) => known === members.reason);
-      return isSession(session) &&
+      return isChosenNumber(session) &&
         reason !== undefined &&
         typeof detail === "string"
         ? { type: "stopped", session, reason, detail, truncated }
+        : null;
+    }
+    case "refreshed": {
+      const { result } = members;
+      return isChosenNumber(session) &&
+        isChosenNumber(refresh) &&
+        (result === undefined || typeof result === "string")
+        ? { type: "refreshed", session, refresh, result: result ?? null }
+        : null;
+    }
+    case "refresh_failed": {
+      const reason = REFRESH_FAILURES.find((known) => known === members.reason);
+      return isChosenNumber(session) &&
+        isChosenNumber(refresh) &&
+        reason !== undefined &&
+        typeof message === "string"
+        ? {
+            type: "refresh_failed",
+            session,
+            refresh,
+            reason,
+            message,
+            truncated,
+          }
         : null;
     }
     case "diagnostic":
@@ -188,7 +254,8 @@ export function isVersionNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-function isSession(value: unknown): value is number {
+/** Whether `value` can be the number this CLI gave a session or a refresh. */
+function isChosenNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 

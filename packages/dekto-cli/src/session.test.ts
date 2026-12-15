@@ -368,8 +368,14 @@ describe("runner lines", () => {
     '{"type":"telemetry"}',
     '{"type":"started","session":0}',
     '{"type":"stopped","session":1,"reason":"bored","detail":""}',
+    // No refresh was asked for.
+    '{"type":"refreshed","session":1,"refresh":1,"result":"{}"}',
+    '{"type":"refresh_failed","session":1,"refresh":1,"reason":"failed","message":"m"}',
   ])("%j passes through and changes nothing", (text) => {
-    for (const machine of [new Machine(), running()]) {
+    const loading = new Machine();
+    loading.feed(hello, windowOpened, ...built(1));
+    expect(loading.state.unanswered).toHaveLength(1);
+    for (const machine of [new Machine(), loading, running()]) {
       const before = machine.state;
       expect(machine.feed({ type: "runner_line", line: text })).toEqual([
         print(text),
