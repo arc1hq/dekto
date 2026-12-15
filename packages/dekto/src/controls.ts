@@ -827,11 +827,12 @@ export function Button(props: ButtonProps): ReactNode {
   if (props.accessibilityHint !== undefined)
     button.accessibilityHint = props.accessibilityHint;
   if (props.tooltip !== undefined) button.tooltip = props.tooltip;
+  // Host elements directly: `button` already has what Pressable would add to it.
   return createElement(
-    Pressable,
+    "View",
     button,
     createElement(
-      Text,
+      "Text",
       { style: disabled ? buttonStyles.disabledTitle : buttonStyles.title },
       props.title,
     ),

@@ -63,21 +63,20 @@ import {
   clampStepper,
   declaredHidden,
   type ElementNode,
-  inactiveOverlay,
   initialNative,
   link,
   nativeId,
+  overlayOf,
   type ParentNode,
   type RawNode,
   type SliderNode,
   type StepperNode,
-  selectedOverlay,
   snapSlider,
   type TextInputNode,
   unlink,
   validateImageProps,
 } from "./shadow-tree.js";
-import { normalizeOverlay, normalizeStyle } from "./style.js";
+import { normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
 import { boundedText, fieldText } from "./wire-text.js";
 
@@ -524,16 +523,11 @@ export function createEmitter(
             enclosed = placed;
         }
         if (Object.keys(current.style).length) props.style = current.style;
-        if (Object.keys(current.hoverStyle).length)
-          props.hover_style = current.hoverStyle;
-        if (Object.keys(current.focusStyle).length)
-          props.focus_style = current.focusStyle;
-        if (Object.keys(current.pressedStyle).length)
-          props.pressed_style = current.pressedStyle;
-        if (Object.keys(current.selectedStyle).length)
-          props.selected_style = current.selectedStyle;
-        if (Object.keys(current.inactiveStyle).length)
-          props.inactive_style = current.inactiveStyle;
+        if (current.hoverStyle) props.hover_style = current.hoverStyle;
+        if (current.focusStyle) props.focus_style = current.focusStyle;
+        if (current.pressedStyle) props.pressed_style = current.pressedStyle;
+        if (current.selectedStyle) props.selected_style = current.selectedStyle;
+        if (current.inactiveStyle) props.inactive_style = current.inactiveStyle;
         if (current.props.focusable) props.focusable = true;
         if (current.accessibility) props.accessibility = current.accessibility;
         if (current.type === "TextInput") {
@@ -582,8 +576,7 @@ export function createEmitter(
         if (current.type === "View") {
           if (current.props.windowDrag) props.window_drag = true;
           if (current.props.onFileDrop) props.drop = { files: true };
-          if (Object.keys(current.dropStyle).length)
-            props.drop_style = current.dropStyle;
+          if (current.dropStyle) props.drop_style = current.dropStyle;
         }
         if (current.props.onContextMenu) props.context_menu = true;
         if (current.hidden || declaredHidden(current.props, current.style))
@@ -922,12 +915,7 @@ export function createEmitter(
     // re-normalizes them too.
     const dropStyle =
       baseChanged || instance.props.dropStyle !== props.dropStyle
-        ? normalizeOverlay(
-            props.style,
-            props.dropStyle,
-            instance.type,
-            "dropStyle",
-          )
+        ? overlayOf(props, instance.type, "dropStyle")
         : instance.dropStyle;
     const dropStyleChanged = !stylesEqual(dropStyle, instance.dropStyle);
     const windowDragChanged = instance.props.windowDrag !== props.windowDrag;
@@ -935,45 +923,26 @@ export function createEmitter(
       Boolean(props.onFileDrop) !== Boolean(instance.props.onFileDrop);
     const hoverStyle =
       baseChanged || instance.props.hoverStyle !== props.hoverStyle
-        ? normalizeOverlay(
-            props.style,
-            props.hoverStyle,
-            instance.type,
-            "hoverStyle",
-          )
+        ? overlayOf(props, instance.type, "hoverStyle")
         : instance.hoverStyle;
     const focusStyle =
       baseChanged || instance.props.focusStyle !== props.focusStyle
-        ? normalizeOverlay(
-            props.style,
-            props.focusStyle,
-            instance.type,
-            "focusStyle",
-          )
+        ? overlayOf(props, instance.type, "focusStyle")
         : instance.focusStyle;
     const pressedStyle =
       baseChanged || instance.props.pressedStyle !== props.pressedStyle
-        ? normalizeOverlay(
-            props.style,
-            props.pressedStyle,
-            instance.type,
-            "pressedStyle",
-          )
+        ? overlayOf(props, instance.type, "pressedStyle")
         : instance.pressedStyle;
     const selectedStyle =
       baseChanged || instance.props.selectedStyle !== props.selectedStyle
-        ? selectedOverlay(props, instance.type)
+        ? overlayOf(props, instance.type, "selectedStyle")
         : instance.selectedStyle;
-    const selectedChanged =
-      selectedStyle !== instance.selectedStyle &&
-      !stylesEqual(selectedStyle, instance.selectedStyle);
+    const selectedChanged = !stylesEqual(selectedStyle, instance.selectedStyle);
     const inactiveStyle =
       baseChanged || instance.props.inactiveStyle !== props.inactiveStyle
-        ? inactiveOverlay(props, instance.type)
+        ? overlayOf(props, instance.type, "inactiveStyle")
         : instance.inactiveStyle;
-    const inactiveChanged =
-      inactiveStyle !== instance.inactiveStyle &&
-      !stylesEqual(inactiveStyle, instance.inactiveStyle);
+    const inactiveChanged = !stylesEqual(inactiveStyle, instance.inactiveStyle);
     const styleChanged =
       style !== instance.style && !stylesEqual(style, instance.style);
     const hoverChanged =
@@ -1202,12 +1171,13 @@ export function createEmitter(
           : undefined;
     if (request && requestFirst) ops.push(request);
     instance.style = style;
-    instance.dropStyle = dropStyle;
-    instance.hoverStyle = hoverStyle;
-    instance.focusStyle = focusStyle;
-    instance.pressedStyle = pressedStyle;
-    instance.selectedStyle = selectedStyle;
-    instance.inactiveStyle = inactiveStyle;
+    // Only a change is written, so an element keeps no field for an overlay it never had.
+    if (dropStyleChanged) instance.dropStyle = dropStyle;
+    if (hoverChanged) instance.hoverStyle = hoverStyle;
+    if (focusChanged) instance.focusStyle = focusStyle;
+    if (pressedChanged) instance.pressedStyle = pressedStyle;
+    if (selectedChanged) instance.selectedStyle = selectedStyle;
+    if (inactiveChanged) instance.inactiveStyle = inactiveStyle;
     instance.accessibility = accessibility;
     if (
       instance.id !== null &&
@@ -1248,9 +1218,7 @@ export function createEmitter(
       if (dropChanged)
         patch.drop = props.onFileDrop ? { set: { files: true } } : "reset";
       if (dropStyleChanged)
-        patch.drop_style = Object.keys(dropStyle).length
-          ? { set: dropStyle }
-          : "reset";
+        patch.drop_style = dropStyle ? { set: dropStyle } : "reset";
       if (focusGroupChanged)
         patch.focus_group = focusGroup ? { set: focusGroup } : "reset";
       if (focusEntryChanged)
@@ -1259,27 +1227,17 @@ export function createEmitter(
       if (styleChanged)
         patch.style = Object.keys(style).length ? { set: style } : "reset";
       if (hoverChanged)
-        patch.hover_style = Object.keys(hoverStyle).length
-          ? { set: hoverStyle }
-          : "reset";
+        patch.hover_style = hoverStyle ? { set: hoverStyle } : "reset";
       if (focusChanged)
-        patch.focus_style = Object.keys(focusStyle).length
-          ? { set: focusStyle }
-          : "reset";
+        patch.focus_style = focusStyle ? { set: focusStyle } : "reset";
       if (focusableChanged)
         patch.focusable = { set: focusableOf(instance.type, props) };
       if (pressedChanged)
-        patch.pressed_style = Object.keys(pressedStyle).length
-          ? { set: pressedStyle }
-          : "reset";
+        patch.pressed_style = pressedStyle ? { set: pressedStyle } : "reset";
       if (selectedChanged)
-        patch.selected_style = Object.keys(selectedStyle).length
-          ? { set: selectedStyle }
-          : "reset";
+        patch.selected_style = selectedStyle ? { set: selectedStyle } : "reset";
       if (inactiveChanged)
-        patch.inactive_style = Object.keys(inactiveStyle).length
-          ? { set: inactiveStyle }
-          : "reset";
+        patch.inactive_style = inactiveStyle ? { set: inactiveStyle } : "reset";
       if (pressChanged) patch.press = { set: pressable(props) };
       if (numberOfLinesChanged)
         patch.number_of_lines =

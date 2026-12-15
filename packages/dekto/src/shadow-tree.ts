@@ -293,15 +293,22 @@ export interface RootNode extends Children {
   id: number | null;
   identify?: () => number;
 }
+/**
+ * Normalized overlays of an element, kept to diff against the next props. One that sets
+ * nothing is absent: most elements declare none, and six fields that only share an
+ * empty style still took a quarter of every element's heap.
+ */
+interface Overlays {
+  dropStyle?: Style | undefined;
+  hoverStyle?: Style | undefined;
+  focusStyle?: Style | undefined;
+  pressedStyle?: Style | undefined;
+  selectedStyle?: Style | undefined;
+  inactiveStyle?: Style | undefined;
+}
 /** Normalized wire styles of an element, kept to diff against the next props. */
-interface Styles {
+interface Styles extends Overlays {
   style: Style;
-  dropStyle: Style;
-  hoverStyle: Style;
-  focusStyle: Style;
-  pressedStyle: Style;
-  selectedStyle: Style;
-  inactiveStyle: Style;
 }
 /** Canonical wire accessibility declaration, kept to diff against the next props. */
 interface Semantics {
@@ -456,32 +463,7 @@ export function makeElement(
   const fields = {
     props,
     style: normalizeStyle(props.style, type),
-    dropStyle: normalizeOverlay(
-      props.style,
-      props.dropStyle,
-      type,
-      "dropStyle",
-    ),
-    hoverStyle: normalizeOverlay(
-      props.style,
-      props.hoverStyle,
-      type,
-      "hoverStyle",
-    ),
-    focusStyle: normalizeOverlay(
-      props.style,
-      props.focusStyle,
-      type,
-      "focusStyle",
-    ),
-    pressedStyle: normalizeOverlay(
-      props.style,
-      props.pressedStyle,
-      type,
-      "pressedStyle",
-    ),
-    selectedStyle: selectedOverlay(props, type),
-    inactiveStyle: inactiveOverlay(props, type),
+    ...declaredOverlays(props, type),
     accessibility: accessibilityDeclaration(props),
     id: null,
     parent: null,
@@ -547,32 +529,44 @@ export function makeElement(
   return { ...fields, type };
 }
 
-/** A normalized overlay that only some kinds take; the rest throw, as native rejects it. */
-function kindOverlay(
+/** Every overlay, in the order their errors win. */
+const OVERLAYS = [
+  "dropStyle",
+  "hoverStyle",
+  "focusStyle",
+  "pressedStyle",
+  "selectedStyle",
+  "inactiveStyle",
+] as const;
+
+/** The kinds native takes an overlay on, for the two it refuses elsewhere. */
+const OVERLAY_KINDS: { readonly [Prop in keyof Overlays]?: string[] } = {
+  selectedStyle: ["View", "Text"],
+  inactiveStyle: ["View", "Text", "TextInput", "Image"],
+};
+
+/** The normalized overlay `prop` of `props`, or undefined when it sets nothing. */
+export function overlayOf(
   props: HostProps,
   type: string,
-  prop: "selectedStyle" | "inactiveStyle",
-  supported: boolean,
-): Style {
-  if (props[prop] != null && !supported)
+  prop: keyof Overlays,
+): Style | undefined {
+  const declared = props[prop];
+  if (declared == null) return undefined;
+  if (OVERLAY_KINDS[prop]?.includes(type) === false)
     throw new TypeError(`${type} does not support ${prop}`);
-  return normalizeOverlay(props.style, props[prop], type, prop);
+  const overlay = normalizeOverlay(props.style, declared, type, prop);
+  return Object.keys(overlay).length ? overlay : undefined;
 }
 
-/** The normalized `selectedStyle`; View and Text only, as native requires. */
-export function selectedOverlay(props: HostProps, type: string): Style {
-  const supported = type === "View" || type === "Text";
-  return kindOverlay(props, type, "selectedStyle", supported);
-}
-
-/** The normalized `inactiveStyle` (v53); View, Text, TextInput and Image only. */
-export function inactiveOverlay(props: HostProps, type: string): Style {
-  const supported =
-    type === "View" ||
-    type === "Text" ||
-    type === "TextInput" ||
-    type === "Image";
-  return kindOverlay(props, type, "inactiveStyle", supported);
+/** The overlays `props` declares that set something. */
+function declaredOverlays(props: HostProps, type: string): Overlays {
+  const overlays: Overlays = {};
+  for (const prop of OVERLAYS) {
+    const overlay = overlayOf(props, type, prop);
+    if (overlay) overlays[prop] = overlay;
+  }
+  return overlays;
 }
 
 export function makeRaw(text: string): RawNode {
@@ -635,7 +629,7 @@ export function validateImageProps(
       styles.focusStyle,
       styles.pressedStyle,
       styles.inactiveStyle,
-    ].some((style) => style.padding !== undefined)
+    ].some((style) => style?.padding !== undefined)
   )
     throw new TypeError("Image cannot have padding; use a View wrapper");
   if (

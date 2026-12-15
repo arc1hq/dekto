@@ -5,6 +5,7 @@ import {
   type Section,
   SectionList,
   type SectionListHandle,
+  StyleSheet,
   Text,
   View,
 } from "dekto";
@@ -22,6 +23,18 @@ const initialMessages = Array.from(
   (_, index) =>
     `Message ${index + 1}${index % 3 === 0 ? " — a longer message with extra room to demonstrate measured rows." : ""}`,
 );
+
+const row = {
+  height: 30,
+  paddingHorizontal: 6,
+  justifyContent: "center",
+} as const;
+// Registered, so every row shares one normalised style instead of keeping its own.
+const rowStyles = StyleSheet.create({
+  row,
+  header: { ...row, backgroundColor: "#dbe4ff" },
+  message: { padding: 8, backgroundColor: "#ebfbee" },
+});
 
 export function ListScrollingSection(): ReactNode {
   const styles = useStyles();
@@ -74,13 +87,7 @@ export function ListScrollingSection(): ReactNode {
         keyExtractor={sectionKey}
         style={{ height: 180, borderWidth: 1, borderColor: accents.scroll }}
         renderItem={({ item }) => (
-          <View
-            style={{
-              height: 30,
-              paddingHorizontal: 6,
-              justifyContent: "center",
-            }}
-          >
+          <View style={rowStyles.row}>
             <Text style={styles.listText}>{`Row ${item}`}</Text>
           </View>
         )}
@@ -106,7 +113,7 @@ export function ListScrollingSection(): ReactNode {
         keyExtractor={(message) => message}
         style={{ height: 140, borderWidth: 1, borderColor: accents.scroll }}
         renderItem={({ item }) => (
-          <View style={{ padding: 8, backgroundColor: "#ebfbee" }}>
+          <View style={rowStyles.message}>
             <Text style={lightStyles.listText}>{item}</Text>
           </View>
         )}
@@ -150,25 +157,12 @@ export function ListScrollingSection(): ReactNode {
         keyExtractor={sectionKey}
         style={{ height: 150, borderWidth: 1, borderColor: accents.sections }}
         renderSectionHeader={({ section }) => (
-          <View
-            style={{
-              height: 30,
-              paddingHorizontal: 6,
-              justifyContent: "center",
-              backgroundColor: "#dbe4ff",
-            }}
-          >
+          <View style={rowStyles.header}>
             <Text style={lightStyles.listText}>{`Section ${section.key}`}</Text>
           </View>
         )}
         renderItem={({ item, section }) => (
-          <View
-            style={{
-              height: 30,
-              paddingHorizontal: 6,
-              justifyContent: "center",
-            }}
-          >
+          <View style={rowStyles.row}>
             <Text
               style={styles.listText}
             >{`${section.key} · Item ${item}`}</Text>

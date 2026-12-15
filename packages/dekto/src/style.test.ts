@@ -458,6 +458,22 @@ test("overlays send only their own wire fields, completing edges and flex from t
   ).toThrow(new TypeError("View hoverStyle.color: unsupported on View"));
 });
 
+test("an array that applies one registered style shares that style's result", () => {
+  const sheet = StyleSheet.create({ row: { gap: 2 }, on: { opacity: 0.5 } });
+  const row = normalizeStyle(sheet.row, "View");
+  expect(normalizeStyle([sheet.row], "View")).toBe(row);
+  expect(normalizeStyle([false, [sheet.row, undefined]], "View")).toBe(row);
+  expect(normalizeStyle([undefined, false], "View")).toBe(
+    normalizeStyle(undefined, "View"),
+  );
+  // Two styles still merge, and leave the shared result as it was.
+  expect(normalizeStyle([sheet.row, sheet.on], "View")).toEqual({
+    gap: 2,
+    opacity: 0.5,
+  });
+  expect(normalizeStyle(sheet.row, "View")).toBe(row);
+});
+
 test("absent styles and overlays share an immutable empty declaration", () => {
   const empty = normalizeStyle(undefined, "View");
   expect(Object.isFrozen(empty)).toBe(true);

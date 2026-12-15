@@ -18,6 +18,10 @@ function equalValue(left: unknown, right: unknown): boolean {
     )
   );
 }
-export function stylesEqual(left: Style, right: Style): boolean {
+/** Whether two normalized styles are the same declaration; undefined is one that sets nothing. */
+export function stylesEqual(
+  left: Style | undefined,
+  right: Style | undefined,
+): boolean {
   return equalValue(left, right);
 }

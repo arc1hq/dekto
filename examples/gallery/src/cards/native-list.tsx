@@ -1,7 +1,15 @@
-import { List, Pressable, Text } from "dekto";
+import { List, Pressable, StyleSheet, Text } from "dekto";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
 import { hundredThousandRows } from "../rows.js";
+
+// Registered, so every row shares one normalised style instead of keeping its own.
+const rowStyles = StyleSheet.create({
+  row: { height: 48, paddingHorizontal: 6, justifyContent: "center" },
+  hover: { backgroundColor: "#e7f5ff" },
+  focus: { borderWidth: 2, borderColor: "#4263eb" },
+  title: { fontSize: 13 },
+});
 
 export function NativeListSection(): ReactNode {
   const styles = useStyles();
@@ -22,15 +30,11 @@ export function NativeListSection(): ReactNode {
         renderItem={({ item }) => (
           <Pressable
             onPress={() => setLastPressed(String(item + 1))}
-            style={{
-              height: 48,
-              paddingHorizontal: 6,
-              justifyContent: "center",
-            }}
-            hoverStyle={{ backgroundColor: "#e7f5ff" }}
-            focusStyle={{ borderWidth: 2, borderColor: "#4263eb" }}
+            style={rowStyles.row}
+            hoverStyle={rowStyles.hover}
+            focusStyle={rowStyles.focus}
           >
-            <Text style={{ fontSize: 13 }}>{`Row ${item + 1}`}</Text>
+            <Text style={rowStyles.title}>{`Row ${item + 1}`}</Text>
             <Text style={styles.caption}>Native fixed-extent windowing</Text>
           </Pressable>
         )}

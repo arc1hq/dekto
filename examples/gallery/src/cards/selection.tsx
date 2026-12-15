@@ -4,6 +4,7 @@ import {
   Pressable,
   type Section,
   SectionList,
+  StyleSheet,
   Text,
   View,
 } from "dekto";
@@ -16,6 +17,13 @@ const mailFolders: readonly Section<string>[] = [
   { key: "Mailboxes", data: ["Inbox", "Sent", "Drafts"] },
   { key: "Saved", data: ["Archive", "Flagged"] },
 ];
+
+// Registered, so every row shares one normalised style instead of keeping its own.
+const rowStyles = StyleSheet.create({
+  folder: { height: 28, padding: 4, fontSize: 12 },
+  mail: { height: 48, padding: 4, justifyContent: "center" },
+  selectedText: { color: "#ffffff" },
+});
 
 export function SelectionSection(): ReactNode {
   const styles = useStyles();
@@ -70,8 +78,8 @@ export function SelectionSection(): ReactNode {
           )}
           renderItem={({ item }) => (
             <Text
-              style={{ height: 28, padding: 4, fontSize: 12 }}
-              selectedStyle={{ color: "#ffffff" }}
+              style={rowStyles.folder}
+              selectedStyle={rowStyles.selectedText}
             >
               {item}
             </Text>
@@ -92,13 +100,16 @@ export function SelectionSection(): ReactNode {
           keyExtractor={(item) => String(item)}
           style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, height: 240 }}
           renderItem={({ item }) => (
-            <View style={{ height: 48, padding: 4, justifyContent: "center" }}>
-              <Text style={styles.mailRow} selectedStyle={{ color: "#ffffff" }}>
+            <View style={rowStyles.mail}>
+              <Text
+                style={styles.mailRow}
+                selectedStyle={rowStyles.selectedText}
+              >
                 {`Sender ${item % 100} · Update ${item + 1}`}
               </Text>
               <Text
                 style={styles.caption}
-                selectedStyle={{ color: "#ffffff" }}
+                selectedStyle={rowStyles.selectedText}
               >{`Subject: Project mail ${item + 1}`}</Text>
             </View>
           )}

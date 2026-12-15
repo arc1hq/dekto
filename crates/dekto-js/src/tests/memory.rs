@@ -903,16 +903,19 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 
 #[test]
 fn production_gallery_retained_heap_stays_below_21_mib() -> TestResult {
-    // The gate reads the engine's own count of the bytes it uses, which is the same on
-    // every platform: the peak sample is 21,094,400 bytes on macOS and on Linux alike.
-    // The allocator bytes of that sample are not: 24,551,624 on macOS, 25,964,200 under
-    // glibc, which hands out larger blocks for the same 196,429 allocations. 21 MiB
-    // leaves 925,696 bytes (4.4%) of headroom. History, in allocator bytes on macOS:
-    // 25,962,520 (SEC-14a) grew to 32,850,200 with cards 18-23 under a 32 MiB gate;
-    // GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000 eager rows with shared styles,
-    // one shared 100,000-row source, hoisted static rows); it was 19,375,432 with cards
-    // 24-28, 22,453,224 once card 42's calendar mounted (PL-1), and 24,551,624, 2.4%
-    // under the old 24 MiB allocator-byte gate, when this one replaced it.
+    // The gate reads the engine's own count of the bytes it uses, which did not differ
+    // between macOS and Linux when both were last read. The peak sample, with card 19's
+    // 250-country menu open, is 20,196,464 bytes; 21 MiB leaves 1,823,632 (8.3%) of
+    // headroom. The allocator bytes of that sample do depend on the platform: 23,725,912
+    // on macOS, and glibc hands out larger blocks for the same allocations.
+    // History, in allocator bytes on macOS: 25,962,520 (SEC-14a) grew to 32,850,200 with
+    // cards 18-23 under a 32 MiB gate; GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000
+    // eager rows with shared styles, one shared 100,000-row source, hoisted static rows);
+    // it was 19,375,432 with cards 24-28, 22,453,224 once card 42's calendar mounted
+    // (PL-1), and 24,551,624, 2.4% under the old 24 MiB allocator-byte gate, when this
+    // one replaced it. In engine bytes: 21,702,865 with card 49, and heap-1 cut that to
+    // today's peak (absent overlays take no field, menu items, buttons and segments
+    // render host elements directly, list rows and calendar days share their styles).
     gallery_presses("gallery.js", Limits::default(), Some(21 * 1024 * 1024))
 }
 

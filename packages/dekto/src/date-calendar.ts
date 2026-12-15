@@ -22,7 +22,12 @@ import { useLocale } from "./locale.js";
 import { RootPortalContext } from "./modal.js";
 import type { KeyEvent, Locale } from "./protocol.js";
 import { type HostProps, newAnchorToken } from "./shadow-tree.js";
-import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
+import {
+  type StyleInput,
+  StyleSheet,
+  type TextStyle,
+  type ViewStyle,
+} from "./style.js";
 
 /** Options of the inline month calendar. */
 interface DateCalendarOptions
@@ -227,6 +232,17 @@ const styles = StyleSheet.create({
   ring: { borderColor: AppKitColor.FOCUS_RING },
   dimmed: { opacity: 0.5 },
 });
+
+const digitStyles = new Map<string, TextStyle>();
+/** A day's style in `ink`, one of the palettes': registered, so all its days share it. */
+function digitStyle(ink: string): TextStyle {
+  let style = digitStyles.get(ink);
+  if (!style) {
+    style = { ...styles.digits, color: ink };
+    digitStyles.set(ink, StyleSheet.create({ style }).style);
+  }
+  return style;
+}
 
 /** `value` written with the locale's digits, zero-padded to `width`. */
 function digits(locale: Locale, value: number, width = 1): string {
@@ -470,17 +486,13 @@ function Calendar(spec: CalendarSpec): ReactNode {
     };
     const text: HostProps = {
       accessibilityElementsHidden: true,
-      style: [
-        styles.digits,
-        {
-          color:
-            !enabled || civil.month !== month
-              ? dim
-              : day === today
-                ? todayInk
-                : ink,
-        },
-      ],
+      style: digitStyle(
+        !enabled || civil.month !== month
+          ? dim
+          : day === today
+            ? todayInk
+            : ink,
+      ),
     };
     // Accent and white only while the grid holds focus in the key window; native
     // applies both on focus and activation changes with no JS (protocol v49): the

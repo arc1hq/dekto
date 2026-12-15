@@ -2,6 +2,7 @@ import {
   Pressable,
   type Section,
   SectionList,
+  StyleSheet,
   Switch,
   Text,
   TextInput,
@@ -43,21 +44,51 @@ const sections: readonly Section<number>[] = Array.from(
   (_, index) => ({ key: String(index + 1), data: sectionItems }),
 );
 
+const verticalItem = {
+  height: SECTION_ITEM_EXTENT,
+  flexDirection: "row",
+  justifyContent: "space-between",
+  alignItems: "center",
+  ...lightStyles.sectionFocusable,
+  paddingHorizontal: 8,
+} as const;
+const horizontalItem = {
+  width: SECTION_ITEM_WIDTH,
+  flexGrow: 1,
+  justifyContent: "center",
+  ...lightStyles.sectionFocusable,
+  paddingHorizontal: 8,
+} as const;
+const footer = {
+  justifyContent: "center",
+  paddingHorizontal: 8,
+  backgroundColor: "#f1f3f5",
+} as const;
+// Registered, so every row shares one normalised style instead of keeping its own.
+const rowStyles = StyleSheet.create({
+  separator: { height: SECTION_SEPARATOR_EXTENT, backgroundColor: "#dee2e6" },
+  columnSeparator: {
+    width: SECTION_SEPARATOR_EXTENT,
+    backgroundColor: "#dee2e6",
+  },
+  title: { fontSize: 13, fontWeight: "bold", color: "#364fc7" },
+  item: { ...verticalItem, backgroundColor: "#ffffff" },
+  pressedItem: { ...verticalItem, backgroundColor: "#fff3bf" },
+  columnItem: { ...horizontalItem, backgroundColor: "#ffffff" },
+  pressedColumnItem: { ...horizontalItem, backgroundColor: "#fff3bf" },
+  itemHover: { backgroundColor: "#e7f5ff" },
+  itemPressed: { backgroundColor: "#d0ebff" },
+  footer: { height: SECTION_FOOTER_EXTENT, ...footer },
+  columnFooter: { width: SECTION_FOOTER_WIDTH, ...footer },
+});
+
 function SectionItemSeparator(): ReactNode {
-  return (
-    <View
-      style={{ height: SECTION_SEPARATOR_EXTENT, backgroundColor: "#dee2e6" }}
-    />
-  );
+  return <View style={rowStyles.separator} />;
 }
 
 /** A horizontal list's row wrapper is a row, so its separator is a vertical line. */
 function SectionColumnSeparator(): ReactNode {
-  return (
-    <View
-      style={{ width: SECTION_SEPARATOR_EXTENT, backgroundColor: "#dee2e6" }}
-    />
-  );
+  return <View style={rowStyles.columnSeparator} />;
 }
 
 /** Press counters survive rows leaving the mounted window. */
@@ -92,9 +123,7 @@ function SectionHeader(props: {
         },
       ]}
     >
-      <Text style={{ fontSize: 13, fontWeight: "bold", color: "#364fc7" }}>
-        {`Section ${props.number}`}
-      </Text>
+      <Text style={rowStyles.title}>{`Section ${props.number}`}</Text>
       <Pressable
         style={[styles.sectionButton, styles.sectionFocusable]}
         hoverStyle={styles.pressableHover}
@@ -207,14 +236,7 @@ export function SectionListSection(): ReactNode {
           );
         }}
         renderSectionFooter={({ section }) => (
-          <View
-            style={[
-              horizontal
-                ? { width: SECTION_FOOTER_WIDTH, justifyContent: "center" }
-                : { height: SECTION_FOOTER_EXTENT, justifyContent: "center" },
-              { paddingHorizontal: 8, backgroundColor: "#f1f3f5" },
-            ]}
-          >
+          <View style={horizontal ? rowStyles.columnFooter : rowStyles.footer}>
             <Text
               style={styles.caption}
             >{`End of section ${section.key}`}</Text>
@@ -227,31 +249,16 @@ export function SectionListSection(): ReactNode {
           const label = `Section ${section.key} item ${item + 1}`;
           const key = `${section.key}.${item}`;
           const pressed = count(key);
+          const [idle, marked] = horizontal
+            ? [rowStyles.columnItem, rowStyles.pressedColumnItem]
+            : [rowStyles.item, rowStyles.pressedItem];
           return (
             <Pressable
               onPress={() => press(key, label)}
               accessibilityLabel={label}
-              style={[
-                horizontal
-                  ? {
-                      width: SECTION_ITEM_WIDTH,
-                      flexGrow: 1,
-                      justifyContent: "center",
-                    }
-                  : {
-                      height: SECTION_ITEM_EXTENT,
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    },
-                styles.sectionFocusable,
-                {
-                  paddingHorizontal: 8,
-                  backgroundColor: pressed > 0 ? "#fff3bf" : "#ffffff",
-                },
-              ]}
-              hoverStyle={{ backgroundColor: "#e7f5ff" }}
-              pressedStyle={{ backgroundColor: "#d0ebff" }}
+              style={pressed > 0 ? marked : idle}
+              hoverStyle={rowStyles.itemHover}
+              pressedStyle={rowStyles.itemPressed}
               focusStyle={styles.sectionFocus}
             >
               <Text style={lightStyles.listText}>{`Item ${item + 1}`}</Text>

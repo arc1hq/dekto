@@ -3,7 +3,7 @@ import {
   rendererRealm as realm,
   rendererScript as script,
 } from "./renderer.test-helper.js";
-import { inactiveOverlay } from "./shadow-tree.js";
+import { makeElement, overlayOf } from "./shadow-tree.js";
 
 // focusGroup, focusEntry and inactiveStyle declarations through the renderer test app
 // (renderer.test-helper.ts): what each sends, patches and resets, and what fails
@@ -242,12 +242,12 @@ test("inactiveStyle is sent on View, Text, spans, Pressable, TextInput and Image
 test("inactiveStyle is rejected on the control kinds and padding on Image", () => {
   for (const type of ["Slider", "Stepper", "ActivityIndicator"])
     expect(() =>
-      inactiveOverlay({ inactiveStyle: { opacity: 0.4 } }, type),
+      overlayOf({ inactiveStyle: { opacity: 0.4 } }, type, "inactiveStyle"),
     ).toThrow(`${type} does not support inactiveStyle`);
   for (const type of ["View", "Text", "TextInput", "Image"])
-    expect(inactiveOverlay({ inactiveStyle: { opacity: 0.4 } }, type)).toEqual({
-      opacity: 0.4,
-    });
+    expect(
+      overlayOf({ inactiveStyle: { opacity: 0.4 } }, type, "inactiveStyle"),
+    ).toEqual({ opacity: 0.4 });
   const runtime = realm(script);
   runtime.api.image({
     source: { bundle: "a" },
@@ -298,4 +298,14 @@ test.each([
   expect(runtime.errors.flat().join(" ")).toContain(
     "Invalid focusGroup declaration",
   );
+});
+
+test("an element keeps a field only for an overlay that sets something", () => {
+  const plain = makeElement("View", { hoverStyle: {}, focusStyle: undefined });
+  expect(Object.keys(plain).filter((key) => key.endsWith("Style"))).toEqual([]);
+  const hovered = makeElement("View", { hoverStyle: { opacity: 0.4 } });
+  expect(hovered.hoverStyle).toEqual({ opacity: 0.4 });
+  expect(Object.keys(hovered).filter((key) => key.endsWith("Style"))).toEqual([
+    "hoverStyle",
+  ]);
 });

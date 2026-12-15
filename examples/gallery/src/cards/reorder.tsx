@@ -1,6 +1,18 @@
-import { List, Button as NativeButton, Text, View } from "dekto";
+import { List, Button as NativeButton, StyleSheet, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
 import { accents, Card, useStyles } from "../kit.js";
+
+// Registered, so every row shares one normalised style instead of keeping its own.
+const rowStyles = StyleSheet.create({
+  row: {
+    height: 28,
+    paddingHorizontal: 6,
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: "transparent",
+  },
+  focus: { borderColor: "#4263eb" },
+});
 
 export function ReorderSection(): ReactNode {
   const styles = useStyles();
@@ -27,14 +39,8 @@ export function ReorderSection(): ReactNode {
     <View
       focusable
       accessibilityLabel={`${label} row ${item + 1}`}
-      style={{
-        height: 28,
-        paddingHorizontal: 6,
-        justifyContent: "center",
-        borderWidth: 2,
-        borderColor: "transparent",
-      }}
-      focusStyle={{ borderColor: "#4263eb" }}
+      style={rowStyles.row}
+      focusStyle={rowStyles.focus}
     >
       <Text style={styles.listText}>{`${label} row ${item + 1}`}</Text>
     </View>

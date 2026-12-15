@@ -10,13 +10,7 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import {
-  Pressable,
-  type PressableProps,
-  Text,
-  View,
-  type ViewProps,
-} from "./components.js";
+import { type PressableProps, View, type ViewProps } from "./components.js";
 import { RootPortalContext } from "./modal.js";
 import type { AccessibilityState, PopoverLayer } from "./protocol.js";
 import {
@@ -372,6 +366,14 @@ export function Menu(props: MenuProps): ReactNode {
   );
 }
 
+// The mark column is decoration: the checked state is declared on the row.
+const markProps = {
+  style: styles.mark,
+  accessibilityElementsHidden: true,
+} satisfies ViewProps;
+/** The mark column of every item that shows no mark. */
+const unchecked = /* @__PURE__ */ createElement("View", markProps);
+
 /** One choice of a menu: a focusable row highlighted by native focus. */
 function MenuItem(props: MenuItemProps): ReactNode {
   const menu = useContext(MenuContext);
@@ -402,17 +404,20 @@ function MenuItem(props: MenuItemProps): ReactNode {
   }
   if (props.accessibilityLabel !== undefined)
     row.accessibilityLabel = props.accessibilityLabel;
-  // The mark column is decoration: the checked state is declared on the row.
+  // An open menu may hold hundreds of items, so each renders host elements directly:
+  // Pressable, View and Text would add a fiber apiece and `row` already has their props.
   return createElement(
-    Pressable,
+    "View",
     row,
-    createElement(
-      View,
-      { style: styles.mark, accessibilityElementsHidden: true },
-      checked ? createElement(Text, { style: ink }, "✓") : null,
-    ),
+    checked
+      ? createElement(
+          "View",
+          markProps,
+          createElement("Text", { style: ink }, "✓"),
+        )
+      : unchecked,
     props.children ??
-      createElement(Text, { style: [ink, props.titleStyle] }, props.title),
+      createElement("Text", { style: [ink, props.titleStyle] }, props.title),
   );
 }
 

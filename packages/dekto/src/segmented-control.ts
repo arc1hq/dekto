@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
-import { Pressable, type PressableProps, Text, View } from "./components.js";
+import { type PressableProps, View } from "./components.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -267,11 +267,12 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           props.onValueChange?.(segment.label, index);
         };
       }
+      // Host elements directly: `row` already has what Pressable would add to it.
       return createElement(
-        Pressable,
+        "View",
         { ...row, key: index },
         createElement(
-          Text,
+          "Text",
           {
             accessibilityElementsHidden: true,
             numberOfLines: 1,
@@ -288,7 +289,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           segment.label,
         ),
         index < segments.length - 1 &&
-          createElement(View, {
+          createElement("View", {
             accessibilityElementsHidden: true,
             style: [
               styles.separator,

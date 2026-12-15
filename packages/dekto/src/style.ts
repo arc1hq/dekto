@@ -381,7 +381,7 @@ export const StyleSheet = {
   hairlineWidth: 1,
   create<T extends Record<string, ViewStyle | TextStyle>>(styles: T): T {
     for (const style of Object.values(styles)) {
-      registered.add(style);
+      if (!cached.has(style)) cached.set(style, new Map());
       if (process.env.NODE_ENV !== "production") Object.freeze(style);
     }
     return styles;
@@ -559,7 +559,7 @@ type Handler = (
   key: string,
 ) => void;
 const handlers: Record<string, Handler> = Object.create(null);
-const registered = new WeakSet<object>();
+// Each registered style, and its normalized result by component.
 const cached = new WeakMap<object, Map<string, Style>>();
 // `display` sets the element's `hidden` and is no wire field: each normalized style
 // that declares it maps here to whether it is "none". Keyed by the result, the entry
@@ -893,24 +893,18 @@ export function normalizeStyle(
   prop: StyleProp = "style",
 ): Style {
   if (!input) return emptyStyle;
-  if (
-    input &&
-    !Array.isArray(input) &&
-    typeof input === "object" &&
-    registered.has(input)
-  ) {
-    const existing = cached.get(input)?.get(component);
-    if (existing) return existing;
-    const result = normalizeUncached(input, component, prop);
-    let kinds = cached.get(input);
-    if (!kinds) {
-      kinds = new Map();
-      cached.set(input, kinds);
-    }
-    kinds.set(component, result);
-    return result;
+  if (Array.isArray(input)) {
+    // `[styles.row, on && styles.on]` while off is `styles.row`, so it shares its result.
+    const set = input.filter(Boolean);
+    if (!set[1]) return normalizeStyle(set[0], component, prop);
   }
-  return normalizeUncached(input, component, prop);
+  const kinds = cached.get(input as object);
+  let result = kinds?.get(component);
+  if (!result) {
+    result = normalizeUncached(input, component, prop);
+    kinds?.set(component, result);
+  }
+  return result;
 }
 function normalizeUncached(
   input: StyleInput<ViewStyle | TextStyle>,
