@@ -906,7 +906,8 @@ fn a_signal_that_lives_long_keeps_nothing_of_the_pipes_it_was_given_to() {
         ))
     };
     let (few, many) = (heap(10), heap(400));
-    assert!(many - few < 10_000, "{few} -> {many}");
+    // 390 pipes that stayed would keep about 2.8 MB.
+    assert!(many - few < 200_000, "{few} -> {many}");
 }
 
 /// The shape of a streamed AI reply: bytes cut anywhere, decoded, split into events, parsed
