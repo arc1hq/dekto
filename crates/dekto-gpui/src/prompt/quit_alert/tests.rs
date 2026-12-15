@@ -11,7 +11,7 @@ use super::session_support::{Stage, first_batch};
 use super::windows::{SECOND, second_window};
 use super::*;
 use crate::file_dialog::Outcome;
-use crate::prompt::{Controller, Spec};
+use crate::prompt::{Answer, Controller, Focus, Presented, Presenter, Spec};
 use crate::quit_gate::{AlertOutcome, AlertReason, Effect, QUIT_REPEAT, QuitGate, Withdrawal};
 use dekto_core::files::{DialogRequest, DialogResult};
 use dekto_core::{AlertRequestId, AlertResult, AlertServiceError, HostApiError, QuitRequestId};
@@ -473,6 +473,8 @@ fn the_alert_names_the_app_and_the_reason_and_escape_answers_cancel(cx: &mut Tes
                     PromptButton::Cancel("Cancel".into()),
                     PromptButton::Other("Quit Anyway".into()),
                 ],
+                // Space presses the focused button.
+                focus: Focus::Cancel,
             }]
         );
         // The platform answers Escape with the cancel-style button's index.
@@ -489,6 +491,94 @@ fn the_alert_names_the_app_and_the_reason_and_escape_answers_cancel(cx: &mut Tes
     }
 }
 
+/// A presenter that begins its sheet when the answer is first polled, as Dekto's own
+/// `NSAlert` does, and logs it. `present` runs inside the presenter.
+fn begins_when_polled(
+    cx: &TestAppContext,
+    log: &Log,
+    present: impl Fn(&mut gpui::Window) + 'static,
+) -> Presenter {
+    let (app, log) = (cx.clone(), log.clone());
+    Rc::new(move |_, window, _| {
+        present(window);
+        let (app, log) = (app.clone(), log.clone());
+        let answer: Answer = Box::pin(async move {
+            // `AppKit` may call back into the app from inside `beginSheetModalForWindow:`,
+            // so this must be outside every update; inside one it would panic.
+            app.update(|_| log.borrow_mut().push("begin sheet"));
+            Some(0)
+        });
+        Presented {
+            answer,
+            end_sheet: None,
+        }
+    })
+}
+
+#[gpui::test]
+fn a_sheet_begun_by_its_answer_begins_outside_every_update(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let presenter = begins_when_polled(cx, &log, |_| {});
+    let (_, controller, _) = controlled(cx, presenter);
+    let reports = Reports::default();
+    show(cx, &controller, &reports);
+    cx.run_until_parked();
+    assert_eq!(*log.borrow(), ["begin sheet"]);
+    assert_eq!(
+        *reports.borrow(),
+        [(QuitRequestId::FIRST, AlertOutcome::Cancelled)]
+    );
+}
+
+#[gpui::test]
+fn a_sheet_never_begins_on_a_window_that_closed_after_it_was_presented(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let presenter = begins_when_polled(cx, &log, gpui::Window::remove_window);
+    let (_, controller, _) = controlled(cx, presenter);
+    let reports = Reports::default();
+    show(cx, &controller, &reports);
+    cx.run_until_parked();
+    assert_eq!(controller.invocations.get(), 1);
+    assert!(log.borrow().is_empty());
+    assert_eq!(
+        *reports.borrow(),
+        [(QuitRequestId::FIRST, AlertOutcome::Ended)]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_response_code_names_a_button_or_means_ended() {
+    use crate::prompt::quit_alert::{macos::answered, outcome};
+    use objc2_app_kit::{
+        NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
+        NSModalResponse, NSModalResponseAbort, NSModalResponseCancel, NSModalResponseContinue,
+        NSModalResponseOK, NSModalResponseStop,
+    };
+    let reported = |response| outcome(Some(answered(response)));
+    assert_eq!(reported(NSAlertFirstButtonReturn), AlertOutcome::Cancelled);
+    assert_eq!(
+        reported(NSAlertSecondButtonReturn),
+        AlertOutcome::QuitAnyway
+    );
+    for code in [
+        NSAlertFirstButtonReturn - 1,
+        NSAlertThirdButtonReturn,
+        NSModalResponseStop,
+        NSModalResponseAbort,
+        NSModalResponseContinue,
+        NSModalResponseCancel,
+        NSModalResponseOK,
+        // What the controller ends a sheet with.
+        NSModalResponse::MAX,
+        NSModalResponse::MIN,
+    ] {
+        assert_eq!(reported(code), AlertOutcome::Ended, "{code}");
+    }
+}
+
+/// GPUI's test window has no `AppKit` view, so the alert goes through GPUI's prompt here,
+/// as it does off macOS.
 #[gpui::test]
 fn the_platform_prompt_shows_the_alert_and_answers_quit_anyway(cx: &mut TestAppContext) {
     let (_, controller, _) = controlled(cx, crate::prompt::native());

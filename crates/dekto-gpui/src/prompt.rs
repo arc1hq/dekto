@@ -39,7 +39,9 @@ use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 /// Receives one completion; called with no controller borrow or entity lease held.
 pub(crate) type Completion = Rc<dyn Fn(AlertRequestId, Result<AlertResult, AlertServiceError>)>;
 
-/// The platform's eventual answer: a button index, or `None` when its sender dropped.
+/// The platform's eventual answer: a button index, or `None` when its sender dropped. The
+/// controller first polls it in a main-thread task outside every GPUI update, and never
+/// once the alert has ended, so a presenter may begin its sheet there.
 pub(crate) type Answer = Pin<Box<dyn Future<Output = Option<usize>>>>;
 
 /// Ends the native sheet one presentation attached, if it is still attached. It runs
@@ -67,6 +69,17 @@ pub(crate) struct Spec {
     pub(crate) title: String,
     pub(crate) detail: Option<String>,
     pub(crate) buttons: Vec<PromptButton>,
+    pub(crate) focus: Focus,
+}
+
+/// Where the keyboard focus starts in a prompt, and so which button Space answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Focus {
+    /// Where GPUI's prompt puts it: on macOS the last button that is neither first nor
+    /// cancel-style.
+    Gpui,
+    /// On the cancel-style button, for a prompt nobody asked for at the moment it shows.
+    Cancel,
 }
 
 /// Splits an owned request into its routing data and its display data, in button order.
@@ -92,13 +105,22 @@ fn split(request: AlertRequest) -> (AlertRequestId, NodeId, Spec) {
             title: request.title,
             detail: request.message,
             buttons,
+            focus: Focus::Gpui,
         },
     )
 }
 
-/// Presents through GPUI's default prompt builder (an `NSAlert` sheet on macOS).
+/// Presents through GPUI's default prompt builder (an `NSAlert` sheet on macOS). That one
+/// cannot start the focus on the cancel-style button, so on macOS a prompt that asks for
+/// it is Dekto's own `NSAlert`.
 pub(crate) fn native() -> Presenter {
     Rc::new(|spec, window, cx| {
+        #[cfg(target_os = "macos")]
+        if spec.focus == Focus::Cancel
+            && let Some(presented) = quit_alert::macos::present(&spec, window)
+        {
+            return presented;
+        }
         let receiver = window.prompt(
             spec.level,
             &spec.title,
@@ -560,6 +582,7 @@ impl Controller {
                 title: app_name.to_owned(),
                 detail: Some("Built with Dekto".to_owned()),
                 buttons: vec![PromptButton::Other("OK".into())],
+                focus: Focus::Gpui,
             },
             cx,
         );

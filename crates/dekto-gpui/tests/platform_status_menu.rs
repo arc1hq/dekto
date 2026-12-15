@@ -5,7 +5,8 @@
 //!
 //! `AppKit` objects live on the main thread, and libtest runs every test on another, so
 //! `dekto-gpui-platform-status-menu` does the checks as its own `main` and this test reads
-//! its lines. Nothing is put in the menu bar.
+//! its lines. Nothing is put in the menu bar. The same process checks the buttons, keys
+//! and first focus of Dekto's "Quit Anyway" alert, built but never shown (QUIT-2).
 // Marks every item as test code for clippy; integration tests always build with cfg(test).
 #![cfg(test)]
 #![cfg(target_os = "macos")]
@@ -13,7 +14,7 @@
 use std::process::Command;
 
 /// Every check the process makes; a process that skipped one fails here.
-const CHECKS: [&str; 15] = [
+const CHECKS: [&str; 17] = [
     "the menu has the model's rows",
     "every menu leaves enabling to the declaration",
     "choosing each enabled row offers its tag once",
@@ -29,6 +30,8 @@ const CHECKS: [&str; 15] = [
     "a 36 px template icon is an 18-point template image of its pixels, 2x sharp",
     "an icon with template false keeps its colours, as wide as its aspect",
     "an unknown symbol is reported and a known one is not",
+    "the keyboard focus of the quit alert starts on Cancel",
+    "Escape is the quit alert's only key and belongs to Cancel",
 ];
 
 #[test]

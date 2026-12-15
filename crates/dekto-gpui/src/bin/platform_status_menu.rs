@@ -11,6 +11,10 @@
 //! dekto-assets' fixture icons with `load_icon` and reads back the size, template flag and
 //! pixels of the image a button builds from them, and which symbols it finds unknown.
 //!
+//! It also builds Dekto's "Quit Anyway" alert (`dekto_gpui::alert_probe`), lays it out
+//! without ever beginning it, and reads back its buttons, their keys and the button the
+//! keyboard focus starts on (QUIT-2): Space presses that one.
+//!
 //! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each
 //! that does not, and exits with failure if any failed.
 
@@ -34,6 +38,7 @@ mod checks {
         MenuItemToken, MenuSeparator, StatusIcon, StatusItem, StatusItems, StatusMenuItem,
         StatusRole,
     };
+    use dekto_gpui::alert_probe;
     use dekto_gpui::headless::{StatusRow, StatusTag};
     use dekto_gpui::status_probe::{SELECTION_QUEUE, StatusItemProbe};
     use objc2::{MainThreadMarker, rc::Retained};
@@ -594,6 +599,49 @@ mod checks {
     }
 
     /// Runs every check and returns how many failed.
+    /// The alert as it is built, and as `AppKit` lays it out, which is when it would move
+    /// the first focus or give a button a key of its own. Without a focus of our own it
+    /// picks one only then, so the one read before shows that the alert sets it.
+    fn check_quit_alert(report: &mut Report, mtm: MainThreadMarker) {
+        let alert = alert_probe::quit_alert(APP, mtm);
+        let focused = || {
+            alert
+                .window()
+                .initialFirstResponder()
+                .and_then(|view| view.downcast::<NSButton>().ok())
+                .map(|button| button.title().to_string())
+        };
+        let built = focused();
+        alert.layout();
+        report.expect(
+            "the keyboard focus of the quit alert starts on Cancel",
+            equal(
+                &[built.as_deref(), focused().as_deref()],
+                &[Some("Cancel"), Some("Cancel")],
+            ),
+        );
+        let keys: Vec<(String, String)> = alert
+            .buttons()
+            .iter()
+            .map(|button| {
+                (
+                    button.title().to_string(),
+                    button.keyEquivalent().to_string(),
+                )
+            })
+            .collect();
+        report.expect(
+            "Escape is the quit alert's only key and belongs to Cancel",
+            equal(
+                &keys,
+                &vec![
+                    ("Cancel".to_owned(), "\u{1b}".to_owned()),
+                    ("Quit Anyway".to_owned(), String::new()),
+                ],
+            ),
+        );
+    }
+
     pub(super) fn run() -> usize {
         let mut report = Report::default();
         let Some(mtm) = MainThreadMarker::new() else {
@@ -610,6 +658,7 @@ mod checks {
             }
             Err(error) => report.expect("the declaration validates", Err(error)),
         }
+        check_quit_alert(&mut report, mtm);
         report.failures
     }
 }

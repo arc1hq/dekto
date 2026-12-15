@@ -1,6 +1,6 @@
 use super::*;
 use crate::headless::PendingAlert;
-use crate::prompt::{Answer, Controller, EndSheet, Presented, Presenter, Spec};
+use crate::prompt::{Answer, Controller, EndSheet, Focus, Presented, Presenter, Spec};
 use crate::session::Submissions;
 use dekto_core::{
     AlertButton, AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId,
@@ -263,6 +263,7 @@ fn requests_map_to_gpui_prompts_in_button_order(cx: &mut TestAppContext) {
                     PromptButton::Other("Keep".into()),
                     PromptButton::Cancel("Cancel".into()),
                 ],
+                focus: Focus::Gpui,
             },
             Spec {
                 level: PromptLevel::Critical,
@@ -273,6 +274,7 @@ fn requests_map_to_gpui_prompts_in_button_order(cx: &mut TestAppContext) {
                     PromptButton::Other("One".into()),
                     PromptButton::Other("Two".into()),
                 ],
+                focus: Focus::Gpui,
             },
             Spec {
                 level: PromptLevel::Info,
@@ -282,6 +284,7 @@ fn requests_map_to_gpui_prompts_in_button_order(cx: &mut TestAppContext) {
                     PromptButton::Other("Keep".into()),
                     PromptButton::Cancel("Cancel".into()),
                 ],
+                focus: Focus::Gpui,
             },
         ]
     );
@@ -774,6 +777,7 @@ fn about_defers_one_js_alert_and_completes_it_once(cx: &mut TestAppContext) {
             title: "Notes".into(),
             detail: Some("Built with Dekto".into()),
             buttons: vec![PromptButton::Other("OK".into())],
+            focus: Focus::Gpui,
         }]
     );
     open(cx, &controller, request(AlertRequestId::FIRST));

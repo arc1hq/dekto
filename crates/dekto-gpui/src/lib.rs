@@ -111,5 +111,9 @@ pub mod headless;
 pub mod shapes;
 
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+#[path = "test_support/alert_probe.rs"]
+pub mod alert_probe;
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 #[path = "test_support/status_probe.rs"]
 pub mod status_probe;

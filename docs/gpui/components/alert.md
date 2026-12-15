@@ -2,7 +2,8 @@
 
 `Alert` shows a native AppKit alert as a window-modal sheet on the app's main window
 (a window the bundle opens beside it never carries one; [window](window.md#several-windows)),
-through GPUI's `Window::prompt`. The JS facade is `packages/dekto/src/alert.ts`
+through GPUI's `Window::prompt`. (Only [Dekto's own alert](#dektos-own-alert) is shown
+another way.) The JS facade is `packages/dekto/src/alert.ts`
 (`Alert`), the command queue `dekto_gpui::transport` (`Handle::alert_blocking`,
 `Command`), the per-window controller `dekto_gpui::prompt::Controller`, and quit and
 close teardown `application::Exit`. The host-side token and reply slot are in
@@ -115,9 +116,22 @@ the gate's reason, the app's name and a report. JS has no part in it.
 | `AskedToStayOpen` | “App” asked to stay open.       |
 
 The detail is "Changes you have not saved may be lost." and the level is `warning`. The
-buttons are Cancel, which is first and the cancel-style button Escape answers, and Quit
-Anyway, which no key is bound to. So Return answers nothing, and the backend puts the
-keyboard focus on Quit Anyway ([Presentation](#presentation)).
+buttons are Cancel and Quit Anyway, in that order.
+
+**No key quits by accident.** The alert can come up seconds after a Quit, while the person
+is typing, and Space presses the focused button. So the keyboard focus starts on Cancel,
+and Escape and Space answer Cancel. Return answers nothing. No key is bound to Quit Anyway:
+the keyboard reaches it only after the person moves the focus there.
+
+GPUI's prompt cannot do this: it puts the focus on Quit Anyway
+([Presentation](#presentation)), and with Quit Anyway first, Return would answer it. So on
+macOS the alert is an `NSAlert` of Dekto's own (`prompt/quit_alert/macos.rs`). `Spec::focus`
+asks for it: `prompt::native` shows a spec with `Focus::Cancel` through that file and every
+other one, the app's alerts and About, through `Window::prompt`. It sets the alert window's
+`initialFirstResponder` before the sheet begins and never moves the focus after that. The
+controller's wait for the answer begins the sheet, outside every GPUI update; a window that
+closes first drops that wait, so no sheet begins on it. Off macOS, and on GPUI's test
+window, the alert goes through `Window::prompt` too.
 
 **What was up ends first.** The app's alert or panel resolves `window_closed`, the result
 a quit gives, and so does an alert waiting behind About. `Controller::end_sheet_up` does
@@ -195,12 +209,16 @@ GPUI's test platform keeps only button labels, so the level, cancel mapping,
 cancellation and out-of-range indices are tested through the crate's presenter seam
 (`prompt::Presenter`); title, detail, single invocation and label answers run against
 the real `Window::prompt`. `packages/dekto/src/alert.test.ts` uses a native test double.
+The `dekto-gpui-platform-status-menu` process builds Dekto's own alert on the main thread,
+never shown, and checks its keys and the button the focus starts on. Which button a key
+really presses is checked on screen.
 
 ## Invariants
 
 - At most one alert is pending per window; GPUI's prompt is never invoked reentrantly.
 - Every request completes exactly once, or is handed back by `close_submissions`.
 - Dekto's own alert reports exactly one outcome, however it ends.
+- On macOS no key answers Quit Anyway unless the person first moves the focus to it.
 - No render, layout or paint path touches the controller; nothing waits on JS.
 - No native answer can panic the pinned backend: teardown uses a non-negative return
   code and resolves the request first.

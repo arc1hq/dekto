@@ -64,7 +64,12 @@ pauses of at most 15 s it is the 3rd.
 The cost falls on honest apps. Native cannot tell "the app refused" from "the person
 chose Cancel in the app's own alert". So a person who cancels five times in one session,
 even hours apart, gets Dekto's alert instead of the app's question on the sixth. Cancel
-is its first button and the one Escape answers, and after it the app is asked again.
+is the button Escape and Space answer, and after it the app is asked again.
+
+**No key quits by accident.** The alert can appear while the person is typing. So the
+keyboard focus starts on Cancel and no key is bound to Quit Anyway. GPUI's prompt puts the
+focus on Quit Anyway, where one space would throw the person's work away, so on macOS Dekto
+shows this alert itself ([alert](../gpui/components/alert.md#dektos-own-alert)).
 
 **Alert identities.** Resetting the gate while an alert is up, and opening another for
 the next session, would otherwise let the first alert's late outcome idle the gate. The

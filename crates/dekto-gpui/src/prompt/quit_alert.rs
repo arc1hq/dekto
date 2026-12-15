@@ -5,7 +5,10 @@
 //! and dropping it reports [`AlertOutcome::Ended`]. However the alert goes away, the gate
 //! hears of it exactly once.
 
-use super::{Controller, Showing, Spec};
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+
+use super::{Controller, Focus, Showing, Spec};
 use crate::quit_gate::{AlertOutcome, AlertReason};
 use dekto_core::QuitRequestId;
 use gpui::{App, PromptButton, PromptLevel, Task};
@@ -62,9 +65,10 @@ impl Reporter {
     }
 }
 
-/// What Dekto's alert says. Cancel comes first and is the cancel-style button, so Escape
-/// answers it and neither Escape nor Return is bound to Quit Anyway.
-fn spec(app_name: &str, reason: AlertReason) -> Spec {
+/// What Dekto's alert says. Cancel is the cancel-style button and the one the keyboard
+/// focus starts on, so Escape and Space answer it. It comes first, so Return, which the
+/// first button would have, is not bound to Quit Anyway.
+pub(crate) fn spec(app_name: &str, reason: AlertReason) -> Spec {
     let title = match reason {
         AlertReason::NotResponding => format!("“{app_name}” is not responding."),
         AlertReason::NotFinished => format!("“{app_name}” has not finished closing."),
@@ -78,11 +82,13 @@ fn spec(app_name: &str, reason: AlertReason) -> Spec {
             PromptButton::Cancel("Cancel".into()),
             PromptButton::Other("Quit Anyway".into()),
         ],
+        // It can come up while the person types: one space must not end the app.
+        focus: Focus::Cancel,
     }
 }
 
 /// What the platform's answer to [`spec`]'s buttons means for the gate.
-pub(super) fn outcome(answer: Option<usize>) -> AlertOutcome {
+pub(crate) fn outcome(answer: Option<usize>) -> AlertOutcome {
     match answer {
         Some(0) => AlertOutcome::Cancelled,
         Some(1) => AlertOutcome::QuitAnyway,
