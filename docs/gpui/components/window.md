@@ -685,8 +685,8 @@ of each live node a window beside the main one holds; the main window needs no e
 - **Transplants.** A node whose owner differs from its holder moved between windows
   (legal on the wire, never emitted by React). The old holder releases every node of the
   moved subtree it may have derived, as on destroy, and the new owner adopts the subtree
-  root before its slice applies (`Renderer::adopt_subtree`, through the list rows'
-  realisation path). Only the topmost moved node of a chain is walked, so a commit pays
+  root before its slice applies (`Renderer::adopt_subtrees`, through the list rows'
+  realisation path), after it unlinks what the commit moves below it. Only the topmost moved node of a chain is walked, so a commit pays
   each moved node once.
 - **Invariant 6.** A window root and its subtree never reach the main window's renderer,
   so no batch can reach its `unreachable!` for a created native root.
