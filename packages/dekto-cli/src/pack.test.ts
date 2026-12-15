@@ -37,18 +37,22 @@ function packed(name: string, files: readonly string[]) {
     .sort();
 }
 
-test("a packed CLI is its build, which holds the error screen's sources", () => {
+test("a packed CLI is its build, with the error screen's sources and the refresh runtime's licence", () => {
   expect(
     packed("dekto-cli", [
       "bin/dekto.mjs",
       "dist/main.js",
       "dist/error-screen/index.tsx",
+      "dist/refresh-runtime/runtime.js",
+      "dist/refresh-runtime/LICENSE-react-refresh",
       "src/main.ts",
       "src/error-screen/index.tsx",
     ]),
   ).toEqual([
     "-rw-r--r-- dist/error-screen/index.tsx",
     "-rw-r--r-- dist/main.js",
+    "-rw-r--r-- dist/refresh-runtime/LICENSE-react-refresh",
+    "-rw-r--r-- dist/refresh-runtime/runtime.js",
     "-rw-r--r-- package.json",
     "-rwxr-xr-x bin/dekto.mjs",
   ]);

@@ -19,6 +19,9 @@
     "esbuild": "0.28.2",
     "oxc-transform": "0.161.0"
   },
+  "devDependencies": {
+    "react-refresh": "0.19.0"
+  },
   "optionalDependencies": {
     "dekto-runner-darwin-arm64": "workspace:*"
   },
