@@ -41,6 +41,26 @@ export function dektoFiles(needs?: object): Record<string, string> {
   };
 }
 
+/** Links packages into the app by name, from directories relative to it. */
+function linkPackages(
+  app: string,
+  links: Readonly<Record<string, string>>,
+): void {
+  for (const [name, directory] of Object.entries(links)) {
+    mkdirSync(join(app, "node_modules"), { recursive: true });
+    symlinkSync(resolve(app, directory), join(app, "node_modules", name));
+  }
+}
+
+/** Links this repository's `dekto` and its `react` into the app. */
+export function linkDekto(app: string): void {
+  const linked = ["dekto", "react"].map((name) => [
+    name,
+    realpathSync(join(COUNTER, name)),
+  ]);
+  linkPackages(app, Object.fromEntries(linked));
+}
+
 /** The CLI as an installed package, built from the sources as they are now. */
 export interface InstalledCli {
   /** The executable `node_modules/.bin/dekto` would link to. */
@@ -50,23 +70,34 @@ export interface InstalledCli {
   remove(): void;
 }
 
-/** Builds and installs the CLI into a fresh temporary directory. */
-export async function installCli(): Promise<InstalledCli> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "dekto-cli-")));
+/**
+ * Builds and installs the CLI into a fresh temporary directory, with the packages it depends on
+ * but for those in `without`.
+ */
+export async function installCli({
+  without = [],
+}: {
+  readonly without?: readonly string[];
+} = {}): Promise<InstalledCli> {
+  const temporary = realpathSync(mkdtempSync(join(tmpdir(), "dekto-cli-")));
+  // esbuild takes a path with a `*` for a pattern.
+  const root = join(temporary, "installed *");
   const installed = join(root, "node_modules/dekto-cli");
   mkdirSync(installed, { recursive: true });
   cpSync(join(PACKAGE, "package.json"), join(installed, "package.json"));
   cpSync(join(PACKAGE, "bin"), join(installed, "bin"), { recursive: true });
   await buildCli(join(installed, "dist"));
-  for (const dependency of ["esbuild", "oxc-transform"])
+  for (const dependency of ["esbuild", "oxc-transform"]) {
+    if (without.includes(dependency)) continue;
     symlinkSync(
       realpathSync(join(PACKAGE, "node_modules", dependency)),
       join(root, "node_modules", dependency),
     );
+  }
   return {
     bin: join(installed, "bin/dekto.mjs"),
     fakeRunner: writeFakeRunner(root),
-    remove: () => rmSync(root, { recursive: true, force: true }),
+    remove: () => rmSync(temporary, { recursive: true, force: true }),
   };
 }
 
@@ -90,9 +121,16 @@ export interface DevRunOptions {
   readonly runner?: string;
   /** Links this repository's `dekto` and its `react` into the app. */
   readonly dekto?: boolean;
+  /** The CLI takes its stdin, still a pipe, for a terminal, so {@link DevRun.type} presses keys. */
+  readonly interactive?: boolean;
   /** Packages to link into the app, by name; their directories are relative to the app. */
   readonly links?: Readonly<Record<string, string>>;
 }
+
+/** Has a Node process take its stdin for a terminal. */
+const TERMINAL = `--import=data:text/javascript,${encodeURIComponent(
+  'Object.defineProperty(process.stdin, "isTTY", { value: true });',
+)}`;
 
 /** An app of this repository, whose dependencies a run can link. */
 const COUNTER = fileURLToPath(
@@ -153,21 +191,15 @@ export class DevRun {
     options: DevRunOptions,
   ): Promise<DevRun> {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "dekto-run-")));
-    // Characters that mean something to a shell, a regular expression or a URL.
-    const app = options.beside?.app ?? join(root, "my app (1)+[%20]");
+    // Characters that mean something to a shell, a regular expression, a URL or a pattern.
+    const app = options.beside?.app ?? join(root, "my *app (1)+[%20]");
     const files = { "package.json": "{}", ...options.files };
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(app, path)), { recursive: true });
       writeFileSync(join(app, path), text);
     }
-    const links = { ...options.links };
-    if (options.dekto === true)
-      for (const name of ["dekto", "react"])
-        links[name] = realpathSync(join(COUNTER, name));
-    for (const [name, directory] of Object.entries(links)) {
-      mkdirSync(join(app, "node_modules"), { recursive: true });
-      symlinkSync(resolve(app, directory), join(app, "node_modules", name));
-    }
+    if (options.dekto === true) linkDekto(app);
+    linkPackages(app, options.links ?? {});
     const socketPath = join(root, "runner.sock");
     const server = createServer();
     await new Promise<void>((resolve) => server.listen(socketPath, resolve));
@@ -183,6 +215,7 @@ export class DevRun {
           NODE_PATH: "",
           [SOCKET_VARIABLE]: socketPath,
           [MODE_VARIABLE]: options.manual === true ? "manual" : "",
+          ...(options.interactive === true ? { NODE_OPTIONS: TERMINAL } : {}),
         },
         stdio: ["pipe", "pipe", "pipe"],
         // Its own process group, so a test can signal the group as a terminal does.
@@ -247,7 +280,7 @@ export class DevRun {
     process.kill(group ? -this.pid : this.pid, signal);
   }
 
-  /** Writes to the CLI's stdin, which is a pipe. */
+  /** Writes to the CLI's stdin, which is a pipe: see {@link DevRunOptions.interactive}. */
   type(text: string): void {
     this.#cli.stdin?.write(text);
   }

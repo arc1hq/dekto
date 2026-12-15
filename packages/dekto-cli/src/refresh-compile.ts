@@ -1,17 +1,9 @@
 import { hash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import {
-  basename,
-  dirname,
-  extname,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { type BuildOptions, build, type Plugin, transform } from "esbuild";
 import type { transformSync } from "oxc-transform";
-import { bundleOptions, hostPlugins } from "./bundler.js";
+import { bundleOptions, entryPointFrom, hostPlugins } from "./bundler.js";
 import { errorMessage } from "./fs-errors.js";
 import { composeMaps, type PlainSourceMap } from "./source-map-compose.js";
 
@@ -255,12 +247,8 @@ export class RefreshCompiler {
     return outputs;
   }
 
-  /**
-   * esbuild takes an entry point with a `*` for a pattern and has no way to escape one. Named
-   * from the app's directory, a file is free of those in the directories above.
-   */
   #entryPoint(path: string): string {
-    const entry = `./${relative(this.#options.app, path)}`;
+    const entry = entryPointFrom(this.#options.app, path);
     if (entry.includes("*"))
       throw new RefreshCompileError(
         `esbuild cannot compile ${path} by itself, because its path has a *`,

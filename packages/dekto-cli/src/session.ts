@@ -397,6 +397,14 @@ export function advance(state: SessionState, input: SessionInput): Step {
   }
 }
 
+/**
+ * The number of the build whose full script the app was loaded with, or will have been once the
+ * runner has answered. `null` if that is another script, or none. A patch is made for it.
+ */
+export function baseOf({ unanswered, running }: SessionState): number | null {
+  return (unanswered.at(-1) ?? running)?.base ?? null;
+}
+
 function buildSucceeded(
   state: SessionState,
   input: Extract<SessionInput, { type: "build_succeeded" }>,

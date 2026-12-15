@@ -5,11 +5,12 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
-  dektoFiles,
   type InstalledCli,
   installCli,
+  linkDekto,
 } from "./dev-run.test-helper.js";
 import { recordOxcLoads } from "./oxc-loads.test-helper.js";
+import { filesNaming, REFRESH_GLOBAL } from "./refresh-globals.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 
@@ -40,13 +41,14 @@ function run(script: string, args: readonly string[], cwd: string) {
   return { status, stdout, stderr, loads: oxc.loads() };
 }
 
-test("build and publish never load oxc-transform", () => {
+test("build and publish never load oxc-transform, and nothing of Fast Refresh is in what they make", () => {
   const cwd = realpathSync(temporaryDirectory());
   writeFiles(cwd, {
     "package.json": JSON.stringify({ dekto: { app: "com.example.notes" } }),
-    "src/index.tsx": 'import "dekto";\nexport const App = () => null;\n',
-    ...dektoFiles(),
+    "src/index.tsx":
+      'import { render, Text } from "dekto";\nrender(<Text>packaged</Text>);\n',
   });
+  linkDekto(cwd);
   for (const args of [
     ["keygen", "--out", "key.pem"],
     ["build", "--sequence", "1", "--out", "update"],
@@ -56,6 +58,11 @@ test("build and publish never load oxc-transform", () => {
       args[0],
       { status: 0, stdout: expect.any(String), stderr: "", loads: [] },
     ]);
+  for (const directory of ["update", "updates"])
+    expect(filesNaming(REFRESH_GLOBAL, join(cwd, directory))).toEqual([]);
+  // The text of the app is found there, so it is not packed.
+  for (const directory of ["update", "updates"])
+    expect(filesNaming(/packaged/, join(cwd, directory))).not.toEqual([]);
 });
 
 test("the compiler's module loads oxc-transform when asked, and not by being imported", async () => {

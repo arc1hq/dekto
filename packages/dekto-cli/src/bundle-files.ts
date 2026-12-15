@@ -158,6 +158,13 @@ export class BundleFiles {
       if (!live.has(path)) this.remove(path);
   }
 
+  /** Writes the script that a refresh is settled with and returns its path. */
+  writeSettle(script: string): string {
+    const path = join(this.directory, "settle.js");
+    writeFileSync(path, script);
+    return path;
+  }
+
   /** Writes the bundle of error screen number `screen` and returns its path. */
   writeScreen(screen: number, script: Uint8Array): string {
     const path = join(this.directory, `error.${screen}.js`);

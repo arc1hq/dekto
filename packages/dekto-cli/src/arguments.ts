@@ -6,7 +6,7 @@ import { isBundleVersion, VERSION_RULE } from "./macos-bundle.js";
 export const HELP = `Usage: dekto <command> [options]
 
 Commands
-  dev [entry]           run the app and reload it on every save
+  dev [entry]           run the app and bring every save to it
   build [entry]         write a production update package
   keygen                make a key pair for signing updates
   publish <package>     sign a package into an update source
@@ -20,7 +20,8 @@ Run dekto <command> --help for its options.`;
 /** What `dekto dev --help` prints. */
 export const DEV_HELP = `Usage: dekto dev [entry] [options]
 
-Bundles the app, opens it in a window and reloads it on every save.
+Bundles the app, opens it in a window and brings every save to it: Fast
+Refresh keeps its state, and where that is not safe the app is reloaded.
 
   entry                 module to start from (default: "dekto".entry in
                         package.json, else src/index.tsx)

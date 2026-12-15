@@ -12,6 +12,12 @@ const SOURCES = fileURLToPath(new URL("./error-screen/", import.meta.url));
 /** The module that holds the data of the failure to show. */
 const DATA_MODULE = "dekto:error";
 
+/**
+ * The entry point, which the plugin finds. By its path esbuild would take it for a pattern if
+ * the CLI is in a directory with a `*` in its name.
+ */
+const SCREEN = "dekto:screen";
+
 const NO_DATA: ScreenData = { problems: [], omitted: 0 };
 
 /**
@@ -63,7 +69,7 @@ export class ErrorScreen {
 
   #start(): Promise<BuildContext> {
     const options = bundleOptions({
-      entry: join(SOURCES, "index.tsx"),
+      entry: SCREEN,
       outfile: join(SOURCES, "error.js"),
       // Only a development build reports a failure of the screen itself.
       production: false,
@@ -82,6 +88,9 @@ export class ErrorScreen {
     return {
       name: "dekto-error-screen",
       setup: (builder) => {
+        builder.onResolve({ filter: /^dekto:screen$/ }, () => ({
+          path: join(SOURCES, "index.tsx"),
+        }));
         builder.onResolve({ filter: /^dekto:error$/ }, () => ({
           path: DATA_MODULE,
           namespace: DATA_MODULE,

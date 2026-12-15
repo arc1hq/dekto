@@ -4,12 +4,13 @@ import {
   type BuildFailure,
   type BuildResult,
   context,
+  type Metafile,
   type OutputFile,
 } from "esbuild";
 import type { AppSources } from "./app-sources.js";
 import { listAssets } from "./assets.js";
 import type { BundleFiles } from "./bundle-files.js";
-import { bundleOptions } from "./bundler.js";
+import { bundleOptions, entryPointFrom } from "./bundler.js";
 import type { DevSettings } from "./config.js";
 import { fontWarnings } from "./fonts.js";
 import { errorMessage } from "./fs-errors.js";
@@ -19,24 +20,43 @@ import {
   mapBuildMessage,
 } from "./mapped-error.js";
 import { Rebuilds } from "./rebuilds.js";
+import { type LoadedRefresh, sentence } from "./refresh-builds.js";
+import { RefreshCompileError } from "./refresh-compile.js";
 import type { SessionInput } from "./session.js";
+
+/** What {@link watchBuilds} builds, and who hears of it. */
+export interface WatchOptions {
+  readonly settings: Pick<DevSettings, "app" | "entry">;
+  readonly files: BundleFiles;
+  readonly sources: AppSources;
+  /** `null` with Fast Refresh turned off: every build is a bundle, and nothing more is said. */
+  readonly refresh: LoadedRefresh | null;
+  /**
+   * The number of the build whose full script the app runs when a build is reported, if it
+   * runs one (`baseOf`).
+   */
+  readonly base: () => number | null;
+  readonly report: (input: SessionInput) => void;
+}
 
 /**
  * Builds the app's development bundle now and after every change to a source or asset file,
  * and reports each build. The returned function stops that; no bundle is written after it
  * is called.
  */
-export async function watchBuilds(
-  settings: DevSettings,
-  files: BundleFiles,
-  sources: AppSources,
-  report: (input: SessionInput) => void,
-): Promise<() => Promise<void>> {
+export async function watchBuilds({
+  settings,
+  files,
+  sources,
+  refresh,
+  base,
+  report,
+}: WatchOptions): Promise<() => Promise<void>> {
   let build = 0;
   let stopped = false;
   let read: string[] = [];
   const options = bundleOptions({
-    entry: settings.entry,
+    entry: entryPointFrom(settings.app, settings.entry),
     outfile: join(files.directory, "app.js"),
     production: false,
     write: false,
@@ -45,6 +65,7 @@ export async function watchBuilds(
     ...options,
     absWorkingDir: settings.app,
     logLevel: "silent",
+    metafile: refresh !== null,
     plugins: [
       {
         name: "dekto-read",
@@ -59,18 +80,47 @@ export async function watchBuilds(
       ...options.plugins,
     ],
   });
+  const make = async (isRetry = false): Promise<Made> => {
+    read = [];
+    const result: Built = await bundles.rebuild().catch(failedBuild);
+    const { errors, metafile, outputFiles } = result;
+    const script = outputFiles?.find(({ path }) => path.endsWith(".js"));
+    const map = outputFiles?.find(({ path }) => path.endsWith(".map"));
+    if (errors.length > 0 || script === undefined || map === undefined)
+      return { result, write: null };
+    const writeBundle = () => files.write(build, script.contents, map.text);
+    if (refresh === null)
+      return { result, write: () => ({ bundle: writeBundle() }) };
+    const withoutRefresh = (unavailable: string): Made => ({
+      result,
+      write: () => ({ bundle: writeBundle(), refresh: { unavailable } }),
+    });
+    if ("unavailable" in refresh) return withoutRefresh(refresh.unavailable);
+    if (metafile === undefined) throw new Error("the build has no metafile");
+    try {
+      const linked = await refresh.link({
+        build,
+        metafile,
+        script: script.contents,
+      });
+      return { result, write: () => refresh.write(linked, files, base()) };
+    } catch (error) {
+      // The files have changed since the bundle was built, so it is out of date already. Made
+      // again, it says what is wrong with them now, if anything is.
+      if (!isRetry && !(error instanceof RefreshCompileError))
+        return make(true);
+      return withoutRefresh(sentence(errorMessage(error)));
+    }
+  };
   const buildOnce = async () => {
     build += 1;
-    read = [];
     report({ type: "build_started", build });
     const startedAt = performance.now();
-    const result = await bundles.rebuild().catch(failedBuild);
+    const made = await make();
     const milliseconds = performance.now() - startedAt;
     if (!stopped)
-      report(
-        buildReport(settings, files, sources, { result, build, milliseconds }),
-      );
-    return { read, succeeded: result.errors.length === 0 };
+      report(buildReport(settings.app, sources, { made, build, milliseconds }));
+    return { read, succeeded: made.result.errors.length === 0 };
   };
   const rebuilds = new Rebuilds({
     app: settings.app,
@@ -88,7 +138,21 @@ export async function watchBuilds(
 /** The result of one build, as far as it is used. */
 type Built = Pick<BuildResult, "errors" | "warnings"> & {
   readonly outputFiles?: readonly OutputFile[] | undefined;
+  readonly metafile?: Metafile | undefined;
 };
+
+/** A build that has ended. */
+interface Made {
+  readonly result: Built;
+  /** Writes what the app is loaded with, or refreshed. `null` if the build failed. */
+  readonly write: (() => Written) | null;
+}
+
+/** What was written of a build, as `build_succeeded` names it. */
+type Written = Pick<
+  Extract<SessionInput, { readonly type: "build_succeeded" }>,
+  "bundle" | "refresh"
+>;
 
 /** What there is of a build that esbuild gave up on. */
 function failedBuild(error: unknown): Built {
@@ -111,16 +175,16 @@ export function isBuildFailure(error: unknown): error is BuildFailure {
 }
 
 function buildReport(
-  settings: DevSettings,
-  files: BundleFiles,
+  app: string,
   sources: AppSources,
   finished: {
-    readonly result: Built;
+    readonly made: Made;
     readonly build: number;
     readonly milliseconds: number;
   },
 ): SessionInput {
-  const { result, build, milliseconds } = finished;
+  const { made, build, milliseconds } = finished;
+  const { result, write } = made;
   const errors = result.errors.map((message) =>
     mapBuildMessage(message, "build", sources),
   );
@@ -132,22 +196,19 @@ function buildReport(
     build,
     errors: all,
   });
-  const script = result.outputFiles?.find(({ path }) => path.endsWith(".js"));
-  const map = result.outputFiles?.find(({ path }) => path.endsWith(".map"));
-  if (errors.length > 0 || script === undefined || map === undefined)
-    return failed([...errors, ...warnings]);
-  let bundle: string;
+  if (write === null) return failed([...errors, ...warnings]);
+  let written: Written;
   try {
-    bundle = files.write(build, script.contents, map.text);
+    written = write();
   } catch (error) {
     const reason = errorMessage(error);
     return failed([buildFailure(`cannot write the bundle: ${reason}`)]);
   }
-  const assets = listAssets(settings.app)?.directory ?? null;
+  const assets = listAssets(app)?.directory ?? null;
   return {
     type: "build_succeeded",
     build,
-    bundle,
+    ...written,
     assets,
     milliseconds,
     // The runner skips a bad font with a warning, so it never fails a dev build.

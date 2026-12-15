@@ -18,10 +18,12 @@ import {
   moduleTypesPath,
 } from "./module-types-file.js";
 import { askVersions, checkMenuBarApp, runProgram } from "./package.js";
+import { loadRefreshBuilds } from "./refresh-builds.js";
 import { startRunner } from "./runner-process.js";
 import { screenData } from "./screen-data.js";
 import {
   advance,
+  baseOf,
   type EndSignal,
   initialState,
   type Problem,
@@ -39,7 +41,8 @@ const END_SIGNALS: readonly EndSignal[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /**
  * Runs the app until its window closes or the command is ended, and resolves to the exit
- * code. By then everything it started is stopped and every bundle it wrote is removed.
+ * code. A save refreshes the running app or loads it again, as `session.ts` decides. At the
+ * end everything it started is stopped and every bundle it wrote is removed.
  * With `"dekto".native`, the app's module types are written first
  * ({@link moduleTypesOnStart}); a refusal there throws before anything else is done. With
  * `"dekto".menuBarApp`, the runner is asked whether it knows the mode and refused when it
@@ -78,6 +81,7 @@ export async function dev(
   const errorStyle = styleFor(usesColor(stderr, stdout, process.env));
   const finished = Promise.withResolvers<number>();
   let grace: NodeJS.Timeout | undefined;
+  let refreshTimer: NodeJS.Timeout | undefined;
   let state = initialState({
     entry: relative(settings.app, settings.entry),
     runnerPath,
@@ -133,6 +137,19 @@ export async function dev(
       case "remove":
         files.remove(output.bundle);
         break;
+      case "patch_counts":
+        files.patchCounts(output.bundle);
+        break;
+      case "start_refresh_timer": {
+        const { refresh, milliseconds } = output;
+        // No answer stops it: after `refresh_failed` it can be the only thing still to come.
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(
+          () => dispatch({ type: "refresh_expired", refresh }),
+          milliseconds,
+        );
+        break;
+      }
       case "stop_runner":
         runner.closeInput();
         grace = setTimeout(
@@ -192,7 +209,17 @@ export async function dev(
   );
   if (interactive) stdout.write("Press r to reload, q to quit.\n");
   try {
-    const stopBuilds = await watchBuilds(settings, files, sources, dispatch);
+    const stopBuilds = await watchBuilds({
+      settings,
+      files,
+      sources,
+      refresh:
+        settings.fastRefresh === false
+          ? null
+          : await loadRefreshBuilds(settings.app, dekto?.directory ?? null),
+      base: () => baseOf(state),
+      report: dispatch,
+    });
     try {
       return await finished.promise;
     } finally {
@@ -200,6 +227,7 @@ export async function dev(
     }
   } finally {
     clearTimeout(grace);
+    clearTimeout(refreshTimer);
     runner.kill();
     stopKeys();
     for (const { signal, listener } of signalListeners)

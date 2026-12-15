@@ -1,4 +1,5 @@
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -95,6 +96,17 @@ test("builds a minified production bundle and the assets into a package, the map
   });
   expect(manifest.files.map(({ path }) => path)).toEqual(["assets/logo.png"]);
   expect(publish(out, testSigningKey(), join(root, "source")).sequence).toBe(7);
+});
+
+test("a directory above the app with a * in its name changes nothing", async () => {
+  const bundleAt = async (root: string) => {
+    expect(await buildApp(root)).toMatchObject({ type: "built" });
+    return readFileSync(join(root, "dist/update/bundle.js"), "utf8");
+  };
+  const plain = app();
+  const starred = join(realpathSync(temporaryDirectory()), "a *b/app");
+  cpSync(plain, starred, { recursive: true });
+  expect(await bundleAt(starred)).toBe(await bundleAt(plain));
 });
 
 test("an app without an id is refused before anything is bundled", async () => {

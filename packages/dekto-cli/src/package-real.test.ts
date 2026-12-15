@@ -20,6 +20,7 @@ import {
 import { recordOxcLoads } from "./oxc-loads.test-helper.js";
 import { MAX_ZIP_DIRECTORY_BYTES, runProgram, zip } from "./package.js";
 import { png } from "./png.test-helper.js";
+import { filesNaming, REFRESH_GLOBAL } from "./refresh-globals.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 import { zipEntryNames, zipHasEntry } from "./zip-entries.js";
@@ -129,6 +130,10 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
   });
   // A name with a space and a character outside ASCII, as the name rule allows.
   const app = join(cwd, "dist/Field Notes ✎.app");
+  expect(filesNaming(REFRESH_GLOBAL, app)).toEqual([]);
+  expect(filesNaming(/globalThis\.packaged/, app)).toEqual([
+    "Contents/Resources/dekto/package/bundle.js",
+  ]);
   // codesign exits with 0 only if the signature and the sealed resources verify.
   execFileSync("codesign", ["--verify", "--strict", app], { stdio: "pipe" });
   const details = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });

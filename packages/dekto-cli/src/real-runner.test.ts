@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -14,7 +14,12 @@ import type { ScreenSourceLine } from "./error-screen/data.js";
 import { fitExcerpt } from "./error-screen/excerpt-fit.js";
 import { ErrorScreen } from "./error-screen.js";
 import type { MappedError } from "./mapped-error.js";
-import { missing, RUNNER, runScripts } from "./real-runner.test-helper.js";
+import {
+  loudRunner,
+  missing,
+  RUNNER,
+  runScripts,
+} from "./real-runner.test-helper.js";
 import { startRunner } from "./runner-process.js";
 import { screenData } from "./screen-data.js";
 import type { SessionInput } from "./session.js";
@@ -33,14 +38,6 @@ beforeAll(async () => {
 
 afterAll(() => cli.remove());
 
-/** The real runner, whose lines also go to the CLI's stderr as they are. */
-function loudRunner(): string {
-  const path = join(temporaryDirectory(), "runner");
-  writeFileSync(path, `#!/bin/sh\n"${RUNNER}" "$@" | tee /dev/stderr\n`);
-  chmodSync(path, 0o755);
-  return path;
-}
-
 test("the error screen is drawn by the real runner until the app is fixed", async ({
   skip,
 }) => {
@@ -54,6 +51,8 @@ render(<View><Row /></View>);
 `;
   const run = await DevRun.start(cli, {
     files: { [ENTRY]: app("return <Text>one</Text>;") },
+    // Every bundle is loaded, so each has a session of its own.
+    args: ["--no-fast-refresh"],
     runner: loudRunner(),
     dekto: true,
   });
@@ -285,7 +284,7 @@ test("dekto dev drives the real runner", async ({ skip }) => {
       [ENTRY]: 'console.log("first", process.env.NODE_ENV);',
       ...dektoFiles(),
     },
-    args: ["--title", "Real", "--width", "320"],
+    args: ["--no-fast-refresh", "--title", "Real", "--width", "320"],
     runner: RUNNER,
   });
   onTestFinished(() => run.dispose());

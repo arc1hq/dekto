@@ -1,8 +1,9 @@
 # `dekto dev`
 
-`dekto dev` runs an app from its sources and loads it again after every save, in the same
-window. It is for macOS on Apple silicon. This file is what it does for a developer and the
-contract between the command and the runner it starts.
+`dekto dev` runs an app from its sources and brings every save to it while it runs: React keeps
+its state ([Fast Refresh](#fast-refresh)), and where that is not safe the app is loaded again
+in the same window. It is for macOS on Apple silicon. This file is what it does for a developer
+and the contract between the command and the runner it starts.
 
 ## Run it
 
@@ -66,7 +67,7 @@ package.json holds it under `"dekto"`; every key is optional:
 | `minWidth`, `minHeight` | Points, above 0: the smallest the window can be made, at most `width` and `height` (the runner opens 640 × 480 when they are not set). Packaging one needs a runner that reads it ([packaging.md](packaging.md#launchjson-format-1))                                                                                                                                                                                                                                       |
 | `titlebar`              | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `menuBarApp`            | `true` or `false`: whether the app runs from the menu bar only ([host-apis.md](host-apis.md#menu-bar-apps)). No option of the command changes it. `dekto dev` passes `--menu-bar-app`; packaging needs a runner that reads the key ([packaging.md](packaging.md#what-it-reads))                                                                                                                                                                                            |
-| `fastRefresh`           | `true` or `false`: whether the command may refresh the running app, which keeps its state, instead of loading it again ([HOT-1](decisions/HOT-1.md)). It does not refresh yet: every save loads the app again, with either value                                                                                                                                                                                                                                           |
+| `fastRefresh`           | `true` or `false`: whether the command may refresh the running app, which keeps its state, instead of loading it again ([HOT-1](decisions/HOT-1.md)). Default `true` ([Fast Refresh](#fast-refresh))                                                                                                                                                                                                                                                                       |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is
@@ -135,8 +136,8 @@ While builds fail any file of the app may hold the fix and starts one, except be
 directories whose name starts with a dot.
 
 There is one build at a time. Changes during a build that it can have missed become one more
-build after it, and builds that finish while the runner is busy become one load of the
-newest.
+build after it, and builds that finish while the runner is busy become one load or refresh, to
+the newest.
 
 Changes are heard from the system (FSEvents), not polled for. Changes to a package.json or a
 tsconfig.json outside the app's directory are not followed, nor is a new file that would win
@@ -147,6 +148,123 @@ So may the command itself, in the moment a build starts or stops reading a direc
 the app: a save then of a file that no build read, while builds fail, starts nothing until the
 next save. Saves of the files a build read, of assets and of the configuration are never lost
 that way.
+
+## Fast Refresh
+
+A save sends the changed modules to the app that runs and not a new bundle. They run again in
+its JavaScript engine, and React puts the new components in the place of the old ones. It is on
+by default, for every file of the app and of a linked package. Why it is built this way is in
+[HOT-1](decisions/HOT-1.md).
+
+### What is kept and what runs again
+
+| Kept                                                                                                       | Runs again                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useState`, `useReducer` and `useRef` of every component whose hooks are the same                          | The changed modules, from their first line                                                                                                                      |
+| Everything of the components that did not change: focus, scroll offsets, the text and selection of a field | The modules that use a changed one, up to those that export only components, or to the entry                                                                    |
+| Open windows, popovers and sheets whose component is still rendered                                        | The render of each component of those modules, and its `useEffect`, `useLayoutEffect`, `useMemo` and `useCallback`, whatever their dependencies: clean-up first |
+| All modules that are in neither list, with their variables                                                 |                                                                                                                                                                 |
+
+- A component whose hooks changed is mounted again and starts with fresh state: another hook, one
+  more, another order, another initial value of a `useState`, or a change in a hook of the app
+  that it calls. The terminal says "Refreshed …" then too. So does a class component, always.
+- A module that exports only components is where a change ends. Save `theme.ts` and the
+  components that use it run again; save `button.tsx` and only its own do. Keep constants and
+  functions that others use out of a component's file, or its users run too.
+- Only what a module exports itself is looked at. `export const Card = { Header, Body }` exports
+  an object and not components, so the users of that module run again.
+- A component without a name that a file exports by default keeps its state, but its users run
+  again. With a name, or in `memo(…)`, they do not.
+
+### What the terminal says
+
+- `Refreshed src/app.tsx.`, or `Refreshed src/theme.ts and 12 modules that use it.` It is
+  printed once the new code has run and React has drawn it without an error.
+- `Nothing to refresh: the app runs this code.` after a save that changed no text, or one that
+  took back an edit that did not build.
+- `Reloaded src/index.tsx: <reason>.` when the app was loaded whole, with fresh state.
+- `The build failed. The app keeps running; waiting for a fix.` The errors are above it. The app
+  stays as it was, without an error screen, and the fix refreshes it.
+- `Fast Refresh is off, so every save reloads the app: <why>.`, once for each reason.
+
+### When the app is loaded again
+
+Whenever a refresh could leave the app in a state that its code never makes:
+
+| Reason in the terminal                                                       | What to know                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<module> no longer exports only components`                                 | Only the save that adds the other export; the next ones refresh                                                                                                                                                                                          |
+| `<module> asks for a reload`                                                 | It has a [`@refresh reload` comment](#comments-that-ask-for-more)                                                                                                                                                                                        |
+| `<module> is not part of the app`                                            | A change in `node_modules` or in `dekto`                                                                                                                                                                                                                 |
+| `<file> changed`                                                             | An asset, or the package.json or tsconfig.json of the app or of a linked package, also a file such a tsconfig.json extends. One outside the app's directory counts with the next save. The first import from another linked package is such a change too |
+| `it was not running`, `it had failed`                                        | The error screen was up: after an error at run time the state cannot be trusted                                                                                                                                                                          |
+| `it was still starting`, `it was loaded again during the build`              | A save, or `r`, that came before the load was done                                                                                                                                                                                                       |
+| `what was running could not be refreshed`                                    | The build before this one could only run as a bundle                                                                                                                                                                                                     |
+| `it did not answer within 2 seconds`                                         | The new code ran for too long ([Limits](#limits))                                                                                                                                                                                                        |
+| `after many refreshes, to free memory`                                       | React keeps the old components of a session ([Limits](#limits))                                                                                                                                                                                          |
+| `the refresh did not run (…)` and two that say the answer was not understood | Not expected; please report it                                                                                                                                                                                                                           |
+
+`r` loads the newest build at any time and gives no reason. Use it when an app looks stale: a
+module that did not run again may still hold what it computed from the old code.
+
+An app that uses something only a whole bundle can have runs as its bundle, and every save loads
+it again: a `data:` URL import, a file imported as another type than its name says, or a file
+that both imports and requires a package which has a different file for each. The "Fast Refresh is
+off" line names the file.
+
+### Comments that ask for more
+
+`// @refresh reset` in a file mounts its components again at every change of it.
+`// @refresh reload` loads the app again at every change of it. Either starts its own line, in a `//` comment
+or in a block comment, and only those words matter. If a file has both, `reload` wins.
+
+### Code outside components
+
+The first lines of a module run again with it, so what they started before has to end. These
+end by themselves, also if the edit took them out: `setTimeout` and `setInterval`, and the
+listeners of `Appearance`, `Dimensions`, `Notifications`, `Updates` and of each module that
+`NativeModules.get` returns.
+
+Not undone: a `WebSocket`, a running `fetch`, `AbortSignal.timeout`, `setImmediate`, listeners of
+an `EventTarget`, subscribers of a store, what a module puts on `globalThis`, and whatever a
+promise callback or a handler started. Start those in an effect, which has a clean-up, or put
+`// @refresh reload` in the file.
+
+A timer belongs to the module that is running when it starts, also if a function of another
+module starts it. If `clock.ts` starts one shared interval for its first subscriber, and `app.tsx`
+subscribes outside a component, a save of `app.tsx` stops that interval and `clock.ts` believes
+that it still runs. Subscribe in an effect, or start the interval at the top level of `clock.ts`.
+
+A changed module that only a later `import()` asks for loses its timers and listeners at the
+save and gets them when it runs next.
+
+### What can still fail after "Refreshed …"
+
+An error that the new code puts off further, with a timer say, and a batch that the window
+refuses, such as a tree deeper than 256. Each is shown as any failure is, with the error screen.
+
+### What differs from production
+
+There are two differences beside those of every [development bundle](#while-it-runs):
+
+1. Nothing is left out: a module runs even if nobody uses what it exports, where a production
+   bundle can drop it.
+2. Modules run when they are first required, as CommonJS modules do, and not one after the other
+   in one script. In a cycle of imports a module can see less, or more, of another one.
+
+Little of that can be seen. `import()` of an ES module gives a new object each time, with the
+same exports, so compare the exports. `export * from` in a cycle of imports has the names that
+the other module had exported by then. A JSON file that is imported both with and without
+`with { type: "json" }` is one object, and two in a bundle. The engine has two more globals,
+`__dektoHot` and, for a moment after each save, `__dektoSettling`. `dekto build`,
+`dekto publish` and `dekto package` have none of this.
+
+### Turning it off
+
+`dekto dev --no-fast-refresh`, or `"fastRefresh": false` in package.json. Every save then loads
+the app again as a bundle, which is closest to production, and a build error is shown on the
+error screen. If `oxc-transform` is not installed, because optional dependencies were skipped,
+the command says "Fast Refresh is off …" once and does the same.
 
 ## What a reload keeps
 
@@ -198,14 +316,18 @@ In the terminal:
   those of the files on disk, except columns on the five reconciler lines that Dekto's
   patch rewrites ([RECONCILER-PATCH](decisions/RECONCILER-PATCH.md)); their excerpts show
   the patched code that ran.
+- After a refresh a stack can lead through several scripts. Each place and each excerpt is of the
+  text that ran, also if the file is another by now. A frame of Fast Refresh itself is left out
+  like those of React, and is called `Fast Refresh` if there is nothing else to show.
 - Stacks in console text are mapped in place.
 
-The error screen replaces the app when a build fails, the first one too, when a session
-fails (its first uncaught exception, or its stop) and when it reports an unhandled
-rejection, which does not fail it. In a [menu-bar-only app](host-apis.md#menu-bar-apps) the
-error screen does not show the main window when that is hidden, so look at the terminal. It
-removes the app's menu bar icons, and the icon Dekto shows in their place has "Open _App_",
-which shows the window with the error screen.
+The error screen replaces the app when a session fails (its first uncaught exception, or its
+stop), when it reports an unhandled rejection, which does not fail it, and when a build fails,
+the first one too. An app that [Fast Refresh](#fast-refresh) can bring the fix to is not
+replaced for a build that fails: it stays as it is, and the errors are in the terminal. In a
+[menu-bar-only app](host-apis.md#menu-bar-apps) the error screen does not show the main window
+when that is hidden, so look at the terminal. It removes the app's menu bar icons, and the icon
+Dekto shows in their place has "Open _App_", which shows the window with the error screen.
 
 A good build, or `r`, loads the app again. While a build fails `r` loads the last version that
 worked. These are never an error screen:
@@ -233,7 +355,7 @@ dekto dev (Node)                          dekto-runner --dev (Rust)
   esbuild, in its own process               main thread      GPUI, the window, the node tree
   watches, builds, maps errors              one JS thread    per session; each has its engine
   decides what is loaded                    dekto-input      reads and checks stdin's lines
-        |  stdin: load, quit                dekto-load       reads bundles, the newest load only
+        |  stdin: load, refresh, quit       dekto-load       reads bundles, the newest load only
         +---------------------------->      dekto-output     writes stdout's lines
         <----------------------------+      one helper       per replaced session: joins its JS
            stdout: what sessions did                         thread, so the main thread never waits
@@ -247,9 +369,13 @@ sessions is in [host.md](host.md#sessions-in-the-runner), the window's in
 [window.md](gpui/components/window.md#session-replacement).
 
 Bundles are `<app>/node_modules/.cache/dekto/dev/run-<pid>/app.<build>.js` and
-`error.<screen>.js`. Their source maps stay in memory. A file is removed when the runner will
-not read it again, the directory at the end, and the directories of processes that are gone at
-the next start. Two runs of one app do not disturb each other.
+`error.<screen>.js`. Their source maps stay in memory. With Fast Refresh `app.<build>.js` is
+the full script of a build, `patch.<build>.js` what brings the running app to it, and
+`settle.js` asks whether that is done ([Refreshes](#refreshes)). A patch is removed when no
+module runs with the code it brought any more, so there is at most one for each module that was
+edited since the app was loaded whole. A file is removed when the runner will not read it
+again, the directory at the end, and the directories of processes that are gone at the next
+start. Two runs of one app do not disturb each other.
 
 ## The runner
 
@@ -572,8 +698,8 @@ reads no order from `refresh`; in a `refresh` line each is at most 9,007,199,254
 
 ### Refreshes
 
-`dekto dev` does not send `refresh` yet. A refresh script runs in the session that has the
-window, as one more task of its JavaScript ([host.md](host.md#refresh-scripts)).
+A refresh script runs in the session that has the window, as one more task of its JavaScript
+([host.md](host.md#refresh-scripts)).
 
 | `reason`      | The script                            | The session and what follows                                                                            |
 | ------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -597,6 +723,13 @@ window, as one more task of its JavaScript ([host.md](host.md#refresh-scripts)).
   it, or soon after it if the session fails while the refresh is being refused. An `exception`
   is missing only if the command reads too slowly and the session had sent many before
   ([Limits](#limits)).
+- The command sends more than one `refresh` for each save. After the patch comes a small script
+  that answers `settling` until the tasks queued before it have run, then `settled`. Only then is
+  "Refreshed …" printed, because an error that React cannot give to a boundary is on its line
+  after the `refreshed` of the patch.
+- From the patch to the last answer the command waits 2 seconds ([Limits](#limits)), then it loads
+  the app again, once. After `failed` or `stopped` it waits for the line that says why and shows
+  the error screen; if that line is missing, the app is loaded again when the 2 seconds are over.
 - A `result` is at most 65,536 bytes of UTF-8 (`dekto_js::MAX_REFRESH_RESULT_BYTES`). A longer
   one is cut at a code point's boundary without `truncated`, so a script that returns much has to
   return something whose end can be told. JSON can write it six times as long. The limit on a
@@ -644,9 +777,10 @@ Neither opens a window or is part of `pnpm check`.
 
 ## Measurements
 
-On an Apple M4 Pro with Node 24.11, 2026-11-26, load average 2 to 5, development bundles, the
-release profile of the window-less runner, 120 saves each. `applied` is the first batch in the
-node tree: nothing is painted in that runner.
+These are of whole loads, as with `--no-fast-refresh`. On an Apple M4 Pro with Node 24.11,
+2026-11-26, load average 2 to 5, development bundles, the release profile of the window-less
+runner, 120 saves each. `applied` is the first batch in the node tree: nothing is painted in
+that runner.
 
 | Save to `applied`, ms        | median | p95 | max |
 | ---------------------------- | ------ | --- | --- |
@@ -677,7 +811,8 @@ Checking the packaged runner's hash costs about 7 ms at the start.
 
 ## Not there
 
-- Fast Refresh: a reload drops component state.
+- An API for modules to take part in a refresh (`import.meta.hot`), and state that survives an
+  error at run time.
 - A Reload menu item or Cmd-R in the window.
 - React DevTools and a JavaScript debugger.
 - Type checking: run `tsc --noEmit --watch` beside it.

@@ -77,6 +77,12 @@ below are the prototype's, on one Mac, unless they say otherwise.
   store opened at module scope is not undone.
 - **Errors.** A build error leaves the running app and its state on screen. A run-time error
   goes to the error screen as before, and the next good save is a full load.
+- **"Refreshed …" is said once the new code has run.** The answer to a patch comes before what
+  its tasks throw, and React throws a render error it cannot give to a boundary from a task. So a
+  second script, the settle script, queues a task and answers `settled` when that one has run.
+  Tasks run in the order they were queued, so every one of the patch has run by then too. The
+  command waits 2 seconds for all of it, then loads the app again. The header comment of
+  `packages/dekto-cli/src/session.ts` has the rest of the rule.
 - **The line protocol stays 1.** The runner states `"refresh":1` in `hello`. Neither the wire
   protocol nor the host interface changes for this, and only a `--dev` runner accepts a
   refresh.
@@ -158,7 +164,7 @@ scheduled an update; the prototype's load times showed no difference beyond nois
   scripts), hot-5 (the engine), hot-6a and hot-6b (the runner and the line protocol), hot-7a
   and hot-7b (the command's rules, its wiring and the guide), hot-8 (the `Develop` menu),
   hot-9 (a strip over the running app while the build fails; it may be dropped), hot-10
-  (measurements). Until hot-7b every save reloads.
+  (measurements). Saves refresh since hot-7b.
 - A development bundle differs more from a production one than before: nothing is
   tree-shaken, and modules run in `require` order. `--no-fast-refresh` gives the old shape
   back.

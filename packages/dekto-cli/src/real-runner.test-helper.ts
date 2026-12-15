@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { onTestFinished } from "vitest";
@@ -19,6 +19,14 @@ export const RUNNER = resolve(
  */
 export const missing =
   !existsSync(RUNNER) && process.env.npm_lifecycle_event !== "check";
+
+/** The real runner, whose lines also go to the CLI's stderr as they are. */
+export function loudRunner(): string {
+  const path = join(temporaryDirectory(), "runner");
+  writeFileSync(path, `#!/bin/sh\n"${RUNNER}" "$@" | tee /dev/stderr\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
 
 /** What {@link runScripts} saw. */
 export interface ScriptRun {

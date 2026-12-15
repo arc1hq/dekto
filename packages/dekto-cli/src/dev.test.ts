@@ -78,8 +78,15 @@ beforeAll(async () => {
 
 afterAll(() => cli.remove());
 
+/**
+ * Every save loads the app: the fake runner answers that by itself. What Fast Refresh does with
+ * saves is in fast-refresh.test.ts.
+ */
 async function start(options: DevRunOptions): Promise<DevRun> {
-  const run = await DevRun.start(cli, options);
+  const run = await DevRun.start(cli, {
+    ...options,
+    args: ["--no-fast-refresh", ...(options.args ?? [])],
+  });
   onTestFinished(() => run.dispose());
   return run;
 }
@@ -114,6 +121,9 @@ describe.skipIf(process.platform === "win32")("dekto dev", () => {
       assets: null,
       source: expect.stringContaining('"development"'),
     });
+    // With --no-fast-refresh it is a bundle as before, and nobody is told that it is off.
+    expect(first.source).not.toContain("__dektoHot");
+    expect(run.output).not.toContain("Fast Refresh");
     await run.printed(`Loaded ${ENTRY}.`);
     expect(run.output).toMatch(/^Built src\/index\.tsx in \d+ ms\.$/m);
 

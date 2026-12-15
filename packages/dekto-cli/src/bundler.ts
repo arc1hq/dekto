@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { type BuildOptions, type BuildResult, build, transform } from "esbuild";
 
 // `scripts/bundle.mjs` runs this file without a build step, so it imports no sibling
@@ -166,6 +166,15 @@ export function hostPlugins(
       },
     },
   ];
+}
+
+/**
+ * The absolute `path` as an entry point of a build that runs in `directory` (`absWorkingDir`).
+ * esbuild takes an entry point with a `*` for a pattern and has no way to escape one. Named
+ * from there, a file is free of those in the directories above.
+ */
+export function entryPointFrom(directory: string, path: string): string {
+  return path.includes("*") ? `./${relative(directory, path)}` : path;
 }
 
 /** Where a bundle comes from, where it goes and which React it carries. */

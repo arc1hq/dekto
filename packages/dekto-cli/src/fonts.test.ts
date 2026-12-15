@@ -322,12 +322,14 @@ describe("dekto dev", () => {
       "assets/fonts/Inter/Inter.woff2": "font",
     });
     const reports: SessionInput[] = [];
-    const stop = await watchBuilds(
-      { app, entry: join(app, "src/index.ts") },
-      new BundleFiles(join(app, "cache")),
-      new AppSources(app),
-      (report) => reports.push(report),
-    );
+    const stop = await watchBuilds({
+      settings: { app, entry: join(app, "src/index.ts") },
+      files: new BundleFiles(join(app, "cache")),
+      sources: new AppSources(app),
+      refresh: null,
+      base: () => null,
+      report: (report) => reports.push(report),
+    });
     onTestFinished(stop);
     const started = rebuilds.pop();
     if (started === undefined) throw new Error("nothing was started");

@@ -3,6 +3,7 @@ import type { DektoPackage } from "./dekto-package.js";
 import { buildFailure, type MappedError } from "./mapped-error.js";
 import {
   advance,
+  baseOf,
   type Problem,
   type SessionInput,
   type SessionOutput,
@@ -107,6 +108,20 @@ describe("loading", () => {
     expect(machine.feed(...built(3))).toEqual([builtText, removed(2)]);
     expect(machine.feed(started(1))).toEqual([load(2, 3)]);
     expect(machine.feed(started(2))).toEqual([]);
+  });
+
+  test("a patch is made for the build that the app was sent last", () => {
+    const machine = new Machine();
+    const refresh = { reload: null };
+    expect(baseOf(machine.state)).toBeNull();
+    machine.feed(hello, windowOpened, buildSucceeded(1, { refresh }));
+    expect(baseOf(machine.state)).toBe(1);
+    machine.feed(started(1), loaded(1));
+    machine.feed(buildSucceeded(2, { refresh }));
+    expect(baseOf(machine.state)).toBe(2);
+    // A bundle that can take no patch.
+    machine.feed(started(2), loaded(2), buildSucceeded(3));
+    expect(baseOf(machine.state)).toBeNull();
   });
 
   test.each([

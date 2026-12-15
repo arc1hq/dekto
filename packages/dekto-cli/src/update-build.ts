@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { type BuildFailure, type BuildResult, build } from "esbuild";
 import { AppSources } from "./app-sources.js";
-import { bundleOptions } from "./bundler.js";
+import { bundleOptions, entryPointFrom } from "./bundler.js";
 import { ConfigError, type DevSettings } from "./config.js";
 import type { DektoPackage } from "./dekto-package.js";
 import { errorCode, errorMessage } from "./fs-errors.js";
@@ -56,7 +56,7 @@ export async function bundleForProduction(
 ): Promise<ProductionBundle> {
   const sources = new AppSources(settings.app);
   const options = bundleOptions({
-    entry: settings.entry,
+    entry: entryPointFrom(settings.app, settings.entry),
     outfile,
     production: true,
     write: false,
