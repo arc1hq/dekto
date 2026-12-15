@@ -9,7 +9,9 @@ use super::{
     support::{Events, TestWindow, test_window_harness},
     *,
 };
-use dekto_core::{Color, Cursor, Overlay, Patch, PropsPatch, TextInputProps};
+use dekto_core::{
+    Color, Cursor, InputEnter, Multiline, Overlay, Patch, PropsPatch, TextInputProps,
+};
 use gpui::{EntityInputHandler, Keystroke, PlatformInput};
 use std::cell::Cell;
 
@@ -587,6 +589,48 @@ fn enter_and_space_on_a_pressable_input_enter_text_and_never_press() -> TestResu
             .collect::<Vec<_>>(),
         [id(A)]
     );
+    Ok(())
+}
+
+/// `AppKit` gives the input method each key first while there is marked text, and GPUI sends
+/// on only what it passes back. So a submitting key that arrives here ends the composition:
+/// `submit` never comes while an app's last snapshot says that text is composed.
+#[test]
+fn a_submitting_key_the_input_method_passes_on_ends_the_composition_first() -> TestResult {
+    let multiline = |enter| Multiline::new(enter, 1, None).map(Some);
+    for (key, multiline) in [
+        ("enter", None),
+        ("enter", multiline(InputEnter::Submit)?),
+        ("cmd-enter", multiline(InputEnter::Submit)?),
+        ("cmd-enter", multiline(InputEnter::Newline)?),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut pair = pair_with(&mut app, |props| props.multiline = multiline, |_| {})?;
+        pair.mark(COMPOSED);
+        pair.take_events();
+        pair.key_unparked(key)?;
+        let events = pair.take_events();
+        assert_eq!(kinds(&events), ["down", "text", "submit", "up"], "{key}");
+        let EventKind::ChangeText(change) = &events[1].kind else {
+            return Err("expected the settled text".into());
+        };
+        assert_eq!((change.text(), change.composing()), (COMPOSED, None));
+        assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+        // What the input method still sends of that composition reaches no input.
+        assert!(pair.resetting());
+        pair.late_callbacks();
+        assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+        pair.cx.run_until_parked();
+        assert_eq!((pair.prepared.get(), pair.discarded.get()), (1, 1));
+        // Without a composition the key submits and asks for no reset.
+        pair.key_unparked(key)?;
+        assert_eq!(
+            kinds(&pair.take_events()),
+            ["down", "submit", "up"],
+            "{key}"
+        );
+        assert!(!pair.resetting());
+    }
     Ok(())
 }
 

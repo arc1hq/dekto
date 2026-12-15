@@ -348,6 +348,22 @@ edit, and so does Dekto (`application::accessibility_request::set_text`):
   reads `AXValue` back gets the new text. The accessibility cache key follows only the
   focus target's edit revision, which an unfocused set does not move.
 
+## Submitting while an input method composes
+
+An app needs no check of its own in `onSubmit`. While there is marked text, GPUI offers every
+key to the input method first (`handle_key_event` in gpui_macos/src/window.rs), and the Enter
+that accepts a candidate ends there: the app gets neither its `key_down` nor a `submit`. What
+the input method passes on reaches the input's keys as ever. Cmd+Enter is one such key, and an
+input method may pass on a plain Enter too. `Surface::run_input_action` then commits the marked
+text before it posts `submit`, so the app hears `change_text` with `composing: null` and the
+whole text, then `submit`, and the platform session is discarded once, as after any other
+commit. A controlled input that the app clears in `onSubmit` is therefore cleared: a
+`set_input_state` is refused only while text is marked.
+
+`a_submitting_key_the_input_method_passes_on_ends_the_composition_first` covers the key that is
+passed on. No test drives a real input method, so that Enter stays with it is read from GPUI's
+source.
+
 ## Differences from AppKit
 
 - Not reproduced: the four-step ramp, the ~0.2 s fade-in on regaining key and about 50 ms
@@ -365,4 +381,4 @@ edit, and so does Dekto (`application::accessibility_request::set_text`):
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1

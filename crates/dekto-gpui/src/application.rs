@@ -797,7 +797,12 @@ impl Surface {
                     self.input_edit_command(id, EditCommand::Paste { text: &text }, window, cx);
                 }
             }
-            crate::retained::KeyAction::Submit => self.renderer.post_submit(self.tree(cx), id),
+            crate::retained::KeyAction::Submit => {
+                // The input method had this key first and passed it on (GPUI offers it every
+                // key while there is marked text), so it has finished with the text.
+                self.commit_composition(cx);
+                self.renderer.post_submit(self.tree(cx), id);
+            }
             crate::retained::KeyAction::Traverse => {}
             crate::retained::KeyAction::Caret { motion, extend } => {
                 let plan = self.lease(cx, |renderer, core, _| {

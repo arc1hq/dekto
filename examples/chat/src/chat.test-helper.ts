@@ -303,15 +303,8 @@ export async function launch(options: LaunchOptions = {}) {
     /** Every text in the part of the window with this label. */
     texts: (label: string) => page().textsUnder(labelled(label)),
     /** Replaces what a field holds, as typing or pasting does. */
-    async type(field: string, text: string, composing = false) {
-      const event = typed(labelled(field), text, ++revision);
-      realm.event(
-        composing
-          ? Object.assign(event, {
-              composing: { start: 0, end: text.length },
-            })
-          : event,
-      );
+    async type(field: string, text: string) {
+      realm.event(typed(labelled(field), text, ++revision));
       await settle();
     },
     /** Presses Enter in a field. */

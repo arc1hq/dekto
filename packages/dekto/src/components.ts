@@ -172,6 +172,11 @@ interface TextInputCommonProps
     text: string,
     metadata: Omit<ChangeTextEvent, "text" | "sync">,
   ) => void;
+  /**
+   * Called on the key that submits. While an input method composes, its keys go to it, so
+   * the Enter that accepts Japanese or Chinese text does not submit. A submit that does come
+   * then ends the composition first, and `onChangeText` has the whole text before it.
+   */
   onSubmit?: () => void;
 }
 /** A single-line input: Enter submits and never inserts a newline. */

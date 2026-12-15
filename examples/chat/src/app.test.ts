@@ -82,11 +82,8 @@ test("the next question carries the conversation, and Send does what Enter does"
   });
 });
 
-test("nothing is sent while an input method composes, for blank text or while a reply arrives", async () => {
+test("nothing is sent for blank text or while a reply arrives", async () => {
   const app = await launch();
-  await app.type("Message", "にほん", true);
-  await app.enter("Message");
-  expect(app.requests).toEqual([]);
   await app.type("Message", "  ");
   await app.enter("Message");
   expect(app.requests).toEqual([]);
