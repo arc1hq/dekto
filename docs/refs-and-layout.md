@@ -20,7 +20,13 @@ function Composer({ send }: { send: (text: string) => void }) {
   };
   return (
     <View style={{ flexDirection: "row" }}>
-      <TextInput ref={field} autoFocus value={draft} onChangeText={setDraft} onSubmit={submit} />
+      <TextInput
+        ref={field}
+        autoFocus
+        value={draft}
+        onChangeText={setDraft}
+        onSubmit={submit}
+      />
       <Button title="Send" onPress={submit} />
     </View>
   );
@@ -31,14 +37,14 @@ function Composer({ send }: { send: (text: string) => void }) {
 
 Each of these gives its ref a `ViewHandle`:
 
-| Component                                     | The handle acts on                                             |
-| --------------------------------------------- | -------------------------------------------------------------- |
-| `View`, `Text`, `Image`                       | the element itself, which takes focus only if it is `focusable` |
-| `Pressable`, `Button`, `Checkbox`, `Switch`   | the pressable View                                             |
-| `Picker`                                      | its button, not the open menu                                  |
-| `SegmentedControl`                            | its segments, see below                                        |
-| `TextInput`, `SearchField`, `ComboBox`        | the text field                                                 |
-| `Slider`, `Stepper`, `DatePicker`             | the control                                                    |
+| Component                                   | The handle acts on                                              |
+| ------------------------------------------- | --------------------------------------------------------------- |
+| `View`, `Text`, `Image`                     | the element itself, which takes focus only if it is `focusable` |
+| `Pressable`, `Button`, `Checkbox`, `Switch` | the pressable View                                              |
+| `Picker`                                    | its button, not the open menu                                   |
+| `SegmentedControl`                          | its segments, see below                                         |
+| `TextInput`, `SearchField`, `ComboBox`      | the text field                                                  |
+| `Slider`, `Stepper`, `DatePicker`           | the control                                                     |
 
 `List`, `SectionList`, `Table` and `SplitView` have handles of their own, with other
 methods.
