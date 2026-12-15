@@ -85,8 +85,9 @@ pub(crate) use root_layers::LayerPress;
 #[cfg(test)]
 pub(crate) use {
     debug_tests::{
-        ClippedDateRow, DateRowProbe, DisclosureSlot, DraggedPanes, GapRows, PaintOps, PreviewText,
-        RecordedPath, ReorderProbe, TableAccessibility, TableRegistry, TruncationStats,
+        ClippedDateRow, DateRowProbe, DerivedNode, DisclosureSlot, DraggedPanes, GapRows, PaintOps,
+        PreviewText, RecordedPath, ReorderProbe, TableAccessibility, TableRegistry,
+        TruncationStats,
     },
     input::debug_tests::{PaintedInput, PaintedMultiline},
     list::debug_tests::{FocusState, LogicalRowState, MeasuredRow, Reveal, RowWork},
@@ -675,13 +676,7 @@ impl Renderer {
         let event_boundary = self.focus.event_boundary();
         self.a11y_dirty |= !changes.live.is_empty() || !changes.destroyed.is_empty();
         let mut pending = Pending::default();
-        // List discovery needs these core lookups; reuse them in both ordinary commit
-        // passes instead of paying an extra identity lookup for every mounted node.
-        let live_changes: Vec<_> = changes
-            .live
-            .iter()
-            .map(|change| (change, live(tree, change.id)))
-            .collect();
+        let live_changes = live_changes(tree, changes);
         self.refresh_selectable_lists(tree, changes);
         self.refresh_outline_rows(tree, changes);
         self.prepare_layers(tree, changes, &mut pending);
@@ -793,15 +788,29 @@ impl Renderer {
         self.record_scroll_requests(tree, changes);
     }
 
-    /// Derives the core subtree at `id`, which another window's renderer held until the
-    /// commit about to be applied moved it here (mw-5), as a list row is realised: first
+    /// Adopts the subtrees at `roots`, which other windows' renderers held until the commit
+    /// about to be applied moved them here (mw-5); `changes` is this window's share of it.
+    /// A node the commit moves below one of them leaves the parent it has here first, or
+    /// both would hold it.
+    pub(crate) fn adopt_subtrees(&mut self, tree: &Tree, roots: &[NodeId], changes: &ChangeSet) {
+        if roots.is_empty() {
+            return;
+        }
+        let live_changes = live_changes(tree, changes);
+        self.unlink_departed(tree, &live_changes, &changes.destroyed);
+        for &root in roots {
+            self.adopt_subtree(tree, root);
+        }
+    }
+
+    /// Derives the core subtree at `id` (`adopt_subtrees`) as a list row is realised: first
     /// the bookkeeping a created change would have driven and realisation does not (each
     /// list's index, each `inactive_style` declaration), then the derived state of every
     /// node an ordinary commit would give state. The commit's own change for `id` (its
     /// `parent` flag) then finds `id` derived and attaches it where it now is. A node
     /// this renderer gives no state of its own (inline text, or the row of a list that
     /// has not placed it) is left to its paragraph or list. O(subtree), once per move.
-    pub(crate) fn adopt_subtree(&mut self, tree: &Tree, id: NodeId) {
+    fn adopt_subtree(&mut self, tree: &Tree, id: NodeId) {
         let root = live(tree, id);
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
@@ -814,15 +823,15 @@ impl Renderer {
         if self.nodes.slot(id).is_some() || self.active_role(root).is_none() {
             return;
         }
-        // The parent may be created by the same commit; attaching under it then sets
-        // the real parent, so the window root stands in until then.
+        // The commit may create the parent. The window root stands in for it while the
+        // subtree is derived, and attaching under the parent then sets it.
         let parent = root
             .parent()
-            .and_then(|parent| self.nodes.slot(parent.id()))
-            .unwrap_or(self.root);
+            .and_then(|parent| self.nodes.slot(parent.id()));
         let mut pending = Pending::default();
-        self.queue_realize_row(tree, id, parent, &mut pending);
+        let slot = self.queue_realize_row(tree, id, parent.unwrap_or(self.root), &mut pending);
         self.finish(tree, pending, &[]);
+        self.nodes.get_mut(slot).parent = parent;
     }
 
     /// Reads the props of every node this commit gave derived state and queues its
@@ -916,22 +925,6 @@ impl Renderer {
             self.layout.set_children(layout, &[]);
         }
         self.attach_children(tree, &mut pending);
-        let retiring: HashSet<_> = retired.iter().copied().collect();
-        let mut list_parents = HashSet::new();
-        for &slot in &retired {
-            if let Some(parent) = self.nodes.get(slot).parent
-                && self.nodes.occupied(parent)
-                && self.is_list(parent)
-            {
-                list_parents.insert(parent);
-            }
-        }
-        for parent in list_parents {
-            self.nodes
-                .get_mut(parent)
-                .children
-                .retain(|child| !retiring.contains(child));
-        }
         for slot in retired {
             self.retire(slot);
         }
@@ -1858,6 +1851,19 @@ impl Renderer {
     pub(crate) fn counters(&self) -> Counters {
         self.counters
     }
+}
+
+/// Each live change of `changes` with its node. List discovery needs these core lookups;
+/// the commit passes reuse them instead of paying an extra one for every mounted node.
+fn live_changes<'change, 'tree>(
+    tree: &'tree Tree,
+    changes: &'change ChangeSet,
+) -> Vec<(&'change dekto_core::NodeChange, NodeRef<'tree>)> {
+    changes
+        .live
+        .iter()
+        .map(|change| (change, live(tree, change.id)))
+        .collect()
 }
 
 fn live(tree: &Tree, id: NodeId) -> NodeRef<'_> {

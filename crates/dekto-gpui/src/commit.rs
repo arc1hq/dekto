@@ -168,9 +168,7 @@ impl Surface {
         if stop_stepper {
             renderer.stop_stepper(&core.tree);
         }
-        for &root in &slice.adopted {
-            renderer.adopt_subtree(&core.tree, root);
-        }
+        renderer.adopt_subtrees(&core.tree, &slice.adopted, &changes);
         let (jobs, events, repaint) = core.admit_images(renderer, *window, &changes, cx);
         renderer.post_input_replies(&core.tree, &changes);
         renderer.post_slider_events(&changes);
@@ -345,9 +343,7 @@ fn apply_split(
             unrendered(renderer, core, &slice.changes);
         }
     }
-    for &root in &split.main.adopted {
-        renderer.adopt_subtree(&core.tree, root);
-    }
+    renderer.adopt_subtrees(&core.tree, &split.main.adopted, &split.main.changes);
     (split.main.changes, opened)
 }
 

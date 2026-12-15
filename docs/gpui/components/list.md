@@ -43,10 +43,11 @@ first, so inside a pass:
 - releasing a row also drops every list nested in it;
 - surface-cap eviction from L drops L's entry only.
 
-Outside a pass (commit-time releases), row work drops every entry, since a moved row's
-former parent may already be retired. All three skip paths (mounted measured, windowed
-measured, fixed sticky) replay the placement under `cfg(test)` and assert that nothing
-changed, restoring the memo and work counters afterwards; release builds return on a hit.
+Outside a pass (commit-time releases), row work drops every entry, since a row that a
+commit moves is unlinked from its former list before it is released. All three skip paths
+(mounted measured, windowed measured, fixed sticky) replay the placement under `cfg(test)`
+and assert that nothing changed, restoring the memo and work counters afterwards; release
+builds return on a hit.
 
 ## Programmatic scrolling
 

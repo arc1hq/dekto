@@ -578,8 +578,9 @@ struct Entry {
 }
 
 /// Slots in `ids` and in every `NodeState` link always name occupied entries: links are
-/// written only by the renderer's commit processing, which unlinks a slot before
-/// `remove` frees it. Generations distinguish reissued slots for tickets.
+/// written only by the renderer, which frees a subtree whole and, before a commit frees
+/// any, unlinks the nodes that commit takes out of their parents
+/// (`Renderer::unlink_departed`). Generations distinguish reissued slots for tickets.
 #[derive(Default)]
 pub(super) struct Nodes {
     entries: Vec<Entry>,
@@ -671,7 +672,8 @@ impl Nodes {
         self.ids.get(&id).copied()
     }
 
-    /// Eviction may retire a destroyed node's parent before commit cleanup reaches it.
+    /// Whether `slot` holds a node. The split and table records, which name slots of their
+    /// own, ask before they restyle one; a `NodeState` link never has to.
     pub(super) fn occupied(&self, slot: Slot) -> bool {
         self.entry(slot).state.is_some()
     }

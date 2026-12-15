@@ -12,6 +12,19 @@ use crate::retained::{Pending, Renderer, Role, live, props};
 use dekto_core::{NodeId, NodeMap, NodeRef, NodeSet, Tree};
 use std::collections::HashSet;
 
+/// The changes that make a node a list, reconfigure it or make it a View again.
+fn list_switches<'change, 'tree>(
+    live_changes: &[(&'change dekto_core::NodeChange, NodeRef<'tree>)],
+) -> Vec<(&'change dekto_core::NodeChange, NodeRef<'tree>)> {
+    live_changes
+        .iter()
+        .copied()
+        .filter(|&(change, node)| {
+            change.list || (change.created && props(node).is_some_and(|props| props.list.is_some()))
+        })
+        .collect()
+}
+
 impl Renderer {
     pub(in crate::retained) fn is_list(&self, slot: Slot) -> bool {
         !self.lists.is_empty() && self.lists.contains(self.nodes.get(slot).id)
@@ -24,7 +37,12 @@ impl Renderer {
         live_changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
         pending: &mut Pending,
     ) {
-        self.prepare_list_membership(tree, changes, live_changes);
+        let switched = list_switches(live_changes);
+        // Without a list, before this commit or after it, nothing below releases a node.
+        if !self.lists.is_empty() || !switched.is_empty() {
+            self.unlink_departed(tree, live_changes, &changes.destroyed);
+        }
+        self.prepare_list_membership(tree, changes, &switched);
         if self.lists.is_empty() {
             self.queue_list_mode_growth(live_changes, pending);
             return;
@@ -87,63 +105,131 @@ impl Renderer {
                 index.sticky = sticky;
             }
         }
-        // Detach each old parent once before releasing any moved islands. This also
-        // handles moving an ordinary subtree into an omitted row.
-        let mut moving = Vec::new();
+        self.release_arrivals(tree, live_changes);
+        self.queue_list_mode_growth(live_changes, pending);
+    }
+
+    /// Unlinks each derived node this commit moves, detaches or destroys from the parent
+    /// it had, while that parent still holds its slot, and releases the rows among them
+    /// that live on: their islands were laid out for the list they leave.
+    ///
+    /// Releasing finds a node through its parent's stored children or its core children.
+    /// A hidden child is in neither once the commit has taken it away, so it would keep
+    /// a link to a slot that is freed here and perhaps handed out again. After this no
+    /// node outside a subtree links into it, and releasing the subtree leaves no link
+    /// behind. A node unlinked here and still live gets its new parent when that
+    /// attaches its children.
+    pub(in crate::retained) fn unlink_departed(
+        &mut self,
+        tree: &Tree,
+        live_changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
+        destroyed: &[NodeId],
+    ) {
+        let mut departed = HashSet::new();
         let mut parents = HashSet::new();
-        let mut moved_slots = HashSet::new();
+        let mut rows = Vec::new();
         for &(change, node) in live_changes {
+            // A created node was in no parent before this commit.
             if change.parent
+                && !change.created
                 && let Some(slot) = self.nodes.slot(change.id)
                 && let Some(parent) = self.nodes.get(slot).parent
                 && node.parent().map(NodeRef::id) != Some(self.nodes.get(parent).id)
-                && (self.is_list(parent) || self.active_role(node).is_none())
             {
-                moving.push(change.id);
+                self.nodes.get_mut(slot).parent = None;
+                departed.insert(slot);
                 parents.insert(parent);
-                moved_slots.insert(slot);
+                if self.is_list(parent) {
+                    rows.push(change.id);
+                }
+            }
+        }
+        for &id in destroyed {
+            if let Some(slot) = self.nodes.slot(id)
+                && let Some(parent) = self.nodes.get_mut(slot).parent.take()
+                // An ordinary parent may list it until both are gone or that one attaches
+                // its children again; a list's window is rebuilt from what is in it.
+                && self.is_list(parent)
+            {
+                departed.insert(slot);
+                parents.insert(parent);
             }
         }
         for parent in parents {
-            self.layout.set_children(self.nodes.get(parent).layout, &[]);
+            // Rows are layout roots, so a list has no layout children to detach.
+            if !self.is_list(parent) {
+                self.layout.set_children(self.nodes.get(parent).layout, &[]);
+            }
             self.nodes
                 .get_mut(parent)
                 .children
-                .retain(|child| !moved_slots.contains(child));
+                .retain(|child| !departed.contains(child));
         }
-        for id in moving {
-            // An ancestor evicted earlier in this loop may already have released it.
-            if let Some(slot) = self.nodes.slot(id) {
+        for row in rows {
+            // Releasing one row may already have released another that moved into it.
+            if let Some(slot) = self.nodes.slot(row) {
                 self.release_row(tree, slot);
             }
         }
-        self.queue_list_mode_growth(live_changes, pending);
+    }
+
+    /// Releases the nodes this commit moved to where their state belongs to a list: rows,
+    /// which the list's window realizes, and what is inside a row that has no state.
+    /// They are unlinked (`unlink_departed`), so nothing else holds their slots.
+    fn release_arrivals(
+        &mut self,
+        tree: &Tree,
+        live_changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
+    ) {
+        let mut arrived = Vec::new();
+        for &(change, node) in live_changes {
+            if change.parent
+                && !change.created
+                && let Some(slot) = self.nodes.slot(change.id)
+                && self.nodes.get(slot).parent.is_none()
+            {
+                if node
+                    .parent()
+                    .is_some_and(|parent| self.lists.contains(parent.id()))
+                {
+                    self.release_row(tree, slot);
+                } else {
+                    arrived.push(node);
+                }
+            }
+        }
+        // Only now is it known which rows have no state.
+        for node in arrived {
+            if let Some(slot) = self.nodes.slot(node.id())
+                && self.active_role(node).is_none()
+            {
+                self.release_row(tree, slot);
+            }
+        }
     }
 
     fn prepare_list_membership(
         &mut self,
         tree: &Tree,
         changes: &dekto_core::ChangeSet,
-        live_changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
+        switched: &[(&dekto_core::NodeChange, NodeRef<'_>)],
     ) {
-        for &(change, node) in live_changes {
-            if change.created || change.list {
-                if props(node).is_some_and(|props| props.list.is_some()) {
-                    self.lists.declared.insert(change.id);
-                    if !change.created
-                        && let Some(slot) = self.nodes.slot(change.id)
-                    {
-                        self.release_former_children(tree, slot, node);
-                    }
-                } else if change.list {
-                    self.lists.forget(change.id);
-                    self.list_indices.remove(change.id);
-                    if let Some(slot) = self.nodes.slot(change.id) {
-                        // Normal layout must replace the fixed row dimensions and insets.
-                        for row in self.nodes.get(slot).children.clone() {
-                            self.layout.clear_row_bounds(self.nodes.get(row).layout);
-                            self.queue_restyle(row);
-                        }
+        for &(change, node) in switched {
+            if props(node).is_some_and(|props| props.list.is_some()) {
+                self.lists.declared.insert(change.id);
+                if !change.created
+                    && let Some(slot) = self.nodes.slot(change.id)
+                {
+                    self.release_former_children(tree, slot, node);
+                }
+            } else {
+                self.lists.forget(change.id);
+                self.list_indices.remove(change.id);
+                if let Some(slot) = self.nodes.slot(change.id) {
+                    // Normal layout must replace the fixed row dimensions and insets.
+                    for row in self.nodes.get(slot).children.clone() {
+                        self.layout.clear_row_bounds(self.nodes.get(row).layout);
+                        self.queue_restyle(row);
                     }
                 }
             }
@@ -240,7 +326,6 @@ impl Renderer {
         self.nodes.get_mut(list).children.clear();
         for row in former {
             // Releasing an earlier child never retires a sibling's slot.
-            debug_assert!(self.nodes.occupied(row));
             self.release_row(tree, row);
         }
     }
@@ -319,12 +404,13 @@ impl Renderer {
                 if !self.lists.placements.placed.is_empty() {
                     self.lists.placements.placed.remove(&id);
                 }
-                // Stored children include nodes destroyed or moved by this commit.
+                // Stored children include nodes destroyed by this commit.
                 let state = self.nodes.get(slot);
                 stack.extend(state.children.iter().map(|&child| self.nodes.get(child).id));
-                // A View's hidden and newly moved-in children own derived state that
-                // its stored children omit. A list's rows have derived state only in
-                // its stored window, and paragraph children never have any.
+                // A View's hidden and newly moved-in children own derived state that its
+                // stored children omit; what left it is unlinked (`unlink_departed`). A
+                // list's rows have derived state only in its stored window, and paragraph
+                // children never have any.
                 if matches!(state.content, Content::View | Content::Image(_))
                     && !self.is_list(slot)
                     && let Some(node) = tree.get(id)

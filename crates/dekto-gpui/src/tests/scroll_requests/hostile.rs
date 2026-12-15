@@ -123,10 +123,6 @@ impl Scene {
     fn batch(&mut self, random: &mut Random) -> Vec<Op> {
         let mut ops = Vec::new();
         let mut asked = std::collections::BTreeSet::new();
-        // A batch that detaches a hidden element and turns a View around it into a list
-        // breaks the renderer without any scroll request, so one batch does one or the
-        // other here.
-        let lists = random.below(2) == 0;
         for _ in 0..=random.below(4) {
             let chosen = below(random, self.views.len());
             let (parent, node) = self.nodes[below(random, self.nodes.len())];
@@ -138,7 +134,7 @@ impl Scene {
                     let height = f64::from(random.below(3)) * 400.0;
                     ops.push(resize(node, 100.0, height));
                 }
-                8 if !lists => {
+                8 => {
                     if self.detached.remove(&node) {
                         ops.push(append(parent, node));
                     } else if random.below(3) == 0 {
@@ -146,7 +142,7 @@ impl Scene {
                         ops.push(remove(parent, node));
                     }
                 }
-                9 if lists => ops.push(self.toggle_list(chosen)),
+                9 => ops.push(self.toggle_list(chosen)),
                 10 => ops.push(focus(node, random.below(4) != 0)),
                 _ => {}
             }

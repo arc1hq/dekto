@@ -296,4 +296,6 @@ mod images;
 
 mod modes;
 
+mod links;
+
 mod windowed;

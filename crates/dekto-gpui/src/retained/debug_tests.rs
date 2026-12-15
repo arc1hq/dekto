@@ -162,7 +162,41 @@ pub(crate) struct TruncationStats {
     pub(crate) fallbacks: usize,
 }
 
+/// What one node's derived state is linked to, and the growth it was handed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DerivedNode {
+    pub(crate) id: NodeId,
+    pub(crate) parent: Option<NodeId>,
+    /// The visible children, or a list's realized rows.
+    pub(crate) children: Vec<NodeId>,
+    pub(crate) growth: f64,
+}
+
 impl Renderer {
+    /// Every node that owns derived state, by ID. Panics on a link to a released slot.
+    pub(crate) fn derived(&self) -> Vec<DerivedNode> {
+        let mut nodes: Vec<_> = self
+            .nodes
+            .slots()
+            .map(|slot| {
+                let state = self.nodes.get(slot);
+                let linked = |link: Slot| {
+                    let occupied = self.nodes.slots().any(|slot| slot == link);
+                    assert!(occupied, "{} links to a released slot", state.id.get());
+                    self.nodes.get(link).id
+                };
+                DerivedNode {
+                    id: state.id,
+                    parent: state.parent.map(linked),
+                    children: state.children.iter().copied().map(linked).collect(),
+                    growth: state.growth,
+                }
+            })
+            .collect();
+        nodes.sort_by_key(|node| node.id);
+        nodes
+    }
+
     /// Whether the renderer draws the active window's look.
     pub(crate) fn shows_window_active(&self) -> bool {
         !self.focus.inactive
