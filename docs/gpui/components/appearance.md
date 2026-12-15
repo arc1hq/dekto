@@ -58,10 +58,12 @@ reads it; no render, layout or paint path calls AppKit.
   (`Surface::activation_changed`),
   because accent and contrast change in System Settings while another app is in front.
   The caret settings ride the same points ([text input](text-input.md#blink-settings)).
-- **Push.** `Renderer::set_selection_colors` compares the whole palette; only a change
-  calls `cx.notify()`. Changed text inks also run `Renderer::refresh_text`, one pass over
-  the live nodes that rebuilds each paragraph and input look. Nothing relays out and no JS
-  runs. The same call carries the window's scheme, for [colour pairs](#colour-pairs).
+- **Push.** The reader returns `WindowColors`: `SelectionColors`, which every paint copies,
+  and `SystemColors`, which only a style reads ([below](#colour-pairs-and-names)).
+  `Renderer::set_selection_colors` compares both; only a change calls `cx.notify()`. A
+  changed `SystemColors` runs `Renderer::recolor`; changed text inks alone run
+  `Renderer::refresh_text`, which rebuilds each paragraph and input look. Each is one pass
+  over the live nodes. Nothing relays out and no JS runs.
 - **Lifetime.** Closing the window drops the subscription and the reader.
 
 | Member                                       | System colour                                                                  | Used by                                                                              |
@@ -107,20 +109,26 @@ probe:
 Whether a window under Increase Contrast resolves `labelColor` differently from the named
 high-contrast appearances was not measured.
 
-## Colour pairs
+## Colour pairs and names
 
-A style colour may be a light and a dark colour
-([protocol.md](../../protocol.md#style-values), [HUE-1](../../decisions/HUE-1.md)).
+A style colour may be a light and a dark colour, or the name of one macOS defines
+([protocol.md](../../protocol.md#colour-names), [HUE-1](../../decisions/HUE-1.md)).
 `style::resolve` turns it into one `Hsla` where a style is applied: a node's decoration, a
 paragraph's runs and lines, an input's and a date field's look, a spinner's arc. Paint,
 scrolling and hover read the result.
 
-- **The scheme** is `appearance::scheme` of `appearance::effective`, one byte per renderer
-  (`SelectionLook::scheme`). It sits beside `SelectionColors`, which every paint copies and
-  which has no use for it.
-- **A change** runs `Renderer::recolor` (`retained/recolor.rs`) in place of the text pass
-  above. It visits every live node once, hidden and detached ones too, decorates it again
-  and re-reads its text. No list of nodes that hold a pair is kept, so a commit pays
+- **`SystemColors`** (`system_colors.rs`) is one value per renderer
+  (`Renderer::system_colors`): the scheme, which is `appearance::scheme` of
+  `appearance::effective` and chooses a pair's member, and the seventeen named colours. It
+  is kept apart from `SelectionColors`, which every paint copies.
+- **Names** are read by the palette's reader, in the same
+  `performAsCurrentDrawingAppearance`. Pressed is `NSColor.colorWithSystemEffect(.pressed)`.
+  A name with no finite value keeps a measured one (`system_colors::measured`): look-d's
+  offscreen probe on macOS 27.2, or this crate's older number where there was one, so that
+  it draws the same as Dekto's own use of that colour. `fill` is asked only from macOS 14.
+- **A change** of any of them, so also of the accent or of Increase Contrast, runs
+  `Renderer::recolor` (`retained/recolor.rs`) in place of the text pass above. It visits every live node once, hidden and detached ones too, decorates it again
+  and re-reads its text. No list of nodes that hold a pair or a name is kept, so a commit pays
   nothing for the pass (`Counters::recolored` stays 0). Nothing is styled, laid out or
   measured. A paragraph on screen and an input whose colour changed are shaped again, as
   for new text inks.
@@ -128,12 +136,13 @@ scrolling and hover read the result.
   whose target moved (`Animations::snap_colors`), or it would end on the old appearance's
   colour; opacity, margins and unchanged colours run on.
 - **Two windows.** The appearance is the app's, so two windows differ only between one
-  window's notice and the next one's. Each keeps its own scheme, and a commit in between
-  resolves by the scheme of the window it lands in.
+  window's notice and the next one's. Each keeps its own `SystemColors`, and a commit in
+  between resolves by those of the window it lands in.
 - **Placeholders.** An input's explicit colour, pair or not, draws the placeholder at half
   its alpha.
 
-Tests: `tests/color_pairs.rs`.
+Tests: `tests/color_pairs.rs`, `tests/system_colors.rs`. The `TestSystemColors` global gives the
+names a test's window draws; `TestReader` gives the selection colours alone.
 
 ## Window background
 
