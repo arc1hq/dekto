@@ -44,10 +44,11 @@ pub trait Receive: Send + Sync + 'static {
 ///
 /// It is called with the result and a [`Lease`] that holds the response's bytes against
 /// its owner's gate until dropped. When the request was cancelled, its owner closed or the
-/// client stopped before the result was known, it is dropped uncalled instead; a cancel that
-/// comes after it was called changes nothing. It runs on one of the client's threads outside
-/// every lock of the client, so it may submit or cancel, but it holds up that thread, so it
-/// should only hand the result on.
+/// client stopped before the result was known, it is dropped uncalled instead. A cancel that
+/// comes after it was called changes nothing, and one that comes just before, with the result
+/// on its way, may still have it dropped. It runs on one of the client's threads outside every
+/// lock of the client, so it may submit or cancel, but it holds up that thread, so it should
+/// only hand the result on.
 pub trait Complete: Send + 'static {
     /// Takes the result.
     fn complete(self, result: Result<HttpResponse, HttpError>, lease: Lease);

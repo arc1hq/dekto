@@ -4,7 +4,7 @@
 use dekto_core::http::{BodyDemand, STREAM_WINDOW_BYTES};
 
 use super::super::Owner;
-use super::support::{Opened, Sent, Tap, Taps, assert_stops_settled, last, lent, more};
+use super::support::{Given, Opened, Sent, Tap, Taps, assert_stops_settled, last, lent, more};
 use super::*;
 
 fn client_of(taps: &Taps, most: Most) -> Client {
@@ -26,6 +26,15 @@ fn stream(owner: &Owner, taps: &Taps) -> (Opened, Tap, String) {
     assert_eq!(opened.given(), more(b"first"));
     tap.wait_for_read();
     (opened, tap, thread)
+}
+
+/// Asks for more of a stream of `tap`, and then ends it. The answer so comes from the body's
+/// thread, which is done with it by then: asked afterwards, it could come from the ask while
+/// that thread still counts as the body's.
+fn last_asked(stream: &Opened, tap: Tap) -> Given {
+    stream.ticket.read(BodyDemand::Next).unwrap();
+    drop(tap);
+    stream.given()
 }
 
 /// A request whose thread waits for its body, which nobody asked for.
@@ -119,8 +128,7 @@ fn a_stream_that_kept_its_workers_place_gives_it_back() {
     let (_first, _first_tap, _) = stream(&owner, &taps);
     let (second, second_tap, thread) = stream(&owner, &taps);
     assert_eq!(lent(&client), (1, 1));
-    drop(second_tap);
-    assert_eq!(second.next(), last(b""));
+    assert_eq!(last_asked(&second, second_tap), last(b""));
     assert_eq!(lent(&client), (1, 0));
     let (_third, _third_tap, same_thread) = running(&owner, &taps);
     assert_eq!(same_thread, thread);
@@ -140,8 +148,7 @@ fn a_lent_thread_is_a_worker_again_when_there_is_a_place() {
     let owner = client.owner();
     let (opened, tap, thread) = stream(&owner, &taps);
     assert_eq!((counts(&client), lent(&client)), ((0, 0), (1, 0)));
-    drop(tap);
-    assert_eq!(opened.next(), last(b""));
+    assert_eq!(last_asked(&opened, tap), last(b""));
     assert_eq!((counts(&client), lent(&client)), ((1, 0), (0, 0)));
     let (_next, _tap, same_thread) = running(&owner, &taps);
     assert_eq!(same_thread, thread);

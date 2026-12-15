@@ -128,8 +128,7 @@ followed. While no body is being read it sleeps without a time, so it costs noth
 It is woken when a body becomes due before it would wake: a new body, or one that is held or
 made a stream, whose silence limit can end before the request's deadline does. No other change
 brings a due time forward. When bytes move, the due time only gets later, which the clock finds
-out when it wakes. The reader's own limits stay, and end the
-common cases without it.
+out when it wakes. The reader's own limits stay, and end the common cases without it.
 
 If the clock's thread cannot start, the request fails `crashed`, since nothing would bound its
 body.

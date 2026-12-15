@@ -131,9 +131,9 @@ struct Progress {
 impl Cue {
     /// Releases the next piece (or a part of one, see [`Script::cut_after`] and
     /// [`Script::byte_by_byte`]) and waits until the server has written it, so a client that
-    /// reads from now on finds it there. Waits for the script to start first, without bound if no request ever gets it. False when
-    /// the script has ended instead: every piece is sent, the client is gone or the server
-    /// was dropped.
+    /// reads from now on finds it there. Waits for the script to start first, without bound if
+    /// no request ever gets it. False when the script has ended instead: every piece is sent,
+    /// the client is gone or the server was dropped.
     ///
     /// A piece larger than the socket's buffers is written only as the client reads it, so
     /// release one of those from another thread than the client's.
