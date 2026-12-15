@@ -14,7 +14,11 @@ use std::thread::JoinHandle;
 
 use dekto_core::http::{MAX_REQUEST_BODY_BYTES, MAX_REQUEST_HEADER_BYTES};
 
+mod script;
 pub mod tls;
+
+use script::Scripts;
+pub use script::{Cue, Script};
 
 /// The longest request head the server reads (request line, headers and the blank line);
 /// a longer one, like a body over [`MAX_REQUEST_BODY_BYTES`], is dropped unanswered.
@@ -71,6 +75,8 @@ pub enum Reply {
     /// These bytes, then nothing more until the client closes the connection or the server
     /// is dropped.
     Stall(Vec<u8>),
+    /// A head, then each piece when the test releases it, then the connection closes.
+    Script(Script),
 }
 
 impl Reply {
@@ -116,6 +122,14 @@ type Handler = dyn Fn(&Request) -> Reply + Send + Sync;
 /// accepts, and on drop ends the connection it is serving, stops its thread and joins it.
 pub struct Server {
     loopback: Loopback<Request>,
+    scripts: Scripts,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Before the loopback's own drop joins the thread.
+        self.scripts.stop();
+    }
 }
 
 impl Server {
@@ -125,10 +139,12 @@ impl Server {
     /// Returns why the listener could not be bound or the thread started.
     pub fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> io::Result<Self> {
         let handler: Box<Handler> = Box::new(handler);
-        let loopback = Loopback::start("http-test-server", move |stream, records| {
-            serve(stream, records, &*handler)
+        let scripts = Scripts::default();
+        let loopback = Loopback::start("http-test-server", {
+            let scripts = scripts.clone();
+            move |stream, records| serve(stream, records, &*handler, &scripts)
         })?;
-        Ok(Self { loopback })
+        Ok(Self { loopback, scripts })
     }
 
     /// The address it listens on.
@@ -286,7 +302,12 @@ impl<Record> Drop for Loopback<Record> {
 }
 
 /// Reads one request, records it, and answers it as `handler` says.
-fn serve(mut stream: TcpStream, records: &Records<Request>, handler: &Handler) -> io::Result<()> {
+fn serve(
+    mut stream: TcpStream,
+    records: &Records<Request>,
+    handler: &Handler,
+    scripts: &Scripts,
+) -> io::Result<()> {
     let Some(head) = read_head(&mut stream, MAX_HEAD_BYTES)? else {
         return Ok(());
     };
@@ -320,6 +341,7 @@ fn serve(mut stream: TcpStream, records: &Records<Request>, handler: &Handler) -
             while stream.read(&mut byte)? != 0 {}
             Ok(())
         }
+        Reply::Script(script) => scripts.play(&script, &mut stream, |piece| Ok(piece.to_vec())),
     }
 }
 

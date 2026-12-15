@@ -9,9 +9,9 @@ use std::time::Instant;
 use dekto_core::http::{HttpError, HttpRequest, HttpResponse};
 use ureq::tls::RootCerts;
 
-use crate::exchange;
+use crate::exchange::{self, Bound, OpenResponse};
 use crate::transport::{self, Deadline, Methods, Offer, Schemes, Settings};
-use crate::{Cancel, Config, USER_AGENT};
+use crate::{Cancel, Config, USER_AGENT, body};
 
 /// An HTTP client. Building it does no network or TLS work; the TLS configuration is built
 /// at the first connection, on that request's thread. It keeps idle keep-alive connections
@@ -57,6 +57,29 @@ impl Agent {
         }
     }
 
+    /// Runs `request` on the calling thread until its final response's head has arrived: the
+    /// policy on its URL, then each hop with the policy again on its target. The body stays on
+    /// the connection for the caller to read. The deadline counts from this call and bounds
+    /// the body too until it is a stream (see [`StreamSwitch`](crate::StreamSwitch)).
+    ///
+    /// Each phase before the head (the name lookup, the connect, sending the head, sending
+    /// the body, receiving the head) is held to what was left of the deadline when its hop
+    /// began, not their sum. So a server that uses up several of them can keep this call
+    /// waiting past the deadline; the body then fails `Timeout` at its first read unless it
+    /// is a stream.
+    ///
+    /// # Errors
+    /// As [`Agent::execute`] up to the head. A body's size is not judged here, whatever its
+    /// `Content-Length` announces.
+    pub fn open<'cancel>(
+        &self,
+        request: &HttpRequest,
+        cancel: &'cancel Cancel,
+    ) -> Result<OpenResponse<'cancel>, HttpError> {
+        let deadline = Deadline::new(Instant::now(), self.config.deadline());
+        exchange::open(self, request, cancel, deadline, Bound::Head)
+    }
+
     /// Runs `request` to completion on the calling thread: the policy on its URL, each hop
     /// with the policy again on its target, then the whole body, inflated if the server
     /// sent gzip. The deadline counts from this call.
@@ -76,7 +99,15 @@ impl Agent {
         cancel: &Cancel,
     ) -> Result<HttpResponse, HttpError> {
         let deadline = Deadline::new(Instant::now(), self.config.deadline());
-        exchange::run(self, request, cancel, &deadline)
+        let OpenResponse { head, body } =
+            exchange::open(self, request, cancel, deadline, Bound::Exchange)?;
+        Ok(HttpResponse {
+            status: head.status,
+            headers: head.headers,
+            url: head.url,
+            redirected: head.redirected,
+            body: body::read_whole(body)?,
+        })
     }
 }
 

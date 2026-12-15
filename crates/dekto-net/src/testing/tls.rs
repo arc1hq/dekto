@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
-use super::{Loopback, Records, read_head};
+use super::script::Scripts;
+use super::{Loopback, Records, Script, read_head};
 
 /// The test-only root certificate (DER) the server's certificate is signed by.
 pub const TEST_ROOT: &[u8] = include_bytes!("../../testdata/tls/root.der");
@@ -24,6 +25,10 @@ const LEAF_KEY: &[u8] = include_bytes!("../../testdata/tls/leaf.key.der");
 /// The longest request head the server reads; a longer one is dropped unanswered.
 const MAX_HEAD_BYTES: usize = 64 * 1024;
 
+/// The most plaintext given to rustls before its records are taken out: one full record,
+/// well within the 64 KiB rustls buffers.
+const RECORD_BYTES: usize = 16 * 1024;
+
 /// What the server answers one request with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
@@ -34,6 +39,8 @@ pub enum Reply {
     /// These bytes, then nothing more until the client closes the connection or the server
     /// is dropped.
     Stall(Vec<u8>),
+    /// A head, then each piece when the test releases it, then the connection closes.
+    Script(Script),
 }
 
 impl Reply {
@@ -54,6 +61,14 @@ type Handler = dyn Fn(&str) -> Reply + Send + Sync;
 /// on drop ends the connection it is serving and stops its thread, which it joins.
 pub struct TlsServer {
     loopback: Loopback<String>,
+    scripts: Scripts,
+}
+
+impl Drop for TlsServer {
+    fn drop(&mut self) {
+        // Before the loopback's own drop joins the thread.
+        self.scripts.stop();
+    }
 }
 
 impl TlsServer {
@@ -77,10 +92,12 @@ impl TlsServer {
             .map_err(io::Error::other)?,
         );
         let handler: Box<Handler> = Box::new(handler);
-        let loopback = Loopback::start("tls-test-server", move |tcp, heads| {
-            serve(tcp, &config, heads, &*handler)
+        let scripts = Scripts::default();
+        let loopback = Loopback::start("tls-test-server", {
+            let scripts = scripts.clone();
+            move |tcp, heads| serve(tcp, &config, heads, &*handler, &scripts)
         })?;
-        Ok(Self { loopback })
+        Ok(Self { loopback, scripts })
     }
 
     /// The address it listens on.
@@ -114,6 +131,7 @@ fn serve(
     config: &Arc<rustls::ServerConfig>,
     heads: &Records<String>,
     handler: &Handler,
+    scripts: &Scripts,
 ) -> io::Result<()> {
     let connection = rustls::ServerConnection::new(Arc::clone(config)).map_err(io::Error::other)?;
     let mut stream = rustls::StreamOwned::new(connection, tcp);
@@ -142,9 +160,27 @@ fn serve(
             while stream.read(&mut byte)? != 0 {}
             return Ok(());
         }
+        Reply::Script(script) => {
+            let rustls::StreamOwned { conn, sock } = &mut stream;
+            scripts.play(&script, sock, |piece| seal(conn, piece))?;
+            Vec::new()
+        }
     };
     stream.write_all(&response)?;
     stream.flush()?;
     stream.conn.send_close_notify();
     stream.flush()
+}
+
+/// The TLS records that carry `plain`, with any the connection still had to send before
+/// them.
+fn seal(connection: &mut rustls::ServerConnection, plain: &[u8]) -> io::Result<Vec<u8>> {
+    let mut records = Vec::new();
+    for part in plain.chunks(RECORD_BYTES) {
+        connection.writer().write_all(part)?;
+        while connection.wants_write() {
+            connection.write_tls(&mut records)?;
+        }
+    }
+    Ok(records)
 }

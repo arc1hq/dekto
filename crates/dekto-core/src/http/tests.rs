@@ -76,6 +76,7 @@ fn limits_are_pinned() {
     assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(15));
     assert_eq!(IDLE_TIMEOUT, Duration::from_secs(60));
     assert_eq!(REQUEST_DEADLINE, Duration::from_secs(300));
+    assert_eq!(STREAM_IDLE_TIMEOUT, Duration::from_secs(300));
     // Linking's crate-root limit is a different, smaller bound.
     assert_eq!(crate::MAX_URL_BYTES, 8192);
 }
@@ -554,9 +555,25 @@ fn debug_never_shows_urls_header_values_or_bodies() {
         redirected: false,
         body: ResponseBody::new(b"secret-body".to_vec()).unwrap(),
     };
-    for text in [format!("{request:?}"), format!("{response:?}")] {
+    let head = HttpHead {
+        status: response.status,
+        headers: response.headers.clone(),
+        url: response.url.clone(),
+        redirected: response.redirected,
+        body: HeadBody::Follows,
+    };
+    let part = BodyPart {
+        bytes: b"secret-body".to_vec(),
+        end: true,
+    };
+    for text in [
+        format!("{request:?}"),
+        format!("{response:?}"),
+        format!("{head:?}"),
+    ] {
         assert!(!text.contains("secret"), "{text}");
     }
+    assert_eq!(format!("{part:?}"), "BodyPart { bytes: 11, end: true }");
 }
 
 #[test]

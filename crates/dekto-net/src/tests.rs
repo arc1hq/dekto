@@ -16,6 +16,7 @@ mod bodies;
 mod exchange;
 mod failures;
 mod redirects;
+mod streaming;
 mod unification;
 
 /// A request with these parts; `headers` are `(name, value)` pairs.

@@ -31,6 +31,7 @@ records explain why it is that way.
 | [WIRE-ENUMS](WIRE-ENUMS.md)             | Each wire enum's spellings are written once in Rust and pinned in TypeScript  |
 | [LINT-REASONS](LINT-REASONS.md)         | A lint suppression carries its reason in the attribute                        |
 | [APP-FETCH](APP-FETCH.md)               | Apps get a global `fetch`, served by a second HTTP crate, `dekto-net`         |
+| [NET-STREAM](NET-STREAM.md)             | A response body is read piece by piece, and a quiet stream reads on           |
 | [RECONCILER-PATCH](RECONCILER-PATCH.md) | dekto-cli patches react-reconciler 0.34.0 so a run of placements is linear    |
 | [MW-1](MW-1.md)                         | Several native windows in one app, as roots of one tree                       |
 | [FONTS-1](FONTS-1.md)                   | Dekto checks app fonts and renames them in memory before CoreText reads them  |

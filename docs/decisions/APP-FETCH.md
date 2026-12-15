@@ -63,6 +63,9 @@ agent holds. Where the two report a failure differently (a body that breaks off 
 `protocol` for app fetch, `Connect` for updates), `transport::Failure` keeps both and its
 doc lists every difference.
 
+How dekto-net reads a body piece by piece, and which limits a streamed body keeps, is in
+[NET-STREAM](NET-STREAM.md). No app request streams yet.
+
 What apps get, and every default above in detail, is in
 [host-apis.md](../host-apis.md#networking) ("Networking") and
 [host.md](../host.md#web-globals-host-interface-7).

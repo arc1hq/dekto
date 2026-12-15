@@ -76,6 +76,12 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A [`MAX_RESPONSE_BYTES`] body arrives within it at about 56 kB/s.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 
+/// Bound on a streamed response body's silence, in place of [`REQUEST_DEADLINE`] and
+/// [`IDLE_TIMEOUT`], which a stream does not have; passing it fails `timeout`. It is
+/// noticed when the connection has also been quiet for [`IDLE_TIMEOUT`], so a stream may
+/// end up to that much later.
+pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// Why a request failed, with the stable code JS reads from the rejected `TypeError`'s
 /// own `code` property. The message never contains a URL, a header or a body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -456,6 +462,64 @@ impl std::fmt::Debug for HttpResponse {
             .field("body", &self.body)
             .finish()
     }
+}
+
+/// A response's head: everything but its body, known before any of the body is read.
+/// Each field's type carries its bound. `Debug` shows lengths and counts, never the URL or
+/// header values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpHead {
+    /// The final response's status, as [`HttpResponse::status`].
+    pub status: HttpStatus,
+    /// The final response's headers, as [`HttpResponse::headers`].
+    pub headers: HeaderList,
+    /// The final URL after redirects, as [`HttpResponse::url`].
+    pub url: HttpUrl,
+    /// Whether at least one redirect was followed.
+    pub redirected: bool,
+    /// Whether a body follows.
+    pub body: HeadBody,
+}
+
+/// Whether a response's body follows its head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadBody {
+    /// No byte of a body follows: a response to HEAD, a 204 or 304, or one that announces
+    /// `Content-Length: 0`.
+    None,
+    /// A body follows. It may still turn out empty, and a 205 whose server sends a body
+    /// against the standard counts too.
+    Follows,
+}
+
+/// Bytes of a response body, inflated, in the order received. `Debug` shows their count
+/// only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BodyPart {
+    /// The bytes; empty only in a part that ends the body.
+    pub bytes: Vec<u8>,
+    /// Whether these are the body's last bytes.
+    pub end: bool,
+}
+
+impl std::fmt::Debug for BodyPart {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BodyPart")
+            .field("bytes", &self.bytes.len())
+            .field("end", &self.end)
+            .finish()
+    }
+}
+
+/// What JS asks of a response body that has not all arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyDemand {
+    /// The next bytes, as soon as there are any. The first such demand makes the body a
+    /// stream, without a size cap or a deadline.
+    Next,
+    /// Everything up to the body's end in one part, at most [`MAX_RESPONSE_BYTES`].
+    Rest,
 }
 
 /// Whether `bytes` is an RFC 9110 token: one or more `tchar`s.
