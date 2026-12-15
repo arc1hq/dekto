@@ -27,6 +27,7 @@ use dekto_thread::ThreadGroup;
 use crate::{Agent, Cancel, Config};
 
 mod job;
+mod pipe;
 mod queue;
 mod worker;
 

@@ -27,3 +27,6 @@ rustls.workspace = true
 ureq.workspace = true
 # The URL policy and redirect targets are judged on a parsed WHATWG URL.
 url.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

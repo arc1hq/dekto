@@ -1325,6 +1325,7 @@ dependencies = [
  "dekto-core",
  "dekto-thread",
  "flate2",
+ "proptest",
  "rustls",
  "ureq",
  "url",

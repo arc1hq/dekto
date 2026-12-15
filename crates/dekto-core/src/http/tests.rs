@@ -77,6 +77,7 @@ fn limits_are_pinned() {
     assert_eq!(IDLE_TIMEOUT, Duration::from_secs(60));
     assert_eq!(REQUEST_DEADLINE, Duration::from_secs(300));
     assert_eq!(STREAM_IDLE_TIMEOUT, Duration::from_secs(300));
+    assert_eq!(STREAM_WINDOW_BYTES, 256 * 1024);
     // Linking's crate-root limit is a different, smaller bound.
     assert_eq!(crate::MAX_URL_BYTES, 8192);
 }

@@ -27,7 +27,7 @@ use crate::transport::{Deadline, Phase};
 
 /// Bytes asked of the reader per read, and the gzip decoder's input buffer. A buffer size,
 /// not a limit: the cap is [`MAX_RESPONSE_BYTES`].
-const CHUNK_BYTES: usize = 64 * 1024;
+pub(crate) const CHUNK_BYTES: usize = 64 * 1024;
 
 /// Whether the response's one `Content-Encoding` is gzip (`gzip` or `x-gzip` in any case).
 /// Any other encoding, a list of several or none leaves the body as sent: only gzip is

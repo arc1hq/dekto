@@ -82,6 +82,11 @@ pub const REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 /// end up to that much later.
 pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Bytes of a streamed response body read ahead of JS (256 KiB), and the most in one
+/// [`BodyPart`] of it. A body announced over [`MAX_RESPONSE_BYTES`] is read ahead no further
+/// either before JS has asked for it.
+pub const STREAM_WINDOW_BYTES: usize = 262_144;
+
 /// Why a request failed, with the stable code JS reads from the rejected `TypeError`'s
 /// own `code` property. The message never contains a URL, a header or a body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
