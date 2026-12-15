@@ -16,6 +16,22 @@ import {
 /** Maximum supported layout measurement in logical points (2^24). */
 export const MAX_LAYOUT_POINTS = 2 ** 24;
 
+/**
+ * Two plain colours, one for each appearance. Native draws the one for the window's
+ * appearance, and a change of appearance swaps them without running any JS.
+ */
+export interface ColorPair {
+  light: string;
+  dark: string;
+}
+
+/**
+ * What `backgroundColor`, `borderColor`, `color` and `textDecorationColor` take, in a
+ * style, in every overlay and in `StyleSheet.create`: a CSS hex, `rgb()` or `rgba()`
+ * colour, `"transparent"`, or a pair of them. Every other colour takes one plain string.
+ */
+export type ColorValue = string | ColorPair;
+
 export type Dimension = number | "auto" | `${number}%`;
 /** A box offset: points, `"N%"` or `"auto"`; unlike a dimension it may be negative. */
 export type Offset = number | "auto" | `${number}%`;
@@ -258,7 +274,7 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   flexShrink?: number;
   flexBasis?: Dimension;
   flex?: number;
-  backgroundColor?: string;
+  backgroundColor?: ColorValue;
   /** Every side's width; a side key overrides it whatever the key order. */
   borderWidth?: number;
   borderTopWidth?: number;
@@ -270,7 +286,7 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   /** Left-to-right alias of `borderRightWidth`, which it overrides whatever the key order. */
   borderEndWidth?: number;
   /** One colour for every side. */
-  borderColor?: string;
+  borderColor?: ColorValue;
   /** Every corner's radius; a corner key overrides it whatever the key order. */
   borderRadius?: number;
   borderTopLeftRadius?: number;
@@ -290,8 +306,8 @@ interface LayoutStyle extends EdgesStyle, UnsupportedStyle {
   /**
    * The drop shadow's colour, black by default. The shadow follows the border box and
    * its corner radii, under the fill; it is drawn only while `shadowOpacity` times the
-   * colour's alpha is above zero. Not on TextInput, ActivityIndicator, Slider or
-   * Stepper.
+   * colour's alpha is above zero. One plain colour, never a `ColorPair`. Not on
+   * TextInput, ActivityIndicator, Slider or Stepper.
    */
   shadowColor?: string;
   /**
@@ -330,7 +346,7 @@ export interface TextStyle extends LayoutStyle {
   overflow?: never;
   /** Unsupported on Text and TextInput: their text breaks lines itself. */
   flexWrap?: never;
-  color?: string;
+  color?: ColorValue;
   fontSize?: number;
   fontWeight?: "normal" | "medium" | "semibold" | "bold";
   /**
@@ -359,7 +375,7 @@ export interface TextStyle extends LayoutStyle {
     | "line-through"
     | "underline line-through";
   /** The lines' colour; the text's own colour when absent. */
-  textDecorationColor?: string;
+  textDecorationColor?: ColorValue;
   /** "solid" only: the one style the lines are drawn in. */
   textDecorationStyle?: "solid";
 }
@@ -552,6 +568,20 @@ export function parseColor(
     return invalid(component, key, value);
   return [red, green, blue, alpha];
 }
+/**
+ * Internal: a component's colour prop, which takes one plain colour. Checked before it
+ * goes on into a style key, which would take a `ColorPair` as well (HUE-1).
+ */
+export function plainColor<Value extends string | undefined>(
+  color: Value,
+  component: string,
+  key: string,
+): Value {
+  return color && typeof color === "object"
+    ? invalid(component, key, color)
+    : color;
+}
+
 type Handler = (
   output: Style,
   value: unknown,
@@ -614,15 +644,29 @@ handlers.maxHeight = (output, value, component, key) => {
 handlers.flexBasis = (output, value, component, key) => {
   output.basis = length(value, component, key);
 };
-handlers.backgroundColor = (output, value, component, key) => {
-  output.background = parseColor(value, component, key);
-};
-handlers.borderColor = (output, value, component, key) => {
-  output.border_color = parseColor(value, component, key);
-};
-handlers.color = (output, value, component, key) => {
-  output.color = parseColor(value, component, key);
-};
+/**
+ * The handler of a style key whose colour may be a pair, which is sent as its light
+ * colour and then its dark one.
+ */
+const appearanceColor =
+  (
+    field: "background" | "border_color" | "color" | "text_decoration_color",
+  ): Handler =>
+  (output, value, component, key) => {
+    if (value && typeof value === "object") {
+      const { light, dark } = value as ColorPair;
+      // Another key would be dropped in silence.
+      if (Object.keys(value).length > 2)
+        invalid(component, key, Object.keys(value));
+      output[field] = [
+        ...parseColor(light, component, `${key}.light`),
+        ...parseColor(dark, component, `${key}.dark`),
+      ];
+    } else output[field] = parseColor(value, component, key);
+  };
+handlers.backgroundColor = appearanceColor("background");
+handlers.borderColor = appearanceColor("border_color");
+handlers.color = appearanceColor("color");
 handlers.flexDirection = (output, value, component, key) => {
   if (value !== "row" && value !== "column") invalid(component, key, value);
   output.direction = value;
@@ -750,9 +794,7 @@ handlers.textDecorationLine = (output, value, component, key) => {
           ? "underline_line_through"
           : invalid(component, key, value);
 };
-handlers.textDecorationColor = (output, value, component, key) => {
-  output.text_decoration_color = parseColor(value, component, key);
-};
+handlers.textDecorationColor = appearanceColor("text_decoration_color");
 // Solid is the only stroke GPUI draws, so the key is checked and sends nothing.
 handlers.textDecorationStyle = (_, value, component, key) => {
   if (value !== "solid") invalid(component, key, value);

@@ -41,9 +41,14 @@ fn length(value: Option<core::Length>) -> Length {
     }
 }
 
+/// The tests that render through it stay in Light.
+fn light(color: core::ColorValue) -> gpui::Hsla {
+    style::resolve(color, core::ColorScheme::Light)
+}
+
 pub(super) fn text(style: &core::Style) -> TextStyleRefinement {
     TextStyleRefinement {
-        color: Some(style.color.map_or_else(black, style::color)),
+        color: Some(style.color.map_or_else(black, light)),
         font_size: Some(
             px(style::number(
                 style.font_size.map_or(14.0, core::NonNegative::get),
@@ -138,8 +143,8 @@ pub(super) fn layout(style: &core::Style, wraps: bool) -> StyleRefinement {
             style.shrink.map_or(1.0, core::NonNegative::get),
         )),
         flex_basis: Some(length(style.basis)),
-        background: style.background.map(|value| style::color(value).into()),
-        border_color: style.border_color.map(style::color),
+        background: style.background.map(|color| light(color).into()),
+        border_color: style.border_color.map(light),
         border_style: Some(match style.border_style {
             None | Some(core::BorderStyle::Solid) => gpui::BorderStyle::Solid,
             Some(core::BorderStyle::Dashed) => gpui::BorderStyle::Dashed,

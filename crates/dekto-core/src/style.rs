@@ -3,8 +3,11 @@ use crate::{
     TransitionDuration, WireEnum,
 };
 
+mod color_value;
 #[cfg(feature = "serde")]
 mod wire;
+
+pub use color_value::ColorValue;
 
 wire_enum! {
     /// Native transition curves; these are not CSS cubic-bezier curves.
@@ -580,11 +583,11 @@ style! {
     /// Initial main-axis size before flex distribution; defaults to auto.
     pub basis: Option<Length> => decode_style_basis => "decode_style_basis",
     /// Straight RGBA fill; defaults to transparent.
-    pub background: Option<Color> => decode_style_background => "decode_style_background",
+    pub background: Option<ColorValue> => decode_style_background => "decode_style_background",
     /// Clockwise nonnegative border widths in logical points; defaults to zero.
     pub border_width: Option<Edges<NonNegative>> => decode_style_border_width => "decode_style_border_width" | wire::uniform, "wire::write_uniform",
     /// Straight RGBA border paint; defaults to transparent.
-    pub border_color: Option<Color> => decode_style_border_color => "decode_style_border_color",
+    pub border_color: Option<ColorValue> => decode_style_border_color => "decode_style_border_color",
     /// Nonnegative corner radii in logical points from the top left, clockwise; defaults to zero.
     pub border_radius: Option<Corners<NonNegative>> => decode_style_border_radius => "decode_style_border_radius" | wire::uniform, "wire::write_uniform",
     /// Solid or dashed border strokes; defaults to solid.
@@ -592,7 +595,7 @@ style! {
     /// Ancestor-multiplied alpha factor in 0..=1; defaults to one.
     pub opacity: Option<Opacity> => decode_style_opacity => "decode_style_opacity",
     /// Straight RGBA text paint; inherits through Text, otherwise opaque black.
-    pub color: Option<Color> => decode_style_color => "decode_style_color",
+    pub color: Option<ColorValue> => decode_style_color => "decode_style_color",
     /// Text size in logical points; inherits, otherwise 14.
     pub font_size: Option<NonNegative> => decode_style_font_size => "decode_style_font_size",
     /// Text weight 400, 500, 600 or 700; inherits, otherwise normal.
@@ -610,7 +613,7 @@ style! {
     /// Lines under or through text; inherits, otherwise none.
     pub text_decoration_line: Option<TextDecorationLine> => decode_style_text_decoration_line => "decode_style_text_decoration_line",
     /// Straight RGBA paint of those lines; inherits, otherwise the text's colour.
-    pub text_decoration_color: Option<Color> => decode_style_text_decoration_color => "decode_style_text_decoration_color",
+    pub text_decoration_color: Option<ColorValue> => decode_style_text_decoration_color => "decode_style_text_decoration_color",
     /// View clipping of descendants to the padding box; defaults to visible. No effect on Text.
     pub overflow: Option<Overflow> => decode_style_overflow => "decode_style_overflow",
     /// Pointer cursor over this node and its descendants, innermost first; defaults to the arrow.

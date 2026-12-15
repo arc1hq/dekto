@@ -12,6 +12,7 @@ import {
 import type { FocusProps, FocusTargetProps } from "./focus-props.js";
 import {
   parseColor,
+  plainColor,
   type StyleInput,
   StyleSheet,
   shade,
@@ -272,7 +273,8 @@ export function Checkbox(props: CheckboxProps): ReactNode {
       `Checkbox value must be true, false or "mixed": ${String(value)}`,
     );
   const disabled = props.disabled === true;
-  const color = props.color ?? AppKitColor.ACCENT;
+  const color =
+    plainColor(props.color, "Checkbox", "color") ?? AppKitColor.ACCENT;
   // Only a filled box draws its colour, so only a filled one checks it.
   const fill =
     value !== false && toggleFill(props.color, disabled, dark, "Checkbox");
@@ -331,7 +333,10 @@ export function Switch(props: SwitchProps): ReactNode {
   if (typeof value !== "boolean")
     throw new TypeError(`Switch value must be a boolean: ${String(value)}`);
   const disabled = props.disabled === true;
-  const ring = props.trackColor?.true ?? AppKitColor.ACCENT;
+  const ring =
+    plainColor(props.trackColor?.true, "Switch", "trackColor.true") ??
+    AppKitColor.ACCENT;
+  plainColor(props.trackColor?.false, "Switch", "trackColor.false");
   // Only the drawn state's track colour is read, as before.
   const fill = value
     ? toggleFill(props.trackColor?.true, disabled, dark, "Switch")
@@ -354,7 +359,7 @@ export function Switch(props: SwitchProps): ReactNode {
       value && styles.thumbOn,
       {
         backgroundColor:
-          props.thumbColor ??
+          plainColor(props.thumbColor, "Switch", "thumbColor") ??
           (dark ? (disabled ? DISABLED_THUMB_DARK : THUMB_DARK) : THUMB),
       },
     ],
@@ -412,7 +417,9 @@ export function ActivityIndicator(props: ActivityIndicatorProps): ReactNode {
     style: [
       { width: diameter, height: diameter },
       style,
-      color === undefined ? false : { color },
+      color === undefined
+        ? false
+        : { color: plainColor(color, "ActivityIndicator", "color") },
     ],
   });
 }
@@ -725,7 +732,8 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
       progressStyles.fill,
       {
         width: `${fraction * 100}%`,
-        backgroundColor: color ?? AppKitColor.ACCENT,
+        backgroundColor:
+          plainColor(color, "ProgressBar", "color") ?? AppKitColor.ACCENT,
       },
     ],
   });
@@ -739,7 +747,15 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
         backgroundColor: dark ? AppKitColor.CONTROL_FILL_DARK : PROGRESS_TRACK,
       },
       props.style,
-      trackColor === undefined ? false : { backgroundColor: trackColor },
+      trackColor === undefined
+        ? false
+        : {
+            backgroundColor: plainColor(
+              trackColor,
+              "ProgressBar",
+              "trackColor",
+            ),
+          },
     ],
   };
   if (props.hidden !== undefined) track.hidden = props.hidden;

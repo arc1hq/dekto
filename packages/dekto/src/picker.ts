@@ -21,9 +21,10 @@ import {
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import type { FocusTargetProps } from "./focus-props.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
-import type { Chevron } from "./protocol.js";
+import type { Chevron, Color, ColorValue } from "./protocol.js";
 import {
   normalizeStyle,
+  plainColor,
   type StyleInput,
   StyleSheet,
   type TextStyle,
@@ -56,7 +57,7 @@ export interface PickerProps
   /**
    * Text style shared by item titles and the trigger's value; its colour wins, and the
    * trigger's chevrons take it too, so a Picker on the app's own surface reads in
-   * either appearance.
+   * either appearance. The chevrons follow a `ColorPair` with the next render.
    */
   itemStyle?: StyleInput<TextStyle>;
   /** The open list's highlighted-item fill; see `Menu`'s `highlightColor`. */
@@ -245,6 +246,13 @@ const DARK_CHEVRON = {
   color: [255, 255, 255, 216],
 } as const satisfies Chevron;
 
+/** The member of a declared colour that one appearance draws. */
+function colorMember(color: ColorValue, dark: boolean): Color {
+  if (color.length === 4) return color;
+  const [red, green, blue, alpha, ...darkMember] = color;
+  return dark ? darkMember : [red, green, blue, alpha];
+}
+
 /** A controlled, single-choice Picker; opening and navigation reuse Menu's native layer. */
 export function Picker(props: PickerProps): ReactNode {
   const [open, setOpen] = useState(false);
@@ -271,7 +279,11 @@ export function Picker(props: PickerProps): ReactNode {
   // An app's value colour, never the placeholder's, also draws the chevrons: the
   // default chevron ink is chosen for the default face only. `style` is a ViewStyle
   // and has no colour, so `itemStyle` is the one source.
-  const appInk = normalizeStyle(props.itemStyle, "Text").color;
+  const appColor = normalizeStyle(props.itemStyle, "Text").color;
+  // A chevron takes one colour, so a pair's member is chosen here, not natively.
+  const appInk = appColor && colorMember(appColor, dark);
+  // Checked while the list is closed too, under this component's name.
+  plainColor(props.highlightColor, "Picker", "highlightColor");
   // A closed pop-up button: the label names it, the value is the shown text, and its
   // content is hidden below so the published node is childless.
   const trigger: PressableProps = {

@@ -371,7 +371,7 @@ fn overlays_merge_field_by_field_in_declaration_order() {
     let mut reversed = base.clone();
     reversed.overlay(&pressed);
     reversed.overlay(&hover);
-    assert_eq!(reversed.background, Some(color(2)).map(Into::into));
+    assert_eq!(reversed.background, Some(color(2).into()));
     // An empty overlay changes nothing, and only the default style is empty.
     let mut unchanged = base.clone();
     unchanged.overlay(&Style::default());

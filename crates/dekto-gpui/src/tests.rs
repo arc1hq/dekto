@@ -446,6 +446,8 @@ mod windows_environment;
 
 mod text_ink;
 
+mod color_pairs;
+
 mod inactive_style;
 
 mod input_caret;

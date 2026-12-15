@@ -632,8 +632,11 @@ impl Surface {
     pub(crate) fn install_selection_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = reader(cx);
         let appearance = crate::appearance::effective(cx);
-        self.renderer
-            .set_selection_colors(self.tree(cx), &read(window, appearance));
+        self.renderer.set_selection_colors(
+            self.tree(cx),
+            &read(window, appearance),
+            crate::appearance::scheme(appearance),
+        );
         self.renderer.set_tooltip_appearance(appearance);
         let caret = caret_reader(window, cx);
         self.renderer.set_caret_settings(caret());
@@ -679,6 +682,7 @@ impl Surface {
         let colors = self.renderer.set_selection_colors(
             &self.core.read(cx).tree,
             &(controller.reader)(window, appearance),
+            crate::appearance::scheme(appearance),
         );
         let tooltip = self.renderer.set_tooltip_appearance(appearance);
         let caret = self.renderer.set_caret_settings((controller.caret)());

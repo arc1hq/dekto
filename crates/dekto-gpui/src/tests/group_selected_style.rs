@@ -528,6 +528,7 @@ fn a_text_cell_flips_its_text_colour_and_fill_with_emphasis() -> TestResult {
                 surface.tree(cx).get(id(CELL + 1)).expect("test paragraph"),
                 &crate::fonts::SessionFonts::default(),
                 crate::selection_colors::TextInks::LIGHT.label,
+                dekto_core::ColorScheme::Light,
                 |node| surface.renderer.interaction.activity(node),
             );
             paragraph.runs.first().map(|run| run.color)

@@ -1658,8 +1658,11 @@ impl ActivityIndicatorProps {
     /// Base arc colour, with the native gray default; ancestor text colour is ignored.
     /// Renderers resolve state overlays before applying this same fallback.
     #[must_use]
-    pub fn color(&self) -> crate::Color {
-        self.props.style.color.unwrap_or(Self::DEFAULT_COLOR)
+    pub fn color(&self) -> crate::ColorValue {
+        self.props
+            .style
+            .color
+            .unwrap_or(crate::ColorValue::Rgba(Self::DEFAULT_COLOR))
     }
 }
 

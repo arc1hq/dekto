@@ -93,9 +93,11 @@ impl Decoder<'_> {
             })?,
             font_size: object.optional(style::field::font_size, nonnegative)?,
             line_height: object.optional(style::field::line_height, nonnegative)?,
-            background: object.optional(style::field::background, |value| self.color(value))?,
-            border_color: object.optional(style::field::border_color, |value| self.color(value))?,
-            color: object.optional(style::field::color, |value| self.color(value))?,
+            background: object
+                .optional(style::field::background, |value| self.color_value(value))?,
+            border_color: object
+                .optional(style::field::border_color, |value| self.color_value(value))?,
+            color: object.optional(style::field::color, |value| self.color_value(value))?,
             opacity: object.optional(style::field::opacity, opacity)?,
             font_weight: object.optional(style::field::font_weight, variant::<FontWeight, 32>)?,
             font_family: object
@@ -125,7 +127,7 @@ impl Decoder<'_> {
             )?,
             text_decoration_color: object
                 .optional(style::field::text_decoration_color, |value| {
-                    self.color(value)
+                    self.color_value(value)
                 })?,
             font_numeric_spacing: object.optional(
                 style::field::font_numeric_spacing,

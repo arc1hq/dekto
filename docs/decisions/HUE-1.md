@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 is in; the rest of this record
+The stream is nine units, hue-1 to hue-9. hue-1 and hue-2 are in; the rest of this record
 is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -42,10 +42,13 @@ is what was settled before they were built. A unit that learns otherwise changes
   checks, or a pair `{ light, dark }` of two plain colours. No names inside a pair.
 - Rust resolves them per window when a style is applied, never in paint. A change of
   appearance, accent or contrast is one pass over the live nodes. It runs no JS, lays
-  nothing out, and snaps: a colour transition in flight is dropped.
+  nothing out, and snaps: a colour transition in flight whose target moves is dropped, and
+  opacity, margins and other colours run on.
 - dekto-core keeps `Color` and adds `ColorValue` for the four style fields that take one.
   Slider, split, chevron and spinner colours, which paint reads itself, follow in hue-8b.
-  Until then a name there is refused, never ignored.
+  Until then a name or a pair there is refused, never ignored. So is one in every colour
+  prop of a component, by the component's and the prop's name. A spinner's arc already
+  resolves a pair natively, as its colour is a style field; only its prop refuses one.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
@@ -89,6 +92,12 @@ needs.
 
 ## Consequences
 
+- GPUI sets no appearance per window, so `NSApplication`'s counts for all of them: two windows of
+  one app differ only between one window's notice of a change and the next one's.
+- An input's text is shaped again when its colour changes, as it has been since v51.
+- `Picker` draws its chevrons in its value's colour, and a chevron takes one plain colour. For
+  a pair it therefore sends the member `useColorScheme` names, so the chevrons follow a
+  change with a commit, until hue-8b.
 - AppKit's own first focus, measured on macOS 27.2 on alerts that were never shown, is Cancel in
   every alert of one other button and Cancel. Dekto keeps GPUI's rule for buttons that are not
   destructive, so in an alert of Cancel and an ordinary Delete, Space deletes. The answer is

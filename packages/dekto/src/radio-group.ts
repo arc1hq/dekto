@@ -13,6 +13,7 @@ import { Text, View } from "./components.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import { disabledOff, fadedLabel, toggle, toggleFill } from "./controls.js";
 import {
+  plainColor,
   type StyleInput,
   StyleSheet,
   type TextStyle,
@@ -137,7 +138,8 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
       "RadioGroup orientation must be horizontal or vertical",
     );
   const items = useMemo(() => parseItems(props.children), [props.children]);
-  const color = props.color ?? AppKitColor.ACCENT;
+  const color =
+    plainColor(props.color, "RadioGroup", "color") ?? AppKitColor.ACCENT;
   return createElement(
     View,
     {

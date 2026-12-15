@@ -200,6 +200,7 @@ fn a_declared_face_takes_its_own_weight_and_slant_and_the_declared_digits() -> T
         tree.get(id(65536)).ok_or("paragraph")?,
         &fonts,
         crate::selection_colors::TextInks::LIGHT.label,
+        dekto_core::ColorScheme::Light,
         |_| Activity::IDLE,
     );
     let font = &built.runs[0].font;

@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
-import type { Batch } from "../../../packages/dekto/src/protocol.js";
+import type {
+  Batch,
+  ColorValue,
+} from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
 const script = await compileGallery();
@@ -45,6 +48,12 @@ function mount(
 
 type Rgba = readonly [number, number, number, number];
 
+/** A style's colour as painted. The gallery declares no pair, which would need a scheme. */
+function plain(color: ColorValue): Rgba {
+  if (color.length !== 4) throw new Error(`A colour pair: ${color}`);
+  return color;
+}
+
 /** The window fill (DARK-TEXT-2) and unset label ink (v51) native uses per appearance. */
 const NATIVE = {
   light: { window: [255, 255, 255, 255], label: [0, 0, 0, 216] },
@@ -87,10 +96,13 @@ function tree(batches: Batch[]) {
   const colors = new Map<number, Rgba>();
   const raws = new Map<number, string>();
   const removed = new Set<number>();
-  const restyle = (id: number, style: { background?: Rgba; color?: Rgba }) => {
-    if (style.background) backgrounds.set(id, style.background);
+  const restyle = (
+    id: number,
+    style: { background?: ColorValue; color?: ColorValue },
+  ) => {
+    if (style.background) backgrounds.set(id, plain(style.background));
     else backgrounds.delete(id);
-    if (style.color) colors.set(id, style.color);
+    if (style.color) colors.set(id, plain(style.color));
     else colors.delete(id);
   };
   for (const batch of batches)
@@ -114,7 +126,7 @@ function tree(batches: Batch[]) {
       const [kind, value] = Object.entries(op.kind)[0] ?? [];
       if (kind === undefined) continue;
       kinds.set(op.id, kind);
-      const style: { background?: Rgba; color?: Rgba } | undefined =
+      const style: { background?: ColorValue; color?: ColorValue } | undefined =
         typeof value === "object" && value !== null && "style" in value
           ? value.style
           : undefined;
@@ -270,7 +282,7 @@ function openLayers(batches: Batch[], scheme: "light" | "dark") {
       const role = view?.accessibility?.role ?? "";
       const fill = view?.focus_style?.background;
       if (!role.startsWith("menuitem") || !fill) continue;
-      const lit = over(fill, surface(op.id, native.window));
+      const lit = over(plain(fill), surface(op.id, native.window));
       for (const [node, kind] of kinds) {
         if (kind !== "text" || kinds.get(parents.get(node) ?? -1) === "text")
           continue;

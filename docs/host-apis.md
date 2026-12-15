@@ -3,9 +3,9 @@
 Import these APIs from `dekto`. They describe the main window, the native startup
 window, except where [Windows](#windows) says otherwise, and require a protocol-v31
 binary (`Window` and `useIsKeyWindow` need protocol v65, `StatusItem` protocol v68, the
-`secureTextEntry` prop protocol v69). Their familiar names do not imply full React Native
-compatibility. There is no browser `window` or `navigator`. `fetch` and the web globals
-around it are globals, not imports ([Networking](#networking)).
+`secureTextEntry` prop and colour pairs protocol v69). Their familiar names do not imply
+full React Native compatibility. There is no browser `window` or `navigator`. `fetch`
+and the web globals around it are globals, not imports ([Networking](#networking)).
 
 ## What the `dekto` entry exports
 
@@ -32,7 +32,9 @@ that takes focus holds ([Refs and layout](refs-and-layout.md#focus)), `ScrollVie
 what one on a `ScrollView` holds ([Scrolling](refs-and-layout.md#scrolling)), and
 `LayoutEvent` is what `onLayout` receives ([Layout events](refs-and-layout.md#layout-events)).
 `QuitRequestHandler` is what `useQuitRequest` takes
-([Asking before the app quits](#asking-before-the-app-quits)).
+([Asking before the app quits](#asking-before-the-app-quits)). `ColorValue` is what a
+style's colours take and `ColorPair` the two-colour form of it
+([Colours for Light and Dark](#colours-for-light-and-dark)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -171,6 +173,35 @@ the same boundary considerations.
 `scale` changes as it moves between displays, while a `StyleSheet.create` style is
 normalized once, so a value derived from the startup sample would stay wrong on the
 other display. One point is a macOS separator's width.
+
+### Colours for Light and Dark
+
+`backgroundColor`, `borderColor`, `color` and `textDecorationColor` take a pair of colours
+as well as one, in `style`, in every overlay (`hoverStyle`, `selectedStyle` and the rest)
+and in `StyleSheet.create`:
+
+```tsx
+const styles = StyleSheet.create({
+  notice: { backgroundColor: { light: "#fff4ce", dark: "#4a3d12" } },
+});
+```
+
+Native draws the one for the window's appearance. When the appearance changes, by the
+system or by `Appearance.setColorScheme`, it swaps them itself: no component renders, and it
+works while JS is busy. The change is immediate; a `transitionDuration` animates other
+changes, such as a hover, and not this one.
+
+Both members are plain colours: `"#rgb"`, `"#rrggbb"` with or without alpha, `rgb()`,
+`rgba()` or `"transparent"`. A missing or wrong member, or a third key, throws at commit with
+its name: `View style.backgroundColor.dark: invalid value navy`.
+
+Only those four keys take a pair. `shadowColor` and the colour props of components
+(`Button`'s `color`, `Switch`'s `trackColor`, `Menu`'s `highlightColor` and the others) take
+one string and refuse a pair by name. `useColorScheme()` remains the way to choose those, and
+anything that is not a colour. It answers a render later than native does, so in one view a
+colour chosen with the hook can change a moment after a pair. A `Picker` whose `itemStyle`
+has a pair as its `color` is such a case: its value follows at once, and its chevrons with
+the next render.
 
 ## Windows
 

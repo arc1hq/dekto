@@ -429,6 +429,7 @@ fn fixture_fonts(
 mod appearance;
 mod aspect_ratio;
 mod borders;
+mod colors;
 mod decode;
 mod decode_accessibility;
 mod decode_input;

@@ -19,6 +19,7 @@ import {
   newAnchorToken,
 } from "./shadow-tree.js";
 import {
+  plainColor,
   type StyleInput,
   StyleSheet,
   type TextStyle,
@@ -329,7 +330,15 @@ export function AnchoredMenu(props: AnchoredMenuProps): ReactNode {
         ? dark
           ? styles.darkHighlight
           : styles.highlight
-        : StyleSheet.create({ app: { backgroundColor: highlightColor } }).app,
+        : StyleSheet.create({
+            app: {
+              backgroundColor: plainColor(
+                highlightColor,
+                "Menu",
+                "highlightColor",
+              ),
+            },
+          }).app,
     [dark, highlightColor],
   );
   return usePopoverLayer({

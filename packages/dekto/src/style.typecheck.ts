@@ -258,6 +258,28 @@ const logicalCorner: ViewProps = {
   // @ts-expect-error: corners are physical; there is no start-start corner.
   style: { height: 30, borderStartStartRadius: 4 },
 };
+// A pair (HUE-1) in the four style colours, in a base, an overlay and a style sheet.
+const paired: ViewProps = {
+  style: {
+    backgroundColor: { light: "#fff4ce", dark: "#4a3d12" },
+    borderColor: { light: "#000", dark: "#fff" },
+  },
+  hoverStyle: { backgroundColor: { light: "#eee", dark: "#222" } },
+};
+const pairedText: TextProps = {
+  style: {
+    color: { light: "#000", dark: "#fff" },
+    textDecorationColor: { light: "#00f", dark: "#9cf" },
+  },
+};
+const halfPair: ViewProps = {
+  // @ts-expect-error: a pair needs both colours.
+  style: { backgroundColor: { light: "#fff" } },
+};
+const pairedShadow: ViewProps = {
+  // @ts-expect-error: a shadow takes one plain colour.
+  style: { shadowColor: { light: "#000", dark: "#fff" } },
+};
 // The four iOS shadow keys (v64) on View, Text and Image and in an overlay.
 const shadowView: ViewProps = {
   style: {
@@ -361,6 +383,10 @@ export const styleTypeChecks = [
   reverseWrap,
   baselineSelf,
   variableView,
+  paired,
+  pairedText,
+  halfPair,
+  pairedShadow,
   shadowView,
   shadowText,
   halfOffset,

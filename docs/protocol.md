@@ -849,6 +849,7 @@ is `undefined`, as an update resets it.
 | Length                     | `"auto"`, `{"points":12}`, `{"percent":150}`               | Finite nonnegative numbers; magnitude at most 16777216       |
 | SignedLength               | `"auto"`, `{"points":-4}`, `{"percent":-50}`               | Finite signed numbers; magnitude at most 16777216            |
 | Color                      | `[255,0,0,255]`                                            | Four integer channels in 0..255, straight RGBA               |
+| ColorValue                 | `[255,0,0,255]`, `[255,244,206,255,74,61,18,255]`          | A Color, or a light Color's four channels and a dark one's   |
 | Padding                    | `[1,2,3,4]`                                                | Top/right/bottom/left, finite nonnegative points             |
 | Margin                     | `[-1,"auto",0,0]`                                          | Top/right/bottom/left, each finite signed points or `"auto"` |
 | Inset                      | `[{"points":0},"auto","auto",{"percent":-10}]`             | Top/right/bottom/left, each a SignedLength                   |
@@ -860,6 +861,7 @@ is `undefined`, as an update resets it.
 
 - Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
 - Measurements are logical points, independent of device scale.
+- A ColorValue (v69, [HUE-1](decisions/HUE-1.md)) is what `background`, `border_color`, `color` and `text_decoration_color` take, in a base style and in every overlay. Four channels are one colour, with the bytes it always had. Eight are a pair, and native draws the light or the dark one by the window's effective appearance, the one `useColorScheme` reports. It resolves a pair when it applies the style, so paint reads finished colours. A change of appearance resolves every live node's colours again in one pass: no batch, no JS and no layout. The change snaps: it starts no transition, and a `background` or `border_color` in flight whose colour it moves stops and draws the new target, while an opacity, a margin and a colour it leaves alone run on. Any other number of channels fails decode (`ops[0].kind.view.style.background: expected four or eight tuple entries, got 5`; over eight, `array entries budget exceeded`), as does a channel that is no integer in 0..=255, with its index. Every other colour (`shadow.color`, a slider's three, a split's `divider_color`, a chevron's two) is a Color and refuses a pair. JS sends a pair for `{ light, dark }` and refuses one by name where a plain colour belongs: `View style.shadowColor: invalid value [object Object]`.
 - Percent units are percentage points, resolved against the containing block (flex basis uses its main axis).
 - Auto min/max denotes unconstrained intrinsic/default bounds.
 - JS parses color strings. Core accepts only numeric channels; renderers normalize/premultiply as needed.
@@ -884,15 +886,15 @@ is `undefined`, as an update resets it.
 | min_width, min_height, max_width, max_height | Length                                                                                | auto                                      |
 | grow, shrink                                 | nonnegative number                                                                    | 0, 1 respectively                         |
 | basis                                        | Length                                                                                | auto                                      |
-| background                                   | Color                                                                                 | transparent [0,0,0,0]                     |
+| background                                   | ColorValue                                                                            | transparent [0,0,0,0]                     |
 | border_width                                 | BorderWidth                                                                           | 0                                         |
 | border_radius                                | BorderRadius                                                                          | 0                                         |
 | border_style                                 | `"solid"`, `"dashed"`                                                                 | solid                                     |
-| border_color                                 | Color                                                                                 | transparent [0,0,0,0]                     |
+| border_color                                 | ColorValue                                                                            | transparent [0,0,0,0]                     |
 | transition_duration                          | integer milliseconds in 0..=10000                                                     | 0 (no transition)                         |
 | transition_easing                            | `"linear"`, `"ease_in"`, `"ease_out"`, `"ease_in_out"`                                | ease_in_out                               |
 | opacity                                      | number in 0..1                                                                        | 1                                         |
-| color                                        | Color                                                                                 | inherited or the system label colour      |
+| color                                        | ColorValue                                                                            | inherited or the system label colour      |
 | font_size                                    | nonnegative points                                                                    | inherited or 14                           |
 | font_weight                                  | `"normal"`, `"medium"`, `"semibold"`, `"bold"` (400, 500, 600, 700)                   | inherited or normal                       |
 | font_family                                  | `"system"`, `"monospace"` or a declared family's name (v67)                           | inherited or system                       |
@@ -901,7 +903,7 @@ is `undefined`, as an update resets it.
 | line_height                                  | nonnegative points                                                                    | inherited or 1.2 times resolved font_size |
 | text_align                                   | `"start"`, `"center"`, `"end"`                                                        | inherited or start                        |
 | text_decoration_line                         | `"none"`, `"underline"`, `"line_through"`, `"underline_line_through"`                 | inherited or none                         |
-| text_decoration_color                        | Color                                                                                 | inherited or the run's text colour        |
+| text_decoration_color                        | ColorValue                                                                            | inherited or the run's text colour        |
 | overflow                                     | `"visible"`, `"hidden"`                                                               | visible                                   |
 | cursor                                       | `"default"`, `"pointer"`, `"text"`                                                    | the platform arrow                        |
 | shadow                                       | Shadow                                                                                | none                                      |

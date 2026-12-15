@@ -429,6 +429,16 @@ export type SchemaAgreement = [
       : false
   >,
   Assert<
+    [Exact<Wire.ColorValue>] extends [Exact<z.infer<typeof Schema.colorValue>>]
+      ? true
+      : false
+  >,
+  Assert<
+    [Exact<z.infer<typeof Schema.colorValue>>] extends [Exact<Wire.ColorValue>]
+      ? true
+      : false
+  >,
+  Assert<
     [Exact<Wire.Edges>] extends [Exact<z.infer<typeof Schema.edgesSchema>>]
       ? true
       : false

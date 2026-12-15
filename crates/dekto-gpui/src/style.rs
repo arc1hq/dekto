@@ -18,6 +18,17 @@ pub(crate) fn color(value: core::Color) -> Hsla {
     rgba(u32::from_be_bytes(value.into())).into()
 }
 
+/// The colour a declared `value` draws in a window whose appearance is `scheme`. Called
+/// when a style is applied or the appearance changes, never from paint, which reads the
+/// result (HUE-1).
+pub(crate) fn resolve(value: core::ColorValue, scheme: core::ColorScheme) -> Hsla {
+    color(match (value, scheme) {
+        (core::ColorValue::Rgba(color), _) => color,
+        (core::ColorValue::Pair { light, .. }, core::ColorScheme::Light) => light,
+        (core::ColorValue::Pair { dark, .. }, core::ColorScheme::Dark) => dark,
+    })
+}
+
 pub(crate) fn weight(value: Option<core::FontWeight>) -> FontWeight {
     match value {
         None | Some(core::FontWeight::Normal) => FontWeight::NORMAL,

@@ -29,6 +29,7 @@ impl std::ops::Sub for Counters {
             layer_order_reads: self.layer_order_reads - earlier.layer_order_reads,
             scroll_requests: self.scroll_requests - earlier.scroll_requests,
             layout_events: self.layout_events - earlier.layout_events,
+            recolored: self.recolored - earlier.recolored,
         }
     }
 }

@@ -187,6 +187,13 @@ export type SignedLength =
   | { points: number; percent?: never }
   | { percent: number; points?: never };
 export type Color = [number, number, number, number];
+/**
+ * A style's colour: one colour, or the light one and then the dark one, which native
+ * chooses between by the window's appearance (HUE-1).
+ */
+export type ColorValue =
+  | Color
+  | [number, number, number, number, number, number, number, number];
 export type Edges = [number, number, number, number];
 /** One margin edge (v60): finite signed points, or `"auto"` for a share of free space. */
 export type MarginEdge = number | "auto";
@@ -247,15 +254,15 @@ export interface Style {
   grow?: number;
   shrink?: number;
   basis?: Length;
-  background?: Color;
+  background?: ColorValue;
   border_width?: BorderWidth;
-  border_color?: Color;
+  border_color?: ColorValue;
   border_radius?: BorderRadius;
   border_style?: BorderStyle;
   opacity?: number;
   transition_duration?: number;
   transition_easing?: TransitionEasing;
-  color?: Color;
+  color?: ColorValue;
   font_size?: number;
   font_weight?: FontWeight;
   font_family?: FontFamily;
@@ -264,7 +271,7 @@ export interface Style {
   line_height?: number;
   text_align?: TextAlign;
   text_decoration_line?: TextDecorationLine;
-  text_decoration_color?: Color;
+  text_decoration_color?: ColorValue;
   overflow?: Overflow;
   cursor?: Cursor;
   shadow?: Shadow;

@@ -59,9 +59,9 @@ reads it; no render, layout or paint path calls AppKit.
   because accent and contrast change in System Settings while another app is in front.
   The caret settings ride the same points ([text input](text-input.md#blink-settings)).
 - **Push.** `Renderer::set_selection_colors` compares the whole palette; only a change
-  calls `cx.notify()`. Changed text inks also run `refresh_text_inks`, one pass over the
-  live nodes that rebuilds each paragraph and input look. Nothing relays out and no JS
-  runs.
+  calls `cx.notify()`. Changed text inks also run `Renderer::refresh_text`, one pass over
+  the live nodes that rebuilds each paragraph and input look. Nothing relays out and no JS
+  runs. The same call carries the window's scheme, for [colour pairs](#colour-pairs).
 - **Lifetime.** Closing the window drops the subscription and the reader.
 
 | Member                                       | System colour                                                                  | Used by                                                                              |
@@ -106,6 +106,34 @@ probe:
 
 Whether a window under Increase Contrast resolves `labelColor` differently from the named
 high-contrast appearances was not measured.
+
+## Colour pairs
+
+A style colour may be a light and a dark colour
+([protocol.md](../../protocol.md#style-values), [HUE-1](../../decisions/HUE-1.md)).
+`style::resolve` turns it into one `Hsla` where a style is applied: a node's decoration, a
+paragraph's runs and lines, an input's and a date field's look, a spinner's arc. Paint,
+scrolling and hover read the result.
+
+- **The scheme** is `appearance::scheme` of `appearance::effective`, one byte per renderer
+  (`SelectionLook::scheme`). It sits beside `SelectionColors`, which every paint copies and
+  which has no use for it.
+- **A change** runs `Renderer::recolor` (`retained/recolor.rs`) in place of the text pass
+  above. It visits every live node once, hidden and detached ones too, decorates it again
+  and re-reads its text. No list of nodes that hold a pair is kept, so a commit pays
+  nothing for the pass (`Counters::recolored` stays 0). Nothing is styled, laid out or
+  measured. A paragraph on screen and an input whose colour changed are shaped again, as
+  for new text inks.
+- **Transitions.** The pass starts none. It drops a background or border colour in flight
+  whose target moved (`Animations::snap_colors`), or it would end on the old appearance's
+  colour; opacity, margins and unchanged colours run on.
+- **Two windows.** The appearance is the app's, so two windows differ only between one
+  window's notice and the next one's. Each keeps its own scheme, and a commit in between
+  resolves by the scheme of the window it lands in.
+- **Placeholders.** An input's explicit colour, pair or not, draws the placeholder at half
+  its alpha.
+
+Tests: `tests/color_pairs.rs`.
 
 ## Window background
 

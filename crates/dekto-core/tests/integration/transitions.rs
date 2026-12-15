@@ -70,7 +70,10 @@ fn compact_transition_storage_preserves_protocol_sizes() {
     // does; it stays inline because Style itself is out of line (`StyleStorage`).
     // v67's `font_family` holds a declared family's 32-byte name inline, so styles copy
     // it without allocating: the field grows from 1 byte to 34 and the struct by 32.
-    assert_eq!(size_of::<Style>(), 616);
+    // HUE-1's `ColorValue` holds a light and a dark colour: the four style colours grow
+    // from 5 bytes to 9 each, and the struct by 16.
+    assert_eq!(size_of::<Option<dekto_core::ColorValue>>(), 9);
+    assert_eq!(size_of::<Style>(), 632);
     // Protocol v20's out-of-line layer adds one pointer to Props and PropsPatch.
     assert_eq!(size_of::<Props>(), 64);
     assert_eq!(size_of::<PropsPatch>(), 120);

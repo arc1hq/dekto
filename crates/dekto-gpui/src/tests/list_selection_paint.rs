@@ -524,6 +524,7 @@ fn text_and_inline_spans_receive_selected_activity_without_remeasuring_colors() 
             surface.tree(cx).get(id(80_000)).expect("test paragraph"),
             &crate::fonts::SessionFonts::default(),
             crate::selection_colors::TextInks::LIGHT.label,
+            dekto_core::ColorScheme::Light,
             |node| surface.renderer.interaction.activity(node),
         );
         assert_eq!(
@@ -563,11 +564,11 @@ fn selected_overlay_precedes_drop_and_both_effective_read_paths_agree() {
     };
     assert_eq!(
         crate::overlay::effective(&props, activity).color,
-        Some(blue).map(Into::into)
+        Some(blue.into())
     );
     assert_eq!(
         crate::overlay::field(&props, activity, |style| style.color),
-        Some(blue).map(Into::into)
+        Some(blue.into())
     );
 }
 

@@ -27,7 +27,7 @@ use crate::{
     style,
 };
 use dekto_core::{
-    NodeId, Props, Tree,
+    ColorScheme, NodeId, Props, Tree,
     editing::{self, ByteOffset, EditState, Utf16Offset},
 };
 use gpui::{
@@ -83,16 +83,18 @@ impl Look {
     /// The input's look in its effective style. A style with no colour takes the
     /// window's label ink for the value and its placeholder ink for the placeholder, as
     /// an editable `NSTextField` draws them; an explicit colour always wins, with its
-    /// placeholder at [`PLACEHOLDER_ALPHA`]. A declared family's face comes from `fonts`.
+    /// placeholder at [`PLACEHOLDER_ALPHA`], and a pair draws its member for `scheme`. A
+    /// declared family's face comes from `fonts`.
     fn of(
         props: &Props,
         activity: Activity,
         placeholder: &str,
         ink: TextInks,
+        scheme: ColorScheme,
         fonts: &SessionFonts,
     ) -> Self {
         let style = overlay::effective(props, activity);
-        let explicit = style.color.map(style::color);
+        let explicit = style.color.map(|color| style::resolve(color, scheme));
         Self {
             metrics: Metrics::of(&style),
             color: explicit.unwrap_or(ink.label),
@@ -254,6 +256,7 @@ impl InputState {
                 Activity::IDLE,
                 "",
                 TextInks::LIGHT,
+                ColorScheme::Light,
                 &SessionFonts::default(),
             ),
             secure: false,
@@ -271,18 +274,19 @@ impl InputState {
         }
     }
 
-    /// Re-reads the effective text style, placeholder, default `ink` and the session's
-    /// `fonts`. Invalidates the shaping when they changed; returns whether the line height
-    /// changed, which changes the measure.
+    /// Re-reads the effective text style as `scheme` draws it, placeholder, default `ink`
+    /// and the session's `fonts`. Invalidates the shaping when they changed; returns
+    /// whether the line height changed, which changes the measure.
     pub(super) fn refresh(
         &mut self,
         props: &Props,
         activity: Activity,
         placeholder: &str,
         ink: TextInks,
+        scheme: ColorScheme,
         fonts: &SessionFonts,
     ) -> bool {
-        let look = Look::of(props, activity, placeholder, ink, fonts);
+        let look = Look::of(props, activity, placeholder, ink, scheme, fonts);
         if look == self.look {
             return false;
         }
@@ -986,7 +990,7 @@ impl Renderer {
             unreachable!("input state belongs to a TextInput");
         };
         let activity = self.activity(node.id(), &input.props);
-        let ink = self.selection_look.colors.ink;
+        let (ink, scheme) = (self.selection_look.colors.ink, self.selection_look.scheme);
         let state = self.nodes.get_mut(slot);
         let layout = state.layout;
         let Some(input_state) = state.input_mut() else {
@@ -1001,8 +1005,14 @@ impl Renderer {
             multiline.fixed = input.props.style.height.is_some();
         }
         input_state.set_secure(input.secure);
-        if input_state.refresh(&input.props, activity, &input.placeholder, ink, &self.fonts)
-            && self.layout.mark_dirty(layout)
+        if input_state.refresh(
+            &input.props,
+            activity,
+            &input.placeholder,
+            ink,
+            scheme,
+            &self.fonts,
+        ) && self.layout.mark_dirty(layout)
         {
             self.counters.layout_writes += 1;
         }

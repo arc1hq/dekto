@@ -61,6 +61,8 @@ Startup and Acknowledgement messages. Native state semantics are tested in Rust,
 
 `font-family.json` covers the v67 declared `font_family` names. Its session declares `"fonts": ["Inter", "Lora"]`, as its Startup would: the live JS decoder's run gives its session those fonts, and serde and the TypeScript schema, which have no session, ignore the key. Steps create a paragraph, its overlays and a TextInput with declared and generic families, patch them, and refuse names that break the family-name grammar (a space, a leading digit or `_`, a non-ASCII letter, a case variant of `system` or `monospace`, 33 bytes, the empty string) on every decoder. A grammatical name the session does not declare fails only the live decoder, so dekto-js's own tests cover it.
 
+`colors.json` covers the v69 colour pairs in the four style colours. Accepted: pairs in a base style and in an overlay, beside a plain colour; a patch from a pair to a plain colour and back; a pair of two equal colours, which stays a pair. Decode errors: 0, 3, 5, 7 and 9 channels, a last channel of 256, -1, 1.5 or `null`, two arrays in one, a string, `null` and an object, and a pair as the colour of a shadow, a chevron, a slider's track or a split's divider.
+
 `append-text.json` covers the v69 `append_text` op. Accepted: on a raw text made in the same
 batch and still empty, on one from an earlier batch, twice in one batch, with an empty piece,
 after and before a `text` of the same node, and with a pair of surrogates, a combining mark and

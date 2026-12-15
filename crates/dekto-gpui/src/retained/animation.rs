@@ -10,8 +10,8 @@
 //! target from then on.
 use super::nodes::Decoration;
 use dekto_core::{
-    Color, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef, NodeSet,
-    TransitionEasing,
+    ColorScheme, ColorValue, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef,
+    NodeSet, TransitionEasing,
 };
 use gpui::{App, Bounds, Hsla, Path, PathBuilder, Pixels, Rgba, Window, point, px};
 use std::time::{Duration, Instant};
@@ -259,13 +259,13 @@ impl Animations {
         self.recorded
     }
 
-    pub(super) fn refresh(&mut self, node: NodeRef<'_>) {
+    pub(super) fn refresh(&mut self, node: NodeRef<'_>, scheme: ColorScheme) {
         if let NodeKind::Element(Kind::ActivityIndicator(indicator)) = node.kind() {
             if indicator.animating {
                 self.running
                     .entry(node.id())
                     .or_insert_with(|| Running::Loop {
-                        color: crate::style::color(indicator.color()),
+                        color: crate::style::resolve(indicator.color(), scheme),
                     });
             } else {
                 self.remove(node.id());
@@ -495,6 +495,25 @@ impl Animations {
         false
     }
 
+    /// Drops the background and border motion of `id` whose target an appearance change
+    /// moved from `previous` to `next`: the change snaps, and the node draws the new
+    /// colours from the next frame on (HUE-1). A colour the change left alone, an opacity
+    /// and a margin keep running.
+    pub(super) fn snap_colors(&mut self, id: NodeId, previous: &Decoration, next: &Decoration) {
+        let Some(transition) = self.transitions.get_mut(&id) else {
+            return;
+        };
+        if previous.background != next.background {
+            transition.background = None;
+        }
+        if previous.border_color != next.border_color {
+            transition.border_color = None;
+        }
+        if transition.is_empty() {
+            self.transitions.remove(&id);
+        }
+    }
+
     /// The decoration to draw `id` with in this recording: `target` with each field in
     /// flight at its eased value. Marks it drawn and, while any field is in flight,
     /// the frame as needing a successor; a node whose fields all ended is forgotten.
@@ -573,13 +592,13 @@ impl Animations {
         self.dimmed = None;
     }
 
-    pub(super) fn set_color(&mut self, id: NodeId, color: Color) {
+    pub(super) fn set_color(&mut self, id: NodeId, color: ColorValue, scheme: ColorScheme) {
         // Restyles of every node pass through here; skip hashing while nothing runs.
         if self.running.is_empty() {
             return;
         }
         if let Some(Running::Loop { color: current }) = self.running.get_mut(&id) {
-            *current = crate::style::color(color);
+            *current = crate::style::resolve(color, scheme);
         }
     }
 

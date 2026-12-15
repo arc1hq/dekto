@@ -206,7 +206,14 @@ export {
   type StorageError,
   useAsyncStorage,
 } from "./storage.js";
-export type { Dimension, StyleInput, TextStyle, ViewStyle } from "./style.js";
+export type {
+  ColorPair,
+  ColorValue,
+  Dimension,
+  StyleInput,
+  TextStyle,
+  ViewStyle,
+} from "./style.js";
 export { StyleSheet } from "./style.js";
 export {
   type SortDescriptor,

@@ -2,7 +2,7 @@ use crate::{
     overlay::{self, Activity},
     style,
 };
-use dekto_core::{Kind, NodeId, NodeKind, NodeRef};
+use dekto_core::{ColorScheme, Kind, NodeId, NodeKind, NodeRef};
 use gpui::TextRun;
 use std::ops::Range;
 
@@ -51,13 +51,14 @@ struct Span<'a> {
 }
 
 /// Builds the paragraph rooted at `node` with no node hovered or pressed, in the
-/// Light label ink.
+/// Light label ink and scheme.
 #[cfg(test)]
 pub(crate) fn paragraph(node: NodeRef<'_>) -> Paragraph {
     styled(
         node,
         &crate::fonts::SessionFonts::default(),
         crate::selection_colors::TextInks::LIGHT.label,
+        ColorScheme::Light,
         |_| Activity::IDLE,
     )
 }
@@ -66,14 +67,15 @@ pub(crate) fn paragraph(node: NodeRef<'_>) -> Paragraph {
 /// its `activity`, which is asked only of spans that declare an overlay. A span with no
 /// colour takes its parent span's; the root, which has none to inherit, takes `ink`,
 /// the window's label colour, so only the root of an unset chain follows the system
-/// and an explicit ancestor colour, black included, always wins. A span's family resolves
-/// through `fonts`, the session's declared families, as `style::font` does. Hidden spans
-/// contribute nothing; the walk uses an explicit stack, so nesting depth costs heap,
-/// not native stack.
+/// and an explicit ancestor colour, black included, always wins. A colour pair draws its
+/// member for `scheme`, the window's. A span's family resolves through `fonts`, the
+/// session's declared families, as `style::font` does. Hidden spans contribute nothing;
+/// the walk uses an explicit stack, so nesting depth costs heap, not native stack.
 pub(crate) fn styled(
     node: NodeRef<'_>,
     fonts: &crate::fonts::SessionFonts,
     ink: gpui::Hsla,
+    scheme: ColorScheme,
     activity: impl Fn(NodeId) -> Activity,
 ) -> Paragraph {
     let mut paragraph = Paragraph {
@@ -114,7 +116,7 @@ pub(crate) fn styled(
                     Activity::IDLE
                 };
                 let color = overlay::field(props, active, |style| style.color)
-                    .map_or(span.color, style::color);
+                    .map_or(span.color, |color| style::resolve(color, scheme));
                 let weight =
                     overlay::field(props, active, |style| style.font_weight).or(span.weight);
                 let family =
@@ -126,7 +128,7 @@ pub(crate) fn styled(
                     .or(span.decoration);
                 let decoration_color =
                     overlay::field(props, active, |style| style.text_decoration_color)
-                        .map(style::color)
+                        .map(|color| style::resolve(color, scheme))
                         .or(span.decoration_color);
                 let target = innermost(props.press, node.id(), span.target);
                 let context_menu = innermost(props.context_menu, node.id(), span.context_menu);

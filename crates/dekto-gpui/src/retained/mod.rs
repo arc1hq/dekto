@@ -52,6 +52,7 @@ mod outline;
 mod paint;
 mod pointer;
 mod popover;
+mod recolor;
 mod root_layers;
 mod scroll;
 mod scroll_motion;
@@ -245,6 +246,9 @@ pub(crate) struct Counters {
     pub(crate) scroll_requests: u64,
     /// Elements that declare `layout_change` whose frame was compared with the told one.
     pub(crate) layout_events: u64,
+    /// Nodes whose colours an appearance change resolved again. No commit and no frame
+    /// adds to it.
+    pub(crate) recolored: u64,
 }
 
 /// Which derived state a core node needs: fixed by its own kind and its parent's kind.
@@ -432,11 +436,15 @@ pub(crate) struct Renderer {
     font_revision: u64,
 }
 
-/// What selection fills and the tooltip read each frame.
+/// What selection fills and the tooltip read each frame, and what colour pairs resolve by.
 #[derive(Clone, Copy)]
 struct SelectionLook {
     /// The system selection colours, replaced only outside render, layout and paint.
     colors: crate::selection_colors::SelectionColors,
+    /// The window's own choice between the members of a declared colour pair, recorded
+    /// with `colors` on the appearance lane. Beside them, not in them: every paint copies
+    /// `colors`, and no paint reads this. One byte, in the same padding as `tooltip`.
+    scheme: dekto_core::ColorScheme,
     /// Whether the surface holds GPUI focus, recorded at render; selections show their
     /// active colour only while it does.
     surface_focused: bool,
@@ -524,24 +532,6 @@ impl Renderer {
         renderer
     }
 
-    /// Replaces the selection colours. True when they changed, so a frame must redraw.
-    /// New text inks re-read every paragraph and input from `tree`, so text that
-    /// declares no colour repaints in them without a commit: run colours change, glyph
-    /// geometry and layout do not.
-    pub(crate) fn set_selection_colors(
-        &mut self,
-        tree: &Tree,
-        colors: &crate::selection_colors::SelectionColors,
-    ) -> bool {
-        let changed = self.selection_look.colors != *colors;
-        let inks_changed = self.selection_look.colors.ink != colors.ink;
-        self.selection_look.colors = *colors;
-        if inks_changed {
-            self.refresh_text(tree);
-        }
-        changed
-    }
-
     /// Builds text with the session's `fonts` from now on. When text was built with other
     /// fonts, re-reads every paragraph and input, so a run or look that names another face
     /// remeasures; the same fonts, or two sets that declare nothing, change nothing.
@@ -552,26 +542,6 @@ impl Renderer {
         self.fonts = fonts.clone();
         self.font_revision = self.font_revision.wrapping_add(1);
         self.refresh_text(tree);
-    }
-
-    /// Re-reads every paragraph and input with the current text inks and fonts. Only an
-    /// appearance change or new session fonts call it, so one pass over the live nodes
-    /// is the whole cost.
-    fn refresh_text(&mut self, tree: &Tree) {
-        let slots: Vec<Slot> = self.nodes.slots().collect();
-        for slot in slots {
-            let state = self.nodes.get(slot);
-            match state.content {
-                Content::Paragraph(_) => {
-                    self.rebuild_paragraph(tree, slot);
-                }
-                Content::Input(_) => {
-                    let node = live(tree, state.id);
-                    self.refresh_input(slot, node);
-                }
-                Content::Root | Content::View | Content::Image(_) => {}
-            }
-        }
     }
 
     /// Records whether the surface holds GPUI focus, for the frames that follow.
@@ -680,7 +650,7 @@ impl Renderer {
                 self.declare_end(node, true);
             }
             if change.created || change.indicator {
-                self.animation.refresh(node);
+                self.animation.refresh(node, self.selection_look.scheme);
             }
         }
     }
@@ -971,7 +941,7 @@ impl Renderer {
     }
 
     fn create(&mut self, node: NodeRef<'_>, role: Role) -> Slot {
-        self.animation.refresh(node);
+        self.animation.refresh(node, self.selection_look.scheme);
         let container = self.layout.container();
         let slot = match role {
             Role::View => self
@@ -1160,13 +1130,7 @@ impl Renderer {
             unreachable!("only views and paragraphs have paint style");
         };
         let style = overlay::effective(props, self.activity(node.id(), props));
-        self.animation.set_color(
-            node.id(),
-            style
-                .color
-                .unwrap_or(dekto_core::ActivityIndicatorProps::DEFAULT_COLOR),
-        );
-        let (previous, next) = self.nodes.decorate(slot, &style);
+        let (previous, next) = self.decorate(slot, node.id(), &style);
         let state = self.nodes.get_mut(slot);
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
             let image = state
@@ -1426,6 +1390,7 @@ impl Renderer {
     fn rebuild_paragraph(&mut self, tree: &Tree, slot: Slot) -> bool {
         self.a11y_dirty = true;
         let ink = self.selection_look.colors.ink.label;
+        let scheme = self.selection_look.scheme;
         let Self {
             nodes,
             layout,
@@ -1441,7 +1406,7 @@ impl Renderer {
             unreachable!("only paragraphs are queued for rebuilds");
         };
         counters.paragraphs += 1;
-        let remeasure = paragraph.rebuild(node, fonts, ink, |id| {
+        let remeasure = paragraph.rebuild(node, fonts, ink, scheme, |id| {
             let mut activity = interaction.activity(id);
             activity.inactive = self.focus.inactive;
             activity.focused = self.focus.shows_ring_on(id);
@@ -1688,6 +1653,7 @@ impl Renderer {
                             id,
                             effective,
                             date.arrows,
+                            self.selection_look.scheme,
                             &mut self.counters,
                         );
                         layout::native_intrinsic(&mut style, native, scale);

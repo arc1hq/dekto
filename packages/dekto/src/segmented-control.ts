@@ -10,6 +10,7 @@ import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { type PressableProps, View } from "./components.js";
 import type { FocusTargetProps, ViewHandle } from "./focus-props.js";
 import {
+  plainColor,
   type StyleInput,
   StyleSheet,
   shade,
@@ -232,7 +233,9 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
     throw new TypeError(
       "SegmentedControl selectionFollowsFocus must be a boolean",
     );
-  const tint = props.tintColor ?? AppKitColor.ACCENT;
+  const tint =
+    plainColor(props.tintColor, "SegmentedControl", "tintColor") ??
+    AppKitColor.ACCENT;
   const canFocus = (segment: SegmentedControlSegment | undefined) =>
     segment !== undefined &&
     props.enabled !== false &&
@@ -257,7 +260,11 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
         styles.track,
         {
           backgroundColor:
-            props.backgroundColor ??
+            plainColor(
+              props.backgroundColor,
+              "SegmentedControl",
+              "backgroundColor",
+            ) ??
             (dark
               ? AppKitColor.CONTROL_FILL_DARK
               : AppKitColor.CONTROL_FILL_LIGHT),

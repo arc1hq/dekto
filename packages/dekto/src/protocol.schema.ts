@@ -70,11 +70,20 @@ export const id = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const utf16Offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const nonnegative = z.number().min(0).max(MAX_LAYOUT_POINTS);
 export const finite = z.number().min(-MAX_LAYOUT_POINTS).max(MAX_LAYOUT_POINTS);
-export const color = z.tuple([
-  z.int().min(0).max(255),
-  z.int().min(0).max(255),
-  z.int().min(0).max(255),
-  z.int().min(0).max(255),
+const channel = z.int().min(0).max(255);
+export const color = z.tuple([channel, channel, channel, channel]);
+export const colorValue = z.union([
+  color,
+  z.tuple([
+    channel,
+    channel,
+    channel,
+    channel,
+    channel,
+    channel,
+    channel,
+    channel,
+  ]),
 ]);
 const edges = (n: z.ZodNumber) => z.tuple([n, n, n, n]);
 const marginEdge = z.union([finite, z.literal("auto")]);
@@ -406,9 +415,9 @@ export const styleSchema = z
     grow: nonnegative,
     shrink: nonnegative,
     basis: length,
-    background: color,
+    background: colorValue,
     border_width: z.union([nonnegative, edges(nonnegative)]),
-    border_color: color,
+    border_color: colorValue,
     border_radius: z.union([nonnegative, edges(nonnegative)]),
     border_style: borderStyle,
     opacity: nonnegative.max(1),
@@ -418,7 +427,7 @@ export const styleSchema = z
       .min(0)
       .max(MAX_TRANSITION_DURATION_MS),
     transition_easing: z.enum(["linear", "ease_in", "ease_out", "ease_in_out"]),
-    color,
+    color: colorValue,
     font_size: nonnegative,
     font_weight: fontWeight,
     font_family: fontFamily,
@@ -427,7 +436,7 @@ export const styleSchema = z
     line_height: nonnegative,
     text_align: textAlign,
     text_decoration_line: textDecorationLine,
-    text_decoration_color: color,
+    text_decoration_color: colorValue,
     overflow,
     cursor,
     shadow,

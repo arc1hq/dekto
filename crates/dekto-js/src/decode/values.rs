@@ -1,7 +1,7 @@
 //! Values more than one decoder reads: four-entry tuples and colours, slider and
 //! stepper numbers and line counts.
 use super::{At, DecodeError, Decoder, Reason, fail, integer, number};
-use dekto_core::Color;
+use dekto_core::{Color, ColorValue};
 use rquickjs::Value;
 
 impl Decoder<'_> {
@@ -19,11 +19,38 @@ impl Decoder<'_> {
     }
 
     pub(super) fn color(&self, value: Value<'_>) -> Result<Color, DecodeError> {
-        self.tuple(value, |value| {
-            u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
-        })
-        .map(Color::from)
+        self.tuple(value, channel).map(Color::from)
     }
+
+    /// A style colour the window's appearance may choose: four channels, or eight for a
+    /// light and a dark colour. Only the four style fields that resolve one read it, so a
+    /// pair anywhere else is refused (HUE-1).
+    pub(super) fn color_value(&self, value: Value<'_>) -> Result<ColorValue, DecodeError> {
+        let (object, length) = self.array(value, 8)?;
+        let item = |index| channel(self.element(&object, index)?).index(index);
+        let color = |first: usize| -> Result<Color, DecodeError> {
+            Ok([
+                item(first)?,
+                item(first + 1)?,
+                item(first + 2)?,
+                item(first + 3)?,
+            ]
+            .into())
+        };
+        match length {
+            4 => color(0).map(ColorValue::Rgba),
+            8 => Ok(ColorValue::Pair {
+                light: color(0)?,
+                dark: color(4)?,
+            }),
+            _ => Err(fail(Reason::TupleLength("four or eight", length))),
+        }
+    }
+}
+
+/// One colour channel, an integer in `0..=255`.
+fn channel(value: Value<'_>) -> Result<u8, DecodeError> {
+    u8::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))
 }
 
 pub(super) fn slider_number(value: Value<'_>) -> Result<f64, DecodeError> {

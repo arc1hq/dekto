@@ -603,6 +603,7 @@ fn difference(before: Counters, after: Counters) -> Counters {
         layer_order_reads: after.layer_order_reads - before.layer_order_reads,
         scroll_requests: after.scroll_requests - before.scroll_requests,
         layout_events: after.layout_events - before.layout_events,
+        recolored: after.recolored - before.recolored,
     }
 }
 

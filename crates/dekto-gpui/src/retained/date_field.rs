@@ -675,15 +675,22 @@ struct Look {
 }
 
 impl Look {
-    fn of(style: &dekto_core::Style, arrows: bool) -> Self {
+    fn of(style: &dekto_core::Style, arrows: bool, scheme: dekto_core::ColorScheme) -> Self {
         Self {
             font_size: px(style
                 .font_size
                 .map_or(DEFAULT_FONT_SIZE, |size| crate::style::number(size.get()))),
             weight: crate::style::weight(style.font_weight),
-            color: style.color.map(crate::style::color),
+            color: Self::declared(style, scheme),
             arrows,
         }
+    }
+
+    /// The declared text colour as `scheme` draws it.
+    fn declared(style: &dekto_core::Style, scheme: dekto_core::ColorScheme) -> Option<Hsla> {
+        style
+            .color
+            .map(|color| crate::style::resolve(color, scheme))
     }
 
     fn font(&self) -> FontKey {
@@ -1200,12 +1207,26 @@ impl DateFields {
         id: NodeId,
         style: &dekto_core::Style,
         arrows: bool,
+        scheme: dekto_core::ColorScheme,
         counters: &mut Counters,
     ) -> gpui::Size<Pixels> {
-        let look = Look::of(style, arrows);
+        let look = Look::of(style, arrows, scheme);
         self.leaves.entry(id).or_default().look = Some(look);
         let metrics = self.metrics(&look, counters);
         intrinsic(metrics.text, &look)
+    }
+
+    /// Draws `id`'s declared colour as `scheme` has it from the next frame on, when `id`
+    /// is a date leaf with a style. It measures nothing, as no colour changes a width.
+    pub(super) fn recolor(
+        &mut self,
+        id: NodeId,
+        style: &dekto_core::Style,
+        scheme: dekto_core::ColorScheme,
+    ) {
+        if let Some(look) = self.leaves.get_mut(&id).and_then(|leaf| leaf.look.as_mut()) {
+            look.color = Look::declared(style, scheme);
+        }
     }
 
     /// The widest digit's advance and the widest text's width for `look`'s font: 11
