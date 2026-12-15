@@ -1150,6 +1150,16 @@ latch of the session that made them, and nothing of a replaced session reaches a
   stop is announced by the JS thread behind the batches it queued before. A shutdown is no
   failure and shows nothing. `dekto-runner --dev` never shows the notice: the command's
   error screen replaces the session.
+- Under `--dev` the same `Loader` takes refreshes: `Loader::refresh` reads a script on the
+  calling thread (at most 32 MiB, UTF-8) and gives it to the session that has the window,
+  without waiting for JS. A session that has failed, another session than the one named and a
+  run without `--dev` refuse it before the file is read. The runner gives the engine one
+  script at a time; behind one that is not answered yet, the newest waits and replaces an
+  older one that waits. Each refresh that was asked for ends in exactly one
+  `Observation::Refresh`: done with the script's text result, superseded, refused with the
+  reason, failed (an exception failed the session first, and is reported first), replaced
+  (the session was), or stopped (the session stopped or the app ended). Each becomes one line
+  to the command ([dev.md](dev.md#refreshes)).
 - A session that fails, or whose engine cannot start, keeps its queue open, so the window
   goes on holding the last frame of the session before (the renderer's 2 s bound starts
   again with each replacement). The failed engine's commits and alerts are dropped and its
