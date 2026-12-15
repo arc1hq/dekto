@@ -65,6 +65,37 @@ fn the_request_of_a_commit_wins_over_the_reveal_of_the_same_commit(app: &mut Tes
 }
 
 #[gpui::test]
+fn the_request_of_a_commit_wins_over_focus_of_a_text_field_in_the_view(app: &mut TestAppContext) {
+    const FIELD: u64 = FAR + 1;
+    let rows = dekto_core::Multiline::new(dekto_core::InputEnter::Newline, 1, None).unwrap();
+    for multiline in [None, Some(rows)] {
+        let mut ops = controls(0);
+        ops.extend([
+            Op::Create {
+                id: id(FIELD),
+                kind: Kind::TextInput(Box::new(dekto_core::TextInputProps {
+                    props: focusable(),
+                    multiline,
+                    ..dekto_core::TextInputProps::default()
+                })),
+            },
+            append(CONTENT, FIELD),
+        ]);
+        let mut window = TestWindow::new(app, ops).unwrap();
+        window
+            .commit(vec![focus(FIELD, true), to(VIEW, 30.0, false)])
+            .unwrap();
+        assert_eq!(window.focus_target(), Some(id(FIELD)));
+        assert_at(&mut window, VIEW, 30.0);
+        window.draw();
+        assert_at(&mut window, VIEW, 30.0);
+        // The same focus alone shows the field.
+        window.commit(vec![focus(FIELD, true)]).unwrap();
+        assert_at(&mut window, VIEW, 540.0);
+    }
+}
+
+#[gpui::test]
 fn the_request_only_holds_its_own_view(app: &mut TestAppContext) {
     let mut ops = vec![
         view(OUTER, scroller(Scroll::Vertical)),

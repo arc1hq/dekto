@@ -92,6 +92,17 @@ fn a_request_for_a_view_in_a_popover_waits_until_that_is_drawn(app: &mut TestApp
         .unwrap();
     window.step(250);
     assert_at(&mut window, VIEW, 450.0);
+
+    // Without its anchor the popover is laid out but not drawn. A request then is carried
+    // out at once, against the new content.
+    window.commit(vec![hide(ANCHOR, true)]).unwrap();
+    assert_eq!(window.painted(VIEW), None);
+    window
+        .commit(vec![resize(CONTENT, 100.0, 1_500.0), to_end(VIEW, false)])
+        .unwrap();
+    assert_at(&mut window, VIEW, 1_400.0);
+    window.commit(vec![hide(ANCHOR, false)]).unwrap();
+    assert_at(&mut window, VIEW, 1_400.0);
 }
 
 #[gpui::test]

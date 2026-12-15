@@ -20,9 +20,10 @@ with a 250 ms animation, and JS takes no part in it after the commit. The code i
    A View that is there already does nothing. Otherwise it jumps, or starts to travel if
    the request is animated.
 
-A request waits, and asks for no frame, while its View is hidden, in a closed layer,
-detached, in a list row that is not mounted natively, or in a measured row whose layout is
-still owed. The first layout that places the View carries it out.
+A request waits, and asks for no frame, while its View is hidden, in a closed modal or
+sheet, detached, in a list row that is not mounted natively, or in a measured row whose
+layout is still owed. The first layout that places the View carries it out. A popover
+without its anchor is laid out though not drawn, so a request in it does not wait.
 
 ## Animation
 
@@ -62,10 +63,13 @@ Lists differ: there a `focus` request in the same commit wins over the scroll
 
 ## What moved a View
 
-`Renderer::scrolled` hears every movement of a scroll container that its own layout did not
-cause: wheel, autoscroll, reveals and View requests. It takes the offset before the movement
-and a `Mover`, which is `Native` or `Request`. It shows the indicator and ends a travel that
-something else interrupted. Clamps are not movements and do not pass through it.
+`Renderer::scrolled` hears every movement of a View that its own layout did not cause:
+wheel, autoscroll, reveals and requests. It takes the offset before the movement and a
+`Mover`, which is `Native` or `Request`. It shows the indicator and ends a travel that
+something else interrupted. `Native` includes the reveal that a `focus` request asks for.
+
+Three things do not pass through it: a clamp into a new layout, a request that finds its
+View already there, and the scrolling that lists and text areas do for themselves.
 
 ## Cost
 
