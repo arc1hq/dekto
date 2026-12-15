@@ -10,13 +10,6 @@ const LAST: u64 = 65_539;
 const UPPER: u64 = 65_540;
 const UPPER_CHILD: u64 = 65_541;
 
-fn sheet(open: bool) -> Props {
-    Props {
-        view: Layer::Sheet(SheetLayer { open }).into(),
-        ..Props::default()
-    }
-}
-
 fn apply(native: &mut Headless, ops: Vec<Op>) -> TestResult {
     native.handle().submit(Batch {
         version: dekto_core::PROTOCOL_VERSION,

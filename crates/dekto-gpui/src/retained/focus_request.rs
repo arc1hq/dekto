@@ -105,14 +105,18 @@ impl Renderer {
                 .any(|node| props(node).is_some_and(passive))
     }
 
-    /// Ends the settling scroll of every list `target` is inside, which would otherwise
-    /// move the revealed target away again. Other lists go on settling.
+    /// Ends the settling scroll of every list `target` is inside, also one that only
+    /// starts with the next layout. It would otherwise move the revealed target away
+    /// again. Other lists go on settling.
     fn end_holds_around(&mut self, tree: &Tree, target: NodeId) {
-        if self.focus.scroll_holds.is_empty() {
+        if self.focus.scroll_holds.is_empty() && self.lists.scrolls.is_empty() {
             return;
         }
         for node in std::iter::successors(tree.get(target), |node| node.parent()).skip(1) {
             self.focus.scroll_holds.remove(&node.id());
+            if let Some(waiting) = self.lists.scrolls.get_mut(&node.id()) {
+                waiting.holds = false;
+            }
         }
     }
 }

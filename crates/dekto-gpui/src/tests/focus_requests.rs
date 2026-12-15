@@ -190,6 +190,15 @@ fn a_target_that_cannot_take_focus_is_ignored_without_a_word(app: &mut TestAppCo
                 append(Y, X),
             ],
         ),
+        (
+            "inside a closed sheet",
+            vec![
+                view(Y, sheet(false)),
+                append(0, Y),
+                view(X, control()),
+                append(Y, X),
+            ],
+        ),
     ];
     for (name, ops) in cases {
         let mut window = focused_on(app, A);
@@ -576,9 +585,11 @@ fn each_window_keeps_its_own_focus_and_none_is_raised(app: &mut TestAppContext) 
         .unwrap();
     assert_eq!(main.focus_target(), Some(id(B)));
     assert_eq!(beside.focus_target(), Some(id(BESIDE)));
-    let mut events = main.focus_and_closes();
-    events.sort_unstable();
-    assert_eq!(events, ["blur:65600", "focus:65601", "focus:65630"]);
+    assert_eq!(
+        main.focus_and_closes(),
+        ["blur:65600", "focus:65601", "focus:65630"],
+        "the main window's events come first"
+    );
 
     // A request for the other window alone, and a blur there, leave this one alone.
     main.commit(vec![focus(BESIDE, false)]).unwrap();

@@ -182,7 +182,8 @@ the ancestor path, which `eligible` does not see because Tab never descends into
   focus already.
 - **List holds.** A list that is still settling a programmatic scroll goes on, unless the
   target is inside it. Every other focus change ends all holds. When one commit scrolls a
-  list and focuses one of its rows, that row ends up in view.
+  list and requests focus for one of its rows, the scroll starts no hold
+  (`WaitingScroll::holds`), so that row ends up in view.
 - **Tab.** A request that takes effect replaces a Tab that waits for its row. A date field
   it focuses starts at its first segment, also when that Tab was a Shift-Tab.
 - **Composition.** `settle_history` runs after every commit, so a request that takes focus

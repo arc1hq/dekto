@@ -4,6 +4,7 @@
 #[cfg(any(test, feature = "test-support"))]
 use super::RowIndex;
 use super::geometry::{ListGeometry, ModeRows, mounted_node};
+use super::state::WaitingScroll;
 use super::sticky::{occupied_main, sticky_placement};
 use super::windowed::Windowed;
 use super::{along, core_invariant, list_config, list_row_of, list_scroll_mut};
@@ -30,8 +31,8 @@ thread_local! {
     static SCROLL_PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// Each waiting request is one map value; keep it as small as core's target.
-const _: () = assert!(size_of::<dekto_core::ScrollTarget>() <= 24);
+// Each waiting request is one map value; keep it to core's target and its flag.
+const _: () = assert!(size_of::<WaitingScroll>() <= 32);
 
 impl crate::retained::focus::ScrollHold {
     /// The request this hold keeps solving.
@@ -84,7 +85,11 @@ impl Renderer {
             debug_assert!(self.lists.contains(list), "every live list is declared");
             // A scroll-only change set names no live node, so nothing else republishes.
             self.a11y_dirty = true;
-            self.lists.scrolls.insert(list, request.target);
+            let waiting = WaitingScroll {
+                target: request.target,
+                holds: true,
+            };
+            self.lists.scrolls.insert(list, waiting);
             self.focus.scroll_holds.remove(&list);
             if list_row_of(tree, list, self.focus.reveal).is_some() {
                 self.focus.reveal = None;
@@ -104,17 +109,17 @@ impl Renderer {
 
     /// Applies list `slot`'s waiting request, or re-solves its settling hold, as an
     /// absolute offset clamped into the content. Runs after keyed anchoring, so the
-    /// request wins over the anchor, and before the focus reveal. A reveal still pending
-    /// here is newer than the request: it comes from the same commit's focus requests or
-    /// from later input. A windowed list posts its next range without travel hysteresis; a
-    /// measured list holds an index or end request, unless that reveal is of one of its rows.
+    /// request wins over the anchor, and before the focus reveal, which only a reveal
+    /// started after the request was recorded can still hold. A windowed list posts its
+    /// next range without travel hysteresis; a measured list holds an index or end
+    /// request, unless a focus request in the list has ended that.
     pub(super) fn apply_list_scroll(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
         let id = self.nodes.get(slot).id;
-        let target = if let Some(target) = self.lists.scrolls.remove(&id) {
+        let target = if let Some(WaitingScroll { target, holds }) = self.lists.scrolls.remove(&id) {
             if let Some(state) = self.lists.windowed.get_mut(&id) {
                 state.last_posted = None;
             }
-            if geometry.estimated {
+            if geometry.estimated && holds {
                 let hold = match target {
                     dekto_core::ScrollTarget::Index(index) => {
                         Some(crate::retained::focus::ScrollHold::Index(index))
@@ -124,10 +129,7 @@ impl Renderer {
                     // absolute offset still while it is measured.
                     dekto_core::ScrollTarget::Offset(_) => None,
                 };
-                // A hold would scroll a newly revealed row away again as rows settle.
-                if let Some(hold) = hold
-                    && list_row_of(tree, id, self.focus.reveal).is_none()
-                {
+                if let Some(hold) = hold {
                     self.focus.scroll_holds.insert(id, hold);
                 }
             }

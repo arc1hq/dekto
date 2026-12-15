@@ -138,6 +138,13 @@ pub(crate) fn modal(open: bool) -> Props {
     }
 }
 
+pub(crate) fn sheet(open: bool) -> Props {
+    Props {
+        view: dekto_core::Layer::Sheet(dekto_core::SheetLayer { open }).into(),
+        ..Props::default()
+    }
+}
+
 fn finite(value: f64) -> dekto_core::Finite {
     dekto_core::Finite::new(value).expect("fixture margin")
 }

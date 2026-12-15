@@ -813,6 +813,38 @@ fn a_requested_focus_wins_over_a_scroll_of_its_list_in_the_same_commit() -> Test
     Ok(())
 }
 
+/// Focus that comes back to a row without a request, here from a modal the commit closes,
+/// leaves the hold of a scroll in the same commit alone.
+#[::core::prelude::v1::test]
+fn focus_without_a_request_leaves_the_hold_of_a_scroll_in_its_commit() -> TestResult {
+    const MODAL: u64 = 90_000;
+    let mut app = TestAppContext::single();
+    let shape = Shape {
+        focusable: true,
+        ..Shape::measured(2_000, 30.0, 1_000.0)
+    };
+    let (entity, cx, _) = open(&mut app, &shape)?;
+    commit(cx, &entity, vec![focus(FIRST + 3, true)])?;
+    let focused = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| entity.read(cx).renderer.focus_state().target)
+    };
+    commit(
+        cx,
+        &entity,
+        vec![
+            view(MODAL, modal(true)),
+            view(MODAL + 1, control()),
+            append(MODAL, MODAL + 1),
+            append(0, MODAL),
+        ],
+    )?;
+    assert_eq!(focused(cx), Some(id(MODAL + 1)));
+    commit(cx, &entity, vec![remove(0, MODAL), to_end()])?;
+    assert_eq!(focused(cx), Some(id(FIRST + 3)));
+    assert_eq!(state(cx, &entity), HOLDING);
+    Ok(())
+}
+
 #[::core::prelude::v1::test]
 fn sticky_alignment_keeps_the_target_clear_of_its_pinned_header() -> TestResult {
     let work = || crate::retained::Renderer::last_scroll_work().placements;

@@ -10,6 +10,16 @@ use super::restore::{Presented, Restore};
 use super::windowed::Windowed;
 use dekto_core::{NodeId, NodeMap, NodeSet};
 
+/// An accepted `scroll_list` request that waits for its list's next layout.
+#[derive(Clone, Copy)]
+pub(in crate::retained) struct WaitingScroll {
+    pub(in crate::retained) target: dekto_core::ScrollTarget,
+    /// Whether a measured list goes on holding the target while its rows settle. A focus
+    /// request for something in the list ends that, as it ends a hold that has begun: the
+    /// hold would scroll the revealed target away again (CTL-1).
+    pub(in crate::retained) holds: bool,
+}
+
 /// Row order and visibility of each declared list whose index has been built.
 ///
 /// Invariant: commit preparation builds the index of every node that declares `list`
@@ -96,7 +106,7 @@ pub(in crate::retained) struct Lists {
     pub(in crate::retained) restores: NodeMap<Restore>,
     /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
     /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
-    pub(in crate::retained) scrolls: NodeMap<dekto_core::ScrollTarget>,
+    pub(in crate::retained) scrolls: NodeMap<WaitingScroll>,
     /// Lists in estimated mode; empty means no measurement bookkeeping runs at all.
     pub(in crate::retained) estimated: NodeSet,
     /// Row computation tokens and per-list admission of the current surface frame.

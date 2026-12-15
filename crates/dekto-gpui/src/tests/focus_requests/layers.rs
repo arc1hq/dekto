@@ -2,7 +2,6 @@
 //! layer's own choice gives way before any event is posted, and the layer still returns
 //! focus to where it was when it opened.
 use super::*;
-use dekto_core::SheetLayer;
 
 /// The layer of a test, over [`controls`].
 const LAYER: u64 = 65_640;
@@ -12,13 +11,6 @@ const FIRST: u64 = 65_641;
 const WANTED: u64 = 65_642;
 const UPPER: u64 = 65_650;
 const UPPER_CHILD: u64 = 65_651;
-
-fn sheet() -> Props {
-    Props {
-        view: Layer::Sheet(SheetLayer::default()).into(),
-        ..styled(sized(200.0, 100.0))
-    }
-}
 
 /// Opens `layer` holding a control and then a text field.
 fn open(layer: Props) -> Vec<Op> {
@@ -39,7 +31,7 @@ fn close() -> Vec<Op> {
 fn layers() -> [(&'static str, Props); 4] {
     [
         ("modal", modal(true)),
-        ("sheet", sheet()),
+        ("sheet", sheet(true)),
         ("popover", popover(A, PopoverNavigation::Tab)),
         ("menu", popover(A, PopoverNavigation::Menu)),
     ]
@@ -121,25 +113,44 @@ fn a_blur_of_the_layer_s_choice_opens_it_without_focus(app: &mut TestAppContext)
 
 #[gpui::test]
 fn a_layer_that_is_closing_takes_no_focus(app: &mut TestAppContext) {
-    let mut window = focused_on(app, A);
-    let mut layer = modal(true);
-    layer.view = Layer::Modal(dekto_core::ModalLayer {
-        animation: dekto_core::LayerAnimation::Fade,
-        ..dekto_core::ModalLayer::default()
-    })
-    .into();
-    window.commit(open(layer)).unwrap();
-    window.advance(1_000);
-    window.take_events();
-    // In the commit that closes it, and while it fades.
-    window
-        .commit(vec![focus(WANTED, true), open_modal(LAYER, false)])
-        .unwrap();
-    assert_eq!(window.focus_target(), Some(id(A)));
-    assert_eq!(window.focus_and_closes(), ["blur:65641", "focus:65600"]);
-    window.commit(vec![focus(WANTED, true)]).unwrap();
-    assert_eq!(window.focus_target(), Some(id(A)));
-    assert_eq!(window.focus_and_closes(), NONE);
+    let fading = |open| {
+        Layer::Modal(dekto_core::ModalLayer {
+            animation: dekto_core::LayerAnimation::Fade,
+            open,
+        })
+    };
+    let sliding = |open| Layer::Sheet(dekto_core::SheetLayer { open });
+    for (name, opened, closed) in [
+        ("modal", fading(true), fading(false)),
+        ("sheet", sliding(true), sliding(false)),
+    ] {
+        let mut window = focused_on(app, A);
+        let layer = Props {
+            view: opened.into(),
+            ..styled(sized(200.0, 100.0))
+        };
+        window.commit(open(layer)).unwrap();
+        window.advance(1_000);
+        window.take_events();
+        // In the commit that closes it, and while it animates away.
+        let close = patch(
+            LAYER,
+            PropsPatch {
+                view: Patch::Set(closed).into(),
+                ..PropsPatch::default()
+            },
+        );
+        window.commit(vec![focus(WANTED, true), close]).unwrap();
+        assert_eq!(window.focus_target(), Some(id(A)), "{name}");
+        assert_eq!(
+            window.focus_and_closes(),
+            ["blur:65641", "focus:65600"],
+            "{name}"
+        );
+        window.commit(vec![focus(WANTED, true)]).unwrap();
+        assert_eq!(window.focus_target(), Some(id(A)), "{name}");
+        assert_eq!(window.focus_and_closes(), NONE, "{name}");
+    }
 }
 
 #[gpui::test]
@@ -195,10 +206,10 @@ fn a_requested_focus_in_a_layer_looks_as_the_layer_s_own_choice_would(app: &mut 
     for (layer, keyboard, wanted, shown) in [
         (modal(true), false, view(WANTED, control()), false),
         (modal(true), true, view(WANTED, control()), true),
-        (sheet(), false, view(WANTED, control()), false),
-        (sheet(), true, view(WANTED, control()), true),
+        (sheet(true), false, view(WANTED, control()), false),
+        (sheet(true), true, view(WANTED, control()), true),
         (modal(true), false, text_area(), false),
-        (sheet(), false, text_area(), true),
+        (sheet(true), false, text_area(), true),
     ] {
         let case = format!("{keyboard} {wanted:?}");
         let mut window = TestWindow::new(app, controls()).unwrap();
