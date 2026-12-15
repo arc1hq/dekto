@@ -66,7 +66,9 @@ GPUI's reentrant-prompt `unreachable!`.
 
 Before presenting, the controller hides the tooltip as window deactivation does, ends a
 held press without completing it ([Cancelled presses](#cancelled-presses)) and cancels
-a reorder drag.
+a reorder drag. In a menu-bar-only app whose main window is not on screen,
+`Controller::present` first shows that window and activates the app
+([status item](status-item.md#sheets-on-the-hidden-window)).
 
 ### Keys and the first focus
 

@@ -500,7 +500,7 @@ function App() {
         icon={{
           symbol: paused ? "pause.circle" : "arrow.triangle.2.circlepath",
         }}
-        title={pending > 0 ? String(pending) : undefined}
+        title={pending > 0 ? String(pending) : ""}
         tooltip={paused ? "Syncing is paused" : `${pending} files waiting`}
         accessibilityLabel="Sync"
         menu={[

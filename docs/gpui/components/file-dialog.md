@@ -54,7 +54,9 @@ ends the sheet that is up.
 
 ## Showing a panel
 
-The controller accepts the request, sets `sheet_open`, takes the panel's window's input as
+The controller accepts the request, sets `sheet_open`, shows the hidden main window of a
+menu-bar-only app if the panel goes there
+([status item](status-item.md#sheets-on-the-hidden-window)), takes the panel's window's input as
 for an alert (tooltip hidden, held press and reorder drag cancelled), and asks the `Panel`
 seam to prepare inside that window's update: the seam finds what it needs there (on macOS the
 `NSWindow`) and the work that ends its sheet, and shows nothing. The panel is

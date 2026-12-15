@@ -29,6 +29,7 @@ test files.
 | What core keeps for one element                                              | `native-node.test-helper.ts`                                                                                                       |
 | Host-sibling search steps of a commit (placement cost)                       | `host-sibling-steps.test-helper.ts`                                                                                                |
 | Raw texts a batch wrote; a text that grows is an `append_text` op            | `textWrites`, `textAfter` (`packages/dekto/src/batch-ops.test-helper.ts`)                                                          |
+| An app's `Storage` over a Map, for a realm's services                        | `storageOver` (`packages/dekto/src/storage.test-helper.ts`)                                                                        |
 | Signed update packages, and an `HttpsConfig` trusting the test TLS root      | `dekto-updates`'s `test-support` feature (`dekto_updates::testing`, `testing::tls::trusted`)                                       |
 | A loopback HTTPS server and its test-only root                               | `dekto-net`'s `test-support` feature (`dekto_net::testing::tls::{TlsServer, TEST_ROOT}`)                                           |
 | A loopback plain-HTTP server for app fetch                                   | `dekto-net`'s `test-support` feature (`dekto_net::testing::Server`)                                                                |
