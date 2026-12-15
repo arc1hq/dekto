@@ -98,8 +98,8 @@ and the op goes at the end of that commit's one batch.
   `autoFocus` in a window the commit opens arrives with that window's first content.
 - The native half of focus has landed: the renderer carries out a commit's requests as
   "One merge rule for focus" says ([how](../gpui/components/focus.md#focus-requests)).
-- The native half of scroll requests, `stick_to_end` and `at_end_change` on a View has landed
-  ([how](../gpui/components/scroll-view.md)). `stick_to_end` in a list has not.
+- The native half of scroll requests, `stick_to_end` and `at_end_change` has landed for Views
+  and for lists ([how](../gpui/components/scroll-view.md)).
 - The native half of `layout_change` has landed
   ([how](../gpui/components/layout-events.md)).
 - Out of v1: `clear()`, `setSelection()`, `selectTextOnFocus`, `measure()`, `onScroll`,
@@ -108,4 +108,4 @@ and the op goes at the end of that commit's one batch.
   and events in core and the engine), ctl-1c (TypeScript's mirror, fixtures and protocol
   docs), ctl-2 (native focus), ctl-3 (native scrolling), ctl-4 (native layout events), ctl-5
   and ctl-5b (handles), ctl-6 (the ScrollView handle, `stickToEnd`, `onAtEndChange`,
-  `onLayout`), ctl-7 (`stickToEnd` on List), ctl-8 (guide and gallery).
+  `onLayout`), lst-4 (`stickToEnd` on List, planned as ctl-7), ctl-8 (guide and gallery).

@@ -19,7 +19,9 @@ metadata admits its focus, header, anchor, viewport and overscan rows under the 
 512 cap. Candidates are admitted in
 phase order and deduplicated before the cap: focus destination (including a held scroll
 target), sticky header (only on surfaces with row metadata), natural leading anchor,
-viewport, overscan. Viewport and overscan gathering are each bounded to 512. The
+viewport, overscan. Viewport and overscan gathering are each bounded to 512. A list that
+keeps its end (`Renderer::keeps_end`) goes the other way: its anchor is its last row, and
+the viewport's rows follow from there upwards ([how](scroll-view.md#lists)). The
 candidate-order cache key includes the phase policy and the held destination.
 
 ## Placement memo
@@ -27,7 +29,7 @@ candidate-order cache key includes the phase policy and the held destination.
 `PlacementMemo` lets a later phase of one `layout_list_set` pass skip re-placing a list
 whose inputs are unchanged, so a quiet frame places each window once. An entry is reused
 only while present, with equal index revision, window key (metadata identity, active
-sticky marker and occupied extent, mounted-index revision, geometry, offset, focus) and
+sticky marker and occupied extent, mounted-index revision, geometry, offset, focus, whether the list keeps its end) and
 geometry bits, and with admission not full. The final phase also releases rows and
 requests continuations, so it skips only after a placement that kept no stale row and
 found every admitted row ready.
@@ -87,7 +89,8 @@ user; a `focus` request ends only the holds of the lists around its target, also
 the same commit would start, so the focused row stays in view), a newer request, a
 splice, a `list` change, a mounted-list child change or destruction. A commit that only
 mounts rows keeps it. A hold whose target never mounts asks for no frames. With nothing
-waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes.
+waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes. Where a
+request lands decides whether a list with `stick_to_end` follows its end.
 
 `render_timing --list-scroll-only` runs the scroll-design shapes (index jumps on fixed,
 measured and sticky lists up to 1M rows, mounted scrolling, append-then-end) and fails on
