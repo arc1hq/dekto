@@ -77,6 +77,8 @@ const width = (points: number) => (props: Props) =>
 
 const BLUE = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
+// A held grey Button: black at 43/255 in Light, white at 43/255 in Dark.
+const PRESSED_GREY = [0, 0, 0, 43, 255, 255, 255, 43];
 const BORDER = [140, 144, 150, 255];
 const OFF_TRACK = [0, 0, 0, 25];
 
@@ -1433,7 +1435,7 @@ test("ProgressBar updates are one batch per commit and equal rerenders send noth
   expect(runtime.errors).toEqual([]);
 });
 
-test("Button creates one focusable Pressable with one white Text and native overlays", () => {
+test("Button creates one focusable Pressable with one Text and native overlays, and has no hover look", () => {
   const runtime = realm();
   runtime.render("button", { title: "Save", onPress() {} });
   expect(runtime.errors).toEqual([]);
@@ -1444,21 +1446,21 @@ test("Button creates one focusable Pressable with one white Text and native over
     press: true,
     focusable: "keyboard",
     style: {
-      background: BLUE,
+      background: "fill",
       border_radius: 6,
-      padding: [4, 12, 4, 12],
+      padding: [2, 10, 2, 10],
       border_width: 2,
     },
-    hover_style: { background: [0, 110, 230, 255] },
-    pressed_style: { background: [0, 98, 204, 255] },
+    pressed_style: { background: PRESSED_GREY },
     focus_style: { border_color: [153, 202, 255, 255] },
     accessibility: { role: "button", label: "Save" },
   });
+  expect(createdProps(batch).get(button)).not.toHaveProperty("hover_style");
   const creates = batch?.ops.filter((op) => op.op === "create");
   expect(creates).toHaveLength(3);
   const text = creates?.find((op) => "text" in op.kind);
   const raw = creates?.find((op) => "raw" in op.kind);
-  expect(text).toMatchObject({ kind: { text: { style: { color: WHITE } } } });
+  expect(text).toMatchObject({ kind: { text: { style: { color: "label" } } } });
   expect(raw).toMatchObject({ kind: { raw: "Save" } });
   expect(batch?.ops).toContainEqual({
     op: "append",
@@ -1502,7 +1504,6 @@ test("Button native press uses the current handler, equal rerenders emit nothing
       style: {
         set: expect.objectContaining({ background: [135, 135, 135, 21] }),
       },
-      hover_style: "reset",
       pressed_style: "reset",
       focus_style: "reset",
       press: { set: false },
@@ -1524,9 +1525,8 @@ test("Button native press uses the current handler, equal rerenders emit nothing
     op: "patch",
     id: button,
     props: {
-      style: { set: expect.objectContaining({ background: BLUE }) },
-      hover_style: { set: { background: [0, 110, 230, 255] } },
-      pressed_style: { set: { background: [0, 98, 204, 255] } },
+      style: { set: expect.objectContaining({ background: "fill" }) },
+      pressed_style: { set: { background: PRESSED_GREY } },
       focus_style: { set: { border_color: [153, 202, 255, 255] } },
       press: { set: true },
       focusable: { set: "keyboard" },
@@ -1607,17 +1607,75 @@ test("Button darkens custom accents and ignores arbitrary untyped props", () => 
   expect(JSON.stringify(runtime.batches)).not.toContain("wrong");
 });
 
-test("Button rejects malformed titles, disabled flags and colors before emitting", () => {
-  for (const props of [
-    {},
-    { title: 42 },
-    { title: "Save", disabled: "yes" },
-    { title: "Save", color: "bad" },
-    { title: "Save", color: "bad", disabled: true },
-  ]) {
+test("Button changes its look in place, and an equal look sends nothing", () => {
+  const runtime = realm();
+  const render = (look: Record<string, unknown>) => {
+    const sent = runtime.batches.length;
+    runtime.render("button", { title: "Delete", ...look });
+    return runtime.batches.slice(sent).flatMap((batch) => batch?.ops ?? []);
+  };
+  render({ variant: "accent", destructive: true });
+  expect(render({ variant: "accent", destructive: true })).toEqual([]);
+  const button = findCreated(runtime.batches[0], hasRole("button"));
+  const text = runtime.batches[0]?.ops.find(
+    (op) => op.op === "create" && "text" in op.kind,
+  );
+  const styled = (style: Record<string, unknown>) => ({
+    set: expect.objectContaining(style),
+  });
+  // Losing the filled look also drops what only it declares, on both nodes.
+  expect(render({ destructive: true })).toEqual([
+    {
+      op: "patch",
+      id: text?.op === "create" ? text.id : undefined,
+      props: {
+        style: styled({ color: "destructive" }),
+        inactive_style: "reset",
+      },
+    },
+    {
+      op: "patch",
+      id: button,
+      props: {
+        style: styled({ background: "fill" }),
+        pressed_style: { set: { background: PRESSED_GREY } },
+        inactive_style: "reset",
+      },
+    },
+  ]);
+  // The default, spelled out, is the default.
+  expect(render({ destructive: true, variant: "standard" })).toEqual([]);
+  // Untyped code can pass null, which also means the default.
+  expect(render({ destructive: true, variant: null, color: null })).toEqual([]);
+  expect(render({}).map((op) => op.op)).toEqual(["patch"]);
+  expect(render({ destructive: false })).toEqual([]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("Button rejects malformed titles, flags, variants and colors before emitting", () => {
+  const title = "Button title must be a string";
+  const color = "Button color: invalid value bad";
+  const variant =
+    'Button variant must be "standard", "accent" or "borderless": filled';
+  for (const [props, message] of [
+    [{}, title],
+    [{ title: 42 }, title],
+    [{ title: "Save", disabled: "yes" }, "Button disabled must be boolean"],
+    [{ title: "Save", color: "bad" }, color],
+    [{ title: "Save", color: "bad", disabled: true }, color],
+    [
+      { title: "Save", destructive: "yes" },
+      "Button destructive must be boolean",
+    ],
+    [{ title: "Save", variant: "filled" }, variant],
+    [
+      { title: "Save", variant: "filled", color: "#ff0000", disabled: true },
+      variant,
+    ],
+  ] as const) {
     const runtime = realm();
     runtime.render("button", props);
     expect(runtime.batches).toEqual([]);
-    expect(runtime.errors).not.toHaveLength(0);
+    expect(String(runtime.errors[0]?.[1])).toContain(`TypeError: ${message}`);
   }
 });

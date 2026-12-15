@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1, hue-2 and hue-3 are in; the rest of this
+The stream is nine units, hue-1 to hue-9. hue-1 to hue-5 are in; the rest of this
 record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -59,10 +59,13 @@ record is what was settled before they were built. A unit that learns otherwise 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 
 - `Button` is the Mac's grey push button by default. `variant="accent"`, `"borderless"`,
-  `destructive` and `isDefault` ask for the others. There is no hover look.
+  `destructive` and `isDefault` ask for the others. There is no hover look. A filled button
+  turns grey while its window is not key. `color` still gives a face of the app's own, which
+  wins over the others and keeps its hover and held shades.
 - A destructive `Button` has a red title, or a red face when it is filled. AppKit draws no
   difference outside an alert; a prop that shows nothing would be useless. The red is the
-  system's, and an app that wants more contrast uses a pair.
+  system's. An app that wants more contrast gives the button a `color`, or draws its own text
+  in a pair.
 - A click on one of Dekto's eight button-like controls no longer takes the focus. They use
   `focusable: "keyboard"`, a third value of the prop there is. `onBlur` therefore no longer
   fires when the next click is on a button, which the docs must say. Toolbar's » counts
@@ -121,6 +124,10 @@ needs.
   an index, so that a preferred cancel or destructive button cannot reach the platform code.
 - Off macOS, and on GPUI's test window, a destructive or preferred button is an ordinary one of
   GPUI's prompt.
+- A grey `Button` is translucent, as AppKit's is, so one that floats over text should be an accent
+  one. That one is grey too in a window that is not key, and the text then shows through it.
+  Only a `color` is opaque in every window.
+- `Button` reads no appearance and is 24 pt high, 3.6 pt less than before.
 - Which button a key really presses has to be checked on a screen: no test presses one.
 
 Units: hue-1 (alerts, this record), hue-2 (colour pairs), hue-3 (colour names), hue-4 (a click

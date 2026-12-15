@@ -84,7 +84,7 @@ export function SettingsSheet(props: SettingsSheetProps): ReactNode {
         </Text>
       </View>
       <View style={styles.buttons}>
-        <Button title="Done" onPress={onClose} />
+        <Button title="Done" variant="accent" onPress={onClose} />
       </View>
     </Sheet>
   );

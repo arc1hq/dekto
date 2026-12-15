@@ -6,6 +6,7 @@ import {
   Pressable,
   type PressableProps,
   Text,
+  type TextProps,
   View,
   type ViewProps,
 } from "./components.js";
@@ -773,7 +774,7 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
   return createElement(View, track, fill);
 }
 
-/** A labelled desktop button with native hover, press and keyboard focus styling. */
+/** A labelled push button that looks as macOS draws one, in any appearance and accent (HUE-1). */
 export interface ButtonProps
   extends Pick<FocusTargetProps, "ref">,
     Pick<
@@ -785,26 +786,63 @@ export interface ButtonProps
   /** Called by native pointer, keyboard or assistive activation. */
   onPress?: () => void;
   /**
+   * `"standard"` (the default) is the grey push button, `"accent"` the one filled with the
+   * accent colour, for the main action of a window or sheet, and `"borderless"` a title
+   * with no face until it is held. The grey face is translucent, so a button that
+   * floats over other content needs `"accent"` or a `color`.
+   */
+  variant?: "standard" | "accent" | "borderless";
+  /** The action destroys something: a red title, or a red face when the button is filled. */
+  destructive?: boolean;
+  /**
    * Removes activation and focus, declares disabled and draws AppKit's disabled push
-   * button: a grey face and the title in the disabled control ink, whatever `color`.
+   * button: a grey face (none when borderless) and the title in the disabled control ink,
+   * whatever the other props.
    */
   disabled?: boolean;
-  /** Background accent of an enabled button; defaults to #007AFF. Text stays white. */
+  /**
+   * A face in this plain colour with a white title, darker under the pointer and when
+   * held. It wins over `variant` and `destructive`.
+   */
   color?: string;
 }
 
+// 24 pt high, as NSButton is (look-d's offscreen probe): the title's 16 pt line, 2 pt of
+// padding and the 2 pt border above and below it. The sides are 12 pt, border included.
+const BUTTON_BODY = {
+  borderRadius: 6,
+  borderWidth: 2,
+  borderColor: "transparent",
+  paddingVertical: 2,
+  paddingHorizontal: 10,
+  alignItems: "center",
+  justifyContent: "center",
+  cursor: "pointer",
+} as const satisfies ViewStyle;
+const BUTTON_TITLE = { fontSize: 13, lineHeight: 16 } as const;
+
+// Whole styles, not parts an element joins: every button of one look then shares one
+// normalized style. Their colours are names and pairs that native resolves, so no state
+// and no change of appearance, accent or contrast runs JS (HUE-1).
 const buttonStyles = StyleSheet.create({
-  body: {
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: "transparent",
-    paddingVertical: 4,
-    paddingHorizontal: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    cursor: "pointer",
+  standard: { ...BUTTON_BODY, backgroundColor: "fill" },
+  accent: { ...BUTTON_BODY, backgroundColor: "accent" },
+  destructive: { ...BUTTON_BODY, backgroundColor: "destructive" },
+  bare: BUTTON_BODY,
+  focus: { borderColor: AppKitColor.FOCUS_RING },
+  // The same probe: a held NSButton's face is black or white at 43/255. No system colour
+  // has that value.
+  standardPressed: {
+    backgroundColor: { light: "#0000002b", dark: "#ffffff2b" },
   },
-  title: { color: "#ffffff", fontSize: 13 },
+  accentPressed: { backgroundColor: "accentPressed" },
+  destructivePressed: { backgroundColor: "destructivePressed" },
+  // A borderless button while held, and a filled one in a window that is not key.
+  grey: { backgroundColor: "fill" },
+  title: { ...BUTTON_TITLE, color: "label" },
+  destructiveTitle: { ...BUTTON_TITLE, color: "destructive" },
+  filledTitle: { ...BUTTON_TITLE, color: "#ffffff" },
+  inactiveTitle: { color: "label" },
   // AppKit's disabled push button (look-2's offscreen probe of a disabled NSButton, both
   // appearances): a face of black or white at 10/255, 245 on white and 39 on the 30
   // window (desk-1 and desk-2 read 245 and 38 on screen), and the title in
@@ -812,8 +850,13 @@ const buttonStyles = StyleSheet.create({
   // 21/255 composites to both faces over the window colour, so Button reads no
   // appearance; the title is the unset label ink at the shared disabled opacity, which
   // is that ink.
-  disabled: { backgroundColor: AppKitColor.DISABLED_FACE, cursor: "default" },
-  disabledTitle: { fontSize: 13, opacity: AppKitOpacity.DISABLED },
+  disabled: {
+    ...BUTTON_BODY,
+    backgroundColor: AppKitColor.DISABLED_FACE,
+    cursor: "default",
+  },
+  disabledBare: { ...BUTTON_BODY, cursor: "default" },
+  disabledTitle: { ...BUTTON_TITLE, opacity: AppKitOpacity.DISABLED },
 });
 
 /**
@@ -825,27 +868,64 @@ export function Button(props: ButtonProps): ReactNode {
     throw new TypeError("Button title must be a string");
   if (props.disabled !== undefined && typeof props.disabled !== "boolean")
     throw new TypeError("Button disabled must be boolean");
+  if (props.destructive !== undefined && typeof props.destructive !== "boolean")
+    throw new TypeError("Button destructive must be boolean");
+  const { destructive } = props;
+  const variant = props.variant ?? "standard";
+  if (
+    variant !== "standard" &&
+    variant !== "accent" &&
+    variant !== "borderless"
+  )
+    throw new TypeError(
+      `Button variant must be "standard", "accent" or "borderless": ${String(variant)}`,
+    );
   const disabled = props.disabled === true;
-  const color = props.color ?? AppKitColor.ACCENT;
+  const color = props.color ?? null;
   // Checked even when disabled, so a bad colour fails whatever the state.
-  const hover = shade(color, 0.9, 1, "Button", "color");
+  if (color !== null) parseColor(color, "Button", "color");
+  const bare = color === null && variant === "borderless";
   const button: PressableProps = {
     accessibilityRole: "button",
     accessibilityLabel: props.accessibilityLabel ?? props.title,
     accessibilityState: { disabled },
     focusable: !disabled && "keyboard",
-    style: [
-      buttonStyles.body,
-      disabled ? buttonStyles.disabled : { backgroundColor: color },
-    ],
   };
-  if (!disabled) {
+  const title: Pick<TextProps, "style" | "inactiveStyle"> = {};
+  if (disabled) {
+    button.style = bare ? buttonStyles.disabledBare : buttonStyles.disabled;
+    title.style = buttonStyles.disabledTitle;
+  } else {
     if (props.onPress !== undefined) button.onPress = props.onPress;
-    button.hoverStyle = { backgroundColor: hover };
-    button.pressedStyle = {
-      backgroundColor: shade(color, 0.8, 1, "Button", "color"),
-    };
-    button.focusStyle = { borderColor: AppKitColor.FOCUS_RING };
+    button.focusStyle = buttonStyles.focus;
+    if (color !== null) {
+      button.style = [buttonStyles.bare, { backgroundColor: color }];
+      button.hoverStyle = {
+        backgroundColor: shade(color, 0.9, 1, "Button", "color"),
+      };
+      button.pressedStyle = {
+        backgroundColor: shade(color, 0.8, 1, "Button", "color"),
+      };
+      title.style = buttonStyles.filledTitle;
+    } else if (variant === "accent") {
+      button.style = destructive
+        ? buttonStyles.destructive
+        : buttonStyles.accent;
+      button.pressedStyle = destructive
+        ? buttonStyles.destructivePressed
+        : buttonStyles.accentPressed;
+      button.inactiveStyle = buttonStyles.grey;
+      title.style = buttonStyles.filledTitle;
+      title.inactiveStyle = buttonStyles.inactiveTitle;
+    } else {
+      button.style = bare ? buttonStyles.bare : buttonStyles.standard;
+      button.pressedStyle = bare
+        ? buttonStyles.grey
+        : buttonStyles.standardPressed;
+      title.style = destructive
+        ? buttonStyles.destructiveTitle
+        : buttonStyles.title;
+    }
   }
   if (props.ref !== undefined) button.ref = props.ref;
   if (props["aria-label"] !== undefined)
@@ -857,10 +937,6 @@ export function Button(props: ButtonProps): ReactNode {
   return createElement(
     "View",
     button,
-    createElement(
-      "Text",
-      { style: disabled ? buttonStyles.disabledTitle : buttonStyles.title },
-      props.title,
-    ),
+    createElement("Text", title, props.title),
   );
 }

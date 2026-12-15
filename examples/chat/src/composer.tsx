@@ -35,7 +35,12 @@ export function Composer(props: ComposerProps): ReactNode {
       {replying ? (
         <Button title="Stop" color={PLAIN_BUTTON} onPress={onStop} />
       ) : (
-        <Button title="Send" disabled={draft.trim() === ""} onPress={onSend} />
+        <Button
+          title="Send"
+          variant="accent"
+          disabled={draft.trim() === ""}
+          onPress={onSend}
+        />
       )}
     </View>
   );

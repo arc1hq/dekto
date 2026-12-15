@@ -35,6 +35,7 @@ export function RenameSheet(props: RenameSheetProps): ReactNode {
         <Button title="Cancel" color={PLAIN_BUTTON} onPress={onClose} />
         <Button
           title="Rename"
+          variant="accent"
           disabled={title.trim() === ""}
           onPress={onRename}
         />

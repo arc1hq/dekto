@@ -294,6 +294,9 @@ export async function launch(options: LaunchOptions = {}) {
       const { nodes, kinds } = page();
       return nodes.some((id) => labelOf(kinds.get(id)) === label);
     },
+    /** The face the button with this label draws in the key window. */
+    face: (label: string) =>
+      page().kinds.get(labelled(label))?.view?.style?.background,
     /** The newest request; throws when the app made none. */
     request(): HeldRequest {
       const request = requests.at(-1);

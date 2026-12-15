@@ -266,7 +266,11 @@ function DocumentWindow(props: {
         style={{ width: 280, gap: 10 }}
       >
         <Text>{`A sheet on ${props.name}'s window.`}</Text>
-        <NativeButton title="Done" onPress={() => setNote(false)} />
+        <NativeButton
+          title="Done"
+          variant="accent"
+          onPress={() => setNote(false)}
+        />
       </Sheet>
       {asking && (
         <DiscardDialog

@@ -3,6 +3,7 @@ import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js"
 import type {
   Batch,
   ColorValue,
+  SystemColor,
 } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
@@ -48,21 +49,35 @@ function mount(
 
 type Rgba = readonly [number, number, number, number];
 
-/**
- * A style's colour as painted. The gallery declares no pair, which would need a scheme,
- * and no system colour, which only native can read.
- */
-function plain(color: ColorValue): Rgba {
-  if (typeof color === "string" || color.length !== 4)
-    throw new Error(`Not a plain colour: ${color}`);
-  return color;
-}
-
 /** The window fill (DARK-TEXT-2) and unset label ink (v51) native uses per appearance. */
 const NATIVE = {
   light: { window: [255, 255, 255, 255], label: [0, 0, 0, 216] },
   dark: { window: [30, 30, 30, 255], label: [255, 255, 255, 216] },
 } as const satisfies Record<string, { window: Rgba; label: Rgba }>;
+
+/**
+ * The system colours the gallery's Buttons name, as native draws them where AppKit cannot
+ * be asked (dekto-gpui `system_colors::measured`).
+ */
+const NAMED: Record<"light" | "dark", Partial<Record<SystemColor, Rgba>>> = {
+  light: {
+    accent: [0, 122, 255, 255],
+    fill: [0, 0, 0, 20],
+    label: NATIVE.light.label,
+  },
+  dark: {
+    accent: [0, 122, 255, 255],
+    fill: [255, 255, 255, 20],
+    label: NATIVE.dark.label,
+  },
+};
+
+/** A style's colour as a window in `scheme` paints it. The gallery declares no pair at rest. */
+function painted(color: ColorValue, scheme: "light" | "dark"): Rgba {
+  const plain = typeof color === "string" ? NAMED[scheme][color] : color;
+  if (plain?.length !== 4) throw new Error(`Not a known colour: ${color}`);
+  return plain;
+}
 
 /** `top` over the opaque `bottom`, in 8-bit sRGB. */
 function over(top: Rgba, bottom: Rgba): Rgba {
@@ -92,8 +107,8 @@ function contrast(first: Rgba, second: Rgba): number {
   return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
 }
 
-/** The mounted tree with each node's style colours and first raw text. */
-function tree(batches: Batch[]) {
+/** The mounted tree with each node's style colours in `scheme` and first raw text. */
+function tree(batches: Batch[], scheme: "light" | "dark") {
   const parents = new Map<number, number>();
   const kinds = new Map<number, string>();
   const backgrounds = new Map<number, Rgba>();
@@ -104,9 +119,10 @@ function tree(batches: Batch[]) {
     id: number,
     style: { background?: ColorValue; color?: ColorValue },
   ) => {
-    if (style.background) backgrounds.set(id, plain(style.background));
+    if (style.background)
+      backgrounds.set(id, painted(style.background, scheme));
     else backgrounds.delete(id);
-    if (style.color) colors.set(id, plain(style.color));
+    if (style.color) colors.set(id, painted(style.color, scheme));
     else colors.delete(id);
   };
   for (const batch of batches)
@@ -176,7 +192,7 @@ function tree(batches: Batch[]) {
  * native label ink) reads below 3:1 against what it paints over.
  */
 function illegible(batches: Batch[], scheme: "light" | "dark"): string[] {
-  const { parents, kinds, colors, firstRaw, surface } = tree(batches);
+  const { parents, kinds, colors, firstRaw, surface } = tree(batches, scheme);
   const native = NATIVE[scheme];
   const found: string[] = [];
   for (const [node, kind] of kinds) {
@@ -199,7 +215,7 @@ function cardSurfaces(
   batches: Batch[],
   scheme: "light" | "dark",
 ): Map<string, Rgba> {
-  const { parents, kinds, firstRaw, surface } = tree(batches);
+  const { parents, kinds, firstRaw, surface } = tree(batches, scheme);
   const cards = new Map<string, Rgba>();
   for (const [node, kind] of kinds) {
     const title = firstRaw.get(node);
@@ -267,7 +283,7 @@ test("a live flip to Dark leaves no row or card on its Light ink or fill", () =>
  * against its face, and each menu row's resting ink against its highlight fill.
  */
 function openLayers(batches: Batch[], scheme: "light" | "dark") {
-  const { parents, kinds, colors, firstRaw, surface } = tree(batches);
+  const { parents, kinds, colors, firstRaw, surface } = tree(batches, scheme);
   const native = NATIVE[scheme];
   const panels: Rgba[] = [];
   const chevrons: string[] = [];
@@ -286,7 +302,7 @@ function openLayers(batches: Batch[], scheme: "light" | "dark") {
       const role = view?.accessibility?.role ?? "";
       const fill = view?.focus_style?.background;
       if (!role.startsWith("menuitem") || !fill) continue;
-      const lit = over(plain(fill), surface(op.id, native.window));
+      const lit = over(painted(fill, scheme), surface(op.id, native.window));
       for (const [node, kind] of kinds) {
         if (kind !== "text" || kinds.get(parents.get(node) ?? -1) === "text")
           continue;
@@ -331,7 +347,7 @@ test("open Picker and Menu layers follow the appearance and read on every fill",
   });
   expect(added).toEqual([]);
   // The Picker's face in Dark is NSPopUpButton's: white at 20/255 over the card.
-  const face = tree(opened.dark).surface(
+  const face = tree(opened.dark, "dark").surface(
     (() => {
       for (const batch of opened.dark)
         for (const op of batch.ops)
@@ -389,7 +405,7 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
     ],
   ] as const) {
     const batches = opened[scheme];
-    const { parents, kinds, firstRaw, surface } = tree(batches);
+    const { parents, kinds, firstRaw, surface } = tree(batches, scheme);
     const window = NATIVE[scheme].window;
     const popover = createdNode(
       batches,
@@ -424,7 +440,7 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
   }
   // C7-3: in Dark the field's fill differs from the popover panel it sits on, as an
   // NSTextField's does inside an NSPopover.
-  const dark = tree(opened.dark);
+  const dark = tree(opened.dark, "dark");
   const name = createdNode(
     opened.dark,
     (op) => op.kind.text_input?.accessibility?.label === "Name",
@@ -455,7 +471,7 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
     ["dark", [30, 30, 30, 255], [49, 49, 49, 255]],
   ] as const) {
     const batches = opened[scheme];
-    const { parents, surface } = tree(batches);
+    const { parents, surface } = tree(batches, scheme);
     const search = createdNode(
       batches,
       (op) => op.kind.text_input?.accessibility?.label === "Search names",
@@ -491,7 +507,7 @@ test("card 10's tile labels read at 4.5:1 on their own tiles in both appearances
   const black = [0, 0, 0, 255] as const;
   const white = [255, 255, 255, 255] as const;
   for (const scheme of ["light", "dark"] as const) {
-    const { kinds, colors, firstRaw, surface } = tree(mounts[scheme]);
+    const { kinds, colors, firstRaw, surface } = tree(mounts[scheme], scheme);
     const labels = [...kinds]
       .filter(
         ([node, kind]) =>

@@ -93,7 +93,7 @@ function RenameSheetBody(props: {
       )}
       <View style={[styles.row, { justifyContent: "flex-end" }]}>
         <NativeButton title="Cancel" color="#868e96" onPress={props.onCancel} />
-        <NativeButton title="Done" onPress={props.onDone} />
+        <NativeButton title="Done" variant="accent" onPress={props.onDone} />
       </View>
     </>
   );

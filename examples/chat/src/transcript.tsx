@@ -48,6 +48,8 @@ export function Transcript(props: TranscriptProps): ReactNode {
         <View style={styles.jump}>
           <Button
             title="Jump to latest"
+            // It floats over the text, which the grey face would let through.
+            variant="accent"
             onPress={() => scroll.current?.scrollToEnd()}
           />
         </View>

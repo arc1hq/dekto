@@ -136,6 +136,8 @@ function TranscriptDemo(): ReactNode {
           <View style={refStyles.jump}>
             <NativeButton
               title="Jump to latest"
+              // It floats over the text, which the grey face would let through.
+              variant="accent"
               onPress={() => view.current?.scrollToEnd({ animated: true })}
             />
           </View>

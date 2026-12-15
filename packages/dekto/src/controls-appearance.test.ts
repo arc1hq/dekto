@@ -27,6 +27,7 @@ globalThis.api = {
         h(RadioGroup.Item, {value: 'b', label: 'B'})),
       h(Button, {title: 'Save', ...props.button})));
   },
+  button(props) { root.render(h(Button, {title: 'Save', ...props})) },
   // ProgressBar reads the appearance, so it is called inside a render to see its element.
   progressNow(value) {
     function Probe() {
@@ -54,6 +55,7 @@ function realm(scheme: Scheme) {
   });
   const api = realm.globals.api as {
     panel(props: PanelProps): void;
+    button(props: Record<string, unknown>): void;
     progressNow(value: number): void;
   };
   return {
@@ -63,6 +65,12 @@ function realm(scheme: Scheme) {
       api.panel(props);
       realm.drain();
     },
+    /** A Button on its own, with no other control beside it. */
+    button(props: Record<string, unknown>) {
+      api.button(props);
+      realm.drain();
+    },
+    listensToEnvironment: realm.listensToEnvironment,
     /** The `now` of the element ProgressBar returns for `value`. */
     progressNow(value: number): unknown {
       api.progressNow(value);
@@ -579,7 +587,11 @@ test.each([
       expect(button?.background).toEqual([135, 135, 135, 21]);
       expect(button?.opacity).toBeUndefined();
       const text = styles.get(tree.get(rows[7] ?? -1)?.[0] ?? -1);
-      expect(text).toEqual({ font_size: 13, opacity: 0.2917 });
+      expect(text).toEqual({
+        font_size: 13,
+        line_height: 16,
+        opacity: 0.2917,
+      });
       const ground = [window, window, window, 255] as const;
       const drawnFace = over(button?.background as unknown as Rgba, ground);
       expect(drawnFace[0]).toBeCloseTo(face, 0);
@@ -590,18 +602,153 @@ test.each([
   },
 );
 
-test("an enabled Button keeps its accent face and white title", () => {
-  const runtime = realm("dark");
-  runtime.panel();
-  const styles = currentStyles(runtime.batches);
-  const tree = childrenOf(runtime.batches);
-  const button = tree.get(tree.get(0)?.[0] ?? -1)?.[7] ?? -1;
-  expect(styles.get(button)?.background).toEqual(ACCENT);
-  expect(styles.get(tree.get(button)?.[0] ?? -1)).toEqual({
-    color: WHITE,
-    font_size: 13,
+// Every cell of HUE-1's table of Button looks: the four columns, and what each draws at
+// rest and in each state. Names and the pair are what native resolves per window, so the
+// "Increase Contrast" row is a look whose colours are names, or numbers with `color`.
+// look-d's offscreen probe of NSButton (macOS 27.2): the face black or white at 20/255,
+// which is "fill", and 43/255 while held; 24 pt high; no hover.
+const FILL = "fill";
+const HELD = [0, 0, 0, 43, 255, 255, 255, 43];
+const DISABLED_FACE = [135, 135, 135, 21];
+const RING = [153, 202, 255, 255];
+
+/** What a fresh Button declares: its own look and its title's, state by state. */
+function buttonLook(props: Record<string, unknown>) {
+  const runtime = realm("light");
+  runtime.button(props);
+  expect(runtime.errors).toEqual([]);
+  // One View and one Text.
+  const [button, title, ...rest] = created(runtime.batches);
+  expect(rest).toEqual([]);
+  const face = button?.props;
+  const text = title?.props;
+  return {
+    rest: [face?.style?.background, text?.style?.color],
+    hover: [face?.hover_style, text?.hover_style],
+    pressed: [face?.pressed_style?.background, text?.pressed_style],
+    focus: [face?.focus_style?.border_color, text?.focus_style],
+    inactive: [face?.inactive_style?.background, text?.inactive_style?.color],
+    titleOpacity: text?.style?.opacity,
+    box: face?.style,
+    line: text?.style?.line_height,
+  };
+}
+
+const NONE = [undefined, undefined];
+const BUTTON_COLUMNS = {
+  standard: {
+    props: {},
+    rest: [FILL, "label"],
+    destructive: [FILL, "destructive"],
+    hover: NONE,
+    pressed: HELD,
+    destructivePressed: HELD,
+    inactive: NONE,
+    disabled: DISABLED_FACE,
+  },
+  accent: {
+    props: { variant: "accent" },
+    rest: ["accent", WHITE],
+    destructive: ["destructive", WHITE],
+    hover: NONE,
+    pressed: "accent_pressed",
+    destructivePressed: "destructive_pressed",
+    inactive: [FILL, "label"],
+    disabled: DISABLED_FACE,
+  },
+  borderless: {
+    props: { variant: "borderless" },
+    rest: [undefined, "label"],
+    destructive: [undefined, "destructive"],
+    hover: NONE,
+    pressed: FILL,
+    destructivePressed: FILL,
+    inactive: NONE,
+    disabled: undefined,
+  },
+  // `color` wins over a variant, and `destructive` has no effect beside it.
+  "app-coloured": {
+    props: { variant: "borderless", color: "#ff0000" },
+    rest: [RED, WHITE],
+    destructive: [RED, WHITE],
+    hover: [{ background: [230, 0, 0, 255] }, undefined],
+    pressed: [204, 0, 0, 255],
+    destructivePressed: [204, 0, 0, 255],
+    inactive: NONE,
+    disabled: DISABLED_FACE,
+  },
+};
+
+for (const [column, expected] of Object.entries(BUTTON_COLUMNS)) {
+  const look = (props: Record<string, unknown> = {}) =>
+    buttonLook({ ...expected.props, ...props });
+
+  test(`${column} Button at rest`, () => {
+    expect(look().rest).toEqual(expected.rest);
   });
-});
+  test(`${column} Button, destructive`, () => {
+    expect(look({ destructive: true }).rest).toEqual(expected.destructive);
+  });
+  test(`${column} Button under the pointer`, () => {
+    expect(look().hover).toEqual(expected.hover);
+    expect(look({ destructive: true }).hover).toEqual(expected.hover);
+  });
+  test(`${column} Button while held`, () => {
+    expect(look().pressed).toEqual([expected.pressed, undefined]);
+    expect(look({ destructive: true }).pressed).toEqual([
+      expected.destructivePressed,
+      undefined,
+    ]);
+  });
+  test(`${column} Button, disabled`, () => {
+    for (const destructive of [false, true]) {
+      const drawn = look({ disabled: true, destructive });
+      // The title is the unset label ink at the shared disabled opacity.
+      expect(drawn.rest).toEqual([expected.disabled, undefined]);
+      expect(drawn.titleOpacity).toBe(0.2917);
+      for (const state of ["hover", "pressed", "focus", "inactive"] as const)
+        expect(drawn[state]).toEqual(NONE);
+    }
+  });
+  test(`${column} Button with the keyboard focus`, () => {
+    expect(look().focus).toEqual([RING, undefined]);
+  });
+  test(`${column} Button in a window that is not key`, () => {
+    expect(look().inactive).toEqual(expected.inactive);
+    expect(look({ destructive: true }).inactive).toEqual(expected.inactive);
+  });
+  test(`${column} Button is 24 pt high with 12 pt at each side`, () => {
+    for (const disabled of [false, true]) {
+      const { box, line } = look({ disabled });
+      const padding = box?.padding;
+      if (!Array.isArray(padding)) throw new Error("no padding");
+      const [top, right, bottom, left] = padding.map(Number);
+      const border = Number(box?.border_width);
+      expect(Number(line) + Number(top) + Number(bottom) + 2 * border).toBe(24);
+      expect([Number(left) + border, Number(right) + border]).toEqual([12, 12]);
+    }
+  });
+  test(`${column} Button reads no appearance, so a change of it runs no JS`, () => {
+    const runtime = realm("light");
+    runtime.button(expected.props);
+    expect(runtime.batches).toHaveLength(1);
+    expect(runtime.listensToEnvironment()).toBe(false);
+  });
+}
+
+// A held NSButton's own values, over both window colours: 212 on white, 68 on 30.
+test.each([
+  ["light", 0, 255, 212],
+  ["dark", 4, 30, 68],
+] as const)(
+  "a held standard Button draws AppKit's held face in %s",
+  (_scheme, member, window, level) => {
+    const held = buttonLook({}).pressed[0] as number[];
+    const face = held.slice(member, member + 4) as unknown as Rgba;
+    const ground = [window, window, window, 255] as const;
+    expect(Math.round(over(face, ground)[0])).toBe(level);
+  },
+);
 
 // NSSwitch separates its thumb from the off track with a soft shadow (look-4's headless
 // probe: black at 9/255 more than the track beside the thumb, enabled and disabled).

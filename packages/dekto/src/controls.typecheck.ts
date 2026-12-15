@@ -109,6 +109,8 @@ const button: ButtonProps = {
   title: "Save",
   onPress: () => {},
   color: "#007AFF",
+  variant: "accent",
+  destructive: false,
   tooltip: "Save",
   "aria-label": "Save document",
 };
@@ -118,11 +120,14 @@ const missingButtonTitle: ButtonProps = {};
 const numberButtonTitle: ButtonProps = { title: 42 };
 // @ts-expect-error: Button accepts named props, not arbitrary styles.
 const styledButton: ButtonProps = { title: "Save", style: { width: 100 } };
+// @ts-expect-error: a variant is one of three.
+const unknownButtonVariant: ButtonProps = { title: "Save", variant: "filled" };
 export const buttonTypeChecks = [
   button,
   missingButtonTitle,
   numberButtonTitle,
   styledButton,
+  unknownButtonVariant,
 ];
 
 const stepper: StepperProps = {

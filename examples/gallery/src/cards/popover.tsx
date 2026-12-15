@@ -55,7 +55,7 @@ export function PopoverSection(): ReactNode {
               color="#868e96"
               onPress={() => close("cancelled")}
             />
-            <NativeButton title="Save" onPress={save} />
+            <NativeButton title="Save" variant="accent" onPress={save} />
           </View>
         </Popover>
       </View>

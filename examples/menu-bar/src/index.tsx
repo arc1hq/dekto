@@ -103,7 +103,12 @@ function App() {
           }}
         />
       </View>
-      <Button title={command} disabled={ringing} onPress={toggle} />
+      <Button
+        title={command}
+        variant="accent"
+        disabled={ringing}
+        onPress={toggle}
+      />
     </View>
   );
 }

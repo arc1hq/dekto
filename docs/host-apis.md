@@ -79,17 +79,17 @@ TypeError at render that names the prop, which an error boundary above catches: 
 truthy `accessibilityState` that is not an object (a falsy one declares nothing), a
 `selected` or `expanded` in it that is not a boolean, a `checked` that is neither a
 boolean nor `"mixed"`, a TextInput `editable`, `useWindowTitle`'s `edited`, a menu
-item's `checked` or `disabled`, a Modal or Sheet `visible` and a ToolbarItem
-`selected` that is not a boolean (for example `accessibilityState.selected must be a
-boolean`, `selected must be a boolean`); an unknown
-`accessibilityRole`, menu item `role`, standard menu name, Modal `animationType` or
-ToolbarItem `visibilityPriority` throws naming the value too (`Unknown
+item's `checked` or `disabled`, a Modal or Sheet `visible`, a Button `disabled` or
+`destructive` and a ToolbarItem `selected` that is not a boolean (for example
+`accessibilityState.selected must be a boolean`, `selected must be a boolean`); an unknown
+`accessibilityRole`, menu item `role`, standard menu name, Modal `animationType`,
+Button `variant` or ToolbarItem `visibilityPriority` throws naming the value too (`Unknown
 accessibilityRole "heading"`, `visibilityPriority must be "low", "standard" or "high":
 medium`). A truthy `secureTextEntry` that is not `true` hides the text
 ([Password and key fields](#password-and-key-fields)). `null` in an
 `accessibilityState` field declares nothing, as `undefined` does, and a `null`
 `edited`, menu item `checked` or `disabled`, Modal or Sheet `visible`, Modal
-`animationType` or ToolbarItem `selected` takes its default (for `selected`, a plain
+`animationType`, Button `variant` or `color` or ToolbarItem `selected` takes its default (for `selected`, a plain
 item that is not a toggle). A number as a window title or menu label, a bigint
 in either, a missing menu label and a number ComboBox item do not stop the session.
 
@@ -236,6 +236,30 @@ one view a colour chosen with the hook can change a moment after a name or a pai
 
 A `Picker` draws its chevrons in the `color` of its `itemStyle`, and they take one plain colour.
 A pair there works, with chevrons that follow at the next render; a name throws.
+
+### Buttons
+
+A `Button` is the Mac's grey push button. Three props change what it says:
+
+```tsx
+<Button title="Cancel" onPress={close} />
+<Button title="Save" variant="accent" onPress={save} />
+<Button title="Delete" destructive onPress={askDelete} />
+```
+
+| Prop                   | Look                                                    | For                                                              |
+| ---------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
+| `variant="standard"`   | Grey, with the title in the label colour. The default   | Most buttons                                                     |
+| `variant="accent"`     | Filled with the accent colour chosen in System Settings | The one main action of a window or sheet                         |
+| `variant="borderless"` | A title with no face until it is held                   | Small actions beside content                                     |
+| `destructive`          | A red title, or a red face with `variant="accent"`      | What deletes or discards something                               |
+| `color`                | A face in your own plain colour, with a white title     | A brand's button. It wins over the other two and follows nothing |
+
+They all follow the appearance, the accent and Increase Contrast with no render, except
+`color`. An accent button turns grey while its window is not the key one. The
+grey face is translucent, so a button that floats over text should be `variant="accent"`, or
+take a `color` when it must stay opaque in every window. Numbers and states are in
+[button.md](gpui/components/button.md#props-and-look).
 
 ## Windows
 

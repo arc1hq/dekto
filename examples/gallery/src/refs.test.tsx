@@ -167,6 +167,11 @@ test("the transcript sticks to its end, and Jump to latest shows only away from 
   expect(app.button("Jump to latest")).toBeUndefined();
   app.atEnd(false);
   expect(app.button("Jump to latest")).toBeDefined();
+  // It floats over the lines, so its face lets none through.
+  const jump = creates(app.realm).find(
+    ({ id }) => id === app.button("Jump to latest"),
+  );
+  expect(jump?.kind.view?.style?.background).toBe("accent");
   expect(app.during(() => app.press("Jump to latest"))).toEqual([
     [{ op: "scroll_list", id: app.transcript.id, end: true, animated: true }],
   ]);

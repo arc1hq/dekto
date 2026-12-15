@@ -1,19 +1,54 @@
 # Button
 
-`Button` (`packages/dekto/src/controls.ts`) composes one Pressable and one Text. Hover,
-press and focus are native overlays declared once, so no JS interaction state or
+`Button` (`packages/dekto/src/controls.ts`) composes one Pressable and one Text. Press,
+focus and the inactive window are native overlays declared once, so no JS interaction state or
 per-frame callback is involved and interaction stays live while JS is busy.
 
 ## Props and look
 
 The required string `title` is the visible text and default accessible name;
 `aria-label` wins over `accessibilityLabel`, which wins over the title. Hint and tooltip
-pass through. Role is fixed to `button`; the other props are `onPress`, `disabled` and
-`color`. The accent defaults to #007AFF with white 13 pt text, radius 6 and padding 4
-vertical, 12 horizontal. Hover and press darken the accent's RGB to 90% and 80%,
-preserving alpha. A reserved transparent 2 pt border turns pale blue (#99caff) as the
-focus ring without moving content. A disabled button draws AppKit's disabled push
-button, whatever its `color`: a face of grey 135 at 21/255 (`#87878715`) and the title in
+pass through. Role is fixed to `button`; the other props are `onPress`, `disabled`,
+`variant`, `destructive` and `color`. A value of the wrong type, an unknown `variant` and a
+`color` that does not parse throw, whether or not the button is disabled. Equal
+declarations, replacement callbacks included, emit no batch.
+
+`Button` is the Mac's grey push button unless its props say otherwise
+([HUE-1](../../decisions/HUE-1.md)). The names are
+[system colours](../../protocol.md#colour-names):
+
+|                         | `"standard"` (default)      | `"accent"`                              | `"borderless"`          | with `color`            |
+| ----------------------- | --------------------------- | --------------------------------------- | ----------------------- | ----------------------- |
+| At rest                 | face `fill`, title `label`  | face `accent`, white title              | no face, title `label`  | the colour, white title |
+| `destructive`           | title `destructive`         | face `destructive`, white title         | title `destructive`     | no effect               |
+| Under the pointer       | no change                   | no change                               | no change               | RGB at 90%              |
+| Held                    | black or white at 43/255    | `accentPressed` or `destructivePressed` | face `fill`             | RGB at 80%              |
+| Disabled                | [grey face](#disabled-look) | the same                                | no face, the same title | the grey face           |
+| Keyboard focus          | 2 pt ring, `#99caff`        | the same                                | the same                | the same                |
+| Window not key          | no change                   | face `fill`, title `label`              | no change               | no change               |
+| Accent, contrast change | follows                     | follows                                 | follows                 | fixed                   |
+
+- **No JS for a state.** Each state is a native overlay, and its colours are names, or one
+  pair for the held grey face, which no system colour has. Button reads no appearance, so a
+  change of appearance, accent or contrast renders nothing and sends nothing.
+- **Size.** 24 pt high, as NSButton is: a 16 pt line of 13 pt text, 2 pt of padding and a
+  reserved transparent 2 pt border on each side of it. The border becomes the focus ring
+  without moving content. The sides are 12 pt, border included, and the radius is 6.
+- **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
+  rest and 43/255 while held, and the height. NSButton has no look for the pointer, and its
+  default button turns grey in a window that is not key; both are from memory and not yet
+  compared on a screen.
+- **The red title is Dekto's choice.** NSButton draws `hasDestructiveAction` as any other
+  button outside an alert.
+- **Translucent faces.** `fill` and the held grey take on what is behind them. A button that
+  floats over other content should be `"accent"`, and even that one is `fill` while its window
+  is not key. A `color` is as opaque as it says, always.
+- **`color`** is one plain colour and wins over `variant` and `destructive`.
+
+### Disabled look
+
+A disabled button draws AppKit's disabled push button, whatever its `variant` or `color`: a
+face of grey 135 at 21/255 (`#87878715`), except on a borderless one, and the title in
 the unset label ink at the shared disabled opacity, 0.2917
 ([appearance](appearance.md#disabled-controls)), which is `disabledControlTextColor`.
 look-2's offscreen probe of a disabled NSButton (cacheDisplay over black and over white,
@@ -21,13 +56,11 @@ solved for alpha) gives a face of black at 10/255 under `aqua` and white at 10/2
 `darkAqua`, 245 on white and 39 on the 30 window, and a title of
 `disabledControlTextColor` over it, 184 and 92. desk-1 and desk-2 read 182 on 245 in
 Light and 92 on 38 in Dark on screen. The one translucent grey composites to 245 and 38.7
-over the two window colours, so Button reads no appearance and a flip sends nothing for
-it. The title reads about 1.8:1 on the face in Light and 2.2:1 in Dark, AppKit's own low
-contrast for a disabled title (`controls-appearance.test.ts` pins the values and both
-ratios). Disabled buttons take the default cursor, declare disabled, and drop press
-interest, focus and every interaction overlay, so presses already queued have no
-handler. A `color` that does not parse throws whether or not the button is disabled. Equal declarations, replacement callbacks
-included, emit no batch.
+over the two window colours. The title reads about 1.8:1 on the face in Light and 2.2:1 in
+Dark, AppKit's own low contrast for a disabled title (`controls-appearance.test.ts` pins
+the values and both ratios, and each cell of the table above). Disabled buttons take the
+default cursor, declare disabled, and drop press interest, focus and every interaction
+overlay, so presses already queued have no handler.
 
 ## Focus
 

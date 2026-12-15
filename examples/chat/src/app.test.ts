@@ -231,6 +231,19 @@ test("a reply goes on in its conversation while another one is on screen", async
   expect(app.texts("Transcript")).toEqual(["One", "First"]);
 });
 
+test("the main action of the window and of each sheet is its accent button", async () => {
+  const app = await launch();
+  await app.type("Message", "Hello");
+  expect(app.face("Send")).toBe("accent");
+  expect(app.face("New Chat")).toBe("fill");
+  await app.press("Send");
+  await app.choose("Settings…");
+  expect(app.face("Done")).toBe("accent");
+  await app.press("Done");
+  await app.doubleClick("Hello");
+  expect(app.face("Rename")).toBe("accent");
+});
+
 test("away from the end, Jump to latest appears and goes there", async () => {
   const app = await launch();
   await converse(app, "Hello", "Hi");
@@ -245,6 +258,7 @@ test("away from the end, Jump to latest appears and goes there", async () => {
     await app.settle();
   };
   await atEnd(false);
+  expect(app.face("Jump to latest")).toBe("accent");
   await app.press("Jump to latest");
   expect(app.realm.batches.at(-1)?.ops).toEqual([
     { op: "scroll_list", id: app.labelled("Transcript"), end: true },
