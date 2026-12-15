@@ -1351,6 +1351,7 @@ export const op = z.union([
     z.strictObject({ op: z.literal("create"), id, kind }),
     z.strictObject({ op: z.literal("patch"), id, props: propsPatch }),
     z.strictObject({ op: z.literal("text"), id, text: z.string() }),
+    z.strictObject({ op: z.literal("append_text"), id, text: z.string() }),
     z.strictObject({ op: z.literal("append"), parent: id, child: id }),
     z.strictObject({
       op: z.literal("insert"),

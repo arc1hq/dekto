@@ -20,6 +20,27 @@ export function opsOf<K extends Op["op"]>(
   );
 }
 
+/** An op that writes to a raw text: the whole of it, or a piece at its end. */
+export type TextWrite = Extract<Op, { op: "text" | "append_text" }>;
+
+/**
+ * The ops of `batch` that write to a raw text, in batch order; none for no batch. A test
+ * that no text changed reads this, since the `text` ops alone miss a text that grew.
+ */
+export function textWrites(batch: Batch | undefined): TextWrite[] {
+  return (batch?.ops ?? []).filter(
+    (op) => op.op === "text" || op.op === "append_text",
+  );
+}
+
+/**
+ * The whole raw text after `op`, for a node that held `held`: what `text` sets, or what
+ * was there and the piece `append_text` adds.
+ */
+export function textAfter(op: TextWrite, held = ""): string {
+  return op.op === "text" ? op.text : held + op.text;
+}
+
 /** The raw texts `batch` creates, in creation order. */
 export function texts(batch: Batch | undefined): string[] {
   return opsOf(batch, "create").flatMap((op) =>

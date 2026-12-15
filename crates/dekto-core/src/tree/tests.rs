@@ -828,3 +828,27 @@ fn node_record_size_stays_compact() {
         size_of::<NodeChange>()
     );
 }
+
+#[test]
+fn an_empty_piece_is_not_journaled_so_the_report_never_reads_the_text_for_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let raw = NodeId::new(FIRST_NODE_ID)?;
+    let mut tree = Tree::new();
+    tree.apply(Batch {
+        version: crate::PROTOCOL_VERSION,
+        ops: vec![Op::Create {
+            id: raw,
+            kind: Kind::Raw("held".into()),
+        }],
+    })?;
+    let mut journal = Vec::new();
+    for (text, entries) in [("", 0), ("x", 1), ("", 1)] {
+        let piece = Op::AppendText {
+            id: raw,
+            text: text.into(),
+        };
+        tree.apply_op(piece, &mut journal)?;
+        assert_eq!(journal.len(), entries);
+    }
+    Ok(())
+}

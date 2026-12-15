@@ -1,4 +1,7 @@
-import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import {
+  opsOf,
+  textAfter,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   AlertRequest,
   AlertResult,
@@ -67,7 +70,8 @@ function pageOf(batches: readonly Batch[]) {
   const children = new Map<number, number[]>();
   for (const op of batches.flatMap((batch) => batch.ops)) {
     if (op.op === "create") kinds.set(op.id, structuredClone(op.kind));
-    else if (op.op === "text") kinds.set(op.id, { raw: op.text });
+    else if (op.op === "text" || op.op === "append_text")
+      kinds.set(op.id, { raw: textAfter(op, kinds.get(op.id)?.raw) });
     else if (op.op === "patch") {
       const props = Object.values(kinds.get(op.id) ?? {})[0];
       for (const [key, change] of Object.entries(op.props)) {

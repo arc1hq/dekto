@@ -1,5 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { expect } from "vitest";
+import { textAfter } from "./batch-ops.test-helper.js";
 import { isoToDays } from "./date-iso.js";
 import { enUSLocale } from "./locale.test-helper.js";
 import type {
@@ -136,8 +137,10 @@ export function calendarRealm(
         )
           target.props[key] = change.set;
       }
-    } else if (op.op === "text") node(op.id).props.raw = op.text;
-    else if (op.op === "append" || op.op === "insert") {
+    } else if (op.op === "text" || op.op === "append_text") {
+      const { props } = node(op.id);
+      props.raw = textAfter(op, String(props.raw));
+    } else if (op.op === "append" || op.op === "insert") {
       const parent = node(op.parent);
       const at = op.op === "insert" ? parent.children.indexOf(op.before) : -1;
       if (at < 0) parent.children.push(op.child);

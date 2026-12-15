@@ -307,6 +307,11 @@ enum Action {
         node: usize,
         text: &'static str,
     },
+    /// Adds `text` to the end of a raw text.
+    AppendText {
+        node: usize,
+        text: &'static str,
+    },
     /// Flips `hidden` on a View or Text and changes nothing else.
     Toggle {
         node: usize,
@@ -623,6 +628,8 @@ fn action() -> impl Strategy<Value = Action> {
             .prop_map(|(node, style, press, hidden)| Action::Patch { node, style: style.map(Into::into), press, hidden }),
         2 => (pick(), prop::sample::select(&TEXTS[..]))
             .prop_map(|(node, text)| Action::Text { node, text }),
+        2 => (pick(), prop::sample::select(&TEXTS[..]))
+            .prop_map(|(node, text)| Action::AppendText { node, text }),
         2 => pick().prop_map(|node| Action::Toggle { node }),
     ]
 }
@@ -812,6 +819,15 @@ fn intend(model: &Tree, action: &Action, next_id: &mut u64) -> Option<Vec<Op>> {
                 matches!(node.kind(), NodeKind::Element(Kind::Raw(_)))
             });
             Some(vec![Op::Text {
+                id: choose(&raws, node)?,
+                text: text.into(),
+            }])
+        }
+        Action::AppendText { node, text } => {
+            let raws = select(model, |node| {
+                matches!(node.kind(), NodeKind::Element(Kind::Raw(_)))
+            });
+            Some(vec![Op::AppendText {
                 id: choose(&raws, node)?,
                 text: text.into(),
             }])

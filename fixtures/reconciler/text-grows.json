@@ -1,0 +1,70 @@
+{
+  "scenario": "text-grows",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "raw": "The"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "append_text",
+          "id": 65537,
+          "text": " re"
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "append_text",
+          "id": 65537,
+          "text": "ply 😀"
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "append_text",
+          "id": 65537,
+          "text": "."
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "text",
+          "id": 65537,
+          "text": "A"
+        }
+      ]
+    }
+  ]
+}

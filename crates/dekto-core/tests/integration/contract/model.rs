@@ -196,9 +196,35 @@ impl Model {
         else {
             return self.create(tag);
         };
-        let text = format!("updated {selection}");
-        self.nodes.get_mut(&node).unwrap().kind = Some(Kind::Raw(text.clone()));
-        Op::Text { id: node, text }
+        let Some(Kind::Raw(held)) = &mut self.nodes.get_mut(&node).unwrap().kind else {
+            unreachable!()
+        };
+        // Short texts, so that appends and replacements of one node often meet in a batch
+        // and sometimes end where it began.
+        match selection % 5 {
+            0 => {
+                *held = "初".into();
+                Op::Text {
+                    id: node,
+                    text: held.clone(),
+                }
+            }
+            1 => {
+                *held = format!("updated {selection}");
+                Op::Text {
+                    id: node,
+                    text: held.clone(),
+                }
+            }
+            kind => {
+                let text = ["", "é", " 😀"][kind - 2];
+                held.push_str(text);
+                Op::AppendText {
+                    id: node,
+                    text: text.into(),
+                }
+            }
+        }
     }
 
     fn snapshot(&self) -> Value {

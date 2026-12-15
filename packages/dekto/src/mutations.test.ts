@@ -4,8 +4,8 @@ import { fatalMessage } from "./fatal.js";
 import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { createEmitter } from "./op-emitter.js";
-import type { Batch } from "./protocol.js";
-import { PROTOCOL_VERSION } from "./protocol.js";
+import type { Batch, Op } from "./protocol.js";
+import { MAX_TEXT_BYTES, PROTOCOL_VERSION } from "./protocol.js";
 import { batchSchema, reasonSchema } from "./protocol.schema.js";
 import { startupEnvironment } from "./realm.test-helper.js";
 import { link, makeElement, makeRaw, type RootNode } from "./shadow-tree.js";
@@ -104,6 +104,105 @@ test("raw text hides without detaching and restores updates received while hidde
   expect(batches.slice(1).map((batch) => batch.ops)).toEqual([
     [{ op: "text", id: raw.id, text: "" }],
     [{ op: "text", id: raw.id, text: "latest" }],
+  ]);
+});
+/** The ops that one raw text sends as it goes through `values`, after its creation. */
+function textOps(...values: [string, ...string[]]): Op[] {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("Text", {});
+  const raw = makeRaw(values[0]);
+  link(parent, raw);
+  emitter.place(root, parent);
+  emitter.flush();
+  for (const value of values.slice(1)) {
+    emitter.updateText(raw, value);
+    emitter.flush();
+  }
+  return batches.slice(1).flatMap((batch) => batch.ops);
+}
+test("raw text that grows at its end sends the new piece, and any other change the whole", () => {
+  const id = 65537;
+  expect(textOps("a", "ab", "abcd")).toEqual([
+    { op: "append_text", id, text: "b" },
+    { op: "append_text", id, text: "cd" },
+  ]);
+  expect(textOps("", "a")).toEqual([{ op: "text", id, text: "a" }]);
+  // Shorter, changed before its end, and grown at its start.
+  expect(textOps("abc", "ab", "xbc", "axbc")).toEqual([
+    { op: "text", id, text: "ab" },
+    { op: "text", id, text: "xbc" },
+    { op: "text", id, text: "axbc" },
+  ]);
+});
+test("a surrogate pair cut between two strings comes out whole", () => {
+  const id = 65537;
+  const [high, low] = ["\ud83d", "\ude00"];
+  // The half is held as U+FFFD, which the whole pair does not begin with.
+  expect(textOps("a", `a${high}`, `a${high}${low}`, `a${high}${low}b`)).toEqual(
+    [
+      { op: "append_text", id, text: "\ufffd" },
+      { op: "text", id, text: "a😀" },
+      { op: "append_text", id, text: "b" },
+    ],
+  );
+  // Two emoji that share their high half are no prefix of each other.
+  expect(textOps("a😀", "a😁")).toEqual([{ op: "text", id, text: "a😁" }]);
+  // A half that stays a half is held, so only what follows it travels.
+  expect(textOps("a", `a${high}`, `a${high}b`)).toEqual([
+    { op: "append_text", id, text: "\ufffd" },
+    { op: "append_text", id, text: "b" },
+  ]);
+});
+test("text that grows twice before a flush sends both pieces in order", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("Text", {});
+  const raw = makeRaw("a");
+  link(parent, raw);
+  emitter.place(root, parent);
+  emitter.flush();
+  emitter.updateText(raw, "ab");
+  emitter.updateText(raw, "abc");
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    { op: "append_text", id: raw.id, text: "b" },
+    { op: "append_text", id: raw.id, text: "c" },
+  ]);
+});
+test("text that grew while hidden is sent whole when it shows, and grows by pieces after", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("Text", {});
+  const raw = makeRaw("a");
+  link(parent, raw);
+  emitter.place(root, parent);
+  emitter.visibility(raw, true);
+  emitter.flush();
+  emitter.updateText(raw, "ab");
+  emitter.visibility(raw, false);
+  emitter.updateText(raw, "abc");
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    { op: "text", id: raw.id, text: "ab" },
+    { op: "append_text", id: raw.id, text: "c" },
+  ]);
+});
+test("text that grows over the cap throws, sends nothing and leaves what is held", () => {
+  const { emitter, root, batches } = harness();
+  const parent = makeElement("Text", {});
+  const nearly = "x".repeat(MAX_TEXT_BYTES - 1);
+  const raw = makeRaw(nearly);
+  link(parent, raw);
+  emitter.place(root, parent);
+  emitter.flush();
+  // The piece is two bytes, and the text it makes is one too long.
+  expect(() => emitter.updateText(raw, `${nearly}é`)).toThrow(
+    `Text exceeds ${MAX_TEXT_BYTES} UTF-8 bytes`,
+  );
+  emitter.flush();
+  expect(batches).toHaveLength(1);
+  emitter.updateText(raw, `${nearly}y`);
+  emitter.flush();
+  expect(batches[1]?.ops).toEqual([
+    { op: "append_text", id: raw.id, text: "y" },
   ]);
 });
 test("public instances expose no mutable renderer state, and leave none on the node", () => {

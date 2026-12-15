@@ -15,10 +15,10 @@ scan_list! { row_run { start, count } }
 impl Decoder<'_> {
     pub(super) fn op(&mut self, value: Value<'_>) -> Result<Op, DecodeError> {
         // The exact op shapes. Their tag is read through the prototype chain, but each
-        // shape then requires `op` as an own key; `append` and `remove` share one.
+        // shape then requires `op` as an own key; `append` and `remove` share one, and so
+        // do `text` and `append_text`, in `node_text`.
         scan_list! { create_op { op, id, kind } }
         scan_list! { patch_op { op, id, props } }
-        scan_list! { text_op { op, id, text } }
         scan_list! { child_op { op, parent, child } }
         scan_list! { insert_op { op, parent, child, before } }
         scan_list! { destroy_op { op, id } }
@@ -50,11 +50,12 @@ impl Decoder<'_> {
                 })
             }
             tag if tag == self.keys.text => {
-                let object = self.exact_object(object, &text_op::keys(self.keys))?;
-                Ok(Op::Text {
-                    id: object.required(text_op::field::id, id)?,
-                    text: object.required(text_op::field::text, |value| self.raw(value))?,
-                })
+                let (id, text) = self.node_text(object)?;
+                Ok(Op::Text { id, text })
+            }
+            tag if tag == self.keys.append_text => {
+                let (id, text) = self.node_text(object)?;
+                Ok(Op::AppendText { id, text })
             }
             tag if tag == self.keys.append => {
                 let object = self.exact_object(object, &child_op::keys(self.keys))?;
@@ -113,6 +114,17 @@ impl Decoder<'_> {
             tag if tag == self.keys.set_input_state => self.input_state(object),
             _ => Err(fail(Reason::UnknownVariant)).field("op"),
         }
+    }
+
+    /// Decodes the fields that `text` and `append_text` share: a node and a bounded string.
+    fn node_text(&mut self, object: Object<'_>) -> Result<(NodeId, String), DecodeError> {
+        scan_list! { text_op { op, id, text } }
+
+        let object = self.exact_object(object, &text_op::keys(self.keys))?;
+        Ok((
+            object.required(text_op::field::id, id)?,
+            object.required(text_op::field::text, |value| self.raw(value))?,
+        ))
     }
 
     /// Decodes `scroll_list`: an identity, exactly one of `index` (with optional

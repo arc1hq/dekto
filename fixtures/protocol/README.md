@@ -61,6 +61,15 @@ Startup and Acknowledgement messages. Native state semantics are tested in Rust,
 
 `font-family.json` covers the v67 declared `font_family` names. Its session declares `"fonts": ["Inter", "Lora"]`, as its Startup would: the live JS decoder's run gives its session those fonts, and serde and the TypeScript schema, which have no session, ignore the key. Steps create a paragraph, its overlays and a TextInput with declared and generic families, patch them, and refuse names that break the family-name grammar (a space, a leading digit or `_`, a non-ASCII letter, a case variant of `system` or `monospace`, 33 bytes, the empty string) on every decoder. A grammatical name the session does not declare fails only the live decoder, so dekto-js's own tests cover it.
 
+`append-text.json` covers the v69 `append_text` op. Accepted: on a raw text made in the same
+batch and still empty, on one from an earlier batch, twice in one batch, with an empty piece,
+after and before a `text` of the same node, and with a pair of surrogates, a combining mark and
+a line break. Apply errors, each after an accepted piece: `missing` for an unallocated ID and
+for a node destroyed earlier in the batch, `kind` for a View, a Text and the root, and one after
+`append_text`, `text` and `append_text` of one node; the step after them shows that no piece
+stayed. Decode errors: a missing, `null` or mistyped `id` or `text`, an extra key and a miscased
+op. A lone surrogate and the size caps are in each language's unit tests.
+
 `hidden.json` covers retained visibility, `magnitude.json` the scalar magnitude boundaries, and `depth-*.json` rooted depth acceptance and rejection for append and insert, as a leaf and as a subtree, including detached subtrees.
 
 `scroll.json` covers the View-only `scroll` prop (set, patch, reset) and the `overflow` style field, the `kind` apply error for a scroll patch on Text, and decode errors for `scroll` on Text, unknown or null `scroll` and `overflow` values.

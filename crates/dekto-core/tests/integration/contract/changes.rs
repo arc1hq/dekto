@@ -1280,3 +1280,74 @@ fn a_rolled_back_layout_style_edit_reports_nothing_later() {
         [true, false, false, false, false]
     );
 }
+
+#[test]
+fn appended_text_reports_the_net_change_of_a_batch() {
+    enum Write {
+        Set(&'static str),
+        Add(&'static str),
+    }
+    use Write::{Add, Set};
+    for (writes, after, changed) in [
+        (vec![Add("")], "ab", false),
+        (vec![Add(""), Add("")], "ab", false),
+        (vec![Add("c")], "abc", true),
+        (vec![Add(""), Add("c")], "abc", true),
+        (vec![Add("c"), Set("ab")], "ab", false),
+        (vec![Add("c"), Set("abc")], "abc", true),
+        (vec![Set("a"), Add("b")], "ab", false),
+        (vec![Set("a"), Add("c")], "ac", true),
+        (vec![Add("c"), Set("a"), Add("b")], "ab", false),
+        (
+            vec![Add("c"), Set(""), Add("a"), Set("x"), Set("ab")],
+            "ab",
+            false,
+        ),
+        (vec![Add("c"), Set("xy"), Set("ab"), Add("")], "ab", false),
+        // As long as what was there, and other text.
+        (vec![Add("c"), Set("xy")], "xy", true),
+    ] {
+        // Alone in its batch, and beside another op, which takes the general path.
+        for other in [false, true] {
+            let mut tree = Tree::new();
+            let mut mirror = Mirror::new(&tree);
+            let raw = id(FIRST_NODE_ID);
+            apply(
+                &mut tree,
+                &mut mirror,
+                vec![Op::Create {
+                    id: raw,
+                    kind: Kind::Raw("ab".into()),
+                }],
+            );
+            let mut ops: Vec<_> = writes
+                .iter()
+                .map(|write| match write {
+                    Set(text) => Op::Text {
+                        id: raw,
+                        text: (*text).into(),
+                    },
+                    Add(text) => Op::AppendText {
+                        id: raw,
+                        text: (*text).into(),
+                    },
+                })
+                .collect();
+            if other {
+                ops.push(Op::Create {
+                    id: id(FIRST_NODE_ID + 1),
+                    kind: Kind::Raw(String::new()),
+                });
+            }
+            let report = apply(&mut tree, &mut mirror, ops);
+            let change = report.live.iter().find(|change| change.id == raw);
+            assert_eq!(change.is_some_and(|change| change.text), changed, "{after}");
+            assert_eq!(change.is_some(), changed, "{after}");
+            assert_eq!(
+                tree.get(raw).unwrap().kind(),
+                &NodeKind::Element(Kind::Raw(after.into()))
+            );
+            assert_eq!(tree.text_bytes(), after.len());
+        }
+    }
+}

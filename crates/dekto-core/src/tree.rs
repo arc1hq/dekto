@@ -3,6 +3,7 @@ use crate::{
     ApplyError, Batch, FIRST_NODE_ID, Kind, NodeId, Op, PROTOCOL_VERSION, Patch, Props, Reason,
     Resource,
 };
+use std::num::NonZeroU32;
 
 mod changes;
 mod containers;
@@ -429,6 +430,12 @@ enum Undo {
         slot: Slot,
         text: String,
     },
+    /// Raw text grew at its end from its first `kept` bytes, by at least one, so undoing
+    /// it copies nothing, however long the text is.
+    AppendedText {
+        slot: Slot,
+        kept: usize,
+    },
     /// A Slider or Stepper declaration patch. Only these post native `value_change`
     /// snapshots; a controlled request journals `NumericRequest` instead.
     NumericPatch {
@@ -533,8 +540,14 @@ struct ReportMark {
     revision: u64,
     retired: Option<NodeId>,
     channel_retired: bool,
+    /// The journal position, plus one, of the last crossed `Undo::Text` of this slot:
+    /// the next whole replacement after the op being crossed. In padding, so a mark
+    /// stays 48 bytes.
+    replaced_text: Option<NonZeroU32>,
     change: Option<usize>,
 }
+
+const _: () = assert!(size_of::<ReportMark>() <= 48);
 
 /// Slot-indexed report scratch; epochs avoid clearing untouched nodes each commit.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -996,7 +1009,8 @@ impl Tree {
                     kind: Kind::Raw(text),
                     ..
                 }
-                | Op::Text { text, .. } => text.len(),
+                | Op::Text { text, .. }
+                | Op::AppendText { text, .. } => text.len(),
                 Op::Create {
                     kind: Kind::TextInput(input),
                     ..
@@ -1127,6 +1141,23 @@ impl Tree {
         (slot, reused.is_some())
     }
 
+    /// The raw text node `id` and its length in bytes.
+    fn raw_target(&self, id: NodeId) -> Result<(Slot, usize), Reason> {
+        let slot = self.slot(id)?;
+        match &self.node(slot).kind {
+            NodeKind::Element(Kind::Raw(text)) => Ok((slot, text.len())),
+            _ => Err(Reason::Kind { id }),
+        }
+    }
+
+    /// The string of a raw text node, which `raw_target` or the journal named.
+    fn raw_mut(&mut self, slot: Slot) -> &mut String {
+        let NodeKind::Element(Kind::Raw(text)) = &mut self.node_mut(slot).kind else {
+            unreachable!("a text op's target is raw and never changes kind");
+        };
+        text
+    }
+
     fn text_total(&self, old: usize, new: usize) -> Result<usize, Reason> {
         limit(Resource::TextBytes, new, MAX_TEXT_BYTES)?;
         // old is live raw/input text or a placeholder included in text_bytes.
@@ -1190,19 +1221,24 @@ impl Tree {
             Op::Create { id, kind } => self.apply_create(id, kind, journal)?,
             Op::Patch { id, props } => self.apply_patch_and_modes(id, props, journal)?,
             Op::Text { id, text } => {
-                let slot = self.slot(id)?;
-                let NodeKind::Element(Kind::Raw(old)) = &self.node(slot).kind else {
-                    return Err(Reason::Kind { id });
-                };
-                self.text_bytes = self.text_total(old.len(), text.len())?;
-                let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind else {
-                    unreachable!("validated text target changed kind");
-                };
-                let previous = std::mem::replace(current, text);
+                let (slot, old) = self.raw_target(id)?;
+                self.text_bytes = self.text_total(old, text.len())?;
+                let previous = std::mem::replace(self.raw_mut(slot), text);
                 journal.push(Undo::Text {
                     slot,
                     text: previous,
                 });
+            }
+            Op::AppendText { id, text } => {
+                let (slot, kept) = self.raw_target(id)?;
+                // Both are bounded, the piece by the batch's text limit, so the sum fits.
+                self.text_bytes = self.text_total(kept, kept + text.len())?;
+                // An empty piece changes nothing, and the batch pays no byte for it. Were it
+                // journaled, the report could compare a long text once for each of them.
+                if !text.is_empty() {
+                    self.raw_mut(slot).push_str(&text);
+                    journal.push(Undo::AppendedText { slot, kept });
+                }
             }
             Op::Append { parent, child } => self.attach(parent, child, None, journal)?,
             Op::Insert {
@@ -1353,13 +1389,9 @@ impl Tree {
                 Undo::Created { slot, reused } => self.rollback_created(slot, reused),
                 Undo::OpenedWindow { slot, reused } => self.rollback_opened_window(slot, reused),
                 Undo::ClosedWindow { slot, closed } => self.rollback_closed_window(slot, *closed),
-                Undo::Text { slot, text } => {
-                    let NodeKind::Element(Kind::Raw(current)) = &mut self.node_mut(slot).kind
-                    else {
-                        unreachable!("text journal target changed kind");
-                    };
-                    *current = text;
-                }
+                Undo::Text { slot, text } => *self.raw_mut(slot) = text,
+                // `kept` was the length of this very string, so it is a boundary of it.
+                Undo::AppendedText { slot, kept } => self.raw_mut(slot).truncate(kept),
                 Undo::NumericPatch { slot, props, .. } | Undo::NumericRequest { slot, props } => {
                     self.node_mut(slot).kind = NodeKind::Element(props.into_kind());
                 }

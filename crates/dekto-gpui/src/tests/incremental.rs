@@ -131,6 +131,33 @@ fn text_change_rebuilds_one_paragraph_and_measures_one_leaf() -> TestResult {
     Ok(())
 }
 
+/// The wire carries less for a text that grows; what the frame does stays one read, one
+/// shape and one layout write of its paragraph, and nothing of its neighbours.
+#[::core::prelude::v1::test]
+fn an_appended_piece_rebuilds_its_paragraph_as_a_whole_text_does() -> TestResult {
+    for length in [10_000, 100_000] {
+        let mut tree = mounted(Shape::App)?;
+        let label = tree.mounted.label;
+        let mut text = "word ".repeat(length / 5);
+        tree.work(shapes::relabel(label, &text).ops)?;
+        let piece = "and more ";
+        let appended = tree.work(vec![Op::AppendText {
+            id: label,
+            text: piece.into(),
+        }])?;
+        text.push_str(piece);
+        text.push_str(piece);
+        let whole = tree.work(shapes::relabel(label, &text).ops)?;
+        assert_eq!(appended, whole, "{length}");
+        assert_eq!(
+            (appended.paragraphs, appended.shapes, appended.layout_writes),
+            (1, 1, 1),
+            "{length}: {appended:?}"
+        );
+    }
+    Ok(())
+}
+
 #[::core::prelude::v1::test]
 fn paint_only_change_skips_layout_and_text() -> TestResult {
     for shape in SHAPES {

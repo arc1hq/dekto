@@ -111,14 +111,12 @@ test("a piece renders and sends its own reply and nothing else", async () => {
   );
   const before = app.realm.batches.length;
   app.rendered.length = 0;
-  let text = "word 0";
   for (let index = 1; index <= 20; index++) {
     stream.piece(` word ${index}`);
-    text += ` word ${index}`;
     await app.settle();
-    // One commit, and in it one op, for the text that grew.
+    // One commit, and in it one op, which carries the piece and not the reply.
     expect(app.realm.batches.slice(before + index - 1)).toMatchObject([
-      { ops: [{ op: "text", id: growing, text }] },
+      { ops: [{ op: "append_text", id: growing, text: ` word ${index}` }] },
     ]);
   }
   expect(app.rendered.filter((string) => string.startsWith("word"))).toEqual(

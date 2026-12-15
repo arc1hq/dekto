@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import {
+  opsOf,
+  textWrites,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   Batch,
   EnvironmentSnapshot,
@@ -172,10 +175,10 @@ function says(batches: readonly (Batch | undefined)[], text: string): boolean {
   return JSON.stringify(batches).includes(JSON.stringify(text));
 }
 
-/** Each text change of `batches` as [root, text], sorted. */
+/** Each text change of `batches` as [root, what is written], sorted. */
 function textChanges(all: readonly Batch[], batches: readonly Batch[]) {
   return batches
-    .flatMap((batch) => opsOf(batch, "text"))
+    .flatMap((batch) => textWrites(batch))
     .map((op) => [rootOf(all, op.id), op.text])
     .sort();
 }

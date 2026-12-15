@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { opsOf, texts } from "./batch-ops.test-helper.js";
+import { opsOf, texts, textWrites } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type {
   Batch,
@@ -613,8 +613,8 @@ test("renderItem gets the item, structure and a lazy selected flag", () => {
   runtime.render("marked", { items: ITEMS });
   runtime.snapshot(1, [{ start: 1, count: 1 }]);
   expect(texts(runtime.batches[0])).toEqual(["a:1+", "b:1+", "c:1"]);
-  expect(opsOf(runtime.batches[1], "text")).toEqual([
-    { op: "text", id: expect.any(Number), text: "b:1+*" },
+  expect(textWrites(runtime.batches[1])).toEqual([
+    { op: "append_text", id: expect.any(Number), text: "*" },
   ]);
   // A double-click reports the item value and key, not a visible index.
   const wrappers = opsOf(runtime.batches[0], "create").filter(
@@ -659,7 +659,7 @@ test("uncontrolled expansion forgets deleted items; invalid input and modes are 
   runtime.render("outline", { items: next, defaultExpandedKeys: ["a", "b"] });
   expect(runtime.caught).toEqual([]);
   const update = runtime.batches.at(-1);
-  expect(opsOf(update, "text").map((op) => op.text)).toEqual(["b:1"]);
+  expect(textWrites(update)).toMatchObject([{ op: "text", text: "b:1" }]);
   expect(opsOf(update, "list_rows")[0]?.count).toBe(5);
   for (const [props, message] of [
     [

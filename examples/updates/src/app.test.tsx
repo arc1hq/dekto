@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type { Props } from "../../../packages/dekto/src/protocol.js";
 import {
   compile,
@@ -53,7 +54,8 @@ function app(initial: UpdateStatus, answers: boolean[] = [], code = first) {
             ? { props: { ...(op.kind.view ?? op.kind.text) } }
             : { raw: op.kind.raw },
         );
-      else if (op.op === "text") live.set(op.id, { raw: op.text });
+      else if (op.op === "text" || op.op === "append_text")
+        live.set(op.id, { raw: textAfter(op, live.get(op.id)?.raw) });
       else if (op.op === "destroy") live.delete(op.id);
       else if (op.op === "append" || op.op === "insert")
         parents.set(op.child, op.parent);

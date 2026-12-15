@@ -869,6 +869,7 @@ export type Op =
   | { op: "create"; id: NodeId; kind: Kind }
   | { op: "patch"; id: NodeId; props: PropsPatch }
   | { op: "text"; id: NodeId; text: string }
+  | { op: "append_text"; id: NodeId; text: string }
   | { op: "append"; parent: NodeId; child: NodeId }
   | { op: "insert"; parent: NodeId; child: NodeId; before: NodeId }
   | { op: "remove"; parent: NodeId; child: NodeId }

@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import {
+  opsOf,
+  textWrites,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   AlertRequest,
   AlertResult,
@@ -107,6 +110,9 @@ const TALL_CONTENT_HEIGHT = 1_200;
 
 const STATUS = "Name: Untitled · Last close: ";
 
+/** What the status line adds when native reports the dismissal. */
+const DISMISSED = { op: "append_text", text: " · dismissed" };
+
 test("Sheet card renders after the Alert card without mounting its sheet", () => {
   const runtime = realm();
   expect(runtime.batches).toHaveLength(1);
@@ -192,9 +198,7 @@ test("Cancel closes with open:false and the status records dismissal after nativ
     op: "destroy",
     id: layer,
   });
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
-    `${STATUS}Cancel · dismissed`,
-  );
+  expect(textWrites(runtime.batches.at(-1))).toMatchObject([DISMISSED]);
   expect(runtime.caught).toEqual([]);
 });
 
@@ -220,9 +224,7 @@ test("Done renames, closes, and reopening clears the dismissed mark", () => {
   });
   expect(JSON.stringify(closing)).toContain("Name: Plan · Last close: Done");
   runtime.event({ node: layer, kind: "dismiss", priority: "discrete" });
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
-    "Name: Plan · Last close: Done · dismissed",
-  );
+  expect(textWrites(runtime.batches.at(-1))).toMatchObject([DISMISSED]);
   const reopened = openSheet(runtime);
   expect(reopened).not.toBe(layer);
   const status = JSON.stringify(runtime.batches.at(-1));
@@ -262,9 +264,7 @@ test("request_close from Escape or Cmd+. closes the sheet and records the key pa
     `${STATUS}Escape or Cmd+.`,
   );
   runtime.event({ node: layer, kind: "dismiss", priority: "discrete" });
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
-    `${STATUS}Escape or Cmd+. · dismissed`,
-  );
+  expect(textWrites(runtime.batches.at(-1))).toMatchObject([DISMISSED]);
   expect(runtime.caught).toEqual([]);
 });
 

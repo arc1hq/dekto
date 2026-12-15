@@ -4,6 +4,7 @@
 use super::{Node, NodeKind, NumericProps, ReportMark, Slot, Tree, Undo, common_props};
 use crate::node_hash::{NodeMap, NodeSet};
 use crate::{FIRST_NODE_ID, Kind, NodeId, Props};
+use std::num::NonZeroU32;
 
 #[cfg(test)]
 mod tests;
@@ -314,26 +315,42 @@ pub enum InputReply {
     Resync,
 }
 
+/// Whether raw text `node` ends the commit with other content than it had before the op
+/// that journaled `undo`. `replaced` is the next `Undo::Text` of the node after `undo`.
+fn text_differs(undo: &Undo, replaced: Option<&Undo>, node: &Node) -> bool {
+    let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
+        unreachable!("a text op's target is raw and never changes kind");
+    };
+    match (undo, replaced) {
+        (Undo::Text { text, .. }, _) => text != current,
+        // Only appends lie between the two ops, so the content before `undo` begins
+        // what the replacement took away. They all grew it, so at most one of them has a
+        // `kept` as long as the final content and compares bytes.
+        (Undo::AppendedText { kept, .. }, Some(Undo::Text { text, .. })) => {
+            text.as_bytes().get(..*kept) != Some(current.as_bytes())
+        }
+        (Undo::AppendedText { .. }, None) => true,
+        _ => unreachable!("only text ops change raw text"),
+    }
+}
+
 impl Tree {
     fn text_only_changes(&self, journal: &[Undo]) -> Option<ChangeSet> {
         if !self.batch.outputs.scrolls.is_empty() {
             return None;
         }
-        if let [Undo::Text { slot, text }] = journal {
+        if let [undo @ (Undo::Text { slot, .. } | Undo::AppendedText { slot, .. })] = journal {
             let node = self.slots.get(*slot);
-            let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
-                unreachable!("text journal target changed kind");
-            };
             return Some(ChangeSet {
                 menu_bar: false,
                 status_items: false,
                 window: false,
-                live: if text == current {
-                    Vec::new()
-                } else {
+                live: if text_differs(undo, None, node) {
                     let mut change = NodeChange::new(node.id);
                     change.text = true;
                     vec![change]
+                } else {
+                    Vec::new()
                 },
                 destroyed: Vec::new(),
                 retired_channels: Vec::new(),
@@ -394,7 +411,7 @@ impl Tree {
         // Crossing a destruction supplies the historical identity until its creation is
         // crossed. A retired identity cannot contribute live invalidations, even if its
         // slot now holds a replacement. Each final live slot has one output index.
-        for undo in journal.iter().rev() {
+        for (position, undo) in journal.iter().enumerate().rev() {
             match undo {
                 Undo::Selection {
                     id, slot, previous, ..
@@ -454,12 +471,10 @@ impl Tree {
                 Undo::Props { slot, props, .. } => {
                     self.props_change(*slot, props, &mut changes, is_created);
                 }
-                Undo::Text { slot, text } => {
+                Undo::Text { slot, .. } | Undo::AppendedText { slot, .. } => {
+                    let replaced = self.replaced_text(*slot, journal, position, undo);
                     self.update_change(*slot, &mut changes, is_created, |change, node| {
-                        let NodeKind::Element(Kind::Raw(current)) = &node.kind else {
-                            unreachable!("text journal identity changed kind");
-                        };
-                        change.text = text != current;
+                        change.text = text_differs(undo, replaced, node);
                     });
                 }
                 Undo::Attached { parent, child } | Undo::Removed { parent, child, .. } => {
@@ -686,6 +701,35 @@ impl Tree {
                 change.slider |= reply == SliderReply::Ack;
             },
         );
+    }
+
+    /// The next `Undo::Text` of `slot` after `undo`, the entry at `position` that the reverse
+    /// scan of `journal` is crossing. If `undo` is one itself, it is the next for the
+    /// entries before it. A slot that changes its node within the batch mixes the entries
+    /// of both, and `update_change` reports neither: one is destroyed, the other created.
+    fn replaced_text<'journal>(
+        &mut self,
+        slot: Slot,
+        journal: &'journal [Undo],
+        position: usize,
+        undo: &Undo,
+    ) -> Option<&'journal Undo> {
+        let mark = self.marks.entry(slot, self.revision);
+        let replaced = mark.replaced_text.map(|after| {
+            journal
+                .get(after.get() as usize - 1)
+                .unwrap_or_else(|| unreachable!("a mark of this revision holds a crossed position"))
+        });
+        if matches!(undo, Undo::Text { .. }) {
+            let after = u32::try_from(position + 1)
+                .ok()
+                .and_then(NonZeroU32::new)
+                .unwrap_or_else(|| {
+                    unreachable!("the op limit bounds the journal far below u32::MAX")
+                });
+            mark.replaced_text = Some(after);
+        }
+        replaced
     }
 
     fn update_change(

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { textWrites } from "./batch-ops.test-helper.js";
 import type { Batch } from "./protocol.js";
 import {
   rendererRealm as realm,
@@ -48,9 +49,9 @@ scenario("list-windowed-prepend", (runtime) => {
   expect(
     operations.some((op) => op.op === "create" || op.op === "destroy"),
   ).toBe(false);
-  expect(
-    operations.filter((op) => op.op === "text").map((op) => op.text),
-  ).toContain(":1:1");
+  expect(textWrites(runtime.batches.at(-1)).map((op) => op.text)).toContain(
+    ":1:1",
+  );
   expect(rowsOps(runtime, before)).toEqual([
     {
       op: "list_rows",

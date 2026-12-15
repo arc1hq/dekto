@@ -271,10 +271,10 @@ function thrownBy(call: () => unknown): unknown {
   throw new Error("expected a throw");
 }
 
-/** Raw text a batch creates or sets, in op order. */
+/** Raw text a batch creates, sets or adds, in op order. */
 function texts(batch: Batch | undefined): string[] {
   return (batch?.ops ?? []).flatMap((op) => {
-    if (op.op === "text") return [op.text];
+    if (op.op === "text" || op.op === "append_text") return [op.text];
     if (op.op === "create" && typeof op.kind === "object" && "raw" in op.kind)
       return [op.kind.raw];
     return [];

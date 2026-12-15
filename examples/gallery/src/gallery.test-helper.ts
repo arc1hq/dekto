@@ -1,6 +1,9 @@
 import { build } from "esbuild";
 import { expect } from "vitest";
-import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import {
+  opsOf,
+  textAfter,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   Batch,
   Event,
@@ -188,7 +191,8 @@ export function galleryCard(
     if (op.op === "create") {
       kinds.set(op.id, op.kind);
       if (op.kind.raw !== undefined) texts.set(op.id, op.kind.raw);
-    } else if (op.op === "text") texts.set(op.id, op.text);
+    } else if (op.op === "text" || op.op === "append_text")
+      texts.set(op.id, textAfter(op, texts.get(op.id)));
     else if (op.op === "append" || op.op === "insert") {
       parents.set(op.child, op.parent);
       const siblings = children.get(op.parent) ?? [];

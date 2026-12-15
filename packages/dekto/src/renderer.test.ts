@@ -393,6 +393,18 @@ scenario("text-lifecycle", (runtime) => {
     { op: "destroy", id: 65536 },
   ]);
 });
+scenario("text-grows", (runtime) => {
+  for (const text of ["The", "The re", "The reply 😀", "The reply 😀.", "A"]) {
+    runtime.api.text(text);
+    runtime.drain();
+  }
+  expect(runtime.batches.slice(1).map((batch) => batch.ops)).toEqual([
+    [{ op: "append_text", id: 65537, text: " re" }],
+    [{ op: "append_text", id: 65537, text: "ply 😀" }],
+    [{ op: "append_text", id: 65537, text: "." }],
+    [{ op: "text", id: 65537, text: "A" }],
+  ]);
+});
 scenario("list-edits", (runtime) => {
   for (const values of [
     ["a", "b", "c"],
@@ -1142,7 +1154,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(82);
+  ).toHaveLength(83);
 });
 
 test("dependency probe folding preserves application globals", async () => {

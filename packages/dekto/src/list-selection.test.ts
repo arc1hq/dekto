@@ -3,7 +3,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { opsOf } from "./batch-ops.test-helper.js";
+import { opsOf, textWrites } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import { List } from "./list.js";
 import { remapRanges, remapRow } from "./list-diff.js";
@@ -405,7 +405,7 @@ test("JS moves its mirror through its own row edits as native remaps it", () => 
   runtime.snapshot(1, 1, [{ start: 0, count: 1 }]);
   // `selected` was read, so the snapshot re-rendered the marked row.
   expect(runtime.batches[1]?.ops).toEqual([
-    { op: "text", id: LIST + 3, text: "a*" },
+    { op: "append_text", id: LIST + 3, text: "*" },
   ]);
   runtime.render("marked", {
     data: ["x", "a", "b"],
@@ -416,7 +416,7 @@ test("JS moves its mirror through its own row edits as native remaps it", () => 
   );
   // The inserted row is unselected; "a" keeps its mark at its new index.
   expect(texts).toEqual(["x"]);
-  expect(opsOf(runtime.batches[2], "text")).toEqual([]);
+  expect(textWrites(runtime.batches[2])).toEqual([]);
 });
 
 test("a controlled change committed with a data edit is requested in that batch", () => {
@@ -842,8 +842,8 @@ test("the mirror adopts native aggregate-pressure extension at equal revision", 
   // Native had no aggregate room to split, so its remap selected the insert.
   runtime.snapshot(1, 2, [{ start: 0, count: 3 }]);
   expect(runtime.batches).toHaveLength(count + 1);
-  expect(opsOf(runtime.batches.at(-1), "text").map((op) => op.text)).toEqual([
-    "x*",
+  expect(textWrites(runtime.batches.at(-1))).toMatchObject([
+    { op: "append_text", text: "*" },
   ]);
   expect(callbacks).toHaveLength(1);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { opsOf, texts } from "./batch-ops.test-helper.js";
+import { opsOf, texts, textWrites } from "./batch-ops.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -562,7 +562,7 @@ test("an accepted sort moves the emphasis, the indicator and the rows in one bat
   expect(runtime.batches).toHaveLength(2);
   const batch = runtime.batches[1];
   // The indicator flips in place; the rows move under the same list.
-  expect(opsOf(batch, "text")).toEqual([
+  expect(textWrites(batch)).toEqual([
     { op: "text", id: expect.any(Number), text: "▼" },
   ]);
   expect(opsOf(batch, "create")).toEqual([]);
@@ -767,12 +767,14 @@ test("selection props, row actions and the alternating declaration pass through"
   // Cells that read `selected` re-render with the row.
   expect(texts(runtime.batches.at(-1))).toEqual([]);
   const marked = runtime.batches.length;
-  expect(opsOf(runtime.batches.at(-1), "text").map((op) => op.text)).toEqual([
-    "name:3*",
-    "size:3*",
-    "kind:3*",
-    "date:3*",
-  ]);
+  // Each of the four cells gets the mark at the end of its text.
+  expect(textWrites(runtime.batches.at(-1))).toEqual(
+    Array.from({ length: 4 }, () => ({
+      op: "append_text",
+      id: expect.any(Number),
+      text: "*",
+    })),
+  );
   // A double-click reaches onRowAction with the item and its index.
   const rows = views(runtime).filter(
     (view) => view.parent === bodyNode(runtime).id,

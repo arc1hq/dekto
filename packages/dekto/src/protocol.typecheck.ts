@@ -114,6 +114,7 @@ export type ContractTypeChecks = [
   Reject<{ style: undefined } extends PropsPatch ? true : false>,
   Reject<{ style: undefined } extends Props ? true : false>,
   Reject<{ op: "text"; id: number; text: number } extends Op ? true : false>,
+  Reject<{ op: "append_text"; id: number } extends Op ? true : false>,
   Reject<{ text: { scroll: "none" } } extends Kind ? true : false>,
   Reject<{ scroll: "vertical" } extends TextNodeProps ? true : false>,
   Reject<{ scroll: "diagonal" } extends Props ? true : false>,

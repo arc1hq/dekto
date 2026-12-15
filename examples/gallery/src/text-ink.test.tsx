@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type { Batch } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
@@ -103,7 +104,8 @@ function tree(batches: Batch[]) {
         op.props.style !== "keep"
       )
         restyle(op.id, op.props.style === "reset" ? {} : op.props.style.set);
-      if (op.op === "text") raws.set(op.id, op.text);
+      if (op.op === "text" || op.op === "append_text")
+        raws.set(op.id, textAfter(op, raws.get(op.id)));
       if (op.op !== "create") continue;
       if (op.kind.raw !== undefined) {
         raws.set(op.id, op.kind.raw);

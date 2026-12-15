@@ -484,6 +484,13 @@ pub enum Op {
         /// Replacement text.
         text: String,
     },
+    /// Append to raw text content: the new content is the old followed by `text`.
+    AppendText {
+        /// Raw target.
+        id: NodeId,
+        /// What is added, charged to the batch's text by its own length.
+        text: String,
+    },
     /// Attach a detached child at the end.
     Append {
         /// Existing root or node.

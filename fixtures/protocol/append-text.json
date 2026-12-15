@@ -1,0 +1,832 @@
+{
+  "roots": [0],
+  "steps": [
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65536,
+            "kind": {
+              "view": {}
+            }
+          },
+          {
+            "op": "create",
+            "id": 65537,
+            "kind": {
+              "text": {}
+            }
+          },
+          {
+            "op": "create",
+            "id": 65538,
+            "kind": {
+              "raw": ""
+            }
+          },
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "a"
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65536
+          },
+          {
+            "op": "append",
+            "parent": 65536,
+            "child": 65537
+          },
+          {
+            "op": "append",
+            "parent": 65537,
+            "child": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "a"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "b"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "ab"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "c"
+          },
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "d"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "abcd"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": ""
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "abcd"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "text",
+            "id": 65538,
+            "text": "x"
+          },
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "y"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "xy"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "z"
+          },
+          {
+            "op": "text",
+            "id": 65538,
+            "text": "new"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "new"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": " 😀"
+          },
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "é\n"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "new 😀é\n"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "lost"
+          },
+          {
+            "op": "append_text",
+            "id": 65539,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "missing",
+          "id": 65539
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "lost"
+          },
+          {
+            "op": "append_text",
+            "id": 65536,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "lost"
+          },
+          {
+            "op": "append_text",
+            "id": 65537,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 65537
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "lost"
+          },
+          {
+            "op": "append_text",
+            "id": 0,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 1,
+        "reason": {
+          "code": "kind",
+          "id": 0
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "one"
+          },
+          {
+            "op": "text",
+            "id": 65538,
+            "text": "two"
+          },
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "three"
+          },
+          {
+            "op": "append_text",
+            "id": 65536,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 3,
+        "reason": {
+          "code": "kind",
+          "id": 65536
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "lost"
+          },
+          {
+            "op": "remove",
+            "parent": 65537,
+            "child": 65538
+          },
+          {
+            "op": "destroy",
+            "id": 65538
+          },
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 3,
+        "reason": {
+          "code": "missing",
+          "id": 65538
+        }
+      }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "!"
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "raw": "new 😀é\n!"
+          },
+          "parent": 65537,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "text": "x"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": null
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": 1
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": ["x"]
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": null,
+            "text": "x"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": "65538",
+            "text": "x"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "x",
+            "at": 0
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "appendText",
+            "id": 65538,
+            "text": "x"
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "remove",
+            "parent": 65537,
+            "child": 65538
+          },
+          {
+            "op": "destroy",
+            "id": 65538
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "append_text",
+            "id": 65538,
+            "text": "x"
+          }
+        ]
+      },
+      "error": {
+        "level": "op",
+        "op": 0,
+        "reason": {
+          "code": "missing",
+          "id": 65538
+        }
+      }
+    }
+  ]
+}

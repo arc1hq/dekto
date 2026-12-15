@@ -573,6 +573,7 @@ keys! {
     create,
     patch,
     append,
+    append_text,
     insert,
     remove,
     destroy,

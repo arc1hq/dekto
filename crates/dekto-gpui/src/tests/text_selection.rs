@@ -144,6 +144,13 @@ impl Harness {
     }
 }
 
+fn append_text(node: u64, text: &str) -> Op {
+    Op::AppendText {
+        id: id(node),
+        text: text.into(),
+    }
+}
+
 fn set_text(node: u64, text: &str) -> Op {
     Op::Text {
         id: id(node),
@@ -354,6 +361,9 @@ fn a_change_after_the_selection_keeps_it_and_what_copy_writes() -> TestResult {
         (2..5, vec![set_text(RAW, "alpha one ")]),
         (2..5, vec![set_text(SPAN_RAW, "beta and more")]),
         (2..5, added_child()),
+        // A piece that a streamed text gets at its end, also right after the selection.
+        (2..5, vec![append_text(SPAN_RAW, " and more")]),
+        (2..10, vec![append_text(SPAN_RAW, " and more")]),
         // The end of the selection is the end of the text.
         (0..10, vec![set_text(SPAN_RAW, "beta and more")]),
         (8..10, added_child()),

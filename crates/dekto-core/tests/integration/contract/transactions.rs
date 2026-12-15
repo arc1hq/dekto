@@ -677,3 +677,103 @@ fn estimated_mode_switch_rolls_back_and_preserves_conflict_precedence() {
     );
     assert_eq!(tree, before);
 }
+
+/// A tree with raw text of `lengths` bytes each, detached, from `FIRST_NODE_ID` up.
+fn raws(lengths: &[usize]) -> Tree {
+    let mut tree = Tree::new();
+    tree.apply(batch(
+        (FIRST_NODE_ID..)
+            .zip(lengths)
+            .map(|(node, length)| Op::Create {
+                id: id(node),
+                kind: Kind::Raw("x".repeat(*length)),
+            })
+            .collect(),
+    ))
+    .unwrap();
+    tree
+}
+
+fn append_text(node: u64, text: impl Into<String>) -> Op {
+    Op::AppendText {
+        id: id(node),
+        text: text.into(),
+    }
+}
+
+#[test]
+fn appended_text_meets_the_cap_of_one_string_with_what_is_there() {
+    let mut tree = raws(&[MAX_TEXT_BYTES - 3]);
+    let before = tree.clone();
+    // Each piece is far below the cap; the second takes the string over it.
+    assert_eq!(
+        tree.apply(batch(vec![
+            append_text(FIRST_NODE_ID, "ab"),
+            append_text(FIRST_NODE_ID, "cd"),
+        ])),
+        Err(ApplyError::Op {
+            op: 1,
+            reason: Reason::Limit {
+                resource: Resource::TextBytes,
+                limit: MAX_TEXT_BYTES,
+                value: MAX_TEXT_BYTES + 1,
+            },
+        })
+    );
+    assert_eq!(tree, before);
+    tree.apply(batch(vec![append_text(FIRST_NODE_ID, "abc")]))
+        .unwrap();
+    assert_eq!(tree.text_bytes(), MAX_TEXT_BYTES);
+}
+
+#[test]
+fn appended_text_counts_once_in_the_retained_total() {
+    let mut lengths = [MAX_TEXT_BYTES; 17];
+    lengths[0] = 10;
+    lengths[1] = MAX_TEXT_BYTES - 12;
+    let mut tree = raws(&lengths);
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES - 2);
+    let before = tree.clone();
+    assert_eq!(
+        tree.apply(batch(vec![
+            append_text(FIRST_NODE_ID, "é"),
+            append_text(FIRST_NODE_ID, "x"),
+        ])),
+        Err(ApplyError::Op {
+            op: 1,
+            reason: Reason::Limit {
+                resource: Resource::TotalTextBytes,
+                limit: MAX_TOTAL_TEXT_BYTES,
+                value: MAX_TOTAL_TEXT_BYTES + 1,
+            },
+        })
+    );
+    assert_eq!(tree, before);
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES - 2);
+    tree.apply(batch(vec![append_text(FIRST_NODE_ID, "é")]))
+        .unwrap();
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES);
+    // Destroying the grown text gives back all it grew to.
+    tree.apply(batch(vec![Op::Destroy {
+        id: id(FIRST_NODE_ID),
+    }]))
+    .unwrap();
+    assert_eq!(tree.text_bytes(), MAX_TOTAL_TEXT_BYTES - 12);
+}
+
+#[test]
+fn a_batch_is_charged_for_the_pieces_and_not_for_the_texts_they_grow() {
+    assert_limit(
+        (0..17)
+            .map(|_| append_text(0, "x".repeat(MAX_TEXT_BYTES)))
+            .collect(),
+        Resource::BatchTextBytes,
+    );
+    // Forty times half the cap of one string would be over the batch's limit.
+    let mut tree = raws(&[MAX_TEXT_BYTES / 2]);
+    tree.apply(batch(
+        (0..40).map(|_| append_text(FIRST_NODE_ID, "x")).collect(),
+    ))
+    .unwrap();
+    assert_eq!(tree.text_bytes(), MAX_TEXT_BYTES / 2 + 40);
+}

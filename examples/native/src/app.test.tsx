@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, test } from "vitest";
+import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type { ServiceHost } from "../../../packages/dekto/src/host.js";
 import type {
   NativeModuleInfo,
@@ -110,7 +111,8 @@ function app(modules: readonly NativeModuleInfo[] = REGISTRY, running = false) {
               ? {}
               : { label },
         );
-      } else if (op.op === "text") live.set(op.id, { raw: op.text });
+      } else if (op.op === "text" || op.op === "append_text")
+        live.set(op.id, { raw: textAfter(op, live.get(op.id)?.raw) });
       else if (op.op === "destroy") live.delete(op.id);
       else if (op.op === "patch") {
         const change = op.props.accessibility;

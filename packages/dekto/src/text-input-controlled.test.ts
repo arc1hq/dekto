@@ -130,8 +130,8 @@ test("a controlled input whose parent accepts each keystroke sends no requests",
   controlledSnapshot(runtime, "ab", 2, false);
   // Delivery commits synchronously; the only ops mirror the value in the Text.
   expect(since(runtime, 1)).toEqual([
-    [{ op: "text", id: 65539, text: "=a" }],
-    [{ op: "text", id: 65539, text: "=ab" }],
+    [{ op: "append_text", id: 65539, text: "a" }],
+    [{ op: "append_text", id: 65539, text: "b" }],
   ]);
   expect(changes).toEqual([
     ["a", 1],
@@ -172,7 +172,7 @@ test("a parent that transforms the text gets one request per edit and no feedbac
   controlledSnapshot(runtime, "a", 1, false);
   // One commit carries the mirrored Text and the request: one batch.
   expect(since(runtime, 1)).toEqual([
-    [request(1, "A"), { op: "text", id: 65539, text: "=A" }],
+    [request(1, "A"), { op: "append_text", id: 65539, text: "A" }],
   ]);
   for (let delivery = 0; delivery < 3; delivery++)
     controlledSnapshot(runtime, "A", 2, true);
@@ -180,7 +180,7 @@ test("a parent that transforms the text gets one request per edit and no feedbac
   expect(runtime.batches).toHaveLength(2);
   controlledSnapshot(runtime, "Ab", 3, false);
   expect(since(runtime, 2)).toEqual([
-    [request(3, "AB"), { op: "text", id: 65539, text: "=AB" }],
+    [request(3, "AB"), { op: "append_text", id: 65539, text: "B" }],
   ]);
   expect(changes).toEqual([
     ["a", 1],
@@ -315,7 +315,13 @@ test.each([
     runtime.api.setParentValue(value);
     runtime.drain();
     expect(since(runtime, 1)).toEqual([
-      [request(1, value), { op: "text", id: 65539, text: `=${value}` }],
+      [
+        request(1, value),
+        // After "=" alone, the whole value is what was added.
+        initial
+          ? { op: "text", id: 65539, text: `=${value}` }
+          : { op: "append_text", id: 65539, text: value },
+      ],
     ]);
     expect(runtime.errors).toEqual([]);
   },

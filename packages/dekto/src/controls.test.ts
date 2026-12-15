@@ -812,7 +812,7 @@ test("Slider native callbacks can update React state synchronously in one commit
   slide(runtime, "slide_start");
   valueChange(runtime, 0.6);
   expect(runtime.batches[1]?.ops).toEqual([
-    { op: "text", id: 65539, text: "0.6" },
+    { op: "append_text", id: 65539, text: ".6" },
   ]);
   slide(runtime, "slide_end");
   expect(runtime.batches[2]?.ops).toEqual([

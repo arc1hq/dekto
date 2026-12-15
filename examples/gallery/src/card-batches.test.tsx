@@ -133,9 +133,9 @@ test("gallery Large list card mounts every row once and changes only row 0 or th
   expect(runtime.batches).toHaveLength(2);
   expect(runtime.batches[1]?.ops).toEqual([
     {
-      op: "text",
+      op: "append_text",
       id: labelRaw,
-      text: "Row 0, edited 1 time, now long enough to wrap onto another line and push every row below it down",
+      text: ", edited 1 time, now long enough to wrap onto another line and push every row below it down",
     },
   ]);
 

@@ -402,7 +402,7 @@ describe("the screen", () => {
 
     const changes = () =>
       (realm.batches.at(-1)?.ops ?? []).map((op) =>
-        op.op === "text" ? op.text : op.op,
+        op.op === "text" || op.op === "append_text" ? op.text : op.op,
       );
     realm.publish(window(640));
     expect(realm.batches).toHaveLength(2);

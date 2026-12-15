@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { opsOf } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import {
+  opsOf,
+  textWrites,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import {
   cardSubtree,
   compileGallery,
@@ -76,8 +79,11 @@ test("SplitView card mounts nested splits and toggles the sidebar in one batch",
   expect(JSON.stringify(runtime.batches.at(-1))).toContain(
     "Sidebar collapsed: true",
   );
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain(
-    "sidebar: 90 pt (collapsed)",
-  );
+  // Added to "sidebar: 90 pt", which the event before left.
+  expect(textWrites(runtime.batches.at(-1))).toContainEqual({
+    op: "append_text",
+    id: expect.any(Number),
+    text: " (collapsed)",
+  });
   expect(runtime.caught).toEqual([]);
 });

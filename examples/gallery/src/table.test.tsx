@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type { Props } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
@@ -45,8 +46,10 @@ function tree(runtime: Runtime) {
           ...(op.kind.raw === undefined ? {} : { raw: op.kind.raw }),
           children: [],
         });
-      } else if (op.op === "text") get(op.id).raw = op.text;
-      else if (op.op === "patch") {
+      } else if (op.op === "text" || op.op === "append_text") {
+        const node = get(op.id);
+        node.raw = textAfter(op, node.raw);
+      } else if (op.op === "patch") {
         const node = get(op.id);
         for (const [key, patch] of Object.entries(op.props)) {
           if (patch && typeof patch === "object" && "set" in patch)

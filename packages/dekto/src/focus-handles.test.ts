@@ -126,7 +126,11 @@ function start(code = development) {
         return [`${op.focused ? "focus" : "blur"} ${names.get(op.id)}`];
       if (op.op === "destroy")
         return names.has(op.id) ? [`destroy ${names.get(op.id)}`] : [];
-      return op.op === "text" || op.op.endsWith("_window") ? [op.op] : [];
+      return op.op === "text" ||
+        op.op === "append_text" ||
+        op.op.endsWith("_window")
+        ? [op.op]
+        : [];
     });
   }
   /** Drains, then returns the batches sent since the last call. */

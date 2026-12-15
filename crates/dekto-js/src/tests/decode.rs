@@ -366,6 +366,44 @@ fn lone_surrogates_are_rejected_in_batches_and_replaced_in_console() -> TestResu
 }
 
 #[test]
+fn an_appended_piece_is_refused_like_a_whole_text() -> TestResult {
+    for (pieces, message) in [
+        (
+            "{op:'append_text',id:65536,text:'a\\ud800'}".to_owned(),
+            "ops[0].text: engine property/conversion exception",
+        ),
+        (
+            "{op:'append_text',id:65536,text:'x'.repeat(1048577)}".to_owned(),
+            "ops[0].text: text_bytes budget",
+        ),
+        (
+            vec!["{op:'append_text',id:65536,text:'x'.repeat(1048576)}"; 17].join(","),
+            "ops[16].text: batch_text_bytes budget",
+        ),
+    ] {
+        let whole = pieces.replace("append_text", "text");
+        for expression in [pieces, whole] {
+            let outputs = evaluate(&try_commit(
+                &ops(&expression),
+                "error instanceof TypeError, error.message",
+            ))?;
+            assert!(
+                console_text(&outputs)
+                    .iter()
+                    .any(|text| text.starts_with("true ") && text.contains(message)),
+                "{outputs:?}"
+            );
+            assert!(
+                outputs
+                    .iter()
+                    .all(|output| !matches!(output, Output::Batch(_)))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn magnitude_error_reports_path_value_and_bound() -> TestResult {
     let outputs = evaluate(&try_commit(
         &ops("{op:'create',id:65536,kind:{view:{style:{gap:16777217}}}}"),

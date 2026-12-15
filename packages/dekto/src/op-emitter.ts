@@ -1450,9 +1450,19 @@ export function createEmitter(
       // Before anything changes, so a boundary above catches a refusal: this commit's
       // other changes go out without this text, then the fallback's commit.
       const text = boundedText(value, "Text");
+      // What native holds unless the node is hidden: a batch it refuses ends the session.
+      // Both strings are well-formed, so where one begins with the other it is cut on a
+      // code point, and the piece is well-formed too.
+      const held = instance.text;
       instance.text = text;
-      if (instance.id !== null && !instance.hidden)
-        ops.push({ op: "text", id: nativeId(instance), text });
+      if (instance.id !== null && !instance.hidden) {
+        const id = nativeId(instance);
+        ops.push(
+          held && text.startsWith(held)
+            ? { op: "append_text", id, text: text.slice(held.length) }
+            : { op: "text", id, text },
+        );
+      }
     },
   };
   return api;

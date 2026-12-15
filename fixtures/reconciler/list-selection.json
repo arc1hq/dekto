@@ -182,9 +182,9 @@
     {
       "ops": [
         {
-          "op": "text",
+          "op": "append_text",
           "id": 65542,
-          "text": "b*"
+          "text": "*"
         }
       ]
     },
