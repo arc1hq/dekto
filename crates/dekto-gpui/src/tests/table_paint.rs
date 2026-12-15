@@ -427,7 +427,7 @@ fn selection_fills_paint_over_stripes_and_under_rows_emphasized_or_not() -> Test
         props: dekto_core::PropsPatch {
             style: dekto_core::Patch::Set(
                 Style {
-                    background: Some(RED),
+                    background: Some(RED.into()),
                     width: Some(points(10.0)),
                     ..Style::default()
                 }
@@ -641,7 +641,7 @@ fn a_page_without_tables_records_the_same_scene_and_no_stripe_work() -> TestResu
                 props: dekto_core::PropsPatch {
                     style: dekto_core::Patch::Set(
                         Style {
-                            background: Some(RED),
+                            background: Some(RED.into()),
                             ..Style::default()
                         }
                         .into(),

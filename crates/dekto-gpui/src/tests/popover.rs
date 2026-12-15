@@ -69,7 +69,7 @@ fn pointer_background() -> Props {
         }
         .into(),
         pressed_style: Style {
-            background: Some(dekto_core::Color::from([255, 0, 0, 255])),
+            background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
             ..Style::default()
         }
         .into(),
@@ -97,7 +97,7 @@ fn navigation_ops(navigation: PopoverNavigation) -> Vec<Op> {
                     hidden: index == 3,
                     press: true,
                     focus_style: Style {
-                        background: Some(dekto_core::Color::from([0, 180, 0, 255])),
+                        background: Some(dekto_core::Color::from([0, 180, 0, 255]).into()),
                         ..Style::default()
                     }
                     .into(),

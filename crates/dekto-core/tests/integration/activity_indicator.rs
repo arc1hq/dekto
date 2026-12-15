@@ -18,9 +18,9 @@ fn defaults_and_explicit_color_do_not_inherit_text_color() {
     assert!(indicator.animating);
     assert!(!indicator.props.focusable);
     assert_eq!(indicator.props.style.color, None);
-    assert_eq!(indicator.color(), Color::from([153, 153, 153, 255]));
-    indicator.props.style.color = Some(Color::from([1, 2, 3, 4]));
-    assert_eq!(indicator.color(), Color::from([1, 2, 3, 4]));
+    assert_eq!(indicator.color(), Color::from([153, 153, 153, 255]).into());
+    indicator.props.style.color = Some(Color::from([1, 2, 3, 4]).into());
+    assert_eq!(indicator.color(), Color::from([1, 2, 3, 4]).into());
 }
 
 #[test]

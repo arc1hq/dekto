@@ -82,7 +82,7 @@ fn row_props(press: bool, style: &Style) -> Props {
         press,
         focusable: true,
         style: Style {
-            background: Some(FILL),
+            background: Some(FILL.into()),
             ..style.clone()
         }
         .into(),

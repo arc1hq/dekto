@@ -111,7 +111,7 @@ pub(crate) fn focus(node: u64, focused: bool) -> Op {
 /// A style with only a background.
 pub(crate) fn background(value: dekto_core::Color) -> Style {
     Style {
-        background: Some(value),
+        background: Some(value.into()),
         ..Style::default()
     }
 }
@@ -418,8 +418,8 @@ pub(super) fn per_side_borders() -> Vec<Vec<Op>> {
     let ink = Some(dekto_core::Color::from([20, 40, 200, 255]));
     let boxed = |widths: [f64; 4], radii: [f64; 4], style| {
         styled(Style {
-            background: fill,
-            border_color: ink,
+            background: fill.map(Into::into),
+            border_color: ink.map(Into::into),
             border_width: Some(widths.map(number).into()),
             border_radius: Some(dekto_core::Corners::from(radii.map(number))),
             border_style: style,
@@ -448,7 +448,7 @@ pub(super) fn per_side_borders() -> Vec<Vec<Op>> {
             65540,
             styled(Style {
                 grow: Some(number(1.0)),
-                background: Some(dekto_core::Color::from([255, 0, 0, 128])),
+                background: Some(dekto_core::Color::from([255, 0, 0, 128]).into()),
                 ..Style::default()
             }),
         ),
@@ -459,7 +459,7 @@ pub(super) fn per_side_borders() -> Vec<Vec<Op>> {
         text(
             65542,
             styled(Style {
-                border_color: ink,
+                border_color: ink.map(Into::into),
                 border_width: Some(dekto_core::Edges::from([number(1.5), zero, zero, zero])),
                 border_radius: Some(dekto_core::Corners::from([
                     number(3.0),
@@ -511,7 +511,7 @@ pub(super) fn shadows() -> Vec<Vec<Op>> {
         ]))
     };
     let card = |fill: [u8; 4], top: f64, left: f64, cast| Style {
-        background: Some(dekto_core::Color::from(fill)),
+        background: Some(dekto_core::Color::from(fill).into()),
         border_radius: Some(dekto_core::Corners::all(number(8.0))),
         margin: margins(top, left),
         shadow: cast,
@@ -530,7 +530,7 @@ pub(super) fn shadows() -> Vec<Vec<Op>> {
         shadow([0, 0, 64, 200], 4.0, 4.0, 10.0),
     );
     let rounded = Style {
-        background: Some(dekto_core::Color::from([255, 230, 200, 255])),
+        background: Some(dekto_core::Color::from([255, 230, 200, 255]).into()),
         border_radius: Some(dekto_core::Corners::from(
             [16.0, 0.0, 16.0, 4.0].map(number),
         )),
@@ -539,32 +539,32 @@ pub(super) fn shadows() -> Vec<Vec<Op>> {
         ..sized(80.0, 40.0)
     };
     let cut = Style {
-        background: Some(dekto_core::Color::from([220, 255, 220, 255])),
+        background: Some(dekto_core::Color::from([220, 255, 220, 255]).into()),
         margin: margins(12.0, -50.0),
         shadow: shadow([0, 80, 0, 160], -10.0, 2.0, 8.0),
         ..sized(80.0, 30.0)
     };
     // Laid out in a row past the window's right edge; the moved box reaches 30 pt back.
     let outside = Style {
-        background: Some(dekto_core::Color::from([255, 255, 0, 255])),
+        background: Some(dekto_core::Color::from([255, 255, 0, 255]).into()),
         margin: margins(0.0, 650.0),
         shrink: Some(NonNegative::ZERO),
         shadow: shadow([90, 0, 90, 255], -40.0, 0.0, 4.0),
         ..sized(60.0, 20.0)
     };
     let transparent = Style {
-        background: Some(dekto_core::Color::from([230, 230, 230, 255])),
+        background: Some(dekto_core::Color::from([230, 230, 230, 255]).into()),
         shadow: shadow([0, 0, 0, 0], 5.0, 5.0, 5.0),
         margin: margins(8.0, 0.0),
         ..sized(40.0, 20.0)
     };
     let child = Style {
-        background: Some(dekto_core::Color::from([255, 255, 255, 255])),
+        background: Some(dekto_core::Color::from([255, 255, 255, 255]).into()),
         shadow: shadow([0, 0, 0, 255], 2.0, 2.0, 3.0),
         ..sized(30.0, 20.0)
     };
     let paragraph = Style {
-        background: Some(dekto_core::Color::from([255, 250, 240, 255])),
+        background: Some(dekto_core::Color::from([255, 250, 240, 255]).into()),
         shadow: shadow([20, 20, 20, 100], 0.0, -3.0, 3.0),
         margin: margins(8.0, 0.0),
         ..Style::default()
@@ -1089,12 +1089,12 @@ pub(super) fn ink_below_line_box() -> Vec<Vec<Op>> {
     let tight = Style {
         line_height: Some(number(0.5)),
         border_width: Some(dekto_core::Edges::all(number(0.25))),
-        border_color: Some(dekto_core::Color::from(TIGHT_BORDER)),
-        color: Some(dekto_core::Color::from(TIGHT_INK)),
+        border_color: Some(dekto_core::Color::from(TIGHT_BORDER).into()),
+        color: Some(dekto_core::Color::from(TIGHT_INK).into()),
         ..Default::default()
     };
     let later = Style {
-        background: Some(dekto_core::Color::from(LATER_BACKGROUND)),
+        background: Some(dekto_core::Color::from(LATER_BACKGROUND).into()),
         ..Default::default()
     };
     vec![vec![
@@ -1126,16 +1126,16 @@ pub(super) const OVER_BACKGROUND: [u8; 4] = [0, 0, 200, 255];
 /// underline and line box.
 pub(super) fn small_text_between_quads() -> Vec<Vec<Op>> {
     let under = Style {
-        background: Some(dekto_core::Color::from(UNDER_BACKGROUND)),
+        background: Some(dekto_core::Color::from(UNDER_BACKGROUND).into()),
         ..Default::default()
     };
     let small = Style {
         font_size: Some(number(10.0)),
-        color: Some(dekto_core::Color::from(SMALL_INK)),
+        color: Some(dekto_core::Color::from(SMALL_INK).into()),
         ..Default::default()
     };
     let over = Style {
-        background: Some(dekto_core::Color::from(OVER_BACKGROUND)),
+        background: Some(dekto_core::Color::from(OVER_BACKGROUND).into()),
         margin: Some(super::support::margins([
             finite(-4.0),
             finite(0.0),
@@ -1189,11 +1189,11 @@ pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
     };
     let border = Style {
         border_width: Some(dekto_core::Edges::all(number(0.5))),
-        border_color: Some(dekto_core::Color::from(CLIPPED_BORDER)),
+        border_color: Some(dekto_core::Color::from(CLIPPED_BORDER).into()),
         ..Default::default()
     };
     let overlapping = |top: f64| Style {
-        background: Some(dekto_core::Color::from(OVERLAPPING_FILL)),
+        background: Some(dekto_core::Color::from(OVERLAPPING_FILL).into()),
         margin: Some(super::support::margins([
             finite(top),
             finite(0.0),
@@ -1219,7 +1219,7 @@ pub(super) fn clipped_to_one_strip() -> Vec<Vec<Op>> {
             view(
                 65538,
                 styled(clipped(Style {
-                    background: Some(dekto_core::Color::from(CLIPPED_FILL)),
+                    background: Some(dekto_core::Color::from(CLIPPED_FILL).into()),
                     opacity: Some(opacity(0.0)),
                     ..Default::default()
                 })),

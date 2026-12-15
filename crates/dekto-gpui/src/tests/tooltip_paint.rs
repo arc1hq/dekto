@@ -289,7 +289,7 @@ fn layered(layer: Layer) -> TestResult {
                 BELOW,
                 Props {
                     style: Style {
-                        background: Some(dekto_core::Color::from([0, 0, 255, 255])),
+                        background: Some(dekto_core::Color::from([0, 0, 255, 255]).into()),
                         ..sized(640.0, 480.0)
                     }
                     .into(),
@@ -302,7 +302,7 @@ fn layered(layer: Layer) -> TestResult {
                 Props {
                     view: layer.into(),
                     style: Style {
-                        background: Some(dekto_core::Color::from([255, 0, 0, 255])),
+                        background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
                         ..sized(300.0, 300.0)
                     }
                     .into(),
@@ -377,7 +377,7 @@ fn box_records_no_hit_region_so_its_area_hits_what_is_below() -> TestResult {
                 Props {
                     style: sized(640.0, 440.0).into(),
                     hover_style: dekto_core::Overlay::new(Style {
-                        background: Some(dekto_core::Color::from([0, 255, 0, 255])),
+                        background: Some(dekto_core::Color::from([0, 255, 0, 255]).into()),
                         ..Style::default()
                     }),
                     ..Props::default()

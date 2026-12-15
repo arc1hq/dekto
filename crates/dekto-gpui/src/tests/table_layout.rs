@@ -135,7 +135,7 @@ fn cell_props(column: u32, style: Style) -> Result<Props, Box<dyn Error>> {
 
 fn filled() -> Style {
     Style {
-        background: Some(FILL),
+        background: Some(FILL.into()),
         // Geometry the native override owns.
         width: Some(points(5.0)),
         margin: Some(dekto_core::Edges {
@@ -595,7 +595,7 @@ fn a_cell_style_patch_keeps_the_override_and_the_apps_padding_and_color() -> Tes
         props: PropsPatch {
             style: Patch::Set(
                 Style {
-                    background: Some(PATCHED),
+                    background: Some(PATCHED.into()),
                     width: Some(points(999.0)),
                     padding: Some(dekto_core::Edges {
                         top: number(2.0),

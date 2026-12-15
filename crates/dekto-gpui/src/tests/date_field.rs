@@ -1143,7 +1143,7 @@ fn declared_colour_and_disabled_ink_replace_the_label_ink() -> TestResult {
                     day(2026, 11, 15),
                     true,
                     Style {
-                        color: Some(red),
+                        color: Some(red.into()),
                         ..Style::default()
                     },
                 ),

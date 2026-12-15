@@ -81,7 +81,7 @@ fn follows_anchor_and_translates_item_hits() -> TestResult {
         ..Props::default()
     };
     item.hover_style = Style {
-        background: Some(dekto_core::Color::from([255, 0, 0, 255])),
+        background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
         ..Style::default()
     }
     .into();

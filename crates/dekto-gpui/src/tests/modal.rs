@@ -55,7 +55,7 @@ fn layer_fills_root_ignores_item_geometry_and_paints_above_later_siblings() -> T
         ])),
         min_width: Some(points(9.0)),
         max_width: Some(points(11.0)),
-        background: Some(red),
+        background: Some(red.into()),
         ..sized(10.0, 12.0)
     }
     .into();
@@ -67,7 +67,7 @@ fn layer_fills_root_ignores_item_geometry_and_paints_above_later_siblings() -> T
             view(
                 65537,
                 pressable(Style {
-                    background: Some(dekto_core::Color::from([0, 0, 255, 255])),
+                    background: Some(dekto_core::Color::from([0, 0, 255, 255]).into()),
                     ..sized(640.0, 480.0)
                 }),
             ),
@@ -118,7 +118,7 @@ fn opening_clears_background_hover_and_blocks_an_existing_press_release() -> Tes
     let mut native = Headless::new()?;
     let mut background = pressable(sized(640.0, 480.0));
     background.hover_style = Overlay::new(Style {
-        background: Some(dekto_core::Color::from([1, 2, 3, 255])),
+        background: Some(dekto_core::Color::from([1, 2, 3, 255]).into()),
         ..Style::default()
     });
     apply(&mut native, vec![view(65536, background), append(0, 65536)])?;

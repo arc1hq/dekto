@@ -542,12 +542,15 @@ fn kinds(events: &[Event]) -> Vec<&'static str> {
 fn enter_and_space_on_a_pressable_input_enter_text_and_never_press() -> TestResult {
     let mut app = TestAppContext::single();
     let pressed_style = Style {
-        background: Some(Color {
-            r: 200,
-            g: 0,
-            b: 0,
-            a: 255,
-        }),
+        background: Some(
+            Color {
+                r: 200,
+                g: 0,
+                b: 0,
+                a: 255,
+            }
+            .into(),
+        ),
         ..Style::default()
     };
     let mut pair = pair_with(

@@ -979,7 +979,7 @@ fn a_declared_focus_style_replaces_the_ring() -> TestResult {
     let mut app = TestAppContext::single();
     let mut styled = declaration(padded()?, 50.0);
     styled.props.focus_style = Overlay::new(Style {
-        background: Some(HIGHLIGHT),
+        background: Some(HIGHLIGHT.into()),
         ..Style::default()
     });
     let mut window = focused(&mut app, styled)?;

@@ -41,8 +41,8 @@ fn ready(
 
 fn decorated_image_style() -> Result<Style, Box<dyn Error>> {
     Ok(Style {
-        background: Some(Color::from([255, 0, 0, 255])),
-        border_color: Some(Color::from([0, 0, 255, 255])),
+        background: Some(Color::from([255, 0, 0, 255]).into()),
+        border_color: Some(Color::from([0, 0, 255, 255]).into()),
         border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0)?)),
         border_radius: Some(dekto_core::Corners::all(NonNegative::new(8.0)?)),
         opacity: Some(Opacity::new(0.5)?),
@@ -362,15 +362,15 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
             props.props.press = true;
             props.props.focusable = true;
             props.props.hover_style = Overlay::new(Style {
-                background: Some(red),
+                background: Some(red.into()),
                 ..Style::default()
             });
             props.props.pressed_style = Overlay::new(Style {
-                background: Some(blue),
+                background: Some(blue.into()),
                 ..Style::default()
             });
             props.props.focus_style = Overlay::new(Style {
-                background: Some(green),
+                background: Some(green.into()),
                 ..Style::default()
             });
         } else {
@@ -579,7 +579,7 @@ fn activity_indicator_retains_its_styled_leaf_box() -> TestResult {
                 hidden: Patch::Reset,
                 style: Patch::Set(
                     (Style {
-                        background: Some(Color::from([255, 0, 0, 255])),
+                        background: Some(Color::from([255, 0, 0, 255]).into()),
                         ..Default::default()
                     })
                     .into(),
@@ -598,7 +598,7 @@ fn each_image_corner_is_its_radius_less_the_wider_side_meeting_there() -> TestRe
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let number = |value: f64| NonNegative::new(value);
     let style = Style {
-        border_color: Some(Color::from([0, 0, 255, 255])),
+        border_color: Some(Color::from([0, 0, 255, 255]).into()),
         border_width: Some([number(1.0)?, number(2.0)?, number(3.0)?, number(4.0)?].into()),
         border_radius: Some(dekto_core::Corners::from([
             number(10.0)?,

@@ -243,7 +243,7 @@ fn a_restyle_of_a_held_space_or_its_bar_draws_it_held_in_its_first_frame() -> Te
     assert_held(&mut window, 427.0)?;
     // A commit re-converts the space's style from its declaration, grow and all.
     let tinted = |style: Style| Style {
-        background: Some(Color::from([10, 20, 30, 255])),
+        background: Some(Color::from([10, 20, 30, 255]).into()),
         ..style
     };
     window.commit(vec![restyle(SPACE, tinted(space_style()))])?;

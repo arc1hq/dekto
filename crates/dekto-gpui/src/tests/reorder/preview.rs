@@ -63,7 +63,7 @@ fn page_in(parent: u64, layer: Vec<Op>, cover: bool) -> Result<Vec<Op>, Box<dyn 
             COVER,
             Props {
                 style: Style {
-                    background: Some(COVER_FILL),
+                    background: Some(COVER_FILL.into()),
                     ..sized(200.0, 100.0)
                 }
                 .into(),
@@ -390,7 +390,7 @@ fn a_source_without_layout_previews_as_a_placeholder() -> TestResult {
             PropsPatch {
                 style: Patch::Set(
                     Style {
-                        background: Some(FILL),
+                        background: Some(FILL.into()),
                         height: Some(points(30.0)),
                         ..Style::default()
                     }
@@ -688,7 +688,7 @@ fn row_alpha(window: &mut Window, bounds: Bounds<Pixels>) -> Option<f32> {
 fn the_in_place_dim_multiplies_onto_an_animated_opacity() -> TestResult {
     let transition = |opacity: f64| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
-            background: Some(FILL),
+            background: Some(FILL.into()),
             opacity: Some(dekto_core::Opacity::new(opacity)?),
             transition_duration: Some(dekto_core::TransitionDuration::new(1000.0)?),
             transition_easing: Some(dekto_core::TransitionEasing::Linear),

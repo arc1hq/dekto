@@ -162,7 +162,7 @@ fn tab_reveals_off_window_rows_and_focus_survives_scrolling() -> TestResult {
             && *node != id(LIST)
         {
             props.focus_style = Overlay::new(Style {
-                background: Some(Color::from([255, 0, 0, 255])),
+                background: Some(Color::from([255, 0, 0, 255]).into()),
                 ..Style::default()
             });
         }
@@ -463,7 +463,7 @@ fn press_is_held_outside_the_window_but_release_cannot_hit_an_absent_row() -> Te
             && *node == id(FIRST)
         {
             props.pressed_style = Overlay::new(Style {
-                background: Some(Color::from([255, 0, 0, 255])),
+                background: Some(Color::from([255, 0, 0, 255]).into()),
                 ..Style::default()
             });
         }

@@ -176,7 +176,7 @@ fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) ->
                 ]
                 .into(),
             ),
-            background: (selected == Some(index)).then_some(TINT),
+            background: (selected == Some(index)).then_some(TINT.into()),
             ..Style::default()
         });
         segment_props.accessibility = Some(Box::new(Accessibility {

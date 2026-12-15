@@ -447,7 +447,7 @@ fn overflow_hidden_clips_paint_and_hits_to_the_padding_box() -> TestResult {
             view(
                 CHILD,
                 pressable(Style {
-                    background: Some(child_color),
+                    background: Some(child_color.into()),
                     shrink: Some(number(0.0)),
                     ..sized(300.0, 300.0)
                 }),

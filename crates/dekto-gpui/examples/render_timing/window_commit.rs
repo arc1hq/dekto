@@ -79,7 +79,7 @@ fn recolour(rows: &[NodeId], shade: u8) -> Result<Batch> {
                 style: Patch::Set(
                     Style {
                         padding: Some(Edges::from([four; 4])),
-                        background: Some(Color::from([shade, 242, 246, 255])),
+                        background: Some(Color::from([shade, 242, 246, 255]).into()),
                         ..Style::default()
                     }
                     .into(),

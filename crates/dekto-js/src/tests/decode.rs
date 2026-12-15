@@ -262,7 +262,7 @@ fn overlay_and_cursor_decode_errors_name_their_path() -> TestResult {
                     }
                     .into(),
                     hover_style: Overlay::new(Style {
-                        color: Some(Color::from([1, 2, 3, 255])),
+                        color: Some(Color::from([1, 2, 3, 255]).into()),
                         ..Style::default()
                     }),
                     ..Props::default()
@@ -532,7 +532,7 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
                     }
                     .into(),
                     focus_style: Overlay::new(Style {
-                        color: Some(Color::from([1, 2, 3, 255])),
+                        color: Some(Color::from([1, 2, 3, 255]).into()),
                         ..Style::default()
                     }),
                     ..Props::default()

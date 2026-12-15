@@ -139,12 +139,15 @@ fn rich_row(ops: &mut Vec<dekto_core::Op>, source: dekto_core::NodeId, first: us
                 style: dekto_core::Style {
                     width: Some(points(2.0)?),
                     height: Some(points(2.0)?),
-                    background: Some(dekto_core::Color {
-                        r: 52,
-                        g: 120,
-                        b: 246,
-                        a: 255,
-                    }),
+                    background: Some(
+                        dekto_core::Color {
+                            r: 52,
+                            g: 120,
+                            b: 246,
+                            a: 255,
+                        }
+                        .into(),
+                    ),
                     ..dekto_core::Style::default()
                 }
                 .into(),
@@ -328,24 +331,30 @@ fn file_drop_grid(window: &mut Headless) -> Result<dekto_core::NodeId> {
                         }),
                         width: Some(points(FILE_TARGET_SIDE)?),
                         height: Some(points(FILE_TARGET_SIDE)?),
-                        background: Some(dekto_core::Color {
-                            r: 240,
-                            g: 240,
-                            b: 240,
-                            a: 255,
-                        }),
+                        background: Some(
+                            dekto_core::Color {
+                                r: 240,
+                                g: 240,
+                                b: 240,
+                                a: 255,
+                            }
+                            .into(),
+                        ),
                         ..dekto_core::Style::default()
                     }
                     .into(),
                     view: dekto_core::ViewDeclarations {
                         drop: Some(dekto_core::Drop { files: true }),
                         drop_style: dekto_core::Overlay::new(dekto_core::Style {
-                            background: Some(dekto_core::Color {
-                                r: 10,
-                                g: 132,
-                                b: 255,
-                                a: 255,
-                            }),
+                            background: Some(
+                                dekto_core::Color {
+                                    r: 10,
+                                    g: 132,
+                                    b: 255,
+                                    a: 255,
+                                }
+                                .into(),
+                            ),
                             ..dekto_core::Style::default()
                         }),
                         ..dekto_core::ViewDeclarations::default()

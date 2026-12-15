@@ -105,16 +105,16 @@ fn move_to(cx: &mut VisualTestContext, position: Point<Pixels>) {
 /// inactive overlay greys its ink, and a plain 100×40 box that declares nothing.
 fn mounted(cx: &mut VisualTestContext, view: &View) -> TestResult {
     let mut boxed = styled(Style {
-        background: Some(BASE),
+        background: Some(BASE.into()),
         ..sized(100.0, 40.0)
     });
     boxed.inactive_style = Overlay::new(background(DIMMED));
     let mut label = styled(Style {
-        color: Some(INK),
+        color: Some(INK.into()),
         ..Style::default()
     });
     label.inactive_style = Overlay::new(Style {
-        color: Some(GREY),
+        color: Some(GREY.into()),
         ..Style::default()
     });
     commit(
@@ -260,7 +260,7 @@ fn a_window_that_declares_nothing_restyles_nothing_on_activation() -> TestResult
         Op::Create {
             id: plain,
             kind: Kind::View(styled(Style {
-                background: Some(BASE),
+                background: Some(BASE.into()),
                 ..sized(50.0, 50.0)
             })),
         },
@@ -302,12 +302,12 @@ fn a_window_that_declares_nothing_restyles_nothing_on_activation() -> TestResult
 fn hover_draws_over_the_inactive_overlay_and_a_layout_overlay_relays_out() -> TestResult {
     let (mut cx, view) = window();
     let mut boxed = styled(Style {
-        background: Some(BASE),
+        background: Some(BASE.into()),
         ..sized(100.0, 40.0)
     });
     boxed.hover_style = Overlay::new(background(HOVER));
     boxed.inactive_style = Overlay::new(Style {
-        background: Some(DIMMED),
+        background: Some(DIMMED.into()),
         width: Some(points(60.0)),
         ..Style::default()
     });
@@ -332,7 +332,7 @@ fn hover_draws_over_the_inactive_overlay_and_a_layout_overlay_relays_out() -> Te
 fn focus_style_never_coexists_with_the_inactive_overlay_and_returns_on_activation() -> TestResult {
     let (mut cx, view) = window();
     let mut boxed = styled(Style {
-        background: Some(BASE),
+        background: Some(BASE.into()),
         ..sized(100.0, 40.0)
     });
     boxed.focusable = true;

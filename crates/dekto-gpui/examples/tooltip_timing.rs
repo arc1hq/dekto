@@ -261,7 +261,7 @@ fn owner_cost_tree(native: &mut Headless, count: usize, hover: bool, grid: bool)
         };
         if hover {
             props.hover_style = Overlay::new(Style {
-                background: Some(Color::from([0, 0, 0, 255])),
+                background: Some(Color::from([0, 0, 0, 255]).into()),
                 ..Style::default()
             });
         } else {

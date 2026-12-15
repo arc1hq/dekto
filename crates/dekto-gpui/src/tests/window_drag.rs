@@ -426,7 +426,7 @@ fn every_press_step_trigger_on_the_path_ends_the_walk_with_no_claim() -> TestRes
 fn nodes_no_press_step_takes_claim_through_to_the_toolbar() -> TestResult {
     let hover_label = item(Props {
         hover_style: Overlay::new(Style {
-            background: Some(dekto_core::Color::from([1, 2, 3, 255])),
+            background: Some(dekto_core::Color::from([1, 2, 3, 255]).into()),
             ..Style::default()
         }),
         style: Style {
@@ -815,7 +815,7 @@ fn ten_thousand_toolbar_items_do_not_slow_the_claim() -> TestResult {
             // A hover tint gives every item a region of its own.
             let tinted = Props {
                 hover_style: Overlay::new(Style {
-                    background: Some(dekto_core::Color::from([1, 2, 3, 255])),
+                    background: Some(dekto_core::Color::from([1, 2, 3, 255]).into()),
                     ..Style::default()
                 }),
                 ..styled(sized(4.0, 4.0))
@@ -870,7 +870,7 @@ fn accessibility_patch(node: u64, update: Patch<dekto_core::Accessibility>) -> O
 
 fn hover_tint() -> Overlay {
     Overlay::new(Style {
-        background: Some(dekto_core::Color::from([1, 2, 3, 255])),
+        background: Some(dekto_core::Color::from([1, 2, 3, 255]).into()),
         ..Style::default()
     })
 }

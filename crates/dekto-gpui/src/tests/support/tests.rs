@@ -523,7 +523,7 @@ fn an_inactive_style_moves_with_its_node_to_the_window_beside(app: &mut TestAppC
     let dimmed = 65_560;
     let mut props = button(40.0, 20.0);
     props.inactive_style = Overlay::new(Style {
-        background: Some(Color::from([120, 120, 120, 255])),
+        background: Some(Color::from([120, 120, 120, 255]).into()),
         ..Style::default()
     });
     main.commit(vec![view(dimmed, props), append(0, dimmed)])

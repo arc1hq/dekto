@@ -68,9 +68,9 @@ const RING: Hsla = SelectionColors::FALLBACK.stepper.ring;
 fn bezel(width: f64, height: f64, radius: f64) -> Style {
     Style {
         border_width: Some(dekto_core::Edges::all(number(1.0))),
-        border_color: Some(GREY),
+        border_color: Some(GREY.into()),
         border_radius: Some(dekto_core::Corners::all(number(radius))),
-        background: Some(WHITE),
+        background: Some(WHITE.into()),
         ..sized(width, height)
     }
 }
@@ -125,7 +125,7 @@ fn scene(plain: Style) -> Vec<Op> {
                 grow: Some(number(1.0)),
                 height: Some(points(20.0)),
                 border_width: Some(dekto_core::Edges::all(number(0.0))),
-                background: Some(TRANSPARENT),
+                background: Some(TRANSPARENT.into()),
                 ..Style::default()
             },
             Some(Combobox {
@@ -508,7 +508,7 @@ fn a_declared_focus_style_applies_after_a_click_instead_of_the_ring() -> TestRes
         unreachable!("the scene creates PLAIN as a TextInput");
     };
     plain.props.focus_style = Overlay::new(Style {
-        border_color: Some(RED),
+        border_color: Some(RED.into()),
         ..Style::default()
     });
     let mut window = Window::new(&mut app, ops)?;
@@ -557,7 +557,7 @@ fn a_modal_opened_after_a_click_in_a_field_keeps_its_button_unringed() -> TestRe
                 focusable: true,
                 press: true,
                 focus_style: Overlay::new(Style {
-                    border_color: Some(RED),
+                    border_color: Some(RED.into()),
                     border_width: Some(dekto_core::Edges::all(number(2.0))),
                     ..Style::default()
                 }),
@@ -680,9 +680,9 @@ fn the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it() 
                 height: Some(points(26.0)),
                 margin: Some(margin(-2.0, -3.0, -2.0, 0.0)?),
                 border_width: Some(dekto_core::Edges::all(number(1.0))),
-                border_color: Some(GREY),
+                border_color: Some(GREY.into()),
                 border_radius: Some(dekto_core::Corners::all(number(6.375))),
-                background: Some(WHITE),
+                background: Some(WHITE.into()),
                 ..Style::default()
             }),
         ),
@@ -693,7 +693,7 @@ fn the_combobox_bezel_overflows_its_24_pt_frame_by_1_and_the_ring_lands_on_it() 
                 grow: Some(number(1.0)),
                 height: Some(points(20.0)),
                 border_width: Some(dekto_core::Edges::all(number(0.0))),
-                background: Some(TRANSPARENT),
+                background: Some(TRANSPARENT.into()),
                 ..Style::default()
             },
             None,
@@ -740,14 +740,14 @@ fn an_input_with_only_a_bottom_border_is_its_own_ring_box() -> TestResult {
                         number(1.0),
                         number(0.0),
                     ])),
-                    border_color: Some(RED),
+                    border_color: Some(RED.into()),
                     border_radius: Some(dekto_core::Corners::from([
                         number(0.0),
                         number(0.0),
                         number(3.0),
                         number(3.0),
                     ])),
-                    background: Some(TRANSPARENT),
+                    background: Some(TRANSPARENT.into()),
                     ..Style::default()
                 }
                 .into(),
@@ -800,8 +800,8 @@ fn an_input_with_only_a_bottom_border_is_its_own_ring_box() -> TestResult {
                         number(1.0),
                         number(0.0),
                     ])),
-                    border_color: Some(TRANSPARENT),
-                    background: Some(TRANSPARENT),
+                    border_color: Some(TRANSPARENT.into()),
+                    background: Some(TRANSPARENT.into()),
                     ..Style::default()
                 }
                 .into(),

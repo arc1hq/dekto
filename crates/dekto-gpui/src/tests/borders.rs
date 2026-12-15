@@ -37,8 +37,8 @@ fn radii(values: [f64; 4]) -> Corners<NonNegative> {
 /// to fill its content box.
 fn scene(style: &Style, hover: Style) -> Vec<Op> {
     let mut base = Style {
-        background: Some(FILL),
-        border_color: Some(INK),
+        background: Some(FILL.into()),
+        border_color: Some(INK.into()),
         ..sized(100.0, 40.0)
     };
     base.overlay(style);
@@ -201,8 +201,8 @@ fn a_dashed_border_reaches_the_stroke_and_the_fill_as_gpui_div_draws_them() -> T
         props: dekto_core::PropsPatch {
             style: dekto_core::Patch::Set(
                 Style {
-                    background: Some(FILL),
-                    border_color: Some(INK),
+                    background: Some(FILL.into()),
+                    border_color: Some(INK.into()),
                     border_width: Some(widths([2.0, 1.0, 2.0, 1.0])),
                     border_style: Some(BorderStyle::Solid),
                     ..sized(100.0, 40.0)

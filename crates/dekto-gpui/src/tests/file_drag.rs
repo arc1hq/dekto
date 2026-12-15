@@ -51,7 +51,7 @@ fn target(style: Style, colour: Color) -> Props {
 fn page() -> Result<Vec<Op>, Box<dyn Error>> {
     let mut inner = target(
         Style {
-            background: Some(BASE),
+            background: Some(BASE.into()),
             cursor: Some(Cursor::Pointer),
             ..sized(200.0, 100.0)
         },
@@ -67,7 +67,7 @@ fn page() -> Result<Vec<Op>, Box<dyn Error>> {
             OUTER,
             target(
                 Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     padding: Some(Edges::from([number(20.0); 4])),
                     shrink: Some(number(0.0)),
                     ..sized(300.0, 200.0)
@@ -82,7 +82,7 @@ fn page() -> Result<Vec<Op>, Box<dyn Error>> {
             BARE,
             target(
                 Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     ..sized(100.0, 50.0)
                 },
                 BARE_DROP,
@@ -208,7 +208,7 @@ fn a_modal_hides_targets_behind_it_and_offers_its_own() -> TestResult {
             ITEM,
             target(
                 Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     ..sized(40.0, 40.0)
                 },
                 INNER_DROP,
@@ -513,7 +513,7 @@ fn a_layout_overlay_resizes_the_target_and_follows_a_patch_while_it_applies() ->
     let mut window = Window::open(page()?)?;
     let wide = |width: f64| {
         Overlay::new(Style {
-            background: Some(BARE_DROP),
+            background: Some(BARE_DROP.into()),
             ..sized(width, 50.0)
         })
     };

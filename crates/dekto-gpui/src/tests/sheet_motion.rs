@@ -12,7 +12,7 @@ fn sheet() -> Props {
     Props {
         view: declaration(true).into(),
         style: Style {
-            background: Some(Color::from([255, 0, 0, 255])),
+            background: Some(Color::from([255, 0, 0, 255]).into()),
             ..sized(100.0, 100.0)
         }
         .into(),

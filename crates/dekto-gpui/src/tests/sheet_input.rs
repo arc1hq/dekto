@@ -20,7 +20,7 @@ fn opening_clears_background_hover_and_blocks_an_existing_press_release() -> Tes
     let mut native = Headless::new()?;
     let mut background = pressable(sized(640.0, 480.0));
     background.hover_style = Overlay::new(Style {
-        background: Some(dekto_core::Color::from([1, 2, 3, 255])),
+        background: Some(dekto_core::Color::from([1, 2, 3, 255]).into()),
         ..Style::default()
     });
     apply(&mut native, vec![view(65536, background), append(0, 65536)])?;

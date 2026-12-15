@@ -456,7 +456,7 @@ fn anchor_ops(
             for row in anchor.saturating_sub(3)..anchor {
                 let id = *list.rows.get(row).ok_or("row above exists")?;
                 let mut style = sized(if undo { 25.0 } else { 60.0 })?;
-                style.background = Some(dekto_core::Color::from([240, 242, 246, 255]));
+                style.background = Some(dekto_core::Color::from([240, 242, 246, 255]).into());
                 ops.push(Op::Patch {
                     id,
                     props: PropsPatch {

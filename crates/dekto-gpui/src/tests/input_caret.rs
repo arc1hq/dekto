@@ -47,7 +47,7 @@ const RED: Color = Color {
 fn input(node: u64, color: Option<Color>, multiline: bool, editable: bool) -> Op {
     let mut props = TextInputProps::default();
     *props.props.style = Style {
-        color,
+        color: color.map(Into::into),
         ..sized(200.0, 40.0)
     };
     props.default_value = "value".into();

@@ -92,7 +92,7 @@ impl Item {
             press: true,
             accessibility: Some(Box::new(declared)),
             focus_style: Style {
-                background: Some(Color::from(RING)),
+                background: Some(Color::from(RING).into()),
                 ..Style::default()
             }
             .into(),

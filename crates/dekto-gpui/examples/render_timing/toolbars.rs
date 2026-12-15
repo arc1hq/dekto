@@ -141,17 +141,17 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
     let interactive = |props: Props| -> Props {
         Props {
             hover_style: Style {
-                background: Some(color(229, 229, 234, 255)),
+                background: Some(color(229, 229, 234, 255).into()),
                 ..Style::default()
             }
             .into(),
             focus_style: Style {
-                border_color: Some(color(153, 202, 255, 255)),
+                border_color: Some(color(153, 202, 255, 255).into()),
                 ..Style::default()
             }
             .into(),
             pressed_style: Style {
-                background: Some(color(198, 198, 200, 255)),
+                background: Some(color(198, 198, 200, 255).into()),
                 ..Style::default()
             }
             .into(),
@@ -171,8 +171,8 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
             height: points(36.0)?,
             border_radius: Some(dekto_core::Corners::all(number(6.0)?)),
             border_width: Some(dekto_core::Edges::all(number(2.0)?)),
-            border_color: Some(color(0, 0, 0, 0)),
-            background: Some(color(0, 0, 0, 0)),
+            border_color: Some(color(0, 0, 0, 0).into()),
+            background: Some(color(0, 0, 0, 0).into()),
             opacity: Some(Opacity::new(if disabled { 0.2917 } else { 1.0 })?),
             padding: Some(edges(0.0, 0.0)?),
             shrink: Some(number(0.0)?),
@@ -181,7 +181,7 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
     };
     let inactive = |r, g, b| -> dekto_core::Overlay {
         Style {
-            color: Some(color(r, g, b, 255)),
+            color: Some(color(r, g, b, 255).into()),
             ..Style::default()
         }
         .into()
@@ -225,7 +225,7 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
                 gap: Some(number(8.0)?),
                 min_height: points(52.0)?,
                 min_width: points(0.0)?,
-                background: Some(color(235, 230, 218, 255)),
+                background: Some(color(235, 230, 218, 255).into()),
                 padding: Some(edges(8.0, 78.0)?),
                 ..Style::default()
             }
@@ -261,7 +261,7 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
                     Style {
                         font_size: Some(number(size)?),
                         font_weight: weight,
-                        color: Some(color(ink.0, ink.1, ink.2, 255)),
+                        color: Some(color(ink.0, ink.1, ink.2, 255).into()),
                         ..Style::default()
                     },
                     inactive(183, 183, 183),
@@ -311,7 +311,7 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
         let mut label_props = text(
             Style {
                 font_size: Some(number(13.0)?),
-                color: Some(color(29, 29, 31, 255)),
+                color: Some(color(29, 29, 31, 255).into()),
                 max_width: Some(Length::Percent(number(100.0)?)),
                 text_align: Some(TextAlign::Center),
                 margin: Some(margin(8.0)?),
@@ -345,8 +345,8 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
                     height: points(38.0)?,
                     border_radius: Some(dekto_core::Corners::all(number(19.0)?)),
                     border_width: Some(dekto_core::Edges::all(number(2.0)?)),
-                    border_color: Some(color(0, 0, 0, 0)),
-                    background: Some(color(0, 0, 0, 0)),
+                    border_color: Some(color(0, 0, 0, 0).into()),
+                    background: Some(color(0, 0, 0, 0).into()),
                     shrink: Some(number(0.0)?),
                     margin: Some(auto_left),
                     ..Style::default()

@@ -382,7 +382,7 @@ fn selection_alpha_multiplies_modal_fade_and_ancestor_opacity() -> TestResult {
             })
             .into(),
             style: Style {
-                background: Some(Color::from([255, 255, 255, 255])),
+                background: Some(Color::from([255, 255, 255, 255]).into()),
                 ..Style::default()
             }
             .into(),
@@ -421,7 +421,7 @@ fn selection_alpha_multiplies_modal_fade_and_ancestor_opacity() -> TestResult {
             style: dekto_core::Patch::Set(
                 Style {
                     opacity: Some(dekto_core::Opacity::new(0.5)?),
-                    background: Some(Color::from([255, 255, 255, 255])),
+                    background: Some(Color::from([255, 255, 255, 255]).into()),
                     ..Style::default()
                 }
                 .into(),

@@ -35,7 +35,7 @@ fn track(fraction: f64, width: f64, height: f64) -> Props {
     Props {
         style: Style {
             border_radius: radius(),
-            background: Some(TRACK_COLOR),
+            background: Some(TRACK_COLOR.into()),
             ..sized(width, height)
         }
         .into(),
@@ -54,7 +54,7 @@ fn fill_style(fraction: f64) -> Style {
         height: Some(percent(100.0)),
         shrink: NonNegative::new(0.0).ok(),
         border_radius: radius(),
-        background: Some(FILL_COLOR),
+        background: Some(FILL_COLOR.into()),
         ..Style::default()
     }
 }

@@ -157,7 +157,7 @@ fn content_larger_than_the_cap_is_capped_and_clipped() -> TestResult {
                 CHILD,
                 styled(Style {
                     shrink: Some(NonNegative::new(0.0)?),
-                    background: Some(Color::from(BLUE)),
+                    background: Some(Color::from(BLUE).into()),
                     ..sized(100.0, 1000.0)
                 }),
             ),
@@ -176,7 +176,7 @@ fn oversize_minimum_clamps_to_the_margins_and_clips() -> TestResult {
     let mut native = window_with(Style {
         min_width: Some(points(700.0)),
         min_height: Some(points(500.0)),
-        background: Some(Color::from(BLUE)),
+        background: Some(Color::from(BLUE).into()),
         ..sized(100.0, 100.0)
     })?;
     assert_eq!(placed(&mut native, SHEET)?, (20.0, 20.0, 700.0, 500.0));
@@ -220,7 +220,7 @@ fn outside_pointer_takes_hover_and_press_without_events_or_focus_change() -> Tes
     panel.focusable = true;
     panel.press = true;
     panel.hover_style = Overlay::new(Style {
-        background: Some(Color::from(BLUE)),
+        background: Some(Color::from(BLUE).into()),
         ..Style::default()
     });
     apply(
@@ -336,7 +336,7 @@ fn scene_orders_page_backdrop_panel_background_and_panel_text() -> TestResult {
             view(
                 PAGE,
                 styled(Style {
-                    background: Some(Color::from(RED)),
+                    background: Some(Color::from(RED).into()),
                     ..sized(640.0, 480.0)
                 }),
             ),
@@ -344,7 +344,7 @@ fn scene_orders_page_backdrop_panel_background_and_panel_text() -> TestResult {
             view(
                 SHEET,
                 sheet(Style {
-                    background: Some(Color::from(BLUE)),
+                    background: Some(Color::from(BLUE).into()),
                     ..sized(200.0, 100.0)
                 }),
             ),
@@ -382,7 +382,7 @@ fn closed_sheet_leaves_the_page_scene_exactly_as_without_one() -> TestResult {
             view(
                 PAGE,
                 styled(Style {
-                    background: Some(Color::from(RED)),
+                    background: Some(Color::from(RED).into()),
                     ..sized(300.0, 200.0)
                 }),
             ),
@@ -413,7 +413,7 @@ fn closed_sheet_leaves_the_page_scene_exactly_as_without_one() -> TestResult {
             Props {
                 view: Layer::Sheet(SheetLayer { open: false }).into(),
                 style: Style {
-                    background: Some(Color::from(BLUE)),
+                    background: Some(Color::from(BLUE).into()),
                     ..sized(200.0, 100.0)
                 }
                 .into(),
@@ -461,7 +461,7 @@ fn fade_frames_follow_the_sample_with_no_layout_or_restyle() -> TestResult {
             super::fixtures::view(
                 SHEET,
                 sheet(Style {
-                    background: Some(Color::from(BLUE)),
+                    background: Some(Color::from(BLUE).into()),
                     ..sized(200.0, 100.0)
                 }),
             ),

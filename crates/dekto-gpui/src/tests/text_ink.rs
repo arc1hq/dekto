@@ -57,7 +57,7 @@ fn dark() -> SelectionColors {
 fn colored(color: Color) -> Props {
     Props {
         style: Style {
-            color: Some(color),
+            color: Some(color.into()),
             ..Style::default()
         }
         .into(),
@@ -264,7 +264,7 @@ fn a_paragraph_hidden_during_the_flip_shows_the_new_ink() -> TestResult {
 fn input(node: u64, color: Option<Color>, multiline: bool) -> Op {
     let mut props = TextInputProps::default();
     *props.props.style = Style {
-        color,
+        color: color.map(Into::into),
         ..sized(200.0, 40.0)
     };
     props.default_value = "value".into();
@@ -379,7 +379,7 @@ fn the_appearance_picks_the_measured_inks_and_system_members_replace_them() {
 fn placeholder_input(node: u64, color: Option<Color>) -> Op {
     let mut props = TextInputProps::default();
     *props.props.style = Style {
-        color,
+        color: color.map(Into::into),
         ..sized(200.0, 40.0)
     };
     props.placeholder = "hint".into();

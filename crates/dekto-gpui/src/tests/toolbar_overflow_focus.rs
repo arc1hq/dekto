@@ -28,7 +28,7 @@ const RING: Color = Color {
 
 /// `props` with a focus style that paints `RING` and adds `overlay` to the style.
 fn ringed(mut props: Props, mut overlay: Style) -> Props {
-    overlay.background = Some(RING);
+    overlay.background = Some(RING.into());
     props.focus_style = Overlay::new(overlay);
     props
 }

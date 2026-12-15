@@ -233,9 +233,12 @@ fn paint_and_hit_order_follow_tree_order_not_positioning() -> TestResult {
     apply(
         &mut native,
         vec![
-            create(10, coloured(sized(100.0, 100.0), red)),
+            create(10, coloured(sized(100.0, 100.0), red.into())),
             attach(0, 10),
-            create(11, coloured(absolute([AUTO; 4], sized(50.0, 50.0)), blue)),
+            create(
+                11,
+                coloured(absolute([AUTO; 4], sized(50.0, 50.0)), blue.into()),
+            ),
             attach(0, 11),
         ],
     )?;
@@ -256,9 +259,12 @@ fn paint_and_hit_order_follow_tree_order_not_positioning() -> TestResult {
     apply(
         &mut native,
         vec![
-            create(12, coloured(absolute([AUTO; 4], sized(50.0, 50.0)), blue)),
+            create(
+                12,
+                coloured(absolute([AUTO; 4], sized(50.0, 50.0)), blue.into()),
+            ),
             attach(0, 12),
-            create(13, coloured(sized(100.0, 100.0), red)),
+            create(13, coloured(sized(100.0, 100.0), red.into())),
             attach(0, 13),
         ],
     )?;

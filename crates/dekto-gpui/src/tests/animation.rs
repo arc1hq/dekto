@@ -178,7 +178,7 @@ fn activation_motion_preference_snaps_in_flight_and_later_transitions() -> TestR
     });
     cx.run_until_parked();
     let target = |left, color| Style {
-        background: Some(Color::from(color)),
+        background: Some(Color::from(color).into()),
         ..moving([0.0, 0.0, 0.0, left])
     };
     commit(
@@ -300,13 +300,13 @@ fn overlay_color_opacity_and_content_clip_apply_to_arc() -> TestResult {
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = spinner_props();
     props.hover_style = Style {
-        color: Some(Color::from([255, 0, 0, 255])),
+        color: Some(Color::from([255, 0, 0, 255]).into()),
         ..Default::default()
     }
     .into();
     props.press = true;
     props.pressed_style = Style {
-        color: Some(Color::from([0, 0, 255, 255])),
+        color: Some(Color::from([0, 0, 255, 255]).into()),
         ..Default::default()
     }
     .into();
@@ -444,7 +444,7 @@ fn clipping_and_rehover_do_not_request_for_unpainted_arcs_or_duplicate_frames() 
     cx.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
     let mut props = spinner_props();
     props.hover_style = Style {
-        color: Some(Color::from([255, 0, 0, 255])),
+        color: Some(Color::from([255, 0, 0, 255]).into()),
         ..Default::default()
     }
     .into();
@@ -504,7 +504,7 @@ fn default_gray_is_not_inherited_and_arc_uses_content_box() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let parent = styled(Style {
-        color: Some(Color::from([255, 0, 0, 255])),
+        color: Some(Color::from([255, 0, 0, 255]).into()),
         opacity: Some(dekto_core::Opacity::new(0.5)?),
         ..Default::default()
     });
@@ -551,7 +551,7 @@ pub(super) fn fading(background: [u8; 4], milliseconds: f64, easing: TransitionE
         width: Some(points(40.0)),
         height: Some(points(40.0)),
         shrink: Some(NonNegative::new(0.0).unwrap()),
-        background: Some(Color::from(background)),
+        background: Some(Color::from(background).into()),
         transition_duration: Some(TransitionDuration::new(milliseconds).unwrap()),
         transition_easing: Some(easing),
         ..Default::default()
@@ -681,7 +681,7 @@ fn border_color_and_opacity_ease_without_reshaping_text() -> TestResult {
     let style = |border: [u8; 4], opacity: f64| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
             border_width: Some(dekto_core::Edges::all(NonNegative::new(4.0)?)),
-            border_color: Some(Color::from(border)),
+            border_color: Some(Color::from(border).into()),
             opacity: Some(Opacity::new(opacity)?),
             ..fading([255, 255, 255, 255], 150.0, TransitionEasing::EaseIn)
         })
@@ -805,7 +805,7 @@ fn hover_fades_in_with_overlay_timing_and_out_with_base_timing() -> TestResult {
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let mut props = styled(fading(RED, 200.0, TransitionEasing::Linear));
     props.hover_style = Style {
-        background: Some(Color::from(BLUE)),
+        background: Some(Color::from(BLUE).into()),
         transition_duration: Some(TransitionDuration::new(100.0)?),
         ..Default::default()
     }
@@ -1058,7 +1058,7 @@ fn rehover_starts_transitions_once_per_frame_and_not_for_new_nodes() -> TestResu
     cx.simulate_mouse_move(point(px(10.0), px(10.0)), None, Modifiers::default());
     let mut hovered = styled(fading(RED, 100.0, TransitionEasing::Linear));
     hovered.hover_style = Style {
-        background: Some(Color::from(BLUE)),
+        background: Some(Color::from(BLUE).into()),
         ..Default::default()
     }
     .into();
@@ -1209,7 +1209,7 @@ fn adding_duration_with_margin_change_starts_at_before_change_margin() -> TestRe
         assert_eq!(origin(cx, &view, 65536), (40.0, 0.0));
         // A paint-only change must keep the margin's original target and clock.
         let mut recolored = moving([0.0, 0.0, 0.0, 60.0]);
-        recolored.background = Some(Color::from(BLUE));
+        recolored.background = Some(Color::from(BLUE).into());
         commit(cx, &view, vec![restyle(65536, recolored)])?;
         advance(cx, 75);
         next(cx);
@@ -1236,7 +1236,7 @@ fn unchanged_fractional_margin_does_not_start_layout_motion_on_recolor() -> Test
         ],
     )?;
     let mut recolored = style;
-    recolored.background = Some(Color::from(BLUE));
+    recolored.background = Some(Color::from(BLUE).into());
     commit(cx, &view, vec![restyle(65536, recolored)])?;
     let before = counters(cx, &view);
     advance(cx, 75);

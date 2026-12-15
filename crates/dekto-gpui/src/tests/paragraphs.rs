@@ -139,7 +139,7 @@ fn opacity_patches_reuse_shapes_and_preserve_span_colours() -> TestResult {
     };
     let span_style = |color| -> Result<Style, Box<dyn Error>> {
         Ok(Style {
-            color: Some(Color::from(color)),
+            color: Some(Color::from(color).into()),
             opacity: Some(Opacity::new(0.5)?),
             ..Style::default()
         })
@@ -441,7 +441,7 @@ fn text_line_limits_wrap_spans_nested_inertness_and_selectable_fallback() -> Tes
                 .into(),
                 ..Props::default()
             };
-            span.style.color = Some(dekto_core::Color::from([255, 0, 0, 255]));
+            span.style.color = Some(dekto_core::Color::from([255, 0, 0, 255]).into());
             span.style.font_weight = Some(dekto_core::FontWeight::Bold);
             commit(
                 cx,
@@ -686,7 +686,7 @@ fn text_truncation_fast_path_matches_search_and_bounds_shapes() -> TestResult {
             props.ellipsize_mode = mode;
             let mut span = Props::default();
             span.style.font_weight = Some(dekto_core::FontWeight::Semibold);
-            span.style.color = Some(dekto_core::Color::from([255, 0, 0, 255]));
+            span.style.color = Some(dekto_core::Color::from([255, 0, 0, 255]).into());
             Renderer::take_truncation_stats();
             commit(
                 cx,

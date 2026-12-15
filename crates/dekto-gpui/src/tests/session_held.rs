@@ -594,7 +594,7 @@ fn reorder_drag(stage: &mut Stage) -> TestResult {
         ops.push(view(
             NODE + row,
             styled(Style {
-                background: Some(dekto_core::Color::from([255, 0, 0, 255])),
+                background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
                 ..sized(50.0, 20.0)
             }),
         ));
@@ -700,7 +700,7 @@ fn a_commit_no_frame_has_drawn_is_in_the_held_frame() -> TestResult {
                 view(
                     NODE + 10,
                     styled(Style {
-                        background: Some(dekto_core::Color::from([0, 0, 255, 255])),
+                        background: Some(dekto_core::Color::from([0, 0, 255, 255]).into()),
                         ..sized(30.0, 30.0)
                     }),
                 ),

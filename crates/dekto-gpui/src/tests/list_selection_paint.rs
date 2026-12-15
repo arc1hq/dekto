@@ -279,7 +279,7 @@ fn none_suppresses_native_highlight_without_suppressing_selected_style() -> Test
         3,
         3,
         Style {
-            background: Some(RED),
+            background: Some(RED.into()),
             ..Style::default()
         },
     )?;
@@ -299,7 +299,7 @@ fn color_only_selection_repaints_without_layout_and_emphasis_removes_the_overlay
         3,
         3,
         Style {
-            background: Some(RED),
+            background: Some(RED.into()),
             ..Style::default()
         },
     )?;
@@ -406,7 +406,7 @@ fn changing_and_removing_an_active_overlay_updates_only_its_row() -> TestResult 
         3,
         3,
         Style {
-            background: Some(RED),
+            background: Some(RED.into()),
             ..Style::default()
         },
     )?;
@@ -471,7 +471,7 @@ fn text_and_inline_spans_receive_selected_activity_without_remeasuring_colors() 
     let selected = || {
         dekto_core::ViewDeclarations {
             selected_style: Style {
-                color: Some(RED),
+                color: Some(RED.into()),
                 ..Style::default()
             }
             .into(),
@@ -547,12 +547,12 @@ fn selected_overlay_precedes_drop_and_both_effective_read_paths_agree() {
     };
     let mut props = Props::default();
     props.view.selected_style = Style {
-        color: Some(RED),
+        color: Some(RED.into()),
         ..Style::default()
     }
     .into();
     props.view.drop_style = Style {
-        color: Some(blue),
+        color: Some(blue.into()),
         ..Style::default()
     }
     .into();
@@ -563,11 +563,11 @@ fn selected_overlay_precedes_drop_and_both_effective_read_paths_agree() {
     };
     assert_eq!(
         crate::overlay::effective(&props, activity).color,
-        Some(blue)
+        Some(blue).map(Into::into)
     );
     assert_eq!(
         crate::overlay::field(&props, activity, |style| style.color),
-        Some(blue)
+        Some(blue).map(Into::into)
     );
 }
 
@@ -612,7 +612,7 @@ fn nearest_list_row_owns_overlays_and_nodes_outside_rows_remain_idle() -> TestRe
     let declaration = || {
         dekto_core::ViewDeclarations {
             selected_style: Style {
-                background: Some(RED),
+                background: Some(RED.into()),
                 ..Style::default()
             }
             .into(),
@@ -625,7 +625,7 @@ fn nearest_list_row_owns_overlays_and_nodes_outside_rows_remain_idle() -> TestRe
             OTHER,
             dekto_core::Patch::Set(
                 Style {
-                    background: Some(RED),
+                    background: Some(RED.into()),
                     ..Style::default()
                 }
                 .into(),

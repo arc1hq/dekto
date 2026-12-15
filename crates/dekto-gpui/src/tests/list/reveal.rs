@@ -19,7 +19,7 @@ fn reveal_rows() -> Result<Vec<Op>, Box<dyn Error>> {
             && *node != id(LIST)
         {
             props.focus_style = dekto_core::Overlay::new(Style {
-                background: Some(Color::from(RING)),
+                background: Some(Color::from(RING).into()),
                 ..Style::default()
             });
             if *node == id(TARGET) {
@@ -264,7 +264,7 @@ fn a_focused_row_that_turns_stale_draws_no_ring_until_it_is_ready_again() -> Tes
             && *node != id(LIST)
         {
             props.focus_style = dekto_core::Overlay::new(Style {
-                background: Some(Color::from(RING)),
+                background: Some(Color::from(RING).into()),
                 ..Style::default()
             });
         }

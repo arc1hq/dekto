@@ -1521,7 +1521,9 @@ mod scale_tests {
                         view: dekto_core::ViewDeclarations {
                             drop: Some(dekto_core::Drop { files: true }),
                             drop_style: dekto_core::Overlay::new(dekto_core::Style {
-                                background: Some(dekto_core::Color::from([10, 132, 255, 255])),
+                                background: Some(
+                                    dekto_core::Color::from([10, 132, 255, 255]).into(),
+                                ),
                                 ..dekto_core::Style::default()
                             }),
                             ..dekto_core::ViewDeclarations::default()

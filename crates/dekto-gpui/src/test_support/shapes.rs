@@ -214,7 +214,7 @@ fn reflow(ids: Ids, count: usize, root: NodeId, labels: Labels) -> Result<Mounte
     let four = NonNegative::new(4.0)?;
     let row_style = |shade: u8| Style {
         padding: Some(Edges::from([four; 4])),
-        background: Some(Color::from([230, 236, 255 - shade, 255])),
+        background: Some(Color::from([230, 236, 255 - shade, 255]).into()),
         ..Default::default()
     };
     let mut ops = Vec::new();
@@ -294,7 +294,7 @@ pub fn recolour(mounted: &Mounted, shade: u8) -> Batch {
             props: PropsPatch {
                 style: Patch::Set(
                     (Style {
-                        background: Some(Color::from([shade, 64, 128, 255])),
+                        background: Some(Color::from([shade, 64, 128, 255]).into()),
                         ..mounted.tile_style.clone()
                     })
                     .into(),
@@ -400,11 +400,11 @@ impl RowOverlays {
     pub fn paint_only() -> Self {
         Self {
             hover: Style {
-                background: Some(HOVER_BACKGROUND),
+                background: Some(HOVER_BACKGROUND.into()),
                 ..Style::default()
             },
             pressed: Style {
-                background: Some(PRESSED_BACKGROUND),
+                background: Some(PRESSED_BACKGROUND.into()),
                 ..Style::default()
             },
         }
@@ -497,7 +497,7 @@ pub fn hover_list(
                     press: true,
                     style: Style {
                         padding: Some(Edges::from([four; 4])),
-                        background: Some(Color::from([240 - shade, 242, 246, 255])),
+                        background: Some(Color::from([240 - shade, 242, 246, 255]).into()),
                         ..Style::default()
                     }
                     .into(),
@@ -644,7 +644,7 @@ pub fn wrap_grid(tiles: usize, root: NodeId, layout: GridLayout) -> Result<Scrol
         let tile_style = Style {
             width: Some(dekto_core::Length::Points(NonNegative::new(60.0)?)),
             height: Some(dekto_core::Length::Points(NonNegative::new(40.0)?)),
-            background: Some(Color::from([shade, 120, 200, 255])),
+            background: Some(Color::from([shade, 120, 200, 255]).into()),
             ..Style::default()
         };
         ops.extend(view_in(id, tile_style, parent));
@@ -832,7 +832,7 @@ pub fn lean_list(
                     focusable: contents.focusable,
                     style: Style {
                         height: Some(dekto_core::Length::Points(height)),
-                        background: Some(Color::from([240 - shade, 242, 246, 255])),
+                        background: Some(Color::from([240 - shade, 242, 246, 255]).into()),
                         ..Style::default()
                     }
                     .into(),
@@ -1438,7 +1438,7 @@ impl WindowedResponder {
         Ok(Props {
             style: Style {
                 height: Some(dekto_core::Length::Points(NonNegative::new(height)?)),
-                background: Some(Color::from([240 - shade, 242, 246, 255])),
+                background: Some(Color::from([240 - shade, 242, 246, 255]).into()),
                 ..Style::default()
             }
             .into(),

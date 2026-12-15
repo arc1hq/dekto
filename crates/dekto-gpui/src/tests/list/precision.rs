@@ -49,7 +49,7 @@ fn precision_rows(axis: ListAxis) -> Result<Vec<Op>, Box<dyn Error>> {
             } else {
                 props.focus_style = Style {
                     border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
-                    border_color: Some(dekto_core::Color::from([255, 0, 0, 255])),
+                    border_color: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
                     ..Style::default()
                 }
                 .into();

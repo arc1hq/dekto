@@ -78,11 +78,11 @@ fn pointer_keyboard_visibility_activation_and_focus_loss() -> TestResult {
     let blue = Color::from([0, 0, 255, 255]);
     let mut props = focusable();
     props.focus_style = Overlay::new(Style {
-        background: Some(red),
+        background: Some(red.into()),
         ..Style::default()
     });
     props.pressed_style = Overlay::new(Style {
-        background: Some(blue),
+        background: Some(blue.into()),
         ..Style::default()
     });
     let mut native = mounted(events.clone(), vec![view(65536, props), append(0, 65536)])?;
@@ -400,17 +400,17 @@ fn overlay_order_is_base_focus_hover_pressed_and_focus_change_cancels_space() ->
         Color::from([4, 0, 0, 255]),
     ];
     let mut props = focusable();
-    props.style.background = Some(*colors.first().ok_or("missing base color")?);
+    props.style.background = Some((*colors.first().ok_or("missing base color")?).into());
     props.focus_style = Overlay::new(Style {
-        background: Some(*colors.get(1).ok_or("missing focus color")?),
+        background: Some((*colors.get(1).ok_or("missing focus color")?).into()),
         ..Style::default()
     });
     props.hover_style = Overlay::new(Style {
-        background: Some(*colors.get(2).ok_or("missing hover color")?),
+        background: Some((*colors.get(2).ok_or("missing hover color")?).into()),
         ..Style::default()
     });
     props.pressed_style = Overlay::new(Style {
-        background: Some(*colors.get(3).ok_or("missing pressed color")?),
+        background: Some((*colors.get(3).ok_or("missing pressed color")?).into()),
         ..Style::default()
     });
     let mut native = mounted(
@@ -462,7 +462,7 @@ fn deactivation_hides_focus_visible_without_events() -> TestResult {
     let color = Color::from([10, 20, 30, 255]);
     let mut props = focusable();
     props.focus_style = Overlay::new(Style {
-        background: Some(color),
+        background: Some(color.into()),
         ..Style::default()
     });
     let mut native = mounted(events.clone(), vec![view(65536, props), append(0, 65536)])?;
@@ -594,7 +594,7 @@ fn oversized_key_keeps_native_focus_visible_and_subsequent_navigation() -> TestR
     let color = Color::from([10, 20, 30, 255]);
     let mut props = focusable();
     props.focus_style = Overlay::new(Style {
-        background: Some(color),
+        background: Some(color.into()),
         ..Style::default()
     });
     let mut native = mounted(
@@ -861,7 +861,7 @@ fn text_input_is_a_styled_leaf_and_takes_tab_focus() -> TestResult {
 fn image_lays_out_and_paints_its_styled_box() -> TestResult {
     let mut style = sized(180.0, 32.0);
     let background = dekto_core::Color::from([30, 80, 120, 255]);
-    style.background = Some(background);
+    style.background = Some(background.into());
     style.border_width = Some(dekto_core::Edges::all(dekto_core::NonNegative::new(2.0)?));
     style.border_radius = Some(dekto_core::Corners::all(dekto_core::NonNegative::new(6.0)?));
     let image = dekto_core::ImageProps {
@@ -904,7 +904,7 @@ fn no_destination_press_preserves_keyboard_ring_but_eligible_ancestor_wins() -> 
     let ring = Color::from([255, 0, 0, 255]);
     let mut focused = focusable();
     focused.focus_style = Overlay::new(Style {
-        background: Some(ring),
+        background: Some(ring.into()),
         ..Style::default()
     });
     let mut native = mounted(
@@ -916,7 +916,7 @@ fn no_destination_press_preserves_keyboard_ring_but_eligible_ancestor_wins() -> 
                 65537,
                 Props {
                     hover_style: Overlay::new(Style {
-                        background: Some(ring),
+                        background: Some(ring.into()),
                         ..Style::default()
                     }),
                     ..styled(sized(100.0, 40.0))

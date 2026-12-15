@@ -339,18 +339,18 @@ fn edges(value: f64) -> Edges<NonNegative> {
 #[test]
 fn overlays_merge_field_by_field_in_declaration_order() {
     let base = Style {
-        background: Some(color(1)),
+        background: Some(color(1).into()),
         padding: Some(edges(4.0)),
-        color: Some(color(9)),
+        color: Some(color(9).into()),
         ..Style::default()
     };
     let hover = Style {
-        background: Some(color(2)),
+        background: Some(color(2).into()),
         cursor: Some(Cursor::Pointer),
         ..Style::default()
     };
     let pressed = Style {
-        background: Some(color(3)),
+        background: Some(color(3).into()),
         padding: Some(edges(8.0)),
         ..Style::default()
     };
@@ -360,9 +360,9 @@ fn overlays_merge_field_by_field_in_declaration_order() {
     assert_eq!(
         effective,
         Style {
-            background: Some(color(3)),
+            background: Some(color(3).into()),
             padding: Some(edges(8.0)),
-            color: Some(color(9)),
+            color: Some(color(9).into()),
             cursor: Some(Cursor::Pointer),
             ..Style::default()
         }
@@ -371,7 +371,7 @@ fn overlays_merge_field_by_field_in_declaration_order() {
     let mut reversed = base.clone();
     reversed.overlay(&pressed);
     reversed.overlay(&hover);
-    assert_eq!(reversed.background, Some(color(2)));
+    assert_eq!(reversed.background, Some(color(2)).map(Into::into));
     // An empty overlay changes nothing, and only the default style is empty.
     let mut unchanged = base.clone();
     unchanged.overlay(&Style::default());
@@ -393,7 +393,7 @@ fn overlays_have_one_empty_representation_and_the_style_wire_shape() {
     assert!(Overlay::default().is_empty());
     assert_eq!(Overlay::default().style(), None);
     let hover = Style {
-        background: Some(color(2)),
+        background: Some(color(2).into()),
         cursor: Some(Cursor::Text),
         ..Style::default()
     };

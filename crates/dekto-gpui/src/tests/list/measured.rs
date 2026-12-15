@@ -262,7 +262,7 @@ fn measured_paint_changes_and_compatible_moves_do_not_remeasure() -> TestResult 
                 style: Patch::Set(
                     (Style {
                         min_height: Some(points(40.0)),
-                        background: Some(Color::from([255, 0, 0, 255])),
+                        background: Some(Color::from([255, 0, 0, 255]).into()),
                         ..Style::default()
                     })
                     .into(),
@@ -415,7 +415,7 @@ fn measured_native_hover_invalidates_layout_but_not_colour() -> TestResult {
                     }
                 } else {
                     Style {
-                        color: Some(Color::from([255, 0, 0, 255])),
+                        color: Some(Color::from([255, 0, 0, 255]).into()),
                         ..Style::default()
                     }
                 });
@@ -481,8 +481,8 @@ fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
                 style: Patch::Set(
                     (Style {
                         min_height: Some(points(40.0)),
-                        background: red,
-                        border_color: red,
+                        background: red.map(Into::into),
+                        border_color: red.map(Into::into),
                         border_radius: Some(dekto_core::Corners::all(NonNegative::new(4.0)?)),
                         opacity: half,
                         ..Style::default()
@@ -497,7 +497,7 @@ fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
             OFF_WINDOW_ROW,
             PropsPatch {
                 hover_style: overlay(Style {
-                    background: red,
+                    background: red.map(Into::into),
                     ..Style::default()
                 }),
                 ..PropsPatch::default()
@@ -509,7 +509,7 @@ fn off_window_paint_only_edits() -> Result<[StyleEdit; 3], Box<dyn Error>> {
             PropsPatch {
                 style: Patch::Set(
                     (Style {
-                        color: red,
+                        color: red.map(Into::into),
                         ..Style::default()
                     })
                     .into(),

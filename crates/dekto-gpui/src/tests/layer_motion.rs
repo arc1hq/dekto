@@ -48,7 +48,7 @@ fn layer(declaration: Layer) -> Props {
     Props {
         view: declaration.into(),
         style: Style {
-            background: Some(Color::from([255, 0, 0, 255])),
+            background: Some(Color::from([255, 0, 0, 255]).into()),
             ..sized(100.0, 100.0)
         }
         .into(),
@@ -325,7 +325,7 @@ fn batches_without_layer_motion_read_nothing() -> TestResult {
         props: PropsPatch {
             style: Patch::Set(
                 Style {
-                    background: Some(Color::from([0, 0, 255, 255])),
+                    background: Some(Color::from([0, 0, 255, 255]).into()),
                     ..sized(100.0, 100.0)
                 }
                 .into(),

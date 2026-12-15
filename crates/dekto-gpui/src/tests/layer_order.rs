@@ -75,7 +75,7 @@ fn layer_props(kind: Kind, color: [u8; 4]) -> Result<Props, Box<dyn Error>> {
     Ok(Props {
         view: kind.layer()?.into(),
         style: Style {
-            background: Some(Color::from(color)),
+            background: Some(Color::from(color).into()),
             ..sized(200.0, 100.0)
         }
         .into(),
@@ -88,7 +88,7 @@ fn page(node: u64, color: [u8; 4]) -> Op {
     view(
         node,
         pressable(Style {
-            background: Some(Color::from(color)),
+            background: Some(Color::from(color).into()),
             ..sized(640.0, 480.0)
         }),
     )
@@ -406,7 +406,7 @@ fn a_frame_with_no_layers_records_the_same_scene_as_before() -> TestResult {
             view(
                 PAGE,
                 styled(Style {
-                    background: Some(Color::from(RED)),
+                    background: Some(Color::from(RED).into()),
                     ..sized(300.0, 200.0)
                 }),
             ),
@@ -414,7 +414,7 @@ fn a_frame_with_no_layers_records_the_same_scene_as_before() -> TestResult {
             view(
                 LATE_PAGE,
                 styled(Style {
-                    background: Some(Color::from(BLUE)),
+                    background: Some(Color::from(BLUE).into()),
                     ..sized(100.0, 50.0)
                 }),
             ),

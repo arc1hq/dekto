@@ -94,7 +94,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
 /// the first, each casting its own shadow.
 fn cards() -> Vec<Op> {
     let card = |fill: [u8; 4], top: f64, left: f64, shadow| Style {
-        background: Some(Color::from(fill)),
+        background: Some(Color::from(fill).into()),
         margin: Some(margins(top, left)),
         shadow,
         ..sized(120.0, 40.0)
@@ -248,7 +248,7 @@ fn clipped_rows(count: u64, shadowed: &[u64], lift: f64) -> Vec<Op> {
         ops.push(view(
             ROW + row,
             styled(Style {
-                background: Some(Color::from([240, 240, 240, 255])),
+                background: Some(Color::from([240, 240, 240, 255]).into()),
                 shrink: Some(NonNegative::ZERO),
                 shadow: if shadowed.contains(&row) {
                     Some(cast([0, 0, 0, 255], 0.0, -lift, 0.0))
@@ -297,7 +297,7 @@ fn a_shadow_whose_moved_box_misses_the_clip_is_not_drawn_whatever_its_blur() -> 
     let mut app = TestAppContext::single();
     let mut window = TestWindow::open_sized(&mut app, size(px(300.0), px(200.0)));
     let outside = |shadow| Style {
-        background: Some(Color::from([255, 255, 0, 255])),
+        background: Some(Color::from([255, 255, 0, 255]).into()),
         margin: Some(margins(0.0, 310.0)),
         shrink: Some(NonNegative::ZERO),
         shadow,
@@ -411,7 +411,7 @@ fn hoverable(shadow: Option<Shadow>, hover: Option<Shadow>) -> Vec<Op> {
             PARENT,
             Props {
                 style: Style {
-                    background: Some(Color::from([250, 250, 250, 255])),
+                    background: Some(Color::from([250, 250, 250, 255]).into()),
                     shadow,
                     ..sized(100.0, 40.0)
                 }

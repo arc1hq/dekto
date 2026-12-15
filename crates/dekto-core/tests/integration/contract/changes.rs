@@ -898,11 +898,11 @@ fn paint_only_styles() -> Vec<Style> {
     let red = Some(Color::from([255, 0, 0, 255]));
     vec![
         Style {
-            background: red,
+            background: red.map(Into::into),
             ..Style::default()
         },
         Style {
-            color: red,
+            color: red.map(Into::into),
             ..Style::default()
         },
         Style {
@@ -910,7 +910,7 @@ fn paint_only_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
-            border_color: red,
+            border_color: red.map(Into::into),
             ..Style::default()
         },
         Style {
@@ -972,7 +972,7 @@ fn paint_only_styles() -> Vec<Style> {
             ..Style::default()
         },
         Style {
-            text_decoration_color: red,
+            text_decoration_color: red.map(Into::into),
             ..Style::default()
         },
     ]
@@ -1144,16 +1144,16 @@ fn layout_style_classifies_each_overlay_by_its_fields() {
         let mut expected = [false; 5];
         expected[flag] = true;
         let paint = Overlay::new(Style {
-            background: red,
+            background: red.map(Into::into),
             ..Style::default()
         });
         let wide = Overlay::new(Style {
-            background: red,
+            background: red.map(Into::into),
             width,
             ..Style::default()
         });
         let narrow_blue = Overlay::new(Style {
-            background: Some(Color::from([0, 0, 255, 255])),
+            background: Some(Color::from([0, 0, 255, 255]).into()),
             width,
             ..Style::default()
         });
@@ -1184,7 +1184,7 @@ fn layout_style_is_net_over_the_batch() {
         ..Style::default()
     };
     let painted = Style {
-        background: Some(Color::from([255, 0, 0, 255])),
+        background: Some(Color::from([255, 0, 0, 255]).into()),
         ..Style::default()
     };
     let patch = |props: PropsPatch| Op::Patch { id: target, props };
@@ -1269,7 +1269,7 @@ fn a_rolled_back_layout_style_edit_reports_nothing_later() {
             PropsPatch {
                 style: Patch::Set(
                     (Style {
-                        color: Some(Color::from([255, 0, 0, 255])),
+                        color: Some(Color::from([255, 0, 0, 255]).into()),
                         ..Style::default()
                     })
                     .into()

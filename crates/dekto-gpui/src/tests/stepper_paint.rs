@@ -589,12 +589,15 @@ fn a_plain_tree_records_no_stepper_work_and_no_extra_ops() -> TestResult {
     let mut app = TestAppContext::single();
     let coloured = |shade: u8| {
         styled(Style {
-            background: Some(dekto_core::Color {
-                r: shade,
-                g: 0,
-                b: 0,
-                a: 255,
-            }),
+            background: Some(
+                dekto_core::Color {
+                    r: shade,
+                    g: 0,
+                    b: 0,
+                    a: 255,
+                }
+                .into(),
+            ),
             ..sized(30.0, 10.0)
         })
     };

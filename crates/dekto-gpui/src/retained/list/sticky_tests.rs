@@ -1176,7 +1176,7 @@ fn sticky_metadata_leaves_existing_painted_quads_unchanged() -> TestResult {
                     props: PropsPatch {
                         style: Patch::Set(
                             Style {
-                                background: Some(dekto_core::Color::from([255, 0, 0, 255])),
+                                background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
                                 ..Style::default()
                             }
                             .into(),

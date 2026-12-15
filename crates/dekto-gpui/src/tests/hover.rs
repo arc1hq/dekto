@@ -176,7 +176,7 @@ fn overlapping() -> Vec<Op> {
             FIRST,
             interactive(
                 Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     ..sized(100.0, 50.0)
                 },
                 background(HOVER),
@@ -188,7 +188,7 @@ fn overlapping() -> Vec<Op> {
             SECOND,
             interactive(
                 Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     margin: Some(margin_top(-25.0)),
                     ..sized(100.0, 50.0)
                 },
@@ -200,7 +200,7 @@ fn overlapping() -> Vec<Op> {
         view(
             PLAIN,
             styled(Style {
-                background: Some(colour(90, 90, 90)),
+                background: Some(colour(90, 90, 90).into()),
                 margin: Some(margin_top(-20.0)),
                 ..sized(100.0, 30.0)
             }),
@@ -514,7 +514,7 @@ fn button() -> Vec<Op> {
             BUTTON,
             interactive(
                 Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     ..sized(100.0, 40.0)
                 },
                 background(HOVER),
@@ -635,14 +635,14 @@ fn overlays_merge_as_style_then_hover_then_pressed() -> TestResult {
                 BUTTON,
                 interactive(
                     Style {
-                        background: Some(BASE),
+                        background: Some(BASE.into()),
                         border_width: Some(dekto_core::Edges::all(number(2.0))),
-                        border_color: Some(outline),
+                        border_color: Some(outline.into()),
                         ..sized(100.0, 40.0)
                     },
                     Style {
-                        background: Some(HOVER),
-                        border_color: Some(hover_outline),
+                        background: Some(HOVER.into()),
+                        border_color: Some(hover_outline.into()),
                         ..Style::default()
                     },
                     background(PRESSED),
@@ -829,7 +829,7 @@ fn linked_paragraph() -> Vec<Op> {
                 }
                 .into(),
                 hover_style: Overlay::new(Style {
-                    color: Some(LINK_HOVER),
+                    color: Some(LINK_HOVER.into()),
                     ..Style::default()
                 }),
                 ..Props::default()

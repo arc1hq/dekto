@@ -257,7 +257,7 @@ fn initial_focus_inherits_keyboard_or_pointer_visibility() -> TestResult {
         let color = dekto_core::Color::from([15, 30, 45, 255]);
         let mut first = control();
         first.focus_style = Overlay::new(Style {
-            background: Some(color),
+            background: Some(color.into()),
             ..Style::default()
         });
         apply(

@@ -50,7 +50,7 @@ fn rows(
                 style: Style {
                     width: Some(points(100.0)),
                     height: Some(points(60.0)),
-                    background: Some(Color::from([0, 0, 255, 255])),
+                    background: Some(Color::from([0, 0, 255, 255]).into()),
                     ..Style::default()
                 }
                 .into(),
@@ -66,11 +66,14 @@ fn rows(
                 Props {
                     press: row != 0 || handlers,
                     style: Style {
-                        background: Some(Color::from(if row == 0 {
-                            [255, 0, 0, 255]
-                        } else {
-                            [0, 255, 0, 255]
-                        })),
+                        background: Some(
+                            Color::from(if row == 0 {
+                                [255, 0, 0, 255]
+                            } else {
+                                [0, 255, 0, 255]
+                            })
+                            .into(),
+                        ),
                         ..Style::default()
                     }
                     .into(),
@@ -488,7 +491,7 @@ fn modal_stays_above_sticky_paint_and_hits() -> TestResult {
                     .into(),
                     press: true,
                     style: Style {
-                        background: Some(Color::from([255, 255, 0, 255])),
+                        background: Some(Color::from([255, 255, 0, 255]).into()),
                         ..Style::default()
                     }
                     .into(),
@@ -615,8 +618,8 @@ fn header_text_and_image_use_the_translated_subtree_once() -> TestResult {
             kind: Kind::Image(Box::new(dekto_core::ImageProps {
                 props: Props {
                     style: Style {
-                        background: Some(Color::from([0, 0, 255, 255])),
-                        border_color: Some(Color::from([0, 0, 255, 255])),
+                        background: Some(Color::from([0, 0, 255, 255]).into()),
+                        border_color: Some(Color::from([0, 0, 255, 255]).into()),
                         border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
                         ..absolute
                     }
@@ -803,7 +806,7 @@ impl Measured {
             Props {
                 press: row != 0 || self.handlers,
                 style: Style {
-                    background: Some(color(rgb)),
+                    background: Some(color(rgb).into()),
                     ..self.extent(extent)
                 }
                 .into(),
@@ -832,7 +835,7 @@ impl Measured {
                     style: Style {
                         width: Some(points(100.0)),
                         height: Some(points(60.0)),
-                        background: Some(color(LIST_COLOR)),
+                        background: Some(color(LIST_COLOR).into()),
                         ..Style::default()
                     }
                     .into(),
@@ -1090,7 +1093,7 @@ fn measured_pin_paints_corrected_extent_in_the_commit_frame() -> TestResult {
                     props: dekto_core::PropsPatch {
                         style: dekto_core::Patch::Set(
                             Style {
-                                background: Some(color(PIN_COLOR)),
+                                background: Some(color(PIN_COLOR).into()),
                                 ..declaration.extent(45.0)
                             }
                             .into(),

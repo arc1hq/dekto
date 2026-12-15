@@ -140,12 +140,15 @@ fn paint_records_one_cached_path_in_the_declared_ink_centred_in_the_content_box(
                     bottom: zero,
                     left: pad,
                 }),
-                background: Some(Color {
-                    r: 236,
-                    g: 236,
-                    b: 236,
-                    a: 255,
-                }),
+                background: Some(
+                    Color {
+                        r: 236,
+                        g: 236,
+                        b: 236,
+                        a: 255,
+                    }
+                    .into(),
+                ),
                 ..sized(23.5, 17.5)
             },
         ),

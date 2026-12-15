@@ -173,7 +173,7 @@ fn a_timed_node_with_an_auto_edge_recolours_without_panicking() -> TestResult {
     let mut app = TestAppContext::single();
     let (entity, cx) = column(&mut app, [AUTO, Some(0.0), Some(0.0), AUTO])?;
     let mut recoloured = timed([AUTO, Some(0.0), Some(0.0), AUTO]);
-    recoloured.background = Some(dekto_core::Color::from(GREEN));
+    recoloured.background = Some(dekto_core::Color::from(GREEN).into());
     commit(cx, &entity, vec![restyle(NODE, recoloured)])?;
     advance(cx, 75);
     assert_eq!(next(cx), 1);

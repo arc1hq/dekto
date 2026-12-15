@@ -37,7 +37,7 @@ fn padded(width: f64, height: f64, padding: f64, border: f64) -> Result<Style, B
             left: edge,
         }),
         border_width: Some(dekto_core::Edges::all(NonNegative::new(border)?)),
-        border_color: Some(Color::from([0, 0, 0, 255])),
+        border_color: Some(Color::from([0, 0, 0, 255]).into()),
         ..sized(width, height)
     })
 }
@@ -546,7 +546,7 @@ fn an_unchanged_frame_neither_reshapes_nor_rescrolls() -> TestResult {
                 props: PropsPatch {
                     style: Patch::Set(
                         (Style {
-                            color: Some(Color::from([200, 0, 0, 255])),
+                            color: Some(Color::from([200, 0, 0, 255]).into()),
                             ..sized(200.0, 30.0)
                         })
                         .into(),

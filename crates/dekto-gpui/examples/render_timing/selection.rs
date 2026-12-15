@@ -381,12 +381,15 @@ fn realistic_selection_rows(window: &mut Headless, count: u32, windowed: bool) -
                         height: Some(dekto_core::Length::Points(dekto_core::NonNegative::new(
                             12.0,
                         )?)),
-                        background: Some(dekto_core::Color {
-                            r: 52,
-                            g: 120,
-                            b: 246,
-                            a: 255,
-                        }),
+                        background: Some(
+                            dekto_core::Color {
+                                r: 52,
+                                g: 120,
+                                b: 246,
+                                a: 255,
+                            }
+                            .into(),
+                        ),
                         ..dekto_core::Style::default()
                     }
                     .into(),

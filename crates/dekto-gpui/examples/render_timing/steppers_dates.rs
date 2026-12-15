@@ -114,12 +114,15 @@ fn stepper_grid(root: dekto_core::NodeId, leaf: GridLeaf) -> Result<dekto_core::
                     style: Style {
                         width: Some(Length::Points(NonNegative::new(20.0)?)),
                         height: Some(Length::Points(NonNegative::new(26.0)?)),
-                        background: Some(Color {
-                            r: 236,
-                            g: 236,
-                            b: 236,
-                            a: 255,
-                        }),
+                        background: Some(
+                            Color {
+                                r: 236,
+                                g: 236,
+                                b: 236,
+                                a: 255,
+                            }
+                            .into(),
+                        ),
                         border_radius: Some(dekto_core::Corners::all(NonNegative::new(5.0)?)),
                         ..fixed(None)?
                     }
@@ -650,12 +653,12 @@ fn grid_window(cells: u16, columns: u16) -> Result<(Headless, Vec<dekto_core::No
                         width: points(PITCH)?,
                         height: points(PITCH)?,
                         border_width: Some(dekto_core::Edges::all(NonNegative::new(1.0)?)),
-                        border_color: Some(Color { a: 0, ..ring }),
+                        border_color: Some(Color { a: 0, ..ring }.into()),
                         ..Style::default()
                     }
                     .into(),
                     focus_style: Overlay::new(Style {
-                        border_color: Some(ring),
+                        border_color: Some(ring.into()),
                         ..Style::default()
                     }),
                     ..Props::default()

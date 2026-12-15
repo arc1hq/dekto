@@ -574,7 +574,7 @@ fn scroll_end_append() -> Result<(WindowedMetrics, ScrollCounters)> {
                     height: Some(dekto_core::Length::Points(dekto_core::NonNegative::new(
                         shapes::varied_extent(index),
                     )?)),
-                    background: Some(dekto_core::Color::from([240, 242, 246, 255])),
+                    background: Some(dekto_core::Color::from([240, 242, 246, 255]).into()),
                     ..dekto_core::Style::default()
                 }
                 .into(),

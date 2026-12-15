@@ -177,7 +177,7 @@ fn button() -> Vec<Op> {
             BUTTON,
             Props {
                 style: Style {
-                    background: Some(BASE),
+                    background: Some(BASE.into()),
                     ..sized(100.0, 40.0)
                 }
                 .into(),

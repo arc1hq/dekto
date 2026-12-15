@@ -74,13 +74,13 @@ fn cell(selected: bool) -> Props {
         style: Style {
             width: Some(points(10.0)),
             height: Some(points(10.0)),
-            background: Some(GREY),
+            background: Some(GREY.into()),
             ..Style::default()
         }
         .into(),
         view: dekto_core::ViewDeclarations {
             selected_style: Style {
-                background: Some(ACCENT),
+                background: Some(ACCENT.into()),
                 ..Style::default()
             }
             .into(),
@@ -465,15 +465,15 @@ fn text_cell(selected: bool) -> Props {
         press: true,
         accessibility: Some(Box::new(accessibility(selected))),
         style: Style {
-            background: Some(GREY),
-            color: Some(INK),
+            background: Some(GREY.into()),
+            color: Some(INK.into()),
             ..Style::default()
         }
         .into(),
         view: dekto_core::ViewDeclarations {
             selected_style: Style {
-                background: Some(ACCENT),
-                color: Some(WHITE),
+                background: Some(ACCENT.into()),
+                color: Some(WHITE.into()),
                 ..Style::default()
             }
             .into(),

@@ -321,7 +321,7 @@ impl StickyBench {
                             dekto_core::NonNegative::new(extent).map(dekto_core::Length::Points)
                         })
                         .transpose()?,
-                    background: Some(dekto_core::Color::from([220, 230, 245, 255])),
+                    background: Some(dekto_core::Color::from([220, 230, 245, 255]).into()),
                     ..dekto_core::Style::default()
                 }
                 .into();
@@ -701,7 +701,7 @@ fn add_sticky_probe_row(
                     }),
                     width: Some(if shape.horizontal { extent } else { cross }),
                     height: Some(if shape.horizontal { cross } else { extent }),
-                    background: Some(dekto_core::Color::from([220, 230, 245, 255])),
+                    background: Some(dekto_core::Color::from([220, 230, 245, 255]).into()),
                     ..Style::default()
                 }
                 .into(),

@@ -193,7 +193,7 @@ fn measure_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
                     }
                     .into(),
                     focus_style: Overlay::new(Style {
-                        background: Some(dekto_core::Color::from([255, 0, 0, 255])),
+                        background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
                         ..Style::default()
                     }),
                     ..Props::default()
@@ -246,7 +246,7 @@ fn measure_scroll_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
                 {
                     props.focusable = true;
                     props.focus_style = Overlay::new(Style {
-                        background: Some(Color::from([255, 0, 0, 255])),
+                        background: Some(Color::from([255, 0, 0, 255]).into()),
                         ..Style::default()
                     });
                 }

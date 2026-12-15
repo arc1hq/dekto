@@ -434,7 +434,7 @@ fn held_slider(stage: &mut Stage) -> Setup {
 
 fn running_animation(stage: &mut Stage) -> Setup {
     let fading = |color| Style {
-        background: Some(dekto_core::Color::from(color)),
+        background: Some(dekto_core::Color::from(color).into()),
         transition_duration: Some(TransitionDuration::new(500.0).expect("test duration")),
         ..sized(50.0, 50.0)
     };

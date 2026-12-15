@@ -11,7 +11,7 @@ fn modal(animation: LayerAnimation) -> Props {
     Props {
         view: declaration(animation, true).into(),
         style: Style {
-            background: Some(Color::from([255, 0, 0, 255])),
+            background: Some(Color::from([255, 0, 0, 255]).into()),
             ..Style::default()
         }
         .into(),
