@@ -222,3 +222,19 @@ fn a_row_that_a_request_holds_wins_over_the_end(app: &mut TestAppContext) {
         feed.assert_follows(false, "opened at row 20");
     }
 }
+
+/// With rows taken to be far shorter than they are, the request first lands on the end there
+/// seems to be. The rows it then measures put the real end further down.
+#[gpui::test]
+fn a_row_just_above_the_end_is_not_mistaken_for_it(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        let mut feed = Feed::new(app, reading, &[100.0; 60]);
+        feed.window.commit(vec![to_offset(0.0)]).unwrap();
+        feed.settle();
+        assert_eq!(feed.end(), (false, false), "{reading:?}: at its start");
+        feed.window.commit(vec![to_row(56)]).unwrap();
+        feed.settle();
+        assert_eq!(feed.painted(56), Some((0.0, 100.0)), "{reading:?}");
+        feed.assert_follows(false, "a row four above the end");
+    }
+}
