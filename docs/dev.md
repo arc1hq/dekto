@@ -24,6 +24,7 @@ The app is the directory of the nearest package.json at or above the working dir
 | `--min-height <points>` | The shortest the window can be made, at most the height; an older runner stops at once with its usage line too          |
 | `--titlebar <style>`    | `standard`, `transparent` or `transparent:<points>`                                                                     |
 | `--runner <path>`       | The runner to start (see [The runner](#the-runner))                                                                     |
+| `--no-fast-refresh`     | The same as `"fastRefresh": false` below                                                                                |
 | `--help`                | Print the usage                                                                                                         |
 
 In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `examples/gallery`,
@@ -65,6 +66,7 @@ package.json holds it under `"dekto"`; every key is optional:
 | `minWidth`, `minHeight` | Points, above 0: the smallest the window can be made, at most `width` and `height` (the runner opens 640 × 480 when they are not set). Packaging one needs a runner that reads it ([packaging.md](packaging.md#launchjson-format-1))                                                                                                                                                                                                                                       |
 | `titlebar`              | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `menuBarApp`            | `true` or `false`: whether the app runs from the menu bar only ([host-apis.md](host-apis.md#menu-bar-apps)). No option of the command changes it. `dekto dev` passes `--menu-bar-app`; packaging needs a runner that reads the key ([packaging.md](packaging.md#what-it-reads))                                                                                                                                                                                            |
+| `fastRefresh`           | `true` or `false`: whether the command may refresh the running app, which keeps its state, instead of loading it again ([HOT-1](decisions/HOT-1.md)). It does not refresh yet: every save loads the app again, with either value                                                                                                                                                                                                                                           |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is
@@ -608,6 +610,8 @@ table with it.
 | Limit                                                                  | Value                       | Where                                                                  |
 | ---------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
 | Wait for a runner that was asked to quit, then it is killed            | 3,000 ms                    | `GRACE_MILLISECONDS` in `packages/dekto-cli/src/dev.ts`                |
+| Wait for a refresh, then the app is loaded again                       | 2,000 ms                    | `REFRESH_PATIENCE_MILLISECONDS` in `packages/dekto-cli/src/session.ts` |
+| Patches of one session, above which the app is loaded again            | 67,108,864 bytes (64 MiB)   | `REFRESH_BUDGET_BYTES` in `packages/dekto-cli/src/session.ts`          |
 | Old frame without a commit of the new session                          | 2 s                         | `HOLD` in `crates/dekto-gpui/src/session.rs`                           |
 | Bundle                                                                 | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/dekto-runner/src/lib.rs`                 |
 | JavaScript heap of a development session                               | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/dekto-js/src/lib.rs`                  |

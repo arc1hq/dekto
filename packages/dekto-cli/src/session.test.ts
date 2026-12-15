@@ -1,138 +1,46 @@
 import { describe, expect, test } from "vitest";
 import type { DektoPackage } from "./dekto-package.js";
 import { buildFailure, type MappedError } from "./mapped-error.js";
-import type { ModuleVersions } from "./native-modules.js";
 import {
   advance,
-  initialState,
   type Problem,
   type SessionInput,
   type SessionOutput,
-  type SessionState,
 } from "./session.js";
-
-/** Feeds inputs to the state machine and keeps what the last one produced. */
-class Machine {
-  state: SessionState;
-  outputs: readonly SessionOutput[] = [];
-
-  constructor(
-    interactive = true,
-    dekto: DektoPackage | null = null,
-    needs: ModuleVersions = new Map(),
-  ) {
-    this.state = initialState({
-      entry: "src/index.tsx",
-      runnerPath: "/bin/runner",
-      dekto,
-      needs,
-      interactive,
-    });
-  }
-
-  feed(...inputs: readonly SessionInput[]): readonly SessionOutput[] {
-    const outputs: SessionOutput[] = [];
-    for (const input of inputs) {
-      const step = advance(this.state, input);
-      this.state = step.state;
-      outputs.push(...step.outputs);
-    }
-    this.outputs = outputs;
-    return outputs;
-  }
-}
-
-const line = (message: object): SessionInput => ({
-  type: "runner_line",
-  line: JSON.stringify(message),
-});
-const hello = line({ type: "hello", line_protocol: 1, protocol: 53 });
-const windowOpened = line({ type: "window" });
-const started = (session: number) => line({ type: "started", session });
-const loaded = (session: number) => line({ type: "loaded", session });
-const bundleOf = (build: number) => `/app/app.${build}.js`;
-const problem = buildFailure("Expected expression");
-const show = (error: MappedError): SessionOutput => ({ type: "show", error });
-const buildStarted = (build: number): SessionInput => ({
-  type: "build_started",
-  build,
-});
-const buildSucceeded = (
-  build: number,
-  more: { assets?: string; warnings?: readonly MappedError[] } = {},
-): SessionInput => ({
-  type: "build_succeeded",
-  build,
-  bundle: bundleOf(build),
-  assets: more.assets ?? null,
-  milliseconds: 41.6,
-  warnings: more.warnings ?? [],
-});
-const built = (build: number) => [buildStarted(build), buildSucceeded(build)];
-const buildFailed = (build: number): SessionInput => ({
-  type: "build_failed",
-  build,
-  errors: [problem],
-});
-const press = (key: string): SessionInput => ({ type: "key", key });
-const exited = (
-  code: number | null,
-  signal: string | null = null,
-): SessionInput => ({ type: "runner_exited", code, signal });
-
-const load = (session: number, build: number): SessionOutput => ({
-  type: "send",
-  command: { type: "load", session, bundle: bundleOf(build) },
-});
-const removed = (build: number): SessionOutput => ({
-  type: "remove",
-  bundle: bundleOf(build),
-});
-const print = (text: string): SessionOutput => ({ type: "print", text });
-const printError = (text: string): SessionOutput => ({
-  type: "print_error",
-  text,
-});
-const builtText = print("Built src/index.tsx in 42 ms.");
-const waiting = printError("The build failed. Waiting for a fix.");
-const prepare: SessionOutput = { type: "prepare_screen" };
-const buildScreen = (screen: number, problem: Problem): SessionOutput => ({
-  type: "build_screen",
-  screen,
+import {
+  buildFailed,
+  buildScreen,
+  buildStarted,
+  buildSucceeded,
+  built,
+  builtText,
+  bundleOf,
+  exit,
+  exited,
+  hello,
+  line,
+  load,
+  loaded,
+  loadScreen,
+  Machine,
+  prepare,
+  press,
+  print,
+  printError,
   problem,
-});
-const problems: Problem = { type: "build", errors: [problem] };
-const screenBundle = (screen: number) => `/app/error.${screen}.js`;
-const screenBuilt = (screen: number): SessionInput => ({
-  type: "screen_built",
-  screen,
-  bundle: screenBundle(screen),
-});
-const screenFailed = (screen: number): SessionInput => ({
-  type: "screen_failed",
-  screen,
-  message: 'Could not resolve "dekto"',
-});
-const loadScreen = (session: number, screen: number): SessionOutput => ({
-  type: "send",
-  command: { type: "load", session, bundle: screenBundle(screen) },
-});
-const removedScreen = (screen: number): SessionOutput => ({
-  type: "remove",
-  bundle: screenBundle(screen),
-});
-const quitting: readonly SessionOutput[] = [
-  { type: "send", command: { type: "quit" } },
-  { type: "stop_runner" },
-];
-const exit = (code: number): SessionOutput => ({ type: "exit", code });
-
-/** A machine whose window is open and whose first session is loaded. */
-function running(interactive = true): Machine {
-  const machine = new Machine(interactive);
-  machine.feed(hello, windowOpened, ...built(1), started(1), loaded(1));
-  return machine;
-}
+  problems,
+  quitting,
+  removed,
+  removedScreen,
+  running,
+  screenBuilt,
+  screenBundle,
+  screenFailed,
+  show,
+  started,
+  waiting,
+  windowOpened,
+} from "./session-machine.test-helper.js";
 
 describe("loading", () => {
   test("waits for both a good build and the window, in either order", () => {

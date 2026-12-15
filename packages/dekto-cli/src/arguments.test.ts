@@ -99,6 +99,10 @@ test.each([
     },
   ],
   [["dev", "--title", ""], { type: "dev", flags: { title: "" } }],
+  [
+    ["dev", "--no-fast-refresh", "main.tsx"],
+    { type: "dev", flags: { entry: "main.tsx", "no-fast-refresh": true } },
+  ],
 ])("%j parses", (argv, expected) => {
   expect(parseCommand(argv)).toEqual(expected);
 });
@@ -121,6 +125,11 @@ test.each([
   [["package", "--sign", "-x"], "'--sign' argument is ambiguous"],
   [["package", "--sign", "a", "--sign", "b"], "--sign is given twice"],
   [["package", "--zip=yes"], "'--zip' does not take an argument"],
+  [
+    ["dev", "--no-fast-refresh=yes"],
+    "'--no-fast-refresh' does not take an argument",
+  ],
+  [["dev", "--fast-refresh"], "'--fast-refresh'"],
   [["package", "--zip", "--zip"], "--zip is given twice"],
   [["package", "--embed", ""], "--embed must not be empty"],
   [["package", "--embed"], "--embed"],

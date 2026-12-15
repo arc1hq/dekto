@@ -106,6 +106,11 @@ export interface AppConfig {
    * it, and no option of `dekto dev` does.
    */
   readonly menuBarApp?: boolean;
+  /**
+   * Whether `dekto dev` may refresh the running app instead of loading it again (key
+   * `fastRefresh`); it may unless this is false. No other command reads it.
+   */
+  readonly fastRefresh?: boolean;
 }
 
 /** Everything `dekto dev` needs to know about the app it runs. */
@@ -136,6 +141,8 @@ export interface DevSettings {
   readonly titlebar?: string;
   /** See {@link AppConfig.menuBarApp}. */
   readonly menuBarApp?: boolean;
+  /** See {@link AppConfig.fastRefresh}. */
+  readonly fastRefresh?: boolean;
 }
 
 /** A package.json value or flag that cannot be used; the message names it. */
@@ -216,9 +223,12 @@ export function parseConfig(value: unknown): AppConfig {
       case "menuBarApp":
         config = { ...config, menuBarApp: flag(member, name) };
         break;
+      case "fastRefresh":
+        config = { ...config, fastRefresh: flag(member, name) };
+        break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp)`,
+          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp, fastRefresh)`,
         );
     }
   }
@@ -259,6 +269,7 @@ export function resolveSettings(
     ...(flags.titlebar === undefined
       ? {}
       : { titlebar: titlebar(flags.titlebar, "--titlebar") }),
+    ...(flags["no-fast-refresh"] === true ? { fastRefresh: false } : {}),
   };
   const settings = { ...config, ...overrides, app, entry };
   refuseMinimumAboveSize(settings, flags);

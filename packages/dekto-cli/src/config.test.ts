@@ -45,6 +45,7 @@ describe("parseConfig", () => {
       minHeight: 240.5,
       titlebar: "transparent:40.5",
       menuBarApp: true,
+      fastRefresh: false,
     };
     expect(parseConfig(config)).toEqual(config);
     expect(parseConfig({ app: "com.example.notes" })).toEqual({
@@ -75,12 +76,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp, fastRefresh)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp, fastRefresh)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -120,6 +121,9 @@ describe("parseConfig", () => {
     ["menuBarApp", "true", "must be true or false"],
     ["menuBarApp", 1, "must be true or false"],
     ["menuBarApp", null, "must be true or false"],
+    ["fastRefresh", "false", "must be true or false"],
+    ["fastRefresh", 0, "must be true or false"],
+    ["fastRefresh", null, "must be true or false"],
   ])("%s %j is refused by name", (key, value, message) => {
     const parsed: unknown = JSON.parse(
       `{${JSON.stringify(key)}:${JSON.stringify(value)}}`,
@@ -399,6 +403,17 @@ describe("resolveSettings", () => {
     });
     expect(settings({ title: "config" }, { title: "" }).title).toBe("");
     expect(settings({ width: 1 }, { width: "2" }).width).toBe(2);
+  });
+
+  test("--no-fast-refresh turns Fast Refresh off, whatever the configuration says", () => {
+    const off = { "no-fast-refresh": true } as const;
+    expect(settings({}, {})).not.toHaveProperty("fastRefresh");
+    for (const fastRefresh of [true, false])
+      expect(settings({ fastRefresh }, {}).fastRefresh).toBe(fastRefresh);
+    for (const config of [{}, { fastRefresh: true }, { fastRefresh: false }])
+      expect(settings(config, off).fastRefresh).toBe(false);
+    // It is the command's own matter.
+    expect(runnerArguments(settings({}, off))).toEqual(["--dev"]);
   });
 
   test("a minimum is taken from the configuration or a flag, on either axis alone", () => {

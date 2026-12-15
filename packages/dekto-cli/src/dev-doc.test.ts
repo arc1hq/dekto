@@ -74,6 +74,9 @@ const LIMITS = [
     "GRACE_MILLISECONDS",
     /const GRACE_MILLISECONDS = ([^;]+);/,
   ),
+  ...["REFRESH_PATIENCE_MILLISECONDS", "REFRESH_BUDGET_BYTES"].map((name) =>
+    limit(`${CLI}/session.ts`, name, new RegExp(`const ${name} = ([^;]+);`)),
+  ),
   seconds("crates/dekto-gpui/src/session.rs", "HOLD"),
   constant("lib.rs", "MAX_BUNDLE_BYTES"),
   limit(
@@ -321,6 +324,7 @@ test("the options and the configuration are the CLI's", () => {
     minHeight: 1,
     titlebar: "standard",
     menuBarApp: true,
+    fastRefresh: false,
     updates: { key: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=" },
     signing: { identity: "Developer ID Application: Jane Doe (ABCDE12345)" },
     native: {

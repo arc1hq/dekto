@@ -14,13 +14,88 @@ import {
   moduleProblem,
   runnerModulesText,
 } from "./native-modules.js";
+import type { Outcome, Reload } from "./refresh-runtime/contract.js";
 
 // The whole of `dekto dev`'s decision making, with no process, file or timer in it.
 // `advance` is a pure function from a state and one input to the next state and a list
 // of outputs; `dev.ts` turns the outside world into inputs and carries the outputs out.
+//
+// With Fast Refresh (docs/decisions/HOT-1.md) a good build can go to the running app as a patch
+// that keeps its state. That is one exchange at a time:
+//
+//   the patch  →  `refreshed`, and its result says that it counts
+//   SETTLE_SCRIPT, until it answers `settled`  →  "Refreshed …"
+//
+// `refreshed` alone is no success. The engine says it when the script and its microtasks are
+// done, and an error that React could not give to a boundary is thrown by a task of its own
+// after that. The settle script queues a task and says when that one has run. Tasks of that kind
+// run in the order they were queued, so by then every one the patch queued has run too, and its
+// exception is on a line before the answer. Two things can still come later: what the new code
+// puts off further, with a timer say, and the `stopped` of a batch that the window refuses, for
+// which JavaScript never waits. Either is shown as any failure is, under the line that was
+// printed. Whatever else becomes of a patch, and no answer in time, is a full load that names
+// the reason, or the error path if the session failed.
+
+/** How long a refresh may take from its patch to the last answer of the settle script. */
+export const REFRESH_PATIENCE_MILLISECONDS = 2_000;
+
+/**
+ * How much text of patches one session takes, since React keeps the components of each. The
+ * next patch is a full load instead.
+ */
+export const REFRESH_BUDGET_BYTES = 64 * 1024 * 1024;
+
+const SETTLED = "settled";
+const SETTLING = "settling";
+
+/**
+ * The refresh script that says whether the tasks queued before its first run have run. A
+ * session is asked again only after it said `settled`, so the global is of one refresh.
+ */
+export const SETTLE_SCRIPT = `(() => {
+  const scope = globalThis;
+  const known = scope.__dektoSettling;
+  if (known === undefined) {
+    const settling = (scope.__dektoSettling = { done: false });
+    setImmediate(() => {
+      settling.done = true;
+    });
+  } else if (known.done) {
+    scope.__dektoSettling = undefined;
+    return "${SETTLED}";
+  }
+  return "${SETTLING}";
+})();
+`;
 
 /** A signal that asks the command to end. */
 export type EndSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
+
+/** A script that brings an app to a build without a new session. */
+export interface Patch {
+  /** Absolute path of the written script. */
+  readonly bundle: string;
+  /** The number of the build whose full script the app must have been loaded with. */
+  readonly base: number;
+  /** The size of the script. */
+  readonly bytes: number;
+  /** Absolute path of a file that holds {@link SETTLE_SCRIPT}. */
+  readonly settle: string;
+}
+
+/**
+ * What Fast Refresh made of a build. Unless it is unavailable, the bundle of the build is the
+ * full script that later patches can name as their base.
+ */
+export type BuildRefresh =
+  | Patch
+  /**
+   * There is no patch. The reason is a sentence without its full stop, or `null` if there was
+   * nothing to compare the build with.
+   */
+  | { readonly reload: string | null }
+  /** The app, or this installation, cannot refresh at all, for a reason of the same form. */
+  | { readonly unavailable: string };
 
 /** Something that happened. Builds are numbered in the order they started. */
 export type SessionInput =
@@ -34,6 +109,8 @@ export type SessionInput =
       readonly assets: string | null;
       readonly milliseconds: number;
       readonly warnings: readonly MappedError[];
+      /** Absent without Fast Refresh: every save is a load. */
+      readonly refresh?: BuildRefresh;
     }
   | {
       readonly type: "build_failed";
@@ -62,6 +139,8 @@ export type SessionInput =
     }
   | { readonly type: "key"; readonly key: string }
   | { readonly type: "signal"; readonly signal: EndSignal }
+  /** The time of `start_refresh_timer` is over. It may come after the refresh has ended. */
+  | { readonly type: "refresh_expired"; readonly refresh: number }
   /** The runner did not exit soon after `stop_runner`. */
   | { readonly type: "grace_expired" };
 
@@ -94,8 +173,16 @@ export type SessionOutput =
       readonly screen: number;
       readonly problem: Problem;
     }
-  /** The runner will not read the bundle file again. */
+  /** The runner will not read the bundle file again, or the patch does not run. */
   | { readonly type: "remove"; readonly bundle: string }
+  /** The app runs with the code of this patch from now on (`BundleFiles.patchCounts`). */
+  | { readonly type: "patch_counts"; readonly bundle: string }
+  /** Report `refresh_expired` after this time. It takes the place of the timer before. */
+  | {
+      readonly type: "start_refresh_timer";
+      readonly refresh: number;
+      readonly milliseconds: number;
+    }
   /** Close the runner's stdin and report `grace_expired` if it stays alive. */
   | { readonly type: "stop_runner" }
   | { readonly type: "kill_runner" }
@@ -120,12 +207,40 @@ export type Problem =
 interface Target {
   readonly kind: "app" | "screen";
   readonly bundle: string;
+  /** The number of its build, if it is a full script that patches can have as their base. */
+  readonly base?: number;
+}
+
+/** A bundle that still has to be sent, and what Fast Refresh made of its build. */
+interface Wanted extends Target {
+  readonly refresh?: BuildRefresh;
 }
 
 /** A bundle sent to the runner under a session number. */
 interface Load extends Target {
   readonly session: number;
+  /** Why the app was not refreshed instead, if there is something to say. */
+  readonly reason?: string;
 }
+
+/** The refresh of the running session that has not ended. */
+interface Refreshing {
+  readonly session: number;
+  /** The number of its patch, which its timer has too. */
+  readonly refresh: number;
+  readonly patch: string;
+  readonly settle: string;
+  /**
+   * The number of the script that has no answer: the patch, or a settle script after it. `null`
+   * once the session has failed and only the line that says why is to come.
+   */
+  readonly asked: number | null;
+  /** What the patch did, once it counts. */
+  readonly done: Refreshed | null;
+}
+
+/** The registry's answer to a patch that counts. */
+type Refreshed = Extract<Outcome, { readonly refreshed: unknown }>;
 
 /** Where one `dekto dev` run stands. */
 export interface SessionState {
@@ -146,10 +261,23 @@ export interface SessionState {
   /** Whether the newest finished build failed. */
   readonly failing: boolean;
   /** The bundle of the newest build that succeeded. */
-  readonly newest: string | null;
+  readonly newest: Target | null;
   readonly assets: string | null;
   /** The bundle that still has to be sent. */
-  readonly wanted: Target | null;
+  readonly wanted: Wanted | null;
+  /** Whether the runner takes `refresh` lines. */
+  readonly takesRefreshes: boolean;
+  /** Why the newest build that was sent could not refresh at all, which was said. */
+  readonly unavailable: string | null;
+  readonly refreshing: Refreshing | null;
+  /** The number of the newest `refresh` line. */
+  readonly lastRefresh: number;
+  /** How much text of patches a session got. */
+  readonly patched: { readonly session: number; readonly bytes: number };
+  /** The newest session in which a refresh went wrong. It is not trusted with another. */
+  readonly spent: number;
+  /** The newest session whose script has completed. */
+  readonly loaded: number;
   /** The number of the newest error screen that was asked for. */
   readonly newestScreen: number;
   /** The error screen that is being built, unless it is no longer of use. */
@@ -197,6 +325,13 @@ export function initialState(options: {
     newest: null,
     assets: null,
     wanted: null,
+    takesRefreshes: false,
+    unavailable: null,
+    refreshing: null,
+    lastRefresh: 0,
+    patched: { session: 0, bytes: 0 },
+    spent: 0,
+    loaded: 0,
     newestScreen: 0,
     screen: null,
     screenless: false,
@@ -248,6 +383,8 @@ export function advance(state: SessionState, input: SessionInput): Step {
       return key(state, input.key);
     case "signal":
       return close(state, 128 + constants.signals[input.signal]);
+    case "refresh_expired":
+      return refreshExpired(state, input.refresh);
     case "grace_expired":
       return state.closing === null
         ? only(state)
@@ -264,17 +401,30 @@ function buildSucceeded(
   state: SessionState,
   input: Extract<SessionInput, { type: "build_succeeded" }>,
 ): Step {
+  const { build, bundle, assets, refresh } = input;
   // A newer build has started, or the command is ending: nobody will load this bundle.
-  if (input.build < state.newestBuild || state.closing !== null)
-    return only(state, { type: "remove", bundle: input.bundle });
+  if (build < state.newestBuild || state.closing !== null)
+    return only(
+      state,
+      ...[patchOf(input), bundle].flatMap((path) =>
+        path === null ? [] : [{ type: "remove", bundle: path } as const],
+      ),
+    );
+  const newest: Target = {
+    kind: "app",
+    bundle,
+    ...(refresh === undefined || "unavailable" in refresh
+      ? {}
+      : { base: build }),
+  };
   return flush(
     state,
     {
       ...state,
       failing: false,
-      newest: input.bundle,
-      assets: input.assets,
-      wanted: { kind: "app", bundle: input.bundle },
+      newest,
+      assets,
+      wanted: { ...newest, ...(refresh === undefined ? {} : { refresh }) },
       screen: null,
     },
     print(`Built ${state.entry} in ${Math.round(input.milliseconds)} ms.`),
@@ -290,13 +440,43 @@ function buildFailed(
     return only(state);
   const errors = input.errors.filter(({ kind }) => kind !== "warning");
   const failing = { ...state, failing: true };
+  const staysUp = canRefresh(state) && !hasScreenAhead(state);
   const outputs = [
     ...input.errors.map(show),
-    printError("The build failed. Waiting for a fix."),
+    printError(
+      staysUp
+        ? "The build failed. The app keeps running; waiting for a fix."
+        : "The build failed. Waiting for a fix.",
+    ),
   ];
-  return errors.length === 0
+  return errors.length === 0 || staysUp
     ? only(failing, ...outputs)
     : askForScreen(state, failing, { type: "build", errors }, ...outputs);
+}
+
+/** Whether a fix can reach the running app as a patch, so that its state is worth keeping. */
+function canRefresh(state: SessionState): boolean {
+  const { running } = state;
+  return (
+    state.takesRefreshes &&
+    running?.kind === "app" &&
+    running.base !== undefined &&
+    running.session === state.loaded &&
+    running.session !== state.spent &&
+    !hasFailed(state) &&
+    state.refreshing?.asked !== null &&
+    state.unanswered.length === 0
+  );
+}
+
+/** Whether the app that runs gives its place to an error screen. */
+function hasScreenAhead({ screen, wanted }: SessionState): boolean {
+  return screen !== null || wanted?.kind === "screen";
+}
+
+/** Whether the app that runs failed. */
+function hasFailed({ running, failure }: SessionState): boolean {
+  return running !== null && failure?.line.session === running.session;
 }
 
 /** Has the error screen that shows `problem` built, in place of any that waits. */
@@ -358,14 +538,13 @@ function screenFailed(
 
 function runnerLine(state: SessionState, text: string): Step {
   const line = parseRunnerLine(text);
-  // No refresh is asked for yet, so an answer to one is as unexpected as free text. It must not
-  // settle the load of the session it names either.
-  if (
-    line === null ||
-    line.type === "refreshed" ||
-    line.type === "refresh_failed"
-  )
-    return only(state, print(text));
+  if (line === null) return only(state, print(text));
+  // It does not settle the load of the session it names.
+  if (line.type === "refreshed" || line.type === "refresh_failed")
+    return line.refresh > state.lastRefresh
+      ? // Nobody asked for it, as for free text.
+        only(state, print(text))
+      : refreshAnswered(state, line);
   if (line.type === "hello") return hello(state, line);
   if (state.runner === "starting" && state.closing === null)
     return close(
@@ -437,7 +616,7 @@ function hello(
   if (state.runner !== "starting") return only(state);
   const modules = runnerModulesText(line.modules);
   return only(
-    { ...state, runner: "greeted" },
+    { ...state, runner: "greeted", takesRefreshes: line.takesRefreshes },
     ...(modules === null ? [] : [print(modules)]),
   );
 }
@@ -497,19 +676,28 @@ function loadOf(state: SessionState, session: number): Load | null {
 
 function sessionLoaded(
   before: SessionState,
-  state: SessionState,
+  answered: SessionState,
   session: number,
 ): Step {
+  const state =
+    answered.running?.session === session
+      ? { ...answered, loaded: session }
+      : answered;
   // A script that throws has completed too.
   if (
     kindOf(state, session) === "screen" ||
     state.failure?.line.session === session
   )
     return flush(before, state);
+  const reason = loadOf(state, session)?.reason;
   return flush(
     before,
     { ...state, loadedOnce: true },
-    print(`${state.loadedOnce ? "Reloaded" : "Loaded"} ${state.entry}.`),
+    print(
+      state.loadedOnce
+        ? `Reloaded ${state.entry}${reason === undefined ? "" : `: ${reason}`}.`
+        : `Loaded ${state.entry}.`,
+    ),
     ...(state.loadedOnce || state.newestScreen > 0
       ? []
       : [{ type: "prepare_screen" } as const]),
@@ -536,11 +724,230 @@ function sessionFailed(
   const isFirst =
     state.running?.session === session &&
     state.failure?.line.session !== session;
+  // A refresh that failed may have waited for this line.
+  const refreshing =
+    state.refreshing?.asked === null && state.refreshing.session === session
+      ? null
+      : state.refreshing;
   return flush(
     before,
-    isFirst ? { ...state, failure: { line, bundle, screened: false } } : state,
+    isFirst
+      ? { ...state, refreshing, failure: { line, bundle, screened: false } }
+      : state,
     { type: "show_failure", line, bundle },
   );
+}
+
+/** Goes on with a refresh, or ends it, once the script it waits for has its answer. */
+function refreshAnswered(
+  state: SessionState,
+  line: Extract<RunnerLine, { readonly type: "refreshed" | "refresh_failed" }>,
+): Step {
+  const { refreshing } = state;
+  // A load took over, or the command is ending. Whether the patch counts does not matter then:
+  // its files go with those of the script it was for.
+  if (refreshing?.asked !== line.refresh) return only(state);
+  return refreshing.done === null
+    ? patchAnswered(state, refreshing, line)
+    : settleAnswered(state, refreshing, refreshing.done, line);
+}
+
+function patchAnswered(
+  state: SessionState,
+  refreshing: Refreshing,
+  line: Extract<RunnerLine, { readonly type: "refreshed" | "refresh_failed" }>,
+): Step {
+  const { patch } = refreshing;
+  const removed = { type: "remove", bundle: patch } as const;
+  if (line.type === "refresh_failed")
+    return saysFailed(line)
+      ? sessionHasFailed(state, refreshing, removed)
+      : refreshWentWrong(
+          state,
+          refreshing,
+          `the refresh did not run (${shown(line.message, line.truncated)})`,
+          removed,
+        );
+  const outcome = outcomeOf(line.result);
+  // Nothing tells whether it counts, so its file stays until that of its base goes.
+  if (outcome === null)
+    return refreshWentWrong(
+      state,
+      refreshing,
+      "the answer to the refresh could not be read",
+    );
+  if ("reload" in outcome)
+    return refreshWentWrong(
+      state,
+      refreshing,
+      `${outcome.module} ${outcome.reload}`,
+      removed,
+    );
+  const counts = { type: "patch_counts", bundle: patch } as const;
+  // A rejection came first. It does not end the session, but its error screen does.
+  return hasFailed(state)
+    ? flush(state, { ...state, refreshing: null }, counts)
+    : settle(state, { ...refreshing, done: outcome }, counts);
+}
+
+function settleAnswered(
+  state: SessionState,
+  refreshing: Refreshing,
+  done: Refreshed,
+  line: Extract<RunnerLine, { readonly type: "refreshed" | "refresh_failed" }>,
+): Step {
+  if (hasFailed(state) || saysFailed(line))
+    return sessionHasFailed(state, refreshing);
+  if (line.type === "refreshed" && line.result === SETTLING)
+    return settle(state, refreshing);
+  if (line.type === "refreshed" && line.result === SETTLED)
+    return flush(
+      state,
+      { ...state, refreshing: null },
+      print(refreshedText(done)),
+    );
+  const why =
+    line.type === "refreshed"
+      ? ""
+      : ` (${shown(line.message, line.truncated)})`;
+  return refreshWentWrong(
+    state,
+    refreshing,
+    `nothing says whether the refresh worked${why}`,
+  );
+}
+
+/** Whether the session of a refresh failed or stopped, for which it has a line of its own. */
+function saysFailed(
+  line: Extract<RunnerLine, { readonly type: "refreshed" | "refresh_failed" }>,
+): boolean {
+  return (
+    line.type === "refresh_failed" &&
+    (line.reason === "failed" || line.reason === "stopped")
+  );
+}
+
+/**
+ * Goes the way of any failure once the line that says why is here. It can come soon after the
+ * answer, or be missing (docs/dev.md, "Refreshes"), so the timer of the refresh runs on.
+ */
+function sessionHasFailed(
+  state: SessionState,
+  refreshing: Refreshing,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  return flush(
+    state,
+    {
+      ...state,
+      refreshing: hasFailed(state) ? null : { ...refreshing, asked: null },
+    },
+    ...outputs,
+  );
+}
+
+/** Asks the running session whether what the patch queued has run. */
+function settle(
+  state: SessionState,
+  refreshing: Refreshing,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  return sendRefresh(
+    state,
+    state,
+    { ...refreshing, asked: state.lastRefresh + 1 },
+    refreshing.settle,
+    ...outputs,
+  );
+}
+
+function refreshExpired(state: SessionState, refresh: number): Step {
+  const { refreshing } = state;
+  // It ended in time, or a load took over.
+  if (refreshing?.refresh !== refresh) return only(state);
+  const seconds = REFRESH_PATIENCE_MILLISECONDS / 1000;
+  return reloadInstead(
+    state,
+    refreshing,
+    refreshing.asked === null
+      ? "it had failed"
+      : `it did not answer within ${seconds} seconds`,
+  );
+}
+
+/** Ends the refresh without success: the error path if the session failed, else a full load. */
+function refreshWentWrong(
+  state: SessionState,
+  refreshing: Refreshing,
+  reason: string,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  return hasFailed(state)
+    ? flush(state, { ...state, refreshing: null }, ...outputs)
+    : reloadInstead(state, refreshing, reason, ...outputs);
+}
+
+/** Ends the refresh and loads the newest build whole. There is one: the patch came with it. */
+function reloadInstead(
+  state: SessionState,
+  { session }: Refreshing,
+  reason: string,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  const { newest } = state;
+  return flush(
+    state,
+    {
+      ...state,
+      refreshing: null,
+      spent: session,
+      wanted: newest && { ...newest, refresh: { reload: reason } },
+    },
+    ...outputs,
+  );
+}
+
+/** What the registry answered, or `null` if it is cut or not what a patch can give. */
+function outcomeOf(result: string | null): Refreshed | Reload | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(result ?? "");
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const members: Partial<Record<string, unknown>> = { ...value };
+  const { refreshed, changed, reload, module } = members;
+  if (typeof reload === "string" && typeof module === "string")
+    return { reload, module };
+  return Array.isArray(refreshed) &&
+    refreshed.every((key) => typeof key === "string") &&
+    typeof changed === "number" &&
+    Number.isInteger(changed) &&
+    changed >= 0 &&
+    changed <= refreshed.length
+    ? { refreshed, changed }
+    : null;
+}
+
+/** How many changed modules a line names. */
+const NAMED_MODULES = 3;
+
+function refreshedText({ refreshed, changed }: Refreshed): string {
+  if (changed === 0) return "Nothing to refresh: the app runs this code.";
+  const names = refreshed.slice(0, Math.min(changed, NAMED_MODULES));
+  const more = changed - names.length;
+  const users = refreshed.length - changed;
+  const modules = (count: number) => `module${count === 1 ? "" : "s"}`;
+  const all = [
+    ...names,
+    ...(more === 0 ? [] : [`${more} more ${modules(more)}`]),
+  ];
+  const last = all.pop();
+  const edited = all.length === 0 ? last : `${all.join(", ")} and ${last}`;
+  if (users === 0) return `Refreshed ${edited}.`;
+  const use = `use${users === 1 ? "s" : ""} ${changed === 1 ? "it" : "them"}`;
+  return `Refreshed ${edited}${all.length === 0 ? "" : ","} and ${users} ${modules(users)} that ${use}.`;
 }
 
 /** The first line of what `line` says. */
@@ -592,8 +999,13 @@ function reload(state: SessionState): Step {
   // A person asked, so a load the runner has not answered does not hold this one back.
   return send(
     state,
-    { ...state, screen: null },
-    { kind: "app", bundle: state.newest },
+    {
+      ...state,
+      screen: null,
+      refreshing: null,
+      spent: state.refreshing?.session ?? state.spent,
+    },
+    state.newest,
     ...(state.failing
       ? [print("The build is failing; reloading the last working version.")]
       : []),
@@ -608,7 +1020,7 @@ function close(
 ): Step {
   return state.closing === null
     ? only(
-        { ...state, closing: code },
+        { ...state, closing: code, refreshing: null },
         ...outputs,
         { type: "send", command: { type: "quit" } },
         { type: "stop_runner" },
@@ -617,9 +1029,9 @@ function close(
 }
 
 /**
- * Sends the bundle that is wanted if the runner accepts loads and has answered the last one,
- * so saves that arrive meanwhile become one load. With nothing on the way to the window, has
- * an error screen built for the failure of the session that runs there.
+ * Sends the bundle that is wanted, or the patch to it, if the runner accepts loads and has
+ * answered the last one, so saves that arrive meanwhile become one. With nothing on the way to
+ * the window, has an error screen built for the failure of the session that runs there.
  */
 function flush(
   before: SessionState,
@@ -630,8 +1042,10 @@ function flush(
   const isIdle =
     state.runner === "ready" &&
     state.unanswered.length === 0 &&
+    state.refreshing === null &&
     state.closing === null;
-  if (isIdle && wanted !== null) return send(before, state, wanted, ...outputs);
+  if (isIdle && wanted !== null)
+    return deliver(before, state, wanted, ...outputs);
   if (
     isIdle &&
     state.screen === null &&
@@ -648,17 +1062,159 @@ function flush(
   return only(state, ...outputs, ...removals(before, state));
 }
 
+/** Sends the patch to `wanted` if the running session can take it, else `wanted` itself. */
+function deliver(
+  before: SessionState,
+  state: SessionState,
+  wanted: Wanted,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  const { refresh } = wanted;
+  if (refresh === undefined) return send(before, state, wanted, ...outputs);
+  if ("unavailable" in refresh)
+    return sendUnavailable(
+      before,
+      state,
+      wanted,
+      refresh.unavailable,
+      ...outputs,
+    );
+  if (!state.takesRefreshes)
+    return sendUnavailable(
+      before,
+      state,
+      wanted,
+      `the runner ${state.runnerPath} takes no refreshes`,
+      ...outputs,
+    );
+  const able = { ...state, unavailable: null };
+  const way = wayTo(able, refresh);
+  return "patch" in way
+    ? sendPatch(before, able, way, ...outputs)
+    : send(
+        before,
+        able,
+        {
+          ...wanted,
+          ...(way.reload === null ? {} : { reason: way.reload }),
+        },
+        ...outputs,
+      );
+}
+
+/** Sends `wanted` and says, unless that was the last thing said of it, why no save refreshes. */
+function sendUnavailable(
+  before: SessionState,
+  state: SessionState,
+  wanted: Wanted,
+  unavailable: string,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  return send(
+    before,
+    { ...state, unavailable },
+    wanted,
+    ...outputs,
+    ...(unavailable === state.unavailable
+      ? []
+      : [
+          print(
+            `Fast Refresh is off, so every save reloads the app: ${unavailable}.`,
+          ),
+        ]),
+  );
+}
+
+/** How the running session gets to a build. */
+type Way =
+  | {
+      readonly patch: Patch;
+      readonly session: number;
+      /** How much text of patches the session has had with this one. */
+      readonly bytes: number;
+    }
+  /** It is replaced, for this reason. */
+  | { readonly reload: string | null };
+
+function wayTo(
+  state: SessionState,
+  refresh: Exclude<BuildRefresh, { readonly unavailable: string }>,
+): Way {
+  const { running, patched } = state;
+  if (running === null) return { reload: null };
+  if (running.kind === "screen") return { reload: "it was not running" };
+  if (hasFailed(state)) return { reload: "it had failed" };
+  if ("reload" in refresh && refresh.reload !== null) return refresh;
+  const { session, base } = running;
+  if (session !== state.loaded) return { reload: "it was still starting" };
+  if (!canRefresh(state))
+    return { reload: "what was running could not be refreshed" };
+  if ("reload" in refresh || refresh.base !== base)
+    return { reload: "it was loaded again during the build" };
+  const bytes =
+    refresh.bytes + (patched.session === session ? patched.bytes : 0);
+  return bytes > REFRESH_BUDGET_BYTES
+    ? { reload: "after many refreshes, to free memory" }
+    : { patch: refresh, session, bytes };
+}
+
+function sendPatch(
+  before: SessionState,
+  state: SessionState,
+  { patch, session, bytes }: Extract<Way, { readonly patch: Patch }>,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  const { bundle, settle } = patch;
+  const refresh = state.lastRefresh + 1;
+  return sendRefresh(
+    before,
+    { ...state, wanted: null, patched: { session, bytes } },
+    { session, refresh, patch: bundle, settle, asked: refresh, done: null },
+    bundle,
+    ...outputs,
+    {
+      type: "start_refresh_timer",
+      refresh,
+      milliseconds: REFRESH_PATIENCE_MILLISECONDS,
+    },
+  );
+}
+
+/** Sends `bundle`, the script `refreshing` waits for from now on, to its session. */
+function sendRefresh(
+  before: SessionState,
+  state: SessionState,
+  refreshing: Refreshing & { readonly asked: number },
+  bundle: string,
+  ...outputs: readonly SessionOutput[]
+): Step {
+  const { session, asked: refresh } = refreshing;
+  const after = { ...state, refreshing, lastRefresh: refresh };
+  return only(
+    after,
+    ...outputs,
+    { type: "send", command: { type: "refresh", session, refresh, bundle } },
+    ...removals(before, after),
+  );
+}
+
 /** Sends `target` under the next session number. */
 function send(
   before: SessionState,
   state: SessionState,
-  target: Target,
+  target: Target & Pick<Load, "reason">,
   ...outputs: readonly SessionOutput[]
 ): Step {
-  const { kind, bundle } = target;
+  const { kind, bundle, base, reason } = target;
   const { assets } = state;
   const session = state.lastSession + 1;
-  const load: Load = { session, kind, bundle };
+  const load: Load = {
+    session,
+    kind,
+    bundle,
+    ...(base === undefined ? {} : { base }),
+    ...(reason === undefined ? {} : { reason }),
+  };
   const after: SessionState = {
     ...state,
     wanted: null,
@@ -678,23 +1234,40 @@ function send(
         ...(kind === "screen" || assets === null ? {} : { assets }),
       },
     },
-    ...removals(before, after),
+    ...removals(before, after, state.wanted),
   );
 }
 
-/** The bundles `before` needed and `after` does not. */
-function removals(before: SessionState, after: SessionState): SessionOutput[] {
+/**
+ * The bundles `before` needed and `after` does not, and the patches that waited, that of
+ * `passed` included, if they were not sent. One that was sent is not among them: if it counts,
+ * the app runs its code.
+ */
+function removals(
+  before: SessionState,
+  after: SessionState,
+  passed: Wanted | null = null,
+): SessionOutput[] {
   const kept = needed(after);
-  return [...needed(before)]
-    .filter((bundle) => !kept.has(bundle))
-    .map((bundle) => ({ type: "remove", bundle }));
+  const inUse = [patchOf(after.wanted), after.refreshing?.patch];
+  const waited = new Set([patchOf(before.wanted), patchOf(passed)]);
+  return [
+    ...[...waited].filter((patch) => patch !== null && !inUse.includes(patch)),
+    ...[...needed(before)].filter((bundle) => !kept.has(bundle)),
+  ].flatMap((bundle) => (bundle === null ? [] : [{ type: "remove", bundle }]));
+}
+
+/** The path of the patch that came with a build, if one did. */
+function patchOf(build: Pick<Wanted, "refresh"> | null): string | null {
+  const refresh = build?.refresh;
+  return refresh !== undefined && "bundle" in refresh ? refresh.bundle : null;
 }
 
 /** Bundles the runner may still read, or whose source map a report may still need. */
 function needed(state: SessionState): Set<string> {
   const bundles = new Set(state.unanswered.map((load) => load.bundle));
   for (const bundle of [
-    state.newest,
+    state.newest?.bundle,
     state.wanted?.bundle,
     state.running?.bundle,
     state.previous?.bundle,

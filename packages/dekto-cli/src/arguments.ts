@@ -33,10 +33,12 @@ Options
   --min-height <points> shortest the window can be made
   --titlebar <style>    standard, transparent or transparent:<points>
   --runner <path>       runner binary (also DEKTO_RUNNER)
+  --no-fast-refresh     load the app again on every save, never refresh it
   --help                print this text
 
 Defaults for entry, title, width, height, minWidth, minHeight and titlebar
-come from the "dekto" object in the app's package.json. An app whose
+come from the "dekto" object in the app's package.json, where
+"fastRefresh": false does the same as --no-fast-refresh. An app whose
 "dekto".menuBarApp is true runs from the menu bar only, as it does once
 packaged; there is no option for it.
 
@@ -208,6 +210,8 @@ export interface DevFlags {
   readonly "min-height"?: string;
   readonly titlebar?: string;
   readonly runner?: string;
+  /** `--no-fast-refresh`: load the app again on every save. */
+  readonly "no-fast-refresh"?: true;
 }
 
 /** The arguments of `dekto build`. */
@@ -285,6 +289,7 @@ const COMMANDS = {
       "min-height": { type: "string" },
       titlebar: { type: "string" },
       runner: { type: "string" },
+      "no-fast-refresh": { type: "boolean" },
     },
   },
   build: {
@@ -358,7 +363,13 @@ export function parseCommand(argv: readonly string[]): Command {
       const entry = optionalPositional(positionals);
       return {
         type: "dev",
-        flags: { ...flags, ...(entry === undefined ? {} : { entry }) },
+        flags: {
+          ...flags,
+          ...(entry === undefined ? {} : { entry }),
+          ...(values["no-fast-refresh"] === true
+            ? { "no-fast-refresh": true }
+            : {}),
+        },
       };
     }
     case "build": {
