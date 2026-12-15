@@ -188,6 +188,7 @@ const TYPES = [
   "TypedNativeModule",
   "UpdateCheck",
   "UpdateStatus",
+  "ViewHandle",
   "ViewProps",
   "ViewStyle",
   "WindowProps",

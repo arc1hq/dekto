@@ -22,7 +22,7 @@ export interface FocusProps<Style extends ViewStyle | TextStyle> {
   focusStyle?: StyleInput<Style>;
 }
 
-/** What a ref on a View, Text, Image, TextInput or Pressable holds. */
+/** What a ref on a View, Text, Image, TextInput, Pressable or focusable control holds. */
 export interface ViewHandle {
   /**
    * Asks native to focus this element, with the commit the call starts or joins: a state
@@ -42,6 +42,7 @@ export interface ViewHandle {
 
 /** Programmatic focus of an element that can take it. */
 export interface FocusTargetProps {
+  /** Holds a handle on the element that takes this component's focus while it is mounted. */
   ref?: Ref<ViewHandle>;
   /**
    * Focuses the element when it mounts, in place of the first focusable one of a Modal,

@@ -9,7 +9,7 @@ import {
   View,
   type ViewProps,
 } from "./components.js";
-import type { FocusProps } from "./focus-props.js";
+import type { FocusProps, FocusTargetProps } from "./focus-props.js";
 import {
   parseColor,
   type StyleInput,
@@ -20,10 +20,11 @@ import {
 
 /** Props shared by Checkbox and Switch. */
 interface ToggleProps
-  extends Pick<
-    AccessibilityProps,
-    "accessibilityLabel" | "aria-label" | "accessibilityHint"
-  > {
+  extends Pick<FocusTargetProps, "ref">,
+    Pick<
+      AccessibilityProps,
+      "accessibilityLabel" | "aria-label" | "accessibilityHint"
+    > {
   /**
    * Removes press and Tab focus and declares the disabled state. The control draws
    * AppKit's disabled face and its children are faded, so unset label text takes
@@ -249,6 +250,7 @@ export function toggle(
     row.onPress = press;
     row.focusStyle = { borderColor: ring };
   }
+  if (props.ref !== undefined) row.ref = props.ref;
   if (props.accessibilityLabel !== undefined)
     row.accessibilityLabel = props.accessibilityLabel;
   if (props["aria-label"] !== undefined)
@@ -416,7 +418,10 @@ export function ActivityIndicator(props: ActivityIndicatorProps): ReactNode {
 }
 
 /** Shared native range control options. */
-interface SliderOptions extends FocusProps<ViewStyle>, AccessibilityProps {
+interface SliderOptions
+  extends FocusProps<ViewStyle>,
+    Pick<FocusTargetProps, "ref">,
+    AccessibilityProps {
   /** Lower bound, default 0. */
   minimumValue?: number;
   /** Upper bound, default 1. */
@@ -557,7 +562,10 @@ export function Slider(props: SliderProps): ReactNode {
 }
 
 /** Options of the native arrows-only Stepper. */
-interface StepperOptions extends FocusProps<ViewStyle>, AccessibilityProps {
+interface StepperOptions
+  extends FocusProps<ViewStyle>,
+    Pick<FocusTargetProps, "ref">,
+    AccessibilityProps {
   /** Lower bound, default 0. */
   minimumValue?: number;
   /** Upper bound, default 59 (the AppKit default); at least minimumValue. */
@@ -751,10 +759,11 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
 
 /** A labelled desktop button with native hover, press and keyboard focus styling. */
 export interface ButtonProps
-  extends Pick<
-    AccessibilityProps,
-    "accessibilityLabel" | "aria-label" | "accessibilityHint" | "tooltip"
-  > {
+  extends Pick<FocusTargetProps, "ref">,
+    Pick<
+      AccessibilityProps,
+      "accessibilityLabel" | "aria-label" | "accessibilityHint" | "tooltip"
+    > {
   /** Visible text and the default accessible name. */
   title: string;
   /** Called by native pointer, keyboard or assistive activation. */
@@ -822,6 +831,7 @@ export function Button(props: ButtonProps): ReactNode {
     };
     button.focusStyle = { borderColor: AppKitColor.FOCUS_RING };
   }
+  if (props.ref !== undefined) button.ref = props.ref;
   if (props["aria-label"] !== undefined)
     button["aria-label"] = props["aria-label"];
   if (props.accessibilityHint !== undefined)

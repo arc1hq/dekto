@@ -26,7 +26,8 @@ icon's types, `StatusItemProps`, `StatusItemIcon`, `StatusMenuItem` and
 `OpenOptions`, `SaveOptions` and `SaveTarget` sit beside `Dialogs` and `useDialogs`
 ([Open and save dialogs](#open-and-save-dialogs)), and `FileHandle`, `PickedFile` and
 `FileListing` beside `Files` ([Files](#files)); `Dialogs` is also the type of
-`useDialogs()`'s result.
+`useDialogs()`'s result. `ViewHandle` is what a `ref` on a host component or on a control
+that takes focus holds ([Refs and layout](refs-and-layout.md#focus)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package

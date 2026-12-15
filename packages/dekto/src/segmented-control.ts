@@ -1,8 +1,14 @@
-import { createElement, type ReactNode } from "react";
+import {
+  createElement,
+  type ReactNode,
+  useImperativeHandle,
+  useState,
+} from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { type PressableProps, View } from "./components.js";
+import type { FocusTargetProps, ViewHandle } from "./focus-props.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -32,6 +38,12 @@ export interface SegmentedControlProps
     AccessibilityProps,
     "accessibilityLabel" | "aria-label" | "accessibilityHint"
   > {
+  /**
+   * Holds one handle on the whole control. `focus()` goes to the segment that has focus,
+   * else to the one Tab enters on: the selected segment, or the first enabled one when that
+   * is disabled or there is none. `blur()` and `isFocused()` cover every segment.
+   */
+  ref?: FocusTargetProps["ref"];
   values: readonly (string | SegmentedControlSegment)[];
   selectedIndex?: number;
   onChange?: (event: SegmentedControlChangeEvent) => void;
@@ -149,9 +161,31 @@ const styles = StyleSheet.create({
   darkSeparator: { backgroundColor: AppKitColor.SEPARATOR_DARK },
 });
 
+/**
+ * What an app's ref on one SegmentedControl acts on. The track takes no focus, only its
+ * segments do, and the one Tab enters on changes with the selection. So the ref holds one
+ * handle for the control's whole life, which finds the segment at each call.
+ */
+function segmentFocus() {
+  const segments: (ViewHandle | null)[] = [];
+  const focused = () => segments.find((segment) => segment?.isFocused());
+  const handle: ViewHandle = {
+    focus: () => (focused() ?? segments[focus.entry])?.focus(),
+    // All of them: one that took focus just now may not have reported it yet.
+    blur() {
+      for (const segment of segments) segment?.blur();
+    },
+    isFocused: () => focused() !== undefined,
+  };
+  const focus = { handle, segments, entry: 0 };
+  return focus;
+}
+
 /** Declares radio or tab semantics without keeping a second copy of app selection. */
 export function SegmentedControl(props: SegmentedControlProps): ReactNode {
   const dark = useColorScheme() === "dark";
+  const [focus] = useState(segmentFocus);
+  useImperativeHandle(props.ref, () => focus.handle, [focus]);
   if (!Array.isArray(props.values) || props.values.length === 0)
     throw new TypeError("SegmentedControl values must be a nonempty array");
   const segments: SegmentedControlSegment[] = [];
@@ -199,6 +233,13 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
       "SegmentedControl selectionFollowsFocus must be a boolean",
     );
   const tint = props.tintColor ?? AppKitColor.ACCENT;
+  const canFocus = (segment: SegmentedControlSegment | undefined) =>
+    segment !== undefined &&
+    props.enabled !== false &&
+    segment.enabled !== false;
+  const entry = canFocus(segments[selected])
+    ? selected
+    : Math.max(0, segments.findIndex(canFocus));
   return createElement(
     View,
     {
@@ -226,7 +267,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
     },
     segments.map((segment, index) => {
       const active = selected === index;
-      const enabled = props.enabled !== false && segment.enabled !== false;
+      const enabled = canFocus(segment);
       const row: PressableProps = {
         accessibilityRole: role === "tablist" ? "tab" : "radio",
         accessibilityLabel: segment.accessibilityLabel ?? segment.label,
@@ -257,6 +298,12 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           !enabled && styles.disabled,
         ],
       };
+      if (props.ref)
+        row.ref = (handle) => {
+          focus.segments[index] = handle;
+          // A new function each render, so every commit of the control sets this again.
+          focus.entry = entry;
+        };
       if (enabled) {
         row.focusStyle = { borderColor: tint };
         row.onPress = () => {

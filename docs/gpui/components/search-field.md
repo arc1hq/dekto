@@ -14,8 +14,8 @@ non-empty text, except while an input method is composing, when it cancels the m
 text instead. A clear calls `onChangeText("")`, then `onClear()`; empty or non-editable
 fields do not clear. The clear button shows while the text is non-empty and the field is
 editable. It is labelled "Clear search", is outside Tab order, and keeps the field's
-focus when pressed. Apps own any debouncing. As for TextInput, there is no imperative
-focus or blur ref API.
+focus when pressed. Apps own any debouncing. `ref` and `autoFocus` act on the TextInput
+([refs](../../refs-and-layout.md#focus)).
 
 ## Frame and bezel
 

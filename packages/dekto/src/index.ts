@@ -83,6 +83,7 @@ export {
   Files,
   type PickedFile,
 } from "./files.js";
+export type { ViewHandle } from "./focus-props.js";
 export type { HostApiErrorCode } from "./host.js";
 export { Linking } from "./linking.js";
 export {

@@ -17,6 +17,7 @@ import {
   TextInput,
   View,
 } from "./components.js";
+import type { FocusTargetProps } from "./focus-props.js";
 import { IndexedList, type PopupList } from "./list.js";
 import { arrayRowSource } from "./list-diff.js";
 import type { ListSelection } from "./list-selection.js";
@@ -34,7 +35,8 @@ import { fieldText } from "./wire-text.js";
 
 /** An editable text field with an optional list of suggestions in a native popup. */
 export interface ComboBoxProps<Item>
-  extends Pick<AccessibilityProps, "accessibilityLabel"> {
+  extends FocusTargetProps,
+    Pick<AccessibilityProps, "accessibilityLabel"> {
   /** What the popup lists, in order; the app filters them. */
   items: readonly Item[];
   /** A stable, unique key per item; defaults to `itemText`. */

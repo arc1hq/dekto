@@ -8,8 +8,30 @@ import {
   View,
   type ViewProps,
 } from "./components.js";
-import type { ViewHandle } from "./focus-props.js";
-import type { ListHandle } from "./list.js";
+import {
+  Button,
+  type ButtonProps,
+  Checkbox,
+  type CheckboxProps,
+  ComboBox,
+  type ComboBoxProps,
+  DatePicker,
+  type DatePickerProps,
+  type ListHandle,
+  Picker,
+  type PickerProps,
+  SearchField,
+  type SearchFieldProps,
+  SegmentedControl,
+  type SegmentedControlProps,
+  Slider,
+  type SliderProps,
+  Stepper,
+  type StepperProps,
+  Switch,
+  type SwitchProps,
+  type ViewHandle,
+} from "./index.js";
 
 // `pnpm -r typecheck` fails if any rejected shape below starts to type-check.
 const ref = createRef<ViewHandle>();
@@ -32,3 +54,47 @@ const namedFocus: ViewProps = { autoFocus: "autofocus" };
 // @ts-expect-error: an Image takes no autoFocus.
 const focusedImage: ImageProps = { source, autoFocus: true };
 void [listRef, namedFocus, focusedImage];
+
+// Every control with one focusable element takes the same ref.
+createElement(Button, { ref, title: "Save" });
+createElement(Checkbox, { ref, value: true });
+createElement(Switch, { ref, value: true });
+createElement(Picker, { ref });
+createElement(SegmentedControl, { ref, values: ["One"] });
+createElement(SearchField, { ref, autoFocus: true });
+createElement(ComboBox<string>, { ref, autoFocus: true, items: ["One"] });
+createElement(Slider, { ref });
+createElement(Stepper, { ref });
+createElement(DatePicker, { ref, calendarOverlay: true });
+// The callback forms are the same type everywhere, so one control stands for the others.
+createElement(SegmentedControl, {
+  ref: (handle) => handle?.focus(),
+  values: ["One"],
+});
+createElement(SegmentedControl, { ref: () => () => {}, values: ["One"] });
+
+const list = createRef<ListHandle>();
+// @ts-expect-error: a Button's ref holds no list handle.
+const buttonRef: ButtonProps = { ref: list, title: "Save" };
+// @ts-expect-error: a Checkbox's ref holds no list handle.
+const checkboxRef: CheckboxProps = { ref: list, value: true };
+// @ts-expect-error: a Switch's ref holds no list handle.
+const switchRef: SwitchProps = { ref: list, value: true };
+// @ts-expect-error: a Picker's ref holds no list handle.
+const pickerRef: PickerProps = { ref: list };
+// @ts-expect-error: a SegmentedControl's ref holds no list handle.
+const segmentsRef: SegmentedControlProps = { ref: list, values: ["One"] };
+// @ts-expect-error: a SearchField's ref holds no list handle.
+const searchRef: SearchFieldProps = { ref: list };
+// @ts-expect-error: a ComboBox's ref holds no list handle.
+const comboBoxRef: ComboBoxProps<string> = { ref: list, items: ["One"] };
+// @ts-expect-error: a Slider's ref holds no list handle.
+const sliderRef: SliderProps = { ref: list };
+// @ts-expect-error: a Stepper's ref holds no list handle.
+const stepperRef: StepperProps = { ref: list };
+// @ts-expect-error: a DatePicker's ref holds no list handle.
+const datePickerRef: DatePickerProps = { ref: list };
+// @ts-expect-error: a Button takes no autoFocus.
+const focusedButton: ButtonProps = { title: "Save", autoFocus: true };
+void [buttonRef, checkboxRef, switchRef, pickerRef, segmentsRef, searchRef];
+void [comboBoxRef, sliderRef, stepperRef, datePickerRef, focusedButton];

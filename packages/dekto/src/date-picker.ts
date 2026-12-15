@@ -8,12 +8,15 @@ import {
   isoToDays,
   LAST_DAY,
 } from "./date-iso.js";
-import type { FocusProps } from "./focus-props.js";
+import type { FocusProps, FocusTargetProps } from "./focus-props.js";
 import type { HostProps } from "./shadow-tree.js";
 import type { StyleInput, TextStyle } from "./style.js";
 
 /** Options of the native date field. */
-interface DatePickerOptions extends FocusProps<TextStyle>, AccessibilityProps {
+interface DatePickerOptions
+  extends FocusProps<TextStyle>,
+    Pick<FocusTargetProps, "ref">,
+    AccessibilityProps {
   /** Called with each native change as `"YYYY-MM-DD"`; never for the app's own value. */
   onChange?: (value: string) => void;
   /** Earliest selectable date, `"YYYY-MM-DD"`; default 0001-01-01. */

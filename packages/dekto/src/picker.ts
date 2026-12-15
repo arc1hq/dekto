@@ -19,6 +19,7 @@ import {
   View,
 } from "./components.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
+import type { FocusTargetProps } from "./focus-props.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
 import type { Chevron } from "./protocol.js";
 import {
@@ -39,10 +40,11 @@ export interface PickerItemProps {
 
 /** A controlled selection rendered as a button and a native Menu popover. */
 export interface PickerProps
-  extends Pick<
-    AccessibilityProps,
-    "accessibilityLabel" | "aria-label" | "accessibilityHint"
-  > {
+  extends Pick<FocusTargetProps, "ref">,
+    Pick<
+      AccessibilityProps,
+      "accessibilityLabel" | "aria-label" | "accessibilityHint"
+    > {
   children?: ReactNode;
   /** The matching item supplies the label and checked state; no match shows the placeholder. */
   selectedValue?: string | number;
@@ -285,6 +287,7 @@ export function Picker(props: PickerProps): ReactNode {
     accessibilityValue: { text },
     accessibilityState: { disabled: !enabled, expanded: open },
   };
+  if (props.ref !== undefined) trigger.ref = props.ref;
   if (label !== undefined) trigger.accessibilityLabel = label;
   if (props.accessibilityHint !== undefined)
     trigger.accessibilityHint = props.accessibilityHint;
