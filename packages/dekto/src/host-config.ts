@@ -61,7 +61,7 @@ export function createHostConfig(
     // Children of a layer report the public component name in their errors.
     getChildHostContext: (_context: string, type: string) =>
       LAYER_COMPONENTS.get(type) ?? type,
-    getPublicInstance: () => null,
+    getPublicInstance: emitter.handleOf,
     createInstance: (
       type: string,
       declared: HostProps,

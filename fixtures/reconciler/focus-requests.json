@@ -1,0 +1,230 @@
+{
+  "scenario": "focus-requests",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "accessibility": {
+                "label": "app"
+              },
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "accessibility": {
+                "label": "a"
+              },
+              "placeholder": "a"
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "accessibility": {
+                "label": "b"
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65538
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "child"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65539
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "text": {}
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "raw": "0"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "focus",
+          "id": 65537,
+          "focused": true
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "text",
+          "id": 65542,
+          "text": "1"
+        },
+        {
+          "op": "focus",
+          "id": 65537,
+          "focused": true
+        },
+        {
+          "op": "focus",
+          "id": 65538,
+          "focused": true
+        },
+        {
+          "op": "focus",
+          "id": 65537,
+          "focused": false
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [255, 255, 255, 255]
+              },
+              "accessibility": {
+                "role": "dialog",
+                "label": "dialog"
+              },
+              "layer": {
+                "modal": {
+                  "animation": "none",
+                  "open": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "accessibility": {
+                "label": "before"
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "create",
+          "id": 65545,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "accessibility": {
+                "label": "auto"
+              }
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65545
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65543
+        },
+        {
+          "op": "focus",
+          "id": 65545,
+          "focused": true
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 0,
+          "child": 65543
+        },
+        {
+          "op": "destroy",
+          "id": 65543
+        },
+        {
+          "op": "focus",
+          "id": 65538,
+          "focused": true
+        }
+      ]
+    }
+  ]
+}

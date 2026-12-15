@@ -76,7 +76,7 @@ Audited the installed development, production and profiling bundles. All three r
 | `getNextHydratableInstanceAfterSuspenseInstance` | Disabled: undefined; guarded family or unused compatibility property                           |
 | `getNextHydratableSibling`                       | Disabled: undefined; guarded family or unused compatibility property                           |
 | `getNextHydratableSiblingAfterSingleton`         | Disabled: undefined; guarded family or unused compatibility property                           |
-| `getPublicInstance`                              | Implemented: getPublicInstance: () => null,                                                    |
+| `getPublicInstance`                              | Implemented: getPublicInstance: emitter.handleOf,                                              |
 | `getResource`                                    | Disabled: undefined; guarded family or unused compatibility property                           |
 | `getRootHostContext`                             | Implemented: getRootHostContext: () => "Root",                                                 |
 | `getSuspendedCommitReason`                       | Implemented: getSuspendedCommitReason: () => null,                                             |
@@ -176,8 +176,10 @@ Protocol v4: hidden elements remain attached and receive a hidden-prop patch.
 Raw text hides by emitting an empty string and reveals its latest stored string;
 updates while hidden change only that stored string. No sibling reconciliation runs
 in resetAfterCommit. Mutation hooks emit directly into the single commit batch.
-Refs are unsupported in this milestone: getPublicInstance returns null, never an
-internal node. There is no imperative host API.
+getPublicInstance returns a handle with focus, blur and isFocused, never an internal node.
+React calls it for host components only, when it attaches a ref. The handle holds the
+element's ID and not its instance, so one the app keeps after unmount keeps no removed
+element alive.
 
 In both installed cjs/react-reconciler.development.js and production.js,
 getHostSibling skips Placement (flag 2) nodes and composite subtrees being placed,

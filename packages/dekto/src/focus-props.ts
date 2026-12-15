@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type { KeyEvent, KeyUpEvent } from "./protocol.js";
 import type { StyleInput, TextStyle, ViewStyle } from "./style.js";
 
@@ -19,4 +20,33 @@ export interface FocusProps<Style extends ViewStyle | TextStyle> {
    * active window, as AppKit rings a text field.
    */
   focusStyle?: StyleInput<Style>;
+}
+
+/** What a ref on a View, Text, Image, TextInput or Pressable holds. */
+export interface ViewHandle {
+  /**
+   * Asks native to focus this element, with the commit the call starts or joins: a state
+   * change made in the same handler goes first. Ignored after unmount, and while the
+   * element cannot take focus: it is hidden, not focusable or behind a modal. Never
+   * raises a window. `onFocus` reports success.
+   */
+  focus(): void;
+  /** Asks native to drop focus if this element has it; otherwise does nothing. */
+  blur(): void;
+  /**
+   * Whether native's latest focus or blur event for this element was a focus, so it is
+   * still false right after `focus()`. False after unmount.
+   */
+  isFocused(): boolean;
+}
+
+/** Programmatic focus of an element that can take it. */
+export interface FocusTargetProps {
+  ref?: Ref<ViewHandle>;
+  /**
+   * Focuses the element when it mounts, in place of the first focusable one of a Modal,
+   * Sheet or Window that opens with it. The last one mounted in a window wins. Read once:
+   * a later change does nothing, nor does showing an element that mounted hidden.
+   */
+  autoFocus?: boolean;
 }

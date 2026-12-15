@@ -8,6 +8,7 @@ import {
   emitSelections,
   emitSplitPanes,
 } from "./emitter-queues.js";
+import type { ViewHandle } from "./focus-props.js";
 import type { Host } from "./host.js";
 import {
   type CanonicalFocusGroup,
@@ -304,6 +305,27 @@ function focusableOf(type: ElementNode["type"], props: HostProps): boolean {
   );
 }
 
+/** The elements `warnUnfocusable` has named. */
+const warnedUnfocusable = /* @__PURE__ */ new WeakSet<ChildNode>();
+
+/**
+ * Development only: says once per element that a focus request cannot reach it, because its
+ * own committed props keep it from taking focus. What else native refuses (a hidden element,
+ * one behind a modal) can change at any moment, so it is no mistake of the app.
+ */
+function warnUnfocusable(target: ChildNode): void {
+  if (
+    target.type === "Raw" ||
+    focusableOf(target.type, target.props) ||
+    warnedUnfocusable.has(target)
+  )
+    return;
+  warnedUnfocusable.add(target);
+  console.warn(
+    `${target.type}: focus() and autoFocus do nothing on an element that is disabled or not focusable`,
+  );
+}
+
 /** Native press interest: `onPress`, or a toolbar's » activation (`toolbar_overflow`). */
 function pressable(props: HostProps): boolean {
   return Boolean(props.onPress || props.onToolbarOverflow);
@@ -423,6 +445,43 @@ export function createEmitter(
     TextInputNode,
     { sent: string | null; created: TextInputNodeProps | null }
   >();
+  // The focus requests the next batch carries, in call order. A request replaces an equal
+  // earlier one of the same element, which changes no outcome: native folds them in order.
+  const pendingFocuses = new Map<string, Extract<Op, { op: "focus" }>>();
+  // Weak, so neither costs a removal anything. A handle holds its element's ID and not the
+  // element, so one the app keeps after unmount keeps no removed element alive.
+  const focused = new WeakSet<ChildNode>();
+  const handles = new WeakMap<ElementNode, ViewHandle>();
+  // What makes React commit in the caller's lane: one dispatch per mounted root, since the
+  // element's own need not be known. The first commit carries the requests of all.
+  const committers = new Set<() => void>();
+  function queueFocus(id: number, focused: boolean): void {
+    const key = `${id}${focused}`;
+    pendingFocuses.delete(key);
+    pendingFocuses.set(key, { op: "focus", id, focused });
+  }
+  function requestFocus(id: number, focused: boolean): void {
+    if (!live.has(id)) return;
+    queueFocus(id, focused);
+    for (const commit of committers) commit();
+  }
+  /** What a ref on `instance` holds: one object for the instance's whole life. */
+  function handleOf(instance: ElementNode): ViewHandle {
+    let handle = handles.get(instance);
+    if (!handle) {
+      const id = nativeId(instance);
+      handle = {
+        focus: () => requestFocus(id, true),
+        blur: () => requestFocus(id, false),
+        isFocused() {
+          const target = live.get(id);
+          return target !== undefined && focused.has(target);
+        },
+      };
+      handles.set(instance, handle);
+    }
+    return handle;
+  }
   function resolveLinks(): void {
     for (const [input, entry] of linked) {
       const wire = wireCombobox(input.props.combobox ?? {});
@@ -727,6 +786,7 @@ export function createEmitter(
       }
       // An explicit stack keeps deep declarative trees off the interpreter stack.
       if (current.type === "Raw") continue;
+      if (current.props.autoFocus) queueFocus(nativeId(current), true);
       for (let child = current.last; child; child = child.previous) {
         pending.push({ kind: "attach", parent: current, child });
         pending.push({ kind: "create", instance: child });
@@ -1300,6 +1360,15 @@ export function createEmitter(
         ops.push({ op: "scroll_list", id: nativeId(instance), ...command });
     }
     pendingScrolls.clear();
+    for (const request of pendingFocuses.values()) {
+      const target = live.get(request.id);
+      // Removed since the call, by this commit or one before it.
+      if (!target) continue;
+      if (process.env.NODE_ENV !== "production" && request.focused)
+        warnUnfocusable(target);
+      ops.push(request);
+    }
+    pendingFocuses.clear();
     const batch = api.enclose ? api.enclose(ops) : ops;
     ops = [];
     if (!isStopped() && batch.length) {
@@ -1321,6 +1390,10 @@ export function createEmitter(
   const api = {
     live,
     sliding,
+    /** The elements native last reported as focused; events alone change it. */
+    focused,
+    committers,
+    handleOf,
     place,
     remove,
     visibility,

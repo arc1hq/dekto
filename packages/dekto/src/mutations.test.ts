@@ -106,11 +106,23 @@ test("raw text hides without detaching and restores updates received while hidde
     [{ op: "text", id: raw.id, text: "latest" }],
   ]);
 });
-test("public instances expose no mutable renderer state", () => {
-  const { emitter } = harness();
+test("public instances expose no mutable renderer state, and leave none on the node", () => {
+  const { emitter, root } = harness();
+  const instance = makeElement("View", { focusable: true, autoFocus: true });
+  const plain = makeElement("View", {});
+  emitter.place(root, instance);
+  emitter.place(root, plain);
+  const { getPublicInstance } = createHostConfig(emitter, { current: 0 });
+  const handle = getPublicInstance(instance);
+  expect(getPublicInstance(instance)).toBe(handle);
+  // Callers get closures only: nothing of the instance, its ID or its props.
   expect(
-    createHostConfig(emitter, { current: 0 }).getPublicInstance(),
-  ).toBeNull();
+    Object.values(handle).every((value) => typeof value === "function"),
+  ).toBe(true);
+  handle.focus();
+  emitter.flush();
+  // An element without a ref pays nothing, so one with a ref keeps its state elsewhere too.
+  expect(Object.keys(instance)).toEqual(Object.keys(plain));
 });
 test.each(["discrete", "continuous", "default"] as const)(
   "%s input restores priority and only discrete flushes",

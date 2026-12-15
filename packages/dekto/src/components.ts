@@ -1,8 +1,12 @@
-import { createElement, type ReactNode, useReducer } from "react";
+import { createElement, type ReactNode, type Ref, useReducer } from "react";
 import { jsx } from "react/jsx-runtime";
 import type { AccessibilityProps } from "./accessibility.js";
 import type { ContextMenuRequestEvent, FileDropEvent } from "./events.js";
-import type { FocusProps } from "./focus-props.js";
+import type {
+  FocusProps,
+  FocusTargetProps,
+  ViewHandle,
+} from "./focus-props.js";
 import {
   type AccessibilityRole,
   type ChangeTextEvent,
@@ -31,7 +35,10 @@ const hostElement: ForwardHostElement =
     ? (jsx as (type: string, props: unknown) => ReactNode)
     : createElement;
 
-export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
+export interface ViewProps
+  extends FocusProps<ViewStyle>,
+    FocusTargetProps,
+    AccessibilityProps {
   /** Declares a native window drag region; omit to disable. */
   windowDrag?: true;
   /** Presence declares native file acceptance; receives the latest committed callback. */
@@ -87,6 +94,7 @@ export interface ViewProps extends FocusProps<ViewStyle>, AccessibilityProps {
 }
 /** Uncontrolled single-line native input; later defaultValue changes are ignored. */
 export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
+  ref?: Ref<ViewHandle>;
   source:
     | Exclude<import("./protocol.js").ImageSource, { dropped: number }>
     | { dropped: import("./events.js").DroppedFileHandle };
@@ -109,6 +117,7 @@ export function Image(props: ImageProps): ReactNode {
 /** Props shared by single-line and multiline inputs. */
 interface TextInputCommonProps
   extends FocusProps<TextStyle>,
+    FocusTargetProps,
     Omit<AccessibilityProps, "accessibilityRole"> {
   /** As `AccessibilityProps.accessibilityRole`, and `"searchbox"` makes it a search field. */
   accessibilityRole?: AccessibilityRole;
@@ -265,7 +274,10 @@ export function TextInput(props: TextInputProps): ReactNode {
     ...(props.multiline ? { multiline: multilineConfig(props) } : {}),
   });
 }
-export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
+export interface TextProps
+  extends FocusProps<TextStyle>,
+    FocusTargetProps,
+    AccessibilityProps {
   children?: ReactNode;
   style?: StyleInput<TextStyle>;
   /** As `ViewProps.hoverStyle`; on a nested Text it applies to that span only. */
@@ -295,6 +307,7 @@ export interface TextProps extends FocusProps<TextStyle>, AccessibilityProps {
  */
 export interface PressableProps
   extends FocusProps<ViewStyle>,
+    FocusTargetProps,
     AccessibilityProps {
   children?: ReactNode;
   onPress?: () => void;

@@ -21,7 +21,9 @@ export interface SupportedHostConfig {
   supportsMicrotasks: boolean;
   getRootHostContext: () => string;
   getChildHostContext: (_context: string, type: string) => string;
-  getPublicInstance: () => null;
+  getPublicInstance: (
+    instance: import("./shadow-tree.js").ElementNode,
+  ) => import("./focus-props.js").ViewHandle;
   createInstance: (
     type: string,
     props: HostProps,

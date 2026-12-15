@@ -5,14 +5,17 @@ import type { ToolbarItemHandle } from "./toolbar.js";
 
 /**
  * The handler `event` runs on `instance`, or undefined when it runs none. Snapshot
- * events (`change_text`, `value_change`) update the instance's native state here, and
- * slider gestures `emitter.sliding`, whether or not a handler results; the caller
- * dispatches the handler at the event's priority.
+ * events (`change_text`, `value_change`) update the instance's native state here, slider
+ * gestures update `emitter.sliding` and focus events `emitter.focused`, whether or not a
+ * handler results; the caller dispatches the handler at the event's priority.
  */
 export function handlerFor(
   event: Exclude<Event, { kind: "menu_select" }>,
   instance: ElementNode,
-  emitter: Pick<ReturnType<typeof createEmitter>, "live" | "sliding">,
+  emitter: Pick<
+    ReturnType<typeof createEmitter>,
+    "live" | "sliding" | "focused"
+  >,
 ): (() => void) | undefined {
   const props = instance.props;
   let handler: (() => void) | undefined;
@@ -259,9 +262,11 @@ export function handlerFor(
       handler = props.onDismiss;
       break;
     case "focus":
+      emitter.focused.add(instance);
       handler = props.onFocus;
       break;
     case "blur":
+      emitter.focused.delete(instance);
       handler = props.onBlur;
       break;
     case "key_down": {

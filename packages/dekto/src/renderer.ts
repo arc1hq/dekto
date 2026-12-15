@@ -1,4 +1,9 @@
-import { createElement, type ReactNode } from "react";
+import {
+  createElement,
+  type ReactNode,
+  useInsertionEffect,
+  useReducer,
+} from "react";
 import Reconciler from "react-reconciler";
 import { ConcurrentRoot, NoEventPriority } from "react-reconciler/constants.js";
 import { handlerFor } from "./event-handler.js";
@@ -34,6 +39,23 @@ function hiddenTarget(instance: ChildNode): boolean {
     )
       return true;
   return false;
+}
+
+/**
+ * Rendered beside each root's app, so that a request made outside a render gets a commit
+ * to ride in without rendering any component of the app.
+ */
+function Commits({ committers }: { committers: Set<() => void> }): null {
+  const [, commit] = useReducer((count: number) => count + 1, 0);
+  // Without dependencies: React calls `resetAfterCommit` only for a commit with an effect
+  // or a change, and this is the only one a bare request has.
+  useInsertionEffect(() => {
+    committers.add(commit);
+    return () => {
+      committers.delete(commit);
+    };
+  });
+  return null;
 }
 
 type OnError = (error: unknown, info: unknown) => void;
@@ -261,10 +283,15 @@ function session(host: Host) {
       report,
       null,
     );
+    // One element for the root's whole life, so that rendering the app skips it.
+    const commits = createElement(Commits, { committers: emitter.committers });
+    function update(tree: ReactNode): void {
+      if (stopped) throw new Error("Dekto session stopped; restart runtime");
+      reconciler.updateContainer(tree, root, null, null);
+    }
     return {
       render(element: ReactNode): void {
-        if (stopped) throw new Error("Dekto session stopped; restart runtime");
-        reconciler.updateContainer(
+        update(
           createElement(
             WindowDeclarationsContext.Provider,
             { value: declaration },
@@ -273,14 +300,12 @@ function session(host: Host) {
               { value: portal },
               element,
             ),
+            commits,
           ),
-          root,
-          null,
-          null,
         );
       },
       unmount(): void {
-        this.render(null);
+        update(null);
       },
     };
   }

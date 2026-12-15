@@ -2595,9 +2595,15 @@ Native focus and keyboard behavior follows these rules.
 - **Requests from JS:** the `focus` op (v69, see [Ordered operations](#ordered-operations))
   asks native to focus an element, or to blur it if it has focus. Native carries out a
   commit's requests as one focus change per window, after the whole batch
-  ([rules](gpui/components/focus.md#focus-requests)). No component or ref sends it yet.
-- **Out of scope:** focus()/blur() methods, autoFocus, tab order props, focus
-  scopes beyond blocking layers and declared focus groups, and window-level shortcuts.
+  ([rules](gpui/components/focus.md#focus-requests)). In JS a ref on a host component holds a handle with `focus()`, `blur()` and
+  `isFocused()`, and `autoFocus` on View, Text, Pressable and TextInput puts the request in
+  the batch that creates the element ([CTL-1](decisions/CTL-1.md)). A call's request goes in
+  the batch of the next commit, which the call brings about if nothing else does, after
+  every other op but `close_window`. Of equal requests for one element only the last is
+  sent, and none is for an element that is gone. `isFocused()` repeats the latest `focus` or
+  `blur` event.
+- **Out of scope:** tab order props, focus scopes beyond blocking layers and declared focus
+  groups, and window-level shortcuts.
   Arrow navigation exists in menus and in declared `focus_group`s (below).
 
 `Modifiers` is exactly `{control, alt, shift, platform, function}`, with every field

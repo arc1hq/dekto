@@ -147,6 +147,8 @@ export interface HostProps
     to: number;
     input: "pointer" | "keyboard";
   }) => void;
+  /** Read once, at create: the batch that creates the element also asks for its focus. */
+  autoFocus?: boolean;
   focusGroup?: import("./protocol.js").FocusGroup;
   /** View only: the `focus_entry` position of a focus group's entry cell (v52). */
   focusEntry?: number;
