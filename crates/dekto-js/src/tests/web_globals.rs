@@ -579,16 +579,17 @@ fn text_encoder_and_decoder_handle_utf_8_and_its_labels() -> TestResult {
     Ok(())
 }
 
-/// The cases of the Web Platform Tests' `encoding/encodeInto.any.js`.
+/// The cases of the Web Platform Tests' `encoding/encodeInto.any.js`, with a fixed filler for
+/// its random one, and `encoding/encodeInto-tail-unmodified.any.js`.
 #[test]
 fn encode_into_passes_the_web_platform_tests() -> TestResult {
     let logged = logged(
         r"
         const cases = [
             ['Hi', 0, 0, []],
-            ['Hi', 10, 2, [0x48, 0x69]],
-            ['\u{1D306}', 3, 0, []],
+            ['A', 10, 1, [0x41]],
             ['\u{1D306}', 4, 2, [0xF0, 0x9D, 0x8C, 0x86]],
+            ['\u{1D306}A', 3, 0, []],
             ['\uD834A\uDF06A¥Hi', 10, 5, [0xEF, 0xBF, 0xBD, 0x41, 0xEF, 0xBF, 0xBD, 0x41, 0xC2, 0xA5]],
             ['A\uDF06', 4, 2, [0x41, 0xEF, 0xBF, 0xBD]],
             ['¥¥', 4, 2, [0xC2, 0xA5, 0xC2, 0xA5]],
@@ -618,7 +619,20 @@ fn encode_into_passes_the_web_platform_tests() -> TestResult {
         log([refused.length, [...new Set(refused)]]);
         const detached = new Uint8Array(10);
         detached.buffer.transfer();
-        log([encoder.encodeInto('', detached), encoder.encodeInto('Hi', detached)]);
+        log([encoder.encodeInto('', detached), encoder.encodeInto('test', detached)]);
+        const decoder = new TextDecoder(), modified = [];
+        for (const nonAscii of ['ä', '€'])
+            for (let prefix = 0; prefix < 70; prefix++) {
+                const source = 'a'.repeat(prefix) + nonAscii + 'b'.repeat(40);
+                for (let length = 0; length <= source.length * 3; length++) {
+                    const destination = new Uint8Array(length).fill(0x71);
+                    const { read, written } = encoder.encodeInto(source, destination);
+                    if (destination.subarray(written).some((byte) => byte !== 0x71) ||
+                        decoder.decode(destination.subarray(0, written)) !== source.slice(0, read))
+                        modified.push([nonAscii, prefix, length, read, written]);
+                }
+            }
+        log(modified);
         ",
     )?;
     assert_eq!(
@@ -627,6 +641,7 @@ fn encode_into_passes_the_web_platform_tests() -> TestResult {
             json!([]),
             json!([31, ["TypeError: The destination must be a Uint8Array"]]),
             json!([{"read": 0, "written": 0}, {"read": 0, "written": 0}]),
+            json!([]),
         ]
     );
     Ok(())
@@ -636,33 +651,36 @@ fn encode_into_passes_the_web_platform_tests() -> TestResult {
 fn encode_into_writes_whole_characters_only_at_any_length() -> TestResult {
     let logged = logged(
         r"
-        const encoder = new TextEncoder(), wrong = [];
-        const same = (text, length) => {
-            let read = 0;
+        const encoder = new TextEncoder(), decoder = new TextDecoder(), wrong = [];
+        // `start` letters `a` and then `text`, for `length` bytes: character by character.
+        const same = (start, text, length) => {
+            const letters = 'a'.repeat(start);
+            let read = Math.min(start, length);
             const bytes = [];
             for (const character of text) {
                 const next = encoder.encode(character);
-                if (bytes.length + next.length > length) break;
+                if (start + bytes.length + next.length > length) break;
                 read += character.length;
                 for (const byte of next) bytes.push(byte);
             }
+            const written = Math.min(start, length) + bytes.length;
             // One byte more than it may use, to see that it stays as it was.
             const all = new Uint8Array(length + 1).fill(0xFF);
-            const result = encoder.encodeInto(text, all.subarray(0, length));
-            const written = bytes.length;
-            while (bytes.length <= length) bytes.push(0xFF);
-            if (result.read !== read || result.written !== written ||
-                !bytes.every((byte, index) => byte === all[index]))
-                wrong.push([text.length, length, result, read, written]);
+            const result = encoder.encodeInto(letters + text, all.subarray(0, length));
+            while (start + bytes.length <= length) bytes.push(0xFF);
+            if (result.read !== read || result.written !== written || all[length] !== 0xFF ||
+                decoder.decode(all.subarray(0, Math.min(start, length))) !== letters.slice(0, length) ||
+                !bytes.every((byte, index) => byte === all[start + index]))
+                wrong.push([start, text, length, result, read, written]);
         };
         const mixed = 'a\uFEFFé\uD83D€😀\uDE00\uD83D😀\uDE00😀z\uD83D';
-        for (let length = 0; length <= encoder.encode(mixed).length + 1; length++) same(mixed, length);
+        for (let length = 0; length <= encoder.encode(mixed).length + 1; length++) same(0, mixed, length);
         // Around the length of the pieces a long text is written in.
         const piece = 65536;
-        for (const before of [piece - 2, piece - 1, piece])
-            for (const after of ['😀b', '\uD83Db', '\uD83D', '\uDE00b', '€b'])
+        for (const start of [piece - 2, piece - 1, piece])
+            for (const text of ['😀b', '\uD83Db', '\uD83D', '\uDE00b', '€b'])
                 for (const room of [-1, 0, 1, 2, 3, 4, 5, 6])
-                    same('a'.repeat(before) + after, before + room);
+                    same(start, text, start + room);
         log(wrong);
         // Longer than what one call of the native encoder takes, and much longer than the room.
         const long = 17 * 1024 * 1024, text = 'é'.repeat(long);

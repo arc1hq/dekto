@@ -1605,7 +1605,7 @@ of these globals as a configurable, non-enumerable accessor;
   A loop that was written out does not check that `next()` gave an object: a broken iterator
   whose `next()` resolves to a number, a string or a boolean, which the language refuses with a
   `TypeError`, makes it go round for ever. No timer, input or other callback of the app runs
-  then, while the window still draws. The watchdog of a full heap
+  then. The watchdog of a full heap
   ([Heap exhaustion](#heap-exhaustion)) does not end it. A reload does, and so does
   quitting. `undefined` and `null` do throw a `TypeError`. No stream of this host and no async
   generator gives such a result.
