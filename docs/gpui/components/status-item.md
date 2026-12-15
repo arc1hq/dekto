@@ -292,10 +292,13 @@ About, and `Controller::open_dialog` for a panel on the main window. It shows th
 activates the app, as the `open` role does. A question to the app before a quit shows the
 window earlier, before JS is asked ([window](window.md#asking-before-a-quit)).
 
+The window shows before the sheet begins: GPUI's `activate` and `prompt` each queue their
+AppKit call on the main thread (`crates/gpui_macos/src/window.rs:1812` and `:1733`), and the
+window's is queued first. A panel begins in a main-thread task queued after it too.
+
 It does nothing in an app that is not a menu-bar-only one, for a panel on another window, or
 when the main window is on screen, if only behind another app's. "On screen" is
-`-[NSWindow isVisible]`, so a window in the Dock is shown too. A request that is refused, for
-`busy` for example, shows nothing.
+`-[NSWindow isVisible]`. A request that is refused, for `busy` for example, shows nothing.
 
 ### Giving the front back
 
@@ -313,7 +316,7 @@ unhides an app that the person hid with Cmd-H. The app does not give the front b
 launch, while another app is in front, while another window of the app is on screen, or
 during a quit.
 
-A window in the Dock counts as not on screen, and so does a panel that is not a Dekto window.
+Only Dekto's windows count: a panel that AppKit puts up by itself does not keep the front.
 
 ## Other platforms
 
@@ -413,7 +416,13 @@ that no test here checks:
 - for a menu-bar-only app: a `show: false` main window samples, applies commits and
   draws a correct first frame when `activate_window()` first shows it; `orderOut:`
   (deferred out of `windowShouldClose:`) leaves GPUI's window state consistent; GPUI's
-  `with_windowing(Headless)` on macOS sets only the Accessory policy.
+  `with_windowing(Headless)` on macOS sets only the Accessory policy;
+- for a sheet on the hidden window: `activateIgnoringOtherApps:` brings the app to the front
+  when nobody clicked anything, as when a timer shows an alert; the window is on screen when
+  its sheet begins;
+- what `isVisible` says for a window in the Dock, and for one of an app the person hid with
+  Cmd-H. Dekto takes NO as not on screen, for the sheets and for giving the front back;
+- `hide:` puts the app that was behind in front and gives it the keyboard.
 
 ## Invariants
 
