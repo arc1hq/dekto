@@ -72,6 +72,7 @@ export type {
   EnvironmentErrorCode,
   EnvironmentSubscription,
 } from "./environment.js";
+export { type DektoError, isDektoError } from "./errors.js";
 export type {
   ContextMenuRequestEvent,
   DroppedFile,

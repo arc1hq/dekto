@@ -34,7 +34,9 @@ what one on a `ScrollView` holds ([Scrolling](refs-and-layout.md#scrolling)), an
 `QuitRequestHandler` is what `useQuitRequest` takes
 ([Asking before the app quits](#asking-before-the-app-quits)). `ColorValue` is what a
 style's colours take and `ColorPair` the two-colour form of it
-([Colours for Light and Dark](#colours-for-light-and-dark)).
+([Colours for Light and Dark](#colours-for-light-and-dark)). `DektoError` is what
+`isDektoError` tells from any other error
+([Concurrency, rates and errors](#concurrency-rates-and-errors)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -1986,17 +1988,24 @@ one exception ([Storage](#storage)). All four async facades turn ordinary synchr
 host admission throws into Promise rejections, and so do a native module's `call`,
 every `AsyncStorage` function, every `Notifications`, `Dialogs` and `Files` method and
 `fetch`. Catch errors and use their stable own
-enumerable `code`, rather than matching message text:
+enumerable `code`, rather than matching message text. `isDektoError` tells such an error
+from any other and types its `code` as every code in the table below:
 
 ```ts
+import { isDektoError } from "dekto";
+
 try {
-  await Linking.openURL("https://example.com");
-} catch (error: unknown) {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    console.error(String(error.code));
-  }
+  show(await (await fetch(url)).text());
+} catch (error) {
+  if (isDektoError(error) && error.code === "connect") show("No connection.");
+  else throw error;
 }
 ```
+
+It goes by the `code` alone, so an error of your own or of a library that uses one of these
+codes passes too. `NotificationError` and `NativeModuleError` type the errors of their own
+service more closely. The guard adds about 270 bytes (gzip) to an app that uses it and
+nothing to one that does not.
 
 Clipboard get/set share one outstanding slot; Linking query/open share another.
 The slots are independent of each other and Alert. A slot includes completion waiting
@@ -2025,6 +2034,7 @@ token even though the reader remains unavailable. Sequential awaits can still hi
 | `unavailable`                                                      | Backend/feature is unsupported: clipboard reads after a grant, screen dimensions, Storage, dialogs or `Files` on a runner without them, notifications outside a `.app`, `fetch` with no HTTP client. |
 | `permission_denied`                                                | Native policy denies explicit clipboard access or file dialogs, or a file handle lacks the right the call needs.                                                                                     |
 | `submission`                                                       | The bounded native command queue refused submission.                                                                                                                                                 |
+| `invalid_button`                                                   | Native answered an `Alert` with a button it does not have: a defect of Dekto.                                                                                                                        |
 | `open_failed`                                                      | The OS refused URL opening.                                                                                                                                                                          |
 | `token_exhausted`                                                  | Native request identities cannot advance safely in this session.                                                                                                                                     |
 | `denied`                                                           | Native URL policy forbids the requested open, or the URL `fetch` asked for.                                                                                                                          |

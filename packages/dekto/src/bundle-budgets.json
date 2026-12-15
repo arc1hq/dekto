@@ -6,6 +6,7 @@
   "datePickerOverlay": 4420,
   "dialogsFacade": 790,
   "environmentFacades": 1350,
+  "errorGuard": 390,
   "filesFacade": 310,
   "locale": 360,
   "minimalApp": 63880,

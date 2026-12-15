@@ -171,6 +171,7 @@ export const BUDGET_NAMES = [
   "datePickerOverlay",
   "dialogsFacade",
   "environmentFacades",
+  "errorGuard",
   "filesFacade",
   "locale",
   "minimalApp",

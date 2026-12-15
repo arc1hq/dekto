@@ -1,4 +1,4 @@
-import { Storage } from "dekto";
+import { isDektoError, Storage } from "dekto";
 import { at, textAt } from "./json.js";
 import {
   type Chat,
@@ -123,7 +123,7 @@ export class Saver {
       }
       return "";
     } catch (error) {
-      return at(error, "code") === "storage_full"
+      return isDektoError(error) && error.code === "storage_full"
         ? "The app’s storage is full, so the latest changes are not kept. Delete a conversation to make room."
         : `The latest changes are not kept: ${textAt(error, "message")}`;
     }

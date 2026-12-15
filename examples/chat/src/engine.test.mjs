@@ -48,6 +48,7 @@ test.skipIf(missing)(
     const directory = temporaryDirectory();
     writeFiles(directory, {
       "src/index.ts": `
+        import { isDektoError } from ${JSON.stringify(join(import.meta.dirname, "../../../packages/dekto/src/errors.ts"))};
         import { readReply } from ${JSON.stringify(join(import.meta.dirname, "messages.ts"))};
         async function ask(content, address, stopAfter = Infinity) {
           const request = new AbortController();
@@ -61,7 +62,9 @@ test.skipIf(missing)(
               pieces.push(piece);
               if (pieces.length === stopAfter) request.abort();
             },
-          ).catch((error) => [error.name, error.message, error.code ?? ""]);
+          ).catch((error) => [
+            error.name, error.message, isDektoError(error) ? error.code : "",
+          ]);
           console.log(JSON.stringify([content, pieces.join(""), end]));
         }
         async function run() {
@@ -97,7 +100,7 @@ test.skipIf(missing)(
       [
         "slow",
         expect.stringMatching(/^A conversation /),
-        ["AbortError", expect.any(String), 20],
+        ["AbortError", expect.any(String), ""],
       ],
       ["nobody", "", ["TypeError", expect.any(String), "connect"]],
     ]);

@@ -1,5 +1,6 @@
+import { isDektoError } from "dekto";
 import { type Dispatch, useMemo, useRef } from "react";
-import { at, textAt } from "./json.js";
+import { textAt } from "./json.js";
 import { readReply, type Turn } from "./messages.js";
 import type { Action, Settings } from "./state.js";
 
@@ -21,7 +22,7 @@ export interface Replies {
 
 /** What to tell the person about a reply that failed. */
 function reasonOf(error: unknown, address: string): string {
-  if (at(error, "code") === "connect")
+  if (isDektoError(error) && error.code === "connect")
     return `Nothing answers at ${address}. Is the demo server running?`;
   return textAt(error, "message") || "The reply failed.";
 }
