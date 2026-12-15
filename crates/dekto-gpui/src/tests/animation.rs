@@ -1131,7 +1131,7 @@ fn rehover_starts_transitions_once_per_frame_and_not_for_new_nodes() -> TestResu
     Ok(())
 }
 
-fn moving(edges: [f64; 4]) -> Style {
+pub(super) fn moving(edges: [f64; 4]) -> Style {
     Style {
         margin: Some(super::support::margins(edges.map(|value| {
             dekto_core::Finite::new(value).expect("valid point margin")

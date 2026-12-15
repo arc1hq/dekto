@@ -18,7 +18,7 @@ fn request(request: u64, path: &str) -> ImageRequest {
 }
 
 /// An Image with its own source path, so no two test images share a cache entry.
-fn image(node: u64, style: Style) -> Op {
+pub(super) fn image(node: u64, style: Style) -> Op {
     Op::Create {
         id: id(node),
         kind: Kind::Image(Box::new(ImageProps {

@@ -318,6 +318,8 @@ mod commit_requests;
 
 mod scroll_requests;
 
+mod layout_events;
+
 mod sticky_focus;
 mod windowed_focus;
 mod windowed_measured;

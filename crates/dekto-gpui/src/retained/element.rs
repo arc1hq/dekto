@@ -137,6 +137,9 @@ impl Element for SurfaceElement {
                 let tree = &mut core.tree;
                 renderer.paint(tree, fill, bounds, window, cx);
                 renderer.post_at_end_changes(tree, &mut core.told_ends);
+                if renderer.post_layout_changes(tree, &mut core.told_frames) {
+                    window.request_animation_frame();
+                }
                 if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {
                     window.request_animation_frame();
                 }

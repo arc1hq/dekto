@@ -5,9 +5,9 @@
 
 use crate::bench::Result;
 use crate::{
-    a11y, drag, existing, focus_groups, list_measured, list_scroll, list_windowed, menus_pickers,
-    placement, selection, steppers_dates, sticky, sticky_focus, tables, text_input, toolbars,
-    window, window_commit, wrap_grid,
+    a11y, drag, existing, focus_groups, layout_events, list_measured, list_scroll, list_windowed,
+    menus_pickers, placement, selection, steppers_dates, sticky, sticky_focus, tables, text_input,
+    toolbars, window, window_commit, wrap_grid,
 };
 
 /// The default run: existing shapes, scroll, hover, the lists and focus siblings.
@@ -172,4 +172,9 @@ fn wrap_grid_only() -> Result<()> {
 #[test]
 fn toolbar_only() -> Result<()> {
     toolbars::report_toolbars()
+}
+
+#[test]
+fn layout_events_only() -> Result<()> {
+    layout_events::report_layout_events()
 }

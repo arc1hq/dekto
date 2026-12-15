@@ -39,6 +39,7 @@ mod input_caret;
 mod input_lines;
 mod interaction;
 mod layout;
+mod layout_events;
 mod list;
 mod list_anchor;
 mod list_binding;
@@ -85,6 +86,7 @@ pub(crate) use at_end_change::ToldEnds;
 pub(crate) use element::{LastFrame, SurfaceElement};
 pub(crate) use input::{KeyAction, is_secure, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
+pub(crate) use layout_events::ToldFrames;
 pub(crate) use root_layers::LayerPress;
 #[cfg(test)]
 pub(crate) use {
@@ -94,6 +96,7 @@ pub(crate) use {
         TruncationStats,
     },
     input::debug_tests::{PaintedInput, PaintedMultiline},
+    layout_events::MAX_LAYOUT_EVENTS_PER_FRAME,
     list::debug_tests::{FocusState, LogicalRowState, MeasuredRow, Reveal, RowWork},
 };
 
@@ -240,6 +243,8 @@ pub(crate) struct Counters {
     /// Scroll requests of Views that layouts looked at while they waited or travelled, and
     /// the nodes visited to tell whether those Views show.
     pub(crate) scroll_requests: u64,
+    /// Elements that declare `layout_change` whose frame was compared with the told one.
+    pub(crate) layout_events: u64,
 }
 
 /// Which derived state a core node needs: fixed by its own kind and its parent's kind.
@@ -375,6 +380,8 @@ pub(crate) struct Renderer {
     hits: hit::HitIndex,
     paint: paint::Scratch,
     animation: animation::Animations,
+    /// The elements with derived state that declare `layout_change`.
+    layout_observers: layout_events::Observers,
     /// Every node with scroll state, clamped after each layout.
     scrollers: HashSet<Slot>,
     /// Split containers, their cached bands and the frame's split pass budget.
@@ -484,6 +491,7 @@ impl Renderer {
             hits: hit::HitIndex::default(),
             paint: paint::Scratch::default(),
             animation: animation::Animations::default(),
+            layout_observers: layout_events::Observers::default(),
             scrollers: HashSet::new(),
             splits: split::Splits::default(),
             tables: table::Tables::default(),
@@ -668,6 +676,9 @@ impl Renderer {
 
     fn refresh_animations(&mut self, changes: &[(&dekto_core::NodeChange, NodeRef<'_>)]) {
         for &(change, node) in changes {
+            if change.created {
+                self.declare_end(node, true);
+            }
             if change.created || change.indicator {
                 self.animation.refresh(node);
             }
@@ -1058,6 +1069,8 @@ impl Renderer {
             self.unregister_table(slot);
         }
         self.toolbars.declare(slot, node.id(), props);
+        self.layout_observers
+            .declare(node.id(), props.layout_change);
         self.refresh_style(slot, node);
         let preserved_scroll = self.dormant_scroll.remove(&node.id());
         let state = self.nodes.get_mut(slot);
@@ -1343,6 +1356,7 @@ impl Renderer {
         self.toolbars.retire(slot);
         self.scrollers.remove(&slot);
         let state = self.nodes.remove(slot);
+        self.layout_observers.remove(state.id);
         if let Content::Paragraph(paragraph) = &state.content {
             self.layout.remove(paragraph.leaf);
         }

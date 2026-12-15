@@ -46,11 +46,11 @@ fn thousands_of_requests_below_a_long_chain_cost_the_chain_once(app: &mut TestAp
 
 /// Scrollers in a scroller, in a row of a list and in a layer, and what random commits did
 /// to them.
-struct Scene {
+pub(in crate::tests) struct Scene {
     /// Views that can scroll, with how they scroll now.
     views: Vec<(u64, Scrolling)>,
     /// Everything that can be hidden, detached or resized, with its parent.
-    nodes: Vec<(u64, u64)>,
+    pub(in crate::tests) nodes: Vec<(u64, u64)>,
     detached: std::collections::HashSet<u64>,
 }
 
@@ -71,7 +71,7 @@ impl Scrolling {
 const ROWS_LIST: u64 = 65_601;
 
 impl Scene {
-    fn new() -> (Self, Vec<Op>) {
+    pub(in crate::tests) fn new() -> (Self, Vec<Op>) {
         const OUTER: u64 = 65_600;
         const MODAL: u64 = 65_602;
         const FIRST_ROW: u64 = 65_610;
@@ -120,7 +120,7 @@ impl Scene {
     }
 
     /// The next random batch: changes first, then at most one request per element.
-    fn batch(&mut self, random: &mut Random) -> Vec<Op> {
+    pub(in crate::tests) fn batch(&mut self, random: &mut Random) -> Vec<Op> {
         let mut ops = Vec::new();
         let mut asked = std::collections::BTreeSet::new();
         for _ in 0..=random.below(4) {

@@ -28,6 +28,7 @@ impl std::ops::Sub for Counters {
             input_reveals: self.input_reveals - earlier.input_reveals,
             layer_order_reads: self.layer_order_reads - earlier.layer_order_reads,
             scroll_requests: self.scroll_requests - earlier.scroll_requests,
+            layout_events: self.layout_events - earlier.layout_events,
         }
     }
 }
@@ -46,6 +47,11 @@ impl Renderer {
             animation.followers.views.len(),
             animation.end_watchers.len(),
         )
+    }
+
+    /// How many elements with derived state declare `layout_change`.
+    pub(crate) fn layout_observers(&self) -> usize {
+        self.layout_observers.nodes.len()
     }
 }
 

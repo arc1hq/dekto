@@ -212,6 +212,10 @@ pub(super) fn same_paint(previous: &Decoration, next: &Decoration) -> bool {
 }
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of the current frame"
+)]
 pub(super) struct Animations {
     modals: NodeMap<ModalMotion>,
     commit_time: Option<Instant>,
@@ -227,6 +231,9 @@ pub(super) struct Animations {
     recording: u64,
     /// A recording of the frame being painted has run, so paint stamps already name it.
     recorded: bool,
+    /// The frame that just ended dropped a margin's motion, so the geometry it drew is
+    /// replaced by that of the target in the next one.
+    dropped_margin: bool,
     /// A transitioning reorder source and the factor its displayed opacity is scaled
     /// by, for one recording (see `dim_transitioning`).
     dimmed: Option<(NodeId, f32)>,
@@ -633,7 +640,24 @@ impl Animations {
                 drawn
             });
         }
+        self.dropped_margin = !restore.is_empty();
         restore
+    }
+
+    /// Whether the frame that just ended dropped a margin's motion, so that the next one
+    /// lays out its target.
+    pub(super) fn dropped_margin(&self) -> bool {
+        self.dropped_margin
+    }
+
+    /// Whether the geometry of the frame that just ended is one on the way to another: a
+    /// margin moves, or its motion was dropped.
+    pub(super) fn moves_layout(&self) -> bool {
+        self.dropped_margin
+            || self
+                .transitions
+                .values()
+                .any(|transition| transition.margin.is_some())
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {

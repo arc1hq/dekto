@@ -104,6 +104,9 @@ pub(super) struct LayoutTree {
     /// Bumped by every `compute` that follows a write or runs at a new size, so caches of
     /// laid-out geometry know when they are stale.
     generation: u64,
+    /// The same for list rows, which `generation` leaves out: bumped when one is laid out
+    /// and when one is placed at another size, never when one only moves.
+    row_generation: u64,
     #[cfg(test)]
     margin_reads: std::cell::Cell<usize>,
     /// Bit patterns of the available size of the last `compute`.
@@ -122,6 +125,7 @@ impl LayoutTree {
             #[cfg(test)]
             row_reads: std::cell::RefCell::default(),
             generation: 0,
+            row_generation: 0,
             #[cfg(test)]
             margin_reads: std::cell::Cell::new(0),
             computed: None,
@@ -172,6 +176,17 @@ impl LayoutTree {
     /// Changes whenever laid-out geometry may have changed.
     pub(super) fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Changes whenever the size of a list row or the geometry inside one may have changed.
+    pub(super) fn row_generation(&self) -> u64 {
+        self.row_generation
+    }
+
+    /// Records that a list row was laid out, which `compute_island` cannot tell from the
+    /// other islands.
+    pub(super) fn row_laid_out(&mut self) {
+        self.row_generation += 1;
     }
 
     pub(super) fn container(&mut self) -> LayoutNode {
@@ -324,7 +339,16 @@ impl LayoutTree {
     /// origin or invalidating its cached layout. Also enforces the declared size
     /// when padding and border would otherwise grow the island root.
     pub(super) fn force_row_bounds(&mut self, node: LayoutNode, placement: Placement) {
-        self.row_bounds.insert(node, placement);
+        let resized = self
+            .row_bounds
+            .insert(node, placement)
+            .is_none_or(|previous| {
+                previous.width.to_bits() != placement.width.to_bits()
+                    || previous.height.to_bits() != placement.height.to_bits()
+            });
+        if resized {
+            self.row_generation += 1;
+        }
     }
 
     /// The `force_row_bounds` override of `node`, without counting a placement read.

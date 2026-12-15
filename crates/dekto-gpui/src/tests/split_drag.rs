@@ -28,7 +28,7 @@ const DIVIDER: Color = Color {
 const OPEN: f64 = f64::INFINITY;
 
 /// A split `width` × `height` with a one-point divider in `DIVIDER`.
-fn split(direction: Direction, width: f64, height: f64) -> Props {
+pub(super) fn split(direction: Direction, width: f64, height: f64) -> Props {
     ruled(direction, width, height, DividerDrag::Adjacent, 0.0)
 }
 
@@ -73,12 +73,12 @@ fn pane(size: f64, min: f64, max: f64, collapsible: bool, collapsed: bool) -> Pr
     }
 }
 
-fn plain(size: f64) -> Props {
+pub(super) fn plain(size: f64) -> Props {
     pane(size, 0.0, OPEN, false, false)
 }
 
 /// The split at the window origin with `panes` in order, `FIRST` onwards.
-fn mount(props: Props, panes: Vec<Props>) -> Vec<Op> {
+pub(super) fn mount(props: Props, panes: Vec<Props>) -> Vec<Op> {
     let mut ops = vec![view(SPLIT, props), append(0, SPLIT)];
     for (offset, pane) in (0_u64..).zip(panes) {
         ops.push(view(FIRST + offset, pane));

@@ -10,7 +10,7 @@ use dekto_core::{NonNegative, Patch, PropsPatch, Scroll, ScrollOffset, ScrollTar
 
 mod at_end;
 mod focus;
-mod hostile;
+pub(super) mod hostile;
 mod model;
 mod places;
 mod stick;
@@ -22,7 +22,7 @@ const CONTENT: u64 = 65_601;
 const MORE: u64 = 65_700;
 
 /// `width` x `height` points that flex layout never shrinks.
-fn fixed(width: f64, height: f64) -> Style {
+pub(super) fn fixed(width: f64, height: f64) -> Style {
     Style {
         shrink: Some(NonNegative::ZERO),
         ..sized(width, height)
@@ -30,7 +30,7 @@ fn fixed(width: f64, height: f64) -> Style {
 }
 
 /// A 100 x 100 View scrolling along `axis`.
-fn scroller(axis: Scroll) -> Props {
+pub(super) fn scroller(axis: Scroll) -> Props {
     Props {
         scroll: axis,
         ..styled(fixed(100.0, 100.0))
@@ -38,7 +38,7 @@ fn scroller(axis: Scroll) -> Props {
 }
 
 /// Scroller `node` in `parent`, with `content` of 100 x 1,000 points.
-fn scrolled(parent: u64, node: u64, content: u64) -> Vec<Op> {
+pub(super) fn scrolled(parent: u64, node: u64, content: u64) -> Vec<Op> {
     vec![
         view(node, scroller(Scroll::Vertical)),
         append(parent, node),
@@ -60,7 +60,7 @@ fn to_end(node: u64, animated: bool) -> Op {
     scroll(node, ScrollTarget::End, animated)
 }
 
-fn resize(node: u64, width: f64, height: f64) -> Op {
+pub(super) fn resize(node: u64, width: f64, height: f64) -> Op {
     patch(
         node,
         PropsPatch {

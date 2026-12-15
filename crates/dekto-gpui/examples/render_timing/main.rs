@@ -25,6 +25,7 @@
 //! - `--table-only`: [`tables`].
 //! - `--wrap-grid-only`: [`wrap_grid`].
 //! - `--toolbar-only`: [`toolbars`].
+//! - `--layout-events-only`: [`layout_events`].
 //!
 //! [`frames`] states what one timed frame covers; [`bench`] holds the statistics that
 //! `tooltip_timing` shares. Timing is observational: no mode asserts a duration.
@@ -38,6 +39,7 @@ mod drag;
 mod existing;
 mod focus_groups;
 mod frames;
+mod layout_events;
 mod list_measured;
 mod list_scroll;
 mod list_windowed;
@@ -84,6 +86,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--toolbar-only") {
         return toolbars::report_toolbars();
+    }
+    if std::env::args().any(|argument| argument == "--layout-events-only") {
+        return layout_events::report_layout_events();
     }
     if std::env::args().any(|argument| argument == "--stepper-only") {
         return steppers_dates::report_steppers();

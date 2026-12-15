@@ -86,12 +86,14 @@ impl Followers {
 }
 
 impl Renderer {
-    /// Reads what the Views of a commit declare about their end. Call it once their derived
-    /// state is final. One test per change of a node that says nothing about its end.
+    /// Reads what a commit changed about the ends of Views that were there before it; the
+    /// created ones are read in the first pass over its changes (`refresh_animations`).
+    /// Call it once derived state is final. One test per change of a node that says nothing
+    /// about its end.
     pub(super) fn declare_ends(&mut self, live_changes: &[(&NodeChange, NodeRef<'_>)]) {
         for &(change, node) in live_changes {
-            if change.created || change.scroll || change.list {
-                self.declare_end(node, change.created);
+            if !change.created && (change.scroll || change.list) {
+                self.declare_end(node, false);
             }
         }
     }

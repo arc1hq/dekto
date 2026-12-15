@@ -350,7 +350,7 @@ impl Renderer {
                     )
                 },
             );
-            self.invalidate_island_order(row);
+            self.row_laid_out(row);
         }
         self.layout.force_row_bounds(node, local);
     }
@@ -382,14 +382,16 @@ impl Renderer {
                 )
             },
         );
-        self.invalidate_island_order(row);
+        self.row_laid_out(row);
         extent
     }
 
-    /// Drops the paint-order caches of `row` and its realized descendants. They are
-    /// keyed by the outer layout generation, which an island recompute leaves alone.
-    /// Nested lists are islands of their own and invalidate their rows themselves.
-    fn invalidate_island_order(&mut self, row: Slot) {
+    /// Records that the island of `row` was laid out, and drops the paint-order caches of
+    /// the row and its realized descendants. They are keyed by the outer layout generation,
+    /// which an island recompute leaves alone. Nested lists are islands of their own and
+    /// invalidate their rows themselves.
+    fn row_laid_out(&mut self, row: Slot) {
+        self.layout.row_laid_out();
         let mut stack = vec![row];
         while let Some(slot) = stack.pop() {
             let state = self.nodes.get_mut(slot);
