@@ -71,15 +71,39 @@ cursors keep their precedence.
   Release, a move without the button and `Surface::cancel_press` end a drag and keep its
   range. A clearing press inside a popover redraws: `retained::element` notifies before
   its popover branch.
-- Content changes and owner loss (hidden, detached, destroyed, turned into a span, no
-  longer selectable, a windowed row JS unmounts) clear it at that commit. Font and colour
-  restyles keep it.
-- Gestures post no events and change neither the accessibility tree nor Tab order.
+- A content change keeps it when everything up to its end is as it was, as when a reply
+  grows at its end ([Changed content](#changed-content)); any other content change clears
+  it at that commit. So does owner loss (hidden, detached, destroyed, turned into a span,
+  no longer selectable, a windowed row JS unmounts). Font and colour restyles keep it.
+- Gestures post no events and change neither the accessibility tree nor Tab order. The
+  accessibility tree publishes a paragraph's whole text and never a selection in it, so
+  kept and cleared selections publish the same.
 
 A press reads the owner's exact leaf bounds and wrap width from the latest recorded text
 op (one linear scan of that frame's ops per press), and each painted frame stores the op's
 bounds and hit for drags, so paint and hits share one geometry. Rebuilding the origin from
 the snapped border box is a device pixel off when an origin crosses zero at a half pixel.
+
+## Changed content
+
+After a rebuild of the owner, `TextSelection::follow` compares the old and new flattened
+content up to the selection's end, whichever nested Text changed (txt-1).
+
+- Equal bytes keep the range, the anchor, the gesture's unit and origin, a held drag and
+  its autoscroll. A collapsed range is compared up to its offset. Text after the end may
+  grow, shrink or be replaced, also when the end was the end of the text.
+- Anything else clears, an insert before the selection too. A commit says what the text is
+  now, not what moved, so a shifted range would be a guess, and a wrong one highlights
+  and copies text nobody selected.
+- Added text can join the last selected cluster: a combining mark, the rest of an emoji
+  sequence, the LF of a CR LF. The end then moves past the joined cluster. Its glyph is
+  highlighted whole and Copy writes it whole.
+- A held drag's still pointer selects nothing more when text grows under it; its next move
+  does. A move between the commit and its frame is read against the frame on screen, so
+  `extend_to` brings the boundary it finds to a cluster edge of the new content, at most
+  its end.
+- The rule costs one comparison up to the end per rebuild of the owner that can change
+  layout. Fragments are computed again once, with the new shaping, and stop at the end.
 
 ## Paint
 
@@ -157,5 +181,7 @@ it.
 - Unit lookups are bounded by the 4 KiB windows; geometry is never quadratic in rows.
 - Paint and hits use one recorded geometry.
 - Selection and autoscroll never call into JS or wait on it.
+- A selection's endpoints are grapheme boundaries of the owner's current content, after
+  every commit.
 
 Stage IDs: SEL-S1, SEL-S2, SEL-S3, SEL-S4, SEL-S5, SEL-S6, SEL-FIX, SEL-ALLOC

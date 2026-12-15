@@ -702,7 +702,7 @@ fn props(node: NodeRef<'_>) -> &dekto_core::Props {
 }
 
 impl ParagraphState {
-    /// Shares content for owner-change validation without copying UTF-8 bytes.
+    /// Shares content with the selection over it without copying UTF-8 bytes.
     pub(super) fn content_shared(&self) -> SharedString {
         self.content.clone()
     }

@@ -163,9 +163,59 @@ impl TextSelection {
         })
     }
 
+    /// `offset` when it is a grapheme boundary of the content, else the end of the
+    /// cluster around it, or of the content.
+    fn cluster_edge(&self, offset: usize) -> usize {
+        editing::grapheme_range(&self.content, ByteOffset(offset))
+            .end
+            .0
+    }
+
+    /// Takes the owner's changed `content`. When everything up to the selection's end is
+    /// as it was, the range, its anchor and the gesture's origin hold, and this returns
+    /// true. Otherwise the selection must be dropped: the change does not say where the
+    /// selected text went, so keeping a range would highlight text nobody selected.
+    ///
+    /// Added text can join the last selected cluster (a combining mark, the rest of an
+    /// emoji sequence). Then the end moves past the joined cluster, which is drawn as one
+    /// glyph and so highlighted and copied as one.
+    fn follow(&mut self, content: SharedString) -> bool {
+        let end = self.range().end;
+        let (Some(kept), Some(current)) = (
+            content.as_bytes().get(..end),
+            self.content.as_bytes().get(..end),
+        ) else {
+            return false;
+        };
+        if kept != current {
+            return false;
+        }
+        self.content = content;
+        let edge = self.cluster_edge(end);
+        if edge != end {
+            // The origin lies within the range, so no endpoint is past `end`. One before
+            // it keeps its boundary: that depends on no text after the next cluster.
+            for endpoint in [
+                &mut self.anchor,
+                &mut self.head,
+                &mut self.origin.start,
+                &mut self.origin.end,
+            ] {
+                if *endpoint == end {
+                    *endpoint = edge;
+                }
+            }
+        }
+        debug_assert!(self.on_cluster_edges());
+        true
+    }
+
     /// Moves the head to `boundary`, by grapheme or keeping the origin word or
     /// paragraph whole. Returns whether the selected range changed.
     fn extend_to(&mut self, boundary: usize) -> bool {
+        // A pointer that moves between a commit and the next frame is read against the
+        // text still on screen, whose boundaries need not be ones of changed content.
+        let boundary = self.cluster_edge(boundary);
         let previous = self.range();
         match self.unit {
             Unit::Grapheme => self.head = boundary,
@@ -255,6 +305,18 @@ impl Renderer {
         match &self.nodes.get(self.nodes.slot(owner)?).content {
             Content::Paragraph(paragraph) => Some(paragraph),
             _ => None,
+        }
+    }
+
+    /// Gives the selection its owner's `content` after a rebuild of that paragraph. A
+    /// change up to the selection's end drops the selection with any drag; a later one
+    /// keeps both ([`TextSelection::follow`]).
+    pub(super) fn text_selection_content(&mut self, content: SharedString) {
+        let Some(selection) = &mut self.text_selection else {
+            unreachable!("only the selection's owner hands its content over");
+        };
+        if !selection.follow(content) {
+            self.clear_text_selection();
         }
     }
 
@@ -523,8 +585,8 @@ impl Renderer {
         if range.is_empty() {
             return None;
         }
-        // Endpoints are boundaries of this content: content changes clear the
-        // selection. A broken invariant copies nothing rather than panicking.
+        // Endpoints are boundaries of this content: a change of it that moves them
+        // clears the selection. A broken invariant copies nothing rather than panicking.
         debug_assert!(selection.content.get(range.clone()).is_some());
         selection.content.get(range)
     }

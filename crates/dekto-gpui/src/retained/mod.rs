@@ -1441,23 +1441,22 @@ impl Renderer {
             unreachable!("only paragraphs are queued for rebuilds");
         };
         counters.paragraphs += 1;
-        let old_content = self
-            .text_selection
-            .as_ref()
-            .filter(|selection| selection.owner == node.id())
-            .map(|_| paragraph.content_shared());
         let remeasure = paragraph.rebuild(node, fonts, ink, |id| {
             let mut activity = interaction.activity(id);
             activity.inactive = self.focus.inactive;
             activity.focused = self.focus.shows_ring_on(id);
             activity
         }) == Rebuild::Remeasure;
-        if old_content.is_some_and(|old| old.as_ref() != paragraph.content()) {
-            self.text_selection = None;
-            self.pointer.take::<selection::TextDrag>();
-        }
         if remeasure && layout.mark_dirty(paragraph.leaf) {
             counters.layout_writes += 1;
+        }
+        let selected = self
+            .text_selection
+            .as_ref()
+            .is_some_and(|selection| selection.owner == node.id());
+        if remeasure && selected {
+            let content = paragraph.content_shared();
+            self.text_selection_content(content);
         }
         remeasure
     }

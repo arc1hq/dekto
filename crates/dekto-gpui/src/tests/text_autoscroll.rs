@@ -346,6 +346,29 @@ fn clearing_the_selection_stops_autoscroll() -> TestResult {
 }
 
 #[test]
+fn text_added_at_the_end_keeps_the_drag_autoscrolling() -> TestResult {
+    let content = lines();
+    let mut harness = Harness::new(scrolled(&content))?;
+    harness.press_owner()?;
+    let pointer = below(&mut harness, VIEWPORT, 30.0)?;
+    harness.drag(pointer);
+    harness.step(50);
+    let moved = harness.offset(VIEWPORT);
+    let selected = harness.range().ok_or("nothing selected")?;
+    harness.commit(vec![Op::Text {
+        id: id(RAW),
+        text: format!("{content}\nline 50"),
+    }])?;
+    assert!(harness.autoscrolling());
+    harness.step(50);
+    assert!(harness.offset(VIEWPORT) > moved);
+    let grown = harness.range().ok_or("the selection was dropped")?;
+    assert_eq!(grown.start, selected.start);
+    assert!(grown.end > selected.end, "{grown:?}");
+    Ok(())
+}
+
+#[test]
 fn nested_scroll_ancestors_move_the_nearest_first() -> TestResult {
     let content = lines();
     let mut harness = Harness::new(nested(&content))?;
