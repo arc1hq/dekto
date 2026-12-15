@@ -340,6 +340,10 @@ function Editor({ doc }: { doc: Doc }) {
 }
 ```
 
+The handler runs on after its `await` with the values of the render that made it, and the app can
+change while the alert is open. So keep what it saves in a ref, or in an object like `doc` that
+has the latest, as `examples/chat/src/app.tsx` does.
+
 The gallery's card 50, Unsaved changes (`examples/gallery/src/cards/unsaved-changes.tsx`),
 asks this way while its letter is edited, and has a switch that makes it never answer.
 
@@ -1516,6 +1520,10 @@ async function ask(
 }
 ```
 
+A connection that breaks in the middle rejects the read with `code: "protocol"`, as a malformed
+response does ([Errors](#errors)). `examples/chat` is a whole app around these two functions, with
+Stop and Retry.
+
 **With a client library.** `openai`, `@anthropic-ai/sdk` and `ai` (with `@ai-sdk/openai` and
 `@ai-sdk/anthropic`) stream a reply, stop when you leave the loop or abort, and retry after a 429
 or a lost connection, as they do in Node (run with versions 7.74, 1.21 and 7.1 against a local
@@ -1911,7 +1919,8 @@ An uncaught rejection of Clipboard, Linking, `Alert.show`, a native module's `ca
 callback (`.then`, an `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
-(`busy`) in a `setTimeout`. So does an error a component throws while it renders that no
+(`busy`) in a `setTimeout`. `Alert.show` throws in the same cases, before there is a promise, so
+a `.catch` on it does not hear them and an `await` inside a `try` does. So does an error a component throws while it renders that no
 error boundary catches, in production as in development: React has unmounted the app's
 tree, so the window is empty. Its window then keeps its last frame and says that the app
 stopped because of an error; under `dekto dev` the error screen shows it instead. Every

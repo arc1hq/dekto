@@ -12,7 +12,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "node build.mjs",
+    "build": "node ../../scripts/bundle.mjs",
     "dev": "dekto dev",
     "server": "node demo-server.mjs"
   },

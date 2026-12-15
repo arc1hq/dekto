@@ -182,7 +182,7 @@ function Transcript({ messages }: { messages: readonly Message[] }) {
 
 `stickToEnd` does not anchor content. If you add earlier messages above while the person reads,
 what they see moves down by the height you added. A `List` does anchor its rows, but it has no
-`stickToEnd`.
+`stickToEnd`. `examples/chat/src/transcript.tsx` is this example in a whole app.
 
 ## Layout events
 

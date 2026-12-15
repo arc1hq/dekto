@@ -41,6 +41,20 @@ const WINDOWS = {
     "--min-height",
     "240",
   ],
+  chat: [
+    "--app",
+    "dev.dekto.example.chat",
+    "--title",
+    "Chat",
+    "--width",
+    "960",
+    "--height",
+    "680",
+    "--min-width",
+    "560",
+    "--min-height",
+    "360",
+  ],
 };
 
 const scriptsOf = (directory: string) =>

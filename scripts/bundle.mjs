@@ -16,7 +16,7 @@ export {
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  for (const example of ["counter", "stall", "gallery"])
+  for (const example of ["counter", "stall", "gallery", "chat"])
     for (const production of [true, false])
       await bundle({
         entry: fileURLToPath(

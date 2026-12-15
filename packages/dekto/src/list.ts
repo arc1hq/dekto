@@ -78,7 +78,7 @@ export interface ListSelectionProps<Info> {
   selectionHighlight?: "native" | "none";
   /**
    * Called on a double-click on a selectable row, after its selection change. Rows
-   * whose content is a Pressable act on press instead; for Enter, use `onKeyDown`.
+   * whose content is a Pressable act on press instead. Enter does not call it.
    */
   onRowAction?: (info: Info) => void;
 }

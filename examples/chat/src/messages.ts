@@ -37,10 +37,10 @@ async function refusal(response: Response): Promise<Error> {
  * piece of its text. Resolves once the reply is complete, with what the person should know
  * about it, "" when there is nothing. Rejects when it fails, also when the stream ends early.
  */
-export const readReply = async (
+export async function readReply(
   request: ReplyRequest,
   onText: (piece: string) => void,
-): Promise<string> => {
+): Promise<string> {
   const { address, model, apiKey, turns, signal } = request;
   const base = address.endsWith("/") ? address : `${address}/`;
   const response = await fetch(new URL("v1/messages", base), {
@@ -85,4 +85,4 @@ export const readReply = async (
     }
   }
   throw new Error("The connection closed before the reply was complete.");
-};
+}

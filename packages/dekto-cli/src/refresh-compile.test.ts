@@ -983,9 +983,15 @@ test("every function of the examples maps to its own line and column", async () 
     )) {
       const once = (text: string) => text.split(declaration).length === 2;
       if (!once(source) || !once(module.code)) continue;
+      // esbuild gives `async` the place of the `export` before it.
+      const exported = `export ${declaration}`;
+      const origin =
+        declaration.startsWith("async") && source.includes(exported)
+          ? exported
+          : declaration;
       expect([declaration, originOf(declaration, module)]).toEqual([
         declaration,
-        { file: path, ...placeOf(declaration, source) },
+        { file: path, ...placeOf(origin, source) },
       ]);
       compared += 1;
     }
