@@ -112,7 +112,7 @@ impl Feed {
             view(
                 LIST,
                 Props {
-                    focusable: config.selection.is_some(),
+                    focusable: config.selection.is_some().into(),
                     list: Some(Box::new(config)),
                     ..styled(fixed(100.0, VIEWPORT))
                 },
@@ -196,7 +196,7 @@ impl Feed {
                 ops.push(view(
                     node,
                     Props {
-                        focusable: true,
+                        focusable: true.into(),
                         ..styled(fixed(100.0, row.height))
                     },
                 ));

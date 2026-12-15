@@ -36,7 +36,9 @@ the menu at `"bottom-start"`, offset 2, at least as wide as the trigger, with
 `initial_focus: "checked"`, so the selected item is focused and revealed as in a native
 pop-up button (see [menu](menu.md#initial-focus)). Choosing an item calls
 `onValueChange` if the value differs, then closes; the menu also closes on
-`request_close` like any menu.
+`request_close` like any menu. A click leaves the focus where it was, so closing the menu
+returns it there and not to the trigger. After Enter, Space, an arrow or VoiceOver's press it
+returns to the trigger.
 
 ## Closed type-select
 

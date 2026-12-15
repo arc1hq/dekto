@@ -1,7 +1,6 @@
 import {
   type LayoutEvent,
   Button as NativeButton,
-  Pressable,
   ScrollView,
   type ScrollViewHandle,
   Sheet,
@@ -48,18 +47,11 @@ function FocusSheetBody(props: { onClose: () => void }): ReactNode {
           title="Focus the field"
           onPress={() => field.current?.focus()}
         />
-        {/* Not focusable: a focusable button takes focus as it is pressed, and the field
-            would have lost it before `blur()` runs. */}
-        <Pressable
-          focusable={false}
-          accessibilityLabel="Blur the field"
+        {/* A click on a Button leaves the focus in the field, so there is one to drop. */}
+        <NativeButton
+          title="Blur the field"
           onPress={() => field.current?.blur()}
-          style={styles.pressable}
-          hoverStyle={styles.pressableHover}
-          pressedStyle={styles.pressablePressed}
-        >
-          <Text style={styles.buttonLabel}>Blur the field</Text>
-        </Pressable>
+        />
       </View>
       <TextInput
         ref={field}

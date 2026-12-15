@@ -32,11 +32,15 @@ AppKit's disabled toolbar label at 191 (it was 142 at 0.5).
 space stays part of the bar's drag region. App title text is the app's own Text child,
 which takes no press, focus or selection, so a press on it drags the window.
 
+Items and the » are `focusable: "keyboard"`: a click presses one and leaves the focus where it
+is ([focus](focus.md#primary-presses-without-a-focus-destination)).
+
 By default the bar overflows as `NSToolbar` does: items that do not fit leave the bar
 whole and a trailing » button lists them in a menu ([JS side](#js-side), and the
 native pass under [Overflow](#overflow)). `<Toolbar overflow={false}>` opts out and
 emits exactly the batches of the bar before overflow existed
-(`fixtures/reconciler/toolbar-squeeze.json`): items then shrink with flex to their 30
+(`fixtures/reconciler/toolbar-squeeze.json`, but for the items' `focusable`, which HUE-1
+changed): items then shrink with flex to their 30
 or 36 point minimum, which is where the label rule below matters.
 
 An item's label is one line, cut with a tail ellipsis inside the item instead of

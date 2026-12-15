@@ -13,7 +13,8 @@ one.
 The bar declares `tablist` with automatic horizontal wrapping focus navigation
 ([focus](focus.md#arrow-keys-and-automatic-activation)): native Left/Right and Home/End
 move focus and post the destination's press, which JS handles like pointer and assistive
-activation, with no JS key handler. Focus moves while JS is busy; the panel switch waits
+activation, with no JS key handler. A click on a tab selects it and leaves the focus where it
+is ([focus](focus.md#primary-presses-without-a-focus-destination)). Focus moves while JS is busy; the panel switch waits
 for the commit. Tab leaves the group without selecting.
 
 Each panel's accessibility label is its title. Inactive panels stay mounted with

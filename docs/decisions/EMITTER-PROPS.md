@@ -47,13 +47,12 @@ workload. The repetition is cheap to keep correct because a test checks every pr
   (`wire-prop-cases.test-helper.ts`) instead: the emitter sends none of them, so they have no
   case. The unit that emits one takes it out of `UNSENT`, and `tsc` then demands its case. A
   compound declaration's unsent field is the second type argument of `eachField`.
-- Two outcomes are pinned as they behave today, not as the protocol allows:
-  - A Stepper's `date` config is never patched, though the wire accepts
-    `{"set": DATE}` on a date Stepper ([protocol](../protocol.md#date-mode)).
-    `DatePicker` remounts its Stepper instead.
-  - TextInput, Slider and Stepper create focusable when `focusable` is absent, but
-    `update()` compares `Boolean(focusable)`, so going from `false` to absent sends
-    nothing and native stays unfocusable.
+- One outcome is pinned as it behaves today, not as the protocol allows: a Stepper's `date`
+  config is never patched, though the wire accepts `{"set": DATE}` on a date Stepper
+  ([protocol](../protocol.md#date-mode)). `DatePicker` remounts its Stepper instead.
+- TextInput, Slider and Stepper create focusable when `focusable` is absent. `update()`
+  compares what native holds, that default included (`focusableOf`): `false`, `"keyboard"`
+  or `true`.
 
 ## Style handlers (measured 2026-12-05)
 

@@ -103,7 +103,7 @@ test("the sheet's buttons focus and blur the field, and the line under it follow
   expectQuiet(app.realm);
 });
 
-test("the Blur button cannot take focus, or pressing it would blur the field before blur() does", () => {
+test("a click on a button of the sheet does not take the focus, or it would blur the field before blur() does", () => {
   const app = gallery();
   const buttons = opsOf(app.openSheet().opening, "create").flatMap(
     ({ kind }) =>
@@ -112,9 +112,9 @@ test("the Blur button cannot take focus, or pressing it would blur the field bef
         : [],
   );
   expect(buttons).toEqual([
-    ["Focus the field", true],
-    ["Blur the field", false],
-    ["Close focus sheet", true],
+    ["Focus the field", "keyboard"],
+    ["Blur the field", "keyboard"],
+    ["Close focus sheet", "keyboard"],
   ]);
 });
 
