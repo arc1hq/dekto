@@ -63,13 +63,18 @@ Before presenting, the controller hides the tooltip as window deactivation does,
 held press without completing it ([Cancelled presses](#cancelled-presses)) and cancels
 a reorder drag. Escape answers only a `cancel`-style button, because the pinned backend
 binds Escape to that button alone (`crates/gpui_macos/src/window.rs:1772`); an alert
-with no `cancel` button stays open on Escape. Return answers the first button.
+with no `cancel` button stays open on Escape. Return answers the first button, unless
+that is the `cancel` one: AppKit gives a button one key, Escape replaces Return, and then
+no key is bound to Return. The backend also puts the keyboard focus on the last
+non-`cancel` button that is not the first (`crates/gpui_macos/src/window.rs:1744`).
 
 While an alert, the About sheet or a file panel ([file dialog](file-dialog.md)) is up,
 the shared `sheet_open` flag withdraws menu items
 ([menu bar](menu-bar.md#native-sheet-gate)) and AppKit owns the red close button
 ([sheet](sheet.md#close-button)). The three exclude each other: while a panel is up an
-alert completes `submission` and About does nothing.
+alert completes `submission` and About does nothing. [Dekto's own
+alert](#dektos-own-alert) withdraws and refuses the same things while it is up, but takes
+the place of a sheet that was there before it.
 The alert controller is the session's, so while an alert is up Close Window is withdrawn
 in every window of the session, not only the main one.
 
@@ -95,6 +100,46 @@ when no alert is up. While About is up, one JS alert request waits behind it and
 presents normally once About is answered; a further request is refused with
 `submission`. Closing the window or quitting resolves the waiting request
 `window_closed`, cancels the About wait and ends its sheet.
+
+## Dekto's own alert
+
+When an app that may ask before it closes does not let go, Dekto shows its own alert
+([QUIT-2](../../decisions/QUIT-2.md)). Nothing asks for it yet: ask-3 connects the quit
+gate. `Controller::show_quit_alert` (`prompt/quit_alert.rs`) takes the alert's identity,
+the gate's reason, the app's name and a report. JS has no part in it.
+
+| Reason            | Title                           |
+| ----------------- | ------------------------------- |
+| `NotResponding`   | “App” is not responding.        |
+| `NotFinished`     | “App” has not finished closing. |
+| `AskedToStayOpen` | “App” asked to stay open.       |
+
+The detail is "Changes you have not saved may be lost." and the level is `warning`. The
+buttons are Cancel, which is first and the cancel-style button Escape answers, and Quit
+Anyway, which no key is bound to. So Return answers nothing, and the backend puts the
+keyboard focus on Quit Anyway ([Presentation](#presentation)).
+
+**What was up ends first.** The app's alert or panel resolves `window_closed`, the result
+a quit gives, and so does an alert waiting behind About. `Controller::end_sheet_up` does
+this alone, for a question the app is about to ask itself. Neither closes the controller:
+the app can show an alert or a panel again later. The app's result is delivered before
+the call returns. Dekto's alert is presented from a later task, after every sheet left to
+end has ended, because ending a sheet ends whatever is attached then. So both calls may be
+made inside an update of the window, as from its close button.
+
+**The report runs exactly once**, with the alert's identity, in a main-thread task of its
+own, so it may quit the app. A `Reporter` owes it: reporting consumes the reporter, and
+dropping it reports `Ended`.
+
+| What ended the alert                                                                                                                     | Outcome      |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Cancel or Escape                                                                                                                         | `Cancelled`  |
+| Quit Anyway                                                                                                                              | `QuitAnyway` |
+| The controller was already closed, the window could not show it, or the platform dropped its side without an answer                      | `NotShown`   |
+| The window closed, the session was replaced, the app quit, `end_sheet_up`, another of Dekto's alerts, or a return code of neither button | `Ended`      |
+
+A session that stops or fails keeps its window and its controller, so whoever resets the
+gate then also calls `end_sheet_up`.
 
 ## Window close and quit
 
@@ -155,8 +200,9 @@ the real `Window::prompt`. `packages/dekto/src/alert.test.ts` uses a native test
 
 - At most one alert is pending per window; GPUI's prompt is never invoked reentrantly.
 - Every request completes exactly once, or is handed back by `close_submissions`.
+- Dekto's own alert reports exactly one outcome, however it ends.
 - No render, layout or paint path touches the controller; nothing waits on JS.
 - No native answer can panic the pinned backend: teardown uses a non-negative return
   code and resolves the request first.
 
-Stage IDs: AL-2, AL-2b, AL-3, AL-4, AL-4b, AL-5, MB-M0c, QUIT-1
+Stage IDs: AL-2, AL-2b, AL-3, AL-4, AL-4b, AL-5, MB-M0c, QUIT-1, QUIT-2

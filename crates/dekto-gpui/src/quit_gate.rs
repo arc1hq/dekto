@@ -74,10 +74,6 @@ pub(crate) enum AlertReason {
 
 /// How Dekto's alert ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "ask-3 reports the alert's end and removes this")
-)]
 pub(crate) enum AlertOutcome {
     /// The person chose Quit Anyway.
     QuitAnyway,

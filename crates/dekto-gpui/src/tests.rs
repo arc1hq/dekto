@@ -268,6 +268,9 @@ mod notifications;
 #[path = "notifications/center/tests.rs"]
 mod notifications_center;
 
+#[path = "prompt/quit_alert/tests.rs"]
+mod quit_alert;
+
 #[path = "quit_gate/tests.rs"]
 mod quit_gate;
 

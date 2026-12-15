@@ -8,18 +8,18 @@ use dekto_core::{
 };
 use gpui::{PromptButton, PromptLevel, WindowHandle};
 
-type Completions = Rc<RefCell<Vec<crate::headless::AlertCompletion>>>;
+pub(super) type Completions = Rc<RefCell<Vec<crate::headless::AlertCompletion>>>;
 
 /// Answer senders, in presentation order; dropping one cancels its receiver.
-type Answers = Rc<RefCell<Vec<async_channel::Sender<usize>>>>;
+pub(super) type Answers = Rc<RefCell<Vec<async_channel::Sender<usize>>>>;
 
-fn second() -> AlertRequestId {
+pub(super) fn second() -> AlertRequestId {
     AlertRequestId::FIRST
         .next()
         .expect("the second token exists")
 }
 
-fn request(token: AlertRequestId) -> AlertRequest {
+pub(super) fn request(token: AlertRequestId) -> AlertRequest {
     AlertRequest {
         id: token,
         root: id(0),
@@ -49,9 +49,10 @@ fn boxed(node: u64) -> Op {
     )
 }
 
-const WINDOW_CLOSED: Result<AlertResult, AlertServiceError> = Ok(AlertResult::Dismissed {
-    reason: AlertDismissReason::WindowClosed,
-});
+pub(super) const WINDOW_CLOSED: Result<AlertResult, AlertServiceError> =
+    Ok(AlertResult::Dismissed {
+        reason: AlertDismissReason::WindowClosed,
+    });
 
 const NATIVE_CANCELLED: Result<AlertResult, AlertServiceError> = Ok(AlertResult::Dismissed {
     reason: AlertDismissReason::NativeCancelled,
@@ -59,7 +60,7 @@ const NATIVE_CANCELLED: Result<AlertResult, AlertServiceError> = Ok(AlertResult:
 
 /// Sends `index` as the answer to the `prompt`th presentation; false if that prompt
 /// does not exist or its receiver is gone.
-fn answer(answers: &Answers, prompt: usize, index: usize) -> bool {
+pub(super) fn answer(answers: &Answers, prompt: usize, index: usize) -> bool {
     answers
         .borrow()
         .get(prompt)
@@ -68,12 +69,15 @@ fn answer(answers: &Answers, prompt: usize, index: usize) -> bool {
 
 /// Work a test runs inside the seam's end-sheet call, standing in for `AppKit`
 /// calling the alert's completion synchronously from `endSheet:returnCode:`.
-type DuringEnd = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+pub(super) type DuringEnd = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
 
 /// A presenter seam that records each spec and hands its answer channel to the test.
 /// Each presentation's end-sheet work appends "end sheet" to `log`, then runs the
 /// work in `during`, if any.
-fn sheet_seam(log: &Log, during: &DuringEnd) -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
+pub(super) fn sheet_seam(
+    log: &Log,
+    during: &DuringEnd,
+) -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
     let specs = Rc::new(RefCell::new(Vec::new()));
     let answers: Answers = Rc::default();
     let (recorded, senders) = (specs.clone(), answers.clone());
@@ -100,11 +104,11 @@ fn sheet_seam(log: &Log, during: &DuringEnd) -> (Presenter, Rc<RefCell<Vec<Spec>
 }
 
 /// [`sheet_seam`] for tests that never end a sheet.
-fn seam() -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
+pub(super) fn seam() -> (Presenter, Rc<RefCell<Vec<Spec>>>, Answers) {
     sheet_seam(&Log::default(), &DuringEnd::default())
 }
 
-fn controlled(
+pub(super) fn controlled(
     cx: &mut TestAppContext,
     presenter: Presenter,
 ) -> (WindowHandle<Surface>, Controller, Completions) {
@@ -123,7 +127,7 @@ fn controlled(
     (window, controller, completions)
 }
 
-fn open(cx: &mut TestAppContext, controller: &Controller, request: AlertRequest) {
+pub(super) fn open(cx: &mut TestAppContext, controller: &Controller, request: AlertRequest) {
     cx.update(|cx| controller.open(request, cx));
     cx.run_until_parked();
 }

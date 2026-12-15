@@ -19,12 +19,19 @@
 //! resolves the pending alert or panel and then ends the native sheet itself. A sheet belongs to
 //! the window and an alert to a session, so a replaced session's sheet passes to the
 //! next session's controller ([`Controller::retire`], [`Controller::end_inherited`]).
+//!
+//! Dekto's own "Quit Anyway" alert (QUIT-2) is a sheet of the same controller
+//! ([`quit_alert`]). It and a question the app is about to ask take the place of a sheet
+//! that is up, which [`Controller::end_sheet_up`] ends without closing the controller.
+
+pub(crate) mod quit_alert;
 
 use crate::application::Surface;
 use crate::file_dialog::{self, Outcome, Prepared, Target};
+use crate::quit_gate::AlertOutcome;
 use dekto_core::{
     AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId, AlertResult,
-    AlertServiceError, HostApiError, NodeId, files::DialogKind,
+    AlertServiceError, HostApiError, NodeId, QuitRequestId, files::DialogKind,
 };
 use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle, WindowId};
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
@@ -160,19 +167,68 @@ struct Dialog {
     wait: Option<gpui::Task<()>>,
 }
 
+/// Which alert a prompt shows.
+#[derive(Clone, Copy)]
+enum Showing {
+    /// The JS alert of this request.
+    App(AlertRequestId),
+    About,
+    /// Dekto's own alert of this identity.
+    Quit(QuitRequestId),
+}
+
+/// Everything that was up or waiting on one controller, taken from it at once.
+struct Up {
+    pending: Option<Pending>,
+    dialog: Option<Dialog>,
+    deferred: Option<AlertRequest>,
+    about_wait: Option<gpui::Task<()>>,
+    quit_alert: Option<quit_alert::QuitAlert>,
+}
+
+impl Up {
+    /// Gives each request of the app the result a closed window gives. The waits for
+    /// native answers end, and Dekto's alert, dropped here, reports that it ended. Call
+    /// it with no borrow of the state held.
+    fn close(self, completion: &Completion) {
+        let Self {
+            pending,
+            dialog,
+            deferred,
+            about_wait,
+            quit_alert,
+        } = self;
+        drop((about_wait, quit_alert));
+        if let Some(Pending { id, wait }) = pending {
+            completion(id, CLOSED);
+            drop(wait);
+        }
+        if let Some(request) = deferred {
+            completion(request.id, CLOSED);
+        }
+        if let Some(dialog) = dialog {
+            (dialog.complete)(Err(HostApiError::WindowClosed));
+            drop(dialog.wait);
+        }
+    }
+}
+
 struct State {
     pending: Option<Pending>,
     dialog: Option<Dialog>,
     about: bool,
     about_wait: Option<gpui::Task<()>>,
     deferred: Option<AlertRequest>,
+    /// Dekto's own alert, from the moment it is asked for until its end is reported.
+    quit_alert: Option<quit_alert::QuitAlert>,
     /// Ends the sheet of the latest presentation until its answer arrives. It outlives
     /// a pending request that window closure finished, because `AppKit` keeps the sheet
     /// attached to a closed window and then will not terminate.
     sheet: Option<EndSheet>,
-    /// Sheets left to end: those replaced sessions left attached and that of a panel
-    /// whose window closed. Each is ended once by whichever comes first: its own task, a
-    /// teardown or a later controller that inherits it in turn.
+    /// Sheets left to end: those replaced sessions left attached, that of a panel whose
+    /// window closed and those [`Controller::end_sheet_up`] ends. Each is ended once by
+    /// whichever comes first: its own task, the showing of Dekto's alert, a teardown or a
+    /// later controller that inherits it in turn.
     inherited: Vec<EndSheet>,
     /// Set once by the window-closed observer, by teardown or by retirement; later
     /// requests resolve `window_closed` without presenting.
@@ -191,9 +247,22 @@ impl State {
         sheets
     }
 
-    /// Whether a sheet of this session is up or being shown: an alert, About or a panel.
+    /// Whether a sheet of this session is up or being shown: an alert, About, a panel or
+    /// Dekto's own alert.
     fn sheet_up(&self) -> bool {
-        self.pending.is_some() || self.about || self.dialog.is_some()
+        self.pending.is_some() || self.about || self.dialog.is_some() || self.quit_alert.is_some()
+    }
+
+    /// Takes everything that is up or waiting. The native sheet stays in its slot.
+    fn take_up(&mut self) -> Up {
+        self.about = false;
+        Up {
+            pending: self.pending.take(),
+            dialog: self.dialog.take(),
+            deferred: self.deferred.take(),
+            about_wait: self.about_wait.take(),
+            quit_alert: self.quit_alert.take(),
+        }
     }
 }
 
@@ -206,8 +275,8 @@ pub(crate) struct Retired {
     pub(crate) dialog: Option<file_dialog::Completion>,
 }
 
-/// Native-sheet controller for one session of one window: its alerts, its About sheet
-/// and its file panels. Cloning shares the same state.
+/// Native-sheet controller for one session of one window: its alerts, its About sheet,
+/// its file panels and Dekto's own alert over it. Cloning shares the same state.
 #[derive(Clone)]
 pub(crate) struct Controller {
     window: WindowHandle<Surface>,
@@ -266,6 +335,7 @@ impl Controller {
                 about: false,
                 about_wait: None,
                 deferred: None,
+                quit_alert: None,
                 sheet: None,
                 inherited: Vec::new(),
                 closed: false,
@@ -336,7 +406,7 @@ impl Controller {
             return;
         }
         self.sheet_open.set(true);
-        self.present(Some(id), spec, cx);
+        self.present(Showing::App(id), spec, cx);
     }
 
     /// Shows the open or save panel `pending` asks for, as a sheet on the window that
@@ -484,7 +554,7 @@ impl Controller {
         }
         self.sheet_open.set(true);
         self.present(
-            None,
+            Showing::About,
             Spec {
                 level: PromptLevel::Info,
                 title: app_name.to_owned(),
@@ -499,7 +569,7 @@ impl Controller {
         let _ = self.window.update(cx, |_, _, cx| cx.notify());
     }
 
-    fn present(&self, id: Option<AlertRequestId>, spec: Spec, cx: &mut App) {
+    fn present(&self, showing: Showing, spec: Spec, cx: &mut App) {
         let buttons = spec.buttons.len();
         let presenter = self.presenter.clone();
         #[cfg(test)]
@@ -510,11 +580,12 @@ impl Controller {
             presenter(spec, window, cx)
         });
         let Ok(Presented { answer, end_sheet }) = answer else {
-            match id {
-                Some(id) => {
+            match showing {
+                Showing::App(id) => {
                     self.finish(id, CLOSED);
                 }
-                None => self.finish_about(cx),
+                Showing::About => self.finish_about(cx),
+                Showing::Quit(alert) => self.finish_quit_alert(alert, AlertOutcome::NotShown),
             }
             return;
         };
@@ -535,22 +606,30 @@ impl Controller {
             let answered = controller.state.borrow_mut().sheet.take();
             drop(answered);
             let window_live = cx.update(|cx| controller.window.update(cx, |_, _, _| ()).is_ok());
-            match id {
-                Some(id) => {
+            match showing {
+                Showing::App(id) => {
                     controller.finish(id, result(answer, buttons, window_live));
                 }
-                None => cx.update(|cx| controller.finish_about(cx)),
+                Showing::About => cx.update(|cx| controller.finish_about(cx)),
+                Showing::Quit(alert) => {
+                    controller.finish_quit_alert(alert, quit_alert::outcome(answer));
+                }
             }
             cx.update(|cx| controller.notify(cx));
         });
         let mut state = self.state.borrow_mut();
-        match id {
-            Some(id) => {
+        match showing {
+            Showing::App(id) => {
                 if let Some(pending) = state.pending.as_mut().filter(|pending| pending.id == id) {
                     pending.wait = Some(wait);
                 }
             }
-            None => state.about_wait = Some(wait),
+            Showing::About => state.about_wait = Some(wait),
+            Showing::Quit(alert) => {
+                if let Some(up) = state.quit_alert.as_mut().filter(|up| up.is(alert)) {
+                    up.await_answer(wait);
+                }
+            }
         }
     }
 
@@ -600,32 +679,20 @@ impl Controller {
 
     /// Ends this window's alert and panel work so the app can quit, then runs `then`:
     /// resolves the pending alert or panel `window_closed`, refuses later requests the
-    /// same way, and ends a native sheet still attached. A sheet is ended in a later
-    /// main-thread task, outside every GPUI update and after GPUI's own deferred
-    /// `beginSheet`, and `then` runs after it; with no sheet to end, `then` runs before
-    /// this returns. Once the request is resolved, the native answer that ending the
-    /// sheet produces is stale and delivers nothing. Calling it again only runs `then`.
+    /// same way, has Dekto's own alert report that it ended, and ends a native sheet
+    /// still attached. A sheet is ended in a later main-thread task, outside every GPUI
+    /// update and after GPUI's own deferred `beginSheet`, and `then` runs after it; with
+    /// no sheet to end, `then` runs before this returns. Once the request is resolved,
+    /// the native answer that ending the sheet produces is stale and delivers nothing.
+    /// Calling it again only runs `then`.
     pub(crate) fn tear_down(&self, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
-        let (pending, sheets, deferred, about_wait) = {
+        let (up, sheets) = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
-            state.about = false;
-            (
-                state.pending.as_ref().map(|pending| pending.id),
-                state.take_sheets(),
-                state.deferred.take(),
-                state.about_wait.take(),
-            )
+            (state.take_up(), state.take_sheets())
         };
-        if let Some(id) = pending {
-            self.finish(id, CLOSED);
-        }
-        self.close_pending_dialog();
         self.sheet_open.set(false);
-        drop(about_wait);
-        if let Some(request) = deferred {
-            (self.completion)(request.id, CLOSED);
-        }
+        up.close(&self.completion);
         self.notify(cx);
         if sheets.is_empty() {
             then(cx);
@@ -640,28 +707,77 @@ impl Controller {
         }
     }
 
+    /// Ends the sheet that is up, if one is, and goes on serving the session: the app's
+    /// alert or panel resolves `window_closed` before this returns, as a quit resolves it,
+    /// an alert waiting behind About does too, and Dekto's own alert reports
+    /// [`AlertOutcome::Ended`]. The native sheet ends in a later main-thread task, before
+    /// any sheet asked for after this call begins, so the next one may be asked for at
+    /// once. It may be called inside an update of any window.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "ask-3 ends the sheet before it asks the app, and Dekto's alert when the session stops"
+        )
+    )]
+    pub(crate) fn end_sheet_up(&self, cx: &App) {
+        if self.state.borrow().sheet_up() {
+            self.replace_sheet_up(None, cx);
+        }
+    }
+
+    /// Puts Dekto's alert `next`, or nothing, in the place of whatever is up, which ends
+    /// as [`Controller::end_sheet_up`] says. `next` is in place before the app hears of
+    /// it, so nothing the app does then comes between.
+    fn replace_sheet_up(&self, next: Option<quit_alert::QuitAlert>, cx: &App) {
+        let next_up = next.is_some();
+        let (up, sheets_left) = {
+            let mut state = self.state.borrow_mut();
+            let up = state.take_up();
+            state.quit_alert = next;
+            let sheet = state.sheet.take();
+            state.inherited.extend(sheet);
+            (up, !state.inherited.is_empty())
+        };
+        self.sheet_open.set(next_up);
+        let beside = up
+            .dialog
+            .as_ref()
+            .map(|dialog| dialog.window)
+            .filter(|window| *window != self.window);
+        up.close(&self.completion);
+        if sheets_left {
+            self.end_sheets_later(cx);
+        }
+        let controller = self.clone();
+        // Not now: the caller may be inside an update of one of these windows. They offer
+        // the menu items a sheet withdraws again.
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                controller.notify(cx);
+                if let Some(window) = beside {
+                    let _ = window.update(cx, |_, _, cx| cx.notify());
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Ends this controller's work because its session is being replaced in the same
-    /// window: nothing more is delivered for a pending, deferred or About alert, and
-    /// later requests are refused. Returns the work that ends the native sheets still
-    /// attached, for the next session's controller, and the completion of a panel
-    /// request that was up, which the caller completes `window_closed` outside its
-    /// update.
+    /// window: nothing more is delivered for a pending, deferred or About alert, Dekto's
+    /// own alert reports that it ended, and later requests are refused. Returns the work
+    /// that ends the native sheets still attached, for the next session's controller, and
+    /// the completion of a panel request that was up, which the caller completes
+    /// `window_closed` outside its update.
     pub(crate) fn retire(&self) -> Retired {
-        let (sheets, pending, dialog, deferred, about_wait, closure) = {
+        let (mut up, sheets, closure) = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
-            state.about = false;
-            (
-                state.take_sheets(),
-                state.pending.take(),
-                state.dialog.take(),
-                state.deferred.take(),
-                state.about_wait.take(),
-                state.closure.take(),
-            )
+            (state.take_up(), state.take_sheets(), state.closure.take())
         };
         self.sheet_open.set(false);
-        drop((pending, deferred, about_wait, closure));
+        let dialog = up.dialog.take();
+        drop((up, closure));
         let dialog = dialog.map(|dialog| {
             drop(dialog.wait);
             dialog.complete
@@ -683,6 +799,12 @@ impl Controller {
             return;
         }
         self.state.borrow_mut().inherited.extend(sheets);
+        self.end_sheets_later(cx);
+    }
+
+    /// Ends the sheets left to end in a later main-thread task, unless something else
+    /// ends them first.
+    fn end_sheets_later(&self, cx: &App) {
         let state = Rc::downgrade(&self.state);
         cx.spawn(async move |_| {
             let Some(state) = state.upgrade() else {
@@ -720,25 +842,13 @@ impl Controller {
     }
 
     fn window_closed(&self) {
-        let (pending, deferred, about_wait) = {
+        let up = {
             let mut state = self.state.borrow_mut();
             state.closed = true;
-            state.about = false;
-            (
-                state.pending.as_ref().map(|pending| pending.id),
-                state.deferred.take(),
-                state.about_wait.take(),
-            )
+            state.take_up()
         };
         self.sheet_open.set(false);
-        drop(about_wait);
-        if let Some(request) = deferred {
-            (self.completion)(request.id, CLOSED);
-        }
-        if let Some(id) = pending {
-            self.finish(id, CLOSED);
-        }
-        self.close_pending_dialog();
+        up.close(&self.completion);
     }
 }
 
