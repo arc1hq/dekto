@@ -1,6 +1,6 @@
 //! What happens before a socket is open: the policy, the lookup, TCP, TLS and the handshake.
 
-use std::net::TcpListener;
+use std::net::{IpAddr, Ipv4Addr};
 
 use dekto_core::http::CONNECT_TIMEOUT;
 use dekto_core::socket::MAX_SOCKETS;
@@ -41,13 +41,8 @@ fn hanging(
     })
 }
 
-/// An address nothing listens on.
-fn closed_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
+/// An address nothing listens on: the port of the discard service, which macOS leaves closed.
+const CLOSED: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9);
 
 #[test]
 fn a_url_is_judged_as_fetchs_before_anything_else_happens() {
@@ -96,13 +91,13 @@ fn the_addresses_of_a_name_are_tried_in_turn() {
     let server = SocketServer::start().unwrap();
     let (asked, _lookups) = mpsc::channel();
     let bench = Bench::with(trusting, |setup| {
-        setup.lookup = answering(asked, vec![closed_address(), server.address()]);
+        setup.lookup = answering(asked, vec![CLOSED, server.address()]);
     });
     let (_socket, events) = bench.connect("ws://localhost/");
     server.accept(HANG).unwrap().agree(&[], b"").unwrap();
     assert_eq!(events.next(), Event::Open(None));
 
-    let (_socket, events) = bench.connect(&format!("ws://{}/", closed_address()));
+    let (_socket, events) = bench.connect(&format!("ws://{CLOSED}/"));
     events.assert_failed(HttpError::Connect);
 }
 
@@ -306,17 +301,18 @@ fn sockets_closed_in_a_hung_lookup_count_until_it_ends() {
     assert_eq!(refused.reason, Refusal::Busy);
     // The limit is each owner's own.
     let other = bench.client.owner();
-    let (socket, events) = connect(&other, request(&server.url("/"))).unwrap();
+    let (socket, events) = connect(&other, request("ws://localhost/")).unwrap();
     socket.close(None);
     events.assert_failed(HttpError::Stopped);
     bench.wait_for_exit();
 
     drop(release);
-    for _ in 0..MAX_SOCKETS {
+    for _ in 0..=MAX_SOCKETS {
         lookup_exits.recv_timeout(HANG).unwrap();
     }
-    let opened = bench.opened(&server);
-    drop(opened);
+    assert_eq!(bench.client.sockets(), 0);
+    assert_eq!(server.connections(), 0);
+    bench.opened(&server);
 }
 
 #[test]
