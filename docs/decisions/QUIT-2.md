@@ -41,13 +41,13 @@ waiting for JS, and a bundle is untrusted: it may hang, never answer, or always 
   process and is never reused or reset, so a late timer, answer or alert outcome matches
   nothing.
 
-| Constant              | Value | Meaning                                                |
-| --------------------- | ----- | ------------------------------------------------------ |
-| `QUIT_DELIVERY`       | 2 s   | how long JS has to take a request                      |
-| `QUIT_REPEAT`         | 1 s   | requests closer than this are one press                |
-| `QUIT_REFUSALS`       | 2     | refusals in the window before Dekto's alert            |
-| `QUIT_REFUSAL_WINDOW` | 30 s  | the time `QUIT_REFUSALS` are counted in                |
-| `QUIT_REFUSALS_TOTAL` | 5     | refusals at any distance before Dekto's alert          |
+| Constant              | Value | Meaning                                       |
+| --------------------- | ----- | --------------------------------------------- |
+| `QUIT_DELIVERY`       | 2 s   | how long JS has to take a request             |
+| `QUIT_REPEAT`         | 1 s   | requests closer than this are one press       |
+| `QUIT_REFUSALS`       | 2     | refusals in the window before Dekto's alert   |
+| `QUIT_REFUSAL_WINDOW` | 30 s  | the time `QUIT_REFUSALS` are counted in       |
+| `QUIT_REFUSALS_TOTAL` | 5     | refusals at any distance before Dekto's alert |
 
 ## Why
 

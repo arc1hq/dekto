@@ -5,18 +5,15 @@
 //!
 //! One gate serves the whole process and sits in front of `application::Exit`, which
 //! stays the only way out. Only quits the person asks for go through the gate. Its one
-//! promise: whatever the bundle does, a person who keeps asking, with pauses of at
-//! least [`QUIT_REPEAT`], is offered "Quit Anyway" (or the app quits) by their
-//! [`QUIT_REFUSALS_TOTAL`] + 1st request, and by their [`QUIT_REFUSALS`] + 1st when the
-//! refusals fall within [`QUIT_REFUSAL_WINDOW`]. That offer is a native alert that never
-//! involves JS.
+//! promise: whatever the bundle does, a person who keeps asking within one session, with
+//! pauses of at least [`QUIT_REPEAT`], is offered "Quit Anyway" (or the app quits) by
+//! their [`QUIT_REFUSALS_TOTAL`] + 1st request, and by their [`QUIT_REFUSALS`] + 1st when
+//! the refusals fall within [`QUIT_REFUSAL_WINDOW`]. That offer is a native alert that
+//! never involves JS.
 
 use dekto_core::QuitRequestId;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
-
-#[cfg(test)]
-mod tests;
 
 /// How long JS has to take a request before Dekto says the app is not responding.
 #[cfg_attr(

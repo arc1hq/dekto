@@ -268,6 +268,9 @@ mod notifications;
 #[path = "notifications/center/tests.rs"]
 mod notifications_center;
 
+#[path = "quit_gate/tests.rs"]
+mod quit_gate;
+
 mod styles;
 
 mod depth;

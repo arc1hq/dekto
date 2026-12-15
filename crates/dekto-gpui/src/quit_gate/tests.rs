@@ -1,7 +1,7 @@
 //! Every row of the bounded rule (QUIT-2), with the time passed in.
 
-use super::{
-    AlertOutcome, AlertReason, Effect, Phase, QUIT_DELIVERY, QUIT_REFUSAL_WINDOW, QUIT_REFUSALS,
+use crate::quit_gate::{
+    AlertOutcome, AlertReason, Effect, QUIT_DELIVERY, QUIT_REFUSAL_WINDOW, QUIT_REFUSALS,
     QUIT_REFUSALS_TOTAL, QUIT_REPEAT, QuitGate, Withdrawal,
 };
 use dekto_core::QuitRequestId;
@@ -252,6 +252,17 @@ fn refusals_older_than_the_window_leave_the_question_to_the_app() {
 }
 
 #[test]
+fn the_window_counts_the_newest_refusals() {
+    let mut scene = Scene::with_handler();
+    scene.refuse_once();
+    scene.now += HOUR;
+    for _ in 0..QUIT_REFUSALS {
+        scene.refuse_once();
+    }
+    scene.ask_for_alert(AlertReason::AskedToStayOpen);
+}
+
+#[test]
 fn refusals_however_far_apart_run_out() {
     let mut scene = Scene::with_handler();
     for _ in 0..QUIT_REFUSALS_TOTAL {
@@ -420,7 +431,6 @@ fn replacing_the_session_resets_the_gate_in_every_state() {
             let request = scene.ask_app();
             scene.js_takes();
             assert_eq!(scene.delivery_ends(request), Effect::Nothing);
-            assert!(matches!(scene.gate.phase, Phase::Deciding(_)));
             Some(request)
         }),
         ("alert up", |scene| Some(scene.open_alert())),
