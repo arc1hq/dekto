@@ -492,7 +492,6 @@ impl Outgoing {
 #[derive(Debug)]
 pub(crate) enum Control {
     /// Asks the server for a pong. It carries nothing.
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2b asks a silent server"))]
     Ping,
     /// Answers a ping with its payload.
     Pong(PingPayload),

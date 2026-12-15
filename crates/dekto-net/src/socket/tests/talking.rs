@@ -135,8 +135,7 @@ fn a_ping_flood_gets_one_pong_and_it_does_not_wait_for_a_long_message() {
         socket, mut peer, ..
     } = bench.opened(&server);
     // More than the system's buffers take, so that most of it is still to come.
-    let length = dekto_core::socket::MAX_MESSAGE_BYTES;
-    socket.send(message(MessageData::Binary(vec![7; length])));
+    socket.send(longest());
     bench.wait_for_park(|parked| parked.writing);
     assert!(socket.buffered() > 0);
     let pings: Vec<u8> = (0..1000_u16)
@@ -157,7 +156,7 @@ fn a_ping_flood_gets_one_pong_and_it_does_not_wait_for_a_long_message() {
             }
         }
     }
-    assert_eq!(received, length);
+    assert_eq!(received, MAX_MESSAGE_BYTES);
     assert_eq!(answers, [999_u16.to_be_bytes()]);
     bench.assert_stops();
 }
@@ -170,8 +169,8 @@ impl SocketReceive for Panicking {
         self.0.open(protocol);
     }
 
-    fn message(&mut self, message: SocketMessage) {
-        self.0.message(message);
+    fn message(&mut self, message: SocketMessage, lease: SocketLease) {
+        self.0.message(message, lease);
         panic!("a receiver that panics");
     }
 
@@ -184,11 +183,10 @@ impl SocketReceive for Panicking {
 fn a_receiver_that_panics_still_gets_the_rest() {
     let bench = Bench::new();
     let server = SocketServer::start().unwrap();
-    let (sender, events) = mpsc::channel();
-    let events = Events(events);
+    let (recorder, events) = Recorder::new();
     let _socket = bench
         .owner
-        .connect(request(&server.url("/")), Panicking(Recorder(sender)))
+        .connect(request(&server.url("/")), Panicking(recorder))
         .unwrap();
     let mut peer = server.accept(HANG).unwrap();
     peer.agree(&[], &[0x81, 1, b'a', 0x81, 1, b'b']).unwrap();

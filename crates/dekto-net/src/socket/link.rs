@@ -9,8 +9,12 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dekto_core::http::HttpError;
-use dekto_core::socket::{SocketClose, SocketMessage};
+use dekto_core::socket::{
+    MAX_SEND_QUEUE_BYTES, MAX_UNTAKEN_MESSAGE_BYTES, MAX_UNTAKEN_MESSAGES, SocketClose,
+    SocketMessage,
+};
 
+use super::MAX_QUEUED_MESSAGES;
 use super::dial::Dial;
 
 #[cfg(test)]
@@ -30,7 +34,21 @@ struct State {
     queued: VecDeque<SocketMessage>,
     /// The bytes given to [`Link::send`] that no flushed frame holds.
     buffered: usize,
+    untaken: Untaken,
     dial: Dial,
+}
+
+/// The messages handed to the app whose [`SocketLease`] is still held.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Untaken {
+    messages: usize,
+    bytes: usize,
+}
+
+impl Untaken {
+    fn is_full(self) -> bool {
+        self.messages >= MAX_UNTAKEN_MESSAGES || self.bytes >= MAX_UNTAKEN_MESSAGE_BYTES
+    }
 }
 
 #[derive(Default)]
@@ -39,6 +57,8 @@ enum Stage {
     Going,
     /// The app closed the socket; what the close frame says is taken once, for the frame.
     Closing(Option<SocketClose>),
+    /// The app sent more than the queue may hold, and the thread has to end the socket.
+    Overflowed,
     /// The thread has reported the socket's end, or is about to.
     Over,
     /// The owner is closed or the client stopped, and the app hears nothing more.
@@ -46,6 +66,11 @@ enum Stage {
 }
 
 impl State {
+    /// [`Link::is_behind`].
+    fn is_behind(&self) -> bool {
+        matches!(self.stage, Stage::Going) && self.untaken.is_full()
+    }
+
     /// Takes what only a socket that goes on needs, for the caller to drop outside the lock:
     /// the app can hold its [`Socket`](super::Socket) for long after the end.
     fn empty(&mut self) -> (VecDeque<SocketMessage>, Dial) {
@@ -62,6 +87,8 @@ pub(super) enum Order {
     GoOn,
     /// Send what is queued, then close.
     Close,
+    /// Fail the socket: the queue overflowed and is gone.
+    Overflow,
     /// End without another word to the app.
     Leave,
 }
@@ -92,8 +119,16 @@ impl Link {
         if !matches!(state.stage, Stage::Going) {
             return;
         }
-        state.queued.push_back(message);
-        drop(state);
+        // While the socket goes on, what is buffered is what waits to be sent.
+        if state.buffered > MAX_SEND_QUEUE_BYTES || state.queued.len() >= MAX_QUEUED_MESSAGES {
+            state.stage = Stage::Overflowed;
+            let dropped = state.empty();
+            drop(state);
+            drop(dropped);
+        } else {
+            state.queued.push_back(message);
+            drop(state);
+        }
         self.wake();
     }
 
@@ -133,6 +168,7 @@ impl Link {
         match self.lock().stage {
             Stage::Going => Order::GoOn,
             Stage::Closing(_) => Order::Close,
+            Stage::Overflowed => Order::Overflow,
             Stage::Left => Order::Leave,
             Stage::Over => unreachable!("the thread takes no order after the socket's end"),
         }
@@ -146,6 +182,31 @@ impl Link {
     /// Whether the app will hear no more of the socket because its owner or client is gone.
     pub(super) fn has_left(&self) -> bool {
         matches!(self.lock().stage, Stage::Left)
+    }
+
+    /// Counts a message of `bytes` as handed to the app, or says with `None` that the app may be
+    /// given no more: it closed the socket, or the socket is over.
+    ///
+    /// This is where a message and [`Link::close`] meet. One that has its lease when the app
+    /// closes the socket still goes out, and no other does.
+    pub(super) fn lease(self: &Arc<Self>, bytes: usize) -> Option<SocketLease> {
+        let mut state = self.lock();
+        if !matches!(state.stage, Stage::Going) {
+            return None;
+        }
+        state.untaken.messages += 1;
+        state.untaken.bytes += bytes;
+        Some(SocketLease {
+            link: Arc::clone(self),
+            bytes,
+        })
+    }
+
+    /// Whether the app has so many messages it has not taken that it gets no other for now.
+    /// False once it has closed the socket: it gets none at all then, and the server's close
+    /// frame has to be found behind them.
+    pub(super) fn is_behind(&self) -> bool {
+        self.lock().is_behind()
     }
 
     /// Takes the oldest message queued.
@@ -210,5 +271,39 @@ impl Link {
     /// it was held cannot leave it half written.
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Counts one received message against what its socket may have handed out: at
+/// [`MAX_UNTAKEN_MESSAGES`] or [`MAX_UNTAKEN_MESSAGE_BYTES`] the connection is read no further,
+/// which in the end stops the server. Drop it once the message is copied to where it is going.
+/// It may be dropped on any thread and outlive the socket.
+pub struct SocketLease {
+    link: Arc<Link>,
+    bytes: usize,
+}
+
+impl std::fmt::Debug for SocketLease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SocketLease")
+            .field("bytes", &self.bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for SocketLease {
+    fn drop(&mut self) {
+        let has_caught_up = {
+            let mut state = self.link.lock();
+            let was_behind = state.is_behind();
+            state.untaken.messages -= 1;
+            state.untaken.bytes -= self.bytes;
+            was_behind && !state.is_behind()
+        };
+        // Otherwise the thread is not waiting for this.
+        if has_caught_up {
+            self.link.wake();
+        }
     }
 }

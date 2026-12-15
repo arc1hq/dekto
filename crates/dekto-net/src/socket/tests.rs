@@ -9,7 +9,10 @@ use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 
 use dekto_core::http::{HeaderList, HttpUrl};
-use dekto_core::socket::{CloseReason, MessageData, SocketRequest, Subprotocols};
+use dekto_core::socket::{
+    CLOSE_WAIT, CloseReason, MAX_MESSAGE_BYTES, MessageData, PING_AFTER, SocketRequest,
+    Subprotocols,
+};
 
 use super::thread::Parked;
 use super::*;
@@ -20,6 +23,8 @@ use crate::{Agent, Config};
 
 mod connecting;
 mod endings;
+mod limits;
+mod silence;
 mod talking;
 
 /// Long enough that only a hang reaches it.
@@ -34,20 +39,40 @@ enum Event {
 }
 
 /// Sends every call to the test. Dropped, it disconnects.
-struct Recorder(Sender<Event>);
+struct Recorder {
+    events: Sender<Event>,
+    /// Where the leases go; `None` for an app that takes each message at once.
+    leases: Option<Sender<SocketLease>>,
+}
+
+impl Recorder {
+    /// One that takes each message at once.
+    fn new() -> (Self, Events) {
+        let (sender, events) = mpsc::channel();
+        let recorder = Self {
+            events: sender,
+            leases: None,
+        };
+        (recorder, Events(events))
+    }
+}
 
 impl SocketReceive for Recorder {
     fn open(&mut self, protocol: Option<String>) {
         // The test may have stopped listening, here and below.
-        let _ = self.0.send(Event::Open(protocol));
+        let _ = self.events.send(Event::Open(protocol));
     }
 
-    fn message(&mut self, message: SocketMessage) {
-        let _ = self.0.send(Event::Message(message.into_data()));
+    fn message(&mut self, message: SocketMessage, lease: SocketLease) {
+        let _ = self.events.send(Event::Message(message.into_data()));
+        // Last, so that a test that has the lease has the message too.
+        if let Some(leases) = &self.leases {
+            let _ = leases.send(lease);
+        }
     }
 
     fn closed(self: Box<Self>, end: SocketEnd) {
-        let _ = self.0.send(Event::Closed(end));
+        let _ = self.events.send(Event::Closed(end));
     }
 }
 
@@ -150,11 +175,18 @@ impl Bench {
 
     /// A socket to `server` that is open, its thread waiting for something to happen.
     fn opened(&self, server: &SocketServer) -> Opened {
-        let (socket, events) = self.connect(&server.url("/"));
+        let (recorder, events) = Recorder::new();
+        self.opened_to(server, recorder, events)
+    }
+
+    /// [`Bench::opened`] with `recorder`, which tells `events`.
+    fn opened_to(&self, server: &SocketServer, recorder: Recorder, events: Events) -> Opened {
+        let request = request(&server.url("/"));
+        let socket = self.owner.connect(request, recorder).unwrap();
         let mut peer = server.accept(HANG).unwrap();
         peer.agree(&[], b"").unwrap();
         assert_eq!(events.next(), Event::Open(None));
-        self.wait_for_park(|parked| parked.until.is_none());
+        self.wait_until_idle();
         Opened {
             socket,
             events,
@@ -162,9 +194,24 @@ impl Bench {
         }
     }
 
+    fn now(&self) -> Instant {
+        *self.time.lock().unwrap()
+    }
+
+    /// Waits until a thread has nothing to do but to listen to a server it has just heard.
+    fn wait_until_idle(&self) {
+        let until = self.now() + PING_AFTER;
+        self.wait_for_park(|parked| {
+            parked.reading && !parked.writing && parked.until == Some(until)
+        });
+    }
+
     /// Waits until a thread is about to wait in the way `wanted` says.
     fn wait_for_park(&self, wanted: impl Fn(&Parked) -> bool) {
-        while !wanted(&self.parks.recv_timeout(HANG).unwrap()) {}
+        let given_up = Instant::now() + HANG;
+        while !wanted(&self.parks.recv_timeout(HANG).unwrap()) {
+            assert!(Instant::now() < given_up, "no thread waits like that");
+        }
     }
 
     /// Moves the clock and lets `socket`'s thread see it.
@@ -232,9 +279,9 @@ fn request(url: &str) -> SocketRequest {
 }
 
 fn connect(owner: &Owner, request: SocketRequest) -> Result<(Socket, Events), Refused<Recorder>> {
-    let (sender, events) = mpsc::channel();
-    let socket = owner.connect(request, Recorder(sender))?;
-    Ok((socket, Events(events)))
+    let (recorder, events) = Recorder::new();
+    let socket = owner.connect(request, recorder)?;
+    Ok((socket, events))
 }
 
 fn text(text: &str) -> MessageData {
@@ -243,6 +290,11 @@ fn text(text: &str) -> MessageData {
 
 fn message(data: MessageData) -> SocketMessage {
     SocketMessage::new(data).unwrap()
+}
+
+/// The longest message there is, far more than the system's buffers for a connection hold.
+fn longest() -> SocketMessage {
+    message(MessageData::Binary(vec![7; MAX_MESSAGE_BYTES]))
 }
 
 fn close(code: u16, reason: &str) -> SocketClose {

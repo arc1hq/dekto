@@ -58,13 +58,7 @@ pub(crate) fn run<Slot: Send + Sync + 'static>(task: Task<Slot>) {
         receiver,
         slot,
     } = task;
-    let mut line = Line {
-        link,
-        wakes,
-        setup,
-        connect_limit: config.connect_timeout(),
-        receiver: Some(receiver),
-    };
+    let mut line = Line::new(link, wakes, setup, config.connect_timeout(), receiver);
     let lived = caught(|| {
         let roots = || agent(&config);
         match line.connect(&request, roots, &slot) {
@@ -80,6 +74,7 @@ pub(crate) fn run<Slot: Send + Sync + 'static>(task: Task<Slot>) {
 }
 
 /// Why a thread is done with its connection.
+#[derive(Debug)]
 pub(super) struct Over {
     /// What the app is told: nothing, once its owner is closed or the client stopped.
     pub(super) end: Option<SocketEnd>,
@@ -105,13 +100,27 @@ struct Opened {
     early: Vec<u8>,
 }
 
+/// What a thread waits for, besides its link.
+#[derive(Clone, Copy)]
+pub(super) enum On<'connection> {
+    Link,
+    /// That the connection can be read, or takes what it has to send.
+    Both(&'connection Connection),
+    /// Only that the connection takes what it has to send. One with nothing to send is left out
+    /// of the `poll`: POSIX has it report a hang-up even when asked for nothing, at once and
+    /// every time.
+    Sending(&'connection Connection),
+}
+
 /// What a thread tells a test each time it is about to wait.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Parked {
-    /// Whether it waits for a connection too, and not for the link alone.
+    /// Whether its connection is in the `poll` at all.
     pub(crate) connected: bool,
-    /// Whether the connection did not take everything.
+    /// Whether it waits for something to read from the connection.
+    pub(crate) reading: bool,
+    /// Whether it waits for the connection to take more.
     pub(crate) writing: bool,
     /// When it looks again by itself.
     pub(crate) until: Option<Instant>,
@@ -129,6 +138,23 @@ pub(super) struct Line {
 }
 
 impl Line {
+    /// A line whose receiver has been told nothing. `wakes` is the other end of `link`.
+    pub(super) fn new(
+        link: Arc<Link>,
+        wakes: UnixStream,
+        setup: Arc<Setup>,
+        connect_limit: Duration,
+        receiver: Box<dyn SocketReceive>,
+    ) -> Self {
+        Self {
+            link,
+            wakes,
+            setup,
+            connect_limit,
+            receiver: Some(receiver),
+        }
+    }
+
     /// Connects and gets the server's agreement: the policy, the lookup and the TCP connect,
     /// TLS and the opening handshake, each of the last four within the connect limit.
     fn connect<Slot: Send + Sync + 'static>(
@@ -176,7 +202,7 @@ impl Line {
                 Dial::Connecting | Dial::LookingUp => {}
             }
             self.in_time(until)?;
-            self.wait(None, until)?;
+            self.wait(On::Link, until)?;
         }
     }
 
@@ -188,7 +214,7 @@ impl Line {
             self.in_time(until)?;
             connection.flush();
             match connection.read_records() {
-                Received::Nothing => self.wait(Some(connection), until)?,
+                Received::Nothing => self.wait(On::Both(connection), until)?,
                 Received::Other => {}
                 Received::Bytes(_) => unreachable!("records alone give no bytes"),
                 Received::End => return Err(HttpError::Connect.into()),
@@ -225,7 +251,7 @@ impl Line {
                         Reading::Accepted(protocol) => return Ok((protocol, input.to_vec())),
                     }
                 }
-                Received::Nothing => self.wait(Some(connection), until)?,
+                Received::Nothing => self.wait(On::Both(connection), until)?,
                 Received::Other => {}
                 Received::End => return Err(HttpError::Connect.into()),
                 Received::Failed(error) => return Err(error.into()),
@@ -253,6 +279,7 @@ impl Line {
         match self.link.order() {
             Order::GoOn => Ok(()),
             Order::Close => Err(HttpError::Stopped.into()),
+            Order::Overflow => Err(HttpError::TooLarge.into()),
             Order::Leave => Err(Over {
                 end: None,
                 parting: None,
@@ -276,18 +303,24 @@ impl Line {
         }
     }
 
-    /// Waits until the link wakes the thread, `until` has come, or `on` can be read or takes
-    /// what it has to send. Nothing is locked while it waits. It can return early, so the
-    /// caller looks at everything again.
+    /// Waits until the link wakes the thread, `until` has come, or what `on` says has happened.
+    /// Nothing is locked while it waits. It can return early, so the caller looks at everything
+    /// again.
     ///
     /// # Errors
     /// `Crashed` when the system cannot wait.
-    pub(super) fn wait(
-        &mut self,
-        on: Option<&Connection>,
-        until: Option<Instant>,
-    ) -> Result<(), HttpError> {
-        let writing = on.is_some_and(Connection::wants_write);
+    pub(super) fn wait(&mut self, on: On<'_>, until: Option<Instant>) -> Result<(), HttpError> {
+        let (connection, reading) = match on {
+            On::Link => (None, false),
+            On::Both(connection) => (Some(connection), true),
+            On::Sending(connection) => (Some(connection).filter(|on| on.wants_write()), false),
+        };
+        let mut events = PollFlags::empty();
+        events.set(PollFlags::IN, reading);
+        events.set(
+            PollFlags::OUT,
+            connection.is_some_and(Connection::wants_write),
+        );
         let timeout = until.map(|until| {
             let left = until.saturating_duration_since(self.now());
             match Timespec::try_from(left.min(LONGEST_WAIT)) {
@@ -299,16 +332,15 @@ impl Line {
         if let Some(parks) = &self.setup.parks {
             // The test may have stopped listening.
             let _ = parks.send(Parked {
-                connected: on.is_some(),
-                writing,
+                connected: connection.is_some(),
+                reading,
+                writing: events.contains(PollFlags::OUT),
                 until,
             });
         }
         let wakes = PollFd::new(&self.wakes, PollFlags::IN);
-        let polled = match on {
+        let polled = match connection {
             Some(connection) => {
-                let mut events = PollFlags::IN;
-                events.set(PollFlags::OUT, writing);
                 let connection = PollFd::new(connection.tcp(), events);
                 poll(&mut [wakes, connection], timeout.as_ref())
             }
@@ -340,12 +372,13 @@ impl Line {
         Ok(MaskingKey::new(self.random()?))
     }
 
-    /// Hands a message to the app, unless its owner is closed or the client stopped.
+    /// Hands a message to the app, unless it closed the socket, its owner is closed or the client
+    /// stopped.
     pub(super) fn deliver(&mut self, message: SocketMessage) {
         if let Some(receiver) = &mut self.receiver
-            && !self.link.has_left()
+            && let Some(lease) = self.link.lease(message.data().as_bytes().len())
         {
-            caught(|| receiver.message(message));
+            caught(|| receiver.message(message, lease));
         }
     }
 

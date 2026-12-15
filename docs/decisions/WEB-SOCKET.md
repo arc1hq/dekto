@@ -53,10 +53,7 @@ wrong in use, tungstenite without `handshake` can replace `codec.rs` alone.
 
 ## Limits
 
-In `dekto_core::socket`. Of these, `MAX_UNTAKEN_MESSAGES`, `MAX_UNTAKEN_MESSAGE_BYTES`,
-`MAX_SEND_QUEUE_BYTES`, `PING_AFTER` and `PONG_WAIT` are not enforced yet: unit ws-2b adds
-them to the thread. Until then messages go to the app as fast as they arrive, any number can
-wait to be sent, and a server that goes silent is not noticed.
+In `dekto_core::socket`, apart from `MAX_QUEUED_MESSAGES`, which is dekto-net's own.
 
 | Constant                    | Value           | Past it                                         |
 | --------------------------- | --------------- | ----------------------------------------------- |
@@ -64,13 +61,14 @@ wait to be sent, and a server that goes silent is not noticed.
 | `MAX_MESSAGE_BYTES`         | 16 MiB each way | received: `too_large`, and the server gets 1009 |
 | `MAX_UNTAKEN_MESSAGES`      | 256             | the connection is read no further               |
 | `MAX_UNTAKEN_MESSAGE_BYTES` | 1 MiB           | the connection is read no further               |
-| `MAX_SEND_QUEUE_BYTES`      | 16 MiB          | the socket fails                                |
+| `MAX_SEND_QUEUE_BYTES`      | 16 MiB          | the socket fails `too_large`                    |
+| `MAX_QUEUED_MESSAGES`       | 262,144         | the socket fails `too_large`                    |
 | `MAX_PROTOCOLS`             | 16 names        | `SyntaxError`                                   |
 | `MAX_PROTOCOL_BYTES`        | 1,024 in all    | `SyntaxError`                                   |
 | `MAX_CLOSE_REASON_BYTES`    | 123             | `SyntaxError`                                   |
 | `PING_AFTER`                | 30 s            | a ping is sent                                  |
-| `PONG_WAIT`                 | 30 s more       | the socket fails                                |
-| `CLOSE_WAIT`                | 5 s             | the socket fails                                |
+| `PONG_WAIT`                 | 30 s more       | the socket fails `timeout`                      |
+| `CLOSE_WAIT`                | 5 s             | the socket fails `timeout`                      |
 
 The answer's head is held to `fetch`'s limits: 64 KiB and 128 headers.
 
@@ -137,9 +135,54 @@ thread. So `send` and `close` never wait, and no lock is held while the thread d
   left.
 - **A frame is added only when the last one is gone.** A pong goes first, then messages, then
   the app's close frame. Only the latest ping is answered (RFC 6455 §5.5.3 allows that), so a
-  flood of them keeps one pong.
+  flood of them keeps one pong. After a pong, a message's frame or the close frame goes before
+  the next one.
 - **The nonce and the masking keys** come from the operating system through ring. If it gives
   none, the socket fails `crashed` and nothing more is sent, not even a close frame.
+
+### An app or a server that falls behind
+
+- **Received.** Each message goes to the app with a lease, which the app drops once it has
+  copied the message. While 256 leases are held, or leases for 1 MiB, the thread decodes and
+  reads nothing. The system's buffers fill up, and TCP stops the server. Pings are not answered
+  meanwhile.
+- **A paused socket waits for the app alone.** Its connection is left out of `poll` unless
+  there is something to send. POSIX has `poll` report a hang-up on a connection that is asked
+  for nothing, at once and every time, which would keep the thread running. (Linux documents
+  that it does. macOS 27 did not when we tried it.) So a server that hangs up then is noticed
+  when the app has caught up, and until then the socket keeps its slot. The app's close, its
+  owner's and a stop reach it at once.
+- **Sent.** The limit is on `bufferedAmount`, and a second one on the number of messages covers
+  empty ones. The message that passes either fails the socket, as the standard asks for a full
+  buffer, and the queue is dropped in that call.
+- **After `close()`** at most one more message reaches the app: the one the thread was handing
+  over at that moment. A message gets its lease under the lock that `close()` takes, so the rest
+  of a read full of small ones is dropped.
+
+In memory, one socket holds at most:
+
+- 17 MiB of received messages: just under 1 MiB, and then one of 16 MiB. A buffer that grew by
+  doubling can have up to twice a message's length, though never more than 16 MiB, so 18 MiB is
+  the bound. While a long message's buffer grows the last time, up to 16 MiB more are in use.
+- 32 MiB of messages to send, though `bufferedAmount` stays at 16 MiB: a message is kept whole
+  until its last frame goes. The queue's own entries add at most 8 MiB, and 4 MiB for a moment
+  while the queue grows.
+
+Measured at the allocator, with a server and an app that go for the limits: 17.0 MiB of 256
+received messages (33 MiB while the last one's buffer grew), and 39.1 MiB of messages to send
+with `bufferedAmount` near 16 MiB. An open socket that does nothing has under 50 KB, the test
+server's end included.
+
+### Silence
+
+After 30 s in which the server sent nothing, it gets a ping, and 30 s later the socket fails.
+Any byte ends the silence, not only a pong. So does room in a connection that had none, because
+the server's system made it by taking what was sent; a long upload over a slow line is no
+silence. What the app sends does not count by itself. The thread looks at the connection before
+it decides, so a pong that has arrived is never missed. While the app is behind nothing is read,
+so nothing is counted either, and the server gets its full time again after that.
+
+### TLS buffers
 
 rustls's own buffers are bounded too. It takes at most 64 KiB of plaintext ahead of the
 connection, which is two frames, and it is given one at a time. It keeps at most 16 KiB of
@@ -155,9 +198,14 @@ received plaintext unread before it refuses more, and one incomplete record of a
 | The server closes                      | its code and reason              | the same close frame back      |
 | The server breaks the protocol         | `protocol` or `too_large`        | 1002, 1007 or 1009             |
 | The connection ends with no close      | `connect`                        | nothing                        |
+| The app queues more than the limit     | `too_large`                      | the connection's end           |
+| The server is silent after a ping      | `timeout`                        | the connection's end           |
 | TLS fails                              | `tls`, or `certificate`          | TLS's own alert                |
-| A limit on time passes                 | `timeout`                        | the connection's end           |
+| Another limit on time passes           | `timeout`                        | the connection's end           |
 | The owner closes or the client stops   | nothing; its receiver is dropped | 1001, if it fits in at once    |
+
+`CLOSE_WAIT` runs from the app's close and starts again whenever the server takes some of a
+message or of the close frame. Pongs do not count, because the server decides how many there are.
 
 After a close frame that ends the connection, the thread stays for at most `CLOSE_WAIT` until
 the server has closed its side. Closing first, with bytes of the server's unread, would reset

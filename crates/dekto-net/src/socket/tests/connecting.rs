@@ -19,24 +19,53 @@ fn answering(asked: Sender<(String, u16)>, addresses: Vec<SocketAddr>) -> Box<Lo
     })
 }
 
-/// A lookup that tells `started`, hangs until `release` is dropped, and then answers with
-/// `address`. Its thread tells `exits` when it ends.
-fn hanging(
-    started: Sender<()>,
-    release: Receiver<()>,
-    exits: Sender<()>,
-    address: SocketAddr,
-) -> Box<Lookup> {
-    let (started, release, exits) = (
-        Mutex::new(started),
-        Arc::new(std::sync::RwLock::new(Mutex::new(release))),
-        Mutex::new(exits),
-    );
+/// Where a dial helper hangs until the test lets it go.
+struct Gate {
+    started: Mutex<Sender<()>>,
+    released: Mutex<Receiver<()>>,
+    exits: Mutex<Sender<()>>,
+}
+
+/// The test's side of a [`Gate`].
+struct Gatekeeper {
+    /// Told by each helper that hangs.
+    started: Receiver<()>,
+    /// Dropped, it lets all of them go.
+    release: Sender<()>,
+    /// Told by each of them when it ends.
+    exits: Receiver<()>,
+}
+
+impl Gate {
+    fn new() -> (Self, Gatekeeper) {
+        let (starting, started) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let (exiting, exits) = mpsc::channel();
+        let gate = Self {
+            started: Mutex::new(starting),
+            released: Mutex::new(released),
+            exits: Mutex::new(exiting),
+        };
+        let keeper = Gatekeeper {
+            started,
+            release,
+            exits,
+        };
+        (gate, keeper)
+    }
+
+    fn hang(&self) {
+        tell_exit(&self.exits);
+        self.started.lock().unwrap().send(()).unwrap();
+        // One helper after the other finds the sender gone.
+        let _ = self.released.lock().unwrap().recv();
+    }
+}
+
+/// A lookup that hangs at `gate`, and then answers with `address`.
+fn hanging(gate: Gate, address: SocketAddr) -> Box<Lookup> {
     Box::new(move |_, _| {
-        tell_exit(&exits);
-        started.lock().unwrap().send(()).unwrap();
-        // One thread after the other finds the sender gone.
-        let _ = release.read().unwrap().lock().unwrap().recv();
+        gate.hang();
         Ok(vec![address])
     })
 }
@@ -168,41 +197,61 @@ fn rustls_takes_no_more_than_two_frames_ahead_of_the_connection() {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stuck {
     Lookup,
+    Tcp,
     Tls,
     Upgrade,
 }
 
-const STUCK: [Stuck; 3] = [Stuck::Lookup, Stuck::Tls, Stuck::Upgrade];
+const STUCK: [Stuck; 4] = [Stuck::Lookup, Stuck::Tcp, Stuck::Tls, Stuck::Upgrade];
+
+impl Stuck {
+    /// Whether it is the dial helper that hangs.
+    fn in_helper(self) -> bool {
+        matches!(self, Self::Lookup | Self::Tcp)
+    }
+}
 
 /// A socket whose thread waits at one of those places.
 struct Waiting {
+    stuck: Stuck,
     bench: Bench,
     socket: Socket,
     events: Events,
-    /// Where the lookup would have led, or where the connection did.
+    /// Where the helper would have led, or where the connection did.
     server: SocketServer,
     peer: Option<SocketPeer>,
-    /// Dropped, it lets the lookup go on.
-    release: Sender<()>,
-    lookup_exits: Receiver<()>,
+    helper: Gatekeeper,
 }
 
 impl Waiting {
     fn at(stuck: Stuck) -> Self {
         let server = match stuck {
             Stuck::Tls => SocketServer::start_tls().unwrap(),
-            Stuck::Lookup | Stuck::Upgrade => SocketServer::start().unwrap(),
+            Stuck::Lookup | Stuck::Tcp | Stuck::Upgrade => SocketServer::start().unwrap(),
         };
-        let (starting, started) = mpsc::channel();
-        let (release, released) = mpsc::channel();
-        let (exiting, lookup_exits) = mpsc::channel();
-        let bench = Bench::with(trusting, |setup| {
-            setup.lookup = hanging(starting, released, exiting, server.address());
+        let (gate, helper) = Gate::new();
+        let bench = Bench::with(trusting, |setup| match stuck {
+            Stuck::Lookup => setup.lookup = hanging(gate, server.address()),
+            Stuck::Tcp => {
+                setup.connect = Box::new(move |address, within| {
+                    gate.hang();
+                    TcpStream::connect_timeout(address, within)
+                });
+            }
+            Stuck::Tls | Stuck::Upgrade => {}
         });
-        let (socket, events, peer) = if stuck == Stuck::Lookup {
-            let (socket, events) = bench.connect("ws://localhost/");
-            started.recv_timeout(HANG).unwrap();
-            bench.wait_for_park(|parked| !parked.connected);
+        let (socket, events, peer) = if stuck.in_helper() {
+            let (socket, events) = match stuck {
+                Stuck::Lookup => bench.connect("ws://localhost/"),
+                _ => bench.connect(&server.url("/")),
+            };
+            helper.started.recv_timeout(HANG).unwrap();
+            bench.wait_for_park(|parked| !parked.reading);
+            if stuck == Stuck::Tcp {
+                // The helper's word that it has the addresses woke the thread, or will at once.
+                // Only then has the thread begun to count the time of the connect.
+                bench.wait_for_park(|parked| !parked.reading);
+            }
             (socket, events, None)
         } else {
             let (socket, events) = bench.connect(&server.url("/"));
@@ -210,22 +259,23 @@ impl Waiting {
             if stuck == Stuck::Upgrade {
                 peer.request().unwrap();
             }
-            bench.wait_for_park(|parked| parked.connected);
+            bench.wait_for_park(|parked| parked.reading);
             (socket, events, Some(peer))
         };
         Self {
+            stuck,
             bench,
             socket,
             events,
             server,
             peer,
-            release,
-            lookup_exits,
+            helper,
         }
     }
 
-    /// Asserts that the socket's thread has ended, and that a lookup that still hangs, and
-    /// nothing else, keeps the slot; let go, it leads to no connection.
+    /// Asserts that the socket's thread has ended, and that a helper that still hangs, and
+    /// nothing else, keeps the slot. Let go, a lookup leads to no connection, and a connection
+    /// is closed at once.
     fn assert_over(self) {
         self.bench.wait_for_exit();
         if let Some(peer) = self.peer {
@@ -234,10 +284,14 @@ impl Waiting {
             return;
         }
         assert_eq!(self.bench.client.sockets(), 1);
-        drop(self.release);
-        self.lookup_exits.recv_timeout(HANG).unwrap();
+        drop(self.helper.release);
+        self.helper.exits.recv_timeout(HANG).unwrap();
         assert_eq!(self.bench.client.sockets(), 0);
-        assert_eq!(self.server.connections(), 0);
+        if self.stuck == Stuck::Tcp {
+            self.server.accept(HANG).unwrap().end().unwrap();
+        } else {
+            assert_eq!(self.server.connections(), 0);
+        }
     }
 }
 
@@ -262,14 +316,25 @@ fn a_close_while_connecting_fails_the_socket_at_once() {
 }
 
 #[test]
+fn an_app_that_sends_too_much_while_connecting_fails_the_socket_at_once() {
+    for stuck in STUCK {
+        let waiting = Waiting::at(stuck);
+        waiting.socket.send(longest());
+        waiting.socket.send(longest());
+        waiting.events.assert_failed(HttpError::TooLarge);
+        waiting.assert_over();
+    }
+}
+
+#[test]
 fn a_closed_owner_and_a_stopped_client_end_a_socket_that_connects() {
     for stuck in STUCK {
         for stops in [false, true] {
             let waiting = Waiting::at(stuck);
             if stops {
-                // It does not wait for the lookup.
+                // It does not wait for the helper.
                 waiting.bench.stop();
-                let left = usize::from(stuck == Stuck::Lookup);
+                let left = usize::from(stuck.in_helper());
                 assert_eq!(waiting.bench.client.sockets(), left, "{stuck:?}");
             } else {
                 waiting.bench.owner.close();
@@ -283,11 +348,9 @@ fn a_closed_owner_and_a_stopped_client_end_a_socket_that_connects() {
 #[test]
 fn sockets_closed_in_a_hung_lookup_count_until_it_ends() {
     let server = SocketServer::start().unwrap();
-    let (starting, _started) = mpsc::channel();
-    let (release, released) = mpsc::channel();
-    let (exiting, lookup_exits) = mpsc::channel();
+    let (gate, helpers) = Gate::new();
     let bench = Bench::with(trusting, |setup| {
-        setup.lookup = hanging(starting, released, exiting, server.address());
+        setup.lookup = hanging(gate, server.address());
     });
     for _ in 0..MAX_SOCKETS {
         let (socket, events) = bench.connect("ws://localhost/");
@@ -306,9 +369,9 @@ fn sockets_closed_in_a_hung_lookup_count_until_it_ends() {
     events.assert_failed(HttpError::Stopped);
     bench.wait_for_exit();
 
-    drop(release);
+    drop(helpers.release);
     for _ in 0..=MAX_SOCKETS {
-        lookup_exits.recv_timeout(HANG).unwrap();
+        helpers.exits.recv_timeout(HANG).unwrap();
     }
     assert_eq!(bench.client.sockets(), 0);
     assert_eq!(server.connections(), 0);
@@ -359,4 +422,35 @@ fn a_panic_on_either_thread_fails_the_socket_crashed() {
     let (_socket, events) = on_the_thread.connect(&server.url("/"));
     events.assert_failed(HttpError::Crashed);
     on_the_thread.assert_gone();
+}
+
+/// What the system says when the process has as many threads as it may have. A stack no address
+/// space holds makes it refuse just one of them.
+#[test]
+fn a_socket_the_system_has_no_thread_for_is_refused_or_fails() {
+    let without = |refused: &'static str| {
+        Bench::with(trusting, |setup| {
+            setup.thread = Box::new(move |name| {
+                let builder = std::thread::Builder::new();
+                if name == refused {
+                    builder.stack_size(1 << 52)
+                } else {
+                    builder
+                }
+            });
+        })
+    };
+    let bench = without("dekto-net-socket");
+    let Err(refused) = connect(&bench.owner, request("ws://localhost/")) else {
+        panic!("a socket without a thread");
+    };
+    assert_eq!(refused.reason, Refusal::Busy);
+    // The receiver came back, and the slot is free again.
+    let _: Recorder = refused.receiver;
+    bench.assert_stops();
+
+    let bench = without("dekto-net-dial");
+    let (_socket, events) = bench.connect("ws://localhost/");
+    events.assert_failed(HttpError::Crashed);
+    bench.assert_stops();
 }

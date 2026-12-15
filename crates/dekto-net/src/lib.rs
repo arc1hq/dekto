@@ -58,7 +58,7 @@ pub use client::{
     Stopped, Ticket,
 };
 pub use exchange::OpenResponse;
-pub use socket::{Socket, SocketReceive};
+pub use socket::{Socket, SocketLease, SocketReceive};
 
 /// The `User-Agent` a request carries unless the app sets its own: the crate and its
 /// version, nothing about the app, the user or the machine.

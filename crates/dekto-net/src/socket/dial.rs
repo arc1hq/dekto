@@ -12,7 +12,7 @@ use dekto_core::http::HttpError;
 use url::Host;
 
 use super::target::Target;
-use super::{Link, Setup};
+use super::{Connect, Link, Setup};
 use crate::classify::classify_io;
 use crate::client::caught;
 use crate::transport::{Deadline, Phase};
@@ -53,8 +53,7 @@ pub(super) fn start(
 ) -> Result<(), HttpError> {
     let (link, setup) = (Arc::clone(link), Arc::clone(setup));
     let (host, port) = (target.host.clone(), target.port);
-    std::thread::Builder::new()
-        .name("dekto-net-dial".to_owned())
+    (setup.thread)("dekto-net-dial")
         .spawn(move || {
             let dialled = caught(|| dial(&link, &setup, &host, port, limit));
             // Before the socket's thread hears of the result, so that once that thread has
@@ -80,7 +79,7 @@ fn dial(
     };
     addresses.truncate(MAX_ADDRESSES);
     link.looked_up();
-    connect(&addresses, limit, || link.is_wanted())
+    connect(&addresses, limit, &setup.connect, || link.is_wanted())
 }
 
 /// Connects to the first of `addresses` that answers. Each but the last gets half of the time
@@ -92,6 +91,7 @@ fn dial(
 fn connect(
     addresses: &[SocketAddr],
     limit: Duration,
+    try_one: &Connect,
     wanted: impl Fn() -> bool,
 ) -> Result<TcpStream, HttpError> {
     let deadline = Deadline::new(Instant::now(), limit);
@@ -105,7 +105,7 @@ fn connect(
         };
         let last = index + 1 == addresses.len();
         let share = if last { left } else { left / 2 };
-        match TcpStream::connect_timeout(address, share.max(LEAST_WAIT)) {
+        match try_one(address, share.max(LEAST_WAIT)) {
             Ok(stream) => return Ok(stream),
             Err(error) => failure = classify_io(&error, Phase::Exchange),
         }

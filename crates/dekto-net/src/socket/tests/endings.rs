@@ -93,8 +93,7 @@ fn a_thread_with_bytes_the_server_does_not_take_ends_at_once() {
             events,
             peer: _peer,
         } = bench.opened(&server);
-        let large = vec![7; dekto_core::socket::MAX_MESSAGE_BYTES];
-        socket.send(message(MessageData::Binary(large)));
+        socket.send(longest());
         bench.wait_for_park(|parked| parked.writing);
         bench.assert_stops();
         events.assert_dropped();
@@ -173,7 +172,7 @@ fn a_close_the_server_does_not_answer_times_out() {
         socket.close(None);
         let frame = peer.frame().unwrap();
         assert_eq!((frame.first_byte, &frame.payload[..]), (0x88, &b""[..]));
-        let until = *bench.time.lock().unwrap() + CLOSE_WAIT;
+        let until = bench.now() + CLOSE_WAIT;
         bench.wait_for_park(|parked| parked.until == Some(until) && !parked.writing);
 
         // A moment before the limit it still waits.
@@ -201,7 +200,8 @@ fn a_server_that_keeps_the_connection_after_its_close_frame_is_left() {
         events.assert_ended(SocketEnd::Closed(Some(close(1000, ""))));
         assert_closes(&mut peer, 1000, "");
         peer.end().unwrap();
-        bench.wait_for_park(|parked| parked.until.is_some());
+        let until = bench.now() + CLOSE_WAIT;
+        bench.wait_for_park(|parked| parked.until == Some(until));
         assert_eq!(bench.client.sockets(), 1);
         bench.pass(CLOSE_WAIT, &socket);
         bench.assert_gone();
@@ -230,4 +230,45 @@ fn a_frame_without_randomness_is_not_sent() {
     events.assert_failed(HttpError::Crashed);
     peer.end().unwrap();
     bench.assert_gone();
+}
+
+/// Tells the test of each message and then waits for its word.
+struct Held(Recorder, Receiver<()>);
+
+impl SocketReceive for Held {
+    fn open(&mut self, protocol: Option<String>) {
+        self.0.open(protocol);
+    }
+
+    fn message(&mut self, message: SocketMessage, lease: SocketLease) {
+        self.0.message(message, lease);
+        // Once let go, it waits for nothing.
+        let _ = self.1.recv_timeout(HANG);
+    }
+
+    fn closed(self: Box<Self>, end: SocketEnd) {
+        Box::new(self.0).closed(end);
+    }
+}
+
+/// However many messages one read gave the thread.
+#[test]
+fn no_message_follows_the_one_under_way_when_the_app_closes() {
+    let bench = Bench::new();
+    let server = SocketServer::start().unwrap();
+    let (recorder, events) = Recorder::new();
+    let (release, released) = mpsc::channel();
+    let socket = bench
+        .owner
+        .connect(request(&server.url("/")), Held(recorder, released))
+        .unwrap();
+    let mut peer = server.accept(HANG).unwrap();
+    let ten = [0x81, 1, b'x'].repeat(10);
+    peer.agree(&[], &[ten, close_frame(1000, "")].concat())
+        .unwrap();
+    assert_eq!(events.next(), Event::Open(None));
+    assert_eq!(events.next(), Event::Message(text("x")));
+    socket.close(None);
+    drop(release);
+    events.assert_ended(SocketEnd::Closed(Some(close(1000, ""))));
 }

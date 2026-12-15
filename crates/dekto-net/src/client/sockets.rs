@@ -112,14 +112,11 @@ impl Owner {
         // here. The group waits for it at the stop but does not adopt it, as for a lent one:
         // sockets come and go for as long as the app runs.
         let (start, started) = mpsc::channel();
-        let spawned = reservation.spawn(
-            std::thread::Builder::new().name("dekto-net-socket".to_owned()),
-            move || {
-                if let Ok(task) = started.recv() {
-                    socket::run(task);
-                }
-            },
-        );
+        let spawned = reservation.spawn((setup.thread)("dekto-net-socket"), move || {
+            if let Ok(task) = started.recv() {
+                socket::run(task);
+            }
+        });
         if spawned.is_err() {
             return refused(Refusal::Busy, receiver);
         }

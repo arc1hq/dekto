@@ -7,12 +7,18 @@ use std::ops::Range;
 use std::time::Instant;
 
 use dekto_core::http::HttpError;
-use dekto_core::socket::{CloseCode, CloseReason, MAX_MESSAGE_BYTES, SocketClose, SocketEnd};
+use dekto_core::socket::{
+    CLOSE_WAIT, CloseCode, CloseReason, MAX_MESSAGE_BYTES, PING_AFTER, PONG_WAIT, SocketClose,
+    SocketEnd,
+};
 
 use super::codec::{Control, Decoder, Event, Outgoing, PingPayload, Violation, encode_control};
 use super::connection::{Connection, Received};
 use super::link::Order;
-use super::thread::{Line, Over, READ_BYTES};
+use super::thread::{Line, On, Over, READ_BYTES};
+
+#[cfg(test)]
+mod tests;
 
 pub(super) struct Talk<'line> {
     line: &'line mut Line,
@@ -23,14 +29,43 @@ pub(super) struct Talk<'line> {
     unread: Range<usize>,
     /// The message being sent, between two of its frames.
     message: Option<Outgoing>,
-    /// The bytes of a message in the frame that is going out.
-    framed: usize,
+    /// What is going out, or went out last.
+    frame: Frame,
     /// The answer to the newest ping. An older one that has not gone out is not owed any more
     /// (RFC 6455 §5.5.3), so a flood of pings leaves one.
     pong: Option<PingPayload>,
     closing: Closing,
-    /// When the server last took something this end sent, or the app closed the socket.
+    /// When the server last took some of a message or of the close frame, or the app closed the
+    /// socket. Pongs do not count, since the server decides how many there are.
     moved: Instant,
+    silence: Silence,
+    /// Whether the connection did not take everything the last time.
+    blocked: bool,
+}
+
+/// What a frame of this end's holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// There was none yet, or its end has been seen to.
+    None,
+    Ping,
+    Pong,
+    /// This many bytes of a message.
+    Message(usize),
+    Close,
+}
+
+/// What was last heard of the server. Any byte counts, and so does room in a connection that had
+/// none: the server's system made it by taking what was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Silence {
+    /// The connection is not read, because the app is behind, so nothing can be heard and the
+    /// server is not to blame.
+    Unheard,
+    /// Nothing since then.
+    Since(Instant),
+    /// Nothing for so long that a ping was due `at` that time. It may still have to go out.
+    Asked { at: Instant, sent: bool },
 }
 
 /// How far this end's half of the closing handshake has come.
@@ -39,9 +74,7 @@ enum Closing {
     No,
     /// The app closed the socket; what it sent before goes first.
     Asked,
-    /// The close frame is the last thing going out.
-    Framed,
-    /// It is out.
+    /// The close frame is out.
     Sent,
 }
 
@@ -56,10 +89,12 @@ impl<'line> Talk<'line> {
             unread: 0..early.len(),
             input: early,
             message: None,
-            framed: 0,
+            frame: Frame::None,
             pong: None,
             closing: Closing::No,
             moved: now,
+            silence: Silence::Since(now),
+            blocked: false,
         }
     }
 
@@ -81,6 +116,7 @@ impl<'line> Talk<'line> {
                     self.moved = now;
                 }
             }
+            Order::Overflow => return Err(HttpError::TooLarge.into()),
             Order::Leave => {
                 return Err(Over {
                     end: None,
@@ -89,10 +125,17 @@ impl<'line> Talk<'line> {
             }
         }
         let wrote = self.write(now)?;
+        let read = self.read(now)?;
+        // After the look at the connection, so that no server is blamed for silence while what it
+        // said waits there.
         let due = self.keep_time(now)?;
-        let read = self.read()?;
         if !wrote && !read {
-            self.line.wait(Some(&self.connection), due)?;
+            let on = if self.line.link.is_behind() {
+                On::Sending(&self.connection)
+            } else {
+                On::Both(&self.connection)
+            };
+            self.line.wait(on, due)?;
         }
         Ok(())
     }
@@ -100,41 +143,62 @@ impl<'line> Talk<'line> {
     /// Sends what can be sent, and once everything is out adds at most one frame. True when it
     /// added one, so that there may be more to do at once.
     fn write(&mut self, now: Instant) -> Result<bool, Over> {
-        // After the close frame only TLS's own answers move, and a server could ask for those
-        // for ever.
-        if self.connection.flush() && self.closing != Closing::Sent {
-            self.moved = now;
+        if self.connection.flush() {
+            // Not for TLS's own answers either, which a server can ask for as it can for pongs.
+            if matches!(self.frame, Frame::Message(_) | Frame::Close) {
+                self.moved = now;
+            }
+            if self.blocked {
+                self.silence = Silence::Since(now);
+            }
         }
-        if self.connection.wants_write() || self.connection.is_broken() {
+        self.blocked = self.connection.wants_write();
+        if self.blocked || self.connection.is_broken() {
             return Ok(false);
         }
-        self.line.link.sent(std::mem::take(&mut self.framed));
-        match self.closing {
-            Closing::Framed => self.closing = Closing::Sent,
-            Closing::Sent => {}
-            Closing::No | Closing::Asked => return self.frame(),
+        let gone = std::mem::replace(&mut self.frame, Frame::None);
+        match gone {
+            Frame::Message(bytes) => self.line.link.sent(bytes),
+            Frame::Close => self.closing = Closing::Sent,
+            Frame::None | Frame::Ping | Frame::Pong => {}
         }
-        Ok(false)
+        if self.closing == Closing::Sent {
+            return Ok(false);
+        }
+        self.frame = self.next_frame(gone == Frame::Pong)?;
+        Ok(self.frame != Frame::None)
     }
 
-    /// Adds the next frame, if there is one: a pong first, then the messages, and the close
-    /// frame last.
-    fn frame(&mut self) -> Result<bool, Over> {
-        if let Some(payload) = self.pong.take() {
+    /// Adds the next frame, if there is one, and says what it is: a pong first, then a ping, the
+    /// messages, and the close frame last. `after_pong`, a pong lets one of the others go first,
+    /// so however many pings come, they hold nothing up for long.
+    fn next_frame(&mut self, after_pong: bool) -> Result<Frame, Over> {
+        if !after_pong && let Some(payload) = self.pong.take() {
             self.control(&Control::Pong(payload))?;
-        } else if let Some(message) = self.message.take().or_else(|| self.next_message()) {
+            return Ok(Frame::Pong);
+        }
+        if let Silence::Asked { sent, .. } = &mut self.silence
+            && !std::mem::replace(sent, true)
+        {
+            self.control(&Control::Ping)?;
+            return Ok(Frame::Ping);
+        }
+        if let Some(message) = self.message.take().or_else(|| self.next_message()) {
             let key = self.line.masking_key()?;
             let before = message.left();
             self.message = message.next_frame(key, self.connection.output());
-            self.framed = before - self.message.as_ref().map_or(0, Outgoing::left);
-        } else if self.closing == Closing::Asked {
+            let left = self.message.as_ref().map_or(0, Outgoing::left);
+            return Ok(Frame::Message(before - left));
+        }
+        if self.closing == Closing::Asked {
             let close = self.line.link.take_close();
             self.control(&Control::Close(close))?;
-            self.closing = Closing::Framed;
-        } else {
-            return Ok(false);
+            return Ok(Frame::Close);
         }
-        Ok(true)
+        if self.pong.is_some() {
+            return self.next_frame(false);
+        }
+        Ok(Frame::None)
     }
 
     fn next_message(&self) -> Option<Outgoing> {
@@ -147,19 +211,42 @@ impl<'line> Talk<'line> {
         Ok(())
     }
 
-    /// Ends a closing handshake that has lasted too long, and says when to look again.
-    fn keep_time(&self, now: Instant) -> Result<Option<Instant>, HttpError> {
-        if self.closing == Closing::No {
+    /// Ends a closing handshake or a silence that has lasted too long, and says when to look
+    /// again.
+    fn keep_time(&mut self, now: Instant) -> Result<Option<Instant>, HttpError> {
+        if self.closing != Closing::No {
+            return in_time(now, self.moved.checked_add(CLOSE_WAIT));
+        }
+        if self.line.link.is_behind() {
+            self.silence = Silence::Unheard;
             return Ok(None);
         }
-        in_time(now, self.moved.checked_add(self.line.setup.close_wait))
+        let heard = match self.silence {
+            Silence::Unheard => now,
+            Silence::Since(heard) => heard,
+            Silence::Asked { at, .. } => return in_time(now, at.checked_add(PONG_WAIT)),
+        };
+        let until = heard.checked_add(PING_AFTER);
+        if in_time(now, until).is_ok() {
+            self.silence = Silence::Since(heard);
+            return Ok(until);
+        }
+        self.silence = Silence::Asked {
+            at: now,
+            sent: false,
+        };
+        // The ping is the next thing to do.
+        Ok(Some(now))
     }
 
-    /// Decodes what was read, or reads the connection once. True when there was something, so
-    /// that there may be more at once.
-    fn read(&mut self) -> Result<bool, Over> {
+    /// Decodes what was read, or reads the connection once, but nothing while the app is behind.
+    /// True when there was something, so that there may be more at once.
+    fn read(&mut self, now: Instant) -> Result<bool, Over> {
         let mut read = false;
         while !self.unread.is_empty() {
+            if self.line.link.is_behind() {
+                return Ok(read);
+            }
             read = true;
             let Some(mut input) = self.input.get(self.unread.clone()) else {
                 unreachable!("what is unread is inside what was read")
@@ -172,16 +259,20 @@ impl<'line> Talk<'line> {
                 Err(violation) => return Err(broke(violation)),
             }
         }
-        if read {
-            return Ok(true);
+        if read || self.line.link.is_behind() {
+            return Ok(read);
         }
         self.input.resize(READ_BYTES, 0);
         match self.connection.read(&mut self.input) {
             Received::Bytes(count) => {
                 self.unread = 0..count;
+                self.silence = Silence::Since(now);
                 Ok(true)
             }
-            Received::Other => Ok(true),
+            Received::Other => {
+                self.silence = Silence::Since(now);
+                Ok(true)
+            }
             Received::Nothing => Ok(false),
             // Without a close frame, however tidily the server closed the connection.
             Received::End => Err(HttpError::Connect.into()),
@@ -191,12 +282,7 @@ impl<'line> Talk<'line> {
 
     fn take(&mut self, event: Event) -> Result<(), Over> {
         match event {
-            // After `close()` the app gets no message.
-            Event::Message(message) => {
-                if self.closing == Closing::No {
-                    self.line.deliver(message);
-                }
-            }
+            Event::Message(message) => self.line.deliver(message),
             Event::Ping(payload) => self.pong = Some(payload),
             Event::Pong => {}
             Event::Close(close) => {
@@ -216,7 +302,8 @@ impl<'line> Talk<'line> {
         let told = parting.is_some();
         // One close frame is all there is (RFC 6455 §5.5.1). Without randomness there is none.
         if let Some(parting) = parting
-            && matches!(self.closing, Closing::No | Closing::Asked)
+            && self.frame != Frame::Close
+            && self.closing != Closing::Sent
         {
             let _ = self.control(&parting);
         }
@@ -232,13 +319,13 @@ impl<'line> Talk<'line> {
     /// it here first, with bytes of the server's still unread, would reset it, and the server
     /// could lose the close frame it was sent.
     fn linger(&mut self) {
-        let until = self.line.now().checked_add(self.line.setup.close_wait);
+        let until = self.line.now().checked_add(CLOSE_WAIT);
         self.input.resize(READ_BYTES, 0);
         while !self.line.link.has_left() && in_time(self.line.now(), until).is_ok() {
             self.connection.flush();
             match self.connection.discard(&mut self.input) {
                 Received::Nothing => {
-                    if self.line.wait(Some(&self.connection), until).is_err() {
+                    if self.line.wait(On::Both(&self.connection), until).is_err() {
                         return;
                     }
                 }
