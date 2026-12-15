@@ -33,7 +33,7 @@ after every applied batch, `stopped.rs` (`Surface::show_stopped` arms a sync) an
 `session.rs` (`install_native` right after the main window opens, `status_item::end`
 when a session ends).
 
-In a [menu-bar-only app](#menu-bar-only-apps-not-reachable-yet), `status_item.rs`
+In a [menu-bar-only app](#menu-bar-only-apps), `status_item.rs`
 applies the safety net (`StatusModel::with_safety_net` in `status_item/model.rs`, and
 `StatusModel::fallback` before any session declared items) to every shown model, and
 shows the fallback item `STATUS_FALLBACK_WAIT` (1 s) after `install` if no item shows by
@@ -276,12 +276,44 @@ declared without a menu gets this menu too.
 replaces the session ([window](window.md#stop-notice)), so the stopped menu does not
 appear under `dekto dev`.
 
-## Menu-bar-only apps (not reachable yet)
+## Menu-bar-only apps
 
-`dekto_gpui::Options::menu_bar_app`, off by default, asks for an app that runs from the
-menu bar only (TRAY-1 Stage B). It exists behind that option only: no runner flag,
-`launch.json` key or CLI option sets it yet, so no app can turn it on until the Stage B
-on-screen gate has passed. What it changes is in `main_window.rs` and `status_item.rs`.
+`dekto_gpui::Options::menu_bar_app`, off by default, is an app that runs from the menu bar
+only (TRAY-1 Stage B; [for apps](../../host-apis.md#menu-bar-apps)). The runner sets it from
+`--menu-bar-app`, which `dekto dev` passes, or from a packaged app's `launch.json`; a bundle
+or an update never does. What it changes is in `main_window.rs` and `status_item.rs`.
+
+### Sheets on the hidden window
+
+An alert, a file panel and About are sheets on a window, and the main window may be hidden
+when one comes. So `main_window::reveal_for_sheet` runs before the sheet is asked for: in
+`prompt.rs`, `Controller::present` calls it for every alert, Dekto's own quit alert and
+About, and `Controller::open_dialog` for a panel on the main window. It shows the window and
+activates the app, as the `open` role does. A question to the app before a quit shows the
+window earlier, before JS is asked ([window](window.md#asking-before-a-quit)).
+
+It does nothing in an app that is not a menu-bar-only one, for a panel on another window, or
+when the main window is on screen, if only behind another app's. "On screen" is
+`-[NSWindow isVisible]`, so a window in the Dock is shown too. A request that is refused, for
+`busy` for example, shows nothing.
+
+### Giving the front back
+
+Ordering the only window out leaves the app active, and the keyboard goes nowhere. So when
+the main window hides, or a window beside it closes, while the app is in front and none of
+its windows is on screen (`main_window::leave_front`), the app calls `-[NSApplication hide:]`,
+the call of its own Hide item, after which macOS puts the next app in front. Of the other
+calls in `NSApplication.h`, `yieldActivationToApplication:` activates nothing by its own
+comment, and the header does not say what `deactivate` does.
+
+A hidden app's new windows stay off screen. So Dekto remembers that it hid the app itself
+and undoes it with `unhideWithoutActivation` (`return_from_back`) before it shows the main
+window, before a status command that activates, and before it opens a window. It never
+unhides an app that the person hid with Cmd-H. The app does not give the front back at
+launch, while another app is in front, while another window of the app is on screen, or
+during a quit.
+
+A window in the Dock counts as not on screen, and so does a panel that is not a Dekto window.
 
 ## Other platforms
 
@@ -330,8 +362,14 @@ the AppKit features are `cfg(target_os = "macos")`.
   `Sessions::run`): the fallback a second after launch and its roles, the first declared
   items taking its place, no fallback when an item is declared in time, the fallback
   again when every item goes, the appended Quit, the stopped fallback, the close button
-  and Close Window hiding the main window while the session runs, and `open` and
-  re-opening showing it.
+  and Close Window hiding the main window while the session runs and giving the front
+  back, and `open` and re-opening showing it.
+- **The front** (`src/tests/menu_bar_front.rs`): when it is given, when not, and what undoes
+  it, with the platform's calls recorded.
+- **Sheets on the hidden window** (`src/tests/menu_bar_sheets.rs`): an alert, About and a
+  file panel show it and activate the app before the sheet is asked for, each time; a refused
+  request, a panel on another window, a window already on screen and a windowed app change
+  nothing.
 - **Launch** (`src/tests/main_window.rs`): `LaunchMode`, what a menu-bar-only app
   decides at launch. The process wiring that consumes it (the Accessory policy, the
   hidden window, no activation, the reopen handler) runs only in `run_process` on the
@@ -349,7 +387,8 @@ the AppKit features are `cfg(target_os = "macos")`.
   `select_status(tag)`, which queues a choice as a click does. `Sessions` also offers
   `menu_effects()`, `window_active()` and `deactivate()` for the roles and `activates`,
   and `press_close_button()`, `choose_close_window()`, `reopen()` and
-  `take_main_window_calls()` (`headless::MainWindowCall::{Hide, Show}`) for a
+  `take_main_window_calls()` (`headless::MainWindowCall`: `Hide`, `Show`, and `GiveFront`
+  and `Unhide` for the front) for a
   menu-bar-only app, which it runs on every platform when its `Options` ask for one
   (unlike `run_process`, which ignores the option off macOS). A Quit chosen in `Sessions`
   goes on through the quit driver, so the app quits.

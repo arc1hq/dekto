@@ -106,13 +106,16 @@ has nothing for status items, so native has to build them itself.
   - the main window opens hidden, and the app does not take focus at launch;
   - **closing the main window hides it instead of quitting.** This amends MW-1's rule
     that closing the main window quits, **for this mode only**; everywhere else it
-    stands;
+    stands. When that leaves no window of the app on screen, the app gives the front back
+    to the app behind it, because an active app without a window swallows what the person
+    types;
   - `open`, and reopening the app from Finder, show the main window again;
   - native always keeps a way to open and quit the app: while no item is declared it
     shows a fallback item with "Open _App_" and "Quit _App_", and when no declared menu
     has the `quit` role it appends "Quit _App_" to the first item's menu;
-  - an alert or a file dialog whose target is the hidden main window shows the window
-    and activates the app first;
+  - an alert, a file dialog or a quit question whose target is the hidden main window
+    shows the window and activates the app first. A window that is on screen behind another
+    app stays there for an alert or a file dialog, as in any app;
   - a notification click activates the app as it does in any app, and Dekto changes no
     window: JS decides, for example by mounting a `<Window>`. No JS API shows the hidden
     main window in v1;
@@ -121,8 +124,9 @@ has nothing for status items, so native has to build them itself.
   - a stopped app shows the stopped menu only, and Open shows the window with its stop
     notice.
 
-  Stage B is gated: it continues only after its on-screen checks pass on a real
-  desktop. If they cannot run, it stops behind its native option with no plumbing.
+  Stage B was gated: it was to go on only after its on-screen checks passed on a real
+  desktop, and otherwise to stop behind its native option with no plumbing. They passed
+  (desk-20).
 
 ## Why
 

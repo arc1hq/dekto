@@ -1,8 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vitest";
 import {
+  isObject,
   readConfig,
   readManifest,
   resolveSettings,
@@ -18,6 +26,13 @@ import {
   renderModuleTypes,
 } from "./module-types.js";
 import { moduleTypesPath } from "./module-types-file.js";
+import {
+  fakeRun,
+  packageAt,
+  RUNNER,
+  versionsWithLaunch,
+  WINDOW_KEYS,
+} from "./package.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { buildUpdate } from "./update-build.js";
 
@@ -54,6 +69,17 @@ const WINDOWS = {
     "560",
     "--min-height",
     "360",
+  ],
+  "menu-bar": [
+    "--app",
+    "dev.dekto.example.menu-bar",
+    "--title",
+    "Focus Timer",
+    "--width",
+    "320",
+    "--height",
+    "220",
+    "--menu-bar-app",
   ],
 };
 
@@ -106,6 +132,58 @@ test("the gallery has the same window in production", () => {
       ' --title "Dekto gallery" --width 1280 --height 860 --min-width 300 --min-height 240',
     ),
   });
+});
+
+test("menu-bar runs from the menu bar in production too, and dekto package makes a menu-bar-only app of it", async () => {
+  expect(scriptsOf(ROOT)).toMatchObject({
+    "menu-bar": expect.stringContaining(
+      ' --title "Focus Timer" --width 320 --height 220 --menu-bar-app',
+    ),
+  });
+  // As in package.test.ts: pnpm's shims put this repository's packages in NODE_PATH.
+  vi.stubEnv("NODE_PATH", "");
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const example = join(ROOT, "examples/menu-bar");
+  const { scripts, dekto, version } = readManifest(
+    join(example, "package.json"),
+  );
+  expect(scripts).toMatchObject({ package: "dekto package" });
+  if (!isObject(dekto)) throw new Error("menu-bar has no configuration");
+  // A copy, since the command writes only inside the app.
+  const root = realpathSync(temporaryDirectory());
+  cpSync(join(example, "src"), join(root, "src"), { recursive: true });
+  symlinkSync(join(example, "node_modules"), join(root, "node_modules"));
+  const { run } = fakeRun(
+    undefined,
+    undefined,
+    versionsWithLaunch({ window: WINDOW_KEYS, menuBarApp: true }),
+  );
+  const runner = join(root, "dekto-runner");
+  writeFileSync(runner, RUNNER);
+  const result = await packageAt({ root, runner }, { dekto, version, run });
+  expect(result).toMatchObject({
+    type: "packaged",
+    name: "Focus Timer",
+    version: "0.1.0",
+    warnings: [],
+  });
+  const contents = join(root, "dist/Focus Timer.app/Contents");
+  const launch = readFileSync(
+    join(contents, "Resources/dekto/launch.json"),
+    "utf8",
+  );
+  expect(JSON.parse(launch)).toEqual({
+    format: 1,
+    app: "dev.dekto.example.menu-bar",
+    name: "Focus Timer",
+    menuBarApp: true,
+    window: { title: "Focus Timer", width: 320, height: 220 },
+  });
+  expect(readFileSync(join(contents, "Info.plist"), "utf8")).toContain(
+    "\t<key>LSUIElement</key>\n\t<true/>\n",
+  );
+  const bundle = join(contents, "Resources/dekto/package/bundle.js");
+  expect(readFileSync(bundle, "utf8")).toContain("Take a break.");
 });
 
 test("updates runs with dekto dev, and its production script sets up the update demo and runs the runner on it", () => {

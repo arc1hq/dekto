@@ -42,6 +42,8 @@ import {
   snapshot,
   tree,
   versionsJson,
+  versionsWithLaunch,
+  WINDOW_KEYS,
 } from "./package.test-helper.js";
 import { png } from "./png.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
@@ -1039,21 +1041,6 @@ test.each<[string, Run, string]>([
     expect(existsSync(join(paths.root, "dist"))).toBe(false);
   },
 );
-
-/** What `--version --json` prints for a runner of this release stating `launch`. */
-function versionsWithLaunch(launch: unknown): string {
-  return `${JSON.stringify({ runner: "0.0.0", protocol: DEKTO_RUNNER.protocol, host_interface: DEKTO_RUNNER.hostInterface, modules: {}, launch })}\n`;
-}
-
-/** The window keys a runner of this release reads, as `--version --json` lists them. */
-const WINDOW_KEYS = [
-  "title",
-  "width",
-  "height",
-  "titlebar",
-  "minWidth",
-  "minHeight",
-];
 
 const MINIMUM = { ...CONFIG, minWidth: 300, minHeight: 240 };
 

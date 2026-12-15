@@ -5,8 +5,6 @@ import {
 import type {
   AlertRequest,
   AlertResult,
-  StorageMember,
-  StorageRequest,
 } from "../../../packages/dekto/src/host.js";
 import type {
   Batch,
@@ -23,6 +21,7 @@ import {
   createRealm,
   type Realm,
 } from "../../../packages/dekto/src/realm.test-helper.js";
+import { storageOver } from "../../../packages/dekto/src/storage.test-helper.js";
 import { settleGallery, typed } from "../../gallery/src/gallery.test-helper.js";
 
 /**
@@ -186,30 +185,6 @@ function held(
   };
 }
 
-/** A host storage member over `store`, which a second launch can be given. */
-function storageOver(
-  store: Map<string, string>,
-  persistent: boolean,
-  refuse: () => Error | undefined,
-): StorageMember {
-  return ((request: StorageRequest) => {
-    if (request.op === "persistent") return persistent;
-    if (request.op === "keys") return [...store.keys()].sort();
-    if (request.op === "get")
-      return request.keys.map((key) => store.get(key) ?? null);
-    const refusal = refuse();
-    if (refusal) throw refusal;
-    if (request.op === "clear") store.clear();
-    else if (request.op === "remove")
-      for (const key of request.keys) store.delete(key);
-    else
-      request.keys.forEach((key, index) => {
-        store.set(key, request.values[index] ?? "");
-      });
-    return undefined;
-  }) as StorageMember;
-}
-
 /** What a launch may start from. */
 export interface LaunchOptions {
   /** What storage holds; the app writes to it. */
@@ -246,7 +221,7 @@ export async function launch(options: LaunchOptions = {}) {
     },
     services: (records) => ({
       ...quit.services(records),
-      storage: storageOver(store, persistent, () => refusal),
+      storage: storageOver(store, { persistent, refuse: () => refusal }),
       alert: (request) =>
         new Promise((answer) => {
           alerts.push({ request, answer });

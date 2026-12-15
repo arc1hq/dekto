@@ -87,6 +87,21 @@ export function versionsJson(versions = DEKTO_RUNNER): string {
   return `${JSON.stringify({ runner: "0.0.0", protocol: versions.protocol, host_interface: versions.hostInterface })}\n`;
 }
 
+/** What `--version --json` prints for a runner of this release stating `launch`. */
+export function versionsWithLaunch(launch: unknown): string {
+  return `${JSON.stringify({ runner: "0.0.0", protocol: DEKTO_RUNNER.protocol, host_interface: DEKTO_RUNNER.hostInterface, modules: {}, launch })}\n`;
+}
+
+/** The window keys a runner of this release reads, as `--version --json` lists them. */
+export const WINDOW_KEYS = [
+  "title",
+  "width",
+  "height",
+  "titlebar",
+  "minWidth",
+  "minHeight",
+];
+
 /** The SHA-1 of each identity in {@link IDENTITIES}. */
 export const SHA1 = {
   jane: "1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D",

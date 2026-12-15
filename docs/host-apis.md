@@ -648,13 +648,52 @@ error screen removes them. After an uncaught error stops the app, every item kee
 icon and title, and its menu becomes "This app stopped because of an error.", "Open
 _App_" and "Quit _App_".
 
+### Menu-bar apps
+
+An app can run from the menu bar only: no Dock icon, and a main window that stays hidden
+until the person asks for it. package.json turns it on, and only package.json: neither the
+bundle nor an update can change it.
+
+```json
+{ "dekto": { "app": "com.example.timer", "menuBarApp": true } }
+```
+
+`dekto dev` and `dekto package` both follow the key
+([dev.md](dev.md#configuration), [packaging.md](packaging.md#what-it-reads)). It works on
+macOS; on other platforms the runner ignores it and the app starts with its window.
+`examples/menu-bar` is a whole app of this kind in one file, a focus timer.
+
+**The main window** is the one `render` fills, as in any app:
+
+- It opens hidden, and the app does not take the keyboard at launch. JS runs and React
+  renders into the window as usual.
+- `{ role: "open" }` in a status menu shows it and brings the app to the front. So does
+  opening the app again, from Finder or Spotlight.
+- Its close button and Cmd-W hide it and ask nothing. The app runs on: components stay
+  mounted, and their state, timers and requests go on. When that leaves none of the app's
+  windows on screen, the app that was behind comes to the front.
+- An alert, an open or save panel, or a quit question that goes to the hidden main window
+  shows it first and brings the app to the front, so the person sees what they have to
+  answer. When the window is on screen behind another app, an alert or a panel leaves it
+  there, and a quit question brings it to the front, as in any app.
+- JS has no call that shows or hides it. For something that comes and goes with the app's
+  state, render a [`<Window>`](#windows).
+
+**A `<Window>` from a status menu** needs `activates: true` on the command that opens it.
+Without it the window opens, but the app the person was using keeps the keyboard.
+
+**Open and Quit are always there.** While the app shows no status item, for example because
+it declares none, Dekto shows one of its own with "Open _App_" and "Quit _App_". When no menu
+of the app's has the `quit` role, Dekto adds "Quit _App_" at the end of its first item's
+menu. Quit asks an app that uses [`useQuitRequest`](#asking-before-the-app-quits), as
+everywhere.
+
 ### What status items do not do
 
 Status items show on macOS only; on other platforms the declaration is checked and
 kept, and nothing is shown. Not in this version: a popover or window under the item, a
 press event for an item without a menu, keyboard shortcuts and icons in status menus,
-`data:` and file icon sources, positions remembered across launches, and apps without a
-Dock icon.
+`data:` and file icon sources, and positions remembered across launches.
 
 ## Updates
 
@@ -1156,6 +1195,8 @@ well (not yet checked on screen).
   from an event"). Call them from an event handler or an effect; the layout and passive
   effects of the window's content already find it open.
 - A request reaches native only after every commit the app made before it.
+- In a [menu-bar app](#menu-bar-apps) a panel on the hidden main window shows that window and
+  brings the app to the front first.
 - If the window closes while its panel is up, because the app unmounts the `<Window>` or
   quits, the panel ends and the call rejects `window_closed`. The person cannot close a
   window while its panel is up.

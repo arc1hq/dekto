@@ -717,9 +717,11 @@ of each live node a window beside the main one holds; the main window needs no e
   - the main window (`main_window::install`) asks the quit driver: it closes at once, which
     quits, unless the app is asked first
     ([asking before a quit](#asking-before-a-quit)). In a menu-bar-only app
-    (`Options::menu_bar_app`, not reachable from any runner yet;
-    [status item](status-item.md#menu-bar-only-apps-not-reachable-yet)) the main window
-    is meant to hide instead; that mode exists behind the option only.
+    (`Options::menu_bar_app`; [status item](status-item.md#menu-bar-only-apps)) it hides
+    instead and asks nothing. If none of the app's windows is left on screen, the app then
+    gives the front back ([status item](status-item.md#giving-the-front-back)). An alert, a
+    file panel, About or a quit question on the hidden window shows it again first
+    ([status item](status-item.md#sheets-on-the-hidden-window)).
 
   While an in-window sheet is up, that window's close button is off and Close Window is
   withdrawn in it; while the session's alert is up, Close Window is withdrawn in every

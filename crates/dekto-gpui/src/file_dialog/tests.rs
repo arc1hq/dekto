@@ -65,7 +65,7 @@ pub(super) fn pending(request: DialogRequest, results: &Results) -> Pending {
     stopped_pending(request, results, false)
 }
 
-fn stopped_pending(request: DialogRequest, results: &Results, stopped: bool) -> Pending {
+pub(super) fn stopped_pending(request: DialogRequest, results: &Results, stopped: bool) -> Pending {
     let results = results.clone();
     Pending {
         request,

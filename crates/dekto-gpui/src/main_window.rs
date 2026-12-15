@@ -11,8 +11,9 @@
 //! process then starts with the Accessory activation policy, so it has no Dock icon; the
 //! main window opens hidden without activating the app; its close button and Close
 //! Window hide it instead of closing it and never ask, so it is closed only by a quit; and
-//! the `open` role and re-opening the app (Finder, Spotlight, Launchpad) show it. The
-//! status bar adds the fallback item and the appended Quit ([`crate::status_item`]).
+//! the `open` role, re-opening the app (Finder, Spotlight, Launchpad) and a sheet about to
+//! begin on it ([`reveal_for_sheet`]) show it. The status bar adds the fallback item and the
+//! appended Quit ([`crate::status_item`]).
 //!
 //! Hiding and showing are platform calls through [`crate::app_menu::PlatformEffects`],
 //! which tests record. The hide is deferred out of the platform callback or action that
@@ -20,9 +21,9 @@
 //!
 //! A menu-bar-only app that is in front with none of its windows on screen would keep the
 //! keyboard for nothing, so it gives the front back ([`leave_front`]): when its main window
-//! hides, or the last window beside it closes. `AppKit` has one call after which macOS puts
-//! the next app in front, `-[NSApplication hide:]`, which also keeps windows the app opens
-//! later off screen. So whatever brings a window up next undoes it first
+//! hides, or the last window beside it closes. It calls `-[NSApplication hide:]`, as its Hide
+//! item does, after which macOS puts the next app in front. That also keeps windows the app
+//! opens later off screen. So whatever brings a window up next undoes it first
 //! ([`return_from_back`]).
 
 use crate::quit_driver::QuitDriver;
@@ -232,6 +233,28 @@ pub(crate) fn reveal(main: AnyWindowHandle, cx: &mut App) {
         Some(effects) => effects.show_main(window),
         None => window.activate_window(),
     });
+}
+
+/// Makes sure the person sees the sheet that is about to begin on a menu-bar-only app's
+/// `main` window, an alert, About or a file panel: if the window is not on screen, shows it
+/// and activates the app, as [`reveal`] does. Otherwise the app would wait for an answer to
+/// a sheet nobody can see, without even a Dock icon to show for it. A window on screen, if
+/// only behind another app's, stays as it is. Nothing in any other app. Call it with no
+/// window update held.
+pub(crate) fn reveal_for_sheet(main: AnyWindowHandle, cx: &mut App) {
+    if menu_bar_app(cx).is_none() {
+        return;
+    }
+    let Some(effects) = crate::app_menu::effects(cx) else {
+        return;
+    };
+    // A closed window gets no sheet either, which the caller finds out next.
+    let hidden = main
+        .update(cx, |_, window, _| !effects.on_screen(window))
+        .unwrap_or(false);
+    if hidden {
+        reveal(main, cx);
+    }
 }
 
 /// Shows the main window of a menu-bar-only app when the person opens the running app

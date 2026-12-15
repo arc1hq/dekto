@@ -13,12 +13,14 @@
     "dev:stall": "pnpm --filter dekto-cli build && pnpm --dir examples/stall dev",
     "dev:gallery": "pnpm --filter dekto-cli build && pnpm --dir examples/gallery dev",
     "dev:chat": "pnpm --filter dekto-cli build && pnpm --dir examples/chat dev",
+    "dev:menu-bar": "pnpm --filter dekto-cli build && pnpm --dir examples/menu-bar dev",
     "dev:updates": "pnpm --filter dekto-cli build && pnpm --dir examples/updates dev",
     "dev:native": "pnpm --filter dekto-cli build && pnpm --dir examples/native dev",
     "counter": "pnpm build && cargo run --release -p dekto-runner -- examples/counter/dist/counter.js --app dev.dekto.example.counter",
     "stall": "pnpm build && cargo run --release -p dekto-runner -- examples/stall/dist/stall.js",
     "gallery": "pnpm build && cargo run --release -p dekto-runner -- examples/gallery/dist/gallery.js --title \"Dekto gallery\" --width 1280 --height 860 --min-width 300 --min-height 240",
     "chat": "pnpm build && cargo run --release -p dekto-runner -- examples/chat/dist/chat.js --app dev.dekto.example.chat --title Chat --width 960 --height 680 --min-width 560 --min-height 360",
+    "menu-bar": "pnpm build && cargo run --release -p dekto-runner -- examples/menu-bar/dist/menu-bar.js --app dev.dekto.example.menu-bar --title \"Focus Timer\" --width 320 --height 220 --menu-bar-app",
     "updates": "pnpm build && node examples/updates/demo.mjs run"
   },
   "devDependencies": {

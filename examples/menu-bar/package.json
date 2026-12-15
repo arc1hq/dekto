@@ -1,0 +1,27 @@
+{
+  "name": "@dekto/menu-bar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dekto": {
+    "title": "Focus Timer",
+    "app": "dev.dekto.example.menu-bar",
+    "width": 320,
+    "height": 220,
+    "menuBarApp": true
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node ../../scripts/bundle.mjs",
+    "dev": "dekto dev",
+    "package": "dekto package"
+  },
+  "dependencies": {
+    "dekto": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "dekto-cli": "workspace:*"
+  }
+}

@@ -517,6 +517,9 @@ impl Controller {
             wait: None,
         });
         self.sheet_open.set(true);
+        if window == self.window {
+            crate::main_window::reveal_for_sheet(window.into(), cx);
+        }
         let panel = self.panel.clone();
         let prepared = window.update(cx, |surface, window, cx| {
             sheet_takes_input(surface, cx);
@@ -637,6 +640,7 @@ impl Controller {
     }
 
     fn present(&self, showing: Showing, spec: Spec, cx: &mut App) {
+        crate::main_window::reveal_for_sheet(self.window.into(), cx);
         let buttons = spec.buttons.len();
         let presenter = self.presenter.clone();
         #[cfg(test)]

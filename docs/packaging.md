@@ -38,6 +38,7 @@ bundled: it embeds the package `--embed` names instead
 | package.json `"dekto"` | `updates`                                                       | launch.json `updates`; optional, and then `--embed` is required                                |
 | package.json `"dekto"` | `signing`                                                       | the identity the app is signed with, unless `--sign` is given; optional                        |
 | package.json `"dekto"` | `title`, `width`, `height`, `minWidth`, `minHeight`, `titlebar` | launch.json `window`, each only when it is set; a minimum at most the size (below)             |
+| package.json `"dekto"` | `menuBarApp`                                                    | launch.json `menuBarApp` and Info.plist `LSUIElement`, each only when it is true; optional     |
 | package.json           | `version`                                                       | `CFBundleShortVersionString`, and `CFBundleVersion` unless `--build` is given                  |
 | the runner binary      | LC_BUILD_VERSION `minos`                                        | `LSMinimumSystemVersion` (11.0 today)                                                          |
 | the runner binary      | `--version --json`                                              | nothing; its protocol, host interface, native modules and launch.json keys are checked (below) |
@@ -105,18 +106,27 @@ Rules:
   package.json needs is a warning too ([dev.md](dev.md#module-types-on-start)).
   The `launch` member of `--version --json` lists the `launch.json` keys the runner reads,
   by object (`"launch": {"window": ["title", "width", "height", "titlebar", "minWidth",
-  "minHeight"]}`); a runner that states no `launch` reads the original four window keys,
-  `title`, `width`, `height` and `titlebar`. A window key the app sets that the runner
+  "minHeight"], "menuBarApp": true}`); a runner that states no `launch` reads the original
+  four window keys, `title`, `width`, `height` and `titlebar`. A window key the app sets that the runner
   does not list is refused by name (`package.json "dekto".minWidth is written to launch.json
   as window.minWidth, which the runner … does not read, so the app would not start; …`),
   and so is any key beyond the original four when the runner states `launch` in a shape
-  this CLI does not read.
+  this CLI does not read. With `"dekto".menuBarApp` true, a runner whose `launch` does not
+  say `"menuBarApp": true` is refused before anything is written (`package.json
+  "dekto".menuBarApp is written to launch.json as menuBarApp, but the runner … does not say
+  that it knows menu-bar-only apps (--version --json), and one that does not would not start
+  the app; pass a dekto-runner of this release with --runner <path>`).
 - **Window:** `minWidth` and `minHeight` follow the rule of `width` and `height` (finite
   positive points), each on its own axis, and must be at most the window's size on that
   axis: the `width` or `height` the app sets, else the runner's default, 640 × 480 points
   (`DEFAULT_WINDOW_WIDTH` and `DEFAULT_WINDOW_HEIGHT` in dekto-gpui). A larger one is a
   config error for every command, naming both values, since the runner would refuse it at
   launch.
+- **Menu-bar-only app:** `menuBarApp` is `true` or `false`; anything else is a config error
+  for every command. `false` is the same as leaving it out: neither file then mentions it, so
+  a runner from before the key still works. It belongs to the package: `dekto build` does not
+  put it in an update and no update can change it. What such an app does is in
+  [host-apis.md](host-apis.md#menu-bar-apps).
 - **Updates:** `"dekto".updates` is `{ "key": <public key>, "source"?: <source> }`, with no
   other member. `key` is the public key `dekto keygen` printed: 44 characters of standard
   base64 with padding, canonical, as the runner's `--update-key` takes it, and like the
@@ -146,7 +156,7 @@ Rules:
                                  name decomposed (NFD), see the name rules
     Resources/AppIcon.icns       only with "dekto".icon
     Resources/dekto/
-      launch.json                format 1: format, app, name, window, updates
+      launch.json                format 1: format, app, name, menuBarApp, window, updates
       package/
         bundle.js                the production bundle, or the embedded package's
         assets/...               the files of the app's assets/ directory, or the
@@ -182,8 +192,8 @@ Info.plist has these keys: `CFBundleIdentifier`, `CFBundleName`, `CFBundleDispla
 `CFBundleExecutable` (the last three are the name, `CFBundleExecutable` decomposed),
 `CFBundlePackageType` `APPL`,
 `CFBundleInfoDictionaryVersion` `6.0`, `CFBundleShortVersionString`, `CFBundleVersion`,
-`LSMinimumSystemVersion`, `NSHighResolutionCapable` `true`, and `CFBundleIconFile`
-`AppIcon` when the app has an icon.
+`LSMinimumSystemVersion`, `NSHighResolutionCapable` `true`, `LSUIElement` `true` when the
+app is a menu-bar-only one, and `CFBundleIconFile` `AppIcon` when the app has an icon.
 
 ### The icon
 
@@ -507,9 +517,10 @@ Without `updates`, the runner runs `<Name>.app/Contents/Resources/dekto/package/
 Its images come from `package/assets/`, as for any bundle. The main window takes its title,
 size, minimum size and titlebar from `launch.json`; the windows the app opens beside it with
 `Window` take theirs from their props ([Windows](host-apis.md#windows)), and nothing about
-them is packaged or restored at the next launch. The default menu bar's About, Hide and
-Quit items name the app by launch.json `name`. Everything else is as a run with no flags:
-no `--timings`, no `--development`, and no update settings.
+them is packaged or restored at the next launch. With `menuBarApp` true the app is a
+menu-bar-only one ([host-apis.md](host-apis.md#menu-bar-apps)), as with `--menu-bar-app`. The
+default menu bar's About, Hide and Quit items name the app by launch.json `name`. Everything
+else is as a run with no flags: no `--timings`, no `--development`, and no update settings.
 
 With or without `updates`, the app id is launch.json `app`, as `--app` gives it on the
 command line. It names the directory of the app's stored data,
@@ -551,8 +562,9 @@ The store is outside the `.app` because the code signature seals the bundle: a w
 `Contents/` would break it, and `/Applications` may not be writable by the user. Nothing
 the runner does writes into `Contents/`, so launch.json, the native launch settings, sits
 next to the binary under the same seal, and an update cannot change the key or the source
-it is checked against. A local process running as the user can edit the file, but it can
-edit the binary too, which is the threat the store already accepts.
+it is checked against, nor whether the app is a menu-bar-only one. A local process running as
+the user can edit the file, but it can edit the binary too, which is the threat the store
+already accepts.
 
 ### `launch.json`, format 1
 
@@ -580,6 +592,7 @@ edit the binary too, which is the threat the store already accepts.
 | `format`           | unsigned integer | yes      | `1`                                                                              |
 | `app`              | string           | yes      | the app id rule of `--update-app` (reverse-DNS, lowercase; see [ota.md](ota.md)) |
 | `name`             | string           | no       | the app's name as `CFBundleName` holds it, by the name rule (below)              |
+| `menuBarApp`       | boolean          | no       | as `--menu-bar-app`: true makes a menu-bar-only app; false and absent do not     |
 | `window`           | object           | no       | the main window; each member optional, an absent one keeps the runner's default  |
 | `window.title`     | string           | no       | as `--title`                                                                     |
 | `window.width`     | number           | no       | as `--width`: finite, positive points                                            |
@@ -634,6 +647,10 @@ The file is decoded as strictly as an update source's `latest.json`:
   an unknown key, so the format stayed 1. Unlike `name`, `dekto package` checks for them:
   it writes them only for a runner whose `--version --json` lists them under
   `launch.window`, and refuses otherwise (see [What it reads](#what-it-reads)).
+- `menuBarApp` is an optional member of format 1 too. A file without it, as every file from
+  before the key, is a normal app's. `null`, a string or a number is refused as a wrong type.
+  `dekto package` writes it only when it is true, and only for a runner that says it reads
+  it.
 
 ### Limits
 
@@ -654,7 +671,7 @@ text:
 [fatal] launch.json: app: the app id needs two or more dot-separated labels, such as com.example.notes
 [fatal] launch.json: name holds "/" or ":"
 [fatal] launch.json: name is 132 UTF-8 bytes, more than 128
-[fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates
+[fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, menuBarApp, window and updates
 [fatal] launch.json: window has an unknown key; format 1 defines title, width, height, titlebar, minWidth and minHeight
 [fatal] launch.json: window.minWidth: the minimum width (700 points) is larger than the initial width (640 points); the window would open smaller than its own minimum
 [fatal] launch.json: updates has an unknown key; format 1 defines key and source
@@ -665,6 +682,7 @@ text:
 [fatal] launch.json: updates.source takes an absolute directory or an https:// URL; no other URL scheme is supported
 [fatal] launch.json: updates.source: an update source URL must not name a user
 [fatal] launch.json: window.title must be a string
+[fatal] launch.json: menuBarApp must be a boolean
 [fatal] launch.json: app is missing
 [fatal] launch.json: the object has a duplicate key
 [fatal] launch.json format 2 was written by a newer dekto; this runner reads format 1

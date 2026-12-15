@@ -159,9 +159,9 @@ pub(crate) trait PlatformEffects {
     /// on screen (TRAY-1). Until [`PlatformEffects::unhide`] or an activation, the app is
     /// hidden, so a window it opens stays off screen.
     fn give_front(&self, cx: &mut App) {
-        // What the app menu's Hide does: macOS then activates the next app. `AppKit` has
-        // no other call that does: `deactivate` is for its own use, and
-        // `yieldActivationToApplication:` activates nothing.
+        // What the app menu's Hide does: macOS then activates the next app. Of the other
+        // candidates, `NSApplication.h` says that `yieldActivationToApplication:` activates
+        // nothing, and does not say what `deactivate` does.
         cx.hide();
     }
 

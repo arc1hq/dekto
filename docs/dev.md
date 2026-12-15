@@ -27,13 +27,14 @@ The app is the directory of the nearest package.json at or above the working dir
 | `--help`                | Print the usage                                                                                                         |
 
 In this repository, `pnpm dev` in `examples/counter`, `examples/stall`, `examples/gallery`,
-`examples/chat` or `examples/updates`, and `pnpm dev:counter`, `pnpm dev:stall`,
-`pnpm dev:gallery`, `pnpm dev:chat` and `pnpm dev:updates` at the root, run an example this
-way. The ones at the root build the command first; in an example's directory it has to be built
-once, with `pnpm build` at the root. `pnpm counter`, `pnpm stall`, `pnpm gallery` and
-`pnpm chat` still build and run the production bundle; `pnpm updates` builds and runs the update
-demo ([ota.md](ota.md#try-it)). Under `dekto dev` the updates example has no update settings, so
-it shows embedded package 0 and its button stays disabled.
+`examples/chat`, `examples/menu-bar` or `examples/updates`, and `pnpm dev:counter`,
+`pnpm dev:stall`, `pnpm dev:gallery`, `pnpm dev:chat`, `pnpm dev:menu-bar` and
+`pnpm dev:updates` at the root, run an example this way. The ones at the root build the command
+first; in an example's directory it has to be built once, with `pnpm build` at the root.
+`pnpm counter`, `pnpm stall`, `pnpm gallery`, `pnpm chat` and `pnpm menu-bar` still build and run
+the production bundle; `pnpm updates` builds and runs the update demo
+([ota.md](ota.md#try-it)). Under `dekto dev` the updates example has no update settings, so it
+shows embedded package 0 and its button stays disabled.
 
 ## Configuration
 
@@ -63,6 +64,7 @@ package.json holds it under `"dekto"`; every key is optional:
 | `width`, `height`       | Points, above 0                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `minWidth`, `minHeight` | Points, above 0: the smallest the window can be made, at most `width` and `height` (the runner opens 640 × 480 when they are not set). Packaging one needs a runner that reads it ([packaging.md](packaging.md#launchjson-format-1))                                                                                                                                                                                                                                       |
 | `titlebar`              | `standard`, `transparent` or `transparent:<points>`, from 28 to 96 points                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `menuBarApp`            | `true` or `false`: whether the app runs from the menu bar only ([host-apis.md](host-apis.md#menu-bar-apps)). No option of the command changes it. `dekto dev` passes `--menu-bar-app`; packaging needs a runner that reads the key ([packaging.md](packaging.md#what-it-reads))                                                                                                                                                                                            |
 
 An option on the command line wins over its key. A key that is not in this table, or a value
 that cannot be used, stops the command with one line that names the key. The configuration is
@@ -105,6 +107,9 @@ is.
 | 130, 143, 129 | SIGINT, SIGTERM or SIGHUP arrived (128 and the signal's number)                              |
 | 1             | The runner crashed, cannot be started or does not match, or the configuration cannot be used |
 | 2             | The command line cannot be understood                                                        |
+
+In a [menu-bar-only app](host-apis.md#menu-bar-apps) closing the main window only hides it, so
+the command goes on until the app quits. It then prints "The window was closed." all the same.
 
 Ctrl-C in a terminal is 0 by decision: while it listens to keys the command receives Ctrl-C
 as a key, the same as `q`, and no signal is sent. `kill -INT`, or Ctrl-C where stdin is not a
@@ -195,9 +200,13 @@ In the terminal:
 
 The error screen replaces the app when a build fails, the first one too, when a session
 fails (its first uncaught exception, or its stop) and when it reports an unhandled
-rejection, which does not fail it. A good build, or `r`, loads the
-app again. While a build fails `r` loads the last version that worked. These are never an error
-screen:
+rejection, which does not fail it. In a [menu-bar-only app](host-apis.md#menu-bar-apps) the
+error screen does not show the main window when that is hidden, so look at the terminal. It
+removes the app's menu bar icons, and the icon Dekto shows in their place has "Open _App_",
+which shows the window with the error screen.
+
+A good build, or `r`, loads the app again. While a build fails `r` loads the last version that
+worked. These are never an error screen:
 
 - a build warning, and an error that a React boundary caught or React recovered from;
 - an exception in an event handler: it is an error in the terminal, with its place, and the
@@ -276,10 +285,10 @@ the bundle: from the entry's real path, with tsconfig paths, symbolic links, `NO
 conditions. The versions have to be equal. An app that resolves no `dekto` is not checked.
 This happens once, at the start.
 
-`dekto-runner --dev` takes the window options of `dekto-runner <bundle.js>`. `--timings` with
-it is a usage error (exit code 2). Both take `--app <id>` too, the app id by the rule of
-`--update-app` ([ota.md](ota.md#running-with-updates)), at most once; `dekto dev` passes
-`"dekto".app` as it. The app id names the directory of the app's stored data, which the
+`dekto-runner --dev` takes the window options of `dekto-runner <bundle.js>`. Both take
+`--menu-bar-app`, which has no value. `--timings` with `--dev` is a usage error (exit code 2).
+Both take `--app <id>` too, the app id by the rule of `--update-app`
+([ota.md](ota.md#running-with-updates)), at most once; `dekto dev` passes `"dekto".app` as it. The app id names the directory of the app's stored data, which the
 runner reads from `HOME` alone, as a packaged app's update store
 ([packaging.md](packaging.md#what-it-runs)):
 
@@ -293,7 +302,11 @@ A dev run has its own directory beside the packaged app's, so a development run 
 installed app never use the same data. An app without `"dekto".app` runs with no directory:
 its data lasts only as long as the runner, and the runner prints one `[storage]` line saying
 so. [storage.md](storage.md) has the rest.
-A runner older than `--app` stops at once with its usage line, as for `--min-width`.
+A runner older than `--app` stops at once with its usage line, as for `--min-width`. For
+`"dekto".menuBarApp` the command asks first: it runs the runner with `--version --json` before
+it starts anything, and a runner that does not say `launch.menuBarApp` stops it with exit code
+1 and one line that says to pass a dekto-runner of this release. An app without the key is
+never asked.
 
 `dekto-runner --version [--json]` prints its versions, as JSON with the names that `hello` has.
 Both also state the runner's native modules as `modules`, an object `{ "<name>": <version> }`
@@ -319,7 +332,8 @@ On macOS, an app with `"dekto".app` gets a dev app, and the command starts the r
 it: `<app>/node_modules/.cache/dekto/dev-app.noindex/<Name> Dev.app`. It holds two things:
 
 - `Contents/Info.plist`, with `CFBundleIdentifier` `<app id>.dev`, `CFBundleName` and
-  `CFBundleDisplayName` `<Name> Dev`, and `CFBundleExecutable` `dekto-runner`;
+  `CFBundleDisplayName` `<Name> Dev`, and `CFBundleExecutable` `dekto-runner`, and, for a
+  menu-bar-only app, `LSUIElement`;
 - `Contents/MacOS/dekto-runner`, a symbolic link to the runner. Nothing is copied or signed,
   so a rebuilt runner is used at once.
 

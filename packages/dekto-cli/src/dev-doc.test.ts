@@ -320,6 +320,7 @@ test("the options and the configuration are the CLI's", () => {
     minWidth: 1,
     minHeight: 1,
     titlebar: "standard",
+    menuBarApp: true,
     updates: { key: "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=" },
     signing: { identity: "Developer ID Application: Jane Doe (ABCDE12345)" },
     native: {

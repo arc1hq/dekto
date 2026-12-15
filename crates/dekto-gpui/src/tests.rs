@@ -476,6 +476,7 @@ mod status_item_model;
 
 mod main_window;
 mod menu_bar_front;
+mod menu_bar_sheets;
 mod status_items;
 
 #[cfg(target_os = "macos")]
