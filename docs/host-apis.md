@@ -1541,7 +1541,7 @@ export const getVercelOidcToken = async () => {
 
 Give `ai` a provider's model, as `createOpenAI({ apiKey })("<model>")` makes one; a model's bare
 name goes to Vercel's gateway. Anyone who has the app can read an API key in its bundle, so ask
-for the user's own or send the requests through a server of yours.
+for the [user's own](#password-and-key-fields) or send the requests through a server of yours.
 
 **Stopping it.** Give `fetch` the signal of an `AbortController` and call `abort()` from your
 Stop button: the read that waits rejects with `signal.reason` and the connection closes.
