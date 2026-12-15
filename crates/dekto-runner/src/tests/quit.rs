@@ -380,9 +380,12 @@ fn a_production_engine_has_host_interface_10() -> TestResult {
         "console.log([typeof __dekto.quitRequests,typeof ReadableStream,
             typeof ReadableStreamDefaultReader,typeof ReadableStreamDefaultController].join());
          new ReadableStream({start(c){c.enqueue('chunk');c.close();}}).getReader().read()
-            .then(({value})=>console.log(value));",
+            .then(({value})=>console.log(value));
+         const draw=()=>crypto.getRandomValues(new Uint8Array(32)).join();
+         console.log(draw()!==draw(),/^[0-9a-f-]{36}$/.test(crypto.randomUUID()));",
     );
     stage.wait(app, "log: function,function,function,function");
+    stage.wait(app, "log: true true");
     stage.wait(app, "log: chunk");
     assert_eq!(stage.quit(), Outcome::Success);
     Ok(())
