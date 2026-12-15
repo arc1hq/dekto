@@ -9,7 +9,8 @@ against the macOS trust store, and worker threads with a bounded stop
 thread that keeps one connection going both ways.
 
 This record covers the types, the codec, the handshake and the socket's thread. No app can
-reach them yet: the engine's side and the `WebSocket` global build on them.
+reach them yet: the engine's side (`dekto-js`, `socket.rs` and `session/socket_calls.rs`) is
+built on their types, and the runner's adapter and the `WebSocket` global come next.
 
 ## Decision
 

@@ -34,6 +34,7 @@ test files.
 | A loopback HTTPS server and its test-only root                               | `dekto-net`'s `test-support` feature (`dekto_net::testing::tls::{TlsServer, TEST_ROOT}`)                                           |
 | A loopback plain-HTTP server for app fetch                                   | `dekto-net`'s `test-support` feature (`dekto_net::testing::Server`)                                                                |
 | A loopback WebSocket server played byte by byte, plain or TLS                | `dekto-net`'s `test-support` feature (`dekto_net::testing::socket::{SocketServer, SocketPeer}`)                                    |
+| A socket in a JS session whose client the test plays by hand                 | `ByHand` in `crates/dekto-js/src/socket/tests.rs`; `src/tests/socket.rs` reaches the private functions                             |
 | A loopback reply whose pieces the test releases one by one, plain or TLS     | `dekto_net::testing::{Script, Cue}` with `Reply::Script`, also in `testing::tls`; `byte_by_byte()`, `then_stall()` (plain HTTP)    |
 | A `fetch` response the test gives a whole session by hand, part by part      | `http::tests::ByHand` with `Running` (`crates/dekto-js/src/tests/mod.rs`), as in `crates/dekto-js/src/tests/web_body.rs`           |
 | The prelude's `fetch` in an engine that collects only when the test asks     | `with_fetch` in `crates/dekto-js/src/session/http_calls/tests.rs`                                                                  |
