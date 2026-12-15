@@ -1,5 +1,6 @@
 use super::super::tests::{create, id, tree};
 use super::*;
+use crate::tests::fixtures::secure_input;
 use dekto_core::{AccessibilityRole, AccessibilityText, Kind, Props, TextInputProps};
 
 fn labelled(label: &str) -> Props {
@@ -178,4 +179,25 @@ fn summaries_visit_a_bounded_number_of_nodes() {
     // The row, then one paragraph and its raw text per word.
     let words = (MAX_SUMMARY_NODES - 1) / 2;
     assert_eq!(summarized(&tree(ops)), vec!["x"; words].join(" "));
+}
+
+/// A secure input, labelled or not, is in neither scope's summary, and no prefix of its
+/// text matches, so menu type-ahead cannot be used to guess it.
+#[test]
+fn summaries_and_prefixes_leave_out_a_secure_inputs_text() {
+    for props in [Props::default(), labelled("API key")] {
+        let mut ops = create(65_536, Kind::View(Props::default()), 0);
+        ops.extend(create(65_537, Kind::Text(Props::default()), 65_536));
+        ops.extend(create(65_538, Kind::Raw("Before".into()), 65_537));
+        ops.extend(create(65_539, secure_input("hunter2", props), 65_536));
+        ops.extend(create(65_540, Kind::Text(Props::default()), 65_536));
+        ops.extend(create(65_541, Kind::Raw("After".into()), 65_540));
+        let tree = tree(ops);
+        assert_eq!(summarized(&tree), "Before After");
+        let field = tree.get(id(65_539)).expect("the input");
+        for scope in [Scope::Subtree, Scope::Content] {
+            assert_eq!(summary(&tree, field, scope), "");
+        }
+        assert!(!PrefixSearch::new().matches(&tree, field, "h"));
+    }
 }

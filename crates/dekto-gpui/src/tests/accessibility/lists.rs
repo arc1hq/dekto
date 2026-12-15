@@ -835,3 +835,143 @@ fn an_unrealized_focused_input_keeps_its_placeholder() -> TestResult {
     assert_focus_survives_the_filter(cx, &entity, &[ROW + 150, target]);
     Ok(())
 }
+
+/// Rows 0 to 4 have layout and row 5, their neighbour, does not. Such a
+/// neighbour is named from what it shows, without the secure input in it.
+#[test]
+fn a_row_is_named_without_the_secure_input_in_it() -> TestResult {
+    const FIELD: u64 = 500_000;
+    let mut app = TestAppContext::single();
+    let mut ops = text_list(200, Some(0.0), |_| Props::default())?;
+    // Row 6 takes row 5's place as the neighbour once row 0 is hidden.
+    for (row, label) in [(0, None), (5, None), (6, Some("API key"))] {
+        let props = declaring(Accessibility {
+            label: label
+                .map(|label: &str| dekto_core::AccessibilityText::new(label.into()))
+                .transpose()?
+                .flatten(),
+            ..Accessibility::default()
+        });
+        ops.extend([
+            Op::Create {
+                id: id(FIELD + row),
+                kind: secure_input("hunter2", props),
+            },
+            append(TEXT_ROW + row, FIELD + row),
+        ]);
+    }
+    let (entity, cx, _) = mounted(&mut app, ops)?;
+    let tree = consumer(cx, &entity);
+    let field = ak(&tree, FIELD);
+    assert_eq!(field.role(), Role::PasswordInput);
+    assert_eq!(field.value().as_deref(), Some(""));
+    assert_eq!(child_ids(&tree, TEXT_ROW + 5), [] as [u64; 0]);
+    assert_eq!(ak(&tree, TEXT_ROW + 5).label().as_deref(), Some("Item 5"));
+    commit(cx, &entity, vec![hide(TEXT_ROW, true)])?;
+    let tree = consumer(cx, &entity);
+    // A plain input's declared label would be in the name; a secure one adds nothing.
+    assert_eq!(ak(&tree, TEXT_ROW + 6).label().as_deref(), Some("Item 6"));
+    Ok(())
+}
+
+/// A secure input that is itself a row, with layout (row 1) or without (row 5), is a
+/// secure field in its place in the list, whatever it declares.
+#[test]
+fn a_secure_input_that_is_a_row_is_a_secure_field() -> TestResult {
+    use dekto_core::AccessibilityRole;
+    for role in [
+        None,
+        Some(AccessibilityRole::None),
+        Some(AccessibilityRole::Text),
+        Some(AccessibilityRole::Button),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut ops = vec![
+            view(
+                TEXT_LIST,
+                Props {
+                    list: Some(Box::new(list_config(20.0, Some(0.0))?)),
+                    style: (sized(200.0, 100.0)).into(),
+                    ..Props::default()
+                },
+            ),
+            append(0, TEXT_LIST),
+        ];
+        for index in 0..200 {
+            let kind = if index == 1 || index == 5 {
+                secure_input(
+                    "hunter2",
+                    declaring(Accessibility {
+                        role,
+                        ..Accessibility::default()
+                    }),
+                )
+            } else {
+                Kind::View(Props::default())
+            };
+            ops.extend([
+                Op::Create {
+                    id: id(TEXT_ROW + index),
+                    kind,
+                },
+                append(TEXT_LIST, TEXT_ROW + index),
+            ]);
+        }
+        let (entity, cx, _) = mounted(&mut app, ops)?;
+        let tree = consumer(cx, &entity);
+        for index in [1, 5] {
+            let field = ak(&tree, TEXT_ROW + index);
+            assert_eq!(field.role(), Role::PasswordInput, "{role:?}");
+            assert_eq!(field.value().as_deref(), Some(""), "{role:?}");
+            assert_eq!(field.label(), None, "{role:?}");
+            assert_eq!(
+                field.position_in_set(),
+                Some(usize::try_from(index)? + 1),
+                "{role:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The focused input of a row without layout is published from core state alone.
+#[test]
+fn an_unrealized_focused_secure_input_is_an_empty_secure_field() -> TestResult {
+    use dekto_core::AccessibilityRole;
+    for role in [
+        None,
+        Some(AccessibilityRole::None),
+        Some(AccessibilityRole::Text),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut ops = list(20.0)?;
+        let target = ROW_CHILD + 150;
+        for op in &mut ops {
+            if let Op::Create { id: node, kind } = op
+                && *node == id(target)
+            {
+                *kind = secure_input(
+                    "hunter2",
+                    Props {
+                        focusable: true,
+                        ..declaring(Accessibility {
+                            role,
+                            ..Accessibility::default()
+                        })
+                    },
+                );
+            }
+        }
+        let (entity, cx, _) = mounted(&mut app, ops)?;
+        act(cx, &entity, target, Focus);
+        act(cx, &entity, ROW, ScrollIntoView);
+        let tree = consumer(cx, &entity);
+        assert_eq!(child_ids(&tree, ROW + 150), [target], "{role:?}");
+        assert_eq!(ak(&tree, ROW + 150).label(), None, "{role:?}");
+        let field = ak(&tree, target);
+        assert_eq!(field.role(), Role::PasswordInput, "{role:?}");
+        assert_eq!(field.value().as_deref(), Some(""), "{role:?}");
+        assert_focus_survives_the_filter(cx, &entity, &[ROW + 150, target]);
+    }
+    Ok(())
+}

@@ -7,11 +7,12 @@
 //! label or a bounded summary of the row's text, and the actions a request can serve.
 use super::{
     Index, NodeText, Realized, Shape, Snapshot, Work, actions::Actions, declared_role,
-    derived_name, describe, implicit_role, physical_bounds, shared_semantics,
+    derived_name, describe, implicit_role, physical_bounds, published_text, shared_semantics,
 };
 use crate::retained::{
     Renderer,
     focus::can_focus,
+    is_secure,
     layout::{Origin, Placement},
     list::{AccessibleRows, RowGeometry, row_u32},
     list_logical::LogicalRow,
@@ -95,7 +96,7 @@ pub(super) fn queue_rows(
                 .unwrap_or_else(|| unreachable!("mounted decoration is live"));
             let meaningful = props(core)
                 .is_some_and(|props| props.accessibility.is_some() || props.press)
-                || !summary(tree, core, Scope::Subtree).is_empty();
+                || holds_content(tree, core);
             if !meaningful {
                 continue;
             }
@@ -641,10 +642,7 @@ impl Snapshot {
         if declared.is_some_and(|declaration| declaration.hidden) {
             return;
         }
-        let role = match declared.and_then(|declaration| declaration.role) {
-            Some(declared) => declared_role(declared),
-            None => Some(row.semantics.role),
-        };
+        let role = unrealized_role(tree, core, Some(row.semantics.role));
         // A transparent row lends its semantics to descendants, and without layout
         // there are none to publish.
         let Some(role) = role else {
@@ -696,10 +694,8 @@ impl Snapshot {
             return;
         }
         let declared = declaration(target);
-        let role = match declared.and_then(|declaration| declaration.role) {
-            Some(role) => declared_role(role),
-            None => implicit_role(Shape::of_node(target), props(target), declared, false),
-        };
+        let implicit = implicit_role(Shape::of_node(target), props(target), declared, false);
+        let role = unrealized_role(tree, target, implicit);
         // A transparent focus target falls back to the host, as in a realized row.
         if let Some(role) = role {
             let mut node = unrealized(tree, renderer, target, role, declared);
@@ -716,6 +712,19 @@ impl Snapshot {
 
 fn declaration(node: NodeRef<'_>) -> Option<&Accessibility> {
     props(node).and_then(|props| props.accessibility.as_deref())
+}
+
+/// The role `node` publishes without layout, or `None` for a transparent one: always
+/// `PasswordInput` for a secure input, as with layout (PWD-1), else its declared role,
+/// else `undeclared`.
+fn unrealized_role(tree: &Tree, node: NodeRef<'_>, undeclared: Option<Role>) -> Option<Role> {
+    if is_secure(tree, node.id()) {
+        return Some(Role::PasswordInput);
+    }
+    match declaration(node).and_then(|declaration| declaration.role) {
+        Some(declared) => declared_role(declared),
+        None => undeclared,
+    }
 }
 
 /// What a request can serve on a node in a list row that has no layout: everything
@@ -750,10 +759,7 @@ fn unrealized(
     declared: Option<&Accessibility>,
 ) -> gpui::accesskit::Node {
     if Shape::of_node(node) == Shape::Input {
-        let value = tree
-            .edit_state(node.id())
-            .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
-            .text();
+        let value = published_text(tree, node.id());
         let mut described = describe(role, Some(NodeText::Value(value)), declared, Shape::Input);
         super::input_semantics(&mut described, node, renderer);
         return described;
@@ -793,7 +799,7 @@ pub(super) enum Scope {
 /// separated by one space. A descendant's declared label replaces its subtree, as it
 /// would replace it as a name. Display-hidden and accessibility-hidden subtrees are
 /// skipped, as are nested Steppers under either scope and other nested controls
-/// under [`Scope::Content`]. At most
+/// under [`Scope::Content`], and secure inputs, labelled or not (PWD-1). At most
 /// `MAX_SUMMARY_NODES` nodes are visited and the result is cut at a character
 /// boundary to `MAX_ACCESSIBILITY_TEXT_BYTES`.
 pub(super) fn summary(tree: &Tree, root: NodeRef<'_>, scope: Scope) -> String {
@@ -804,6 +810,19 @@ pub(super) fn summary(tree: &Tree, root: NodeRef<'_>, scope: Scope) -> String {
     });
     walk_summary(tree, root, scope, &mut text, &mut Vec::new());
     result
+}
+
+/// Whether a section's decoration row `row` holds anything to publish: some text, or a
+/// secure input, which adds no text but must stay reachable. Stops at the first text.
+fn holds_content(tree: &Tree, row: NodeRef<'_>) -> bool {
+    let mut read = false;
+    let mut text = Summary::new(|_: &str| {
+        read = true;
+        false
+    });
+    walk_summary(tree, row, Scope::Subtree, &mut text, &mut Vec::new());
+    let secure = text.secure_inputs > 0;
+    read || secure
 }
 
 /// Reuses traversal storage across candidates and stops as soon as a prefix is decided.
@@ -879,6 +898,10 @@ fn walk_summary<'tree>(
         {
             continue;
         }
+        if is_secure(tree, node.id()) {
+            text.secure_inputs += 1;
+            continue;
+        }
         if nested && let Some(label) = declared.and_then(|declaration| declaration.label.as_ref()) {
             text.block(label.as_str());
             continue;
@@ -889,9 +912,7 @@ fn walk_summary<'tree>(
                 continue;
             }
             dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(_)) => {
-                if let Some(state) = tree.edit_state(node.id()) {
-                    text.block(state.text());
-                }
+                text.block(published_text(tree, node.id()));
                 continue;
             }
             dekto_core::NodeKind::Element(dekto_core::Kind::Text(_)) => true,
@@ -951,6 +972,8 @@ struct Summary<Emit> {
     separate: bool,
     /// A piece did not fit, so nothing after it may be added.
     cut: bool,
+    /// Secure inputs the walk met and left out.
+    secure_inputs: usize,
 }
 
 impl<Emit: FnMut(&str) -> bool> Summary<Emit> {
@@ -962,6 +985,7 @@ impl<Emit: FnMut(&str) -> bool> Summary<Emit> {
             stopped: false,
             separate: false,
             cut: false,
+            secure_inputs: 0,
         }
     }
 

@@ -1,12 +1,18 @@
 //! An assistive `SetValue` that carries text (macOS sets `AXValue` with a string) on a
 //! `TextInput`: one native edit that replaces the whole text, advertised exactly where
-//! it applies. Requests go through the listener body GPUI runs, decoding included.
-use super::{fixtures::*, support::TestWindow, *};
-use dekto_core::{
-    Accessibility, AccessibilityState, Patch, PropsPatch, TextChange, TextInputPatch,
-    TextInputProps, TextSelection, editing::Utf16Offset,
+//! it applies. Requests go through the listener body GPUI runs, decoding included. Also
+//! what a `secure` input publishes (PWD-1).
+use super::{
+    fixtures::*,
+    support::{TestWindow, published},
+    *,
 };
-use gpui::accesskit::{Action, ActionData};
+use dekto_core::{
+    Accessibility, AccessibilityLive, AccessibilityRole, AccessibilityState, AccessibilityText,
+    ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, Overscan, Patch, PropsPatch,
+    TextChange, TextInputPatch, TextInputProps, TextSelection, editing::Utf16Offset,
+};
+use gpui::accesskit::{Action, ActionData, Role, TreeUpdate};
 
 const INPUT: u64 = 74_000;
 const OTHER: u64 = 74_001;
@@ -97,6 +103,21 @@ fn changes(window: &mut TestWindow) -> Vec<TextChange> {
             ),
         })
         .collect()
+}
+
+/// Turns the input's `secure` flag on or off.
+fn set_secure(window: &mut TestWindow, secure: bool) -> TestResult {
+    window.commit(vec![Op::Patch {
+        id: id(INPUT),
+        props: PropsPatch {
+            input: Some(Box::new(TextInputPatch {
+                secure: Patch::Set(secure),
+                ..TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }])?;
+    Ok(())
 }
 
 fn caret(utf16: usize) -> TextSelection {
@@ -383,6 +404,186 @@ fn the_cached_accessibility_node_publishes_a_text_set_value() -> TestResult {
             Some("Hello"),
             "multiline: {multiline}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_text_set_value_on_a_secure_input_applies_and_reads_back_empty() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = open(&mut app, "draft", |props| props.secure = true)?;
+    assert!(advertises_set_value(&mut window));
+    set_text(&mut window, INPUT, "hunter2");
+    assert_eq!(state(&mut window), ("hunter2".into(), (7, 7), None));
+    let changes = changes(&mut window);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].text(), "hunter2", "the app gets the real text");
+    window.redraw();
+    let field = window.cached_node(INPUT).0;
+    assert_eq!(field.role(), Role::PasswordInput);
+    assert_eq!(field.value(), Some(""));
+    Ok(())
+}
+
+/// "Show password": the cached node, which quiet frames reuse, follows the toggle both
+/// ways although the text and its revision stay.
+#[test]
+fn a_secure_toggle_updates_the_cached_accessibility_node() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = open(&mut app, "hunter2", |_| {})?;
+    let before = revision(&mut window);
+    for (secure, role, value) in [
+        (false, Role::TextInput, "hunter2"),
+        (true, Role::PasswordInput, ""),
+        (false, Role::TextInput, "hunter2"),
+        (true, Role::PasswordInput, ""),
+    ] {
+        set_secure(&mut window, secure)?;
+        let field = window.cached_node(INPUT).0;
+        assert_eq!(
+            (field.role(), field.value()),
+            (role, Some(value)),
+            "{secure}"
+        );
+        assert_eq!(revision(&mut window), before);
+    }
+    Ok(())
+}
+
+/// Every place an input's text could reach the published tree from, each holding a
+/// secure input with `text`: containers named from content, with and without other
+/// content, a live region, an inline tooltip, a list row with layout, its neighbour
+/// without, and the field itself.
+fn secure_inputs_everywhere(text: &str) -> Result<Vec<Op>, Box<dyn Error>> {
+    const CONTAINERS: u64 = 75_000;
+    const LIST: u64 = 76_000;
+    const ROWS: u64 = 76_001;
+    const FIELDS: u64 = 77_000;
+    let declaring = |declaration: Accessibility| Props {
+        accessibility: Some(Box::new(declaration)),
+        ..Props::default()
+    };
+    let mut ops = Vec::new();
+    let mut fields = FIELDS..;
+    let mut field =
+        |parent: u64, role: Option<AccessibilityRole>| -> Result<Vec<Op>, Box<dyn Error>> {
+            let field = fields.next().ok_or("an id")?;
+            Ok(vec![
+                Op::Create {
+                    id: id(field),
+                    kind: secure_input(
+                        text,
+                        Props {
+                            style: sized(100.0, 20.0).into(),
+                            ..declaring(Accessibility {
+                                role,
+                                live: Some(AccessibilityLive::Polite),
+                                ..Accessibility::default()
+                            })
+                        },
+                    ),
+                },
+                append(parent, field),
+            ])
+        };
+    let containers = [
+        Some(AccessibilityRole::Switch),
+        Some(AccessibilityRole::Header),
+        Some(AccessibilityRole::Button),
+        Some(AccessibilityRole::Alert),
+        None,
+    ];
+    for (container, role) in (CONTAINERS..).zip(containers) {
+        ops.extend([
+            view(
+                container,
+                declaring(Accessibility {
+                    role,
+                    live: Some(AccessibilityLive::Polite),
+                    tooltip: AccessibilityText::new("Key".into())?,
+                    ..Accessibility::default()
+                }),
+            ),
+            append(0, container),
+        ]);
+    }
+    ops.extend([
+        view(
+            LIST,
+            Props {
+                list: Some(Box::new(ListConfig {
+                    outline: false,
+                    row_metadata: ListMetadata::default(),
+                    reorder: false,
+                    selection: None,
+                    windowed: false,
+                    axis: ListAxis::Vertical,
+                    extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
+                    overscan: Some(Overscan::new(0.0)?),
+                    stick_to_end: false,
+                })),
+                style: sized(200.0, 40.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(0, LIST),
+    ]);
+    // Rows 0 and 1 have layout and row 2 does not.
+    for row in ROWS..ROWS + 20 {
+        ops.extend([view(row, Props::default()), append(LIST, row)]);
+    }
+    for container in 0..u64::try_from(containers.len())? {
+        ops.extend(field(CONTAINERS + container, None)?);
+        ops.extend(field(
+            CONTAINERS + container,
+            Some(AccessibilityRole::Text),
+        )?);
+    }
+    for row in 0..3 {
+        ops.extend(field(ROWS + row, None)?);
+    }
+    ops.extend(field(0, None)?);
+    Ok(ops)
+}
+
+/// The whole published tree is the same whether a secure input holds nothing, one
+/// character or many, so no name, value, count, box or set position tells its length.
+#[test]
+fn the_published_tree_does_not_depend_on_a_secure_inputs_text() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut published_for = |text: &str| -> Result<TreeUpdate, Box<dyn Error>> {
+        Ok(TestWindow::new(&mut app, secure_inputs_everywhere(text)?)?.accessibility())
+    };
+    let empty = published_for("")?;
+    let consumer = accesskit_consumer::Tree::new(empty.clone(), true);
+    let secure = |node| published(&consumer, node).map(|field| field.role());
+    // Ten in containers, two in rows with layout, none in the neighbour, one alone.
+    for field in (77_000..77_012).chain([77_013]) {
+        assert_eq!(secure(field), Some(Role::PasswordInput), "{field}");
+    }
+    assert_eq!(secure(77_012), None);
+    assert!(published(&consumer, 76_003).is_some(), "the neighbour row");
+    for text in ["h", "hunter2 hunter2 hunter2 hunter2 hunter2 hunter2"] {
+        assert_eq!(published_for(text)?, empty);
+    }
+    Ok(())
+}
+
+/// Typing into a focused secure input leaves its node as it was, so the platform posts
+/// no value change for a key.
+#[test]
+fn typing_into_a_secure_input_leaves_its_node_unchanged() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = open(&mut app, "", |props| props.secure = true)?;
+    window.key("tab");
+    assert_eq!(window.focus_target(), Some(id(INPUT)));
+    window.redraw();
+    let empty = window.cached_node(INPUT).0;
+    for length in 1..=3 {
+        window.cx.simulate_input("x");
+        window.redraw();
+        assert_eq!(state(&mut window).0.len(), length);
+        assert_eq!(window.cached_node(INPUT).0, empty);
     }
     Ok(())
 }

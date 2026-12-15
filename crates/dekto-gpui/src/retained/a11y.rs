@@ -1,7 +1,7 @@
 //! Synthetic semantics and physical window geometry built only for an active
 //! platform adapter. All input here is Rust-owned state.
 use super::{
-    Renderer,
+    Renderer, is_secure,
     layout::Origin,
     nodes::{Content, Slot},
     props,
@@ -849,7 +849,8 @@ impl Snapshot {
 /// `combobox` input also publishes its popup: `has_popup` is a list box, and
 /// `expanded` is whether its popup is shown, which is only ever the focused input's
 /// (`Renderer::combobox_shown`). Both are native and override a declared `expanded`;
-/// they follow the link, not the published role, so a declared role keeps them.
+/// they follow the link, not the published role, so a declared role keeps them. A
+/// secure input drops a declared `checked`, which macOS would answer as its value.
 /// Inputs without the link pay one `Option` check.
 fn input_semantics(node: &mut Node, core: dekto_core::NodeRef<'_>, renderer: &Renderer) {
     if let dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(input)) = core.kind() {
@@ -858,6 +859,9 @@ fn input_semantics(node: &mut Node, core: dekto_core::NodeRef<'_>, renderer: &Re
         }
         if !input.placeholder.is_empty() {
             node.set_placeholder(input.placeholder.clone());
+        }
+        if input.secure {
+            node.clear_toggled();
         }
         if input.combobox.is_some() {
             test_count!(COMBOBOX_INPUTS);
@@ -922,42 +926,32 @@ fn realized_semantic(
 ) -> Option<Node> {
     let properties = props(core);
     let declaration = properties.and_then(|props| props.accessibility.as_deref());
-    semantic_role(core, properties, list, row.is_some(), state.clips)
-        .map(|role| {
-            if declaration
-                .and_then(|declaration| declaration.role)
+    let row = row.map(|row| row.role);
+    semantic_role(tree, core, properties, list, row, state.clips).map_or_else(
+        // A declared `none` drops the node's semantics but not its clip: without
+        // the boundary, scrolled-out descendants would pass common_filter. Keyed
+        // on the node's own clip, not the focus waiver, so focus never re-parents
+        // a list's rows.
+        || {
+            // Indicators are leaves, so retaining their clip cannot protect descendants.
+            (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
+                .then(|| Node::new(Role::Group))
+        },
+        |role| {
+            let text = realized_text(tree, state);
+            let summary = text
                 .is_none()
-            {
-                row.map_or(role, |row| row.role)
-            } else {
-                role
-            }
-        })
-        .map_or_else(
-            // A declared `none` drops the node's semantics but not its clip: without
-            // the boundary, scrolled-out descendants would pass common_filter. Keyed
-            // on the node's own clip, not the focus waiver, so focus never re-parents
-            // a list's rows.
-            || {
-                // Indicators are leaves, so retaining their clip cannot protect descendants.
-                (state.clips && !matches!(Shape::of_node(core), Shape::Indicator { .. }))
-                    .then(|| Node::new(Role::Group))
-            },
-            |role| {
-                let text = realized_text(tree, state);
-                let summary = text
-                    .is_none()
-                    .then(|| derived_name(tree, renderer, core, role, declaration))
-                    .flatten();
-                let text = text
-                    .or_else(|| summary.as_deref().map(NodeText::Content))
-                    .or_else(|| {
-                        has_content(tree, renderer, core, role, declaration)
-                            .then_some(NodeText::Descendants)
-                    });
-                Some(describe(role, text, declaration, Shape::of_node(core)))
-            },
-        )
+                .then(|| derived_name(tree, renderer, core, role, declaration))
+                .flatten();
+            let text = text
+                .or_else(|| summary.as_deref().map(NodeText::Content))
+                .or_else(|| {
+                    has_content(tree, renderer, core, role, declaration)
+                        .then_some(NodeText::Descendants)
+                });
+            Some(describe(role, text, declaration, Shape::of_node(core)))
+        },
+    )
 }
 
 impl Snapshot {
@@ -1189,24 +1183,29 @@ fn slider_semantics(node: &mut Node, slider: &dekto_core::SliderProps) {
     }
 }
 
-/// The role a realized node publishes, before a declared `none` drops it: a declared
-/// role wins (a declared `textbox` on a multiline input publishes as one); otherwise a
-/// modal layer is a `Dialog`, a `"menu"` popover a `Menu`, a `"tab"` popover a
-/// `Dialog` (published without the modal flag), a passive (`"none"`) popover the
-/// role of the View it is, an outline list a `Tree` (macOS
-/// `AXOutline`), any other list that declares `selection` a `ListBox` (macOS
-/// `AXList`, whose rows and selected rows the adapter answers) and any other list a
-/// `List`, a list row a `ListItem` (an outline row's semantics make it a `TreeItem`),
-/// a multiline input its own role, a single-line input with a `combobox` link an
-/// `EditableComboBox` (macOS `AXComboBox`, still a text input),
-/// and anything else takes its implicit role.
+/// The role a realized node publishes, or `None` for a transparent one. A secure input
+/// is always a `PasswordInput`, whatever role it declares, `none` included: only that
+/// role is a macOS `AXSecureTextField` (PWD-1). Otherwise a declared role wins (a
+/// declared `textbox` on a multiline input publishes as one), then the role `row` its
+/// list gives a row: an item, an outline's `TreeItem`, a section's heading or group.
+/// Otherwise a modal layer is a `Dialog`, a `"menu"` popover a `Menu`, a `"tab"` popover
+/// a `Dialog` (published without the modal flag), a passive (`"none"`) popover the role
+/// of the View it is, an outline list a `Tree` (macOS `AXOutline`), any other list that
+/// declares `selection` a `ListBox` (macOS `AXList`, whose rows and selected rows the
+/// adapter answers) and any other list a `List`, a multiline input its own role, a
+/// single-line input with a `combobox` link an `EditableComboBox` (macOS `AXComboBox`,
+/// still a text input), and anything else takes its implicit role.
 fn semantic_role(
+    tree: &Tree,
     core: dekto_core::NodeRef<'_>,
     properties: Option<&Props>,
     list: bool,
-    row: bool,
+    row: Option<Role>,
     clips: bool,
 ) -> Option<Role> {
+    if is_secure(tree, core.id()) {
+        return Some(Role::PasswordInput);
+    }
     let declaration = properties.and_then(|props| props.accessibility.as_deref());
     let layer = properties
         .and_then(|props| props.layer.as_deref())
@@ -1225,9 +1224,9 @@ fn semantic_role(
             Some(Role::MultilineTextInput)
         }
         Some(declared) => declared_role(declared),
+        None if row.is_some() => row,
         None if layer.is_some() => layer,
         None if list => Some(lists::list_role(properties)),
-        None if row => Some(Role::ListItem),
         None if is_multiline_input(core) => Some(Role::MultilineTextInput),
         None if is_combobox_input(core) => Some(Role::EditableComboBox),
         None => implicit_role(Shape::of_node(core), properties, declaration, clips),
@@ -1376,17 +1375,25 @@ enum NodeText<'a> {
     Descendants,
 }
 
+/// The text `TextInput` `id` publishes: its live text, or nothing for a secure input, so
+/// neither the text nor its length reaches a value or a name (PWD-1). Every reader of
+/// an input's text for the accessibility tree goes through here.
+fn published_text(tree: &Tree, id: NodeId) -> &str {
+    if is_secure(tree, id) {
+        return "";
+    }
+    tree.edit_state(id)
+        .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
+        .text()
+}
+
 /// The text of a realized node.
 fn realized_text<'a>(tree: &'a Tree, state: &'a super::NodeState) -> Option<NodeText<'a>> {
     // The paragraph's text is cached by its derived state and re-read only when
     // its inline content changes, so publishing it costs one copy and no walk.
     match &state.content {
         Content::Paragraph(paragraph) => Some(NodeText::Content(paragraph.content())),
-        Content::Input(_) => Some(NodeText::Value(
-            tree.edit_state(state.id)
-                .unwrap_or_else(|| unreachable!("a TextInput owns edit state"))
-                .text(),
-        )),
+        Content::Input(_) => Some(NodeText::Value(published_text(tree, state.id))),
         Content::Root | Content::View | Content::Image(_) => None,
     }
 }

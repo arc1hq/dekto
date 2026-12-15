@@ -2,7 +2,10 @@
 use super::semantics_tests::{children, declared, load, node, paragraph, text, view, with};
 use super::tests::{create, id, tree};
 use super::*;
-use dekto_core::{AccessibilityValue, Kind, Props, SliderProps, TextInputProps};
+use crate::tests::fixtures::secure_input;
+use dekto_core::{
+    AccessibilityState, AccessibilityValue, Kind, Props, SliderProps, TextInputProps, WireEnum,
+};
 
 fn declaration(role: Option<AccessibilityRole>, value: Option<&str>) -> Accessibility {
     Accessibility {
@@ -229,4 +232,117 @@ fn numeric_publication_and_native_precedence() -> Result<(), dekto_core::Accessi
         assert_eq!(slider.max_numeric_value(), Some(1.0));
     }
     Ok(())
+}
+
+/// Every declared role, and none.
+fn roles() -> impl Iterator<Item = Option<AccessibilityRole>> {
+    std::iter::once(None).chain(
+        AccessibilityRole::SPELLINGS
+            .iter()
+            .map(|spelling| Some(AccessibilityRole::from_wire(spelling).expect("a spelling"))),
+    )
+}
+
+/// Any other role would lose macOS's `AXSecureTextField`, and `none` the node itself
+/// (PWD-1). The value is the empty string `NSSecureTextField` reports, not an absent one.
+#[test]
+fn a_secure_input_is_an_empty_secure_field_whatever_it_declares() {
+    for role in roles() {
+        for label in [None, Some("API key")] {
+            let mut ops = create(65_536, view(Props::default()), 0);
+            let declaration = Accessibility {
+                label: label.and_then(text),
+                hint: text("From your account page"),
+                live: Some(AccessibilityLive::Assertive),
+                state: AccessibilityState {
+                    checked: Some(Checked::True),
+                    ..AccessibilityState::default()
+                },
+                ..declaration(role, Some("Declared"))
+            };
+            ops.extend(create(
+                65_537,
+                secure_input("hunter2", with(declaration)),
+                65_536,
+            ));
+            let tree = tree(ops);
+            let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+            let field = node(&consumer, 65_537);
+            assert_eq!(field.role(), Role::PasswordInput, "{role:?}");
+            assert_eq!(field.value().as_deref(), Some(""), "{role:?}");
+            assert_eq!(field.label().as_deref(), label, "{role:?}");
+            assert_eq!(
+                field.description().as_deref(),
+                Some("From your account page")
+            );
+            assert_eq!(field.placeholder(), Some("Paste it here"), "{role:?}");
+            // macOS answers a toggle state or a number in place of the value.
+            assert_eq!(field.toggled(), None, "{role:?}");
+            assert_eq!(field.numeric_value(), None, "{role:?}");
+            // A character count, a selection or a range needs text runs to read.
+            assert!(!field.supports_text_ranges(), "{role:?}");
+            assert_eq!(field.raw_text_selection(), None, "{role:?}");
+            assert_eq!(field.children().count(), 0, "{role:?}");
+        }
+    }
+    // Accessibility-hidden still hides it, as any node.
+    let hidden = Accessibility {
+        hidden: true,
+        ..Accessibility::default()
+    };
+    let tree = tree(create(65_537, secure_input("hunter2", with(hidden)), 0));
+    let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+    assert!(crate::tests::support::published(&consumer, 65_537).is_none());
+}
+
+/// A container named from its content is named without the secure input in it, whether
+/// Dekto derives the name (a Switch, a header) or `AccessKit` does (the rest, from
+/// descendants published as a `Label`), and whatever role the input declares.
+#[test]
+fn a_container_is_named_without_the_secure_input_in_it() {
+    for container in [
+        AccessibilityRole::Switch,
+        AccessibilityRole::Header,
+        AccessibilityRole::Button,
+        AccessibilityRole::CheckBox,
+        AccessibilityRole::Link,
+        AccessibilityRole::MenuItem,
+        AccessibilityRole::MenuItemCheckBox,
+        AccessibilityRole::MenuItemRadio,
+        AccessibilityRole::Radio,
+    ] {
+        for role in roles() {
+            let mut ops = create(65_536, view(with(declared(Some(container), None))), 0);
+            ops.extend(paragraph(
+                65_537,
+                65_538,
+                Props::default(),
+                "Use a key",
+                65_536,
+            ));
+            ops.extend(create(
+                65_539,
+                secure_input("hunter2", with(declared(role, None))),
+                65_536,
+            ));
+            // With nothing but the input, the tooltip is the name, as for an icon.
+            let icon = Accessibility {
+                tooltip: text("Key"),
+                ..declared(Some(container), None)
+            };
+            ops.extend(create(65_540, view(with(icon)), 0));
+            ops.extend(create(
+                65_541,
+                secure_input("hunter2", with(declared(role, None))),
+                65_540,
+            ));
+            let tree = tree(ops);
+            let consumer = load(&tree, &Renderer::new(&tree, id(0)));
+            let context = format!("{container:?} around {role:?}");
+            let named = node(&consumer, 65_536);
+            assert_eq!(named.label().as_deref(), Some("Use a key"), "{context}");
+            let icon = node(&consumer, 65_540);
+            assert_eq!(icon.label().as_deref(), Some("Key"), "{context}");
+        }
+    }
 }

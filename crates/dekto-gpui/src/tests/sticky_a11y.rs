@@ -796,3 +796,53 @@ fn pinned_and_unlaid_headers_are_named_by_their_title_not_their_controls() -> Te
     }
     Ok(())
 }
+
+/// A decoration row is published when it shows something. A secure input shows nothing
+/// to read, yet must stay reachable, filled or not; a bare View is left out.
+#[test]
+fn a_decoration_row_that_holds_only_a_secure_input_is_published() -> TestResult {
+    for text in ["", "hunter2"] {
+        let mut declaration = config(false, false);
+        declaration.row_metadata = ListMetadata::new(&[
+            ListRowMetadata::new(1, ListRowKind::Decoration, false)?,
+            ListRowMetadata::new(2, ListRowKind::Decoration, false)?,
+        ])?;
+        with_list(
+            declaration,
+            12,
+            &[ListRun {
+                start: 0,
+                count: 12,
+            }],
+            |cx, entity| {
+                let mut ops = vec![Op::Create {
+                    id: id(90_000),
+                    kind: crate::tests::fixtures::secure_input(text, Props::default()),
+                }];
+                ops.push(Op::Append {
+                    parent: id(FIRST + 1),
+                    child: id(90_000),
+                });
+                for row in [1, 2] {
+                    ops.push(Op::Patch {
+                        id: id(FIRST + row),
+                        props: PropsPatch {
+                            press: Patch::Set(false),
+                            ..PropsPatch::default()
+                        },
+                    });
+                }
+                apply(cx, entity, ops)?;
+                let published = snapshot(cx, entity);
+                let has = |node| published.entries.iter().any(|entry| entry.id == id(node));
+                assert!(has(90_000), "holding {text:?}");
+                assert!(!has(FIRST + 2));
+                let field = entry(&published, 90_000);
+                assert_eq!(field.role(), Role::PasswordInput);
+                assert_eq!(field.value(), Some(""));
+                Ok(())
+            },
+        )?;
+    }
+    Ok(())
+}

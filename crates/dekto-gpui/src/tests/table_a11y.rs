@@ -491,3 +491,48 @@ fn header_subtree_titles_and_declared_cell_names() -> TestResult {
     );
     Ok(())
 }
+
+/// Neither a column's title nor a joined row name reads a secure input in the header
+/// pane or cell, for a row with layout (0) and one without (3).
+#[test]
+fn table_titles_and_row_names_leave_out_secure_inputs() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut ops = fixture(&["Service", "Old"], &["mail", "set"], 10, true)?;
+    ops.extend([
+        Op::Patch {
+            id: id(PANE + 1),
+            props: PropsPatch {
+                accessibility: Some(Box::new(Patch::Reset)),
+                ..Default::default()
+            },
+        },
+        text(50_000_000, Props::default()),
+        append(PANE + 1, 50_000_000),
+        raw(50_000_001, "Password"),
+        append(50_000_000, 50_000_001),
+    ]);
+    for (field, parent) in [
+        (50_000_002, PANE + 1),
+        (50_000_003, cell(0, 1)),
+        (50_000_004, cell(3, 1)),
+    ] {
+        ops.extend([
+            Op::Create {
+                id: id(field),
+                kind: secure_input("hunter2", Props::default()),
+            },
+            append(parent, field),
+        ]);
+    }
+    let mut harness = Harness::new(&mut app, ops)?;
+    let tree = harness.consumer();
+    for index in [0, 3] {
+        assert_eq!(
+            node(&tree, row(index)).label().as_deref(),
+            Some("Service: mail, Password: set"),
+            "row {index}"
+        );
+    }
+    assert_eq!(node(&tree, cell(0, 1)).label().as_deref(), Some("Password"));
+    Ok(())
+}

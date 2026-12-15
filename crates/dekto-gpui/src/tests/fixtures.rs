@@ -30,6 +30,17 @@ pub(crate) fn append(parent: u64, child: u64) -> Op {
     }
 }
 
+/// A `secure` `TextInput` that holds `text`, with the placeholder "Paste it here".
+pub(crate) fn secure_input(text: &str, props: Props) -> Kind {
+    Kind::TextInput(Box::new(dekto_core::TextInputProps {
+        props,
+        default_value: text.into(),
+        placeholder: "Paste it here".into(),
+        secure: true,
+        ..dekto_core::TextInputProps::default()
+    }))
+}
+
 pub(super) fn sized(width: f64, height: f64) -> Style {
     Style {
         width: Some(points(width)),

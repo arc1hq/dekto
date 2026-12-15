@@ -98,7 +98,12 @@ placeholder is not a secret and is drawn as written.
   the table by binary search. A caret move compares the table with the text, without
   allocating or shaping.
 
-The accessibility node still publishes the text until pwd-4.
+The accessibility node (pwd-4) is always a secure text field (`AXSecureTextField`) with an
+empty value, as `NSSecureTextField`'s is, whatever role or `checked` the app declares. The
+input adds nothing, not even a declared label, to the name of a row, Switch or other
+container named from its content, and menu type-ahead cannot match it. Nothing in the tree
+depends on the text or its length: without text runs, macOS reads a character count and a
+selection of 0. An [assistive value set](#assistive-value-set) works and reads back empty.
 
 ## Horizontal scroll
 
@@ -322,4 +327,4 @@ edit, and so does Dekto (`application::accessibility_request::set_text`):
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4
