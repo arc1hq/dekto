@@ -180,6 +180,9 @@ function Transcript({ messages }: { messages: readonly Message[] }) {
 }
 ```
 
+A selection in a `selectable` `Text` stays while that text grows at its end. A change before the
+end of the selection clears it.
+
 `stickToEnd` does not anchor content. If you add earlier messages above while the person reads,
 what they see moves down by the height you added. A `List` does anchor its rows, but it has no
 `stickToEnd`. `examples/chat/src/transcript.tsx` is this example in a whole app.

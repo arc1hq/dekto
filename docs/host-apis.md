@@ -1472,6 +1472,13 @@ where it ends means nothing: it can cut a character or a line in two. With `stre
 the decoder keeps a cut character for the next chunk.
 `response.body.pipeThrough(new TextDecoderStream())` gives the same text.
 
+To show the reply as it grows, keep the whole text so far in state and render it as the one
+child of a `Text`. Dekto sends native only what was added at the end, so you need not split the
+reply to save messages. A mark such as "▍" after the text belongs in a nested `Text` of its own:
+in the same string it makes every update a whole text. In a `selectable` `Text`, what the person
+selected stays selected while more arrives after it. Native lays the paragraph out again for each
+piece, so for a very long reply one `Text` per paragraph is cheaper to draw.
+
 **Server-Sent Events.** Many AI services send a reply as a `text/event-stream`. This gives
 the data of each event:
 
