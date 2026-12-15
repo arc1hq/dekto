@@ -62,6 +62,7 @@ const DEFAULTS: Declaration = {
   load_start: false,
   press: false,
   resize_mode: "contain",
+  secure: false,
   split: {
     direction: "row",
     thickness: 1,
@@ -171,6 +172,11 @@ function checkDeclaration(tag: string, declared: Declaration): void {
     throw new Refusal(`${tag}_range`);
   if (declared.multiline !== undefined && declared.combobox !== undefined)
     throw new Refusal("input_mode: multiline combobox");
+  if (
+    declared.secure === true &&
+    (declared.multiline !== undefined || declared.combobox !== undefined)
+  )
+    throw new Refusal("input_mode: secure multiline or combobox");
 }
 
 /** The node model of one window root, and the events its batches owe JS. */

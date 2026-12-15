@@ -59,6 +59,7 @@ impl fmt::Debug for TextInputProps {
             default_value,
             placeholder,
             editable,
+            secure,
             max_length_utf16,
             value,
             change_text,
@@ -72,6 +73,7 @@ impl fmt::Debug for TextInputProps {
             .field("default_value_bytes", &default_value.len())
             .field("placeholder_bytes", &placeholder.len())
             .field("editable", editable)
+            .field("secure", secure)
             .field("max_length_utf16", max_length_utf16)
             .field("value_bytes", &value.as_ref().map(String::len))
             .field("change_text", change_text)
@@ -88,6 +90,7 @@ impl fmt::Debug for TextInputPatch {
             default_value,
             placeholder,
             editable,
+            secure,
             max_length_utf16,
             value,
             change_text,
@@ -100,6 +103,7 @@ impl fmt::Debug for TextInputPatch {
             .field("default_value_bytes", &patched_bytes(default_value))
             .field("placeholder_bytes", &patched_bytes(placeholder))
             .field("editable", editable)
+            .field("secure", secure)
             .field("max_length_utf16", max_length_utf16)
             .field("value_bytes", &patched_bytes(value))
             .field("change_text", change_text)

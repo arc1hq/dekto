@@ -617,6 +617,7 @@ export const textInputProps = leafProps
       .refine((value) => wellFormed(value))
       .optional(),
     editable: z.boolean().optional(),
+    secure: z.boolean().optional(),
     max_length_utf16: z
       .number()
       .int()
@@ -740,6 +741,7 @@ export const propsPatch = z
     ),
     placeholder: patch(z.string().refine((value) => wellFormed(value))),
     editable: patch(z.boolean()),
+    secure: patch(z.boolean()),
     max_length_utf16: patch(
       z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     ),

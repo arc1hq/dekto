@@ -239,3 +239,17 @@ describe.for(BUNDLES)("every wire prop of every kind, $mode", ({ script }) => {
     },
   );
 });
+
+test("a truthy secure that is no boolean still hides the text", () => {
+  const [bundle] = BUNDLES;
+  if (bundle === undefined) throw new Error("no bundle to run");
+  const { realm, render } = host(bundle.script, "TextInput", {});
+  expect(createdValue(render({ secure: "yes" }), "secure")).toBe(true);
+  expect(summary(render({ secure: 1 }))).toEqual([]);
+  expect(patchValue(render({ secure: "" }), "secure")).toEqual({ set: false });
+  expect(patchValue(render({ secure: "yes" }), "secure")).toEqual({
+    set: true,
+  });
+  expect(realm.caught).toEqual([]);
+  expect(realm.errors).toEqual([]);
+});

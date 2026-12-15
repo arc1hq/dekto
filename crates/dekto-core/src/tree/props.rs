@@ -2,9 +2,9 @@
 
 use super::{
     MAX_TEXT_BYTES, NodeKind, Slot, Tree, Undo, common_props, containers::is_split,
-    containers::is_table, controls::validate_stepper_patch_kind, lifecycle::validate_image,
-    lifecycle::validate_input, lifecycle::validate_input_text, limit, lists::list_config,
-    lists::metadata_len,
+    containers::is_table, controls::validate_stepper_patch_kind, lifecycle::input_modes_conflict,
+    lifecycle::validate_image, lifecycle::validate_input, lifecycle::validate_input_text, limit,
+    lists::list_config, lists::metadata_len,
 };
 use crate::{Kind, NodeId, Patch, Props, Reason, Resource, Scroll};
 
@@ -242,6 +242,11 @@ impl Tree {
             next.multiline = Some(config);
         }
         patch_optional(&mut next.combobox, update.combobox.clone());
+        patch(&mut next.secure, update.secure.clone());
+        // Checked on what the patch leaves behind, so one patch may trade modes.
+        if input_modes_conflict(&next) {
+            return Err(Reason::InputMode { id });
+        }
         match &update.default_value {
             Patch::Set(text) => {
                 let mut validation = next.clone();

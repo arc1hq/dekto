@@ -30,6 +30,8 @@ pub(in crate::protocol) struct Wire {
     placeholder: String,
     #[serde(default = "enabled")]
     editable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    secure: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -98,6 +100,7 @@ impl From<super::MapOnly<Wire>> for TextInputProps {
             default_value: wire.default_value,
             placeholder: wire.placeholder,
             editable: wire.editable,
+            secure: wire.secure,
             max_length_utf16: wire.max_length_utf16,
             value: wire.value,
             change_text: wire.change_text,
@@ -122,6 +125,7 @@ impl From<TextInputProps> for Wire {
             default_value: input.default_value,
             placeholder: input.placeholder,
             editable: input.editable,
+            secure: input.secure,
             max_length_utf16: input.max_length_utf16,
             value: input.value,
             change_text: input.change_text,

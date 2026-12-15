@@ -559,6 +559,8 @@ export function createEmitter(
             props.multiline = current.props.multiline;
           if (current.props.editable !== undefined)
             props.editable = current.props.editable;
+          // By truth, like the handlers: a mistyped value hides the text.
+          if (current.props.secure) props.secure = true;
           if (current.props.maxLength !== undefined)
             props.max_length_utf16 = current.props.maxLength;
           if (current.props.onChangeText) props.change_text = true;
@@ -1052,6 +1054,8 @@ export function createEmitter(
       if (props.editable !== instance.props.editable)
         inputPatch.editable =
           props.editable === undefined ? "reset" : { set: props.editable };
+      if (Boolean(props.secure) !== Boolean(instance.props.secure))
+        inputPatch.secure = { set: Boolean(props.secure) };
       if (props.maxLength !== instance.props.maxLength)
         inputPatch.max_length_utf16 =
           props.maxLength === undefined ? "reset" : { set: props.maxLength };

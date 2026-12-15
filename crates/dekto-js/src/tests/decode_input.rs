@@ -14,7 +14,8 @@ fn input_wire_rejects_hostile_fields_before_core_application() -> TestResult {
         ("{submit:undefined}", "submit"),
         ("{scroll:'none'}", "scroll"),
         ("{multiline:true}", "multiline"),
-        ("{secure:true}", "secure"),
+        ("{secure:1}", "secure"),
+        ("{secure:null}", "secure"),
     ] {
         let outputs = evaluate(&try_commit(
             &ops(&format!(
@@ -150,6 +151,69 @@ fn live_patch_decoder_boxes_input_fields_only_when_one_changes() -> TestResult {
         })
     );
     assert_eq!(patch.hidden, Patch::Reset);
+    Ok(())
+}
+
+#[test]
+fn secure_decodes_on_create_and_in_every_patch_form() -> TestResult {
+    for (expression, secure) in [
+        ("{}", false),
+        ("{secure:false}", false),
+        ("{secure:true}", true),
+    ] {
+        let batch = decoded_ops(&format!(
+            "{{op:'create',id:65536,kind:{{text_input:{expression}}}}}"
+        ))?;
+        let [
+            Op::Create {
+                kind: Kind::TextInput(input),
+                ..
+            },
+        ] = batch.ops.as_slice()
+        else {
+            return Err("no input decoded".into());
+        };
+        assert_eq!(input.secure, secure, "{expression}");
+    }
+    for (expression, secure) in [
+        ("{set:true}", Some(Patch::Set(true))),
+        ("{set:false}", Some(Patch::Set(false))),
+        ("'reset'", Some(Patch::Reset)),
+        // An explicit keep decodes as no input change at all.
+        ("'keep'", None),
+    ] {
+        let batch = decoded_ops(&format!(
+            "{{op:'patch',id:65536,props:{{secure:{expression}}}}}"
+        ))?;
+        let [Op::Patch { props, .. }] = batch.ops.as_slice() else {
+            return Err("no patch decoded".into());
+        };
+        let expected = secure.map(|secure| TextInputPatch {
+            secure,
+            ..TextInputPatch::default()
+        });
+        assert_eq!(props.input.as_deref(), expected.as_ref(), "{expression}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_secure_patch_that_is_no_boolean_names_its_place() -> TestResult {
+    for value in ["1", "'true'", "null", "{}"] {
+        let outputs = evaluate(&try_commit(
+            &ops(&format!(
+                "{{op:'patch',id:65536,props:{{secure:{{set:{value}}}}}}}"
+            )),
+            "error.message",
+        ))?;
+        assert!(
+            outputs
+                .iter()
+                .any(|output| matches!(output, Output::Console { text, .. }
+                    if text.contains("ops[0].props.secure.set: expected boolean"))),
+            "{value}: {outputs:?}"
+        );
+    }
     Ok(())
 }
 

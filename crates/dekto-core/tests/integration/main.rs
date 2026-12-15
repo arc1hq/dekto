@@ -61,6 +61,8 @@ mod reconciler;
 
 mod searchbox;
 
+mod secure_input;
+
 mod selectable;
 
 mod slider;

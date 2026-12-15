@@ -577,7 +577,7 @@
             "id": 65537,
             "kind": {
               "text_input": {
-                "secure": true
+                "secure": 1
               }
             }
           }

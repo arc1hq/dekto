@@ -7,7 +7,7 @@
   "sideEffects": false,
   "exports": "./src/index.ts",
   "dektoRunner": {
-    "protocol": 68,
+    "protocol": 69,
     "hostInterface": 9
   },
   "scripts": {

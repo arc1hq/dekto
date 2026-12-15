@@ -231,6 +231,19 @@ impl EditCommand<'_> {
                 | Self::BackspaceToStart
         )
     }
+
+    /// The command as a `secure` input applies it (PWD-1). A word move or delete becomes
+    /// the one-grapheme command in its direction, undo grouping included, because where a
+    /// word ends would show the spaces of the hidden text. Every other command is itself.
+    pub(crate) fn masked(self) -> Self {
+        match self {
+            Self::MoveWordLeft { extend } => Self::MoveLeft { extend },
+            Self::MoveWordRight { extend } => Self::MoveRight { extend },
+            Self::BackspaceWord => Self::Backspace,
+            Self::DeleteWord => Self::Delete,
+            command => command,
+        }
+    }
 }
 
 /// A rejected native edit of a live input; the tree is left unchanged.

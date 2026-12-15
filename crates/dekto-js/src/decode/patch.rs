@@ -384,6 +384,7 @@ impl Decoder<'_> {
     ) -> Result<Option<Box<TextInputPatch>>, DecodeError> {
         const INPUT_KEYS: Presence = props_patch::placeholder
             .union(props_patch::editable)
+            .union(props_patch::secure)
             .union(props_patch::max_length_utf16)
             .union(props_patch::change_text)
             .union(props_patch::submit)
@@ -403,6 +404,11 @@ impl Decoder<'_> {
                 .unwrap_or_default(),
             editable: self
                 .patch_field(object, props_patch::field::editable, |_, value| {
+                    boolean(value)
+                })?
+                .unwrap_or_default(),
+            secure: self
+                .patch_field(object, props_patch::field::secure, |_, value| {
                     boolean(value)
                 })?
                 .unwrap_or_default(),

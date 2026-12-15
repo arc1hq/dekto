@@ -644,6 +644,7 @@ export const CASES: {
       sends: "patch",
       changed: { editable: true },
     },
+    secure: flag("secure", true),
     max_length_utf16: {
       declared: { maxLength: 4 },
       sends: "patch",

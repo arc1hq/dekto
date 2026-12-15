@@ -1,5 +1,5 @@
 /** Every wire change requires a matching native version. */
-export const PROTOCOL_VERSION = 68 as const;
+export const PROTOCOL_VERSION = 69 as const;
 /** Largest finite magnitude accepted for slider numbers (fractions are legal). */
 export const MAX_SLIDER_NUMBER = Number.MAX_SAFE_INTEGER;
 export type NodeId = number;
@@ -396,6 +396,8 @@ export interface TextInputNodeProps extends LeafNodeProps {
   default_value?: string;
   placeholder?: string;
   editable?: boolean;
+  /** Hides the text (v69); never beside `multiline` or `combobox`. Absent is `false`. */
+  secure?: boolean;
   max_length_utf16?: number;
   value?: string;
   change_text?: boolean;
@@ -427,6 +429,7 @@ export interface PropsPatch {
   default_value?: Patch<string | number>;
   placeholder?: Patch<string>;
   editable?: Patch<boolean>;
+  secure?: Patch<boolean>;
   max_length_utf16?: Patch<number>;
   value?: Patch<string | number>;
   change_text?: Patch<boolean>;

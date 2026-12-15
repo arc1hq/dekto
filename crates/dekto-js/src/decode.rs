@@ -597,6 +597,7 @@ keys! {
     default_value,
     placeholder,
     editable,
+    secure,
     max_length_utf16,
     value,
     change_text,
@@ -804,7 +805,7 @@ scan_list! {
     }
 }
 
-// Every key a props patch may carry; 56 keys, so the mask is wider than 32 bits.
+// Every key a props patch may carry; 57 keys, so the mask is wider than 32 bits.
 scan_list! {
     props_patch {
         style,
@@ -819,6 +820,7 @@ scan_list! {
         default_value,
         placeholder,
         editable,
+        secure,
         max_length_utf16,
         value,
         change_text,

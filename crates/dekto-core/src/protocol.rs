@@ -462,6 +462,9 @@ pub struct TextInputPatch {
     pub placeholder: Patch<String>,
     /// Whether native edits are allowed; defaults to true.
     pub editable: Patch<bool>,
+    /// Whether the text is hidden (v69); reset restores false. Application rejects a
+    /// patch that leaves it on beside `multiline` or `combobox`.
+    pub secure: Patch<bool>,
     /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`, on later insertions;
     /// live text already over a lowered limit is kept.
     pub max_length_utf16: Patch<usize>,
@@ -556,6 +559,7 @@ pub struct PropsPatch {
         into = "wire::input_props::Wire"
     )
 )]
+#[expect(clippy::struct_excessive_bools, reason = "independent wire flags")]
 pub struct TextInputProps {
     /// Common style, visibility and focus properties; scroll and list are invalid.
     pub props: Props,
@@ -565,6 +569,9 @@ pub struct TextInputProps {
     pub placeholder: String,
     /// Whether native edits are allowed; defaults to true.
     pub editable: bool,
+    /// Whether the text is hidden (v69, PWD-1); excludes `multiline` and `combobox`.
+    /// Word commands then act on one grapheme ([`crate::Tree::edit_input`]).
+    pub secure: bool,
     /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`, on later insertions;
     /// live text already over a lowered limit is kept.
     pub max_length_utf16: Option<usize>,
@@ -591,6 +598,7 @@ impl Default for TextInputProps {
             default_value: String::new(),
             placeholder: String::new(),
             editable: true,
+            secure: false,
             max_length_utf16: None,
             value: None,
             change_text: false,

@@ -146,7 +146,8 @@ impl Tree {
     /// Applies one native editing command to input `id`. Not reachable from the
     /// protocol, and the tree revision never changes. Every native route (keys, IME,
     /// later paste) goes through here, so `editable: false`, `max_length_utf16`, the
-    /// per-field byte limit and the tree's combined text budget hold for all of them.
+    /// per-field byte limit and the tree's combined text budget hold for all of them. On
+    /// a `secure` input a word move or delete acts on one grapheme (PWD-1).
     /// Returns which of text, selection and mark changed.
     ///
     /// # Errors
@@ -170,6 +171,11 @@ impl Tree {
         if !input.editable && command.edits_text() {
             return Err(InputEditError::ReadOnly { id });
         }
+        let command = if input.secure {
+            command.masked()
+        } else {
+            command
+        };
         let state = node
             .edit_state
             .as_deref_mut()

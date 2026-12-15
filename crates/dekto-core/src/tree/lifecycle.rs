@@ -363,12 +363,21 @@ pub(super) fn validate_input_text(id: NodeId, text: &str, multiline: bool) -> Re
     Ok(())
 }
 
+/// Whether the declaration asks for more than one of multiline, combobox and secure. The
+/// last two are kinds of single-line input, and a suggestion list would show a secret.
+pub(super) fn input_modes_conflict(input: &crate::TextInputProps) -> bool {
+    let modes = [
+        input.multiline.is_some(),
+        input.combobox.is_some(),
+        input.secure,
+    ];
+    modes.into_iter().filter(|declared| *declared).count() > 1
+}
+
 /// Create-time declaration rules. An empty `default_value` is its default, so it is
 /// indistinguishable from absence and does not conflict with a controlled `value`.
 pub(super) fn validate_input(id: NodeId, input: &crate::TextInputProps) -> Result<(), Reason> {
-    if (input.value.is_some() && !input.default_value.is_empty())
-        || (input.multiline.is_some() && input.combobox.is_some())
-    {
+    if (input.value.is_some() && !input.default_value.is_empty()) || input_modes_conflict(input) {
         return Err(Reason::InputMode { id });
     }
     if input.props.scroll != Scroll::None || input.props.list.is_some() {

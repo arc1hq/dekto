@@ -252,6 +252,11 @@ export interface HostProps
    */
   inputSelection?: TextSelection;
   editable?: boolean;
+  /**
+   * Hides the input's text natively (PWD-1). No public prop sets it until native masks
+   * the field, so nothing can offer a password field that shows its text.
+   */
+  secure?: boolean;
   maxLength?: number;
   onChangeText?: (
     text: string,

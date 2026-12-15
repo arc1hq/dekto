@@ -91,6 +91,13 @@ payload shape, and `replies`, the commit's `[{id, reply}]` with `reply` `"ack"` 
 here, so composition and native-typing interleavings are covered by
 `crates/dekto-core/tests/integration/controlled_input.rs`.
 
+`text-input-secure.json` covers the v69 `secure` field: decode errors for every value
+that is no boolean, for other spellings of the name and for other kinds; every patch
+form on one live input; `input_mode`, with rollback of an earlier op, for `secure`
+beside `multiline` or `combobox` at creation and by patch; `kind` on a View; and one
+patch that trades `combobox` for `secure` and back. What word commands do in a secure
+input is covered by `crates/dekto-core/tests/integration/secure_input.rs`.
+
 `accessibility.json` covers the v12 `accessibility` prop on View, Text, inline spans,
 TextInput and Image: every role and state field, canonical storage (empty strings,
 false flags and empty objects equal absence), whole-object keep/reset/set patches,

@@ -229,7 +229,7 @@ fn supplementary_ops() -> Vec<serde_json::Value> {
     let mut ops = Vec::new();
     for (kind, own) in [
         ("text", json!({})),
-        ("text_input", json!({"editable": true})),
+        ("text_input", json!({"editable": true, "secure": true})),
         (
             "image",
             json!({
@@ -259,6 +259,7 @@ fn supplementary_ops() -> Vec<serde_json::Value> {
     for (key, value) in [
         ("change_text", json!(true)),
         ("submit", json!(true)),
+        ("secure", json!(true)),
         ("load_start", json!(true)),
         ("error", json!(true)),
         ("date", json!({"arrows": false})),
