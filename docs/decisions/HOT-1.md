@@ -59,9 +59,12 @@ below are the prototype's, on one Mac, unless they say otherwise.
   `node_modules`, `assets`, package.json or tsconfig.json, a `// @refresh reload` comment,
   no answer in time, or too many patches in one session. `// @refresh reset` remounts a
   file's components.
-- **The registry undoes module-scope side effects it knows**: timers, and listeners of
-  Dekto's own facades. It does so from outside; the facades themselves do not change. A
-  socket or a store opened at module scope is not undone.
+- **The registry undoes module-scope side effects it knows**: timers (`setTimeout`,
+  `setInterval`), and listeners of Dekto's own facades. They belong to the module that was
+  running when they started. They end when a script that replaced or dropped that module
+  counts, before React swaps the components; those of a script that is dropped end with it.
+  The registry does so from outside; the facades themselves do not change. A socket or a
+  store opened at module scope is not undone.
 - **Errors.** A build error leaves the running app and its state on screen. A run-time error
   goes to the error screen as before, and the next good save is a full load.
 - **The line protocol stays 1.** The runner states `"refresh":1` in `hello`. Neither the wire
@@ -121,6 +124,9 @@ scheduled an update; the prototype's load times showed no difference beyond nois
 - A production build never names a hook.
 - The registry (`packages/dekto-cli/src/refresh-runtime/`) keeps the full script's code of every
   module of the app: a save that takes an edit back sends nothing for that file.
+- The facades of `dekto` that take a listener are plain objects whose methods can be replaced,
+  and each has a row in `refresh-runtime/effects.ts`. `refresh-effects.test.ts` reads the
+  types of every export of `dekto` and fails if one has no row.
 - A react-reconciler upgrade checks that `injectIntoDevTools` still passes
   `setRefreshHandler` and `scheduleRefresh`.
 
