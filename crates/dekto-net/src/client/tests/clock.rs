@@ -292,5 +292,6 @@ fn closing_the_owner_gives_an_unread_streams_bytes_back() {
     // The pipe let go of them too, not only the books.
     let pipe = &opened.ticket.job.body().unwrap().pipe;
     assert!(pipe.cancel().is_nothing());
-    assert!(client.shared.lock().queue.is_settled());
+    // The thread that read the body may still be on its way out, and its entry goes with it.
+    assert_stops_settled(&client);
 }
