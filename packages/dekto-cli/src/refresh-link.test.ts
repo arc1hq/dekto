@@ -355,7 +355,9 @@ test.each([
         Object.defineProperty(module.exports, "__esModule", { value: true });
         Object.defineProperty(module.exports, "hidden", { value: 1 });
         module.exports.default = "its default";
-        module.exports.named = "named";`,
+        module.exports.named = "named";
+        module.exports.count = 0;
+        module.exports.add = () => { flagged.count += 1; };`,
       [ENTRY]: `
         import * as star from "./module";
         import "./plain/file";
@@ -365,7 +367,10 @@ test.each([
         import "unnamed";
         log(Object.keys(star).sort().join());
         import { whole } from "./whole";
-        log(String(whole));`,
+        log(String(whole));
+        import { add, count } from "./flagged.cjs";
+        add();
+        log("count " + count);`,
       "src/module.ts": uses("type: module", "./flagged.cjs"),
       // Only a `require`, which is no default import.
       "src/whole.ts": 'export const whole = require("./flagged.cjs").default;',
@@ -390,6 +395,7 @@ test.each([
     expect(modules).toContain('["no type","default","its default"]');
     expect(modules).toContain('[".mts","default of import()","everything"]');
     expect(modules).toContain(".cts its default");
+    expect(modules).toContain("count 1");
   },
 );
 
