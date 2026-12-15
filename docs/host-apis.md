@@ -1265,8 +1265,7 @@ whether a redirect was followed. The fragment is never sent.
 ### What differs from a browser
 
 - **Bodies are buffered.** `fetch` resolves once the whole body has arrived, and `body`
-  is always `null`: there is no `ReadableStream`, so `response.body.getReader()` throws a
-  `TypeError`. Read with `text()`, `json()`, `arrayBuffer()` or `bytes()`. Server-sent
+  is always `null`, so `response.body.getReader()` throws a `TypeError`. Read with `text()`, `json()`, `arrayBuffer()` or `bytes()`. Server-sent
   events, token-by-token LLM output and long polls wait for the body to end, or fail
   `timeout` at the 300 s deadline. Aborting after `fetch` resolved changes nothing.
 - **No `Blob` or `FormData`.** `blob()` and `formData()` reject with `code:
