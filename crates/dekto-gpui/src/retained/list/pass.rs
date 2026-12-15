@@ -284,6 +284,9 @@ impl Renderer {
             let gutter = layout::device(crate::retained::outline::gutter(outline), scale);
             layout::outline_gutter_style(&mut row_style, gutter, local.width);
         }
+        if let Some(split) = row_props.split {
+            layout::split_container_style(&mut row_style, split, scale);
+        }
         if matches!(operation, RowLayout::Measure) {
             let cross = if horizontal {
                 local.height

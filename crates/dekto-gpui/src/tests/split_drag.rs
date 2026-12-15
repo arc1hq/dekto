@@ -10,6 +10,8 @@ use dekto_core::{
 };
 use gpui::{CursorStyle, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput};
 
+mod rows;
+
 const SPLIT: u64 = 65_536;
 
 const FIRST: u64 = 65_537;
