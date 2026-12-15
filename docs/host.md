@@ -154,7 +154,8 @@ Native turns rotate through Alert, Clipboard, Linking, Dialog, the [quit questio
 environment, update status, native
 module replies and events (one queue, in the order they were posted), notification
 replies, notification clicks, file completions (in completion order), the heads, body
-parts and failures of HTTP responses (in the order they arrived), a [refresh script](#refresh-scripts) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
+parts and failures of HTTP responses (in the order they arrived), the openings, messages and
+ends of [sockets](#what-native-guarantees-for-sockets) (likewise), a [refresh script](#refresh-scripts) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. A request whose session takes no more
@@ -1538,6 +1539,30 @@ member read once with `[[Get]]` while no borrow is held, and every cap of
 - A fatal, a shutdown or the end of the runtime cancels every request still in flight, bodies
   included, and closes the session's lane: nothing that arrives later reaches JS.
 
+### What native guarantees for sockets
+
+No global opens a socket yet. This is what the engine holds to for the `WebSocket` that will.
+
+- A session has at most `MAX_SOCKETS` (16), connecting and closing ones included. One more is
+  refused `busy`, as it is when the client can have no more. A socket's place is free when JS
+  hears that it is over.
+- Its opening, its messages and its end reach JS in the order they came, one per native turn,
+  after HTTP arrivals and before a refresh script in the rotation. All sockets share that one
+  turn and one queue, so one that always has a message holds up no other source, and another
+  socket only for the messages that waited before it.
+- A message is copied once onto the engine heap, as a string or a new `ArrayBuffer`. The
+  client's hold on it goes back then, before JS looks at it, and also whenever it is dropped
+  instead.
+- From the moment JS closes a socket it hears only of the end: what waits is dropped, and so is
+  what the client was about to deliver.
+- The end is never refused. Anything else is dropped when it comes for a socket that JS closed
+  or no longer has, or for a session that has ended. A client that breaks the order, or goes on
+  past `MAX_UNTAKEN_MESSAGES` (256) or `MAX_UNTAKEN_MESSAGE_BYTES` (1 MiB) that JS has not
+  taken, or loses the socket's events, ends it `crashed`: passing over a message would leave a
+  hole nobody sees.
+- A fatal, a shutdown or the end of the runtime closes every socket with code 1001, going away,
+  and closes the session's lane: nothing that arrives later reaches JS.
+
 ### Fetch in the runner
 
 The runner has one HTTP client per process, `dekto_net::Client`, and gives each session
@@ -1553,7 +1578,9 @@ request reject `unavailable`.
   only goes up. They start on demand: a process
   whose bundle never calls `fetch` starts none. With the first response body one more
   thread starts, `dekto-net-clock`, which ends a body that is past its limits
-  ([NET-STREAM](decisions/NET-STREAM.md#the-clock)). The other requests wait in one queue
+  ([NET-STREAM](decisions/NET-STREAM.md#the-clock)). Each open WebSocket has a thread of its
+  own besides, `dekto-net-socket`, and while it connects a second one, `dekto-net-dial`, for the
+  lookup and the TCP connect, gone when both are over. The other requests wait in one queue
   and start in submission order, whichever session submitted them.
 - Each session holds at most `MAX_UNTAKEN_BYTES` (32 MiB) of response bodies that have
   arrived but that JS has not taken. At that mark its next request is refused `busy` and
@@ -1676,10 +1703,10 @@ of these globals as a configurable, non-enumerable accessor;
 - After every task, all pending microtasks (promise jobs) run to completion before the
   next task starts.
 - Node events retain EventLog ordering. Service replies, environment snapshots, update
-  statuses and HTTP responses have no ordering fence with node input or commits and may
+  statuses, HTTP responses and socket events have no ordering fence with node input or commits and may
   overtake queued events.
 - Native turns rotate among ready service replies, the quit question, environment, update status, native
-  module replies and events, file completions, HTTP arrivals, a refresh script, and node events, delivering at most one before draining microtasks. Timers and immediates retain
+  module replies and events, file completions, HTTP arrivals, socket events, a refresh script, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

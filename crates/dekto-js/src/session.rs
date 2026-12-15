@@ -81,6 +81,7 @@ pub(super) struct Session {
     file_resolvers: module_calls::CallResolvers<crate::files::CallId>,
     next_file: super::Cell<Option<crate::files::CallId>>,
     http: http_calls::HttpCalls,
+    sockets: socket_calls::SocketCalls,
     refreshes: Arc<crate::refresh::RefreshSlot>,
     quits: Arc<crate::quit::QuitSlot>,
     quit_listener: quit::QuitListener,
@@ -123,6 +124,7 @@ impl Session {
             file_resolvers: module_calls::CallResolvers::default(),
             next_file: super::Cell::new(Some(crate::files::CallId::FIRST)),
             http: http_calls::HttpCalls::default(),
+            sockets: socket_calls::SocketCalls::default(),
             refreshes: Arc::default(),
             quits: Arc::default(),
             quit_listener: quit::QuitListener::default(),
@@ -344,6 +346,7 @@ impl Session {
         self.file_resolvers.clear();
         self.file_replies.close();
         self.http.clear();
+        self.sockets.clear();
         self.refreshes.close();
         self.quits.close();
     }
@@ -1036,6 +1039,8 @@ pub(crate) mod notifications;
 mod notification_tests;
 
 pub(crate) mod quit;
+
+pub(crate) mod socket_calls;
 
 pub(crate) mod storage;
 

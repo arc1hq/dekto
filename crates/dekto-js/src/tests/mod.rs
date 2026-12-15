@@ -18,6 +18,7 @@ fn options(source: &str) -> Options {
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
         http: crate::NativeHttp::default(),
+        sockets: crate::NativeSockets::default(),
         files: crate::NativeFiles::default(),
         storage: Options::memory_storage(),
         refresh: false,
@@ -463,6 +464,7 @@ mod refresh;
 mod regression;
 mod shadows;
 mod slider;
+mod socket;
 mod stacks;
 mod status_items;
 mod storage;

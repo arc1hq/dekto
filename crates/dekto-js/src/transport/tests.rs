@@ -179,6 +179,7 @@ fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::e
         updates: crate::UpdateFeed::default(),
         modules: crate::NativeModules::default(),
         http: crate::NativeHttp::default(),
+        sockets: crate::NativeSockets::default(),
         files: crate::NativeFiles::default(),
         storage: crate::Options::memory_storage(),
         refresh: false,
@@ -273,6 +274,32 @@ fn a_file_completion_keeps_js_awake_until_deliveries_close()
     reply(later).complete(Ok(FileResult::Text("b".into())))?;
     // Once deliveries close, a completion is dropped and leaves JS free to park.
     assert!(inbox.files.take().is_none());
+    assert!(inbox.park()?);
+    Ok(())
+}
+
+#[test]
+fn a_socket_event_keeps_js_awake_until_deliveries_close() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::socket::{SocketEvents, SocketToken};
+
+    let inbox = Inbox::new(1);
+    let socket = |token| {
+        inbox.sockets.admit(token);
+        SocketEvents::new(inbox.sockets.clone(), token)
+    };
+    let mut first = socket(SocketToken::FIRST);
+    first.open(None);
+    // An event waiting for JS keeps it from parking.
+    assert!(!inbox.park()?);
+    assert!(inbox.sockets.take().is_some());
+    first.disarm();
+    inbox.close_deliveries();
+    let second = SocketToken::FIRST.next().ok_or("no second socket")?;
+    // Dropped, it would say that it crashed.
+    drop(socket(second));
+    // Once deliveries close, an event is dropped and leaves JS free to park.
+    assert!(inbox.sockets.take().is_none());
     assert!(inbox.park()?);
     Ok(())
 }

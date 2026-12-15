@@ -19,6 +19,7 @@ mod refresh;
 mod reserve;
 mod runtime;
 mod session;
+mod socket;
 mod transport;
 mod updates;
 mod watchdog;
@@ -42,6 +43,7 @@ use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
 use session::Session;
+pub use socket::{NativeSockets, SocketBusy, SocketEvents, SocketHandle, SocketHost};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -159,6 +161,9 @@ pub struct Options {
     /// The HTTP client app `fetch` submits to; the default has none, and every request is
     /// refused `unavailable`.
     pub http: NativeHttp,
+    /// The client app sockets are opened by; the default has none, and every socket is refused
+    /// `unavailable`.
+    pub sockets: NativeSockets,
     /// The file worker `__dekto.files` submits to, holding the session's handle table; the
     /// default has none, and every call is refused `unavailable`.
     pub files: NativeFiles,

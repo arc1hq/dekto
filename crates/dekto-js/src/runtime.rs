@@ -23,7 +23,7 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-/// Closes the environment, update status, module, HTTP, notification and file lanes and the
+/// Closes the environment, update status, module, HTTP, socket, notification and file lanes and the
 /// refresh and quit slots however the run ends.
 struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
@@ -47,13 +47,14 @@ enum NativeSource {
     NotificationResponse,
     Files,
     Http,
+    Socket,
     Refresh,
     Event,
 }
 
 impl NativeSource {
     /// How many sources the rotation visits: one turn looks at each at most once.
-    const COUNT: usize = 14;
+    const COUNT: usize = 15;
 
     fn next(self) -> Self {
         match self {
@@ -68,7 +69,8 @@ impl NativeSource {
             Self::NotificationReply => Self::NotificationResponse,
             Self::NotificationResponse => Self::Files,
             Self::Files => Self::Http,
-            Self::Http => Self::Refresh,
+            Self::Http => Self::Socket,
+            Self::Socket => Self::Refresh,
             Self::Refresh => Self::Event,
             Self::Event => Self::Alert,
         }
@@ -161,6 +163,7 @@ impl NativeSource {
                         entries.turn(|ctx| entries.state.deliver_http(ctx));
                     }
                 }
+                NativeSource::Socket => worked = socket_event(entries, inbox),
                 NativeSource::Refresh => worked = refresh(entries, inbox),
                 NativeSource::Event => {
                     if let Some(event) = inbox.pop()? {
@@ -193,6 +196,15 @@ fn file_reply(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
         return false;
     };
     entries.turn(|ctx| entries.state.complete_file(ctx, completion));
+    true
+}
+
+/// Delivers the oldest socket event JS has not taken; false when none waits.
+fn socket_event(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
+    let Some(arrival) = inbox.sockets.take() else {
+        return false;
+    };
+    entries.turn(|ctx| entries.state.deliver_socket(ctx, arrival));
     true
 }
 
@@ -374,7 +386,7 @@ pub(super) fn run(
 }
 
 /// The run's session, whose service, module, notification, file and HTTP replies arrive
-/// in `inbox`, as do refresh scripts and quit questions.
+/// in `inbox`, as do socket events, refresh scripts and quit questions.
 fn session(
     memory_bytes: usize,
     shutdown: &Arc<AtomicBool>,
@@ -396,6 +408,7 @@ fn session(
     )
     .with_files(inbox.files.clone())
     .with_http(inbox.http.clone())
+    .with_sockets(inbox.sockets.clone())
     .with_refreshes(inbox.refreshes.clone())
     .with_quits(inbox.quits.clone())
 }
@@ -567,5 +580,6 @@ mod rotation_tests {
         assert!(visited.contains(&NativeSource::Files));
         assert!(visited.contains(&NativeSource::Refresh));
         assert!(visited.contains(&NativeSource::Quit));
+        assert!(visited.contains(&NativeSource::Socket));
     }
 }

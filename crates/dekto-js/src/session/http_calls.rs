@@ -48,8 +48,8 @@ const MAX_REDIRECT_MODE_BYTES: usize = 6;
 /// bundle that later replaces a global or patches a prototype cannot change them.
 pub(crate) struct HttpKeys {
     service: ServiceKeys,
-    /// What request bodies are copied with.
-    bytes: crate::web::Keys,
+    /// What request bodies and socket messages are copied with.
+    pub(super) bytes: crate::web::Keys,
     /// The `%TypedArray%.prototype.byteLength` getter as a plain function: a `Uint8Array`'s
     /// current length, which tells a body over its own limit from one over the session's.
     view_length: Persistent<Function<'static>>,
@@ -121,7 +121,7 @@ const fn node_code(error: HttpError) -> Option<&'static str> {
     }
 }
 
-fn throw_http(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {
+pub(super) fn throw_http(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {
     match http_error(ctx, error) {
         Ok(value) => ctx.throw(value),
         Err(error) => error,
@@ -323,9 +323,9 @@ impl Session {
         self
     }
 
-    /// Fetch's admission: no acknowledgement is needed, so a session that is waiting for
-    /// one takes requests; one that is decoding, stopped or stopping does not.
-    fn http_admission(&self) -> Result<(), HttpError> {
+    /// The admission of a request or a socket: no acknowledgement is needed, so a session that
+    /// is waiting for one takes them; one that is decoding, stopped or stopping does not.
+    pub(super) fn http_admission(&self) -> Result<(), HttpError> {
         match &*self.phase.borrow() {
             Phase::Decoding | Phase::Acknowledging => Err(HttpError::Reentrant),
             Phase::Stopped { .. } => Err(HttpError::Stopped),
@@ -334,6 +334,60 @@ impl Session {
             }
             Phase::Awaiting | Phase::Running => Ok(()),
         }
+    }
+
+    /// Runs `decode` on what the prelude passed, which may run bundle code: a call from that
+    /// is refused `reentrant`.
+    ///
+    /// # Errors
+    /// Throws `decode`'s error unless the engine failed ([`recoverable`](Self::recoverable)),
+    /// and `stopped` if the session ended meanwhile.
+    pub(super) fn decoding<T>(
+        &self,
+        ctx: &Ctx<'_>,
+        decode: impl FnOnce() -> Result<T, HttpError>,
+    ) -> rquickjs::Result<T> {
+        let awaiting = matches!(*self.phase.borrow(), Phase::Awaiting);
+        *self.phase.borrow_mut() = Phase::Decoding;
+        let decoded = decode();
+        let resume = if awaiting {
+            Phase::Awaiting
+        } else {
+            Phase::Running
+        };
+        let decoded = match decoded {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                let error = self.recoverable(ctx, error)?;
+                if !self.stopped() {
+                    *self.phase.borrow_mut() = resume;
+                }
+                return Err(throw_http(ctx, error));
+            }
+        };
+        if self.stopped() || self.interrupt.load(Ordering::Acquire) {
+            return Err(throw_http(ctx, HttpError::Stopped));
+        }
+        *self.phase.borrow_mut() = resume;
+        Ok(decoded)
+    }
+
+    /// Clears what reading an argument refused with `error` left pending, such as a getter's
+    /// own exception, and gives `error` back to throw instead.
+    ///
+    /// # Errors
+    /// The engine's own failure keeps unwinding: an interrupt, or memory exhaustion, which
+    /// stops the session.
+    pub(super) fn recoverable(
+        &self,
+        ctx: &Ctx<'_>,
+        error: HttpError,
+    ) -> rquickjs::Result<HttpError> {
+        let pending = ctx.catch();
+        if pending.is_uncatchable_error() || (out_of_memory(ctx, &pending) && self.exhaust()) {
+            return Err(ctx.throw(pending));
+        }
+        Ok(error)
     }
 
     fn http_send<'js>(
@@ -353,33 +407,7 @@ impl Session {
             Ok((host, token))
         });
         let (host, token) = admitted.map_err(|error| throw_http(ctx, error))?;
-        let awaiting = matches!(*self.phase.borrow(), Phase::Awaiting);
-        *self.phase.borrow_mut() = Phase::Decoding;
-        let decoded = decode(parts, keys, &self.http);
-        let resume = if awaiting {
-            Phase::Awaiting
-        } else {
-            Phase::Running
-        };
-        let (request, body_bytes) = match decoded {
-            Ok(decoded) => decoded,
-            Err(error) => {
-                let pending = ctx.catch();
-                if pending.is_uncatchable_error()
-                    || (out_of_memory(ctx, &pending) && self.exhaust())
-                {
-                    return Err(ctx.throw(pending));
-                }
-                if !self.stopped() {
-                    *self.phase.borrow_mut() = resume;
-                }
-                return Err(throw_http(ctx, error));
-            }
-        };
-        if self.stopped() || self.interrupt.load(Ordering::Acquire) {
-            return Err(throw_http(ctx, HttpError::Stopped));
-        }
-        *self.phase.borrow_mut() = resume;
+        let (request, body_bytes) = self.decoding(ctx, || decode(parts, keys, &self.http))?;
         let (promise, resolve, reject) = rquickjs::Promise::new(ctx)?;
         let result = rquickjs::Array::new(ctx.clone())?;
         define_own(result.as_object(), 0, token.number())?;
@@ -679,7 +707,7 @@ fn read<'js>(
 
 /// A well-formed string of at most `cap` UTF-16 code units and UTF-8 bytes, refused by
 /// its length before it is converted.
-fn string(value: Value<'_>, cap: usize, keys: &HttpKeys) -> Result<String, HttpError> {
+pub(super) fn string(value: Value<'_>, cap: usize, keys: &HttpKeys) -> Result<String, HttpError> {
     super::service_string(value, cap, &keys.service).map_err(|error| match error {
         HostApiError::TooLarge => HttpError::TooLarge,
         _ => HttpError::InvalidArgument,
@@ -722,37 +750,46 @@ fn byte_string(value: Value<'_>, cap: usize, keys: &HttpKeys) -> Result<Vec<u8>,
 /// The headers: a genuine array (never a proxy) of names and values, alternating, at
 /// most [`MAX_REQUEST_HEADERS`] pairs. Each name and value is held to
 /// [`MAX_REQUEST_HEADER_BYTES`] before it is copied, and the list to its caps as it grows.
-fn headers(value: Value<'_>, keys: &HttpKeys) -> Result<HeaderList, HttpError> {
+pub(super) fn headers(value: Value<'_>, keys: &HttpKeys) -> Result<HeaderList, HttpError> {
+    let (array, length) = list(value, 2 * MAX_REQUEST_HEADERS)?;
+    if length % 2 != 0 {
+        return Err(HttpError::InvalidArgument);
+    }
+    let mut headers = HeaderList::new();
+    for index in (0..length).step_by(2) {
+        let name = string(element(&array, index)?, MAX_REQUEST_HEADER_BYTES, keys)?;
+        let name = HeaderName::new(&name)?;
+        let value = byte_string(element(&array, index + 1)?, MAX_REQUEST_HEADER_BYTES, keys)?;
+        let value = HeaderValue::new(&value)?;
+        headers.push(Header { name, value })?;
+    }
+    Ok(headers)
+}
+
+/// A genuine array, never a proxy, and its length: at most `limit`, else `too_large`.
+pub(super) fn list(value: Value<'_>, limit: usize) -> Result<(Object<'_>, u32), HttpError> {
     let invalid = || HttpError::InvalidArgument;
     if value.is_proxy() || !value.is_array() {
         return Err(invalid());
     }
     let array = value.into_object().ok_or_else(invalid)?;
     // A genuine array's `length` is an own data property no getter can replace.
-    let length: Value = array.get("length").map_err(|_| invalid())?;
-    let length = length.as_number().ok_or_else(invalid)?;
-    if length > 2.0 * f64::from(u32::try_from(MAX_REQUEST_HEADERS).map_err(|_| invalid())?) {
+    let length: f64 = array.get("length").map_err(|_| invalid())?;
+    if length > f64::from(u32::try_from(limit).map_err(|_| invalid())?) {
         return Err(HttpError::TooLarge);
-    }
-    if !(0.0..=f64::from(u32::MAX)).contains(&length) || length % 2.0 != 0.0 {
-        return Err(invalid());
     }
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "an even integral number in the u32 range converts exactly"
+        reason = "an array's length is integral, and here at most `limit`, which is a u32"
     )]
-    let pairs = (length / 2.0) as u32;
-    let mut list = HeaderList::new();
-    for pair in 0..pairs {
-        // Reading a hole, or an element a getter removed, gives `undefined`: refused.
-        let name: Value = array.get(pair * 2).map_err(|_| invalid())?;
-        let name = HeaderName::new(&string(name, MAX_REQUEST_HEADER_BYTES, keys)?)?;
-        let value: Value = array.get(pair * 2 + 1).map_err(|_| invalid())?;
-        let value = HeaderValue::new(&byte_string(value, MAX_REQUEST_HEADER_BYTES, keys)?)?;
-        list.push(Header { name, value })?;
-    }
-    Ok(list)
+    Ok((array, length as u32))
+}
+
+/// Reads an element of a [`list`] once, with `[[Get]]`. A hole, or an element a getter removed,
+/// gives `undefined`.
+pub(super) fn element<'js>(array: &Object<'js>, index: u32) -> Result<Value<'js>, HttpError> {
+    array.get(index).map_err(|_| HttpError::InvalidArgument)
 }
 
 /// The body: `null` for none, or a copy of the bytes of an `ArrayBuffer` or of those a
@@ -824,7 +861,7 @@ fn probed<T>(ctx: &Ctx<'_>, found: Option<T>) -> Result<Option<T>, HttpError> {
 /// An object without a prototype. A promise that is resolved with an object reads its `then`,
 /// which a bundle can define on `Object.prototype`: it must not be handed what native gives
 /// the prelude.
-fn bare_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+pub(super) fn bare_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     object.set_prototype(None)?;
     Ok(object)

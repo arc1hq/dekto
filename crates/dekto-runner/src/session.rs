@@ -191,6 +191,7 @@ impl Session {
             updates,
             modules: self.modules.clone(),
             http: self.http.native(),
+            sockets: dekto_js::NativeSockets::default(),
             files: self.file_calls.native(),
             storage: self.storage.clone(),
             refresh: self.refresh,

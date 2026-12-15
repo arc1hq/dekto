@@ -36,6 +36,8 @@ pub(super) struct Inbox {
     pub(super) modules: Arc<crate::module::Lane>,
     /// HTTP completions, which any thread completes.
     pub(super) http: Arc<crate::http::HttpLane>,
+    /// What happens to the app's sockets, which any thread posts.
+    pub(super) sockets: Arc<crate::socket::SocketLane>,
     /// Notification call completions, which any thread completes.
     pub(super) notification_replies: Arc<crate::notification::ReplyLane>,
     /// Clicks on the app's notifications, which any thread posts.
@@ -542,6 +544,7 @@ impl Inbox {
             updates,
             modules: Arc::default(),
             http: Arc::default(),
+            sockets: Arc::default(),
             notification_replies: Arc::default(),
             notification_responses: Arc::default(),
             files: Arc::default(),
@@ -562,6 +565,7 @@ impl Inbox {
             updates: crate::UpdateFeed::default(),
             modules: Arc::default(),
             http: Arc::default(),
+            sockets: Arc::default(),
             notification_replies: Arc::default(),
             notification_responses: Arc::default(),
             files: Arc::default(),
@@ -609,15 +613,16 @@ impl Inbox {
     }
 
     /// Ends delivery of the environment, the update status, module replies and events,
-    /// HTTP, notification and file completions, notification clicks, refresh scripts and
-    /// quit questions, which no fatal, shutdown or ended runtime takes any more: an emit
-    /// after it is refused as no session at once, a completion is dropped, and a question
-    /// counts as taken back, before JS has stopped.
+    /// HTTP, notification and file completions, socket events, notification clicks, refresh
+    /// scripts and quit questions, which no fatal, shutdown or ended runtime takes any more: an
+    /// emit after it is refused as no session at once, a completion or a socket event is
+    /// dropped, and a question counts as taken back, before JS has stopped.
     pub(super) fn close_deliveries(&self) {
         self.environment.close();
         self.updates.close();
         self.modules.close();
         self.http.close();
+        self.sockets.close();
         self.notification_replies.close();
         self.notification_responses.close();
         self.files.close();
@@ -634,6 +639,7 @@ impl Inbox {
             || self.dialog.ready()?
             || self.modules.ready()
             || self.http.ready()
+            || self.sockets.ready()
             || self.notification_replies.ready()
             || self.notification_responses.ready()
             || self.files.ready()
@@ -909,6 +915,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.dialog.connect(&sender)?;
     inbox.modules.connect(&sender);
     inbox.http.connect(&sender);
+    inbox.sockets.connect(&sender);
     inbox.notification_replies.connect(&sender);
     inbox.notification_responses.connect(&sender);
     inbox.files.connect(&sender);

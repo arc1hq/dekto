@@ -34,6 +34,7 @@ fn options(source: String) -> Options {
         updates: dekto_js::UpdateFeed::default(),
         modules: dekto_js::NativeModules::default(),
         http: dekto_js::NativeHttp::default(),
+        sockets: dekto_js::NativeSockets::default(),
         files: dekto_js::NativeFiles::default(),
         storage: dekto_js::Options::memory_storage(),
         refresh: false,

@@ -121,15 +121,9 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
         let web = web_globals(&ctx, state, &options.http, random_source(&options))?;
-        let mut eval = rquickjs::context::EvalOptions::default();
-        eval.filename = Some(options.name);
-        eval.strict = false;
-        checked(
-            &ctx,
-            ctx.eval_with_options::<Value, _>(options.source, eval),
-            sink.as_ref(),
-            state,
-        );
+        #[cfg(test)]
+        expose_sockets(&ctx, state, &options.sockets, &web.http_keys)?;
+        evaluate_bundle(&ctx, options.source, options.name, sink.as_ref(), state);
         Ok(Control {
             object: Persistent::save(&ctx, control),
             _service_keys: services.keys,
@@ -138,6 +132,21 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
             _file_keys: services.file_keys,
         })
     })
+}
+
+/// Runs the app's bundle, as a classic script named `name` in every error.
+fn evaluate_bundle(
+    ctx: &Ctx<'_>,
+    source: String,
+    name: String,
+    sink: &dyn Fn(Output),
+    state: &Rc<Session>,
+) {
+    let mut eval = rquickjs::context::EvalOptions::default();
+    eval.filename = Some(name);
+    eval.strict = false;
+    let result = ctx.eval_with_options::<Value, _>(source, eval);
+    checked(ctx, result, sink, state);
 }
 
 /// `(callback) => void`: runs `callback` as a microtask, as `queueMicrotask` does.
@@ -211,6 +220,30 @@ fn expose_http<'js>(
     define_own(&primitive, "cancel", request.cancel.clone())?;
     ctx.globals().prop(
         "__dektoHttpTest",
+        rquickjs::object::Property::from(primitive).configurable(),
+    )
+}
+
+/// Test builds only, when `sockets` asks for it: the socket functions are the global
+/// `__dektoSocketTest`, `{open, send, close, buffered}`.
+#[cfg(test)]
+fn expose_sockets(
+    ctx: &Ctx<'_>,
+    state: &Rc<Session>,
+    sockets: &crate::NativeSockets,
+    keys: &Rc<crate::session::http_calls::HttpKeys>,
+) -> rquickjs::Result<()> {
+    if !sockets.exposed {
+        return Ok(());
+    }
+    let functions = crate::session::socket_calls::functions(ctx, state, sockets, keys)?;
+    let primitive = Object::new(ctx.clone())?;
+    define_own(&primitive, "open", functions.open)?;
+    define_own(&primitive, "send", functions.send)?;
+    define_own(&primitive, "close", functions.close)?;
+    define_own(&primitive, "buffered", functions.buffered)?;
+    ctx.globals().prop(
+        "__dektoSocketTest",
         rquickjs::object::Property::from(primitive).configurable(),
     )
 }
