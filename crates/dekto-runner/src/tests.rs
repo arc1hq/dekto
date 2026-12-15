@@ -70,6 +70,7 @@ fn options(source: &str) -> dekto_js::Options {
         http: dekto_js::NativeHttp::default(),
         files: dekto_js::NativeFiles::default(),
         storage: dekto_js::Options::memory_storage(),
+        refresh: false,
     }
 }
 

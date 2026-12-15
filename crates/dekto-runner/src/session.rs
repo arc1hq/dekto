@@ -186,6 +186,7 @@ impl Session {
             http: self.http.native(),
             files: self.file_calls.native(),
             storage: self.storage.clone(),
+            refresh: false,
         };
         self.start(options, renderer);
     }
@@ -583,7 +584,8 @@ impl Outputs {
                     handle.set_color_scheme(scheme);
                 }
             }
-            Output::Acknowledged(_) | Output::Stopped(_) => {}
+            // No session of the runner sets `Options::refresh`, so none evaluates one.
+            Output::Refreshed { .. } | Output::Acknowledged(_) | Output::Stopped(_) => {}
         }
     }
 

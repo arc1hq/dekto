@@ -11,7 +11,8 @@ inherited prototype setters cannot intercept their construction.
 
 ## Bundle
 
-- A bundle is one classic script (not an ES module), evaluated once as global code.
+- A bundle is one classic script (not an ES module), evaluated once as global code. Only a
+  runtime started for development evaluates more: [refresh scripts](#refresh-scripts).
 - It must not assume Node or a browser. The only globals beyond the ECMAScript standard
   library are the ones listed here and in [Environment](#environment). There is no
   `window`, `document`, `process`, `require`, `module` or `navigator`.
@@ -140,7 +141,7 @@ Results settle in later native tasks after the current task and its microtasks.
 Native turns rotate through Alert, Clipboard, Linking, Dialog, environment, update status, native
 module replies and events (one queue, in the order they were posted), notification
 replies, notification clicks, file completions (in completion order), HTTP completions
-(in completion order) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
+(in completion order), a [refresh script](#refresh-scripts) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. A request whose session takes no more
@@ -1086,6 +1087,40 @@ for larger development apps without changing production limits or disabling Reac
 diagnostics. This is a finite budget, not a guarantee that every development app
 fits; exhaustion remains fatal in both modes.
 
+## Refresh scripts
+
+A runtime spawned with `dekto_js::Options::refresh` evaluates further scripts in the context
+of its running bundle, so a development command can change the code of an app that keeps its
+state. The option is false in every production run and cannot change after the spawn. No
+`__dekto` member reaches it, so a bundle can neither ask for a refresh nor tell whether its
+runtime takes them. `dekto-runner` does not set it yet, with `--dev` or without.
+
+- **Posting.** `dekto_js::Handle::refreshes` gives the runtime's `Refreshes`. Any thread
+  calls `post(Refresh { number, name, source })`, which never waits for JS. One script
+  waits at most: a newer one replaces one JS has not taken, which is then neither evaluated
+  nor answered. The newest is the one posted last; the engine only echoes `number`. The
+  caller bounds the source, as it bounds the bundle.
+- **Refusals.** `post` returns `RefreshError::Disabled` when the option is off, without
+  keeping or evaluating anything, and `RefreshError::Stopped` once the runtime has stopped
+  (a fatal, heap exhaustion, a shutdown or the end of its run). Stopping drops the script
+  that waits. An exception that escapes a task does not stop the runtime: refusing a session
+  that failed that way is the runner's to do.
+- **Evaluation.** The script runs as the bundle did: sloppy global code, under its own file
+  name in stack traces. It sees the global object and the bundle's top-level `let`, `const`
+  and `class` bindings, and declaring one of those again is a `SyntaxError`. It is one task,
+  taken in the rotation of native turns ([Tasks and ordering](#tasks-and-ordering)), with
+  the same heap and stack budgets, watchdog and exception reporting as every other.
+- **Answer.** `Output::Refreshed { number, result }` follows the script and its microtasks,
+  so it comes after every batch they commit and every exception or unhandled rejection that
+  escapes them, and before anything a later task does. The renderer throws an uncaught
+  render error again from a task of its own, so that exception comes after the answer.
+  `result` is the script's completion value when that is a string, cut at
+  `MAX_REFRESH_RESULT_BYTES` (65,536 UTF-8 bytes) on a character boundary. It is absent for
+  any other value, for a string with a lone surrogate and for a script that threw.
+- **No answer.** A script that stops the runtime (a malformed commit, heap exhaustion) or is
+  interrupted by a shutdown is not answered; `Output::Stopped` follows. Nothing interrupts a
+  script that never ends but a shutdown, so a caller that waits sets its own limit.
+
 ## Sessions in the runner
 
 The runner keeps one `session::Session` per app session: its failure latch, retained
@@ -1393,14 +1428,15 @@ request reject `unavailable`.
 ## Tasks and ordering
 
 - The runtime runs one task at a time on the JS thread: the initial script, a timer
-  callback, an immediate callback, or the delivery of one native message.
+  callback, an immediate callback, the delivery of one native message, or a
+  [refresh script](#refresh-scripts).
 - After every task, all pending microtasks (promise jobs) run to completion before the
   next task starts.
 - Node events retain EventLog ordering. Service replies, environment snapshots, update
   statuses and HTTP completions have no ordering fence with node input or commits and may
   overtake queued events.
 - Native turns rotate among ready service replies, environment, update status, native
-  module replies and events, file completions, HTTP completions, and node events, delivering at most one before draining microtasks. Timers and immediates retain
+  module replies and events, file completions, HTTP completions, a refresh script, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

@@ -93,6 +93,23 @@ fn a_refused_post_leaves_the_wake_for_the_next_admitted_one()
 }
 
 #[test]
+fn a_waiting_refresh_keeps_js_from_parking() -> Result<(), Box<dyn std::error::Error>> {
+    let inbox = Inbox::new(3);
+    let (sender, _receiver) = mpsc::sync_channel(WAKE_CAPACITY);
+    inbox.refreshes.open(&sender);
+    assert!(inbox.park()?);
+    crate::Refreshes(inbox.refreshes.clone()).post(crate::Refresh {
+        number: 1,
+        name: "refresh.js".into(),
+        source: String::new(),
+    })?;
+    assert!(!inbox.park()?);
+    assert!(inbox.refreshes.take().is_some());
+    assert!(inbox.park()?);
+    Ok(())
+}
+
+#[test]
 #[cfg(debug_assertions)]
 #[should_panic(expected = "latest-value backstop reached")]
 fn reaching_a_tail_backstop_asserts_in_debug_builds() {
@@ -145,6 +162,7 @@ fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::e
         http: crate::NativeHttp::default(),
         files: crate::NativeFiles::default(),
         storage: crate::Options::memory_storage(),
+        refresh: false,
     };
     let handle = spawn(options, move |output| {
         let pause = matches!(&output, Output::Console { text, .. } if text == "blocked");

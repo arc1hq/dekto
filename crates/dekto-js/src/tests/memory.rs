@@ -5,15 +5,6 @@ use dekto_core::{EventKind, HostApiError, Kind, NodeId, Op};
 /// Small heaps keep exhaustion fast; React and the renderer need a few MiB.
 const SMALL_HEAP: usize = 16 * 1024 * 1024;
 
-/// Bounds every wait: a regression must fail the test, never hang it.
-const DEADLINE: Duration = Duration::from_secs(60);
-
-fn limited(source: &str, memory_bytes: usize) -> Options {
-    let mut config = options(source);
-    config.limits.memory_bytes = memory_bytes;
-    config
-}
-
 /// Collects outputs until the runtime reports that it stopped.
 fn until_stopped(receiver: &Receiver<Output>) -> Result<Vec<Output>, Box<dyn StdError>> {
     let mut outputs = Vec::new();

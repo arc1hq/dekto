@@ -14,6 +14,7 @@ mod lane;
 mod log;
 mod module;
 mod notification;
+mod refresh;
 mod reserve;
 mod runtime;
 mod session;
@@ -34,6 +35,7 @@ pub use module::{
     Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, ModuleReply, NativeModules,
 };
 pub use notification::{NotificationReply, NotificationResponseError, NotificationResponses};
+pub use refresh::{MAX_REFRESH_RESULT_BYTES, Refresh, RefreshError, Refreshes};
 use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
 use runtime::run;
@@ -155,6 +157,10 @@ pub struct Options {
     /// passes one handle to every session of the process. [`Options::memory_storage`] gives
     /// one for a run that cannot persist.
     pub storage: dekto_storage::Storage,
+    /// Whether [`Handle::refreshes`] takes scripts to evaluate in the running context, which
+    /// only a development command needs. False, the value of every production run, refuses
+    /// each one without evaluating anything; it cannot change once the runtime is spawned.
+    pub refresh: bool,
 }
 
 impl Options {
@@ -290,6 +296,17 @@ pub enum Output {
     },
     /// Initial script and its microtasks have completed.
     Ready,
+    /// A script posted through [`Handle::refreshes`] and its microtasks have completed. It
+    /// follows every batch the script committed and every exception that escaped either.
+    /// Never sent once the runtime has stopped, so a script that stopped it has no answer.
+    Refreshed {
+        /// The [`Refresh::number`] of the script.
+        number: u64,
+        /// The script's completion value if that is a string of valid Unicode, cut at
+        /// [`MAX_REFRESH_RESULT_BYTES`] on a character boundary; `None` for any other value
+        /// and for a script that threw.
+        result: Option<String>,
+    },
     /// Final runtime notification, emitted once.
     Stopped(StopReason),
 }

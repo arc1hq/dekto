@@ -42,6 +42,8 @@ pub(super) struct Inbox {
     pub(super) notification_responses: Arc<crate::notification::ResponseLane>,
     /// File call completions, which any thread completes.
     pub(super) files: Arc<crate::files::ReplyLane>,
+    /// The refresh script that waits for JS, which any thread posts.
+    pub(super) refreshes: Arc<crate::refresh::RefreshSlot>,
 }
 
 /// Most roots whose latest environment the lane keeps at once (MW-1): room for every open
@@ -541,6 +543,7 @@ impl Inbox {
             notification_replies: Arc::default(),
             notification_responses: Arc::default(),
             files: Arc::default(),
+            refreshes: Arc::default(),
         }
     }
 
@@ -559,6 +562,7 @@ impl Inbox {
             notification_replies: Arc::default(),
             notification_responses: Arc::default(),
             files: Arc::default(),
+            refreshes: Arc::default(),
         }
     }
 
@@ -601,9 +605,9 @@ impl Inbox {
     }
 
     /// Ends delivery of the environment, the update status, module replies and events,
-    /// HTTP, notification and file completions and notification clicks, which no fatal,
-    /// shutdown or ended runtime takes any more: an emit after it is refused as no session
-    /// at once, and a completion is dropped, before JS has stopped.
+    /// HTTP, notification and file completions, notification clicks and refresh scripts,
+    /// which no fatal, shutdown or ended runtime takes any more: an emit after it is refused
+    /// as no session at once, and a completion is dropped, before JS has stopped.
     pub(super) fn close_deliveries(&self) {
         self.environment.close();
         self.updates.close();
@@ -612,6 +616,7 @@ impl Inbox {
         self.notification_replies.close();
         self.notification_responses.close();
         self.files.close();
+        self.refreshes.close();
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
@@ -626,6 +631,7 @@ impl Inbox {
             || self.notification_replies.ready()
             || self.notification_responses.ready()
             || self.files.ready()
+            || self.refreshes.ready()
         {
             return Ok(false);
         }
@@ -812,6 +818,14 @@ impl Handle {
         crate::NotificationResponses(self.shared.inbox.notification_responses.clone())
     }
 
+    /// Where scripts to evaluate in this runtime's live context go. Posting to it never
+    /// waits for JS. Every post is refused when [`Options::refresh`] is off, and once the
+    /// runtime has stopped (a fatal, a shutdown or the end of its run).
+    #[must_use]
+    pub fn refreshes(&self) -> crate::Refreshes {
+        crate::Refreshes(self.shared.inbox.refreshes.clone())
+    }
+
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
     pub fn shutdown(&self) {
         self.shared.inbox.close_deliveries();
@@ -883,6 +897,9 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.notification_replies.connect(&sender);
     inbox.notification_responses.connect(&sender);
     inbox.files.connect(&sender);
+    if options.refresh {
+        inbox.refreshes.open(&sender);
+    }
     let thread_inbox = inbox.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
     let interrupt = shutdown.clone();

@@ -36,6 +36,7 @@ fn options(source: String) -> Options {
         http: dekto_js::NativeHttp::default(),
         files: dekto_js::NativeFiles::default(),
         storage: dekto_js::Options::memory_storage(),
+        refresh: false,
     }
 }
 fn median(mut samples: Vec<f64>) -> f64 {

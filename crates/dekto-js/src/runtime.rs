@@ -23,8 +23,8 @@ impl Drop for ServiceGuard<'_> {
     }
 }
 
-/// Closes the environment, update status, module, HTTP, notification and file lanes
-/// however the run ends.
+/// Closes the environment, update status, module, HTTP, notification and file lanes and the
+/// refresh slot however the run ends.
 struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
 impl Drop for DeliveryGuard<'_> {
@@ -46,12 +46,13 @@ enum NativeSource {
     NotificationResponse,
     Files,
     Http,
+    Refresh,
     Event,
 }
 
 impl NativeSource {
     /// How many sources the rotation visits: one turn looks at each at most once.
-    const COUNT: usize = 12;
+    const COUNT: usize = 13;
 
     fn next(self) -> Self {
         match self {
@@ -65,7 +66,8 @@ impl NativeSource {
             Self::NotificationReply => Self::NotificationResponse,
             Self::NotificationResponse => Self::Files,
             Self::Files => Self::Http,
-            Self::Http => Self::Event,
+            Self::Http => Self::Refresh,
+            Self::Refresh => Self::Event,
             Self::Event => Self::Alert,
         }
     }
@@ -156,6 +158,7 @@ impl NativeSource {
                         entries.turn(|ctx| entries.state.complete_http(ctx, completion));
                     }
                 }
+                NativeSource::Refresh => worked = refresh(entries, inbox),
                 NativeSource::Event => {
                     if let Some(event) = inbox.pop()? {
                         worked = true;
@@ -187,6 +190,26 @@ fn file_reply(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
         return false;
     };
     entries.turn(|ctx| entries.state.complete_file(ctx, completion));
+    true
+}
+
+/// Evaluates the waiting refresh script and answers it; false when none waits.
+fn refresh(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
+    let Some(refresh) = inbox.refreshes.take() else {
+        return false;
+    };
+    let number = refresh.number;
+    let mut result = None;
+    entries.turn(|ctx| {
+        result = crate::refresh::evaluate(ctx, refresh)?;
+        Ok(())
+    });
+    // The answer waits for the microtasks, as `Ready` does for the bundle's, so that what
+    // escapes them is reported before it.
+    entries.drain();
+    if !entries.state.stopped() && !entries.shutdown.load(Ordering::Acquire) {
+        (entries.sink)(Output::Refreshed { number, result });
+    }
     true
 }
 
@@ -320,7 +343,7 @@ pub(super) fn run(
 }
 
 /// The run's session, whose service, module, notification, file and HTTP replies arrive
-/// in `inbox`.
+/// in `inbox`, as do refresh scripts.
 fn session(
     memory_bytes: usize,
     shutdown: &Arc<AtomicBool>,
@@ -342,6 +365,7 @@ fn session(
     )
     .with_files(inbox.files.clone())
     .with_http(inbox.http.clone())
+    .with_refreshes(inbox.refreshes.clone())
 }
 
 /// How far off the next timer must be for a heap request to treat JS as quiescent.
@@ -506,5 +530,6 @@ mod rotation_tests {
         assert!(visited.contains(&NativeSource::NotificationReply));
         assert!(visited.contains(&NativeSource::NotificationResponse));
         assert!(visited.contains(&NativeSource::Files));
+        assert!(visited.contains(&NativeSource::Refresh));
     }
 }

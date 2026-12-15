@@ -45,6 +45,7 @@ fn production_and_development_counter() -> Result {
                 http: dekto_js::NativeHttp::default(),
                 files: dekto_js::NativeFiles::default(),
                 storage: dekto_js::Options::memory_storage(),
+                refresh: false,
             },
             renderer.handle(),
             output,

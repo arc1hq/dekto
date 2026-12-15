@@ -81,6 +81,7 @@ pub(super) struct Session {
     file_resolvers: module_calls::CallResolvers<crate::files::CallId>,
     next_file: super::Cell<Option<crate::files::CallId>>,
     http: http_calls::HttpCalls,
+    refreshes: Arc<crate::refresh::RefreshSlot>,
 
     phase: RefCell<Phase>,
     memory_bytes: usize,
@@ -120,6 +121,7 @@ impl Session {
             file_resolvers: module_calls::CallResolvers::default(),
             next_file: super::Cell::new(Some(crate::files::CallId::FIRST)),
             http: http_calls::HttpCalls::default(),
+            refreshes: Arc::default(),
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
             interrupt,
@@ -157,6 +159,13 @@ impl Session {
     ) -> Self {
         self.notification_replies = replies;
         self.notification_responses = responses;
+        self
+    }
+
+    /// Refresh scripts wait in `refreshes`, which the session closes when it clears its
+    /// services.
+    pub(super) fn with_refreshes(mut self, refreshes: Arc<crate::refresh::RefreshSlot>) -> Self {
+        self.refreshes = refreshes;
         self
     }
 
@@ -324,6 +333,7 @@ impl Session {
         self.file_resolvers.clear();
         self.file_replies.close();
         self.http.clear();
+        self.refreshes.close();
     }
 
     pub(super) fn alert<'js>(

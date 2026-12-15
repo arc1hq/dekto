@@ -20,6 +20,7 @@ fn options(source: &str) -> Options {
         http: crate::NativeHttp::default(),
         files: crate::NativeFiles::default(),
         storage: Options::memory_storage(),
+        refresh: false,
     }
 }
 
@@ -307,7 +308,11 @@ impl Running {
     /// The console lines JS wrote by the time it is quiescent again: a heap answer comes
     /// only once the runtime has parked with nothing pending.
     fn settled(&mut self) -> Vec<String> {
-        self.handle.collected_heap().unwrap().recv().unwrap();
+        self.handle
+            .collected_heap()
+            .unwrap()
+            .recv_timeout(DEADLINE)
+            .unwrap();
         let mut lines = std::mem::take(&mut self.evaluated);
         lines.extend(self.outputs.try_iter().filter_map(|output| match output {
             Output::Console { text, .. } => Some(text),
@@ -320,6 +325,15 @@ impl Running {
         self.handle.shutdown();
         self.handle.join().unwrap();
     }
+}
+
+/// Bounds every wait: a regression must fail the test, never hang it.
+const DEADLINE: Duration = Duration::from_secs(60);
+
+fn limited(source: &str, memory_bytes: usize) -> Options {
+    let mut config = options(source);
+    config.limits.memory_bytes = memory_bytes;
+    config
 }
 
 /// Runs `script` as a module in Node, in `directory` (from the repository root) and with
@@ -406,6 +420,7 @@ mod module_events;
 mod modules;
 mod notifications;
 mod outline_heap;
+mod refresh;
 mod regression;
 mod shadows;
 mod slider;
