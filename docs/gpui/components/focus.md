@@ -179,7 +179,8 @@ the ancestor path, which `eligible` does not see because Tab never descends into
   and a text area that a sheet opens on shows it as the sheet's own choice would. Asking
   for the element that focus was going to anyway changes nothing about its look.
 - **Reveal.** The target scrolls into view in every scroll ancestor, also when it had
-  focus already.
+  focus already. An ancestor View that the same commit asks to scroll stays where that
+  request puts it ([scroll-view.md](scroll-view.md#requests-and-reveals)).
 - **List holds.** A list that is still settling a programmatic scroll goes on, unless the
   target is inside it. Every other focus change ends all holds. When one commit scrolls a
   list and requests focus for one of its rows, the scroll starts no hold

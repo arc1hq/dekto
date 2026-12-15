@@ -28,8 +28,8 @@ S-shaped curve. Dekto matches it:
 - An offset-moving scroll shows the bar and restarts a 500 ms hold (`HOLD`), then a
   250 ms fade (`FADE_OUT`, GPUI `ease_in_out`). Sources: wheel and trackpad (only
   containers that moved), focus, keyboard, placeholder and traversal reveals, list
-  Home/End/Page keys, programmatic list scrolls (`place_list_scroll`), multiline caret
-  reveals, and selection and reorder autoscroll.
+  Home/End/Page keys, programmatic list scrolls (`place_list_scroll`), scroll requests
+  of Views (`place_requested`), multiline caret reveals, and selection and reorder autoscroll.
 - Anchoring, restores, clamps and `reset_list_offset` show nothing, as a content-size
   change shows no AppKit knob.
 - An area that first appears (at launch, in a new window, or remounted) stays hidden

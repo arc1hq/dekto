@@ -1259,8 +1259,9 @@ A list config or a `scroll` may be patched later in the batch, and `list_rows` m
 or follow the request. Destroying the target later fails, and so does leaving it with
 neither a list nor exactly one scroll axis.
 Accepted requests appear once in `ChangeSet::list_scrolls`, in op order; rejected
-batches publish none. Core does not retain or journal them. Native moves lists only for
-now: a request for a View without a list is accepted and has no effect. A requested scroll is a
+batches publish none. Core does not retain or journal them. Native carries out a View's
+request in the first layout that places it, at once or as a 250 ms ease-out
+([rules](gpui/components/scroll-view.md)). A requested scroll is a
 native effect, so a commit whose only content is a `scroll_list` still sends a
 batch. The op's place among the others is under
 [Ordered operations](#ordered-operations).
