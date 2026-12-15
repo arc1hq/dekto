@@ -896,8 +896,8 @@ fn development_gallery_handles_repeated_presses() -> TestResult {
 fn production_gallery_retained_heap_stays_below_21_mib() -> TestResult {
     // The gate reads the engine's own count of the bytes it uses, which did not differ
     // between macOS and Linux when both were last read. The peak sample, with card 19's
-    // 250-country menu open, is 20,402,063 bytes with card 51; 21 MiB leaves 1,618,033
-    // (7.3%) of headroom. The allocator bytes of that sample do depend on the platform:
+    // 250-country menu open, was 20,522,911 bytes when card 52 came; 21 MiB left
+    // 1,497,185 (6.8%) of headroom. The allocator bytes of that sample do depend on the platform:
     // 23,725,912 on macOS with card 49, and glibc hands out larger blocks for the same allocations.
     // History, in allocator bytes on macOS: 25,962,520 (SEC-14a) grew to 32,850,200 with
     // cards 18-23 under a 32 MiB gate; GALLERY-HEAP cut it to 18,576,688 (card 9 at 1,000
