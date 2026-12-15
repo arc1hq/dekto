@@ -64,6 +64,11 @@ Readback never changes the tree revision or rewrites Taffy bases in a steady fra
 equal inputs keep the cached result; input changes rebase before layout, so nested
 splits resize together.
 
+**A split in a list row** is not laid out as one yet. A split that is the row itself loses
+its direction and its divider thickness, because `layout_row` rebuilds the row's style
+without them. The panes of a split anywhere in a row are resolved against the row as the
+previous frame laid it out, and no frame is asked for, so they can keep unresolved sizes.
+
 ## Dividers
 
 Each frame paints one divider per gap between consecutive in-flow panes, after the
