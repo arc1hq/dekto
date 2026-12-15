@@ -1,11 +1,18 @@
-# ScrollView: scroll requests
+# ScrollView: scroll requests and the end
 
-A View that scrolls one axis can be asked to move: to an offset, or to its end
-(`scroll_list`, [CTL-1](../../decisions/CTL-1.md)). Rust carries a request out, at once or
-with a 250 ms animation, and JS takes no part in it after the commit. The code is
-`retained/scroll_motion.rs`; its state (`Motions`) is owned by
-`retained::animation::Animations`. Lists carry out their own requests
-([list.md](list.md)).
+A View that scrolls one axis can be asked to move, to an offset or to its end
+(`scroll_list`), can stay at its end (`stick_to_end`), and can say when it leaves its end and
+when it is back (`at_end_change`). The decisions are in [CTL-1](../../decisions/CTL-1.md).
+All of it runs in Rust; JS takes no part after the commit.
+
+| Code                        | Does                                         | State, by node id |
+| --------------------------- | -------------------------------------------- | ----------------- |
+| `retained/scroll_motion.rs` | carries requests out, at once or over 250 ms | `Motions`         |
+| `retained/stick_to_end.rs`  | keeps a View at its end                      | `Followers`       |
+| `retained/at_end_change.rs` | tells JS                                     | `AtEnds`          |
+
+`retained::animation::Animations` owns the three. Lists carry out their own requests
+([list.md](list.md)) and store the other two without effect.
 
 ## From commit to frame
 
@@ -13,7 +20,8 @@ with a 250 ms animation, and JS takes no part in it after the commit. The code i
    requests for Views and leaves those for lists to `prepare_list_scrolls`. A View has at
    most one waiting request, the newest.
 2. Every layout calls `settle_scrollers`: `clamp_scrollers` clamps each offset into the
-   layout just made, then `carry_out_scroll_requests` moves the Views that have a request.
+   layout just made and puts a View that follows its end there, then
+   `carry_out_scroll_requests` moves the Views that have a request.
    So a batch that adds content and asks for the end lands on the new end in the frame that
    first draws the content, in whatever order the ops came.
 3. The destination is the requested offset or the end, limited to what the View can reach.
@@ -61,15 +69,71 @@ that View still bring into view the place where the reveal would have shown the 
 Lists differ: there a `focus` request in the same commit wins over the scroll
 ([list.md](list.md)).
 
+## Staying at the end
+
+A View that declares `stick_to_end` has one flag: it follows its end or it does not. Every
+layout puts a View that follows at the end it has just measured. So content that grows is
+drawn at its end in the frame that first draws it, the first frame included, and the same
+holds when a viewport changes or a hidden View shows again.
+
+"At its end" has one meaning here: at most 1 pt before it (`MainScroll::at_end`). Content
+that fits is at its end.
+
+| What happens                                                          | The flag afterwards                                       |
+| --------------------------------------------------------------------- | --------------------------------------------------------- |
+| The View is created, or another window takes it over                  | follows                                                   |
+| The person or a reveal moves it towards the start, by any amount      | does not follow                                           |
+| The person or a reveal moves it towards the end                       | follows if that leaves it at its end                      |
+| A request jumps, arrives, or finds the View there already             | follows if the View is at its end                         |
+| An animated request starts to travel                                  | follows if it asked for the end; nothing pulls on the way |
+| A wheel, drag or reveal ends a travel                                 | as for that movement                                      |
+| Its content or viewport changes                                       | stays as it was                                           |
+| The prop is added later                                               | follows if the last layout left the View at its end       |
+| The prop is removed                                                   | gone; the offset stays                                    |
+| The View scrolls both axes or none, or becomes a list, and comes back | judged again, as if the prop was added then               |
+| It turns from one axis to the other                                   | stays as it was                                           |
+
+The direction matters because a slow trackpad moves less than a point per event. Judged by
+its place alone, a View would be pulled back on every frame and nobody could leave its end.
+
+When the flag begins to follow, the View is put exactly at its end at once. A layout that
+does so later shows no scroll indicator, since nobody scrolled.
+
+The flag is kept by node id and not in the row's derived state, so a View in a list row that
+is not mounted natively keeps it. If the prop is added to such a row, the first layout that
+places the View judges it.
+
+## Telling JS about the end
+
+A View that declares `at_end_change` is judged once per drawn frame, after everything that
+moves it (`post_at_end_changes`, called from the surface's paint). The test is the same 1 pt
+one, and `stick_to_end` is not needed. Native remembers what it last told JS and posts the
+answer only if it is another. So content that a View follows posts nothing, and an animated
+request posts once when it leaves the end and once when it reaches it.
+
+- JS takes a new View to be at its end, so a first answer is posted only if it is false.
+- A View that does not show is not judged, for its extent is an old layout's. It is judged in
+  the frame that shows it again.
+- A commit that retires a node's event channels may drop an answer that JS has not read yet
+  (`ChangeSet::retired_channels`). If native had posted one, it posts the answer of that
+  commit's frame whatever it is. Another window that takes the View over always posts its
+  first answer.
+- The memory ends with the interest. A View that declares it again is a new one to JS.
+
+The event is latest-value: while JS is blocked, only the newest answer waits for it.
+
 ## What moved a View
 
 `Renderer::scrolled` hears every movement of a View that its own layout did not cause:
 wheel, autoscroll, reveals and requests. It takes the offset before the movement and a
 `Mover`, which is `Native` or `Request`. It shows the indicator and ends a travel that
-something else interrupted. `Native` includes the reveal that a `focus` request asks for.
+something else interrupted. `Native` includes the reveal that a `focus` request asks for. A
+`Native` movement also decides whether the View follows its end; a request does so where it
+lands.
 
-Three things do not pass through it: a clamp into a new layout, a request that finds its
-View already there, and the scrolling that lists and text areas do for themselves.
+Four things do not pass through it: a clamp into a new layout, the move of a View that
+follows its end, a request that finds its View already there, and the scrolling that lists
+and text areas do for themselves.
 
 ## Cost
 
@@ -78,10 +142,19 @@ empty and do nothing per View. Otherwise a layout costs the requests plus the an
 their Views, each visited once however many Views share it (`Counters::scroll_requests`).
 Core takes one request per View and batch, so a bundle cannot queue more than it has Views.
 
+A commit tests each changed node once for the two props. While any View declares
+`stick_to_end`, a layout looks each scroll container up once; while any declares
+`at_end_change`, a drawn frame does the same. Otherwise each is one test of an empty map.
+
 ## Known limits
 
 - A jump is made once. Content that grows after that frame, such as an image that loads,
-  leaves the View where it is.
+  leaves the View where it is, unless it declares `stick_to_end` and the jump was to the end.
+- A layout never makes a View follow. If content shrinks until a View that does not follow is
+  at its end, it still does not, and a wheel that pushes on at the end moves nothing and
+  changes nothing. Scrolling up and down again, or `scrollToEnd()`, makes it follow.
+- A View that does not follow has no scroll anchoring: content added above what it shows moves
+  that down.
 - A waiting request costs a lookup and its ancestor walk in every frame that something else
   draws.
 

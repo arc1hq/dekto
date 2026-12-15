@@ -1,15 +1,19 @@
 //! `scroll_list` requests for Views, carried out by the renderer (CTL-1): where a jump
 //! lands, how an animated request travels on the fake clock, and what ends it. `focus`
 //! covers reveals and requests together, `places` the windows, layers and lists a View can
-//! be in, and `hostile` the work a bundle can ask for.
+//! be in, and `hostile` the work a bundle can ask for. `stick`, `at_end` and `model` cover what
+//! a View does at its end: `stick_to_end` and `at_end_change`.
 use super::commit_requests::{list, scroll};
 use super::support::TestWindow;
 use super::{fixtures::*, *};
 use dekto_core::{NonNegative, Patch, PropsPatch, Scroll, ScrollOffset, ScrollTarget};
 
+mod at_end;
 mod focus;
 mod hostile;
+mod model;
 mod places;
+mod stick;
 
 /// A 100 x 100 View scrolling vertically, and its 1,000-point content: it ends at 900.
 const VIEW: u64 = 65_600;

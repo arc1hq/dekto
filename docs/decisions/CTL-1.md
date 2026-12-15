@@ -98,9 +98,8 @@ and the op goes at the end of that commit's one batch.
   `autoFocus` in a window the commit opens arrives with that window's first content.
 - The native half of focus has landed: the renderer carries out a commit's requests as
   "One merge rule for focus" says ([how](../gpui/components/focus.md#focus-requests)).
-- The native half of scroll requests on a View has landed
-  ([how](../gpui/components/scroll-view.md)). `stick_to_end` and `at_end_change` on a View
-  have not.
+- The native half of scroll requests, `stick_to_end` and `at_end_change` on a View has landed
+  ([how](../gpui/components/scroll-view.md)). `stick_to_end` in a list has not.
 - Out of v1: `clear()`, `setSelection()`, `selectTextOnFocus`, `measure()`, `onScroll`,
   animated List scrolling, and an event for a refused focus.
 - Units: ctl-1a (the `focus` op, scroll requests on Views, this record), ctl-1b (the props

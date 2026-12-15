@@ -2,7 +2,7 @@
 //! area (SC-2). Fake-clock tests drive the production surface: the hold is waited out by
 //! the surface timer and only fades draw frames.
 use super::{fixtures::*, *};
-use dekto_core::Scroll;
+use dekto_core::{Patch, PropsPatch, Scroll, ViewPatch};
 use gpui::{Background, ScaledPixels, ScrollDelta, ScrollEvent, VisualTestContext};
 use std::cell::Cell;
 
@@ -461,6 +461,52 @@ fn a_scroll_request_shows_the_indicator_and_one_that_moves_nothing_does_not() ->
     advance(cx, 250);
     next(cx);
     assert!(bars(cx).is_empty());
+    Ok(())
+}
+
+#[test]
+fn content_that_a_view_follows_shows_no_indicator() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    mounted_at_rest(cx, &view)?;
+    let sticky = PropsPatch {
+        view: ViewPatch {
+            stick_to_end: Patch::Set(true),
+            ..ViewPatch::default()
+        }
+        .into(),
+        ..PropsPatch::default()
+    };
+    let end = dekto_core::ScrollTarget::End;
+    commit(
+        cx,
+        &view,
+        vec![
+            patch(VIEWPORT, sticky),
+            super::commit_requests::scroll(VIEWPORT, end, false),
+        ],
+    )?;
+    advance(cx, 500);
+    advance(cx, 250);
+    next(cx);
+    assert!(bars(cx).is_empty());
+    let offset = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).renderer.scroll_offset(id(VIEWPORT)))
+            .map(|offset| offset.y)
+    };
+    assert_eq!(offset(cx), Some(px(800.0)));
+    let row = FIRST_ROW + 50;
+    let added = styled(Style {
+        height: Some(points(20.0)),
+        ..Style::default()
+    });
+    commit(
+        cx,
+        &view,
+        vec![self::view(row, added), append(CONTENT, row)],
+    )?;
+    assert_eq!(offset(cx), Some(px(820.0)));
+    assert_at_rest(cx, &view);
     Ok(())
 }
 

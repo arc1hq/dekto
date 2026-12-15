@@ -20,6 +20,7 @@
 //! frame only when hover changes.
 pub(crate) mod a11y;
 mod animation;
+mod at_end_change;
 mod autoscroll;
 mod chevron;
 mod combobox;
@@ -58,6 +59,7 @@ mod sheet;
 mod slider;
 mod split;
 pub(crate) mod stepper;
+mod stick_to_end;
 mod table;
 mod text;
 mod toolbar;
@@ -772,6 +774,7 @@ impl Renderer {
         }
         self.commit_toolbars(tree, changes, &mut pending);
         self.finish(tree, pending, &changes.destroyed);
+        self.declare_ends(&live_changes, &changes.retired_channels);
         self.commit_interaction(tree, changes);
         self.settle_requests(tree, changes);
         self.refresh_combobox(tree, changes);
@@ -818,6 +821,7 @@ impl Renderer {
             if props(node).is_some_and(|props| !props.inactive_style.is_empty()) {
                 self.inactive_styled.insert(node.id());
             }
+            self.declare_end(node, stick_to_end::Origin::Adopted);
             stack.extend(node.children());
         }
         if self.nodes.slot(id).is_some() || self.active_role(root).is_none() {
@@ -1542,8 +1546,9 @@ impl Renderer {
     }
 
     /// Content or viewport sizes may have changed; keeps every non-list offset
-    /// reachable. Lists clamp their own offsets from index arithmetic; a multiline
-    /// input's extent comes from its own text model, not from Taffy.
+    /// reachable, and a View that follows its end there (`stick_to_end`). Lists clamp their
+    /// own offsets from index arithmetic; a multiline input's extent comes from its own text
+    /// model, not from Taffy.
     fn clamp_scrollers(&mut self, scale: f32, text: &gpui::WindowTextSystem) {
         for &slot in &self.scrollers {
             let row_root = self.is_row_root(slot);
@@ -1570,6 +1575,11 @@ impl Renderer {
                 unreachable!("registered scrollers hold scroll state");
             };
             scroll.clamp(extent);
+            // Only a layout moves an end, and that republishes accessibility by itself.
+            let animation = &mut self.animation;
+            animation
+                .followers
+                .pull(state.id, scroll, &animation.motions);
         }
     }
 

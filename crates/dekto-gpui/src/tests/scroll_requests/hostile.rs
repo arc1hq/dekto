@@ -144,7 +144,12 @@ impl Scene {
                 }
                 9 => ops.push(self.toggle_list(chosen)),
                 10 => ops.push(focus(node, random.below(4) != 0)),
-                _ => {}
+                _ => {
+                    // Core takes both on a list and on a View of no or two axes.
+                    let (view, _) = self.views[chosen];
+                    ops.push(super::stick::stick(view, random.below(4) != 0));
+                    ops.push(super::at_end::watch(view, random.below(4) != 0));
+                }
             }
         }
         for view in asked {

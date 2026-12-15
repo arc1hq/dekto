@@ -38,6 +38,15 @@ impl Renderer {
     pub(crate) fn scroll_requests_idle(&self) -> bool {
         self.animation.motions.is_idle() && self.animation.frame_time().is_none()
     }
+
+    /// How many Views are kept for `stick_to_end`, and how many for `at_end_change`.
+    pub(crate) fn ends_kept(&self) -> (usize, usize) {
+        let animation = &self.animation;
+        (
+            animation.followers.views.len(),
+            animation.at_ends.views.len(),
+        )
+    }
 }
 
 /// Paint ops and quads one recording queued.

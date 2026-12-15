@@ -233,6 +233,10 @@ pub(super) struct Animations {
     indicators: super::indicator::Indicators,
     /// Scroll requests of Views that wait or travel; empty at rest.
     pub(super) motions: super::scroll_motion::Motions,
+    /// Views that stay at their end; empty without `stick_to_end`.
+    pub(super) followers: super::stick_to_end::Followers,
+    /// What JS was told about the ends of Views; empty without `at_end_change`.
+    pub(super) at_ends: super::at_end_change::AtEnds,
 }
 
 impl Animations {
@@ -268,6 +272,8 @@ impl Animations {
         self.transitions.remove(&id);
         self.indicators.remove(id);
         self.motions.remove(id);
+        self.followers.remove(id);
+        self.at_ends.remove(id);
     }
 
     /// Follows the system scroller style: `true` hides scroll indicators at rest.

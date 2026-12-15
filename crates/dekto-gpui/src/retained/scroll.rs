@@ -123,6 +123,17 @@ pub(super) struct MainScroll {
     pub(super) max: f32,
 }
 
+impl MainScroll {
+    /// Whether the container is at its end: the one test behind `stick_to_end` and
+    /// `at_end_change`. Content that does not overflow is at its end.
+    pub(super) fn at_end(self) -> bool {
+        self.max - self.offset <= END_TOLERANCE
+    }
+}
+
+/// How far from its end a container still counts as there, in logical points.
+const END_TOLERANCE: f32 = 1.0;
+
 /// Per-axis logical points, retaining list precision through nested wheel routing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct LogicalAxes {

@@ -155,6 +155,7 @@ impl Element for SurfaceElement {
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);
+            surface.renderer.post_at_end_changes(surface.tree(cx));
             surface.arm_tooltip_timer(cx);
             surface.arm_indicator_timer(cx);
             surface.arm_caret_timer(cx);

@@ -106,6 +106,11 @@ impl Motions {
         !self.travelling.is_empty()
     }
 
+    /// Whether an animated request is moving View `id`.
+    pub(super) fn travels(&self, id: NodeId) -> bool {
+        self.travelling.contains_key(&id)
+    }
+
     /// Forgets `id`, which this window no longer holds.
     pub(super) fn remove(&mut self, id: NodeId) {
         if !self.is_idle() {
@@ -157,7 +162,7 @@ impl Motions {
 
 /// Which nodes show, as far as one pass over the requests has looked.
 #[derive(Default)]
-struct Shown {
+pub(super) struct Shown {
     known: NodeMap<bool>,
     /// Nodes visited to find that out.
     visits: usize,
@@ -165,7 +170,7 @@ struct Shown {
 
 /// The one axis a request moves `node` along; `None` unless it is a View that has no list
 /// and scrolls exactly one axis.
-fn request_axis(node: NodeRef<'_>) -> Option<Scroll> {
+pub(super) fn request_axis(node: NodeRef<'_>) -> Option<Scroll> {
     props(node)
         .filter(|props| props.list.is_none())
         .map(|props| props.scroll)
@@ -272,6 +277,9 @@ impl Renderer {
                     travel.from + (destination - travel.from) * weight
                 },
             );
+            if arrived {
+                self.landed(slot);
+            }
             !arrived
         });
         self.animation.motions.travelling = travelling;
@@ -299,9 +307,12 @@ impl Renderer {
             let destination = request.destination.within(main.max);
             let there = (destination - main.offset).abs() <= 0.0;
             if there {
-                continue;
-            }
-            if request.animated && !snap {
+                self.landed(slot);
+            } else if request.animated && !snap {
+                // It decides again where it lands. One that never does leaves a View that
+                // was asked for its end following that, and any other where it is.
+                let to_end = matches!(request.destination, Destination::End);
+                self.animation.followers.set(id, to_end);
                 self.animation.motions.travelling.insert(
                     id,
                     Travel {
@@ -313,19 +324,28 @@ impl Renderer {
                 );
             } else {
                 self.place_requested(slot, destination);
+                self.landed(slot);
             }
         }
     }
 
-    /// The scroll state of a View that has a request.
-    fn main_scroll(&self, slot: Slot) -> super::scroll::MainScroll {
+    /// A request has put View `slot` where it asked: the View follows its end from now on
+    /// if that is there.
+    fn landed(&mut self, slot: Slot) {
+        self.settle_following(slot, self.main_scroll(slot).at_end());
+    }
+
+    /// The scroll state of a View that scrolls exactly one axis.
+    pub(super) fn main_scroll(&self, slot: Slot) -> super::scroll::MainScroll {
         self.nodes
             .get(slot)
             .scroll
             .as_deref()
             .and_then(super::scroll::ScrollState::main)
             .unwrap_or_else(|| {
-                unreachable!("a commit that ends a View's one scroll axis drops its requests")
+                unreachable!(
+                    "a commit that ends a View's one scroll axis drops what was kept for it"
+                )
             })
     }
 
@@ -343,26 +363,34 @@ impl Renderer {
     /// Something other than its own layout may have moved scroll container `slot` away from
     /// the offset `before`. Every such movement of a View comes through here with what caused
     /// it; the direction is `before` against the offset now. A movement shows the indicator,
-    /// and ends a request's travel unless it is a step of one. Returns whether there was any.
+    /// and ends a request's travel unless it is a step of one. One that native made also
+    /// decides whether the View follows its end (`stick_to_end`): however small a step towards
+    /// the start, it does not. Returns whether there was any movement.
     pub(super) fn scrolled(&mut self, slot: Slot, before: LogicalAxes, mover: Mover) -> bool {
         let state = self.nodes.get(slot);
         let Some(scroll) = state.scroll.as_deref() else {
             unreachable!("only a scroll container moves");
         };
-        if scroll.logical_offset() == before {
+        let offset = scroll.logical_offset();
+        if offset == before {
             return false;
         }
-        let id = state.id;
+        let (id, main) = (state.id, scroll.main());
         self.animation.indicator_scrolled(id);
         if mover == Mover::Native {
             self.animation.motions.interrupt(id);
+            if let Some(main) = main {
+                // Only the one axis a View scrolls can have moved.
+                let towards_end = offset.x > before.x || offset.y > before.y;
+                self.settle_following(slot, towards_end && main.at_end());
+            }
         }
         true
     }
 
     /// Whether `id` shows, as `Renderer::shown` has it. Each ancestor's answer stays in
     /// `pass`, so that many Views below one long chain cost the chain once.
-    fn shown_below(&self, tree: &Tree, id: NodeId, pass: &mut Shown) -> bool {
+    pub(super) fn shown_below(&self, tree: &Tree, id: NodeId, pass: &mut Shown) -> bool {
         let root = self.nodes.get(self.root).id;
         let mut path = Vec::new();
         let mut cursor = Some(live(tree, id));
