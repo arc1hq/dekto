@@ -887,7 +887,7 @@ impl Field {
         });
     }
 
-    fn copied(&mut self) -> Option<String> {
+    pub(super) fn copied(&mut self) -> Option<String> {
         self.cx
             .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
     }

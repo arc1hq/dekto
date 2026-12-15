@@ -808,6 +808,17 @@ pub(crate) mod faces {
         }
     }
 
+    /// Every string [`FamilyAdvances`] laid out and no test has taken yet, in order.
+    /// GPUI's line cache answers a string it still holds without asking again.
+    #[derive(Clone, Default)]
+    pub(crate) struct LaidOut(Arc<Mutex<Vec<String>>>);
+
+    impl LaidOut {
+        pub(crate) fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
     /// A text system that tells the two families, their italics and their tabular
     /// variants apart by the family name, style and features GPUI is given. It also
     /// learns app faces: `add_fonts` reads each face's family name with dekto-assets'
@@ -818,6 +829,7 @@ pub(crate) mod faces {
     pub(crate) struct FamilyAdvances {
         /// The families `add_fonts` learned, in order; the `index`th is [`app_face`].
         app_faces: Mutex<Vec<String>>,
+        laid_out: LaidOut,
     }
 
     impl PlatformTextSystem for FamilyAdvances {
@@ -890,6 +902,7 @@ pub(crate) mod faces {
         }
 
         fn layout_line(&self, text: &str, font_size: gpui::Pixels, runs: &[FontRun]) -> LineLayout {
+            self.laid_out.0.lock().unwrap().push(text.to_owned());
             let metrics = NoopTextSystem.font_metrics(SYSTEM);
             let mut x = px(0.0);
             let mut start = 0;
@@ -1000,11 +1013,19 @@ pub(crate) mod faces {
 
     /// A test app whose text system is [`FamilyAdvances`].
     pub(crate) fn app() -> TestAppContext {
-        TestAppContext::build_with_text_system(
+        recording_app().0
+    }
+
+    /// [`app`] and the strings its text system lays out.
+    pub(crate) fn recording_app() -> (TestAppContext, LaidOut) {
+        let text_system = FamilyAdvances::default();
+        let laid_out = text_system.laid_out.clone();
+        let app = TestAppContext::build_with_text_system(
             TestDispatcher::new(0),
             None,
-            Arc::new(FamilyAdvances::default()),
-        )
+            Arc::new(text_system),
+        );
+        (app, laid_out)
     }
 }
 

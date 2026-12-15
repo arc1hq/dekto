@@ -40,7 +40,7 @@ impl InputState {
     fn x_for_utf16(&self, edit: &EditState, frame: u64, offset: Utf16Offset) -> Option<Pixels> {
         let (placement, shaped) = self.current(edit, frame)?;
         let bytes = editing::utf16_to_utf8(edit.text(), offset);
-        Some(Self::x_for_byte(placement, shaped, bytes.0))
+        Some(Self::x_for(placement, shaped, shaped.line_offset(bytes)))
     }
 
     /// The caret bar at the selection head in window coordinates. `None` when the
@@ -48,7 +48,11 @@ impl InputState {
     /// painted caret through it; IME placement goes through the range bounds instead.
     fn caret_bounds(&self, edit: &EditState, frame: u64) -> Option<Bounds<Pixels>> {
         let (placement, shaped) = self.current(edit, frame)?;
-        Some(Self::caret_rect(placement, shaped, edit.selection().head.0))
+        Some(Self::caret_rect(
+            placement,
+            shaped,
+            shaped.line_offset(edit.selection().head),
+        ))
     }
 }
 
@@ -95,6 +99,12 @@ impl Renderer {
                 .input_ref()?
                 .coordinate_invalidations,
         )
+    }
+
+    /// The line single-line input `id` keeps shaped, painted or not.
+    pub(crate) fn kept_line(&self, id: NodeId) -> Option<SharedString> {
+        let shaped = self.nodes.get(self.nodes.slot(id)?).input_ref()?;
+        Some(shaped.shaped.as_ref()?.line.text.clone())
     }
 
     /// What input `id` drew in the latest frame it painted.

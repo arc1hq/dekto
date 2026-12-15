@@ -65,7 +65,7 @@ impl Field {
         commit(&mut self.cx, &entity, ops)
     }
 
-    fn painted(&mut self) -> Result<crate::retained::PaintedInput, Box<dyn Error>> {
+    pub(super) fn painted(&mut self) -> Result<crate::retained::PaintedInput, Box<dyn Error>> {
         let entity = self.entity.clone();
         Ok(self
             .cx

@@ -148,7 +148,7 @@ fn close(left: Pixels, right: Pixels) -> bool {
 }
 
 /// Every extended grapheme boundary of `text`.
-fn boundaries(text: &str) -> Vec<usize> {
+pub(super) fn boundaries(text: &str) -> Vec<usize> {
     (0..=text.len())
         .filter(|&offset| {
             text.is_char_boundary(offset) && {

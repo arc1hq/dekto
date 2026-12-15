@@ -8,8 +8,8 @@ commands live in `dekto_core::editing`. Shaping, look and paint are `retained::i
 grapheme carets, candidate bounds, retained shaping, and multiline scrolling (the caret
 row kept flush with the content box bottom), keys and their benchmarks are in
 [workarounds](../workarounds.md) §1, §3, §6, §11, §15 and §16. This file holds the
-field's look: inks, selection emphasis, single-line horizontal scroll, focus ring and
-caret.
+field's look: inks, selection emphasis, the bullets of a secure input, single-line
+horizontal scroll, focus ring and caret.
 
 ## Value and placeholder inks
 
@@ -61,6 +61,44 @@ else the inactive one. A single-line input hides its highlight when it is not th
 target, as `NSTextField` does, keeping the range for refocus. A multiline input keeps
 drawing its unfocused range in the inactive colour, as `NSTextView` does. The caret,
 input-method coordinates and edit routing follow focus, not emphasis.
+
+## Secure input
+
+A single-line input declared `secure` (v69, [PWD-1](../../decisions/PWD-1.md), pwd-3)
+shapes a line of bullets instead of its text: one `•` (U+2022) per extended grapheme
+cluster, in the field's own font and value ink. The code that shapes and paints it never
+keeps the text, so no shaped line, paint operation or cached layout holds it. The
+placeholder is not a secret and is drawn as written.
+
+- **Offsets.** `retained::input::drawn` is the only place that knows the line is not the
+  text. It keeps the byte and UTF-16 offset of every cluster edge, and no text. Caret,
+  selection, clicks, scroll and the platform's range, bounds and point queries are
+  computed on the bullet line and translated there, so the field measures exactly as a
+  plain input that holds the same bullets. Right-to-left text runs left to right, since
+  its bullets do.
+- **Inside a cluster.** The platform may set an offset there. A caret shows at the
+  cluster's end, and a non-empty selection or mark covers every bullet it touches. The
+  offsets in the edit state are not moved.
+- **Marked text** is bullets too, underlined like any mark. An input method's own
+  candidate window is not Dekto's to mask.
+- **Copy and Cut** do nothing, from the keys, the Edit menu and a role menu item, and
+  both items are off. Cut deletes nothing. Paste, Select All, Undo and Redo work.
+- **Platform text reads.** `text_for_range` answers `None`. The selected range, marked
+  range, text length, bounds and point queries answer as for any input, since an input
+  method places its window with them; they show how long the text is.
+- **A toggle** shapes the line again with the same text, selection, undo history and
+  edit revision, and a focused field reveals its caret again because the line has a new
+  width. It ends a composition in progress, whose marked text stays in the value.
+  Turning `secure` on drops the old line and its placement when the commit is applied,
+  not at the next frame, which an input scrolled out of view may never get. Until the
+  next frame such an input has no input-method geometry, as before its first one.
+- **Cost.** A plain input does no added work per frame: its offsets are the line's own,
+  and a stable field still returns at the revision check. A secure input builds its table
+  once per text change, linear in the text; a frame finds its caret, selection and mark in
+  the table by binary search. A caret move compares the table with the text, without
+  allocating or shaping.
+
+The accessibility node still publishes the text until pwd-4.
 
 ## Horizontal scroll
 
@@ -284,4 +322,4 @@ edit, and so does Dekto (`application::accessibility_request::set_text`):
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3

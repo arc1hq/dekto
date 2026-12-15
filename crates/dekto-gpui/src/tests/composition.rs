@@ -339,6 +339,45 @@ fn detaching_the_composing_input_commits_and_ends_the_session() -> TestResult {
     )
 }
 
+/// Toggling `secure` ends the composition whichever way it goes: the mark becomes plain
+/// text in the input, which keeps focus, and the platform session is discarded.
+#[test]
+fn toggling_secure_commits_and_ends_the_session() -> TestResult {
+    for secure in [true, false] {
+        let mut app = TestAppContext::single();
+        let mut pair = pair_with(&mut app, |props| props.secure = !secure, |_| {})?;
+        let toggle = |secure| {
+            patch_a(PropsPatch {
+                input: Some(Box::new(dekto_core::TextInputPatch {
+                    secure: Patch::Set(secure),
+                    ..dekto_core::TextInputPatch::default()
+                })),
+                ..PropsPatch::default()
+            })
+        };
+        pair.mark(COMPOSED);
+        pair.take_events();
+        // Declaring what already holds ends nothing.
+        pair.commit(toggle(!secure))?;
+        assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), Some((0, 7)))));
+        assert!(!pair.resetting());
+        pair.commit(toggle(secure))?;
+        assert_eq!(pair.focused(), Some(id(A)));
+        assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+        assert_eq!(pair.take_marks(), [(A, false)]);
+        assert!(pair.resetting());
+        pair.late_callbacks();
+        assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+        pair.cx.run_until_parked();
+        assert_eq!((pair.prepared.get(), pair.discarded.get()), (1, 1));
+        // The input composes again under its new flag.
+        pair.mark("g");
+        assert_eq!(pair.state(A), Some(("にほng".into(), (8, 8), Some((7, 8)))));
+        assert!(!pair.resetting());
+    }
+    Ok(())
+}
+
 #[test]
 fn no_reset_is_requested_without_a_mark() -> TestResult {
     let mut app = TestAppContext::single();

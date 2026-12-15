@@ -24,8 +24,18 @@ impl Renderer {
         EditAvailability::Input {
             editable: input.editable,
             selected,
+            secure: input.secure,
         }
     }
+}
+
+/// Whether node `id` is a `secure` `TextInput`, whose text neither the clipboard nor the
+/// platform may read (PWD-1).
+pub(crate) fn is_secure(tree: &Tree, id: dekto_core::NodeId) -> bool {
+    matches!(
+        tree.get(id).map(dekto_core::NodeRef::kind),
+        Some(dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(input))) if input.secure
+    )
 }
 
 /// What a key-down does to a focused `TextInput` before any platform text input.
@@ -65,6 +75,8 @@ pub(crate) enum EditAvailability {
         editable: bool,
         /// Whether its selection is non-empty.
         selected: bool,
+        /// Its `secure` prop, which refuses Copy and Cut.
+        secure: bool,
     },
     /// The window's selectable-Text selection, with no input focused. It is read-only:
     /// only Copy and Select All apply.
@@ -85,22 +97,27 @@ impl EditAvailability {
         self.undo()
     }
 
-    /// Cut needs an editable input with a non-empty selection.
+    /// Cut needs an editable input with a non-empty selection, and not a secure one.
     pub(crate) fn cut(self) -> bool {
         matches!(
             self,
             Self::Input {
                 editable: true,
-                selected: true
+                selected: true,
+                secure: false,
             }
         )
     }
 
-    /// Copy needs a non-empty selection, editable or not.
+    /// Copy needs a non-empty selection, editable or not, outside a secure input.
     pub(crate) fn copy(self) -> bool {
         matches!(
             self,
-            Self::Input { selected: true, .. } | Self::TextSelection { selected: true }
+            Self::Input {
+                selected: true,
+                secure: false,
+                ..
+            } | Self::TextSelection { selected: true }
         )
     }
 

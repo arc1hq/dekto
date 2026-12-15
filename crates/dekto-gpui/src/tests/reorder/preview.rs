@@ -574,6 +574,47 @@ fn the_preview_draws_a_single_line_inputs_text_at_its_offset() -> TestResult {
     Ok(())
 }
 
+/// The preview shapes the line the input shows, so a secure input's is bullets, also when
+/// it turns secure mid-drag.
+#[test]
+fn the_preview_draws_a_secure_inputs_bullets() -> TestResult {
+    let mut window = Window::fixed(5, false)?;
+    window.commit(input_in(
+        row(1),
+        dekto_core::TextInputProps {
+            props: styled(sized(40.0, 20.0)),
+            default_value: "he\u{301}llo".into(),
+            ..dekto_core::TextInputProps::default()
+        },
+    ))?;
+    let start = window.list(30.0)?;
+    window.press(start);
+    window.drag(start + point(px(0.0), px(4.0)));
+    let end = window.list(50.0)?;
+    window.drag(end);
+    let texts = |window: &mut Window| -> Vec<String> {
+        preview_rows(window)
+            .into_iter()
+            .map(|row| row.text.to_string())
+            .collect()
+    };
+    assert_eq!(texts(&mut window), ["he\u{301}llo"]);
+    window.commit(vec![Op::Patch {
+        id: id(INPUT),
+        props: PropsPatch {
+            input: Some(Box::new(dekto_core::TextInputPatch {
+                secure: Patch::Set(true),
+                ..dekto_core::TextInputPatch::default()
+            })),
+            ..PropsPatch::default()
+        },
+    }])?;
+    assert_eq!(texts(&mut window), ["•••••"]);
+    window.release(end);
+    assert!(texts(&mut window).is_empty());
+    Ok(())
+}
+
 #[test]
 fn the_preview_draws_a_multiline_inputs_rows_at_their_offset() -> TestResult {
     // Rows 80 points tall, so row 0 holds the whole three-row input.

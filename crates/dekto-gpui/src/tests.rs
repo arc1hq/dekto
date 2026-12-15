@@ -314,6 +314,8 @@ mod input;
 
 mod typing;
 
+mod secure_input;
+
 mod controlled;
 
 mod composition;

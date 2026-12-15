@@ -102,7 +102,9 @@ impl Renderer {
         let edit = tree.edit_state(id)?;
         let (placement, shaped) = state.current(edit, frame)?;
         Some((
-            InputState::byte_for_x(placement, shaped, edit.text(), position.x),
+            shaped
+                .byte_at(InputState::offset_for_x(placement, shaped, position.x))
+                .0,
             false,
             edit.selection(),
         ))

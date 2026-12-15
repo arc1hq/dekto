@@ -654,7 +654,8 @@ impl Surface {
                     .tree
                     .edit_state(id)
                     .is_some_and(|edit| edit.marked_range().is_some());
-                session.track(id, marked);
+                let secure = crate::retained::is_secure(&core.tree, id);
+                session.track(id, marked, secure);
                 renderer.post_text_change(
                     &mut core.tree,
                     id,
@@ -737,6 +738,9 @@ impl Surface {
             crate::retained::KeyAction::Edit(command) => {
                 self.input_edit_command(id, command, window, cx);
             }
+            // The text of a secure input leaves only through the app (PWD-1).
+            crate::retained::KeyAction::Copy { .. }
+                if crate::retained::is_secure(self.tree(cx), id) => {}
             crate::retained::KeyAction::Copy { cut } => {
                 let selected = self.tree(cx).edit_state(id).and_then(|edit| {
                     let selected = edit.selected_text();
@@ -996,7 +1000,7 @@ fn deliverable(tree: &Tree, root: NodeId, node: NodeId) -> bool {
 /// The session half of [`Surface::settle_composition`]: closes the edit history of an
 /// input that gained or lost the routed focus since `history_input` was recorded, and
 /// records the new one. Returns `None` without a composition, else whether its input
-/// is still routed and still holds the mark.
+/// is still routed, still holds the mark and is still `secure` or not as it was.
 pub(crate) fn settle_history(
     renderer: &Renderer,
     history_input: &mut Option<NodeId>,
@@ -1016,6 +1020,7 @@ pub(crate) fn settle_history(
     let owner = session.owner()?;
     Some(
         renderer.focused_input(tree) == Some(owner)
+            && !session.toggled(crate::retained::is_secure(tree, owner))
             && tree
                 .edit_state(owner)
                 .is_some_and(|edit| edit.marked_range().is_some()),
@@ -1295,7 +1300,13 @@ impl gpui::EntityInputHandler for Surface {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let (_, edit) = self.routed(self.tree(cx))?;
+        let tree = self.tree(cx);
+        let (id, edit) = self.routed(tree)?;
+        // The platform may place a secure input's text, by range and bounds, but not read
+        // it (PWD-1).
+        if crate::retained::is_secure(tree, id) {
+            return None;
+        }
         let text = edit.text();
         let bytes = editing::utf16_range_to_utf8(text, utf16_range(range));
         *adjusted_range = Some(plain_range(editing::utf8_range_to_utf16(

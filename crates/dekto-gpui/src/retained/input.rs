@@ -13,6 +13,9 @@
 //! to the same glyphs the user sees. GPUI line APIs take UTF-8 byte indices; UTF-16
 //! offsets, which platform text input uses, are converted at this boundary.
 //!
+//! A `secure` input shapes bullets, and nothing here holds its text (PWD-1): the line has
+//! its own offsets, which `drawn` translates to and from the text's.
+//!
 //! A multiline input scrolls vertically through its node's ordinary scroll state, so
 //! wheel routing and indicators are the containers' own; its extent comes from the
 //! text model, and only rows inside the scrolled viewport are shaped and painted.
@@ -34,11 +37,15 @@ use gpui::{
 use std::ops::Range;
 
 mod commands;
+mod drawn;
 mod edits;
 mod ime;
 mod multiline;
 
-pub(crate) use commands::{EditAvailability, KeyAction, Motion, key_action, multiline_key_action};
+pub(crate) use commands::{
+    EditAvailability, KeyAction, Motion, is_secure, key_action, multiline_key_action,
+};
+use drawn::{Bullets, Drawn, LineOffset};
 use multiline::MultilineState;
 
 /// Logical width of the caret bar.
@@ -96,11 +103,12 @@ impl Look {
     }
 }
 
-/// One shaping of the live text, or of the placeholder while the text is empty.
+/// One shaping of the live text, of the bullets that hide it, or of the placeholder while
+/// the text is empty.
 struct Shaped {
-    /// Latest edit revision known to show exactly this text.
+    /// Latest edit revision known to show exactly this line.
     revision: u64,
-    placeholder: bool,
+    drawn: Drawn,
     /// Ancestor opacity baked into the run colour.
     opacity: f32,
     /// Run colour before opacity: the text colour, or its muted placeholder form.
@@ -113,13 +121,14 @@ struct Shaped {
 
 impl Shaped {
     /// Whether this shaping shows `edit`'s current text. A revision match is O(1); a
-    /// selection-only change compares the text once, without allocating.
+    /// selection-only change compares the text once, without allocating. Bullets compare
+    /// cluster edges instead: the text they were made from is not kept.
     fn shows(&self, edit: &EditState) -> bool {
         self.revision == edit.revision()
-            || if self.placeholder {
-                edit.text().is_empty()
-            } else {
-                self.line.text.as_ref() == edit.text()
+            || match &self.drawn {
+                Drawn::Placeholder => edit.text().is_empty(),
+                Drawn::Text => self.line.text.as_ref() == edit.text(),
+                Drawn::Bullets(bullets) => bullets.fits(edit.text()),
             }
     }
 }
@@ -144,15 +153,15 @@ struct Placement {
     origin: Point<Pixels>,
     line_height: Pixels,
     scale: f32,
-    /// Non-empty ordered byte selection to draw while this field is the focus target,
+    /// Non-empty ordered selection to draw while this field is the focus target,
     /// including when its window is inactive.
-    selection: Option<Range<usize>>,
+    selection: Option<Range<LineOffset>>,
     /// The selection colour, ancestor opacity applied.
     selection_color: Hsla,
-    /// Byte head of the caret; `None` while the input lacks focus.
-    head: Option<usize>,
-    /// Non-empty byte range of the input-method composition to underline.
-    mark: Option<Range<usize>>,
+    /// The caret's place on the line; `None` while the input lacks focus.
+    head: Option<LineOffset>,
+    /// Non-empty part of the line the input-method composition underlines.
+    mark: Option<Range<LineOffset>>,
 }
 
 /// What one frame recorded for an input: its boxes, ancestor opacity and focus.
@@ -219,6 +228,8 @@ struct Coordinates {
 pub(super) struct InputState {
     multiline: Option<MultilineState>,
     look: Look,
+    /// Declared `secure`: the line is bullets, and only ever made from them.
+    secure: bool,
     shaped: Option<Shaped>,
     generations: u64,
     shape_dirty: bool,
@@ -244,6 +255,7 @@ impl InputState {
                 TextInks::LIGHT,
                 &SessionFonts::default(),
             ),
+            secure: false,
             shaped: None,
             generations: 0,
             shape_dirty: true,
@@ -280,6 +292,23 @@ impl InputState {
             multiline.invalidate();
         }
         remeasure
+    }
+
+    /// Adopts the declared `secure` flag; a change shapes the line again. An input that
+    /// becomes secure drops its old line and placement now, not at the next recording,
+    /// which an input outside every clip may never reach: no shaping keeps the text it
+    /// must hide. Until it is recorded again it has no geometry, as before its first
+    /// recording.
+    fn set_secure(&mut self, secure: bool) {
+        if self.secure == secure {
+            return;
+        }
+        self.secure = secure;
+        self.shape_dirty = true;
+        if secure {
+            self.shaped = None;
+            self.placement = None;
+        }
     }
 
     /// Invalidates shaping for a scale change, retaining the last geometry for IME queries.
@@ -391,12 +420,14 @@ impl InputState {
         if self.scroll_key != key {
             counters.input_reveals += 1;
             self.scroll_key = key;
-            self.scroll = if shaped.placeholder || key.is_none() {
+            self.scroll = if shaped.is_placeholder() || key.is_none() {
                 Pixels::ZERO
             } else {
                 reveal(
                     self.scroll,
-                    shaped.line.x_for_index(edit.selection().head.0),
+                    shaped
+                        .line
+                        .x_for_index(shaped.line_offset(edit.selection().head).0),
                     shaped.line.width(),
                     frame.content.size.width,
                 )
@@ -406,21 +437,17 @@ impl InputState {
         let top = frame.content.origin.y + (frame.content.size.height - line_height) / 2.0;
         let snap = |value: Pixels| px(layout::device(f32::from(value), frame.scale) / frame.scale);
         let selection = edit.selection();
-        let selected = Some(
-            selection.anchor.0.min(selection.head.0)..selection.anchor.0.max(selection.head.0),
-        )
-        .filter(|range| frame.focus_target && !range.is_empty() && !shaped.placeholder);
-        let head = frame.focused.then_some(if shaped.placeholder {
-            0
-        } else {
-            selection.head.0
-        });
+        let selected =
+            Some(selection.anchor.min(selection.head)..selection.anchor.max(selection.head))
+                .filter(|range| frame.focus_target && !range.is_empty() && !shaped.is_placeholder())
+                .map(|range| shaped.line_range(range));
+        let head = frame.focused.then(|| shaped.line_offset(selection.head));
         let mut selection_color = frame.selection;
         selection_color.a *= frame.opacity;
         let mark = edit
             .marked_range()
-            .map(|range| range.start.0..range.end.0)
-            .filter(|range| !range.is_empty() && !shaped.placeholder);
+            .filter(|range| !range.is_empty() && !shaped.is_placeholder())
+            .map(|range| shaped.line_range(range));
         self.placement = Some(Placement {
             frame: frame.number,
             content: frame.content,
@@ -452,11 +479,22 @@ impl InputState {
         }
         self.shape_dirty = false;
         counters.shapes += 1;
-        let placeholder = edit.text().is_empty();
-        let (content, color) = if placeholder {
-            (self.look.placeholder.clone(), self.look.placeholder_color)
+        let (drawn, content, color) = if edit.text().is_empty() {
+            (
+                Drawn::Placeholder,
+                self.look.placeholder.clone(),
+                self.look.placeholder_color,
+            )
+        } else if self.secure {
+            let bullets = Bullets::of(edit.text());
+            let line = bullets.line();
+            (Drawn::Bullets(bullets), line, self.look.color)
         } else {
-            (SharedString::from(edit.text().to_owned()), self.look.color)
+            (
+                Drawn::Text,
+                SharedString::from(edit.text().to_owned()),
+                self.look.color,
+            )
         };
         let run = TextRun {
             len: content.len(),
@@ -472,7 +510,7 @@ impl InputState {
         self.generations += 1;
         self.shaped = Some(Shaped {
             revision: edit.revision(),
-            placeholder,
+            drawn,
             opacity,
             #[cfg(test)]
             color,
@@ -495,17 +533,17 @@ impl InputState {
         Some((placement, shaped))
     }
 
-    /// Window x of the caret position before byte `offset` (clamped to the line).
-    fn x_for_byte(placement: &Placement, shaped: &Shaped, offset: usize) -> Pixels {
-        if shaped.placeholder {
+    /// Window x of the caret position before line `offset` (clamped to the line).
+    fn x_for(placement: &Placement, shaped: &Shaped, offset: LineOffset) -> Pixels {
+        if shaped.is_placeholder() {
             return placement.origin.x;
         }
-        placement.origin.x + shaped.line.x_for_index(offset)
+        placement.origin.x + shaped.line.x_for_index(offset.0)
     }
 
-    /// The caret bar before byte `offset`, device-snapped, in window coordinates.
-    fn caret_rect(placement: &Placement, shaped: &Shaped, offset: usize) -> Bounds<Pixels> {
-        let x = Self::x_for_byte(placement, shaped, offset);
+    /// The caret bar before line `offset`, device-snapped, in window coordinates.
+    fn caret_rect(placement: &Placement, shaped: &Shaped, offset: LineOffset) -> Bounds<Pixels> {
+        let x = Self::x_for(placement, shaped, offset);
         let snapped = px(layout::device(f32::from(x), placement.scale) / placement.scale);
         Bounds {
             origin: gpui::point(snapped, placement.origin.y),
@@ -513,15 +551,15 @@ impl InputState {
         }
     }
 
-    /// The grapheme boundary closest to window x `x`, as a byte offset. Positions
-    /// outside the line clamp to its ends; a hit inside a grapheme cluster snaps to
-    /// whichever edge of the cluster is nearer, so it never lands inside one.
-    fn byte_for_x(placement: &Placement, shaped: &Shaped, text: &str, x: Pixels) -> usize {
-        if shaped.placeholder {
-            return 0;
+    /// The line's grapheme boundary closest to window x `x`. Positions outside the line
+    /// clamp to its ends; a hit inside a grapheme cluster snaps to whichever edge of the
+    /// cluster is nearer, so it never lands inside one.
+    fn offset_for_x(placement: &Placement, shaped: &Shaped, x: Pixels) -> LineOffset {
+        if shaped.is_placeholder() {
+            return LineOffset(0);
         }
         let local = x - placement.origin.x;
-        nearest_grapheme(&shaped.line, text, local)
+        LineOffset(nearest_grapheme(&shaped.line, &shaped.line.text, local))
     }
 
     /// The UTF-16 offset of the grapheme boundary closest to window x `x`.
@@ -532,8 +570,7 @@ impl InputState {
         x: Pixels,
     ) -> Option<Utf16Offset> {
         let (placement, shaped) = self.current(edit, frame)?;
-        let bytes = Self::byte_for_x(placement, shaped, edit.text(), x);
-        Some(editing::utf8_to_utf16(edit.text(), ByteOffset(bytes)))
+        Some(shaped.utf16_at(Self::offset_for_x(placement, shaped, x)))
     }
 
     /// Window-space bounds of UTF-16 `range` on the line, after the conversion rule
@@ -550,26 +587,21 @@ impl InputState {
             unreachable!("recorded placement retains its shaping until the next recording");
         };
         let current = self.current(edit, frame).is_some() && shaped.revision == edit.revision();
-        let text = if shaped.placeholder {
-            ""
-        } else {
-            shaped.line.text.as_ref()
-        };
         // A new composition can extend beyond every old glyph. Use the last
         // painted caret there rather than inventing a position in unshaped text.
-        if !current && range.start.0.min(range.end.0) > text.encode_utf16().count() {
-            let head = placement.head.unwrap_or(text.len());
+        if !current && range.start.0.min(range.end.0) > shaped.utf16_len() {
+            let head = placement.head.unwrap_or(LineOffset(shaped.line.text.len()));
             return Some(clamp_bounds(
                 Self::caret_rect(placement, shaped, head),
                 placement.content,
             ));
         }
-        let bytes = editing::utf16_range_to_utf8(text, range);
-        let bounds = if bytes.start == bytes.end {
-            Self::caret_rect(placement, shaped, bytes.start.0)
+        let range = shaped.line_range_of_utf16(range);
+        let bounds = if range.start == range.end {
+            Self::caret_rect(placement, shaped, range.start)
         } else {
-            let left = Self::x_for_byte(placement, shaped, bytes.start.0);
-            let right = Self::x_for_byte(placement, shaped, bytes.end.0);
+            let left = Self::x_for(placement, shaped, range.start);
+            let right = Self::x_for(placement, shaped, range.end);
             Bounds {
                 origin: gpui::point(left, placement.origin.y),
                 size: gpui::size(right - left, placement.line_height),
@@ -602,13 +634,7 @@ impl InputState {
         let Some(shaped) = self.shaped.as_ref() else {
             unreachable!("recorded placement retains its shaping until the next recording");
         };
-        let text = if shaped.placeholder {
-            ""
-        } else {
-            shaped.line.text.as_ref()
-        };
-        let byte = Self::byte_for_x(placement, shaped, text, point.x);
-        let offset = editing::utf8_to_utf16(text, ByteOffset(byte));
+        let offset = shaped.utf16_at(Self::offset_for_x(placement, shaped, point.x));
         let live = editing::utf16_to_utf8(edit.text(), offset);
         Some(editing::utf8_to_utf16(
             edit.text(),
@@ -687,8 +713,8 @@ impl InputState {
         };
         // GPUI snaps quad edges to device pixels; snapping here keeps the recorded
         // rectangles identical to the drawn ones.
-        let snap = |offset: usize| {
-            let x = Self::x_for_byte(placement, shaped, offset);
+        let snap = |offset: LineOffset| {
+            let x = Self::x_for(placement, shaped, offset);
             px(layout::device(f32::from(x), placement.scale) / placement.scale)
         };
         let selection = placement.selection.as_ref().map(|range| {
@@ -753,7 +779,7 @@ impl InputState {
                 origin: placement.origin,
                 line_height: placement.line_height,
                 scale: placement.scale,
-                head,
+                head: head.0,
                 scroll: Pixels::ZERO,
             };
             if self.coordinates.as_ref() != Some(&coordinates) {
@@ -768,7 +794,7 @@ impl InputState {
         {
             self.painted = Some(debug_tests::PaintedInput {
                 text: shaped.line.text.clone(),
-                placeholder: shaped.placeholder,
+                placeholder: shaped.is_placeholder(),
                 color: shaped.color,
                 clip: placement.clip,
                 origin: placement.origin,
@@ -876,7 +902,7 @@ impl InputState {
             shaped.line.text.clone(),
             gpui::point(content.origin.x - self.scroll, top),
             line_height,
-            if shaped.placeholder {
+            if shaped.is_placeholder() {
                 muted
             } else {
                 self.look.color
@@ -973,6 +999,7 @@ impl Renderer {
             multiline.config = config;
             multiline.fixed = input.props.style.height.is_some();
         }
+        input_state.set_secure(input.secure);
         if input_state.refresh(&input.props, activity, &input.placeholder, ink, &self.fonts)
             && self.layout.mark_dirty(layout)
         {

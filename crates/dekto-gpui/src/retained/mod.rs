@@ -77,7 +77,7 @@ mod combobox_keys;
 mod split_tests;
 
 pub(crate) use element::{LastFrame, SurfaceElement};
-pub(crate) use input::{KeyAction, key_action, multiline_key_action};
+pub(crate) use input::{KeyAction, is_secure, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 pub(crate) use root_layers::LayerPress;
 #[cfg(test)]
