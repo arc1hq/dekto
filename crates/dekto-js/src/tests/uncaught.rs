@@ -336,7 +336,7 @@ fn printed_by_the_cli(run: &Run) -> Result<String, Box<dyn StdError>> {
         });
         const cli=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].contents).toString('base64'));
         const map=new cli.BundleMap(bundle.name,Buffer.from(bundle.script),bundle.map);
-        const error=cli.mapFailure(line,{bundle:map,sources:new cli.AppSources(app)});
+        const error=cli.mapFailure(line,{scripts:new Map([[bundle.name,map]]),sources:new cli.AppSources(app)});
         process.stdout.write(cli.formatError(error,cli.styleFor(false)));
         ",
         json!({

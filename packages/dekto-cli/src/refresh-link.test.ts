@@ -1,4 +1,4 @@
-import { globSync, realpathSync } from "node:fs";
+import { globSync } from "node:fs";
 import { SourceMap } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { transformSync } from "oxc-transform";
 import { expect, test, vi } from "vitest";
 import type { StorageMember, StorageRequest } from "../../dekto/src/host.js";
 import { createRealm } from "../../dekto/src/realm.test-helper.js";
+import { ENTRY, LinkedApp, patchOf } from "./linked-app.test-helper.js";
 import { missing, runScripts } from "./real-runner.test-helper.js";
 import {
   type AppFiles,
@@ -34,59 +35,12 @@ import {
 } from "./refresh-link.js";
 import type { Reload } from "./refresh-runtime/contract.js";
 import { placeOf } from "./source-place.test-helper.js";
-import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 
 // The scripts Fast Refresh sends (docs/decisions/HOT-1.md), linked from what esbuild and the
 // compiler make of real files, and run by the real registry.
 
-const ENTRY = "src/index.ts";
-
 const EXAMPLES = fileURLToPath(new URL("../../../examples", import.meta.url));
-
-/** An app without Dekto, and its builds. Its code has the global `log`. */
-class LinkedApp {
-  readonly directory: string;
-  readonly #compiler: RefreshCompiler;
-  #builds = 0;
-
-  /** In `below`, a path below a fresh directory. */
-  constructor(files: AppFiles, below = "") {
-    this.directory = join(realpathSync(temporaryDirectory()), below);
-    writeFiles(this.directory, {
-      "package.json": '{"type":"module"}',
-      ...files,
-    });
-    this.#compiler = new RefreshCompiler({
-      app: this.directory,
-      dekto: join(this.directory, "linked/dekto"),
-      transform: transformSync,
-    });
-  }
-
-  /** Writes `edit` and builds. */
-  async built(edit: AppFiles = {}, settings: Partial<BuildSettings> = {}) {
-    writeFiles(this.directory, edit);
-    this.#builds += 1;
-    return buildApp(this.directory, this.#compiler, {
-      build: this.#builds,
-      entry: ENTRY,
-      ...settings,
-    });
-  }
-
-  /** Writes `edit` and builds what scripts are written of. */
-  async build(edit: AppFiles = {}, settings: Partial<BuildSettings> = {}) {
-    return refreshBuild(await this.built(edit, settings));
-  }
-}
-
-/** The patch of a save that must not need a reload. */
-function patchOf(build: RefreshBuild, full: RefreshBuild): RefreshScript {
-  const patch = patchScript(build, full);
-  if ("reload" in patch) throw new Error(`${patch.module} ${patch.reload}`);
-  return patch;
-}
 
 /** The keys of the modules a script has the code of. */
 const definedBy = ({ defined }: RefreshScript) => [...defined.keys()].sort();

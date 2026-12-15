@@ -44,8 +44,8 @@ export interface MappedLine {
 
 /** What positions are looked up in. */
 export interface MappingContext {
-  /** The bundle of the session that reports, if it is known. */
-  readonly bundle: BundleMap | null;
+  /** The scripts of the session that reports, as far as they are known, by their names. */
+  readonly scripts: ReadonlyMap<string, BundleMap>;
   readonly sources: AppSources;
 }
 
@@ -54,6 +54,12 @@ export const COMPONENT_STACK_HEADING = "component stack:";
 
 /** The name the host's own script has in stacks. */
 const HOST_SCRIPT = "eval_script";
+
+/**
+ * What a frame of Fast Refresh's own code is called, without a place: its functions have the
+ * names a minifier gave them, and its place is in a script nobody wrote.
+ */
+const REFRESH_FRAME = { name: "Fast Refresh", location: null, note: null };
 
 const STOP_TITLES: Readonly<Record<StopReason, string>> = {
   decode: "JavaScript stopped: the app sent an update Dekto cannot read",
@@ -149,7 +155,7 @@ export function buildFailure(message: string): MappedError {
 }
 
 /**
- * Maps every stack in a text in place. Only runs of frames that reach into the bundle are
+ * Maps every stack in a text in place. Only runs of frames that reach into a script are
  * touched, so a sentence that starts with "at" stays as it is.
  */
 export function mapText(text: string, context: MappingContext): MappedLine[] {
@@ -216,8 +222,10 @@ export function describeLocation(location: SourceLocation): string {
 
 interface PositionedFrame {
   readonly frame: MappedFrame;
-  /** Where in the sources it is, if the bundle's map says. */
+  /** Where in the sources it is, if the map of its script says. */
   readonly origin: OriginalPosition | null;
+  /** The script it is in, if that is known. Another one can have another text of the file. */
+  readonly script: BundleMap | undefined;
 }
 
 function mapStack(
@@ -229,7 +237,7 @@ function mapStack(
       .filter((line) => line.trim() !== "")
       .map(
         (line) =>
-          parseFrame(line, context.bundle?.path ?? null) ?? {
+          parseFrame(line, context.scripts) ?? {
             name: null,
             position: null,
             note: line.trim(),
@@ -241,23 +249,26 @@ function mapStack(
 
 function mapFrames(
   frames: readonly EngineFrame[],
-  { bundle, sources }: MappingContext,
+  { scripts, sources }: MappingContext,
 ): PositionedFrame[] {
   let callerIsFramework = false;
   return frames
     .toReversed()
     .map(({ name, position, note }) => {
-      const inBundle = position !== null && position.file === bundle?.path;
-      const origin = inBundle ? bundle.locate(position) : null;
+      const script = position === null ? undefined : scripts.get(position.file);
+      const origin =
+        position === null ? null : (script?.locate(position) ?? null);
       // A native function belongs to whoever called it, and what the bundler put into the
       // bundle has no source.
       const framework =
         note === "native"
           ? callerIsFramework
           : origin === null
-            ? inBundle || position?.file === HOST_SCRIPT
+            ? script !== undefined || position?.file === HOST_SCRIPT
             : sources.isFramework(origin.file);
       callerIsFramework = framework;
+      if (position !== null && script?.isRefreshRuntime(position))
+        return { frame: { ...REFRESH_FRAME, framework }, origin, script };
       const place = origin ?? position;
       const location =
         place === null
@@ -267,7 +278,7 @@ function mapFrames(
               line: place.line,
               column: place.column,
             };
-      return { frame: { name, location, note, framework }, origin };
+      return { frame: { name, location, note, framework }, origin, script };
     })
     .toReversed();
 }
@@ -275,13 +286,13 @@ function mapFrames(
 /** The source at the first place in the app, or at the first place at all. */
 function excerptFor(
   frames: readonly PositionedFrame[],
-  { bundle, sources }: MappingContext,
+  { sources }: MappingContext,
 ): Excerpt | null {
   const located = frames.filter(({ origin }) => origin !== null);
-  const { frame, origin } =
+  const { frame, origin, script } =
     located.find(({ frame: { framework } }) => !framework) ?? located[0] ?? {};
   if (!frame?.location || !origin) return null;
-  const text = bundle?.sourceText(origin.file) ?? sources.read(origin.file);
+  const text = script?.sourceText(origin.file) ?? sources.read(origin.file);
   return text === null ? null : excerptOf(text, frame.location);
 }
 
@@ -295,16 +306,15 @@ interface TextFrame {
 
 function parseTextFrame(
   line: string,
-  { bundle }: MappingContext,
+  { scripts }: MappingContext,
 ): TextFrame | null {
-  const path = bundle?.path ?? null;
-  const whole = parseFrame(line, path);
+  const whole = parseFrame(line, scripts);
   if (whole !== null) return { line, frame: whole, suffix: "" };
   if (!line.trimStart().startsWith("at ")) return null;
   const end = /(?::\d{1,9}:\d{1,9}|<anonymous>|native|missing)\)/.exec(line);
   if (end === null) return null;
   const length = end.index + end[0].length;
-  const frame = parseFrame(line.slice(0, length), path);
+  const frame = parseFrame(line.slice(0, length), scripts);
   return frame === null ? null : { line, frame, suffix: line.slice(length) };
 }
 
@@ -312,8 +322,13 @@ function mapRun(
   run: readonly TextFrame[],
   context: MappingContext,
 ): MappedLine[] {
-  const path = context.bundle?.path;
-  if (!run.some(({ frame }) => frame.position && frame.position.file === path))
+  const { scripts } = context;
+  if (
+    !run.some(
+      ({ frame: { position } }) =>
+        position !== null && scripts.has(position.file),
+    )
+  )
     return run.map(({ line }) => ({ text: line, dimmed: false }));
   const frames = mapFrames(
     run.map(({ frame }) => frame),

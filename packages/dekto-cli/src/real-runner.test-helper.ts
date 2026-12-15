@@ -22,6 +22,8 @@ export const missing =
 
 /** What {@link runScripts} saw. */
 export interface ScriptRun {
+  /** The path of each script that was sent, which is its name in stacks. */
+  readonly paths: readonly string[];
   /** The text of each `console` call, the `end`s left out. */
   readonly texts: readonly string[];
   /** Each exception, unhandled rejection, refused load and stop of a session, in order. */
@@ -45,6 +47,7 @@ export async function runScripts(
   scripts: readonly (string | RefreshOf)[],
 ): Promise<ScriptRun> {
   const directory = temporaryDirectory();
+  const paths: string[] = [];
   const texts: string[] = [];
   const problems: string[] = [];
   const refreshed: string[] = [];
@@ -56,6 +59,7 @@ export async function runScripts(
     if (script === undefined) return runner.send({ type: "quit" });
     started += 1;
     const bundle = join(directory, `app.${started}.js`);
+    paths.push(bundle);
     if (typeof script !== "string") {
       writeFileSync(bundle, script.refresh);
       runner.send({ type: "refresh", session, refresh: started, bundle });
@@ -90,5 +94,5 @@ export async function runScripts(
   const exit = await ended.promise;
   if (exit.type !== "runner_exited" || exit.code !== 0)
     throw new Error(`the runner did not quit: ${JSON.stringify(exit)}`);
-  return { texts, problems, refreshed };
+  return { paths, texts, problems, refreshed };
 }

@@ -23,25 +23,31 @@ export interface EngineFrame {
   readonly note: string | null;
 }
 
+/** The scripts an engine was given, as a set or as the keys of a map. */
+export interface ScriptNames {
+  has(name: string): boolean;
+  keys(): Iterable<string>;
+}
+
 const ANONYMOUS = "<anonymous>";
 const NOTES = new Set(["native", "missing"]);
 
 /**
- * Parses one line of a stack; `null` if it is none. Frames in `bundle` are recognised by that
- * exact path, whatever characters it and the function's name hold.
+ * Parses one line of a stack; `null` if it is none. Frames in one of `scripts` are recognised by
+ * its exact path, whatever characters it and the function's name hold.
  */
 export function parseFrame(
   line: string,
-  bundle: string | null,
+  scripts: ScriptNames,
 ): EngineFrame | null {
   const text = line.trimStart();
   if (!text.startsWith("at ")) return null;
   const rest = text.slice("at ".length);
   const bare = parsePosition(rest);
-  if (bare !== null && (bare.file === bundle || !bare.file.includes(" ")))
+  if (bare !== null && (scripts.has(bare.file) || !bare.file.includes(" ")))
     return { name: null, position: bare, note: null };
   if (!rest.endsWith(")")) return null;
-  const open = placeStart(rest, bundle);
+  const open = placeStart(rest, scripts);
   if (open === -1) return null;
   const name = rest.slice(0, open);
   const inside = rest.slice(open + " (".length, -1);
@@ -56,9 +62,12 @@ export function parseFrame(
 }
 
 /** Where the ` (` before the place is. */
-function placeStart(rest: string, bundle: string | null): number {
-  const inBundle = bundle === null ? -1 : rest.lastIndexOf(` (${bundle}:`);
-  if (inBundle !== -1) return inBundle;
+function placeStart(rest: string, scripts: ScriptNames): number {
+  let inScript = -1;
+  // The last one is the place: a function's name may hold another.
+  for (const script of scripts.keys())
+    inScript = Math.max(inScript, rest.lastIndexOf(` (${script}:`));
+  if (inScript !== -1) return inScript;
   // Another script is named by an absolute path, which may hold ` (` itself, or by a word.
   const absolute = rest.indexOf(" (/");
   return absolute === -1 ? rest.lastIndexOf(" (") : absolute;

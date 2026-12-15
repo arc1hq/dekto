@@ -1,15 +1,15 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { build, type Message } from "esbuild";
 import { describe, expect, test } from "vitest";
 import { AppSources } from "./app-sources.js";
 import { BundleMap } from "./bundle-map.js";
 import { bundleOptions } from "./bundler.js";
 import {
-  bundle,
   bundlePath,
   consoleTexts,
   failure,
+  scripts,
   sources,
 } from "./engine-stacks.test-helper.js";
 import {
@@ -24,7 +24,7 @@ import {
 } from "./mapped-error.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
-const context = { bundle, sources };
+const context = { scripts, sources };
 
 const shown = (frames: readonly MappedFrame[]) => frames.map(describeFrame);
 
@@ -135,7 +135,7 @@ describe("exceptions", () => {
   });
 
   test("without a map every frame keeps its place in the bundle", () => {
-    const error = mapFailure(failure("async"), { bundle: null, sources });
+    const error = mapFailure(failure("async"), { scripts: new Map(), sources });
     expect(shown(error.frames)).toEqual([
       "at fail (node_modules/.cache/dekto/dev/run-7/app.1.js:22:21)",
       "at async (node_modules/.cache/dekto/dev/run-7/app.1.js:37:7)",
@@ -238,7 +238,9 @@ render(<Row />);
     "";
   const script = text(".js");
   const react = {
-    bundle: new BundleMap(path, Buffer.from(script), text(".map")),
+    scripts: new Map([
+      [path, new BundleMap(path, Buffer.from(script), text(".map"))],
+    ]),
     sources: new AppSources(app),
   };
   /** A frame in the engine's format for the first `code` in the bundle. */
@@ -321,6 +323,113 @@ render(<Row />);
   });
 });
 
+describe("a full script and a patch", () => {
+  const app = "/apps/none";
+  const run = join(app, "node_modules/.cache/dekto/dev/run-1");
+  /** A script as the linker writes it: the first line of each module is that of its file. */
+  function linked(name: string, modules: Readonly<Record<string, string>>) {
+    const path = join(run, name);
+    const script = `registry\n${Object.keys(modules)
+      .map(() => "define {\ncode\nhelper\n}\n")
+      .join("")}run\n`;
+    const sections = Object.entries(modules).map(([file, text], index) => ({
+      offset: { line: 2 + index * 4, column: 0 },
+      map: {
+        version: 3,
+        sources: [join(app, file)],
+        sourcesContent: [text],
+        names: [],
+        mappings: "AAAA",
+      },
+    }));
+    return new BundleMap(path, Buffer.from(script), { version: 3, sections });
+  }
+  const full = linked("app.1.js", {
+    "src/a.ts": "a as loaded",
+    "src/b.ts": "b as loaded",
+  });
+  const patch = linked("patch.2.js", { "src/a.ts": "a as edited" });
+  const live = {
+    scripts: new Map([full, patch].map((script) => [script.path, script])),
+    sources: new AppSources(app),
+  };
+  const at = (name: string, { path }: BundleMap, line: number) =>
+    `    at ${name} (${path}:${line}:1)`;
+
+  test("a frame and the excerpt are of the script the frame is in", () => {
+    const error = (...stack: string[]) => {
+      const { frames, excerpt } = mapFailure(exception(stack.join("\n")), live);
+      return { frames: shown(frames), lines: excerpt?.lines };
+    };
+    const [old, edited, b] = [
+      at("a", full, 3),
+      at("a", patch, 3),
+      at("b", full, 7),
+    ];
+    expect(error(edited, b, old)).toEqual({
+      frames: [
+        "at a (src/a.ts:1:1)",
+        "at b (src/b.ts:1:1)",
+        "at a (src/a.ts:1:1)",
+      ],
+      lines: ["a as edited"],
+    });
+    expect(error(old, edited).lines).toEqual(["a as loaded"]);
+    expect(mapText(`Error: no\n${edited}\n${b}`, live)).toEqual([
+      { text: "Error: no", dimmed: false },
+      { text: "    at a (src/a.ts:1:1)", dimmed: false },
+      { text: "    at b (src/b.ts:1:1)", dimmed: false },
+    ]);
+  });
+
+  test("a frame of Fast Refresh is folded, and has its name if there is nothing else", () => {
+    const runtime = [
+      at("t", full, 1),
+      "    at map (native)",
+      at("<eval>", patch, 6),
+    ];
+    const around = mapFailure(
+      exception([at("a", patch, 3), ...runtime].join("\n")),
+      live,
+    );
+    expect(visibleFrames(around.frames)).toMatchObject({
+      shown: [{ name: "a" }],
+      hidden: 3,
+    });
+    const alone = mapFailure(exception(runtime.join("\n")), live);
+    expect(shown(visibleFrames(alone.frames).shown)).toEqual([
+      "at Fast Refresh",
+      "at map (native)",
+      "at Fast Refresh",
+    ]);
+    expect(alone.excerpt).toBeNull();
+  });
+
+  test("a helper of esbuild's in a module is folded, with its place in the script", () => {
+    const helper = mapFailure(exception(at("__using", patch, 4)), live);
+    expect(helper.frames).toEqual([
+      {
+        name: "__using",
+        location: { file: relative(app, patch.path), line: 4, column: 1 },
+        note: null,
+        framework: true,
+      },
+    ]);
+  });
+
+  test("a script that is not known any more is named as the engine names it", () => {
+    const gone = linked("patch.1.js", {});
+    const { frames } = mapFailure(
+      exception(`${at("late", gone, 3)}\n${at("a", patch, 3)}`),
+      live,
+    );
+    expect(shown(visibleFrames(frames).shown)).toEqual([
+      "at late (node_modules/.cache/dekto/dev/run-1/patch.1.js:3:1)",
+      "at a (src/a.ts:1:1)",
+    ]);
+  });
+});
+
 describe("excerpts", () => {
   const mapWith = (path: string, contents: string | null) =>
     new BundleMap(
@@ -341,7 +450,7 @@ describe("excerpts", () => {
     const line = exception(`    at f (${path}:1:1)`);
     const excerpt = (contents: string | null) =>
       mapFailure(line, {
-        bundle: mapWith(path, contents),
+        scripts: new Map([[path, mapWith(path, contents)]]),
         sources: new AppSources(app),
       }).excerpt?.lines;
     expect(excerpt(null)).toBeUndefined();
@@ -417,7 +526,7 @@ describe("console text", () => {
         text.split("\n").map((line) => ({ text: line, dimmed: false })),
       );
     const stack = `    at f (${bundlePath}:22:21)`;
-    expect(mapText(stack, { bundle: null, sources })).toEqual([
+    expect(mapText(stack, { scripts: new Map(), sources })).toEqual([
       { text: stack, dimmed: false },
     ]);
   });

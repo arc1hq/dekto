@@ -38,6 +38,11 @@ export const bundle = new BundleMap(
   capture.map,
 );
 
+/** The scripts of the captured engine. */
+export const scripts: ReadonlyMap<string, BundleMap> = new Map([
+  [bundlePath, bundle],
+]);
+
 /** Where the captured app would be. */
 export const sources = new AppSources("/apps/my app (1)");
 

@@ -1,10 +1,10 @@
 import { stripVTControlCharacters } from "node:util";
 import { describe, expect, test } from "vitest";
 import {
-  bundle,
   bundlePath,
   consoleTexts,
   failure,
+  scripts,
   sources,
 } from "./engine-stacks.test-helper.js";
 import { formatError, formatLines } from "./error-text.js";
@@ -20,7 +20,7 @@ import {
 } from "./mapped-error.js";
 import { styleFor } from "./terminal.js";
 
-const context = { bundle, sources };
+const context = { scripts, sources };
 const plain = styleFor(false);
 const print = (line: FailureLine) =>
   formatError(mapFailure(line, context), plain);

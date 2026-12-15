@@ -70,7 +70,7 @@ export async function dev(
   const sources = new AppSources(settings.app);
   const errorScreen = new ErrorScreen(settings);
   const contextOf = (bundle: string | null): MappingContext => ({
-    bundle: (bundle === null ? undefined : files.mapOf(bundle)) ?? null,
+    scripts: bundle === null ? new Map() : files.scriptsOf(bundle),
     sources,
   });
   const { stdout, stderr } = process;

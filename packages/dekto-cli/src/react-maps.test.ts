@@ -115,7 +115,7 @@ test("golden output of an error in React's own code", async () => {
       rejection: false,
       truncated: false,
     },
-    { bundle: map, sources: new AppSources(APP) },
+    { scripts: new Map([[BUNDLE, map]]), sources: new AppSources(APP) },
   );
   const reconciler = react.find((file) => file.includes("react-reconciler."));
   const shown = relative(APP, reconciler ?? "");
