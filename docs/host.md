@@ -145,8 +145,8 @@ Results settle in later native tasks after the current task and its microtasks.
 Native turns rotate through Alert, Clipboard, Linking, Dialog, the [quit question](#quit-requests-host-interface-10),
 environment, update status, native
 module replies and events (one queue, in the order they were posted), notification
-replies, notification clicks, file completions (in completion order), HTTP completions
-(in completion order), a [refresh script](#refresh-scripts) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
+replies, notification clicks, file completions (in completion order), the heads, body
+parts and failures of HTTP responses (in the order they arrived), a [refresh script](#refresh-scripts) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
 followed by microtasks, preserving native/timer/immediate fairness. Fatal/shutdown wins and
 clears resolvers/results without running JS. Close rejects window_closed while JS is
 still active; shutdown may discard that rejection. A request whose session takes no more
@@ -1449,20 +1449,30 @@ member read once with `[[Get]]` while no borrow is held, and every cap of
 `dekto_core::http` before the bytes it bounds are copied.
 
 - At most `MAX_IN_FLIGHT` (256) requests per session are in flight, from admission until
-  JS takes the reply or the request is aborted (`busy` past that). Tokens never wrap.
+  JS takes the end of the response's body or a failure, or until the request is aborted or
+  its response let go of (`busy` past that). Tokens never wrap.
 - At most `MAX_REQUEST_BYTES_IN_FLIGHT` (32 MiB) of request bodies are held per session,
-  charged before the body is copied. A body over `MAX_REQUEST_BODY_BYTES` (16 MiB) is
+  charged before the body is copied and until the response's head reaches JS. A body over `MAX_REQUEST_BODY_BYTES` (16 MiB) is
   `too_large`; one that fits that cap but not what the session has left is `busy`.
 - A request body is copied once into native memory, with a borrowed view of the buffer
   (`crates/dekto-js/src/web/bytes.rs`, the second narrow `unsafe` in dekto-js after the
   heap probe), so a view of a resizable buffer is copied at its length when sent.
-- A response body is copied once onto the engine heap as a new `ArrayBuffer`, so the
+- A response reaches JS as its head and then its body, in parts that are each asked for, or
+  whole. The prelude asks for all of it as soon as it has the head, so `fetch` gets one part.
+- A body part is copied once onto the engine heap as a new `ArrayBuffer`, so the
   heap limit bounds what a bundle keeps. The native copy is released when JS takes it.
-- Completions reach JS in completion order, one per native turn, after module replies and
-  before node events in the rotation. A completion for an aborted request is dropped,
-  never queued.
-- A fatal, a shutdown or the end of the runtime cancels every request still in flight and
-  closes the session's lane: nothing completed later reaches JS.
+- Heads, parts and failures reach JS in the order they arrived, one per native turn, after
+  module replies and before node events in the rotation. So a response takes two turns: its
+  head's and its body's. The session's lane queues at most two of them for a request and
+  refuses any that is out of turn: a second head, a part before the head, one while another
+  waits or that nothing asked for, and anything after the last. One for an aborted request is
+  dropped, never queued.
+- A client that loses a request or its body without ending it fails it `crashed`.
+- A response that JS lets go of before its body ended is cancelled when the engine frees it,
+  which needs no collection unless the bundle put it in a reference cycle. What native kept
+  for it goes with the next request or the next arrival.
+- A fatal, a shutdown or the end of the runtime cancels every request still in flight, bodies
+  included, and closes the session's lane: nothing that arrives later reaches JS.
 
 ### Fetch in the runner
 
@@ -1472,7 +1482,11 @@ its own `dekto_net::Owner` of it, which the session's engine receives as
 request reject `unavailable`.
 
 - The client runs at most `MAX_WORKERS` (6) requests at once, over all sessions and
-  hosts, on threads named `dekto-net-1` to `dekto-net-6`. They start on demand: a process
+  hosts. A body that waits for JS to ask for it is lent its thread and leaves the six
+  ([NET-STREAM](decisions/NET-STREAM.md#lending)), at most `MAX_STREAMS` (32) at a time.
+  `fetch` asks with the head, so that happens only to a body that reached 16 MiB, or
+  announced more, before JS took its head. The threads are named `dekto-net-<n>`, where `n`
+  only goes up. They start on demand: a process
   whose bundle never calls `fetch` starts none. With the first response body one more
   thread starts, `dekto-net-clock`, which ends a body that is past its limits
   ([NET-STREAM](decisions/NET-STREAM.md#the-clock)). The other requests wait in one queue
@@ -1538,10 +1552,10 @@ of these globals as a configurable, non-enumerable accessor;
 - After every task, all pending microtasks (promise jobs) run to completion before the
   next task starts.
 - Node events retain EventLog ordering. Service replies, environment snapshots, update
-  statuses and HTTP completions have no ordering fence with node input or commits and may
+  statuses and HTTP responses have no ordering fence with node input or commits and may
   overtake queued events.
 - Native turns rotate among ready service replies, the quit question, environment, update status, native
-  module replies and events, file completions, HTTP completions, a refresh script, and node events, delivering at most one before draining microtasks. Timers and immediates retain
+  module replies and events, file completions, HTTP arrivals, a refresh script, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
   in the order they were scheduled.

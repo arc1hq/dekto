@@ -208,10 +208,11 @@ pub(crate) trait Crash {
 /// The completion endpoint of one request, on its session's lane. Any thread may complete
 /// it, and completing never waits for JS.
 ///
-/// It queues at most one item, which carries its token. [`complete`](Self::complete)
-/// takes it by value; dropping it uncompleted queues [`Crash::crashed`], so no request
-/// stays pending in JS because its endpoint was lost; [`disarm`](Self::disarm) drops it
-/// queuing nothing, for a request JS no longer waits for. An item the lane does not queue
+/// Every item it queues carries its token. [`complete`](Self::complete) queues the last one
+/// and takes it by value; an endpoint with more than one to queue [offers](Self::offer) the
+/// others before. Dropping it uncompleted queues [`Crash::crashed`], so no request stays
+/// pending in JS because its endpoint was lost; [`disarm`](Self::disarm) drops it queuing
+/// nothing, for a request JS no longer waits for. An item the lane does not queue
 /// (it is closed, or its ledger refuses) is dropped after the lane's lock is released.
 pub(crate) struct Armed<T: Crash, X: Ledger<T>> {
     lane: Arc<Lane<T, X>>,
@@ -239,6 +240,18 @@ impl<T: Crash, X: Ledger<T>> Armed<T, X> {
     pub(crate) fn complete(mut self, completion: impl FnOnce(T::Token) -> T) {
         self.live = false;
         self.post(completion(self.token));
+    }
+
+    /// Queues the item `build` makes from this endpoint's token, with more to come.
+    ///
+    /// # Errors
+    ///
+    /// As [`Lane::offer`], with the item handed back.
+    pub(crate) fn offer(
+        &self,
+        build: impl FnOnce(T::Token) -> T,
+    ) -> Result<(), Unqueued<T, X::Refusal>> {
+        self.lane.offer(build(self.token))
     }
 
     /// Drops the endpoint, queuing nothing.

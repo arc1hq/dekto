@@ -138,7 +138,7 @@ fn the_clock_starts_with_the_first_body_and_is_not_woken_while_none_is_read() {
     let being_read = || client.shared.lock().queue.being_read().count();
     assert!(!client.shared.lock().clock.has_started());
     // A request that ends before its head has no body.
-    let refusing = client_running(1, opening(|_, _, _, _, _| Err(HttpError::Connect)));
+    let refusing = client_running(1, opening(|_, _, _, _| Err(HttpError::Connect)));
     let refused = refusing.owner();
     let failed = Opened::new(&refused, "http://127.0.0.1/");
     assert_eq!(failed.given(), Given::Failed(HttpError::Connect));

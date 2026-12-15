@@ -59,8 +59,14 @@ fn held_before_asking(trial: &str, watch: &Watch) -> (Launcher, Held, Single) {
     let launcher = Launcher::new().checking();
     launcher.commit_source(4, &applying_after("package 4", "console.log('hold');"));
     publish(&launcher, 5, trial);
-    let (stop, test_end) = hold();
-    // Taken by the first engine only: package 4's.
+    let (held, single) = holding_the_first(&launcher, watch);
+    (launcher, held, single)
+}
+
+/// A process launched by `launcher` whose first engine's JS thread holds at
+/// `console.log('hold')`, its window open, and the test's end of the hold.
+pub(super) fn holding_the_first(launcher: &Launcher, watch: &Watch) -> (Held, Single) {
+    let (stop, held) = hold();
     let first = Mutex::new(Some(stop));
     let spawn: Rc<Spawn> = Rc::new(move |options, sink: Box<dyn Fn(Output) + Send>| {
         let stop = first.lock().unwrap().take();
@@ -76,12 +82,12 @@ fn held_before_asking(trial: &str, watch: &Watch) -> (Launcher, Held, Single) {
     });
     let launch = launcher.launch_to(watch.recorder.clone()).unwrap();
     let single = Single::launched_spawning(launch, spawn).unwrap();
-    (launcher, test_end, single)
+    (held, single)
 }
 
 /// Waits until the check installed package 5 and package 4 is in the window, then makes
 /// the window 700 points wide, which makes package 4 ask.
-fn ask(watch: &Watch, single: &mut Single) {
+pub(super) fn ask(watch: &Watch, single: &mut Single) {
     watch.wait(&mut single.native, &update(INSTALLED));
     watch.wait_of(&mut single.native, 1, "applied");
     single.native.resize(700.0, 500.0);

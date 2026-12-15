@@ -64,7 +64,8 @@ agent holds. Where the two report a failure differently (a body that breaks off 
 doc lists every difference.
 
 How dekto-net reads a body piece by piece, and which limits a streamed body keeps, is in
-[NET-STREAM](NET-STREAM.md). No app request streams yet.
+[NET-STREAM](NET-STREAM.md). Every app request is opened at its head, and `fetch` then asks
+for the whole body, so none is a stream for JS yet.
 
 What apps get, and every default above in detail, is in
 [host-apis.md](../host-apis.md#networking) ("Networking") and

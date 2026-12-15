@@ -1,10 +1,8 @@
-//! Who a request's response goes to: a [`Receive`] in pieces, or a [`Complete`] whole, which
-//! is a receiver that collects ([`Collect`]).
+//! Who a request's response goes to.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use dekto_core::http::{BodyPart, HttpError, HttpHead, HttpResponse, ResponseBody};
+use dekto_core::http::{BodyPart, HttpError, HttpHead};
 
 use super::Lease;
 
@@ -38,85 +36,6 @@ pub trait Receive: Send + Sync + 'static {
 
     /// The request failed, or its body did.
     fn fail(&self, error: HttpError);
-}
-
-/// Receives one request's whole result, at most once.
-///
-/// It is called with the result and a [`Lease`] that holds the response's bytes against
-/// its owner's gate until dropped. When the request was cancelled, its owner closed or the
-/// client stopped before the result was known, it is dropped uncalled instead. A cancel that
-/// comes after it was called changes nothing, and one that comes just before, with the result
-/// on its way, may still have it dropped. It runs on one of the client's threads outside every
-/// lock of the client, so it may submit or cancel, but it holds up that thread, so it should
-/// only hand the result on.
-pub trait Complete: Send + 'static {
-    /// Takes the result.
-    fn complete(self, result: Result<HttpResponse, HttpError>, lease: Lease);
-}
-
-impl<F> Complete for F
-where
-    F: FnOnce(Result<HttpResponse, HttpError>, Lease) + Send + 'static,
-{
-    fn complete(self, result: Result<HttpResponse, HttpError>, lease: Lease) {
-        self(result, lease);
-    }
-}
-
-/// A receiver that hands a [`Complete`] the response as one value. It is for a body asked for
-/// whole at its head, which comes as one part.
-pub(super) struct Collect<C>(Mutex<Collecting<C>>);
-
-struct Collecting<C> {
-    head: Option<HttpHead>,
-    /// `None` once it was called.
-    completion: Option<C>,
-}
-
-impl<C: Complete> Collect<C> {
-    pub(super) fn new(completion: C) -> Self {
-        Self(Mutex::new(Collecting {
-            head: None,
-            completion: Some(completion),
-        }))
-    }
-
-    fn complete(&self, result: Result<HttpResponse, HttpError>, lease: Lease) {
-        let completion = self.lock().completion.take();
-        if let Some(completion) = completion {
-            completion.complete(result, lease);
-        }
-    }
-
-    /// Every critical section moves one value in or out.
-    fn lock(&self) -> MutexGuard<'_, Collecting<C>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl<C: Complete> Receive for Collect<C> {
-    fn head(&self, head: HttpHead) {
-        self.lock().head = Some(head);
-    }
-
-    fn part(&self, part: BodyPart, lease: Lease) {
-        let head = self.lock().head.take();
-        let (Some(head), true) = (head, part.end) else {
-            unreachable!("a body asked for whole comes once, after its head, in one part")
-        };
-        let result = ResponseBody::new(part.bytes).map(|body| HttpResponse {
-            status: head.status,
-            headers: head.headers,
-            url: head.url,
-            redirected: head.redirected,
-            body,
-        });
-        self.complete(result, lease);
-    }
-
-    fn fail(&self, error: HttpError) {
-        self.complete(Err(error), Lease::empty());
-    }
 }
 
 /// What `work` returns, or `None` when it panicked: the code of a receiver, or of a request,

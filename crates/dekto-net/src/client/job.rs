@@ -8,33 +8,12 @@ use dekto_core::http::HttpRequest;
 
 use super::pipe::Pipe;
 use super::{OwnerId, Receive, Sequence};
-use crate::exchange::Bound;
 use crate::{Cancel, StreamSwitch};
 
 /// What a queued request carries until a worker takes it or a cancel drops it.
 pub(super) struct Work {
     pub(super) request: HttpRequest,
     pub(super) receiver: Arc<dyn Receive>,
-    pub(super) want: Want,
-}
-
-/// How much of the body is wanted when the request is submitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Want {
-    /// All of it at once, as [`Owner::submit`](super::Owner::submit) does. It can never be
-    /// held or a stream, so ureq bounds the whole exchange.
-    Whole,
-    /// That is said later, with [`Ticket::read`](super::Ticket::read).
-    Asked,
-}
-
-impl Want {
-    pub(super) fn bound(self) -> Bound {
-        match self {
-            Self::Whole => Bound::Exchange,
-            Self::Asked => Bound::Head,
-        }
-    }
 }
 
 /// Where a request is.

@@ -34,7 +34,6 @@ fn job(sequence: u64) -> Job {
     let work = Work {
         request: get("http://127.0.0.1/"),
         receiver: Arc::new(Silent),
-        want: Want::Asked,
     };
     Job::new(Sequence(sequence), OwnerId(0), work)
 }

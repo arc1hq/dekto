@@ -27,7 +27,7 @@ use dekto_core::{Acknowledgement, ApplyError, Batch, Event, Startup};
 use diagnostics::{RejectionGuard, Rejections, checked, drain};
 pub use files::{FileBusy, FileError, FileHost, FileReply, NativeFiles};
 use host::{deliver, install};
-pub use http::{HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
+pub use http::{HttpBody, HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
 pub use log::{
     ENTRY_OVERHEAD_BYTES, MAX_FIXED_PAYLOAD_BYTES, MAX_TAIL_BYTES, MAX_TAIL_KEYS,
     SEALED_STATE_BYTES,

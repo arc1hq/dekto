@@ -336,13 +336,23 @@ fn serve(
         Reply::Stall(bytes) => {
             stream.write_all(&bytes)?;
             stream.flush()?;
-            // Says nothing more until the client closes or the drop shuts the socket.
-            let mut byte = [0_u8];
-            while stream.read(&mut byte)? != 0 {}
+            until_closed(&mut stream)
+        }
+        Reply::Script(script) => {
+            scripts.play(&script, &mut stream, |piece| Ok(piece.to_vec()))?;
+            if script.stalls {
+                until_closed(&mut stream)?;
+            }
             Ok(())
         }
-        Reply::Script(script) => scripts.play(&script, &mut stream, |piece| Ok(piece.to_vec())),
     }
+}
+
+/// Says nothing more until the client closes the connection or the server's drop shuts it.
+fn until_closed(stream: &mut TcpStream) -> io::Result<()> {
+    let mut byte = [0_u8];
+    while stream.read(&mut byte)? != 0 {}
+    Ok(())
 }
 
 /// The request head up to and including the blank line, read a byte at a time so nothing

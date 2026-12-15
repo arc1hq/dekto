@@ -156,9 +156,9 @@ impl NativeSource {
                 }
                 NativeSource::Files => worked = file_reply(entries, inbox),
                 NativeSource::Http => {
-                    if let Some(completion) = inbox.http.take() {
+                    if inbox.http.ready() {
                         worked = true;
-                        entries.turn(|ctx| entries.state.complete_http(ctx, completion));
+                        entries.turn(|ctx| entries.state.deliver_http(ctx));
                     }
                 }
                 NativeSource::Refresh => worked = refresh(entries, inbox),

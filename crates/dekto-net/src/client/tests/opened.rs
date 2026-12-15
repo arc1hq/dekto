@@ -8,7 +8,8 @@ use flate2::write::GzEncoder;
 
 use super::super::AskError;
 use super::support::{
-    Given, Opened, Sent, Taps, account, assert_stops_settled, holding, last, more, recorder,
+    Given, Opened, Sent, Taps, account, assert_stops_settled, assert_untouched, holding, last,
+    more, recorder,
 };
 use super::*;
 use crate::testing::Script;
@@ -87,7 +88,7 @@ fn a_head_without_a_body_is_followed_by_an_empty_last_part() {
 
 #[test]
 fn a_request_that_fails_before_its_head_only_fails() {
-    let client = client_running(1, opening(|_, _, _, _, _| Err(HttpError::Connect)));
+    let client = client_running(1, opening(|_, _, _, _| Err(HttpError::Connect)));
     let owner = client.owner();
     let opened = Opened::new(&owner, "http://127.0.0.1/");
     assert_eq!(opened.given(), Given::Failed(HttpError::Connect));
@@ -125,35 +126,47 @@ fn a_refused_open_hands_the_receiver_back() {
         .open(fetch("http://127.0.0.1/"), receiver)
         .unwrap_err();
     assert_eq!(refused.reason, Refusal::Closed);
-    assert!(matches!(events.try_recv().err(), Some(TryRecvError::Empty)));
+    assert_untouched(&events);
 
     let owner = client.owner();
     let _ = client.stop(HANG);
     let refused = owner
-        .open(fetch("http://127.0.0.1/"), refused.completion)
+        .open(fetch("http://127.0.0.1/"), refused.receiver)
         .unwrap_err();
     assert_eq!(refused.reason, Refusal::Stopped);
-    assert!(matches!(events.try_recv().err(), Some(TryRecvError::Empty)));
+    assert_untouched(&events);
 }
 
-/// A request wanted whole has no head to wait for, so ureq can hold all of it to the deadline
-/// as before; an opened one may become a stream, which such a limit would cut off.
+/// ureq takes its limits before anyone knows that the body will be a stream, so it must not
+/// hold the body to the deadline.
 #[test]
-fn only_a_submitted_request_is_held_to_its_deadline_by_ureq() {
-    let (seen, bounds) = mpsc::channel();
-    let open = opening(move |_, _, _, _, bound| {
-        seen.send(bound).unwrap();
-        Err(HttpError::Connect)
-    });
-    let client = client_running(1, open);
+fn a_stream_outlives_its_requests_deadline() {
+    let script = Script::new(
+        b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n",
+        vec![b"one".to_vec(), b"two".to_vec()],
+    );
+    let server = Server::start({
+        let script = script.clone();
+        move |_| Reply::Script(script.clone())
+    })
+    .unwrap();
+    let silent = Server::start(|_| {
+        Reply::Stall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial".to_vec())
+    })
+    .unwrap();
+    // Long enough for the heads to arrive.
+    let client = Client::new(Config::default().with_deadline(Duration::from_secs(2)));
     let owner = client.owner();
-    let (complete, receiver) = completion();
-    let _submitted = owner.submit(fetch("http://127.0.0.1/"), complete).unwrap();
-    assert_eq!(delivered(&receiver).result, Err(HttpError::Connect));
-    assert_eq!(bounds.recv_timeout(HANG), Ok(Bound::Exchange));
-    let opened = Opened::new(&owner, "http://127.0.0.1/");
-    assert_eq!(opened.given(), Given::Failed(HttpError::Connect));
-    assert_eq!(bounds.recv_timeout(HANG), Ok(Bound::Head));
+    let (stream, _) = Opened::with_head(&owner, &server.url("/chat"));
+    stream.ticket.read(BodyDemand::Next).unwrap();
+    assert!(script.cue().send_next());
+    assert_eq!(stream.given(), more(b"one"));
+    // Opened later, so once this one's deadline has ended it, the stream's has passed too.
+    let (bounded, _) = Opened::with_head(&owner, &silent.url("/"));
+    assert_eq!(bounded.given(), Given::Failed(HttpError::Timeout));
+    stream.ticket.read(BodyDemand::Next).unwrap();
+    assert!(script.cue().send_next());
+    assert_eq!(stream.given(), more(b"two"));
 }
 
 #[test]
@@ -345,28 +358,6 @@ fn a_rest_that_is_too_large_frees_the_thread_that_still_reads() {
     assert_eq!(same_thread, thread);
 }
 
-/// Held, it would wait for an ask that never comes.
-#[test]
-fn a_submitted_body_is_kept_to_the_cap_and_never_held() {
-    let taps = Taps::default();
-    let client = client_of(&taps);
-    let owner = client.owner();
-    for over in [0, 1] {
-        let tap = taps.tap();
-        let (complete, receiver) = completion();
-        let _ticket = owner.submit(fetch(&tap.url), complete).unwrap();
-        tap.send(&vec![7; MAX_RESPONSE_BYTES + over]);
-        drop(tap);
-        let result = delivered(&receiver).result;
-        if over == 0 {
-            assert_eq!(result.unwrap().body.as_bytes().len(), MAX_RESPONSE_BYTES);
-        } else {
-            assert_eq!(result, Err(HttpError::TooLarge));
-        }
-    }
-    assert_eq!(support::lent(&client), (0, 0));
-}
-
 /// The owner counts as closed before the close has cancelled its requests one by one.
 #[test]
 fn nothing_is_delivered_once_the_owner_counts_as_closed() {
@@ -376,10 +367,10 @@ fn nothing_is_delivered_once_the_owner_counts_as_closed() {
         let (answer, answering) = mpsc::channel::<()>();
         let answering = Mutex::new(answering);
         let open_tap = taps.open();
-        let open = opening(move |agent, request, cancel, deadline, bound| {
+        let open = opening(move |agent, request, cancel, deadline| {
             arrived.send(()).unwrap();
             answering.lock().unwrap().recv_timeout(HANG).unwrap();
-            open_tap(agent, request, cancel, deadline, bound)
+            open_tap(agent, request, cancel, deadline)
         });
         let client = client_running(1, open);
         let owner = client.owner();
@@ -416,8 +407,8 @@ impl std::io::Read for Panics {
 #[test]
 fn a_panic_while_a_body_is_read_ends_it_crashed_and_the_thread_goes_on() {
     let server = echo();
-    let open = opening(|agent, request, cancel, deadline, bound| {
-        let mut response = exchange::open(agent, request, cancel, deadline, bound)?;
+    let open = opening(|agent, request, cancel, deadline| {
+        let mut response = open_to_head(agent, request, cancel, deadline)?;
         if request.url().as_str().ends_with("/panic") {
             let limits = crate::body::Limits::new(cancel, deadline, HANG);
             response.body = crate::BodyReader::new(Panics, false, None, limits);

@@ -12,6 +12,7 @@ use super::super::{Owner, Receive, Ticket};
 use super::*;
 use crate::BodyReader;
 use crate::body::Limits;
+use crate::exchange::{self, Bound};
 
 /// One call on a [`Recorder`].
 pub(super) enum Event {
@@ -21,7 +22,8 @@ pub(super) enum Event {
     Fail(HttpError),
 }
 
-/// Sends every call to the test. Dropped, it disconnects.
+/// Sends every call to the test. Dropped, with every clone, it disconnects.
+#[derive(Clone)]
 pub(super) struct Recorder(Sender<Event>);
 
 impl Recorder {
@@ -52,6 +54,11 @@ pub(super) fn recorder() -> (Recorder, Receiver<Event>) {
     (Recorder(sender), events)
 }
 
+/// Asserts that the receiver behind `events` is there and was never called.
+pub(super) fn assert_untouched(events: &Receiver<Event>) {
+    assert!(matches!(events.try_recv().err(), Some(TryRecvError::Empty)));
+}
+
 /// What a receiver was given after the head.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Given {
@@ -60,6 +67,20 @@ pub(super) enum Given {
     /// The body's last part.
     Last(Vec<u8>),
     Failed(HttpError),
+}
+
+/// A response whose whole body came in one part.
+pub(super) struct Whole {
+    pub(super) bytes: Vec<u8>,
+    pub(super) lease: Lease,
+    /// The thread that brought the head.
+    pub(super) thread: String,
+}
+
+impl Whole {
+    pub(super) fn text(&self) -> &str {
+        std::str::from_utf8(&self.bytes).unwrap()
+    }
 }
 
 /// One opened request, as the app side sees it.
@@ -121,11 +142,32 @@ impl Opened {
         self.given()
     }
 
+    /// Waits for the head, asks for all of the body, as `fetch` does, and waits for it.
+    pub(super) fn whole(&self) -> Whole {
+        let (_, thread) = self.head();
+        self.ticket.read(BodyDemand::Rest).unwrap();
+        match self.event() {
+            Event::Part(BodyPart { bytes, end: true }, lease) => Whole {
+                bytes,
+                lease,
+                thread,
+            },
+            Event::Part(..) => panic!("a body asked for at once came in parts"),
+            Event::Head(..) => panic!("a second head came"),
+            Event::Fail(error) => panic!("{error} came after the head"),
+        }
+    }
+
     /// Asserts that nothing has come that was not looked at.
     pub(super) fn assert_quiet(&self) {
+        assert_untouched(&self.events);
+    }
+
+    /// Asserts that the receiver is gone by now, without another call.
+    pub(super) fn assert_dropped_already(&self) {
         assert!(matches!(
             self.events.try_recv().err(),
-            Some(TryRecvError::Empty)
+            Some(TryRecvError::Disconnected)
         ));
     }
 
@@ -242,7 +284,7 @@ impl Taps {
     /// Opens the fed bodies, in place of a server.
     pub(super) fn open(&self) -> Box<Open> {
         let taps = self.clone();
-        opening(move |agent, request, cancel, deadline, _| {
+        opening(move |agent, request, cancel, deadline| {
             let url = request.url();
             let fed = taps.0.lock().unwrap().waiting.remove(url.as_str()).unwrap();
             let limits = Limits::new(cancel, deadline, agent.config.stream_idle_timeout());
@@ -281,8 +323,8 @@ impl Tap {
 /// connection.
 pub(super) fn open_telling(reading: &Sender<()>) -> Box<Open> {
     let reading = reading.clone();
-    opening(move |agent, request, cancel, deadline, bound| {
-        let response = exchange::follow(agent, request, cancel, &deadline, bound)?.response;
+    opening(move |agent, request, cancel, deadline| {
+        let response = exchange::follow(agent, request, cancel, &deadline, Bound::Head)?.response;
         let limits = Limits::new(cancel, deadline, agent.config.stream_idle_timeout());
         Ok(OpenResponse {
             head: HttpHead {

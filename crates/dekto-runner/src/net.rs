@@ -5,9 +5,12 @@
 //! A session's JS thread holds its host until the thread ends, and a JS thread may never
 //! end, so nothing here waits for a drop to cancel a session's requests: the session closes
 //! its owner itself (unit net-d, §4.3). Nothing here runs per frame or touches the window.
-use dekto_core::http::{HttpError, HttpRequest, HttpResponse};
-use dekto_js::{HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
-use std::{cell::Cell, sync::Arc};
+use dekto_core::http::{BodyDemand, BodyPart, HttpError, HttpHead, HttpRequest};
+use dekto_js::{HttpBody, HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
+use std::{
+    cell::Cell,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 /// The process's HTTP client: its queue and its worker threads, which start only with the
 /// first request any session sends. Main thread only.
@@ -81,20 +84,76 @@ impl HttpHost for Host {
         reply: HttpReply,
     ) -> Result<Box<dyn HttpTicket>, HttpBusy> {
         self.owner
-            .submit(request, Reply(reply))
+            .open(request, Receiver::new(reply))
             .map(|ticket| Box::new(Ticket(ticket)) as Box<dyn HttpTicket>)
-            .map_err(|refused| HttpBusy(refused.completion.0))
+            .map_err(|refused| HttpBusy(refused.receiver.into_reply()))
     }
 }
 
-/// A reply as the client completes it; a refused submit hands it back unchanged.
-struct Reply(HttpReply);
+/// A request's endpoint in the engine, as the client delivers to it. Dropped before the
+/// response ended, it fails the request `crashed`.
+///
+/// Its lock is held while a piece is handed on, which only queues it. It has to be held for
+/// the head: JS can take that and ask for the body, and another thread bring the answer,
+/// before `HttpReply::head` has returned where the answer goes.
+struct Receiver(Mutex<Endpoint>);
 
-impl dekto_net::Complete for Reply {
-    /// The lease goes with the result, so the session's byte gate holds the body until JS
-    /// has copied it.
-    fn complete(self, result: Result<HttpResponse, HttpError>, lease: dekto_net::Lease) {
-        self.0.complete(result, Box::new(lease));
+enum Endpoint {
+    /// Waits for the head.
+    Reply(HttpReply),
+    /// Waits for the body.
+    Body(HttpBody),
+    /// The request failed.
+    Over,
+}
+
+impl Receiver {
+    fn new(reply: HttpReply) -> Self {
+        Self(Mutex::new(Endpoint::Reply(reply)))
+    }
+
+    /// The reply of a receiver the client refused, which it never called.
+    fn into_reply(self) -> HttpReply {
+        match self.0.into_inner().unwrap_or_else(PoisonError::into_inner) {
+            Endpoint::Reply(reply) => reply,
+            Endpoint::Body(_) | Endpoint::Over => {
+                unreachable!("a refused receiver is handed back unused")
+            }
+        }
+    }
+
+    /// A panic while it was held leaves an endpoint that was used up, so the request is over
+    /// or fails `crashed`.
+    fn lock(&self) -> MutexGuard<'_, Endpoint> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl dekto_net::Receive for Receiver {
+    fn head(&self, head: HttpHead) {
+        let mut endpoint = self.lock();
+        let Endpoint::Reply(reply) = std::mem::replace(&mut *endpoint, Endpoint::Over) else {
+            unreachable!("a response has one head, and nothing comes after a failure")
+        };
+        *endpoint = Endpoint::Body(reply.head(head));
+    }
+
+    /// The lease goes with the part, so the session's byte gate holds its bytes until JS has
+    /// copied them.
+    fn part(&self, part: BodyPart, lease: dekto_net::Lease) {
+        let mut endpoint = self.lock();
+        let Endpoint::Body(body) = &mut *endpoint else {
+            unreachable!("parts come after the head and before a failure")
+        };
+        body.part(part, Box::new(lease));
+    }
+
+    fn fail(&self, error: HttpError) {
+        match std::mem::replace(&mut *self.lock(), Endpoint::Over) {
+            Endpoint::Reply(reply) => reply.fail(error),
+            Endpoint::Body(body) => body.fail(error),
+            Endpoint::Over => unreachable!("a request fails once"),
+        }
     }
 }
 
@@ -103,5 +162,12 @@ struct Ticket(dekto_net::Ticket);
 impl HttpTicket for Ticket {
     fn cancel(&self) {
         self.0.cancel();
+    }
+
+    fn read(&self, demand: BodyDemand) {
+        if let Err(refusal) = self.0.read(demand) {
+            // It would never be answered, and JS would wait for it forever.
+            unreachable!("the engine asks only when the body can answer: {refusal:?}")
+        }
     }
 }

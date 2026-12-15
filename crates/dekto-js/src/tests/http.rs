@@ -10,9 +10,10 @@ use crate::http::tests::{Lease, response};
 use crate::module::tests::{Keeping as KeepingModules, Listing};
 use crate::{HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp};
 use dekto_core::http::{
-    Header, HeaderList, HeaderName, HeaderValue, HttpError, HttpRequest, HttpResponse, HttpStatus,
-    HttpUrl, MAX_IN_FLIGHT, MAX_METHOD_BYTES, MAX_REQUEST_BODY_BYTES, MAX_REQUEST_BYTES_IN_FLIGHT,
-    MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS, MAX_URL_BYTES, RedirectMode, ResponseBody,
+    BodyDemand, Header, HeaderList, HeaderName, HeaderValue, HttpError, HttpRequest, HttpResponse,
+    HttpStatus, HttpUrl, MAX_IN_FLIGHT, MAX_METHOD_BYTES, MAX_REQUEST_BODY_BYTES,
+    MAX_REQUEST_BYTES_IN_FLIGHT, MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS, MAX_URL_BYTES,
+    RedirectMode, ResponseBody,
 };
 use dekto_module::Module;
 
@@ -64,6 +65,9 @@ impl HttpTicket for Ticket {
     fn cancel(&self) {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
+
+    /// Nothing: these hosts deliver a body whole, unasked, with its head.
+    fn read(&self, _: BodyDemand) {}
 }
 
 impl HttpHost for Keeping {
@@ -129,7 +133,7 @@ pub(super) fn fetching(source: &str, host: Option<Arc<dyn HttpHost>>) -> Options
 }
 
 /// `source` after the primitive, with requests going to `host`.
-fn exposed(source: &str, host: Option<Arc<dyn HttpHost>>) -> Options {
+pub(super) fn exposed(source: &str, host: Option<Arc<dyn HttpHost>>) -> Options {
     Options {
         http: NativeHttp::exposed(host),
         ..options(&format!("{PRIMITIVE}{source}"))
@@ -776,7 +780,7 @@ const FILES: Listing = Listing {
 };
 
 #[test]
-fn completions_take_one_native_turn_each_after_module_replies_and_before_events() {
+fn arrivals_take_one_native_turn_each_after_module_replies_and_before_events() {
     let http = Arc::new(Keeping::default());
     let modules = Arc::new(KeepingModules::default());
     let source = format!(
@@ -821,7 +825,10 @@ fn completions_take_one_native_turn_each_after_module_replies_and_before_events(
     release.send(()).unwrap();
     assert_eq!(
         running.settled(),
-        ["module 1", "http 1", "press", "module 2", "http 2"]
+        [
+            // The first HTTP turn is the first response's head, which settles nothing yet.
+            "module 1", "press", "module 2", "http 1", "http 2"
+        ]
     );
     running.stop();
 }

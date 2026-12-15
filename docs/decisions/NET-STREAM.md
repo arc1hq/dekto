@@ -26,13 +26,12 @@ also fixed at that point, when nobody knows yet whether the app will stream the 
 - **The deadline before the head is a limit per phase.** ureq has no limit that stops at
   the head. So `open` gives the name lookup, the connect, sending the head, sending the
   body and receiving the head each what was left of the deadline when the hop began.
-- **A request wanted whole keeps `timeout_global`**: `Agent::execute` and `Owner::submit`,
-  whose bodies are never a stream. Its deadline can still end a read in the middle of its
-  wait.
+- **`Agent::execute` keeps `timeout_global`**, because its body is never a stream. Its deadline
+  can still end a read in the middle of its wait.
 - **A pipe joins the thread that reads a body to the JS thread that asks for it**
   (`client/pipe.rs`). Every request of a `Client` runs through one. `Owner::open` hands out
-  the head, and `Ticket::read` asks for the body. `Owner::submit`, which app `fetch` uses so
-  far, asks for all of it before the head goes out and collects it.
+  the head, and `Ticket::read` asks for the body. App `fetch` asks for all of it as soon as JS
+  has the head.
 - **A body that can wait for JS is lent its thread**, so that open streams do not hold up
   other requests ([Lending](#lending)).
 - **One clock per client ends every body that is due** ([The clock](#the-clock)).
@@ -177,8 +176,8 @@ and in its data, a `Content-Length` body, and TLS records cut after 7 bytes.
 
 ## Limits of this design
 
-- The phases before the head are bounded one by one, not together, for a request opened rather
-  than wanted whole. A server that uses up several of them holds it that much longer than
+- The phases before the head are bounded one by one, not together, for every request of a
+  `Client`. A server that uses up several of them holds it that much longer than
   300 s. The clock starts with the body.
 - A name lookup and a TCP connect cannot be interrupted, by the clock or by anything else. The
   connect limit bounds them.

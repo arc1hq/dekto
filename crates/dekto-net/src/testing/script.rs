@@ -5,13 +5,16 @@ use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// A reply whose head is sent at once and whose pieces are each held back until the test
-/// releases them with [`Cue::send_next`]. After the last piece the connection closes.
+/// releases them with [`Cue::send_next`]. After the last piece the connection closes, unless
+/// the script [stalls](Self::then_stall).
 /// Clones share their [`Cue`], so a script answers one request only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     head: Vec<u8>,
     pieces: Vec<Vec<u8>>,
     cut: Cut,
+    /// Whether the connection stays open after the last piece.
+    pub(super) stalls: bool,
     cue: Cue,
 }
 
@@ -47,6 +50,7 @@ impl Script {
             head: head.to_vec(),
             pieces,
             cut: Cut::Whole,
+            stalls: false,
             cue: Cue(Arc::default()),
         }
     }
@@ -68,6 +72,16 @@ impl Script {
     pub fn byte_by_byte(self) -> Self {
         Self {
             cut: Cut::EachByte,
+            ..self
+        }
+    }
+
+    /// Keeps the connection open after the last piece, until the client closes it or the
+    /// server is dropped. Plain HTTP only.
+    #[must_use]
+    pub fn then_stall(self) -> Self {
+        Self {
+            stalls: true,
             ..self
         }
     }

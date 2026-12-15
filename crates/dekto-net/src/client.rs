@@ -47,12 +47,11 @@ mod worker;
 mod tests;
 
 use clock::Clock;
-use job::{Job, Want, Work};
+use job::{Job, Work};
 pub use pipe::AskError;
 use pool::{Most, Pool};
 use queue::{Closed, Queue};
-use receive::Collect;
-pub use receive::{Complete, Receive};
+pub use receive::Receive;
 use worker::Wake;
 
 /// The most worker threads a [`Client`] runs, over all owners and hosts: `NSURLSession`'s
@@ -82,15 +81,15 @@ pub enum Refusal {
     Stopped,
 }
 
-/// A refused request, with its receiver or completion handed back unused.
-pub struct Refused<C> {
+/// A refused request, with its receiver handed back unused.
+pub struct Refused<R> {
     /// Why it was refused.
     pub reason: Refusal,
-    /// The receiver or completion that was passed in, never called.
-    pub completion: C,
+    /// The receiver that was passed in, never called.
+    pub receiver: R,
 }
 
-impl<C> std::fmt::Debug for Refused<C> {
+impl<R> std::fmt::Debug for Refused<R> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Refused")
@@ -99,16 +98,26 @@ impl<C> std::fmt::Debug for Refused<C> {
     }
 }
 
-/// Runs one request on a worker's agent up to its head; [`exchange::open`] outside tests.
+/// Runs one request on a worker's agent up to its head; [`open_to_head`] outside tests.
 type Open = dyn for<'cancel> Fn(
         &Agent,
         &HttpRequest,
         &'cancel Cancel,
         Deadline,
-        Bound,
     ) -> Result<OpenResponse<'cancel>, HttpError>
     + Send
     + Sync;
+
+/// Opens `request` with each phase before its head held to what is left of `deadline`. ureq
+/// may not hold all of it to the deadline, because the body may become a stream.
+fn open_to_head<'cancel>(
+    agent: &Agent,
+    request: &HttpRequest,
+    cancel: &'cancel Cancel,
+    deadline: Deadline,
+) -> Result<OpenResponse<'cancel>, HttpError> {
+    exchange::open(agent, request, cancel, deadline, Bound::Head)
+}
 
 /// A request's place in the FIFO: unique per client and increasing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -219,7 +228,7 @@ impl Client {
                 lent: MAX_STREAMS,
             },
             agent: Agent::new,
-            open: Box::new(exchange::open),
+            open: Box::new(open_to_head),
             #[cfg(test)]
             reports: Reports::default(),
         })
@@ -321,46 +330,9 @@ impl Owner {
         match self.admit() {
             Ok(state) => {
                 let receiver = Arc::new(receiver);
-                Ok(self.queue(
-                    state,
-                    Work {
-                        request,
-                        receiver,
-                        want: Want::Asked,
-                    },
-                ))
+                Ok(self.queue(state, Work { request, receiver }))
             }
-            Err(reason) => Err(Refused {
-                reason,
-                completion: receiver,
-            }),
-        }
-    }
-
-    /// Like [`Owner::open`] for a response that is wanted whole: `completion` receives the
-    /// result once, unless the request is cancelled first, and the whole request is held to
-    /// its deadline. The ticket can only cancel.
-    ///
-    /// # Errors
-    /// As [`Owner::open`], with `completion` unused.
-    pub fn submit<C: Complete>(
-        &self,
-        request: HttpRequest,
-        completion: C,
-    ) -> Result<Ticket, Refused<C>> {
-        match self.admit() {
-            Ok(state) => {
-                let receiver = Arc::new(Collect::new(completion));
-                Ok(self.queue(
-                    state,
-                    Work {
-                        request,
-                        receiver,
-                        want: Want::Whole,
-                    },
-                ))
-            }
-            Err(reason) => Err(Refused { reason, completion }),
+            Err(reason) => Err(Refused { reason, receiver }),
         }
     }
 
@@ -487,11 +459,6 @@ impl std::fmt::Debug for Lease {
 }
 
 impl Lease {
-    /// Holds nothing, as for a response without a body.
-    fn empty() -> Self {
-        Self { held: None }
-    }
-
     /// The bytes this lease holds against its owner's gate.
     #[must_use]
     pub fn bytes(&self) -> usize {

@@ -1872,8 +1872,8 @@
         }
         response.#body = bodyRecord(extracted === null ? null : extracted[0]);
       };
-      // A response from the network: `result` is the native one, own data throughout.
-      networkResponse = (result) => {
+      // A response from the network: `result` is the native head, own data throughout.
+      networkResponse = (result, bytes) => {
         const response = new Response(internal);
         response.#type = "basic";
         response.#url = result.url;
@@ -1884,7 +1884,7 @@
         for (let index = 0; index < flat.length; index += 2)
           append(list, [flat[index], flat[index + 1]]);
         response.#headers = makeHeaders(list, true);
-        response.#body = bodyRecord(new Uint8ArrayType(result.body));
+        response.#body = bodyRecord(new Uint8ArrayType(bytes));
         return response;
       };
     }
@@ -1942,10 +1942,18 @@
             reject(error);
           }
         };
-        apply(then, sent[1], [
-          settle(networkResponse, resolve),
-          settle(failure, reject),
-        ]);
+        const fail = settle(failure, reject);
+        // The promise waits for the whole body, so it is asked for with the head, which
+        // `respond` holds until then: native cancels a response whose `read` is gone.
+        const readAll = (head) => {
+          const respond = (part) => networkResponse(head, part.bytes);
+          try {
+            apply(then, head.read(true), [settle(respond, resolve), fail]);
+          } catch (error) {
+            fail(error);
+          }
+        };
+        apply(then, sent[1], [readAll, fail]);
       });
     },
   };

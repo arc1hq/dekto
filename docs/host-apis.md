@@ -1312,16 +1312,18 @@ not have (`body` as a stream, `blob()`, `FormData`); they fail at run time as ab
 | Requests in flight per session                 | 256                                                                                    | `busy`                       |
 | Request bodies held per session                | 32 MiB                                                                                 | `busy`                       |
 | Arrived bodies JS has not taken, per session   | 32 MiB                                                                                 | `busy`; queued requests wait |
-| Requests running at once, per process          | 6, all hosts; the rest queue in order                                                  | they wait                    |
+| Requests running at once, per process          | 6, all hosts, and up to 32 bodies that wait for JavaScript; the rest queue in order    | they wait                    |
 | Redirects                                      | 20                                                                                     | `redirect`                   |
 | Connect                                        | 15 s per name lookup and per connect with its TLS handshake                            | `timeout`                    |
 | Idle                                           | 60 s between two reads or two writes                                                   | `timeout`                    |
 | Deadline                                       | 300 s from when a worker starts the request, redirects and the last body byte included | `timeout`                    |
 
 The limits are Rust constants in `dekto_core::http`, and the six workers are
-`dekto_net::MAX_WORKERS`. A `Content-Length` over 16 MiB fails before any body byte is
-read, and a gzip body fails once it inflates past 16 MiB, so a decompression bomb costs at most 16 MiB; a body whose compressed size is over
-16 MiB fails too. A body shorter than its `Content-Length` is `protocol`. Time spent
+`dekto_net::MAX_WORKERS`. A `Content-Length` over 16 MiB fails as soon as JavaScript has
+the response's head, and a gzip body fails once it inflates past 16 MiB, so a decompression bomb costs at most 16 MiB; a body whose compressed size is over
+16 MiB fails too. A body shorter than its `Content-Length` is `protocol`. Before the head
+has arrived the deadline bounds each step by itself (sending the request, receiving the
+head), so a server slow at several of them can hold a request longer than 300 s. Time spent
 waiting for one of the six workers does not count towards the deadline: for a bound on
 the whole call, pass `AbortSignal.timeout(ms)` as the `signal`.
 

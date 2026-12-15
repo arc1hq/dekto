@@ -265,6 +265,14 @@ impl Engines {
     }
 }
 
+/// A client under which a stalled connection outlives the test's patience unless the runner
+/// closes it: the default idle timeout equals the watchdog, and would close it just in time.
+fn patient_net() -> Rc<AppNet> {
+    Rc::new(AppNet::new(
+        dekto_net::Config::default().with_idle_timeout(WATCHDOG * 10),
+    ))
+}
+
 /// A process, its window and what it reported.
 pub(super) struct Stage {
     pub(super) native: headless::Sessions,
@@ -360,11 +368,7 @@ impl Stage {
             Rc::new(move |options, output| spawning.spawn(options, output, nudge.clone()));
         settings.limits = limits;
         settings.modules = modules;
-        // A stalled connection outlives the test's patience unless the runner closes it:
-        // the default idle timeout equals the watchdog, and would close it just in time.
-        settings.net = Rc::new(AppNet::new(
-            dekto_net::Config::default().with_idle_timeout(WATCHDOG * 10),
-        ));
+        settings.net = patient_net();
         if let Some(storage) = storage {
             settings.storage = storage;
         }
@@ -753,13 +757,15 @@ impl Single {
         )
     }
 
-    /// [`Self::launched`], with every session's engine started by `spawn`.
+    /// [`Self::launched`], with every session's engine started by `spawn`, and connections
+    /// that only the runner closes.
     pub(super) fn launched_spawning(
         launched: Launched,
         spawn: Rc<Spawn>,
     ) -> Result<Self, Box<dyn Error>> {
         let mut settings = Settings::of(launched.observer, false, Scope::Single);
         settings.spawn = spawn;
+        settings.net = patient_net();
         Self::wired(
             settings,
             launched.bundle,

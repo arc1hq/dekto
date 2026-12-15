@@ -6,10 +6,10 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
-use dekto_core::http::{BodyDemand, HttpError};
+use dekto_core::http::HttpError;
 use dekto_thread::Reservation;
 
-use super::job::{AgentIs, Body, Job, Left, Want, Work};
+use super::job::{AgentIs, Body, Job, Left, Work};
 use super::pipe::{Answer, Coding, Opening, Step, Writer};
 use super::pool::{Then, ThreadNumber};
 use super::receive::caught;
@@ -171,18 +171,14 @@ impl Shared {
         let Some(work) = job.start(&agent.agent) else {
             return (AgentIs::Usable, self.leave(&mut self.lock(), job));
         };
-        let Work {
-            request,
-            receiver,
-            want,
-        } = *work;
+        let Work { request, receiver } = *work;
         let deadline = Deadline::new(Instant::now(), self.config.deadline());
-        let opened = caught(|| (self.open)(agent, &request, &job.cancel, deadline, want.bound()));
+        let opened = caught(|| (self.open)(agent, &request, &job.cancel, deadline));
         drop(request);
         let panicked = opened.is_none();
         let error = match opened {
             Some(Ok(response)) if self.start_clock() => {
-                return self.run_body(job, receiver, want, deadline, response);
+                return self.run_body(job, receiver, deadline, response);
             }
             Some(Err(error)) => error,
             Some(Ok(_)) | None => HttpError::Crashed,
@@ -206,7 +202,6 @@ impl Shared {
         self: &Arc<Self>,
         job: &Arc<Job>,
         receiver: Arc<dyn Receive>,
-        want: Want,
         deadline: Deadline,
         response: OpenResponse<'_>,
     ) -> (AgentIs, Then) {
@@ -224,13 +219,6 @@ impl Shared {
         let mut writer = Writer::new(opening, Instant::now());
         #[cfg(test)]
         writer.report_parks(self.reports.parks.clone());
-        let asked = match want {
-            Want::Asked => None,
-            Want::Whole => match writer.pipe().read(BodyDemand::Rest, Instant::now()) {
-                Ok(step) => Some(step),
-                Err(_) => unreachable!("nobody else has the pipe yet, so nothing was asked"),
-            },
-        };
         let body = Body::new(Arc::clone(writer.pipe()), reader.switch(), receiver);
         let body = match job.publish(body) {
             Ok(body) => body,
@@ -245,9 +233,6 @@ impl Shared {
         let admitted = self.lock().admits(job);
         if admitted && let Some(receiver) = body.receiver() {
             caught(move || receiver.head(head));
-        }
-        if let Some(step) = asked {
-            self.settle(job, body, step);
         }
         self.lock().queue.reading(job);
         // Only now: JS may have asked since the head went out, and a change from here on
