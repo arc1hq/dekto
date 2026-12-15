@@ -35,7 +35,13 @@ below are the prototype's, on one Mac, unless they say otherwise.
   full load. The registry climbs from each to its importers until it reaches a boundary (a
   module that exports only components, or the entry module), runs those modules again and
   lets React's runtime swap the components. React flushes the swap synchronously, so a
-  refresh is at most one op batch.
+  refresh is at most one op batch. A boundary that exports other components than before (one
+  more, or another default export) has its importers run too: they hold the old exports and
+  would go on showing them.
+- **A script counts as a whole or not at all.** The registry builds the new set of modules
+  beside the live one and hands React the new components only when every module ran. So a
+  script that is incomplete, or a module that throws, leaves the app and its state with the
+  code they had.
 - **Today's build stays.** The same esbuild bundle is built on every save. It reports every
   error and warning, and says what each import resolves to.
 - **oxc-transform 0.161.0 adds React's two refresh calls**, and only that: esbuild still
@@ -113,6 +119,8 @@ scheduled an update; the prototype's load times showed no difference beyond nois
   checks that state is kept and that one batch is sent, and that a build that names no hook
   reaches none.
 - A production build never names a hook.
+- The registry (`packages/dekto-cli/src/refresh-runtime/`) keeps the full script's code of every
+  module of the app: a save that takes an edit back sends nothing for that file.
 - A react-reconciler upgrade checks that `injectIntoDevTools` still passes
   `setRefreshHandler` and `scheduleRefresh`.
 
