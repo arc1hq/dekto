@@ -14,9 +14,20 @@ use dekto_core::http::{
     MAX_UNTAKEN_BYTES, Method, RedirectMode,
 };
 
-use super::{Client, Execute, Lease, MAX_WORKERS, Refusal, STOP_WAIT, Stopped};
+use super::pool::Most;
+use super::{
+    Client, Lease, MAX_STREAMS, MAX_WORKERS, Open, Parts, Refusal, Reports, STOP_WAIT, Stopped,
+};
+use crate::exchange::{self, Bound};
 use crate::testing::{Reply, Server};
-use crate::{Agent, Cancel, Config};
+use crate::transport::Deadline;
+use crate::{Agent, Cancel, Config, OpenResponse};
+
+mod clock;
+mod endings;
+mod lending;
+mod opened;
+mod support;
 
 /// Long enough that only a hang reaches it.
 const HANG: Duration = Duration::from_secs(10);
@@ -83,12 +94,51 @@ fn fetch(url: &str) -> HttpRequest {
 
 /// A client with `workers` workers that runs requests on real agents.
 fn client_with(workers: usize) -> Client {
-    client_running(workers, Box::new(Agent::execute))
+    client_running(workers, Box::new(exchange::open))
 }
 
-/// A client with `workers` workers that runs requests with `execute`.
-fn client_running(workers: usize, execute: Box<Execute>) -> Client {
-    Client::with_parts(Config::default(), workers, execute)
+/// A client with `workers` workers that runs requests with `open`.
+fn client_running(workers: usize, open: Box<Open>) -> Client {
+    let most = Most {
+        workers,
+        lent: MAX_STREAMS,
+    };
+    Client::with_parts(Parts {
+        most,
+        open,
+        ..parts()
+    })
+}
+
+/// What [`Client::new`] is made of, for a test to change.
+fn parts() -> Parts {
+    Parts {
+        config: Config::default(),
+        most: Most {
+            workers: MAX_WORKERS,
+            lent: MAX_STREAMS,
+        },
+        agent: Agent::new,
+        open: Box::new(exchange::open),
+        reports: Reports::default(),
+    }
+}
+
+/// `open` as a client holds it. Naming the bound here is what lets a closure meet it.
+fn opening<Opens>(open: Opens) -> Box<Open>
+where
+    Opens: for<'cancel> Fn(
+            &Agent,
+            &HttpRequest,
+            &'cancel Cancel,
+            Deadline,
+            Bound,
+        ) -> Result<OpenResponse<'cancel>, HttpError>
+        + Send
+        + Sync
+        + 'static,
+{
+    Box::new(open)
 }
 
 /// A server that answers `200 OK` with the request's path as the body, and records it.
@@ -151,7 +201,7 @@ fn arrival(arrived: &Receiver<()>) {
 /// How many workers the client started, and how many requests are queued.
 fn counts(client: &Client) -> (usize, usize) {
     let state = client.shared.lock();
-    (state.workers, state.queue.len())
+    (state.pool.workers(), state.queue.len())
 }
 
 #[test]
@@ -499,14 +549,14 @@ fn a_gated_owner_starts_no_queued_request_until_a_lease_is_dropped() {
 
 #[test]
 fn a_panicking_request_completes_crashed_and_the_worker_survives() {
-    let execute = |agent: &Agent, request: &HttpRequest, cancel: &Cancel| {
+    let open = opening(|agent, request, cancel, deadline, bound| {
         assert!(
             !request.url().as_str().ends_with("/panic"),
             "a request that panics"
         );
-        agent.execute(request, cancel)
-    };
-    let client = client_running(1, Box::new(execute));
+        exchange::open(agent, request, cancel, deadline, bound)
+    });
+    let client = client_running(1, open);
     let owner = client.owner();
     let server = echo();
     let (complete, receiver) = completion();
@@ -563,12 +613,12 @@ fn a_request_that_ends_after_stop_is_not_delivered() {
     let (finish, finishing) = mpsc::channel::<()>();
     let (started, finishing) = (Mutex::new(started), Mutex::new(finishing));
     // A request no shutdown interrupts, like one inside a TCP connect.
-    let execute = move |_: &Agent, _: &HttpRequest, _: &Cancel| {
+    let open = opening(move |_, _, _, _, _| {
         started.lock().unwrap().send(()).unwrap();
         let _ = finishing.lock().unwrap().recv();
         Err(HttpError::Timeout)
-    };
-    let client = client_running(1, Box::new(execute));
+    });
+    let client = client_running(1, open);
     let owner = client.owner();
     let (complete, running) = completion();
     let _a = owner

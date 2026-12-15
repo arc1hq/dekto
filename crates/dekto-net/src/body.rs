@@ -62,7 +62,7 @@ impl StreamSwitch {
         self.streaming.store(true, Ordering::SeqCst);
     }
 
-    fn is_streaming(&self) -> bool {
+    pub(crate) fn is_streaming(&self) -> bool {
         self.streaming.load(Ordering::SeqCst)
     }
 }
@@ -129,6 +129,9 @@ pub struct BodyReader<'cancel> {
     source: Source<'cancel>,
     limits: Limits<'cancel>,
     announced: Option<u64>,
+    gzip: bool,
+    /// The wire's count after the last read; the wire itself goes at the end.
+    wire: usize,
 }
 
 impl std::fmt::Debug for BodyReader<'_> {
@@ -157,6 +160,16 @@ enum Decoder<'cancel> {
     Gzip(Box<GzDecoder<BufReader<Wire<'cancel>>>>),
 }
 
+impl Decoder<'_> {
+    /// The bytes taken off the wire so far.
+    fn wire(&self) -> usize {
+        match self {
+            Self::Identity(wire) => wire.bytes,
+            Self::Gzip(gzip) => gzip.get_ref().get_ref().bytes,
+        }
+    }
+}
+
 impl<'cancel> BodyReader<'cancel> {
     /// A reader of `wire`, inflating it when `gzip` is set, whose server announced
     /// `announced` bytes. Reads nothing yet.
@@ -179,6 +192,8 @@ impl<'cancel> BodyReader<'cancel> {
             },
             limits,
             announced,
+            gzip,
+            wire: 0,
         }
     }
 
@@ -188,6 +203,17 @@ impl<'cancel> BodyReader<'cancel> {
     #[must_use]
     pub fn announced(&self) -> Option<u64> {
         self.announced
+    }
+
+    /// Whether it is inflated here.
+    pub(crate) fn is_gzip(&self) -> bool {
+        self.gzip
+    }
+
+    /// The bytes of the body taken off the connection by the reads so far, before inflation.
+    /// With gzip that runs ahead of what they returned.
+    pub(crate) fn wire(&self) -> usize {
+        self.wire
     }
 
     /// The switch that makes this body a stream.
@@ -247,6 +273,7 @@ impl<'cancel> BodyReader<'cancel> {
             Decoder::Gzip(gzip) => gzip.read(buffer),
         }
         .map_err(|error| failure(&error))?;
+        self.wire = decoder.wire();
         if count > 0 {
             self.source = Source::Open(decoder);
         }

@@ -11,8 +11,31 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 pub struct Script {
     head: Vec<u8>,
     pieces: Vec<Vec<u8>>,
-    cut: Option<usize>,
+    cut: Cut,
     cue: Cue,
+}
+
+/// How much of a piece goes out on one cue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Whole,
+    /// This many bytes, then the rest.
+    After(usize),
+    EachByte,
+}
+
+impl Cut {
+    /// `wire` in the parts that each wait for a cue.
+    fn parts(self, wire: &[u8]) -> Vec<&[u8]> {
+        match self {
+            Self::Whole => vec![wire],
+            Self::After(bytes) => {
+                let (first, rest) = wire.split_at(bytes.min(wire.len()));
+                vec![first, rest]
+            }
+            Self::EachByte => wire.chunks(1).collect(),
+        }
+    }
 }
 
 impl Script {
@@ -23,7 +46,7 @@ impl Script {
         Self {
             head: head.to_vec(),
             pieces,
-            cut: None,
+            cut: Cut::Whole,
             cue: Cue(Arc::default()),
         }
     }
@@ -34,7 +57,17 @@ impl Script {
     #[must_use]
     pub fn cut_after(self, bytes: usize) -> Self {
         Self {
-            cut: Some(bytes),
+            cut: Cut::After(bytes),
+            ..self
+        }
+    }
+
+    /// Sends each piece a byte at a time, each on its own cue. Over TLS the client gets none
+    /// of a piece before the last byte of its record.
+    #[must_use]
+    pub fn byte_by_byte(self) -> Self {
+        Self {
+            cut: Cut::EachByte,
             ..self
         }
     }
@@ -56,18 +89,11 @@ impl Script {
         let _ended = EndOnDrop(&self.cue);
         socket.write_all(&seal(&self.head)?)?;
         for piece in &self.pieces {
-            if !self.cue.wait() {
-                return Ok(());
-            }
-            let wire = seal(piece)?;
-            let (first, rest) = wire.split_at(self.cut.unwrap_or(wire.len()).min(wire.len()));
-            socket.write_all(first)?;
-            self.cue.sent();
-            if self.cut.is_some() {
+            for part in self.cut.parts(&seal(piece)?) {
                 if !self.cue.wait() {
                     return Ok(());
                 }
-                socket.write_all(rest)?;
+                socket.write_all(part)?;
                 self.cue.sent();
             }
         }
@@ -103,9 +129,9 @@ struct Progress {
 }
 
 impl Cue {
-    /// Releases the next piece (or half of one, see [`Script::cut_after`]) and waits until
-    /// the server has written it, so a client that reads from now on finds it there. Waits
-    /// for the script to start first, without bound if no request ever gets it. False when
+    /// Releases the next piece (or a part of one, see [`Script::cut_after`] and
+    /// [`Script::byte_by_byte`]) and waits until the server has written it, so a client that
+    /// reads from now on finds it there. Waits for the script to start first, without bound if no request ever gets it. False when
     /// the script has ended instead: every piece is sent, the client is gone or the server
     /// was dropped.
     ///

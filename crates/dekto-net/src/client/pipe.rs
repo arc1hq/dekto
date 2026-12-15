@@ -46,10 +46,6 @@ pub(super) struct Opening {
 }
 
 /// How a body's bytes are sent, which says how far its wire count can run ahead.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "str-2b names one per response it opens")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Coding {
     /// As they are: a read takes off the wire what it returns.
@@ -72,6 +68,13 @@ pub(super) struct Step {
     /// stream; once per body at most. Its worker is then no longer one of the pool's, and
     /// this is the only change that can make the body due sooner.
     pub(super) lends: bool,
+}
+
+impl Step {
+    /// Whether the call changed nothing its caller has to act on.
+    pub(super) fn is_nothing(&self) -> bool {
+        self.answer.is_none() && self.gate == Gate::Same && !self.lends
+    }
 }
 
 /// A change in the bytes a pipe holds against its owner's gate. The changes of one pipe add
@@ -97,9 +100,11 @@ impl Gate {
     }
 }
 
-/// Why an ask was refused. The body goes on as if it had not been made.
+/// Why an ask for a body's bytes was refused. The body goes on as if it had not been made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AskError {
+pub enum AskError {
+    /// The response's head has not arrived, so there is no body yet.
+    NoBody,
     /// An earlier ask waits for its answer.
     Waiting,
     /// All of it was asked for after it became a stream, part of which may be gone.
@@ -135,11 +140,7 @@ impl Pipe {
     /// `TooLarge` at once when the body is already known to be over the cap.
     ///
     /// # Errors
-    /// [`AskError`], which changes nothing.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
+    /// [`AskError::Waiting`] and [`AskError::Streaming`], which change nothing.
     pub(super) fn read(&self, demand: BodyDemand, now: Instant) -> Result<Step, AskError> {
         let mut body = self.lock();
         let before = body.standing();
@@ -155,10 +156,6 @@ impl Pipe {
     ///
     /// It comes before the shutdown of the worker's agent, because a read that a shutdown
     /// cuts off can look like the body's clean end.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn cancel(&self) -> Step {
         let mut body = self.lock();
         let before = body.standing();
@@ -169,10 +166,6 @@ impl Pipe {
 
     /// How long after `now` the body is due, zero once it is; `None` when no limit runs,
     /// because it has ended.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn due_in(&self, now: Instant) -> Option<Duration> {
         self.lock().due_in(now)
     }
@@ -180,10 +173,6 @@ impl Pipe {
     /// Ends the body with `Timeout` if it is due at `now`, and says nothing if it is not: a
     /// byte may have moved, or the body ended, since the clock looked. A stream's waiting
     /// bytes are dropped. As with a cancel, the agent is shut down after this, not before.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn expire(&self, now: Instant) -> Option<Step> {
         let mut body = self.lock();
         let before = body.standing();
@@ -204,10 +193,6 @@ impl Pipe {
 
 impl Writer {
     /// The pipe of a body whose head arrived at `now`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn new(opening: Opening, now: Instant) -> Self {
         Self::with_sizes(opening, Sizes::FETCH, now)
     }
@@ -229,21 +214,19 @@ impl Writer {
         }
     }
 
+    /// Has `parks` told each time the worker is about to wait in [`Writer::room`].
+    #[cfg(test)]
+    pub(super) fn report_parks(&mut self, parks: Option<std::sync::mpsc::Sender<()>>) {
+        self.parks = parks;
+    }
+
     /// The side the others share.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn pipe(&self) -> &Arc<Pipe> {
         &self.pipe
     }
 
     /// The most bytes the worker may read and write next, waiting while there is no room
     /// for any. `None` once the body has ended, on which the worker closes the connection.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn room(&mut self) -> Option<NonZeroUsize> {
         let mut body = self.pipe.lock();
         loop {
@@ -273,10 +256,6 @@ impl Writer {
     /// taken `wire` bytes of the body off the connection since its start. They are dropped
     /// when the body has ended meanwhile, and no bytes change nothing. A body JS asked for
     /// whole ends here with `TooLarge` once it or its wire count passes the cap.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn write(&mut self, bytes: &[u8], wire: usize, now: Instant) -> Step {
         debug_assert!(
             bytes.len() <= self.granted,
@@ -292,10 +271,6 @@ impl Writer {
     /// The reader reached the body's end, or failed. Ignored when the body already ended:
     /// after a cancel or a timeout the connection was shut down, so what the reader says is
     /// no news of the body. A stream's waiting bytes are still delivered first.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "str-2b runs app requests through it")
-    )]
     pub(super) fn finish(self, ending: Result<(), HttpError>) -> Step {
         let mut body = self.pipe.lock();
         let before = body.standing();

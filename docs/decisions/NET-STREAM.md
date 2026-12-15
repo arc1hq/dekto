@@ -26,11 +26,16 @@ also fixed at that point, when nobody knows yet whether the app will stream the 
 - **The deadline before the head is a limit per phase.** ureq has no limit that stops at
   the head. So `open` gives the name lookup, the connect, sending the head, sending the
   body and receiving the head each what was left of the deadline when the hop began.
-- **`execute` keeps `timeout_global`**, because its body is never a stream. Its deadline
-  can still end a read in the middle of its wait.
-- **A pipe joins the worker that reads a body to the JS thread that asks for it**
-  (`client/pipe.rs`). It is a type on its own, tested without sockets. The worker pool does
-  not use it yet, so the next two sections are not true of app requests so far.
+- **A request wanted whole keeps `timeout_global`**: `Agent::execute` and `Owner::submit`,
+  whose bodies are never a stream. Its deadline can still end a read in the middle of its
+  wait.
+- **A pipe joins the thread that reads a body to the JS thread that asks for it**
+  (`client/pipe.rs`). Every request of a `Client` runs through one. `Owner::open` hands out
+  the head, and `Ticket::read` asks for the body. `Owner::submit`, which app `fetch` uses so
+  far, asks for all of it before the head goes out and collects it.
+- **A body that can wait for JS is lent its thread**, so that open streams do not hold up
+  other requests ([Lending](#lending)).
+- **One clock per client ends every body that is due** ([The clock](#the-clock)).
 
 ## The three modes
 
@@ -82,6 +87,52 @@ its wire count is already over.
   stream counts what it holds over its 256 KiB, which it can only have read before it was
   one. Any other body counts nothing until its answer is delivered. The pipe returns each
   change and takes no lock of the client's.
+- **A stream that has ended waits for its reader without a limit.** What the app has not read
+  stays charged, until it is read, the request is cancelled, or the owner closes, which the end
+  of its session does. Data that arrived in full is not thrown away for being read late: it
+  holds neither a thread nor a connection, and an app only uses up its own 32 MiB.
+
+## Lending
+
+A client runs at most 6 workers (`MAX_WORKERS`), and a request keeps its thread until its body
+has ended. That is at most the deadline for a body that is wanted whole, but as long as JS
+likes for one that is held or a stream. Six of those would stop every other request.
+
+So once a body is held or made a stream, its thread stops counting as a worker, and if a
+request is queued a replacement starts. The thread itself goes on reading: nothing moves from
+one thread to another, and the agent stays with the connection.
+
+- At most 32 bodies are lent a thread (`MAX_STREAMS`), over all owners, so a client never has
+  more than 38 threads that run requests.
+- A further one works as any other, but its thread keeps its worker's place. When a lent body
+  ends, the oldest of these is lent its thread instead, and the thread that came free takes the
+  worker's place.
+- A thread whose lent body has ended is a worker again if fewer than 6 run. Otherwise it ends.
+- Threads are named `dekto-net-<n>` from a counter that only goes up, so a name never stands
+  for two threads of one client.
+- The client's stop waits for all of them. It keeps handles of the clock and the first 6 only,
+  because later ones come and go for as long as the app streams. So only those are in the
+  counts it returns.
+
+## The clock
+
+A reader looks at its limits between two of ureq's reads, and one such read goes on for as long
+as bytes arrive that yield nothing: chunk trailers without end, one TLS record a byte at a time,
+gzip that inflates to nothing. And a thread that waits for room reads nothing at all.
+
+So each client has one thread more, `dekto-net-clock`. It starts with the first body, sleeps
+until the earliest due time of the bodies being read, and ends a body that is due with
+`timeout`: the pipe first, then the agent. The app sees `timeout` and never the shutdown that
+followed. While no body is being read it sleeps without a time, so it costs nothing.
+
+It is woken when a body becomes due before it would wake: a new body, or one that is held or
+made a stream, whose silence limit can end before the request's deadline does. No other change
+brings a due time forward. When bytes move, the due time only gets later, which the clock finds
+out when it wakes. The reader's own limits stay, and end the
+common cases without it.
+
+If the clock's thread cannot start, the request fails `crashed`, since nothing would bound its
+body.
 
 ## Why
 
@@ -102,6 +153,16 @@ and in its data, a `Content-Length` body, and TLS records cut after 7 bytes.
 
 - Only ureq's `Timeout::PerRead` is waited out. Its other timeouts stay passed once they
   pass, so reading on would spin.
+- The order of locks is a pipe's, then the client's, never the reverse. It is written where the
+  client's lock is declared (`Shared` in `client.rs`). Nobody takes both today.
+- An ending reaches an agent only through its request's slot, which the thread clears before it
+  takes the next request. Otherwise a late cancel or timeout would end a request it has nothing
+  to do with.
+- The client is told that a body is held or a stream at the pipe's `Step::lends`, not at JS's
+  first ask for a piece: a held body that is asked for whole has left its deadline behind too.
+  The thread is lent, the reader switched and the clock woken there.
+- An error that answers JS's ask at once also shuts the agent down, because the body's thread
+  can still be inside a read.
 - The three kinds of resumed read stay tested. If a ureq upgrade breaks one, the fallback
   is a 300 s idle limit on every request.
 - A cancel shuts the agent down, as for any request. The flag alone is seen at the next
@@ -110,23 +171,22 @@ and in its data, a `Content-Length` body, and TLS records cut after 7 bytes.
   because a read cut off by the shutdown can look like the body's clean end.
 - A worker waiting for room is in no socket, so a shutdown does not reach it. Every change
   from the other side wakes it through the pipe: room, a new mode and each ending.
-- The gate's changes are added up, never applied as if in order: two threads can bring theirs
-  the other way round.
+- The gate's changes are added up apart from the leases, and never clamped or dropped: two
+  threads can bring theirs the other way round, and one can come after its owner is gone.
 - The pipe never reads the time. Callers pass it in, and a timeout is checked again under the
   lock, since a byte may have moved after the clock looked.
 
 ## Limits of this design
 
-- A stream's silence is noticed at a tick, so it can end up to 60 s after the 300 s.
-- Outside `execute`, the phases before the head are bounded one by one, not together, so a
-  server that uses up several of them holds the request that much longer than 300 s.
-- Outside `execute`, the deadline is checked between reads. A read that is waiting when it
-  passes ends at the next byte or tick, up to 60 s later.
-- Bytes that yield nothing to read do not return from ureq. A server that sends chunk
-  trailers without end, or one TLS record a byte at a time, keeps a read going, and with it
-  the thread, past the deadline and the stream's idle limit. A cancel ends it. `execute` is
-  not affected, because `timeout_global` is checked on each of ureq's own reads.
-- A stream of gzip that inflates to nothing is never silent and never yields, so one read
-  goes on for as long as the server sends. A cancel ends it at the next bytes.
-- A connection that a cancel shut down can look like the body's clean end. Whoever reads has
-  to look at the cancel flag before it believes an end.
+- The phases before the head are bounded one by one, not together, for a request opened rather
+  than wanted whole. A server that uses up several of them holds it that much longer than
+  300 s. The clock starts with the body.
+- A name lookup and a TCP connect cannot be interrupted, by the clock or by anything else. The
+  connect limit bounds them.
+- `Agent::open` without a client has no clock. Its stream's silence is noticed at a tick, up to
+  60 s late, and so is a deadline that passes while a read waits. Bytes that yield nothing keep
+  its read going past every limit, until a cancel.
+- With 38 bodies held or streaming, no other request runs until one of them ends. The clock ends
+  only those on which no byte moves for 300 s.
+- A connection that a cancel shut down can look like the body's clean end. Whoever reads without
+  a pipe has to look at the cancel flag before it believes an end.

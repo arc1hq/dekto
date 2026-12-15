@@ -13,7 +13,9 @@
 //! [`Agent::open`] stops at the response's head instead and leaves the body to a
 //! [`BodyReader`], which yields it as it arrives and can be made a stream, with no size cap
 //! and no deadline (NET-STREAM). A server can then hold the reading thread for as long as it
-//! keeps sending, so whoever reads must be able to cancel. No app request uses it yet.
+//! keeps sending, so whoever reads must be able to cancel. [`Owner::open`] reads on the
+//! [`Client`]'s threads, where a clock ends a body that is past its limits, whatever its
+//! server sends. No app request uses either yet.
 //!
 //! The policy ([`policy`]) admits `https://` to any host and `http://` only to loopback,
 //! and is checked again on every redirect hop, where a target on this machine is admitted
@@ -48,7 +50,8 @@ mod tests;
 pub use agent::Agent;
 pub use body::{BodyReader, StreamSwitch};
 pub use client::{
-    Client, Complete, Lease, MAX_WORKERS, Owner, Refusal, Refused, STOP_WAIT, Stopped, Ticket,
+    AskError, Client, Complete, Lease, MAX_STREAMS, MAX_WORKERS, Owner, Receive, Refusal, Refused,
+    STOP_WAIT, Stopped, Ticket,
 };
 pub use exchange::OpenResponse;
 
