@@ -11,6 +11,7 @@
   "minimalApp": 63850,
   "nativeModulesFacade": 500,
   "notificationsFacade": 770,
+  "quitRequest": 390,
   "searchField": 730,
   "serviceFacades": 500,
   "sheet": 370,

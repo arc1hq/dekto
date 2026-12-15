@@ -176,6 +176,7 @@ export const BUDGET_NAMES = [
   "minimalApp",
   "nativeModulesFacade",
   "notificationsFacade",
+  "quitRequest",
   "searchField",
   "serviceFacades",
   "sheet",

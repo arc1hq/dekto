@@ -48,6 +48,7 @@ import { TableSection } from "./cards/table.js";
 import { TabsSection } from "./cards/tabs.js";
 import { TextSection } from "./cards/text.js";
 import { TooltipsSection } from "./cards/tooltips.js";
+import { UnsavedChangesSection } from "./cards/unsaved-changes.js";
 import { WindowsSection } from "./cards/windows.js";
 import { GalleryToolbar } from "./gallery-toolbar.js";
 import { useStacked, useStyles } from "./kit.js";
@@ -137,6 +138,7 @@ function GalleryPage(): ReactNode {
             <DatePickerSection />
             <NotificationsSection />
             <FilesSection />
+            <UnsavedChangesSection />
           </>
         }
         right={

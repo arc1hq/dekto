@@ -162,6 +162,7 @@ export type {
   Titlebar,
   TransitionEasing,
 } from "./protocol.js";
+export { type QuitRequestHandler, useQuitRequest } from "./quit-request.js";
 export {
   RadioGroup,
   type RadioGroupItemProps,

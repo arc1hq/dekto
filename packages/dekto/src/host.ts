@@ -277,6 +277,12 @@ export interface ServiceHost extends Host {
   dialog?: DialogMember;
   /** Reads, replaces and lists what file handles name; absent on a runner before them. */
   files?: FilesMember;
+  /**
+   * Replaces the one listener native asks before the person's quit, or takes it away with
+   * null (host interface 10); absent on an older runner, which never asks. The listener
+   * gets no arguments and what it returns is awaited: only `true` quits.
+   */
+  quitRequests?(listener: (() => unknown) | null): void;
 }
 
 declare global {

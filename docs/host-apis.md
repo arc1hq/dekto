@@ -30,6 +30,8 @@ icon's types, `StatusItemProps`, `StatusItemIcon`, `StatusMenuItem` and
 that takes focus holds ([Refs and layout](refs-and-layout.md#focus)), `ScrollViewHandle` is
 what one on a `ScrollView` holds ([Scrolling](refs-and-layout.md#scrolling)), and
 `LayoutEvent` is what `onLayout` receives ([Layout events](refs-and-layout.md#layout-events)).
+`QuitRequestHandler` is what `useQuitRequest` takes
+([Asking before the app quits](#asking-before-the-app-quits)).
 
 Ops, batches, node props, native events, `PROTOCOL_VERSION` and every `MAX_*` limit are
 internal and change with the protocol. There is no `dekto/protocol` subpath; package
@@ -239,8 +241,9 @@ close button disabled, and Cmd-W does nothing in it. `onRequestClose` is also ca
 when the system could not open the window, so the app can unmount it; the app goes on.
 While a sheet is up in a window, its close button is off and Close Window is
 unavailable in it; while an alert is up, Close Window is unavailable in every window.
-Closing the main window quits the app, as before. Quit closes every window without
-calling `onRequestClose`. After an uncaught error stops the app, every window shows the stop notice and
+Closing the main window quits the app, and the app can ask first
+([Asking before the app quits](#asking-before-the-app-quits)). A quit closes every window
+without calling `onRequestClose`. After an uncaught error stops the app, every window shows the stop notice and
 can be closed with its close button or Cmd-W, `onRequestClose` or not. A `dekto dev`
 reload, the error screen and an update applied now close every window beside the main
 one; the new bundle's first render opens the ones it mounts, at new positions.
@@ -301,6 +304,122 @@ again, unless the system makes another window key, which the hook then follows.
 Activating another app changes nothing. The hook rerenders only the components whose
 answer changed. To make a menu command act on the front document, register its handler
 in a component inside that document's `<Window>` while `useIsKeyWindow()` returns true.
+
+## Asking before the app quits
+
+`useQuitRequest(handler)` asks the app before it quits because the person asked it to, so
+that unsaved work is not lost. Pass a function while there is something to ask and `null`
+while there is not: with `null` the app quits at once, without waiting for JavaScript.
+
+```tsx
+import { Alert, useQuitRequest, useWindowTitle } from "dekto";
+
+function Editor({ doc }: { doc: Doc }) {
+  useWindowTitle(doc.name, { edited: doc.dirty });
+  useQuitRequest(
+    doc.dirty
+      ? async () => {
+          const result = await Alert.show(
+            `Save changes to “${doc.name}”?`,
+            "Your changes are lost if you do not save them.",
+            [
+              { text: "Save" },
+              { text: "Cancel", style: "cancel" },
+              { text: "Don’t Save" },
+            ],
+          );
+          if (result.kind !== "button" || result.index === 1) return false;
+          if (result.index === 0) await doc.save();
+          return true;
+        }
+      : null,
+  );
+  return <DocumentView doc={doc} />;
+}
+```
+
+The gallery's card 50, Unsaved changes (`examples/gallery/src/cards/unsaved-changes.tsx`),
+asks this way while its letter is edited, and has a switch that makes it never answer.
+
+**The answer.** The handler (`QuitRequestHandler`) returns a boolean or a promise of one.
+
+| The handler                                                               | What happens                                                                                                         |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| returns `true`                                                            | The app quits                                                                                                        |
+| returns `false`, nothing, or a value that is not `true`, a truthy one too | The app stays open, and the next quit asks again                                                                     |
+| throws, or its promise rejects                                            | The app stays open, and the error is reported as [an uncaught rejection](#concurrency-rates-and-errors) is           |
+| has not answered yet                                                      | The app stays open for as long as it takes. When the person asks again, [Dekto's own alert](#dektos-own-alert) comes |
+
+So a save that fails keeps the app open; catch its error to tell the person why. The answer
+is all that JavaScript has: no function starts a quit.
+
+**Await before `true`.** The app quits as soon as it has the `true`. Await every `Files`
+write, `fetch` and native module call the work needs: after the quit a `Files` write still
+running gets at most 1 s and a request is cancelled. `Storage` and `AsyncStorage` changes
+need no wait of their own once the call has returned or its promise has resolved, because a
+clean quit writes them, waiting at most 1 s ([storage.md](storage.md)).
+
+**What asks.**
+
+| The person                                                                                            | Asks?                                                              |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Cmd-Q, Quit in the app menu, a `{ role: "quit" }` item, Quit in the Dock, a script that quits the app | Yes                                                                |
+| Closes the main window, with its close button or Cmd-W                                                | Yes, and the window stays open meanwhile                           |
+| Closes the main window of a menu-bar-only app                                                         | No: that only hides it. Its Quit shows the window again, then asks |
+| Logs out, restarts or shuts down                                                                      | Yes ([below](#logging-out))                                        |
+| Closes another `<Window>`                                                                             | No: its `onRequestClose` is called, and the app does not quit      |
+| Chooses Force Quit, or the power goes                                                                 | No: nothing can ask then                                           |
+
+A `dekto dev` reload, `q` and Ctrl-C, an update applied with `Updates.applyPending()` and an
+app that stopped because of an error never ask. Before `applyPending()` the app asks its own
+questions, since the new bundle starts without the old one's state.
+
+An alert or an open or save panel of the app's that is up when the person asks ends first,
+with `window_closed` as its result, so the handler's own alert is not refused as `busy`. A
+`Modal` or `Sheet` stays as it is. The main window comes to the front.
+
+**Several handlers.** Any component may call the hook, inside a `<Window>` too, and the app
+has one question for all of them. The handlers are asked one after the other, in the order
+their components mounted, a child before its parent, until one answers anything but `true`;
+the app quits when every one said `true`. A component keeps its place while its handler is
+`null`. Each handler is asked when its turn comes: one that became `null` or unmounted
+meanwhile is skipped, and one that came meanwhile is still asked.
+
+The handler of the latest render is the one called, and a new function on every render costs
+nothing. A component that `Suspense` or `Activity` hides is still asked, since its work is
+still unsaved. A `handler` that is neither a function nor `null`, which untyped code can
+pass, throws a `TypeError` at render. On a runner older than host interface 10 the hook does
+nothing, and the app quits at once.
+
+### Dekto's own alert
+
+A person must always be able to quit, also when the app hangs or keeps refusing. So in
+these cases Dekto shows an alert of its own, with Cancel and Quit Anyway, that runs no
+JavaScript ([QUIT-2](decisions/QUIT-2.md)):
+
+- JavaScript did not take the question within 2 s, because it is busy with a long task or an
+  endless loop. The handler never hears of that question.
+- The person asks again, at least 1 s later, while the handler has not answered. An alert of
+  the app's that is up ends with `window_closed`, and what the handler answers afterwards
+  counts for nothing.
+- The app refused twice within 30 s, or five times in one session, and the person asks once
+  more. Dekto cannot tell a refusal from a Cancel in the app's own alert, so a person who
+  cancels that often meets it too.
+
+Quit Anyway quits as `true` does: storage is still written. Cancel keeps the app open, and
+the next quit asks the app again. No text or setting of the app's changes this alert.
+
+A handler that hears the next question while it still works on the last one, for example on
+a slow save, is called a second time. Keep the promise of a running save and await it again
+instead of starting another.
+
+### Logging out
+
+Logging out, restarting and shutting down ask as Quit does. Dekto tells macOS at once that
+it got the request, and then waits for the answer; with `true` the app quits and macOS goes
+on. Without it the app stays open, and macOS is not told that the person cancelled. While a
+handler is mounted an app that hangs holds the log out until the person clicks Quit Anyway,
+so pass `null` whenever nothing would be lost.
 
 ## Menu bar icons
 
@@ -391,8 +510,9 @@ the person picks a command. Entries (`StatusMenuItem`) are:
 - a submenu, `{ label, items }`, up to four levels deep counting the item's own menu;
 - a native role (`StatusMenuRole`): `{ role: "open" }` is "Open _App_", which brings the
   app to the front and shows its main window, and `{ role: "quit" }` is "Quit _App_",
-  which quits as the app menu's Quit does. _App_ is the app's name. Roles never run JS
-  and work even after the app stopped.
+  which quits as the app menu's Quit does, so it asks an app that uses
+  [`useQuitRequest`](#asking-before-the-app-quits) first. _App_ is the app's name. Roles
+  post no event to JS and work even after the app stopped.
 
 Status menus take no keyboard shortcuts.
 
