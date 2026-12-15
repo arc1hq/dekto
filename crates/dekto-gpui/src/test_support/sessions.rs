@@ -169,8 +169,10 @@ impl Sessions {
         self.context.update(|window, _| window.is_window_active())
     }
 
-    /// Deactivates the main window, as another app coming to the front does, unsettled.
+    /// Deactivates the main window, as another app coming to the front does, unsettled: the
+    /// app is not in front until it is activated.
     pub fn deactivate(&mut self) {
+        self.menu_effects.in_front.set(false);
         self.context.deactivate_window();
     }
 
@@ -328,7 +330,8 @@ impl Sessions {
         self.settle();
     }
 
-    /// The hides and shows of the main window since the previous call, in order.
+    /// The hides and shows of the main window, and each time the app gave the front back or
+    /// returned, since the previous call, in order.
     pub fn take_main_window_calls(&mut self) -> Vec<super::MainWindowCall> {
         self.menu_effects.main_window.take()
     }

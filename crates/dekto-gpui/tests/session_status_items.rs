@@ -549,7 +549,7 @@ fn a_menu_bar_app_s_close_button_hides_the_main_window_and_the_session_keeps_run
     process.native.settle();
     assert_eq!(
         process.native.take_main_window_calls(),
-        [MainWindowCall::Hide]
+        [MainWindowCall::Hide, MainWindowCall::GiveFront]
     );
     assert!(!process.native.stopped());
     assert!(process.native.inspect(|_| ()).is_some());
@@ -561,9 +561,30 @@ fn a_menu_bar_app_s_close_button_hides_the_main_window_and_the_session_keeps_run
     process.choose(0, 1);
     assert_eq!(
         process.native.take_main_window_calls(),
-        [MainWindowCall::Show]
+        [MainWindowCall::Unhide, MainWindowCall::Show]
     );
     assert_eq!(process.native.menu_effects().activate, 1);
+}
+
+#[test]
+fn a_command_that_activates_returns_a_menu_bar_app_that_gave_the_front_back() {
+    let mut process = Process::menu_bar_app();
+    process.declare(vec![item(
+        "Busy",
+        vec![command(5, "Sync", false), command(6, "Settings", true)],
+    )]);
+    process.native.choose_close_window();
+    process.native.take_main_window_calls();
+    // One that does not leaves the person where they are.
+    process.choose(0, 0);
+    assert_eq!(process.native.take_main_window_calls(), []);
+    process.choose(0, 1);
+    assert_eq!(
+        process.native.take_main_window_calls(),
+        [MainWindowCall::Unhide]
+    );
+    assert_eq!(process.native.menu_effects().activate, 1);
+    assert_eq!(process.take_selections(), [(1, 5), (1, 6)]);
 }
 
 #[test]
@@ -580,7 +601,7 @@ fn close_window_hides_a_menu_bar_app_s_main_window_and_closes_a_windowed_app_s()
     process.native.choose_close_window();
     assert_eq!(
         process.native.take_main_window_calls(),
-        [MainWindowCall::Hide]
+        [MainWindowCall::Hide, MainWindowCall::GiveFront]
     );
     assert!(!process.native.stopped());
     assert!(process.native.inspect(|_| ()).is_some());
@@ -600,7 +621,7 @@ fn reopening_a_menu_bar_app_shows_its_main_window_and_a_windowed_app_s_changes_n
     process.native.reopen();
     assert_eq!(
         process.native.take_main_window_calls(),
-        [MainWindowCall::Show]
+        [MainWindowCall::Unhide, MainWindowCall::Show]
     );
     assert_eq!(process.native.menu_effects().activate, 1);
     assert!(process.native.window_active());

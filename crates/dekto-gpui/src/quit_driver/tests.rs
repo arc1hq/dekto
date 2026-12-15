@@ -407,10 +407,17 @@ fn a_menu_bar_app_hides_on_a_close_and_shows_its_window_before_it_asks() -> Test
     for handled in [false, true] {
         let mut scene = Scene::on(Stage::menu_bar_app()?);
         scene.stage.handle().set_quit_requests(handled);
-        for route in [Route::CloseButton, Route::CloseWindow] {
+        // The first hide leaves nothing on screen, so it gives the front back too.
+        for (route, calls) in [
+            (
+                Route::CloseButton,
+                &[MainWindowCall::Hide, MainWindowCall::GiveFront][..],
+            ),
+            (Route::CloseWindow, &[MainWindowCall::Hide][..]),
+        ] {
             scene.press(route);
             scene.stage.park();
-            assert_eq!(scene.main_window(), [MainWindowCall::Hide], "{route:?}");
+            assert_eq!(scene.main_window(), calls, "{route:?}");
             scene.assert_quiet(&format!("{route:?}"));
         }
         let shown_when_asked = Rc::new(RefCell::new(Vec::new()));
@@ -423,7 +430,7 @@ fn a_menu_bar_app_hides_on_a_close_and_shows_its_window_before_it_asks() -> Test
         scene.stage.park();
         if handled {
             assert_eq!(scene.heard(), ["1: ask quit"]);
-            assert_eq!(*shown_when_asked.borrow(), [MainWindowCall::Show]);
+            assert_eq!(*shown_when_asked.borrow(), REVEALED);
             scene.assert_quiet("asked");
         } else {
             assert_eq!(scene.log(), ["quit"]);
@@ -431,6 +438,61 @@ fn a_menu_bar_app_hides_on_a_close_and_shows_its_window_before_it_asks() -> Test
             scene.assert_quiet("not asked");
         }
     }
+    Ok(())
+}
+
+/// What brings the hidden window of an app that gave the front back on screen.
+const REVEALED: [MainWindowCall; 2] = [MainWindowCall::Unhide, MainWindowCall::Show];
+
+#[test]
+fn a_menu_bar_app_s_hidden_window_comes_back_for_its_question_and_for_the_next_one() -> TestResult {
+    let mut scene = Scene::on(Stage::menu_bar_app()?);
+    scene.stage.handle().set_quit_requests(true);
+    for quit in [false, true] {
+        scene.press(Route::CloseWindow);
+        scene.stage.park();
+        assert_eq!(
+            scene.main_window(),
+            [MainWindowCall::Hide, MainWindowCall::GiveFront]
+        );
+        scene.press(Route::Status);
+        scene.stage.park();
+        let request = scene.take().expect("the app was asked");
+        assert_eq!(scene.main_window(), REVEALED);
+        // "Save changes?", a sheet on the window that is on screen again.
+        scene.stage.handle().alert_blocking(alert())?;
+        scene.stage.park();
+        assert_eq!(scene.alerts(), [alert().title]);
+        scene.click(0);
+        scene.log();
+        scene.answer(request, quit);
+        assert_eq!(scene.log(), if quit { vec!["quit"] } else { vec![] });
+        scene.pause(QUIT_REFUSAL_WINDOW);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_menu_bar_app_hidden_while_it_is_asked_comes_back_for_dektos_alert() -> TestResult {
+    let mut scene = Scene::on(Stage::menu_bar_app()?);
+    scene.stage.handle().set_quit_requests(true);
+    scene.ask();
+    scene.pause(QUIT_REPEAT);
+    scene.forget();
+    scene.press(Route::CloseWindow);
+    scene.stage.park();
+    assert_eq!(
+        scene.main_window(),
+        [MainWindowCall::Hide, MainWindowCall::GiveFront]
+    );
+    // Hiding is no second request, and the first one is still open.
+    scene.assert_quiet("hidden while asked");
+    scene.press(Route::Status);
+    scene.stage.park();
+    assert_eq!(scene.main_window(), REVEALED);
+    assert_eq!(scene.alerts(), [NOT_FINISHED]);
+    scene.click(QUIT_ANYWAY);
+    assert_eq!(scene.log(), ["quit"]);
     Ok(())
 }
 

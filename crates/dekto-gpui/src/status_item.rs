@@ -365,8 +365,8 @@ fn deliver(tag: i64, cx: &mut gpui::App) {
                 return;
             }
             let (root, event) = (target.root, target.event.clone());
-            if activates && let Some(effects) = crate::app_menu::effects(cx) {
-                effects.activate(cx);
+            if activates {
+                crate::main_window::activate(cx);
             }
             event(dekto_core::Event {
                 node: root,

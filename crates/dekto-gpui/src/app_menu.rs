@@ -131,6 +131,53 @@ pub(crate) trait PlatformEffects {
     fn show_main(&self, window: &Window) {
         window.activate_window();
     }
+
+    /// Whether the app is the one in front, whose windows take the keyboard.
+    fn in_front(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        let in_front = application().is_some_and(|application| application.isActive());
+        #[cfg(not(target_os = "macos"))]
+        let in_front = false;
+        in_front
+    }
+
+    /// Whether `window` is on screen, if only behind another: not one that is hidden,
+    /// closed or in the Dock.
+    fn on_screen(&self, window: &Window) -> bool {
+        #[cfg(target_os = "macos")]
+        let on_screen =
+            crate::appkit::native_window(window).is_some_and(|native| native.window.isVisible());
+        #[cfg(not(target_os = "macos"))]
+        let on_screen = {
+            let _ = window;
+            true
+        };
+        on_screen
+    }
+
+    /// Gives the front to the app behind this one, for a menu-bar-only app with no window
+    /// on screen (TRAY-1). Until [`PlatformEffects::unhide`] or an activation, the app is
+    /// hidden, so a window it opens stays off screen.
+    fn give_front(&self, cx: &mut App) {
+        // What the app menu's Hide does: macOS then activates the next app. `AppKit` has
+        // no other call that does: `deactivate` is for its own use, and
+        // `yieldActivationToApplication:` activates nothing.
+        cx.hide();
+    }
+
+    /// Ends [`PlatformEffects::give_front`]'s hiding without activating the app.
+    fn unhide(&self) {
+        #[cfg(target_os = "macos")]
+        if let Some(application) = application() {
+            application.unhideWithoutActivation();
+        }
+    }
+}
+
+/// The running application; `None` off the main thread, where no effect is asked for.
+#[cfg(target_os = "macos")]
+fn application() -> Option<objc2::rc::Retained<objc2_app_kit::NSApplication>> {
+    objc2::MainThreadMarker::new().map(objc2_app_kit::NSApplication::sharedApplication)
 }
 
 /// The real platform calls. Quit goes through the process's quit driver.
@@ -323,7 +370,10 @@ pub(crate) fn install_shortcuts(
     let quit = effects.clone();
     cx.on_action(move |_: &Quit, cx| quit.quit(cx));
     let hide = effects.clone();
-    cx.on_action(move |_: &Hide, cx| hide.hide(cx));
+    cx.on_action(move |_: &Hide, cx| {
+        crate::main_window::take_gave_front(cx);
+        hide.hide(cx);
+    });
     let hide_others = effects.clone();
     cx.on_action(move |_: &HideOthers, cx| hide_others.hide_others(cx));
     cx.on_action(move |_: &ShowAll, cx| effects.show_all(cx));
@@ -354,15 +404,36 @@ fn post_selection(item: dekto_core::MenuItemToken, session: Option<gpui::EntityI
 /// Counts each platform call instead of making it; Quit also goes through `quits`, if it
 /// has one.
 #[cfg(any(test, feature = "test-support"))]
-#[derive(Default)]
 pub(crate) struct Recorded {
     counts: std::cell::Cell<crate::headless::MenuEffects>,
     quits: Option<crate::quit_driver::QuitDriver>,
     pub(crate) minimizes: std::cell::Cell<usize>,
     pub(crate) zooms: std::cell::Cell<usize>,
     pub(crate) window_declarations: std::cell::RefCell<Vec<dekto_core::WindowDeclaration>>,
-    /// Every hide and show of the main window, in order.
+    /// Every hide and show of the main window and every time the app gave the front back
+    /// and returned, in order.
     pub(crate) main_window: std::cell::RefCell<Vec<crate::headless::MainWindowCall>>,
+    /// Whether the app is in front: at first, after an activation, and until it gives the
+    /// front back or a test clears it, as another app coming to the front does.
+    pub(crate) in_front: std::cell::Cell<bool>,
+    /// The main window while it is hidden; no effect takes another window off screen.
+    main_hidden: std::cell::Cell<Option<gpui::WindowId>>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Default for Recorded {
+    fn default() -> Self {
+        Self {
+            counts: std::cell::Cell::default(),
+            quits: None,
+            minimizes: std::cell::Cell::default(),
+            zooms: std::cell::Cell::default(),
+            window_declarations: std::cell::RefCell::default(),
+            main_window: std::cell::RefCell::default(),
+            in_front: std::cell::Cell::new(true),
+            main_hidden: std::cell::Cell::default(),
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -378,6 +449,10 @@ impl Recorded {
     /// The calls made so far.
     pub(crate) fn counts(&self) -> crate::headless::MenuEffects {
         self.counts.get()
+    }
+
+    fn call(&self, call: crate::headless::MainWindowCall) {
+        self.main_window.borrow_mut().push(call);
     }
 
     fn record(&self, change: impl FnOnce(&mut crate::headless::MenuEffects)) {
@@ -407,6 +482,7 @@ impl PlatformEffects for Recorded {
 
     fn activate(&self, _: &mut App) {
         self.record(|counts| counts.activate += 1);
+        self.in_front.set(true);
     }
 
     fn hide(&self, _: &mut App) {
@@ -429,19 +505,35 @@ impl PlatformEffects for Recorded {
         self.zooms.set(self.zooms.get() + 1);
     }
 
-    fn hide_main(&self, _: &Window) {
-        self.main_window
-            .borrow_mut()
-            .push(crate::headless::MainWindowCall::Hide);
+    fn hide_main(&self, window: &Window) {
+        self.call(crate::headless::MainWindowCall::Hide);
+        self.main_hidden
+            .set(Some(window.window_handle().window_id()));
     }
 
     /// Records the show, then shows the test window as production does, so a test sees
     /// it become active.
     fn show_main(&self, window: &Window) {
-        self.main_window
-            .borrow_mut()
-            .push(crate::headless::MainWindowCall::Show);
+        self.call(crate::headless::MainWindowCall::Show);
+        self.main_hidden.set(None);
         window.activate_window();
+    }
+
+    fn in_front(&self) -> bool {
+        self.in_front.get()
+    }
+
+    fn on_screen(&self, window: &Window) -> bool {
+        self.main_hidden.get() != Some(window.window_handle().window_id())
+    }
+
+    fn give_front(&self, _: &mut App) {
+        self.call(crate::headless::MainWindowCall::GiveFront);
+        self.in_front.set(false);
+    }
+
+    fn unhide(&self) {
+        self.call(crate::headless::MainWindowCall::Unhide);
     }
 }
 

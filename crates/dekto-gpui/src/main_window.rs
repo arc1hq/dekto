@@ -17,9 +17,17 @@
 //! Hiding and showing are platform calls through [`crate::app_menu::PlatformEffects`],
 //! which tests record. The hide is deferred out of the platform callback or action that
 //! asks for it, so `AppKit` never orders the window out while GPUI holds its lease.
+//!
+//! A menu-bar-only app that is in front with none of its windows on screen would keep the
+//! keyboard for nothing, so it gives the front back ([`leave_front`]): when its main window
+//! hides, or the last window beside it closes. `AppKit` has one call after which macOS puts
+//! the next app in front, `-[NSApplication hide:]`, which also keeps windows the app opens
+//! later off screen. So whatever brings a window up next undoes it first
+//! ([`return_from_back`]).
 
 use crate::quit_driver::QuitDriver;
 use gpui::{AnyWindowHandle, App, Window, WindowOptions};
+use std::cell::Cell;
 
 /// The process's main window and what its close button and Close Window do, a GPUI
 /// global from [`install`] on.
@@ -30,6 +38,9 @@ struct MainWindow {
     /// In a menu-bar-only app, whose window hides instead of closing, the name the
     /// fallback item and the appended Quit show.
     menu_bar_app: Option<String>,
+    /// [`leave_front`] hid the app and nothing has undone it. Never set by the person's
+    /// own Hide, which only the person undoes.
+    gave_front: Cell<bool>,
 }
 
 impl gpui::Global for MainWindow {}
@@ -95,18 +106,25 @@ impl LaunchMode {
 
 /// Makes `window` the process's main window: `quits` decides from now on whether its close
 /// button and Close Window close it. With `menu_bar_app`, the app's name, the process is a
-/// menu-bar-only app and they hide it instead. Call before the status bar is installed,
-/// which reads the mode.
+/// menu-bar-only app and they hide it instead, and the app gives the front back when its
+/// last window leaves the screen. Call once, before the status bar is installed, which
+/// reads the mode.
 pub(crate) fn install(
     window: AnyWindowHandle,
     menu_bar_app: Option<String>,
     quits: QuitDriver,
     cx: &mut App,
 ) {
+    if menu_bar_app.is_some() {
+        // Deferred, so a commit that closes one window and opens another is seen whole.
+        cx.on_window_closed(move |cx, _| cx.defer(move |cx| leave_front(window, cx)))
+            .detach();
+    }
     cx.set_global(MainWindow {
         window,
         quits,
         menu_bar_app,
+        gave_front: Cell::new(false),
     });
     // A main window that is already gone has no close button to answer; the app is
     // quitting then.
@@ -139,7 +157,8 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Hides `main` after the current update, through the app menu's platform effects.
+/// Hides `main` after the current update, through the app menu's platform effects, and
+/// gives the front back if no other window of the app is on screen.
 fn hide(main: AnyWindowHandle, cx: &mut App) {
     let Some(effects) = crate::app_menu::effects(cx) else {
         return;
@@ -147,16 +166,67 @@ fn hide(main: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         // A window closed in between has nothing to hide.
         let _ = main.update(cx, |_, window, _| effects.hide_main(window));
+        leave_front(main, cx);
     });
+}
+
+/// Gives the front back to the app behind a menu-bar-only app that is in front with none of
+/// its windows on screen. Nothing while it has a window on screen, which takes the keyboard
+/// next; while another app is in front, whose front is not this app's to give; or once
+/// `main` is closed, because the app is quitting. Call it with no window update held.
+fn leave_front(main: AnyWindowHandle, cx: &mut App) {
+    let Some(effects) = crate::app_menu::effects(cx) else {
+        return;
+    };
+    let windows = cx.windows();
+    if !effects.in_front() || !windows.contains(&main) {
+        return;
+    }
+    let on_screen = windows.into_iter().any(|window| {
+        window
+            .update(cx, |_, window, _| effects.on_screen(window))
+            .unwrap_or(false)
+    });
+    if on_screen {
+        return;
+    }
+    cx.global::<MainWindow>().gave_front.set(true);
+    effects.give_front(cx);
+}
+
+/// Undoes what [`leave_front`] did, if it did and nothing has undone it since, so that the
+/// next window to open or show comes on screen. It does not activate the app. An app the
+/// person hid stays hidden.
+pub(crate) fn return_from_back(cx: &App) {
+    if take_gave_front(cx)
+        && let Some(effects) = crate::app_menu::effects(cx)
+    {
+        effects.unhide();
+    }
+}
+
+/// Forgets that [`leave_front`] hid the app, and returns whether it had. The person's own
+/// Hide calls it: from then on the app is hidden because they asked.
+pub(crate) fn take_gave_front(cx: &App) -> bool {
+    cx.try_global::<MainWindow>()
+        .is_some_and(|main| main.gave_front.take())
+}
+
+/// Makes the app the one in front, as a status menu's `open` and its commands that
+/// `activate` ask, with the windows it opens next on screen. Nothing in a harness that
+/// installed no app menu.
+pub(crate) fn activate(cx: &mut App) {
+    return_from_back(cx);
+    if let Some(effects) = crate::app_menu::effects(cx) {
+        effects.activate(cx);
+    }
 }
 
 /// Activates the app and brings `main` to the front and key, shown again if it was
 /// hidden: what the status menu's `open` role does in any app.
 pub(crate) fn reveal(main: AnyWindowHandle, cx: &mut App) {
+    activate(cx);
     let effects = crate::app_menu::effects(cx);
-    if let Some(effects) = &effects {
-        effects.activate(cx);
-    }
     // A closed main window has nothing to show; the app is quitting then.
     let _ = main.update(cx, |_, window, _| match &effects {
         Some(effects) => effects.show_main(window),

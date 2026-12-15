@@ -470,6 +470,7 @@ mod status_icons;
 mod status_item_model;
 
 mod main_window;
+mod menu_bar_front;
 mod status_items;
 
 #[cfg(target_os = "macos")]

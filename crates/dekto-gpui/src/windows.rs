@@ -306,6 +306,8 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
     let (title, _) = declaration(&core.read(cx).tree, root, &name);
     let options = window_options(&spec, title, bounds);
     let lent = crate::application::environment::lend(main, cx);
+    // A menu-bar-only app that gave the front back would open it off screen.
+    crate::main_window::return_from_back(cx);
     // Taken by the build; back here when the platform never calls it.
     let slice = std::cell::Cell::new(slice);
     let session = core.clone();
