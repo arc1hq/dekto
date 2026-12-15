@@ -24,6 +24,7 @@ by pointer identity among the content view and its direct subviews
 GPUI update, because AppKit may call the input handler back from inside it and that
 callback must be able to lease the surface. `Session::finish` then reopens the gate.
 While the gate is closed, input-method edits are dropped (`Surface::composition_edit`).
+Turning `secure` on or off on the composing field ends its composition the same way.
 
 A deeper view hierarchy or a changed raw-handle identity can silently make the lookup
 return None. Changed AppKit callback timing can expose reentrancy or session leaks.
