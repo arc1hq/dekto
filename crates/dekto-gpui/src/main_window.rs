@@ -1,36 +1,43 @@
-//! The main window's part in a menu-bar-only app (TRAY-1 Stage B), and the reveal the
-//! status menu's `open` role makes in any app.
+//! What closing the main window does, its part in a menu-bar-only app (TRAY-1 Stage B),
+//! and the reveal the status menu's `open` role and the quit driver make in any app.
+//!
+//! Closing the main window quits the app, so its close button and Close Window ask the quit
+//! driver first ([`crate::quit_driver`], QUIT-2): the window closes at once when there is
+//! nothing to ask, and otherwise stays until the driver quits.
 //!
 //! A menu-bar-only app ([`crate::Options::menu_bar_app`]) keeps its main window and only
 //! hides it: every path that assumes one main window (the exit, alerts, the held frame,
 //! the stop notice, the command target) keeps working on a hidden one. On macOS the
 //! process then starts with the Accessory activation policy, so it has no Dock icon; the
 //! main window opens hidden without activating the app; its close button and Close
-//! Window hide it instead of closing it, so it is closed only by a quit; and the `open`
-//! role and re-opening the app (Finder, Spotlight, Launchpad) show it. The status bar
-//! adds the fallback item and the appended Quit ([`crate::status_item`]).
+//! Window hide it instead of closing it and never ask, so it is closed only by a quit; and
+//! the `open` role and re-opening the app (Finder, Spotlight, Launchpad) show it. The
+//! status bar adds the fallback item and the appended Quit ([`crate::status_item`]).
 //!
-//! Hiding and showing are platform calls through [`crate::app_menu::PlatformEffects`], which tests record.
-//! The hide is deferred out of the platform callback or action that asks for it, so
-//! `AppKit` never orders the window out while GPUI holds its lease.
+//! Hiding and showing are platform calls through [`crate::app_menu::PlatformEffects`],
+//! which tests record. The hide is deferred out of the platform callback or action that
+//! asks for it, so `AppKit` never orders the window out while GPUI holds its lease.
 
+use crate::quit_driver::QuitDriver;
 use gpui::{AnyWindowHandle, App, Window, WindowOptions};
 
-/// Present as a GPUI global exactly when the process runs as a menu-bar-only app.
-pub(crate) struct MenuBarApp {
-    /// The process's main window, which hides instead of closing.
-    main: AnyWindowHandle,
-    /// The name the fallback item and the appended Quit show.
-    app_name: String,
+/// The process's main window and what its close button and Close Window do, a GPUI
+/// global from [`install`] on.
+struct MainWindow {
+    window: AnyWindowHandle,
+    /// Decides a close of the window, which quits the app.
+    quits: QuitDriver,
+    /// In a menu-bar-only app, whose window hides instead of closing, the name the
+    /// fallback item and the appended Quit show.
+    menu_bar_app: Option<String>,
 }
 
-impl gpui::Global for MenuBarApp {}
+impl gpui::Global for MainWindow {}
 
-impl MenuBarApp {
-    /// The app's name when the process runs as a menu-bar-only app; `None` otherwise.
-    pub(crate) fn app_name(cx: &App) -> Option<String> {
-        cx.try_global::<Self>().map(|app| app.app_name.clone())
-    }
+/// The app's name when the process runs as a menu-bar-only app; `None` otherwise.
+pub(crate) fn menu_bar_app(cx: &App) -> Option<String> {
+    cx.try_global::<MainWindow>()
+        .and_then(|main| main.menu_bar_app.clone())
 }
 
 /// How the process launches: what `run_process` decides from [`crate::Options`] before
@@ -86,27 +93,49 @@ impl LaunchMode {
     }
 }
 
-/// Makes the process a menu-bar-only app whose main window is `main`, named `app_name`:
-/// the window's close button hides it from now on. Call before the status bar is
-/// installed, which reads the mode.
-pub(crate) fn install(main: AnyWindowHandle, app_name: String, cx: &mut App) {
-    cx.set_global(MenuBarApp { main, app_name });
+/// Makes `window` the process's main window: `quits` decides from now on whether its close
+/// button and Close Window close it. With `menu_bar_app`, the app's name, the process is a
+/// menu-bar-only app and they hide it instead. Call before the status bar is installed,
+/// which reads the mode.
+pub(crate) fn install(
+    window: AnyWindowHandle,
+    menu_bar_app: Option<String>,
+    quits: QuitDriver,
+    cx: &mut App,
+) {
+    cx.set_global(MainWindow {
+        window,
+        quits,
+        menu_bar_app,
+    });
     // A main window that is already gone has no close button to answer; the app is
     // quitting then.
-    let _ = main.update(cx, |_, window, cx| {
-        window.on_window_should_close(cx, move |_, cx| {
-            hide(main, cx);
-            false
-        });
+    let _ = window.update(cx, |_, window, cx| {
+        window.on_window_should_close(cx, |_, cx| may_close(cx));
     });
 }
 
+/// Whether the main window, which the person asked to close, closes now. If not, it has
+/// been hidden or the quit driver decides later. Called inside the window's update.
+fn may_close(cx: &mut App) -> bool {
+    let Some(main) = cx.try_global::<MainWindow>() else {
+        unreachable!("a main window that asks was installed")
+    };
+    if main.menu_bar_app.is_some() {
+        hide(main.window, cx);
+        return false;
+    }
+    main.quits.close_requested(cx)
+}
+
 /// Closes `window` as its Close Window item asks, once its session agreed: removes it,
-/// unless it is the main window of a menu-bar-only app, which hides.
+/// unless it is the main window, which does what its close button does.
 pub(crate) fn close(window: &mut Window, cx: &mut App) {
-    match cx.try_global::<MenuBarApp>() {
-        Some(app) if app.main == window.window_handle() => hide(app.main, cx),
-        _ => window.remove_window(),
+    let main = cx
+        .try_global::<MainWindow>()
+        .is_some_and(|main| main.window == window.window_handle());
+    if !main || may_close(cx) {
+        window.remove_window();
     }
 }
 
@@ -138,7 +167,9 @@ pub(crate) fn reveal(main: AnyWindowHandle, cx: &mut App) {
 /// Shows the main window of a menu-bar-only app when the person opens the running app
 /// again; the platform asks only while no window is visible. Nothing in any other app.
 pub(crate) fn reopen(cx: &mut App) {
-    if let Some(main) = cx.try_global::<MenuBarApp>().map(|app| app.main) {
-        reveal(main, cx);
+    if let Some(main) = cx.try_global::<MainWindow>()
+        && main.menu_bar_app.is_some()
+    {
+        reveal(main.window, cx);
     }
 }

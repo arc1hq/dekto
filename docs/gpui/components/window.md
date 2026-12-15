@@ -9,9 +9,11 @@ popovers, tooltips and menus are layers inside the `Surface` of the window they 
 declared in; native alerts are AppKit sheets on the main window ([alert](alert.md)),
 file panels AppKit sheets on the window that draws their request's root
 ([file dialog](file-dialog.md)), and neither opens a surface. Modules:
-`dekto_gpui::application` (`Surface`, `Exit`, `receive_system_quit`), `session_core` (`SessionCore`: the tree and the session's
-services, one GPUI entity that every window of the session reads), `commit` (the commit
-path: `Surface::apply` and the window declaration and layer motion helpers),
+`dekto_gpui::application` (`Surface`), `application::quit_routes` (`Exit`,
+`receive_system_quit`), `quit_driver`, `quit_gate` and `quit_lane`
+([asking before a quit](#asking-before-a-quit)), `main_window`, `session_core`
+(`SessionCore`: the tree and the session's services, one GPUI entity that every window of
+the session reads), `commit` (the commit path: `Surface::apply` and the window declaration and layer motion helpers),
 `window_router` (splits a commit's changes by window), `windows` (the windows a session
 opens beside its main one), `session` (`Process`, `run_process`, `run_sessions`),
 `stopped` (the [stop notice](#stop-notice)), `retained::window_drag`, `retained::hit`
@@ -236,9 +238,10 @@ release at depth 64 with and without a region.
 
 ## Quit
 
-Every quit goes through `application::Exit`, which tears down a native alert sheet
-first ([alert](alert.md#window-close-and-quit)). Quits that AppKit starts without the
-runner arrive as the quit Apple Event (`kCoreEventClass`, `kAEQuitApplication`): a
+Every quit goes through `quit_routes::Exit`, which tears down a native alert sheet
+first ([alert](alert.md#window-close-and-quit)). One the person asks for passes the quit
+driver before it ([asking before a quit](#asking-before-a-quit)). Quits that AppKit starts
+without the runner arrive as the quit Apple Event (`kCoreEventClass`, `kAEQuitApplication`): a
 scripted quit, and logout, restart and shutdown, which add a `kAEQuitReason` parameter.
 Dock Quit and Activity Monitor's Quit are expected to send it too (not measured).
 AppKit's own handler checks the attached sheet before it calls `terminate:`: on macOS
@@ -262,30 +265,80 @@ removes the registration before it releases the handler.
 
 The handler only posts `()` with `try_send` on a one-slot channel and returns, and the
 event gets an empty (success) reply, so a logout is never cancelled and waits for the
-process to exit. `application::receive_system_quit`, a foreground task, takes the first
-request and runs `Exit::quit` outside the AppKit callback with no app borrow held.
-Exactly one quit happens: `App::quit` sends `terminate:` directly
+process to exit. `quit_routes::receive_system_quit`, a foreground task, takes each
+request and puts it to the quit driver (`QuitDriver::request`) outside the AppKit callback
+with no app borrow held. With a handler mounted, a logout therefore waits for the app's
+answer or a click on Dekto's alert, though its event was already answered. Once such a
+request quit, later ones are ignored: `App::quit` sends `terminate:` directly
 (`crates/gpui_macos/src/platform.rs:578-595`) and posts no quit event, so the exit
 never re-enters the handler; a second event while a request is pending finds the slot
-full, and one after the route ran is received and ignored. The task owns the hook for
+full, and one after the app quit is received and ignored. The task owns the hook for
 the app's life, so a later event still meets a live handler. It is installed in the run
-callback (`application::install_system_quit`), which GPUI calls from
+callback (`quit_routes::install_system_quit`), which GPUI calls from
 `applicationDidFinishLaunching:` after AppKit registered its own handler, so Dekto's
-replaces it (the upgrade risk is in the QUIT-1 decision). The route never touches JS or the command channel, and the
-`on_app_quit` teardown interrupts JS as for menu Quit, so a hung JS thread does not
-delay the exit.
+replaces it (the upgrade risk is in the QUIT-1 decision). The route never waits on JS and
+never touches the command channel, and the `on_app_quit` teardown interrupts JS as for
+menu Quit, so a hung JS thread does not delay the exit.
 `quit_event::tests` sends real quit events to its own process: the Apple Event Manager
 dispatches those directly on the calling thread.
+
+### Asking before a quit
+
+While the running session says it has a handler (`Handle::set_quit_requests`), the app is
+asked before the person's quits. What the rules are is in
+[QUIT-2](../../decisions/QUIT-2.md); `quit_gate::QuitGate` decides them and
+`quit_driver::QuitDriver`, one per process and the gate's only caller, carries them out.
+Nothing in the JS packages sets the flag yet (ask-4), so every app quits as it did.
+
+| Path                                                                                                                        | Asks?                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Cmd-Q, the app menu's Quit, a `quit` role, a status item's Quit                                                             | Yes                                                                                     |
+| The quit Apple Event: Dock Quit, a scripted quit, logout                                                                    | Yes                                                                                     |
+| The main window's close button and Close Window                                                                             | Yes; the window stays open meanwhile. In a menu-bar-only app both hide it and never ask |
+| `Handle::quit`, `Replacer::quit` (`dekto dev`'s `q`, Ctrl-C and end of stdin), startup failures, a main window that is gone | No: the person did not ask the app                                                      |
+| A replaced session                                                                                                          | No: nothing quits                                                                       |
+| A session that stopped or failed                                                                                            | No: there is no JS to ask                                                               |
+
+With no handler and nothing open, a request quits inside the call that made it, and the
+close button's answer lets AppKit close the window. Otherwise the driver refuses the close
+and has the gate decide in a main-thread task of its own, with the time of the press: the
+close button and the menu ask from inside an update of the window, which the next steps
+update themselves. The gate's effects:
+
+- **Ask.** `main_window::reveal`, which shows a hidden main window too; then
+  `Controller::end_sheet_up`, which resolves the app's alert or panel `window_closed`; then
+  `Callbacks::quit.ask` with a `QuitRequestId`; then a `QUIT_DELIVERY` timer. So JS finds the
+  ended sheet's result before the question, and its "Save changes?" alert is not refused as
+  a second one.
+- **Alert.** `main_window::reveal`, then [Dekto's own alert](alert.md#dektos-own-alert),
+  whose one report goes back to the gate.
+- **Quit.** `Exit::quit`.
+
+Native takes a question back through `Callbacks::quit.take_back`, which says whether JS had
+taken it. The handler flag and the answer (`Handle::answer_quit`) travel in the session's
+`quit_lane`, beside the command queue, so a bundle that fills the queue holds up neither.
+The main thread reads the flag at each request; an answer to anything but the open question
+goes nowhere and wakes nobody.
+
+The gate, the open question, its timer and its lane end with the session
+(`QuitDriver::{start_session, end_session, stop_session}`): when it is replaced, and when
+it stops or fails, which ends Dekto's alert too and leaves an alert of the app's alone. A
+refused replacement keeps them. A [held](#session-replacement) session can be asked, but no
+sheet shows over the frame before it: a person who asks it twice, a second apart, within the
+two seconds quits, as for any alert that could not be shown. It has drawn nothing by then.
+
+GPUI decides one quit itself: off macOS its default `QuitMode` quits when the last window
+closes, which is the main one.
 
 ## Session replacement
 
 A session is one JS runtime's native half: a `SessionCore` (its `Tree`, host services,
 flags and callbacks), the `Surface` of its main window and those of the windows it opened
-beside it, one command channel and the `Handle` that feeds it, one quit channel, one
-appearance lane ([appearance](appearance.md#the-apps-own-appearance)), one alert
-controller, one host API budget and one set of callbacks. `session::run_sessions` starts
-the first session in the main window and replaces the running one there when a worker
-asks:
+beside it, one command channel and the `Handle` that feeds it, one quit channel, one lane
+for quit questions ([asking before a quit](#asking-before-a-quit)), one appearance lane
+([appearance](appearance.md#the-apps-own-appearance)), one alert controller, one host API
+budget and one set of callbacks. `session::run_sessions` starts the first session in the
+main window and replaces the running one there when a worker asks:
 
 - `Replacer::request(payload)` swaps the payload into a one-slot mutex and posts a
   one-slot wake. It never waits for the main thread; a request not served yet is
@@ -329,7 +382,7 @@ that the window closed or the app is quitting.
 
 | Belongs to  | What                                                                                                                                                                                                                                                                                                                                                                                                    | On replacement                                                                                                                                                                                                                                                                                             |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Process     | `on_app_quit` shutdown hook, `Exit`, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents                                                                                                                                                                                                     | Kept. `Exit` tears down the new session's alert controller. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                                                                                          |
+| Process     | `on_app_quit` shutdown hook, `Exit`, the quit driver and its gate, quit Apple Event hook and its task, menu listeners and `WindowMenu`, `on_window_closed` exit, run result, startup hook, reduce-motion flag, clipboard contents                                                                                                                                                                       | Kept. `Exit` tears down the new session's alert controller. The quit gate is reset: an open question, its timer and the refusals go. The run result returns to `Ok`, and only the first session's apply error ever sets it                                                                                 |
 | Process     | Menu rebuild budget (GPUI never frees menu actions)                                                                                                                                                                                                                                                                                                                                                     | Spent count carries over; the default bar is restored, charged, only if a session's bar is installed                                                                                                                                                                                                       |
 | Process     | Forced appearance (`NSApplication.appearance`, the effective appearance readers use)                                                                                                                                                                                                                                                                                                                    | Ends before the new session's first sample, so the new session follows the system; a refused replacement forces it again                                                                                                                                                                                   |
 | Process     | Status items (`status_item::StatusBar`, a GPUI `Global`): the native items, the installed menus and their selection tables, the menu target, the selection queue and its delivery task                                                                                                                                                                                                                  | Kept on screen, inert: the old session's commands post and activate nothing, while Open and Quit work. The new session takes the same items over with its first applied batch and updates them in place; a held session shown without a commit takes nothing over ([status item](status-item.md#lifetime)) |
@@ -339,7 +392,7 @@ that the window closed or the app is quitting.
 | Session     | `SessionCore` (`Tree`, image scheduler, file handle table, clipboard and linking controllers, alert controller, menu budget and timer, window router, the windows opened beside the main one, `failed`/`stopped`, callbacks), `Renderer` (focus, scroll, selection, layers, motion, presses, text and Taffy state), focus handle, `CommandTarget`, activation, window-closed and app-quit subscriptions | New with the new surface, when the session is shown; the old subscriptions end and the old `CommandTarget` goes nowhere at once. The `Surface` is the only strong holder of its `SessionCore`, so the old tree and renderer live as long as their last frame                                               |
 | Session     | The windows opened beside the main window: their platform windows, surfaces, renderers, wakes and environment controllers                                                                                                                                                                                                                                                                               | Removed natively in the replacement's turn, after its main-window update returns; the new session opens what its first render mounts. A refused replacement leaves them open                                                                                                                               |
 | Session     | Wakes (Stepper, date, modal, tooltip, indicator, caret), menu timer, environment controller (observers, timer, locale watch), selection-colour controller (observers, caret task, notification observer)                                                                                                                                                                                                | Cancelled at once, even if something still holds the old surface                                                                                                                                                                                                                                           |
-| Session     | Command channel and task, quit channel and task, appearance lane and task, link admission, clipboard controller and their shared limiter                                                                                                                                                                                                                                                                | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                                                        |
+| Session     | Command channel and task, quit channel and task, quit question lane and task, appearance lane and task, link admission, clipboard controller and their shared limiter                                                                                                                                                                                                                                   | Closed, cancelled and drained; new ones start empty                                                                                                                                                                                                                                                        |
 | Session     | Alert controller, pending, deferred and About alerts, the file panel request that is up, window-closed observer                                                                                                                                                                                                                                                                                         | Retired: nothing is delivered, later requests are refused; a file panel that was up resolves `window_closed`                                                                                                                                                                                               |
 | Session     | Image scheduler, decoded bitmaps, image roots, the file handle table (`Session::files`, which the session brought and shares with whoever made it, the runner's file worker included)                                                                                                                                                                                                                   | Scheduler emptied and table cleared at once; bitmaps dropped from the atlas with the held frame. A decode already running finishes on its worker and reports to nobody                                                                                                                                     |
 | Session     | Status item sync timer, icon loads, icon cache and icon reports                                                                                                                                                                                                                                                                                                                                         | The armed sync is dropped at once. A load already running finishes on its worker and shows and reports nothing; the new session's cache starts empty                                                                                                                                                       |
@@ -508,12 +561,12 @@ one `Tree`, so a commit across windows is one `Tree::apply`. Each window has its
 
 | Scope   | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Process | `Exit`, quit hooks, `WindowMenu` and its listeners, menu actions, reduce-motion, clipboard contents, the forced appearance, the status items (`status_item::StatusBar`), the notification slot (`notifications::Notifications`)                                                                                                                                                                                                                                                                  |
+| Process | `Exit`, the quit driver, quit hooks, the main window's handle and close rule, `WindowMenu` and its listeners, menu actions, reduce-motion, clipboard contents, the forced appearance, the status items (`status_item::StatusBar`), the notification slot (`notifications::Notifications`)                                                                                                                                                                                                        |
 | Session | `SessionCore`: the `Tree`, `failed` and `stopped`, the event, retired and diagnostic callbacks, the image scheduler, file handle table and image roots, clipboard and linking controllers, the alert controller, the menu budget and timer, the status item sync timer and icon state, the router (`window_router::WindowRouter`), the windows opened beside the main one (`windows::SessionWindows`) and the key record, the declared fonts; the `CommandTarget`, which stays the main window's |
 | Window  | `Surface`: the `Renderer` (layout, hit index, focus, scroll, selection, layers, tooltip, toolbars, list windows, file drag, window-drag arm, accessibility cache), the focus handle, the input-method session, the wakes, the environment and selection-colour controllers, activation, close-button state, background and launch title                                                                                                                                                          |
 
 The main window is special in three ways: its close quits the app
-(`application::close_on_window_exit` filters on its window), the app's native alerts are
+(`quit_routes::close_on_window_exit` filters on its window), the app's native alerts are
 sheets on it, and custom menu commands post `menu_select` on its root. A file panel is a
 sheet on the window that draws its request's root, a window beside the main one included;
 closing that window resolves the panel `window_closed` and ends its sheet
@@ -614,7 +667,9 @@ of each live node a window beside the main one holds; the main window needs no e
   - once the session failed or stopped, or was replaced, any window closes natively,
     `closable: false` ones included (their close button turns on with the stop notice),
     and nothing is posted;
-  - the main window closes, which quits, as before. In a menu-bar-only app
+  - the main window (`main_window::install`) asks the quit driver: it closes at once, which
+    quits, unless the app is asked first
+    ([asking before a quit](#asking-before-a-quit)). In a menu-bar-only app
     (`Options::menu_bar_app`, not reachable from any runner yet;
     [status item](status-item.md#menu-bar-only-apps-not-reachable-yet)) the main window
     is meant to hide instead; that mode exists behind the option only.
@@ -622,8 +677,9 @@ of each live node a window beside the main one holds; the main window needs no e
   While an in-window sheet is up, that window's close button is off and Close Window is
   withdrawn in it; while the session's alert is up, Close Window is withdrawn in every
   window. While JS is only busy or hung, a window beside the main one does not close;
-  Quit and the main window's close never wait on JS. Quit closes every window without
-  asking (GPUI's `App::quit`).
+  Quit and the main window's close never wait on JS: with a handler mounted they ask it,
+  and Dekto's alert offers the way out when it does not answer. A quit that goes on closes
+  every window without asking each (GPUI's `App::quit`).
 - **By the platform.** A window the platform closes anyway (a close that should-close did
   not veto, or that never asks) drops its surface; the session forgets it as the surface
   is released (deferred out of any update). The root stays open with no window to draw
@@ -753,10 +809,13 @@ same walk records both, and accessibility walks the same slot list
 - The initial activation state and every change share `Surface::activation_changed`.
 - A window drag never waits on JS, posts no JS event and touches no focus, press or
   selection state. The claim walk is O(depth).
-- A quit happens once, never waits on JS, and never cancels a logout.
+- The main thread never waits on JS before a quit. Without a handler a request quits at
+  once; with one, a person who keeps asking quits or is offered Quit Anyway
+  ([QUIT-2](../../decisions/QUIT-2.md)).
+- A quit that goes on happens once, and the quit Apple Event is never refused.
 - No batch, event, retirement, completion or reply of a replaced session reaches the
   session after it, and a replacement never waits on JS.
 - A frame does no per-root-child work to order layers; ordering happens at commit,
   O(root children).
 
-Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1
+Stage IDs: INACT-1, INACT-1b, TL-0, TL-3, TL-9, CUA-1, QUIT-1, QUIT-2, LAYER-ORDER, M2-1a, MB-M2, AL-5, MW-1

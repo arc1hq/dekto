@@ -4,22 +4,18 @@
 //! JS.
 //!
 //! One gate serves the whole process and sits in front of `application::Exit`, which
-//! stays the only way out. Only quits the person asks for go through the gate. Its one
-//! promise: whatever the bundle does, a person who keeps asking within one session, with
-//! pauses of at least [`QUIT_REPEAT`], is offered "Quit Anyway" (or the app quits) by
-//! their [`QUIT_REFUSALS_TOTAL`] + 1st request, and by their [`QUIT_REFUSALS`] + 1st when
-//! the refusals fall within [`QUIT_REFUSAL_WINDOW`]. That offer is a native alert that
-//! never involves JS.
+//! stays the only way out. [`crate::quit_driver::QuitDriver`] is its only caller, and only
+//! quits the person asks for go through it. Its one promise: whatever the bundle does, a
+//! person who keeps asking within one session, with pauses of at least [`QUIT_REPEAT`], is
+//! offered "Quit Anyway" (or the app quits) by their [`QUIT_REFUSALS_TOTAL`] + 1st request,
+//! and by their [`QUIT_REFUSALS`] + 1st when the refusals fall within
+//! [`QUIT_REFUSAL_WINDOW`]. That offer is a native alert that never involves JS.
 
 use dekto_core::QuitRequestId;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// How long JS has to take a request before Dekto says the app is not responding.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "ask-3 starts the delivery timer and removes this")
-)]
 pub(crate) const QUIT_DELIVERY: Duration = Duration::from_secs(2);
 
 /// A request closer than this to the one before it belongs to the same press, so a held
@@ -88,10 +84,6 @@ pub(crate) enum AlertOutcome {
 /// What taking a request back from JS found. Take and withdraw share one lock, so it is
 /// always exactly one of the two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "ask-3 withdraws requests and removes this")
-)]
 pub(crate) enum Withdrawal {
     /// JS had not taken the request, and now never will.
     Withdrawn,
@@ -156,13 +148,6 @@ pub(crate) struct QuitGate {
     next_id: QuitRequestId,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ask-3 routes quits through the gate and removes this"
-    )
-)]
 impl QuitGate {
     /// An idle gate with nothing to ask.
     pub(crate) fn new() -> Self {
@@ -184,6 +169,12 @@ impl QuitGate {
     /// app may still be saving.
     pub(crate) fn set_handler_mounted(&mut self, mounted: bool) {
         self.handler_mounted = mounted;
+    }
+
+    /// Whether the next request has nobody to ask and finds nothing open, so that
+    /// [`Self::request`] quits or is a repeat, and takes nothing back.
+    pub(crate) fn asks_nobody(&self) -> bool {
+        matches!(self.phase, Phase::Idle) && !self.handler_mounted
     }
 
     /// The person asked to quit. `withdraw` takes the named request back from JS; it is

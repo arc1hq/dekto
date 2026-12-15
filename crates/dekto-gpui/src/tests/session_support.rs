@@ -123,6 +123,16 @@ impl Panel for RecordingPanel {
     }
 }
 
+/// One request to quit waiting for a session's JS to take it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WaitingQuit {
+    pub(crate) session: u32,
+    pub(crate) request: dekto_core::QuitRequestId,
+}
+
+/// Work a test does when native asks whether the app may quit, before that returns.
+pub(crate) type OnAsk = Box<dyn Fn()>;
+
 /// Work a test does inside a session's `ready` callback.
 pub(crate) type OnReady = Box<dyn FnOnce(&Handle)>;
 
@@ -133,6 +143,8 @@ pub(crate) struct Shared {
     pub(crate) started: RefCell<Vec<Started>>,
     /// Native sheets ended and platform quits, in order.
     pub(crate) log: Log,
+    /// The titles of the prompts presented so far, oldest first.
+    pub(crate) titles: RefCell<Vec<String>>,
     /// Answers the prompts presented so far, oldest first.
     pub(crate) answers: RefCell<Vec<async_channel::Sender<usize>>>,
     /// Close-button states applied, in order.
@@ -154,11 +166,47 @@ pub(crate) struct Shared {
     pub(crate) panel: RecordingPanel,
     /// The file handle table each numbered session brought.
     pub(crate) files: RefCell<std::collections::HashMap<u32, dekto_core::files::SharedGrants>>,
+    /// The request to quit that no session's JS has taken. A test that takes it plays the
+    /// JS thread, which takes and loses a request under one lock.
+    pub(crate) waiting_quit: Cell<Option<WaitingQuit>>,
+    /// Run at every request to quit a session is asked.
+    pub(crate) on_ask: RefCell<Option<OnAsk>>,
 }
 
 impl Shared {
     fn call(&self, session: u32, what: String) {
         self.calls.borrow_mut().push(Call { session, what });
+    }
+
+    /// The quit questions of session `number`: asking logs "ask quit" and leaves the request
+    /// in `waiting_quit`, and taking it back logs "take back quit".
+    fn quit_questions(self: &Rc<Self>, number: u32) -> crate::QuitQuestions {
+        let (asked, taken_back) = (self.clone(), self.clone());
+        crate::QuitQuestions {
+            ask: Box::new(move |request| {
+                asked.call(number, "ask quit".to_owned());
+                asked.waiting_quit.set(Some(WaitingQuit {
+                    session: number,
+                    request,
+                }));
+                if let Some(on_ask) = &*asked.on_ask.borrow() {
+                    on_ask();
+                }
+            }),
+            take_back: Box::new(move |request| {
+                taken_back.call(number, "take back quit".to_owned());
+                let waiting = taken_back.waiting_quit.get();
+                let here = waiting
+                    == Some(WaitingQuit {
+                        session: number,
+                        request,
+                    });
+                if here {
+                    taken_back.waiting_quit.set(None);
+                }
+                here
+            }),
+        }
     }
 
     /// A session whose callbacks all report here under `number`.
@@ -213,6 +261,7 @@ impl Shared {
                 error: Box::new(move |failure| error(failure.to_string())),
                 diagnostic: Box::new(move |value| diagnostic(value.to_string())),
                 alert: Box::new(move |id, result| alert(format!("{id:?} {result:?}"))),
+                quit: self.quit_questions(number),
             },
             image_roots: None,
             files,
@@ -243,7 +292,8 @@ impl Shared {
     /// A presenter whose answers the test sends and whose native sheets end into `log`.
     fn presenter(self: &Rc<Self>) -> Presenter {
         let shared = self.clone();
-        Rc::new(move |_: Spec, _: &mut gpui::Window, _: &mut gpui::App| {
+        Rc::new(move |spec: Spec, _: &mut gpui::Window, _: &mut gpui::App| {
+            shared.titles.borrow_mut().push(spec.title);
             let (sender, receiver) = async_channel::bounded(1);
             shared.answers.borrow_mut().push(sender);
             let answer: Answer = Box::pin(async move { receiver.recv().await.ok() });
@@ -285,17 +335,33 @@ pub(crate) fn first_tree() -> Tree {
 impl Stage {
     /// Opens the window and starts session 1, with nothing committed.
     pub(crate) fn open() -> Result<Self, Box<dyn Error>> {
-        Self::open_on(TestAppContext::single(), Rc::new(Shared::default()))
+        Self::open_on(TestAppContext::single(), Rc::default(), None)
+    }
+
+    /// [`Stage::open`] for a menu-bar-only app, whose main window shows here as a windowed
+    /// app's does.
+    pub(crate) fn menu_bar_app() -> Result<Self, Box<dyn Error>> {
+        Self::open_on(TestAppContext::single(), Rc::default(), Some("Notes"))
     }
 
     /// [`Stage::open`] on the fake text system of [`super::support::faces`], with every
     /// session reporting to `shared`, which the test may have filled first.
     pub(crate) fn on_fake_text(shared: Rc<Shared>) -> Result<Self, Box<dyn Error>> {
-        Self::open_on(super::support::faces::app(), shared)
+        Self::open_on(super::support::faces::app(), shared, None)
     }
 
-    fn open_on(mut app: TestAppContext, shared: Rc<Shared>) -> Result<Self, Box<dyn Error>> {
-        let menu = Rc::new(crate::app_menu::Recorded::default());
+    /// `menu_bar_app` names the app when it is a menu-bar-only one.
+    fn open_on(
+        mut app: TestAppContext,
+        shared: Rc<Shared>,
+        menu_bar_app: Option<&str>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let log = shared.log.clone();
+        let exit = crate::application::Exit::new(Rc::new(move |_: &mut gpui::App| {
+            log.borrow_mut().push("quit");
+        }));
+        let quits = crate::quit_driver::QuitDriver::new(exit.clone(), "Notes");
+        let menu = Rc::new(crate::app_menu::Recorded::quitting(quits.clone()));
         app.update(|cx| crate::app_menu::install(cx, "Notes", menu.clone()))?;
         let options = Options {
             title: LAUNCH_TITLE.into(),
@@ -345,15 +411,16 @@ impl Stage {
                 })));
             surface
         });
-        let log = shared.log.clone();
-        let exit = crate::application::Exit::new(Rc::new(move |_: &mut gpui::App| {
-            log.borrow_mut().push("quit");
-        }));
+        let menu_bar_app = menu_bar_app.map(str::to_owned);
+        app.update(|cx| {
+            crate::main_window::install(window.into(), menu_bar_app, quits.clone(), cx);
+        });
         let result: RunResult = Rc::new(RefCell::new(Err(RunError::Startup)));
         let process = Rc::new(Process {
             window,
             launch,
             exit,
+            quits,
             submissions: Submissions::of(receiver),
             result: result.clone(),
             live: RefCell::default(),

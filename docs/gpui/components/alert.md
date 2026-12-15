@@ -6,7 +6,7 @@ through GPUI's `Window::prompt`. (Only [Dekto's own alert](#dektos-own-alert) is
 another way.) The JS facade is `packages/dekto/src/alert.ts`
 (`Alert`), the command queue `dekto_gpui::transport` (`Handle::alert_blocking`,
 `Command`), the per-window controller `dekto_gpui::prompt::Controller`, and quit and
-close teardown `application::Exit`. The host-side token and reply slot are in
+close teardown `quit_routes::Exit`. The host-side token and reply slot are in
 [host.md](../../host.md). The in-window `Sheet` is a different component
 ([sheet](sheet.md)).
 
@@ -105,9 +105,10 @@ presents normally once About is answered; a further request is refused with
 ## Dekto's own alert
 
 When an app that may ask before it closes does not let go, Dekto shows its own alert
-([QUIT-2](../../decisions/QUIT-2.md)). Nothing asks for it yet: ask-3 connects the quit
-gate. `Controller::show_quit_alert` (`prompt/quit_alert.rs`) takes the alert's identity,
-the gate's reason, the app's name and a report. JS has no part in it.
+([QUIT-2](../../decisions/QUIT-2.md)). The quit driver asks for it when the quit gate says
+so ([window](window.md#asking-before-a-quit)), after it brought the main window forward.
+`Controller::show_quit_alert` (`prompt/quit_alert.rs`) takes the alert's identity, the gate's
+reason, the app's name and a report. JS has no part in it.
 
 | Reason            | Title                           |
 | ----------------- | ------------------------------- |
@@ -152,16 +153,18 @@ dropping it reports `Ended`.
 | The controller was already closed, the window could not show it, or the platform dropped its side without an answer                      | `NotShown`   |
 | The window closed, the session was replaced, the app quit, `end_sheet_up`, another of Dekto's alerts, or a return code of neither button | `Ended`      |
 
-A session that stops or fails keeps its window and its controller, so whoever resets the
-gate then also calls `end_sheet_up`.
+A session that stops or fails keeps its window and its controller, so the quit driver, which
+resets the gate then, also calls `Controller::end_quit_alert`: `end_sheet_up` if Dekto's
+alert is the sheet that is up, and nothing otherwise.
 
 ## Window close and quit
 
 AppKit does not terminate while a sheet is attached, even to a closed window. Every
-quit the runner makes therefore goes through one helper, `application::Exit`: the
-last-window close, the JS quit channel (`Handle::quit`), the Quit menu item, the quit
-Apple Event ([window](window.md#quit)) and startup failures (before a window exists,
-where there is nothing to end). The runner never removes its window itself.
+quit the runner makes therefore goes through one helper, `quit_routes::Exit`: the
+last-window close, the JS quit channel (`Handle::quit`), what the quit driver lets through
+(the Quit menu item, the quit Apple Event, [window](window.md#asking-before-a-quit)) and
+startup failures (before a window exists, where there is nothing to end). The runner never
+removes its window itself.
 `Exit::quit` runs `Controller::tear_down`, then asks the platform to quit:
 
 1. It resolves the pending alert `window_closed`, the reason the window-closed path
@@ -185,7 +188,7 @@ The controller finds the `NSWindow` by identity at presentation, with no `unsafe
 (`appkit::native_window`), and holds it until the answer arrives or a teardown ends the
 sheet, because GPUI closes the window on removal while the sheet stays attached.
 GPUI's test window has no AppKit view; there the presenter prepares no sheet work and
-teardown only resolves the request. Quit has no veto and never waits on JS.
+teardown only resolves the request. `Exit::quit` has no veto and never waits on JS.
 
 ## Cancelled presses
 

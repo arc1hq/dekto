@@ -81,8 +81,10 @@ pub enum MenuError {
 /// [`Native`]; tests substitute counters, because GPUI's test platform does not implement
 /// these effects.
 pub(crate) trait PlatformEffects {
-    /// Asks the platform to terminate the app. On macOS this ends in
-    /// `applicationWillTerminate:`, which runs Dekto's `on_app_quit` teardown.
+    /// The person asked to quit from a menu: the app is asked first if it wants to be
+    /// (QUIT-2). A quit that goes on asks the platform to terminate the app, which on
+    /// macOS ends in `applicationWillTerminate:`, which runs Dekto's `on_app_quit`
+    /// teardown.
     fn quit(&self, cx: &mut App);
 
     /// Makes the app the frontmost one, even while another app is active, as a status
@@ -131,15 +133,14 @@ pub(crate) trait PlatformEffects {
     }
 }
 
-/// The real platform calls. Quit goes through the runner's exit, which ends an
-/// attached alert sheet first.
+/// The real platform calls. Quit goes through the process's quit driver.
 pub(crate) struct Native {
-    pub(crate) exit: crate::application::Exit,
+    pub(crate) quits: crate::quit_driver::QuitDriver,
 }
 
 impl PlatformEffects for Native {
     fn quit(&self, cx: &mut App) {
-        self.exit.quit(cx);
+        self.quits.request(cx);
     }
 
     fn activate(&self, cx: &mut App) {
@@ -350,11 +351,13 @@ fn post_selection(item: dekto_core::MenuItemToken, session: Option<gpui::EntityI
     }
 }
 
-/// Counts each platform call instead of making it.
+/// Counts each platform call instead of making it; Quit also goes through `quits`, if it
+/// has one.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub(crate) struct Recorded {
     counts: std::cell::Cell<crate::headless::MenuEffects>,
+    quits: Option<crate::quit_driver::QuitDriver>,
     pub(crate) minimizes: std::cell::Cell<usize>,
     pub(crate) zooms: std::cell::Cell<usize>,
     pub(crate) window_declarations: std::cell::RefCell<Vec<dekto_core::WindowDeclaration>>,
@@ -364,6 +367,14 @@ pub(crate) struct Recorded {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Recorded {
+    /// A recorder whose Quit goes on through `quits`, as [`Native`]'s does.
+    pub(crate) fn quitting(quits: crate::quit_driver::QuitDriver) -> Self {
+        Self {
+            quits: Some(quits),
+            ..Self::default()
+        }
+    }
+
     /// The calls made so far.
     pub(crate) fn counts(&self) -> crate::headless::MenuEffects {
         self.counts.get()
@@ -387,8 +398,11 @@ impl PlatformEffects for Recorded {
             });
     }
 
-    fn quit(&self, _: &mut App) {
+    fn quit(&self, cx: &mut App) {
         self.record(|counts| counts.quit += 1);
+        if let Some(quits) = &self.quits {
+            quits.request(cx);
+        }
     }
 
     fn activate(&self, _: &mut App) {

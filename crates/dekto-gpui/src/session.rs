@@ -3,8 +3,8 @@
 //!
 //! A session is one JS runtime's native half: a `Tree` and the [`Surface`] that draws
 //! it, the bounded command channel its [`Handle`] feeds, its alert controller and its
-//! callbacks. The window, the launch options, the exit and the run result belong to
-//! the [`Process`], which starts a session in the window and may replace it there
+//! callbacks. The window, the launch options, the exit, the quit driver and the run result
+//! belong to the [`Process`], which starts a session in the window and may replace it there
 //! ([`Process::replace`]). The last frame of a replaced session stays on screen until the
 //! first commit of the next ([`Held`]). The inventory of both sides is in
 //! `docs/gpui/components/window.md`.
@@ -17,6 +17,7 @@ use crate::{
         window_options,
     },
     prompt::EndSheet,
+    quit_driver::QuitDriver,
     retained::LastFrame,
 };
 use dekto_core::{
@@ -139,6 +140,7 @@ impl Session {
                 fonts: self.fonts,
                 error: self.callbacks.error,
                 alert: Rc::from(self.callbacks.alert),
+                quit: self.callbacks.quit,
                 environment: self.environment,
                 environment_error: self.environment_error,
                 applied: self.applied,
@@ -165,6 +167,7 @@ pub(crate) struct Link {
     fonts: Fonts,
     error: CommandFailure,
     alert: crate::prompt::Completion,
+    quit: crate::QuitQuestions,
     environment: Option<Box<dyn Fn(EnvironmentSnapshot)>>,
     environment_error: Option<Box<dyn Fn(EnvironmentError)>>,
     applied: Option<Box<dyn Fn(u64)>>,
@@ -186,6 +189,7 @@ pub(crate) struct Ends {
     handle: Handle,
     quit: async_channel::Receiver<()>,
     appearance: crate::appearance::Receiver,
+    quits: crate::quit_lane::NativeEnd,
 }
 
 impl Transport {
@@ -201,10 +205,12 @@ impl Transport {
         let (commands, receiver) = async_channel::bounded(QUEUED_COMMANDS);
         let (quit, quit_receiver) = async_channel::bounded(1);
         let (appearance, appearance_receiver) = crate::appearance::lane();
+        let (quits, quit_answers) = crate::quit_lane::lane();
         let linking = crate::linking::Admission::shared(root, policy.clone());
         let limiter = crate::linking::Admission::shared_limiter(&linking);
         let mut handle = Handle::new(commands, quit, linking);
         handle.appearance = appearance;
+        handle.quits = quits;
         Ok(Self {
             root,
             tree,
@@ -214,6 +220,7 @@ impl Transport {
                 handle,
                 quit: quit_receiver,
                 appearance: appearance_receiver,
+                quits: quit_answers,
             },
         })
     }
@@ -377,6 +384,7 @@ pub(crate) struct Process {
     pub(crate) window: WindowHandle<Surface>,
     pub(crate) launch: Rc<Launch>,
     pub(crate) exit: Exit,
+    pub(crate) quits: QuitDriver,
     pub(crate) submissions: Submissions,
     pub(crate) result: RunResult,
     pub(crate) live: RefCell<Option<Live>>,
@@ -451,8 +459,8 @@ impl Process {
         Ok(())
     }
 
-    /// Wires a session to its alert controller, its command channel and its quit channel,
-    /// then calls it ready.
+    /// Wires a session to its alert controller, the quit driver, its command channel and
+    /// its quit channel, then calls it ready.
     fn attach(&self, root: NodeId, ends: Ends, link: Link, start: Start, cx: &mut App) {
         let Start {
             initial,
@@ -472,11 +480,19 @@ impl Process {
         // applies the button again.
         alerts.end_inherited(sheets, cx);
         self.exit.attach(alerts.clone());
+        self.quits.start_session(
+            self.window.into(),
+            alerts.clone(),
+            link.quit,
+            ends.quits,
+            cx,
+        );
         let commands = Commands {
             window: self.window,
             receiver: self.submissions.receiver(),
             submissions: self.submissions.clone(),
             alerts: alerts.clone(),
+            quits: self.quits.clone(),
             error: link.error,
             applied: link.applied,
         };
@@ -593,6 +609,8 @@ impl Process {
     fn stop(&self, receiver: async_channel::Receiver<Command>) -> Stopped {
         let queued = self.submissions.replace(receiver);
         queued.close();
+        // Before its controller ends Dekto's alert, whose end means nothing then.
+        self.quits.end_session();
         let live = self.live.take();
         Stopped {
             queued,
@@ -622,6 +640,7 @@ pub(crate) struct Commands {
     pub(crate) receiver: async_channel::Receiver<Command>,
     pub(crate) submissions: Submissions,
     pub(crate) alerts: crate::prompt::Controller,
+    pub(crate) quits: QuitDriver,
     pub(crate) error: CommandFailure,
     pub(crate) applied: Option<Box<dyn Fn(u64)>>,
 }
@@ -661,7 +680,7 @@ impl Commands {
                 let opened = result
                     .as_ref()
                     .is_ok_and(|(_, main)| cx.update(|cx| crate::windows::settle(main, cx)));
-                self.applied(result.ok().map(|(result, _)| result));
+                self.applied(result.ok().map(|(result, _)| result), cx);
                 return opened;
             }
             Command::Alert(request) => cx.update(|cx| self.alerts.open(request, cx)),
@@ -670,6 +689,7 @@ impl Commands {
                 None => cx.update(|cx| self.alerts.open_dialog(pending, cx)),
             },
             Command::Stopped => {
+                cx.update(|cx| self.quits.stop_session(cx));
                 let _ = self
                     .window
                     .update(cx, |surface, _, cx| surface.show_stopped(cx));
@@ -722,8 +742,12 @@ impl Commands {
     }
 
     /// Reports a commit's `result`, outside every entity lease; `None` says the window
-    /// was removed, which wakes any backpressured JS sender.
-    fn applied(&self, result: Option<Result<Option<u64>, ApplyError>>) {
+    /// was removed, which wakes any backpressured JS sender. A session that failed is not
+    /// asked before a quit any more.
+    fn applied(&self, result: Option<Result<Option<u64>, ApplyError>>, cx: &mut AsyncApp) {
+        if let Some(Err(_)) = &result {
+            cx.update(|cx| self.quits.stop_session(cx));
+        }
         match result {
             Some(result) => observe_result(result, &*self.error, self.applied.as_deref()),
             None => self.submissions.end(),
@@ -824,7 +848,7 @@ impl Held {
                         }
                         result
                     });
-                    commands.applied(result);
+                    commands.applied(result, cx);
                     return;
                 }
                 Some(shown @ (Command::Alert(_) | Command::Dialog(_) | Command::Stopped)) => {
@@ -1243,9 +1267,12 @@ pub(crate) fn run_process(
             install_shutdown(cx, submissions.clone(), result.clone(), shutdown);
         }
         let exit = Exit::new(Rc::new(|cx: &mut App| cx.quit()));
+        let quits = QuitDriver::new(exit.clone(), &options.app_name);
         #[cfg(target_os = "macos")]
-        crate::application::install_system_quit(cx, exit.clone());
-        let effects = Rc::new(crate::app_menu::Native { exit: exit.clone() });
+        crate::application::install_system_quit(cx, quits.clone());
+        let effects = Rc::new(crate::app_menu::Native {
+            quits: quits.clone(),
+        });
         if let Err(error) = crate::app_menu::install(cx, &options.app_name, effects) {
             *result.borrow_mut() = Err(error.into());
             exit.quit(cx);
@@ -1258,7 +1285,8 @@ pub(crate) fn run_process(
         }
         let bounds = Bounds::centered(None, size(px(options.width), px(options.height)), cx);
         let window_options = mode.window_options(window_options(&options, bounds));
-        let app_name = options.app_name.clone();
+        let menu_bar_app =
+            (mode == crate::main_window::LaunchMode::MenuBarOnly).then(|| options.app_name.clone());
         // The slot only: the first notification call takes the centre (NTF-1).
         crate::notifications::create(crate::notifications::native(), &options, cx);
         let launch = Rc::new(Launch::new(options, Platform::native()));
@@ -1284,14 +1312,13 @@ pub(crate) fn run_process(
                 return;
             }
         };
-        if mode == crate::main_window::LaunchMode::MenuBarOnly {
-            crate::main_window::install(window.into(), app_name, cx);
-        }
+        crate::main_window::install(window.into(), menu_bar_app, quits.clone(), cx);
         crate::status_item::install_native(window.into(), cx);
         let process = Rc::new(Process {
             window,
             launch,
             exit: exit.clone(),
+            quits,
             submissions,
             result: result.clone(),
             live: RefCell::default(),

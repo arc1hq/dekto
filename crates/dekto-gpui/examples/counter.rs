@@ -27,6 +27,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             diagnostic: Box::new(|diagnostic| eprintln!("render warning: {diagnostic}")),
             // This example submits no alerts.
             alert: Box::new(|_, _| {}),
+            // Nor does it ask to hear of a quit.
+            quit: dekto_gpui::QuitQuestions::unheard(),
         },
         move |root, sender| {
             let batch = Batch {

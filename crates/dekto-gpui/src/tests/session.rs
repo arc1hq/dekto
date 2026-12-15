@@ -607,6 +607,7 @@ fn invalid_geometry_refuses_before_startup_and_closes_the_request_end() {
             error: Box::new(|_| unreachable!("startup must not run")),
             diagnostic: Box::new(|_| unreachable!("startup must not run")),
             alert: Box::new(|_, _| unreachable!("startup must not run")),
+            quit: crate::QuitQuestions::unheard(),
         },
         image_roots: None,
         files: dekto_core::files::SharedGrants::default(),

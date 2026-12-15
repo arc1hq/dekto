@@ -79,9 +79,11 @@ mod notifications;
 mod overlay;
 mod paragraph;
 mod prompt;
+mod quit_driver;
 #[cfg(target_os = "macos")]
 mod quit_event;
 mod quit_gate;
+mod quit_lane;
 mod retained;
 mod scroller;
 mod selection_colors;
@@ -97,6 +99,7 @@ mod windows;
 pub use app_menu::MenuError;
 pub use application::run;
 pub use notifications::NotificationResponses;
+pub use quit_lane::QuitQuestions;
 pub use transport::*;
 
 #[cfg(test)]

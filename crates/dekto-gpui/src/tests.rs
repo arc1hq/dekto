@@ -271,6 +271,9 @@ mod notifications_center;
 #[path = "prompt/quit_alert/tests.rs"]
 mod quit_alert;
 
+#[path = "quit_driver/tests.rs"]
+mod quit_driver;
+
 #[path = "quit_gate/tests.rs"]
 mod quit_gate;
 

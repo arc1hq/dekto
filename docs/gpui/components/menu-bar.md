@@ -47,12 +47,13 @@ returned before any menu, binding or listener is installed.
 Hide, Hide Others, Show All and Quit are app-level `on_action` listeners, available
 with no window, with no focus and while an alert sheet is up. The platform calls go
 through `PlatformEffects`; the headless harness counts them (`Headless::menu_effects`),
-because GPUI's test platform does not implement hiding. Quit goes through the runner's
-exit (`application::Exit`, see [alert](alert.md#window-close-and-quit)), then
-`App::quit`: on macOS `terminate:`, `applicationWillTerminate:`, then `App::shutdown`.
+because GPUI's test platform does not implement hiding. Quit goes to the quit driver, which
+asks an app that has a handler first ([window](window.md#asking-before-a-quit)). A quit that
+goes on runs the process's exit (`quit_routes::Exit`, see
+[alert](alert.md#window-close-and-quit)), then `App::quit`: on macOS `terminate:`,
+`applicationWillTerminate:`, then `App::shutdown`.
 The `on_app_quit` teardown closes the transport, which releases a JS thread blocked in
-`submit_blocking`; the runner's shutdown then interrupts and joins JS and exits. Quit
-has no veto.
+`submit_blocking`; the runner's shutdown then interrupts and joins JS and exits.
 
 About presents a native sheet through the alert controller
 ([alert](alert.md#about-sheet-and-a-waiting-alert)). Its listener is conditional, so it
@@ -95,8 +96,11 @@ input has since been destroyed changes nothing.
 
 Minimize and Zoom use window listeners and `PlatformEffects`, so tests never call
 GPUI's unimplemented test-platform methods. Close Window goes to the key window's
-`Surface`. In the main window it removes the window, and the main-window observer then
-quits through `application::Exit`, including the alert sheet teardown. In a window the
+`Surface`. In the main window it does what the close button does (`main_window::close`): it
+hides the window of a menu-bar-only app, and otherwise asks the quit driver
+([window](window.md#asking-before-a-quit)). If there is nothing to ask it removes the window,
+and the main-window observer then quits through `quit_routes::Exit`, including the alert
+sheet teardown. In a window the
 bundle opened beside it, it asks `windows::close_requested`: while the session runs JS it
 posts `request_close` on the window's root (or does nothing for a window opened with
 `closable: false`), and once the session failed, stopped or was replaced it removes the
@@ -109,7 +113,8 @@ apps read `useIsKeyWindow()` to act on the front window.
 ## Native-sheet gate
 
 The alert controller owns one shared `sheet_open` flag, set while a JS alert, the
-About sheet or a file panel ([file dialog](file-dialog.md)) is up. While it holds, the
+About sheet, a file panel ([file dialog](file-dialog.md)) or
+[Dekto's own alert](alert.md#dektos-own-alert) is up. While it holds, the
 Surface withdraws the Edit, Close Window and About listeners; Minimize, Zoom and the
 global Quit and Hide listeners stay. The Edit gate wraps `edit_availability` once, and
 stale Edit and Close listeners also check the flag when dispatched. Sheet completion notifies the Surface, which restores the
@@ -164,7 +169,8 @@ bytes per action, a design estimate, not a measured process-memory bound.
 
 - No menu shortcut is ever matched at key time; keys reach JS and the focused input
   first.
-- Quit, Hide, Hide Others and Show All are always available and never wait on JS.
+- Quit, Hide, Hide Others and Show All are always available, and the main thread never waits
+  on JS for them.
 - No render, layout or paint path calls JS or rebuilds the native menu.
 - Native rebuilds are bounded per batch, per 250 ms and in total.
 

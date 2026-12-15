@@ -232,6 +232,9 @@ pub struct Callbacks {
     /// never while the window's surface is leased. Must return without waiting on the JS
     /// thread.
     pub alert: Alert,
+    /// Asks the session's app whether it may quit (QUIT-2), only while
+    /// [`Handle::set_quit_requests`] last said that it has a handler.
+    pub quit: crate::QuitQuestions,
 }
 
 /// Exactly-once alert completion callback; see [`Callbacks::alert`].
@@ -427,22 +430,23 @@ pub enum RunError {
 }
 
 /// Cheap, cloneable Send handle for one session's ordered commits and alerts and
-/// independent exit and appearance requests. Once another session has replaced it,
-/// submissions return `Closed`, clipboard and link requests complete with `Stopped` and
-/// appearance requests do nothing.
+/// independent exit, quit answer and appearance requests. Once another session has replaced
+/// it, submissions return `Closed`, clipboard and link requests complete with `Stopped`,
+/// and appearance requests and quit answers do nothing.
 #[derive(Clone)]
 pub struct Handle {
     pub(crate) commands: async_channel::Sender<Command>,
     pub(crate) quit: async_channel::Sender<()>,
     pub(crate) linking: crate::linking::SharedAdmission,
     pub(crate) appearance: crate::appearance::Requests,
+    pub(crate) quits: crate::quit_lane::AppEnd,
     /// Set once the window closed or the app is quitting, before the channel closes.
     pub(crate) window_gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Handle {
-    /// A handle whose appearance requests go nowhere until a session's lane replaces
-    /// `appearance`.
+    /// A handle whose appearance requests and quit answers go nowhere until a session's
+    /// lanes replace `appearance` and `quits`.
     pub(crate) fn new(
         commands: async_channel::Sender<Command>,
         quit: async_channel::Sender<()>,
@@ -453,6 +457,7 @@ impl Handle {
             quit,
             linking,
             appearance: crate::appearance::lane().0,
+            quits: crate::quit_lane::lane().0,
             window_gone: std::sync::Arc::default(),
         }
     }
@@ -722,9 +727,35 @@ impl Handle {
     }
 
     /// Requests exit independently of commit queue capacity. Repeated requests coalesce.
-    /// Once another session has replaced this one, a request does nothing.
+    /// Once another session has replaced this one, a request does nothing. The app quits
+    /// without being asked ([`Handle::set_quit_requests`]): this is for a quit the app or
+    /// the developer decided, not one the person asked for.
     pub fn quit(&self) {
         let _ = self.quit.try_send(());
+    }
+
+    /// Says whether the session's app has a handler for the person's requests to quit
+    /// (QUIT-2). While it has none, each such request quits at once; while it has one, the
+    /// app is asked first through [`Callbacks::quit`]. A session starts with none.
+    ///
+    /// The newest call wins and counts from the person's next request; a question already
+    /// asked stays open. Never waits and never fails, independently of commit queue
+    /// capacity and unordered with commits. It does nothing once another session has
+    /// replaced this one, or this one stopped or failed.
+    pub fn set_quit_requests(&self, handled: bool) {
+        self.quits.set_handler(handled);
+    }
+
+    /// Answers the request [`Callbacks::quit`] asked: `quit` lets the app quit, and false
+    /// keeps it running.
+    ///
+    /// Only the first answer to the open request counts. Any other does nothing: for a
+    /// request already answered, taken back or never asked, for one Dekto's own alert has
+    /// taken over, and once another session has replaced this one, or this one stopped or
+    /// failed. Never waits and never fails, independently of commit queue capacity and
+    /// unordered with commits.
+    pub fn answer_quit(&self, request: dekto_core::QuitRequestId, quit: bool) {
+        self.quits.answer(request, quit);
     }
 
     /// Asks for the app's own appearance: `Some` forces light or dark, `None` follows the

@@ -736,13 +736,6 @@ impl Controller {
     /// [`AlertOutcome::Ended`]. The native sheet ends in a later main-thread task, before
     /// any sheet asked for after this call begins, so the next one may be asked for at
     /// once. It may be called inside an update of any window.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ask-3 ends the sheet before it asks the app, and Dekto's alert when the session stops"
-        )
-    )]
     pub(crate) fn end_sheet_up(&self, cx: &App) {
         if self.state.borrow().sheet_up() {
             self.replace_sheet_up(None, cx);

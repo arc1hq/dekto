@@ -5,6 +5,7 @@ use crate::{
     Options, ProcessHooks, RunError, Session, SessionSource,
     application::{Exit, environment::NativeLocale, install_shutdown},
     locale::Captured,
+    quit_driver::QuitDriver,
     session::{Launch, Platform, Process, RunResult, Submissions, Transport, serve},
 };
 use dekto_core::{NodeId, Tree};
@@ -17,7 +18,8 @@ use std::{
 };
 
 /// A process and its window as [`crate::run_sessions`] wires them, on GPUI's test
-/// platform: the same transport, callbacks, replacement, exit and shutdown hook. Nothing
+/// platform: the same transport, callbacks, replacement, quit driver, exit and shutdown
+/// hook. Nothing
 /// runs between calls; [`Sessions::settle`] is the main thread's turn.
 pub struct Sessions {
     context: VisualTestContext,
@@ -60,7 +62,8 @@ impl Sessions {
         let quitting = Rc::new(Cell::new(false));
         let quit = quitting.clone();
         let exit = Exit::new(Rc::new(move |_: &mut gpui::App| quit.set(true)));
-        let menu_effects = Rc::new(crate::app_menu::Recorded::default());
+        let quits = QuitDriver::new(exit.clone(), &options.app_name);
+        let menu_effects = Rc::new(crate::app_menu::Recorded::quitting(quits.clone()));
         let effects = menu_effects.clone();
         app.update(|cx| crate::app_menu::install(cx, &options.app_name, effects))?;
         let platform = Platform {
@@ -94,9 +97,9 @@ impl Sessions {
                 surface
             },
         );
-        if let Some(app_name) = menu_bar_app {
-            app.update(|cx| crate::main_window::install(window.into(), app_name, cx));
-        }
+        app.update(|cx| {
+            crate::main_window::install(window.into(), menu_bar_app, quits.clone(), cx);
+        });
         // The status items belong to the process and outlive each session, as in
         // production.
         let status_items = Rc::new(crate::status_item::recorded::Recorded::default());
@@ -108,6 +111,7 @@ impl Sessions {
             window,
             launch,
             exit,
+            quits,
             submissions,
             result,
             live: RefCell::default(),
@@ -294,8 +298,8 @@ impl Sessions {
     }
 
     /// Clicks the main window's close button, unsettled: the platform asks the window's
-    /// close handler, and returns whether it may close. Returns false, as the platform
-    /// does, when nothing was asked.
+    /// close handler, and returns whether it may close. The test platform leaves a window
+    /// that may close open: [`Sessions::close_window`] closes it.
     pub fn press_close_button(&mut self) -> bool {
         self.context.simulate_close()
     }

@@ -15,9 +15,9 @@
 //! handler instead.
 //!
 //! The handler does one thing: it posts a request on a channel. A foreground task
-//! (`quit_routes::receive_system_quit`) takes it and runs the runner's
-//! `application::Exit`, the same exit as menu Quit, outside the `AppKit` callback and
-//! with no app borrow held. `Exit` ends with `App::quit`, which sends `terminate:`
+//! (`quit_routes::receive_system_quit`) takes it and puts it to the quit driver, as menu
+//! Quit does, outside the `AppKit` callback and with no app borrow held. A quit that goes
+//! on runs the runner's `quit_routes::Exit`, which ends with `App::quit`, which sends `terminate:`
 //! directly (`gpui_macos/src/platform.rs:578-595`) and never posts a quit event, so the
 //! exit cannot re-enter this handler.
 //!

@@ -114,13 +114,6 @@ impl Controller {
     ///
     /// The alert is presented from a later main-thread task, so this may be called inside
     /// an update of the window, as from its close button.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ask-3 carries out the gate's alert effect with this"
-        )
-    )]
     pub(crate) fn show_quit_alert(
         &self,
         alert: QuitRequestId,
@@ -155,6 +148,15 @@ impl Controller {
             wait: showing,
         };
         self.replace_sheet_up(Some(next), cx);
+    }
+
+    /// Ends Dekto's alert, if one is up or on its way, as [`Controller::end_sheet_up`]
+    /// says, and leaves every other sheet alone.
+    pub(crate) fn end_quit_alert(&self, cx: &App) {
+        let up = self.state.borrow().quit_alert.is_some();
+        if up {
+            self.end_sheet_up(cx);
+        }
     }
 
     /// Whether `alert` is the alert of Dekto's that is up or on its way.

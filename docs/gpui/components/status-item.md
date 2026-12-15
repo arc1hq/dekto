@@ -157,8 +157,9 @@ replaced or removed menu resolves to nothing and does nothing.
   without it leaves the frontmost app alone. The renderer routes `menu_select` through
   the main root's declarations, so the menu bar's and the status items' tokens share one
   session-wide space, as [the menu bar](menu-bar.md#js-declarations) does.
-- **`quit`.** `PlatformEffects::quit`, which is `application::Exit`, as the app menu's
-  Quit ([window](window.md#quit)). It posts nothing.
+- **`quit`.** `PlatformEffects::quit`, which asks the quit driver, as the app menu's Quit
+  does ([window](window.md#asking-before-a-quit)). It posts no `menu_select`. An app that is
+  asked has its main window shown first, hidden or not, so its question can be seen.
 - **`open`.** `main_window::reveal`: `PlatformEffects::activate`, then
   `PlatformEffects::show_main` on the main window the bar was installed with (in
   production `activate_window()`, whose `makeKeyAndOrderFront:` also shows a hidden
@@ -350,7 +351,8 @@ the AppKit features are `cfg(target_os = "macos")`.
   and `press_close_button()`, `choose_close_window()`, `reopen()` and
   `take_main_window_calls()` (`headless::MainWindowCall::{Hide, Show}`) for a
   menu-bar-only app, which it runs on every platform when its `Options` ask for one
-  (unlike `run_process`, which ignores the option off macOS).
+  (unlike `run_process`, which ignores the option off macOS). A Quit chosen in `Sessions`
+  goes on through the quit driver, so the app quits.
 
 ## Not verified
 

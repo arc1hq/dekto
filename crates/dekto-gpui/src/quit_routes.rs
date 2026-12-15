@@ -77,36 +77,41 @@ pub(crate) fn receive_quit(
     })
 }
 
-/// Makes `AppKit`'s quit Apple Event quit through `exit`. Runs inside
+/// Puts `AppKit`'s quit Apple Event through `quits`. Runs inside
 /// `applicationDidFinishLaunching:`, after `AppKit` registered its own handler for the
 /// event, so this one replaces it.
 #[cfg(target_os = "macos")]
-pub(crate) fn install_system_quit(cx: &gpui::App, exit: Exit) {
+pub(crate) fn install_system_quit(cx: &gpui::App, quits: crate::quit_driver::QuitDriver) {
     let (quit_events, quit_requests) = async_channel::bounded(1);
     let hook = crate::quit_event::install(quit_events);
-    receive_system_quit(cx, quit_requests, exit, hook);
+    receive_system_quit(cx, quit_requests, quits, hook);
 }
 
 /// Routes quits the platform starts on its own (`AppKit`'s quit Apple Event: a
 /// scripted quit and logout's reason-tagged quit, and Dock Quit as expected but not
-/// measured) into `exit`, exactly once: the first request runs
-/// [`Exit::quit`], and later ones change nothing while the platform quits. `hook` is
-/// what posts the requests; the route owns it for as long as the app runs, so a later
-/// request still finds a live handler. Never waits on JS. Only macOS has a platform
-/// quit event; tests drive the route on every platform.
+/// measured) into `quits`, as the person's own requests. Once one of them quit, later
+/// ones change nothing while the platform quits. `hook` is what posts the requests; the
+/// route owns it for as long as the app runs, so a later request still finds a live
+/// handler. Never waits on JS. Only macOS has a platform quit event; tests drive the
+/// route on every platform.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn receive_system_quit<Hook: 'static>(
     cx: &gpui::App,
     requests: async_channel::Receiver<()>,
-    exit: Exit,
+    quits: crate::quit_driver::QuitDriver,
     hook: Hook,
 ) {
     cx.spawn(async move |cx| {
         let _hook = hook;
-        if requests.recv().await.is_ok() {
-            cx.update(|cx| exit.quit(cx));
+        let mut quitting = false;
+        while requests.recv().await.is_ok() {
+            if !quitting {
+                quitting = cx.update(|cx| {
+                    quits.request(cx);
+                    quits.quitting()
+                });
+            }
         }
-        while requests.recv().await.is_ok() {}
     })
     .detach();
 }

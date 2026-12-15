@@ -232,8 +232,8 @@ pub(crate) fn queue() -> (Offers, async_channel::Receiver<i64>) {
 
 /// Makes the platform `make` returns the process's status bar, with `main` the window
 /// `open` shows, and starts the task that delivers chosen items. `make` receives the
-/// queue the platform's menus offer chosen tags to. In a menu-bar-only app (the process
-/// installed [`crate::main_window::MenuBarApp`] first) every shown model gets the safety
+/// queue the platform's menus offer chosen tags to. In a menu-bar-only app (as
+/// [`crate::main_window::install`] was told before) every shown model gets the safety
 /// net, and the fallback item shows [`STATUS_FALLBACK_WAIT`] after this call unless an
 /// item shows by then. Call once, before the first session commits.
 pub(crate) fn install(
@@ -248,7 +248,7 @@ pub(crate) fn install(
             cx.update(|cx| deliver(tag, cx));
         }
     });
-    let menu_bar_app = crate::main_window::MenuBarApp::app_name(cx);
+    let menu_bar_app = crate::main_window::menu_bar_app(cx);
     if menu_bar_app.is_some() {
         let wait = cx.background_executor().timer(STATUS_FALLBACK_WAIT);
         cx.spawn(async move |cx| {

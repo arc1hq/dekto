@@ -670,6 +670,8 @@ fn native(
                 diagnostics.report_main(Report::Warning(format!("render: {diagnostic}")));
             }),
             alert: Box::new(move |id, result| alerts.borrow_mut().alert_result(id, result)),
+            // JS has no way to say it has a handler yet (QUIT-2).
+            quit: dekto_gpui::QuitQuestions::unheard(),
         },
         image_roots: Some(image_roots),
         files,
@@ -716,6 +718,7 @@ fn placeholder(observer: Arc<dyn Observer>) -> dekto_gpui::Session {
             error: Box::new(|_| {}),
             diagnostic: Box::new(|_| {}),
             alert: Box::new(|_, _| {}),
+            quit: dekto_gpui::QuitQuestions::unheard(),
         },
         image_roots: None,
         files: dekto_core::files::SharedGrants::default(),

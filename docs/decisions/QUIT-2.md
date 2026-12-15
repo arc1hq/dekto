@@ -2,7 +2,7 @@
 
 ## Context
 
-Every quit ends in `application::Exit`, which never waits on JS ([QUIT-1](QUIT-1.md)). So
+Every quit ends in `quit_routes::Exit`, which never waits on JS ([QUIT-1](QUIT-1.md)). So
 an app with unsaved work has no moment to ask "Save changes?". Giving it one means
 waiting for JS, and a bundle is untrusted: it may hang, never answer, or always refuse
 (AGENTS.md invariant 6). A person must not need Force Quit because of any of that.
@@ -14,7 +14,9 @@ waiting for JS, and a bundle is untrusted: it may hang, never answer, or always 
 - **A process-owned gate sits in front of `Exit`.** `dekto_gpui::quit_gate::QuitGate` is
   a pure state machine: idle, asked, deciding, or Dekto's own alert up. The time is
   passed in and what to do comes back as a value. `Exit::quit` does not change and stays
-  the one way out.
+  the one way out. `dekto_gpui::quit_driver::QuitDriver` is the gate's only caller: it puts
+  every quit the person asks for to it and carries out what comes back
+  ([window](../gpui/components/window.md#asking-before-a-quit)).
 - **The rules.**
   1. With no handler mounted, a request quits at once.
   2. Otherwise the app is asked, and JS has 2 s to take the request.
@@ -89,6 +91,10 @@ click on the second alert would then do nothing.
   update at most once in a process
   ([ota](../ota.md#applying-the-pending-package-now)), its trial may fall back once, and
   a reload is the developer's act.
-- Units: ask-1 (this record, the gate and the identity). Nothing calls the gate yet.
-  ask-2 adds Dekto's alert, ask-3 routes quits through the gate, ask-4 the host
-  interface, ask-5 `useQuitRequest`, ask-6 the delayed reply to the quit Apple Event.
+- "Could not be shown" quits also while a new session is held behind the last frame of the
+  one before it, where no sheet can show. The person asked twice then, and the new session
+  has drawn nothing they could lose.
+- Units: ask-1 (this record, the gate and the identity), ask-2 (Dekto's alert) and ask-3
+  (quits go through the gate) are in. Until ask-4, the host interface, no bundle can say
+  that it has a handler, so every app quits at once. ask-5 adds `useQuitRequest`, ask-6 the
+  delayed reply to the quit Apple Event.

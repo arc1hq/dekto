@@ -678,6 +678,8 @@ pub(crate) fn receive_commands(
         receiver: submissions.receiver(),
         submissions,
         alerts,
+        // Asks nobody: a test that asks runs the whole process.
+        quits: crate::quit_driver::QuitDriver::new(super::quits().0, "Notes"),
         error,
         applied,
     };

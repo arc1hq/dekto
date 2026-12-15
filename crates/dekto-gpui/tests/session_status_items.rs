@@ -61,6 +61,7 @@ fn session(reports: &Rc<Reports>, number: u32) -> Session {
             error: Box::new(|_| {}),
             diagnostic: Box::new(|_| {}),
             alert: Box::new(|_, _| {}),
+            quit: dekto_gpui::QuitQuestions::unheard(),
         },
         image_roots: None,
         files: dekto_core::files::SharedGrants::default(),
@@ -344,11 +345,9 @@ fn the_old_items_are_inert_until_the_new_session_takes_them_over_and_their_roles
     assert!(!process.native.window_active());
     process.choose(0, 1);
     assert!(process.native.window_active());
-    process.choose(0, 2);
     assert_eq!(
         process.native.menu_effects(),
         MenuEffects {
-            quit: 1,
             activate: 2,
             ..MenuEffects::default()
         }
@@ -364,6 +363,13 @@ fn the_old_items_are_inert_until_the_new_session_takes_them_over_and_their_roles
     process.choose(0, 0);
     assert_eq!(process.take_selections(), [(replacing, 5)]);
     assert_eq!(process.native.menu_effects().activate, 3);
+
+    // Quit ends the app, so in one of its own.
+    let mut process = Process::open(declared("One"));
+    process.replace();
+    process.choose(0, 2);
+    assert_eq!(process.native.menu_effects().quit, 1);
+    assert!(process.native.stopped());
 }
 
 #[test]
@@ -563,7 +569,7 @@ fn a_menu_bar_app_s_close_button_hides_the_main_window_and_the_session_keeps_run
 #[test]
 fn a_windowed_app_s_main_window_asks_nothing_before_it_closes() {
     let mut process = Process::open(declared("One"));
-    assert!(!process.native.press_close_button());
+    assert!(process.native.press_close_button());
     process.native.settle();
     assert_eq!(process.native.take_main_window_calls(), []);
 }

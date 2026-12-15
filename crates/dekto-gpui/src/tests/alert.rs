@@ -1,6 +1,7 @@
 use super::*;
 use crate::headless::PendingAlert;
 use crate::prompt::{Answer, Controller, EndSheet, Focus, Presented, Presenter, Spec};
+use crate::quit_driver::QuitDriver;
 use crate::session::Submissions;
 use dekto_core::{
     AlertButton, AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId,
@@ -749,7 +750,7 @@ fn a_js_quit_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
 fn the_quit_menu_item_ends_the_sheet_before_quitting(cx: &mut TestAppContext) {
     let torn = presented(cx);
     let effects = Rc::new(crate::app_menu::Native {
-        exit: torn.exit.clone(),
+        quits: QuitDriver::new(torn.exit.clone(), "Dekto"),
     });
     assert!(
         cx.update(|cx| crate::app_menu::install(cx, "Dekto", effects))
@@ -852,7 +853,9 @@ fn quit_during_about_dismisses_the_deferred_alert_and_ends_the_sheet(cx: &mut Te
     let (presenter, specs, answers) = sheet_seam(&log, &DuringEnd::default());
     let (_, controller, completions) = controlled(cx, presenter);
     exit.attach(controller.clone());
-    let effects = Rc::new(crate::app_menu::Native { exit });
+    let effects = Rc::new(crate::app_menu::Native {
+        quits: QuitDriver::new(exit, "Notes"),
+    });
     assert!(
         cx.update(|cx| crate::app_menu::install(cx, "Notes", effects))
             .is_ok()
@@ -885,8 +888,8 @@ fn system_quit_route(
     exit: &crate::application::Exit,
 ) -> async_channel::Sender<()> {
     let (requests, received) = async_channel::bounded(1);
-    let exit = exit.clone();
-    cx.update(|cx| crate::application::quit_routes::receive_system_quit(cx, received, exit, ()));
+    let quits = QuitDriver::new(exit.clone(), "Notes");
+    cx.update(|cx| crate::application::quit_routes::receive_system_quit(cx, received, quits, ()));
     requests
 }
 
@@ -931,7 +934,10 @@ fn a_system_quit_keeps_its_hook_after_quitting(cx: &mut TestAppContext) {
     let (requests, received) = async_channel::bounded(1);
     let hook = Rc::new(());
     let owned = hook.clone();
-    cx.update(|cx| crate::application::quit_routes::receive_system_quit(cx, received, exit, owned));
+    let quits = QuitDriver::new(exit, "Notes");
+    cx.update(|cx| {
+        crate::application::quit_routes::receive_system_quit(cx, received, quits, owned);
+    });
     assert!(requests.try_send(()).is_ok());
     cx.run_until_parked();
     assert_eq!(*log.borrow(), ["quit"]);
