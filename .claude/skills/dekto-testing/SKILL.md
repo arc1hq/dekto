@@ -31,6 +31,7 @@ test files.
 | Signed update packages, and an `HttpsConfig` trusting the test TLS root      | `dekto-updates`'s `test-support` feature (`dekto_updates::testing`, `testing::tls::trusted`)                                       |
 | A loopback HTTPS server and its test-only root                               | `dekto-net`'s `test-support` feature (`dekto_net::testing::tls::{TlsServer, TEST_ROOT}`)                                           |
 | A loopback plain-HTTP server for app fetch                                   | `dekto-net`'s `test-support` feature (`dekto_net::testing::Server`)                                                                |
+| A loopback reply whose pieces the test releases one by one, plain or TLS     | `dekto_net::testing::{Script, Cue}` with `Reply::Script` (and `testing::tls::Reply::Script`)                                       |
 | A new loopback test server (another protocol or wrapper)                      | `dekto_net::testing::Loopback`: the accept loop, connection count, records and stop both servers above are built on                |
 | An HTTPS round trip through app fetch's agent                                | `dekto_net::Agent::with_test_root` with `dekto_net::testing::tls::TEST_ROOT`                                                       |
 
