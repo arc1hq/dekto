@@ -297,6 +297,35 @@ impl Session {
         }
     }
 
+    /// Asks the app of a live engine whether it may quit, without waiting for its JS.
+    ///
+    /// A failed session's too: its failure cleared the flag that has native ask
+    /// ([`Outputs::fail`]), so this is a question from the moment before, and only the engine
+    /// knows what becomes of it. One that goes on may still take it, and one that stopped
+    /// gives it back.
+    pub(crate) fn ask_quit(&self, request: dekto_core::QuitRequestId) {
+        if let Some(questions) = self.quit_requests() {
+            questions.ask(request);
+        }
+    }
+
+    /// Takes the question back and returns whether the app will not answer it, without
+    /// waiting for its JS. True also when no engine runs.
+    pub(crate) fn take_back_quit(&self, request: dekto_core::QuitRequestId) -> bool {
+        self.quit_requests()
+            .is_none_or(|questions| questions.withdraw(request))
+    }
+
+    /// Where native asks the engine's app whether it may quit; `None` while none runs.
+    fn quit_requests(&self) -> Option<dekto_js::QuitRequests> {
+        match &self.phase {
+            Phase::Running(live) | Phase::Failed(live) => Some(live.runtime.quit_requests()),
+            Phase::Starting | Phase::NotStarted(_) | Phase::ShuttingDown | Phase::Finished(_) => {
+                None
+            }
+        }
+    }
+
     /// Forwards one environment sample to a running engine. One captured before the
     /// engine starts is retained for it, the newest replacing an older one. Once JS has
     /// stopped, samples are dropped without a warning: the stop is the reported failure.
@@ -534,7 +563,7 @@ impl Outputs {
                 // A rejection nobody handled is only reported: the app goes on, as React
                 // Native's release builds do. An exception ends it.
                 if !rejection {
-                    self.fail();
+                    self.fail(handle);
                 }
                 self.reporter.report(Report::Exception {
                     name,
@@ -548,7 +577,7 @@ impl Outputs {
                 }
             }
             Output::Stopped(reason) if reason != StopReason::Shutdown => {
-                self.fail();
+                self.fail(handle);
                 self.reporter.report(Report::Stopped(Stop::Ended {
                     reason,
                     development: self.development,
@@ -617,12 +646,22 @@ impl Outputs {
                     handle.set_color_scheme(scheme);
                 }
             }
-            Output::Refreshed { number, result } => {
-                self.reporter
-                    .admit(|| self.refreshes.answered(number, result));
+            Output::QuitRequests(handled) => {
+                // A failed app's listener is never asked, whatever it mounts from then on.
+                handle.set_quit_requests(handled && !self.failed.load(Ordering::Acquire));
             }
+            // A failed session's too: its engine may go on, and the person who was asked
+            // just before the failure still decides.
+            Output::QuitAnswer { request, quit } => handle.answer_quit(request, quit),
+            Output::Refreshed { number, result } => self.refreshed(number, result),
             Output::Acknowledged(_) | Output::Stopped(_) => {}
         }
+    }
+
+    /// Answers refresh `number`, on the JS thread, as one report of the session.
+    fn refreshed(&self, number: u64, result: Option<String>) {
+        self.reporter
+            .admit(|| self.refreshes.answered(number, result));
     }
 
     /// Ends the unanswered refreshes as `end`, on the JS thread, behind the report that says
@@ -631,12 +670,14 @@ impl Outputs {
         self.reporter.admit(|| self.refreshes.end_all(end));
     }
 
-    /// Fails the session. Its engine may go on: its commits and alerts are discarded and
-    /// its host requests refused. Its queue stays open, so a window that still shows the
-    /// last frame of the session before goes on waiting, for the session that follows or
-    /// until the renderer's bound, instead of showing nothing.
-    fn fail(&self) {
+    /// Fails the session. Its engine may go on: its commits and alerts are discarded, its
+    /// host requests refused, and its app no longer asked before a quit. Its queue stays
+    /// open, so a window that still shows the last frame of the session before goes on
+    /// waiting, for the session that follows or until the renderer's bound, instead of
+    /// showing nothing.
+    fn fail(&self, handle: &dekto_gpui::Handle) {
         self.failed.store(true, Ordering::Release);
+        handle.set_quit_requests(false);
     }
 
     /// Tells the window that the app stopped, on the JS thread, unless it was told: behind

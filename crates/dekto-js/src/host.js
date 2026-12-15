@@ -134,6 +134,24 @@
   // window opened first, makes room. Integer keys enumerate in ascending order.
   const windowEnvironments = Object.create(null);
   const environmentRoots = session.environmentRoots;
+  // The app's one quit listener (QUIT-2). Native hears that there is one from
+  // `quitListening`, and asks through `askToQuit`.
+  const quitListening = session.quitListening;
+  let quitListener = null;
+  // Asks `listener`, the one set when JS took the question, and hands its decision to
+  // `answer`, native's function for this question alone. Whatever the listener returned is
+  // awaited, and only `true` quits; with no listener left nothing is in the way. A listener
+  // that throws keeps the app open, and its error leaves here as an unhandled rejection,
+  // which is reported and does not end the session.
+  const askToQuit = async (answer, listener) => {
+    let quit = false;
+    try {
+      quit =
+        listener === null || (await apply(listener, undefined, [])) === true;
+    } finally {
+      answer(quit);
+    }
+  };
   const invalidArgument = () => {
     const error = new ErrorType("host API: invalid_argument");
     define(error, "code", {
@@ -181,6 +199,12 @@
       if (typeof listener !== "function")
         throw new TypeErrorType("listenNotifications requires a function");
       notificationsHandler = listener;
+    },
+    quitRequests(listener) {
+      if (listener !== null && typeof listener !== "function")
+        throw new TypeErrorType("quitRequests requires a function or null");
+      quitListener = listener;
+      quitListening(listener !== null);
     },
     modules,
     module: session.module,
@@ -232,6 +256,11 @@
       if (kind === "notification") {
         if (notificationsHandler)
           apply(notificationsHandler, undefined, [data]);
+        return;
+      }
+      if (kind === "quit") {
+        // Its rejection is the listener's, and is to be reported as nobody's.
+        void askToQuit(data, quitListener);
         return;
       }
       const handler = kind === "event" ? eventHandler : fatalHandler;

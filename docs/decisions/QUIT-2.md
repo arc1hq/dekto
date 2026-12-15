@@ -85,7 +85,11 @@ click on the second alert would then do nothing.
   delivered or withdrawn. The gate asks for the withdrawal through a closure, because
   its result decides the transition; the closure must not call the gate.
 - The handler flag must not dip to "none" when a mounted handler is only replaced: a
-  request that arrives in between would quit without asking.
+  request that arrives in between would quit without asking. The engine therefore says
+  "none" only once the JS task that took the handler away has ended, microtasks included.
+- A bundle can reach the prelude's own functions: a stack trace names every function its
+  handler was called through. So no function it can reach takes a request's name: the engine
+  makes one native answer function per question, and only the prelude ever holds it.
 - A session that is replaced takes its refusals with it, so the bound holds within one
   session. A bundle cannot use that to keep the person in: the runner applies a pending
   update at most once in a process
@@ -94,7 +98,8 @@ click on the second alert would then do nothing.
 - "Could not be shown" quits also while a new session is held behind the last frame of the
   one before it, where no sheet can show. The person asked twice then, and the new session
   has drawn nothing they could lose.
-- Units: ask-1 (this record, the gate and the identity), ask-2 (Dekto's alert) and ask-3
-  (quits go through the gate) are in. Until ask-4, the host interface, no bundle can say
-  that it has a handler, so every app quits at once. ask-5 adds `useQuitRequest`, ask-6 the
-  delayed reply to the quit Apple Event.
+- Units: ask-1 (this record, the gate and the identity), ask-2 (Dekto's alert), ask-3
+  (quits go through the gate) and ask-4 (the host interface,
+  [host.md](../host.md#quit-requests-host-interface-10)) are in, so a bundle can be asked
+  through `__dekto.quitRequests`. No component or hook of the `dekto` package uses it until
+  ask-5 adds `useQuitRequest`. ask-6 adds the delayed reply to the quit Apple Event.

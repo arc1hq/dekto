@@ -93,12 +93,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         // Function callbacks are 'static; an owned monotonic origin provides performance.now.
         let task_clock = clock.clone();
         let now = Function::new(ctx.clone(), move || task_clock.now())?;
-        let microtask = Function::new(ctx.clone(), |ctx: Ctx<'_>, value: Value<'_>| {
-            let function = value
-                .as_function()
-                .ok_or_else(|| Exception::throw_type(&ctx, "callback must be a function"))?;
-            function.defer(())
-        })?;
+        let microtask = microtask_function(&ctx)?;
         let timers = timers(&ctx, scheduler, clock)?;
         // Only asks: native decides on a thread of its own, so JS never waits for it.
         let feed = updates.clone();
@@ -117,6 +112,11 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "modules", modules)?;
         define_own(&session, "setColorScheme", set_color_scheme)?;
         define_own(&session, "storage", storage)?;
+        define_own(
+            &session,
+            "quitListening",
+            crate::session::quit::listening(&ctx, state.clone(), sink.clone())?,
+        )?;
         define_own(&session, "environmentRoots", MAX_ENVIRONMENT_ROOTS)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
@@ -140,16 +140,21 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
     })
 }
 
+/// `(callback) => void`: runs `callback` as a microtask, as `queueMicrotask` does.
+fn microtask_function<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+    Function::new(ctx.clone(), |ctx: Ctx<'_>, value: Value<'_>| {
+        let function = value
+            .as_function()
+            .ok_or_else(|| Exception::throw_type(&ctx, "callback must be a function"))?;
+        function.defer(())
+    })
+}
+
 /// What the web globals' native functions hold weakly, kept for the session.
 struct WebKeys {
     keys: Rc<crate::web::Keys>,
     http_keys: Rc<crate::session::http_calls::HttpKeys>,
 }
-
-/// The first host interface version that has the globals which load on first use
-/// (`web/load.rs`). A bundle learns what it may use from that number, so an engine that
-/// still reports an older one leaves them undefined, except in this crate's own tests.
-const LAZY_GLOBALS_SINCE: u32 = 10;
 
 /// Evaluates `web.js` with the native web helpers and fetch's request primitive, after
 /// `host.js` (its timers and `performance.now`) and before the bundle. The helpers, `send`
@@ -166,9 +171,7 @@ fn web_globals(
     expose_http(ctx, http, &request)?;
     let prelude = crate::web::load::evaluate(ctx, "dekto:web", include_str!("web.js"))?;
     prelude.call::<_, ()>((helpers.object, request.send, request.cancel))?;
-    if cfg!(test) || crate::HOST_INTERFACE_VERSION >= LAZY_GLOBALS_SINCE {
-        crate::web::load::install(ctx)?;
-    }
+    crate::web::load::install(ctx)?;
     Ok(WebKeys {
         keys: helpers.keys,
         http_keys: request.keys,

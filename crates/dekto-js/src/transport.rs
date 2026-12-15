@@ -44,6 +44,8 @@ pub(super) struct Inbox {
     pub(super) files: Arc<crate::files::ReplyLane>,
     /// The refresh script that waits for JS, which any thread posts.
     pub(super) refreshes: Arc<crate::refresh::RefreshSlot>,
+    /// The quit question that waits for JS, which any thread asks and takes back.
+    pub(super) quits: Arc<crate::quit::QuitSlot>,
 }
 
 /// Most roots whose latest environment the lane keeps at once (MW-1): room for every open
@@ -454,7 +456,7 @@ impl<S: Service> ReplySlot<S> {
     }
 
     /// Takes the pending lock once.
-    fn ready(&self) -> Result<bool, Error> {
+    pub(super) fn ready(&self) -> Result<bool, Error> {
         Ok(self
             .pending
             .lock()
@@ -544,6 +546,7 @@ impl Inbox {
             notification_responses: Arc::default(),
             files: Arc::default(),
             refreshes: Arc::default(),
+            quits: Arc::default(),
         }
     }
 
@@ -563,6 +566,7 @@ impl Inbox {
             notification_responses: Arc::default(),
             files: Arc::default(),
             refreshes: Arc::default(),
+            quits: Arc::default(),
         }
     }
 
@@ -605,9 +609,10 @@ impl Inbox {
     }
 
     /// Ends delivery of the environment, the update status, module replies and events,
-    /// HTTP, notification and file completions, notification clicks and refresh scripts,
-    /// which no fatal, shutdown or ended runtime takes any more: an emit after it is refused
-    /// as no session at once, and a completion is dropped, before JS has stopped.
+    /// HTTP, notification and file completions, notification clicks, refresh scripts and
+    /// quit questions, which no fatal, shutdown or ended runtime takes any more: an emit
+    /// after it is refused as no session at once, a completion is dropped, and a question
+    /// counts as taken back, before JS has stopped.
     pub(super) fn close_deliveries(&self) {
         self.environment.close();
         self.updates.close();
@@ -617,6 +622,7 @@ impl Inbox {
         self.notification_responses.close();
         self.files.close();
         self.refreshes.close();
+        self.quits.close();
     }
 
     pub(super) fn park(&self) -> Result<bool, Error> {
@@ -632,6 +638,7 @@ impl Inbox {
             || self.notification_responses.ready()
             || self.files.ready()
             || self.refreshes.ready()
+            || self.quits.waiting().is_some()
         {
             return Ok(false);
         }
@@ -826,6 +833,14 @@ impl Handle {
         crate::Refreshes(self.shared.inbox.refreshes.clone())
     }
 
+    /// Where native asks this runtime's app whether it may quit, and takes the question back.
+    /// Neither waits for JS; once the runtime has stopped (a fatal, heap exhaustion, a
+    /// shutdown or the end of its run) a question reaches nobody and counts as taken back.
+    #[must_use]
+    pub fn quit_requests(&self) -> crate::QuitRequests {
+        crate::QuitRequests(self.shared.inbox.quits.clone())
+    }
+
     /// Interrupts execution, including an infinite script, and wakes an idle runtime.
     pub fn shutdown(&self) {
         self.shared.inbox.close_deliveries();
@@ -897,6 +912,7 @@ pub fn spawn(options: Options, sink: impl Fn(Output) + Send + 'static) -> Result
     inbox.notification_replies.connect(&sender);
     inbox.notification_responses.connect(&sender);
     inbox.files.connect(&sender);
+    inbox.quits.connect(&sender);
     if options.refresh {
         inbox.refreshes.open(&sender);
     }

@@ -3,6 +3,7 @@ mod decode;
 mod encode;
 mod files;
 mod properties;
+mod quit;
 mod scheduler;
 use scheduler::{Scheduler, Source};
 
@@ -35,6 +36,7 @@ pub use module::{
     Busy, CallParts, ModuleCall, ModuleEvents, ModuleHost, ModuleReply, NativeModules,
 };
 pub use notification::{NotificationReply, NotificationResponseError, NotificationResponses};
+pub use quit::QuitRequests;
 pub use refresh::{MAX_REFRESH_RESULT_BYTES, Refresh, RefreshError, Refreshes};
 use reserve::{Reserve, ReserveGuard};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
@@ -83,7 +85,13 @@ use watchdog::Watchdog;
 /// clicks native posts through [`Handle::notification_responses`]; and `__dekto.files`
 /// (DLG-1), up to `MAX_FILE_CALLS` reads and whole-file replaces in flight per session on
 /// handles the person picked, saved to or dropped, through [`Options::files`].
-pub const HOST_INTERFACE_VERSION: u32 = 9;
+///
+/// Version 10 is version 9 plus `__dekto.quitRequests` (QUIT-2), with which the app sets the
+/// one listener that decides whether it may quit when the person asks, through
+/// [`Handle::quit_requests`], and the globals `ReadableStream`,
+/// `ReadableStreamDefaultReader` and `ReadableStreamDefaultController`, which load when a
+/// bundle first reads one of them.
+pub const HOST_INTERFACE_VERSION: u32 = 10;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.
 ///
@@ -275,6 +283,20 @@ pub enum Output {
     /// session's previous request, and never acknowledged: the effective appearance
     /// reaches JS later in an environment snapshot.
     ColorScheme(Option<dekto_core::ColorScheme>),
+    /// Whether the app has a listener for the person's requests to quit, from
+    /// `__dekto.quitRequests`. Sent only when it changes; a session starts with none. A
+    /// listener that one task takes away and replaces is not reported gone. Once the runtime
+    /// has stopped it has none, whatever was said last.
+    QuitRequests(bool),
+    /// The app's decision on a question it took from [`Handle::quit_requests`]: at most one
+    /// for each, and none once the runtime has stopped. Its listener may take any time, so it
+    /// can come after newer questions.
+    QuitAnswer {
+        /// The question it answers.
+        request: dekto_core::QuitRequestId,
+        /// True to quit; false to keep the app open, also when the listener failed.
+        quit: bool,
+    },
     /// Console text, with its original method.
     Console {
         /// Original console method.

@@ -1,6 +1,6 @@
 use super::{
-    ApplyError, Arc, AtomicBool, Clock, Context, Ctx, Message, Options, Ordering, Output, Rc,
-    Receiver, RefCell, RejectionGuard, Rejections, Reserve, ReserveGuard, Runtime, Scheduler,
+    ApplyError, Arc, AtomicBool, Clock, Context, Ctx, Function, Message, Options, Ordering, Output,
+    Rc, Receiver, RefCell, RejectionGuard, Rejections, Reserve, ReserveGuard, Runtime, Scheduler,
     Session, Source, StopReason, Watchdog, checked, decode, deliver, drain, encode, heap_probe,
     install,
 };
@@ -24,7 +24,7 @@ impl Drop for ServiceGuard<'_> {
 }
 
 /// Closes the environment, update status, module, HTTP, notification and file lanes and the
-/// refresh slot however the run ends.
+/// refresh and quit slots however the run ends.
 struct DeliveryGuard<'run>(&'run super::transport::Inbox);
 
 impl Drop for DeliveryGuard<'_> {
@@ -39,6 +39,7 @@ enum NativeSource {
     Clipboard,
     Link,
     Dialog,
+    Quit,
     Environment,
     Updates,
     Module,
@@ -52,14 +53,15 @@ enum NativeSource {
 
 impl NativeSource {
     /// How many sources the rotation visits: one turn looks at each at most once.
-    const COUNT: usize = 13;
+    const COUNT: usize = 14;
 
     fn next(self) -> Self {
         match self {
             Self::Alert => Self::Clipboard,
             Self::Clipboard => Self::Link,
             Self::Link => Self::Dialog,
-            Self::Dialog => Self::Environment,
+            Self::Dialog => Self::Quit,
+            Self::Quit => Self::Environment,
             Self::Environment => Self::Updates,
             Self::Updates => Self::Module,
             Self::Module => Self::NotificationReply,
@@ -110,6 +112,7 @@ impl NativeSource {
                         entries.turn(|ctx| entries.state.complete_dialog(ctx, result));
                     }
                 }
+                NativeSource::Quit => worked = quit_question(entries, inbox, control)?,
                 NativeSource::Environment => {
                     if let Some(snapshot) = inbox.environment.take()? {
                         worked = true;
@@ -193,6 +196,32 @@ fn file_reply(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
     true
 }
 
+/// Hands the waiting quit question to the app's listener; false when none waits, or when the
+/// result of an alert or of an open or save panel does.
+///
+/// Native ends the sheet that is up before it asks, and the listener may want to show one of
+/// its own, which is refused while the old one's result is still on its way. Seeing the
+/// question first is what makes that hold: a result native completed before it asked is then
+/// visible to the checks that follow.
+fn quit_question(
+    entries: &Entries<'_>,
+    inbox: &super::transport::Inbox,
+    control: &super::host::Control,
+) -> Result<bool, super::Error> {
+    let Some(request) = inbox.quits.waiting() else {
+        return Ok(false);
+    };
+    if inbox.alerts.ready()? || inbox.dialog.ready()? || !inbox.quits.take(request) {
+        return Ok(false);
+    }
+    entries.turn(|ctx| {
+        let answer =
+            super::session::quit::answer(ctx, entries.state.clone(), entries.sink.clone(), request);
+        deliver(ctx, control, "quit", answer.map(Function::into_value))
+    });
+    Ok(true)
+}
+
 /// Evaluates the waiting refresh script and answers it; false when none waits.
 fn refresh(entries: &Entries<'_>, inbox: &super::transport::Inbox) -> bool {
     let Some(refresh) = inbox.refreshes.take() else {
@@ -266,7 +295,7 @@ pub(super) fn run(
         rejections: &rejections,
         watchdog: &watchdog,
         state: &state,
-        sink: sink.as_ref(),
+        sink,
         shutdown,
     };
     let installing = super::host::Installing {
@@ -293,6 +322,8 @@ pub(super) fn run(
         let fatal = state.take_fatal();
         if let Some(fatal) = fatal {
             inbox.close_deliveries();
+            // The handler below may never return.
+            state.settle_quit_listener(sink.as_ref());
             entries.turn(|ctx| deliver(ctx, &control, "fatal", encode::fatal(ctx, &fatal)));
             entries.drain();
         }
@@ -343,7 +374,7 @@ pub(super) fn run(
 }
 
 /// The run's session, whose service, module, notification, file and HTTP replies arrive
-/// in `inbox`, as do refresh scripts.
+/// in `inbox`, as do refresh scripts and quit questions.
 fn session(
     memory_bytes: usize,
     shutdown: &Arc<AtomicBool>,
@@ -366,6 +397,7 @@ fn session(
     .with_files(inbox.files.clone())
     .with_http(inbox.http.clone())
     .with_refreshes(inbox.refreshes.clone())
+    .with_quits(inbox.quits.clone())
 }
 
 /// How far off the next timer must be for a heap request to treat JS as quiescent.
@@ -448,8 +480,8 @@ struct Entries<'run> {
     context: &'run Context,
     rejections: &'run Rejections,
     watchdog: &'run Watchdog,
-    state: &'run Session,
-    sink: &'run dyn Fn(Output),
+    state: &'run Rc<Session>,
+    sink: &'run Rc<dyn Fn(Output)>,
     shutdown: &'run AtomicBool,
 }
 
@@ -466,18 +498,21 @@ impl Entries<'_> {
     fn turn(&self, body: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<()>) {
         self.run(|| {
             self.context.with(|ctx| {
-                checked(&ctx, body(&ctx), self.sink, self.state);
+                checked(&ctx, body(&ctx), self.sink.as_ref(), self.state);
             });
         });
     }
 
-    /// Runs the pending microtasks as one entry. Reporting the unhandled rejections
-    /// reads the reasons' properties, which can run JS, so it belongs to the drain.
+    /// Runs the pending microtasks as one entry, which ends the task they follow. Reporting
+    /// the unhandled rejections reads the reasons' properties, which can run JS, so it
+    /// belongs to the drain.
     fn drain(&self) {
         self.run(|| {
-            drain(self.runtime, self.sink, self.state, self.shutdown);
-            self.rejections.report(self.context, self.sink, self.state);
+            drain(self.runtime, self.sink.as_ref(), self.state, self.shutdown);
+            self.rejections
+                .report(self.context, self.sink.as_ref(), self.state);
         });
+        self.state.settle_quit_listener(self.sink.as_ref());
     }
 
     /// Ends an entry, with no JS running. Stops the session as exhausted when the
@@ -531,5 +566,6 @@ mod rotation_tests {
         assert!(visited.contains(&NativeSource::NotificationResponse));
         assert!(visited.contains(&NativeSource::Files));
         assert!(visited.contains(&NativeSource::Refresh));
+        assert!(visited.contains(&NativeSource::Quit));
     }
 }

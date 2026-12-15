@@ -661,6 +661,8 @@ fn native(
     let retired = session.clone();
     let errors = session.clone();
     let alerts = session.clone();
+    let questions = session.clone();
+    let taken_back = session.clone();
     let environments = session.clone();
     let diagnostics = outputs.reporter.clone();
     let environment_errors = outputs.reporter.clone();
@@ -676,8 +678,10 @@ fn native(
                 diagnostics.report_main(Report::Warning(format!("render: {diagnostic}")));
             }),
             alert: Box::new(move |id, result| alerts.borrow_mut().alert_result(id, result)),
-            // JS has no way to say it has a handler yet (QUIT-2).
-            quit: dekto_gpui::QuitQuestions::unheard(),
+            quit: dekto_gpui::QuitQuestions {
+                ask: Box::new(move |request| questions.borrow().ask_quit(request)),
+                take_back: Box::new(move |request| taken_back.borrow().take_back_quit(request)),
+            },
         },
         image_roots: Some(image_roots),
         files,

@@ -82,6 +82,8 @@ pub(super) struct Session {
     next_file: super::Cell<Option<crate::files::CallId>>,
     http: http_calls::HttpCalls,
     refreshes: Arc<crate::refresh::RefreshSlot>,
+    quits: Arc<crate::quit::QuitSlot>,
+    quit_listener: quit::QuitListener,
 
     phase: RefCell<Phase>,
     memory_bytes: usize,
@@ -122,6 +124,8 @@ impl Session {
             next_file: super::Cell::new(Some(crate::files::CallId::FIRST)),
             http: http_calls::HttpCalls::default(),
             refreshes: Arc::default(),
+            quits: Arc::default(),
+            quit_listener: quit::QuitListener::default(),
             phase: RefCell::new(Phase::Awaiting),
             memory_bytes,
             interrupt,
@@ -166,6 +170,13 @@ impl Session {
     /// services.
     pub(super) fn with_refreshes(mut self, refreshes: Arc<crate::refresh::RefreshSlot>) -> Self {
         self.refreshes = refreshes;
+        self
+    }
+
+    /// The quit question waits in `quits`, which the session closes when it clears its
+    /// services.
+    pub(super) fn with_quits(mut self, quits: Arc<crate::quit::QuitSlot>) -> Self {
+        self.quits = quits;
         self
     }
 
@@ -334,6 +345,7 @@ impl Session {
         self.file_replies.close();
         self.http.clear();
         self.refreshes.close();
+        self.quits.close();
     }
 
     pub(super) fn alert<'js>(
@@ -1022,6 +1034,8 @@ pub(crate) mod notifications;
 
 #[cfg(test)]
 mod notification_tests;
+
+pub(crate) mod quit;
 
 pub(crate) mod storage;
 

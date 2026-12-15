@@ -18,7 +18,7 @@ pub(crate) const OTHER_SEED: [u8; 32] = [0xa5; 32];
 
 pub(crate) const PROTOCOL: u32 = 54;
 
-pub(crate) const HOST_INTERFACE: u32 = 9;
+pub(crate) const HOST_INTERFACE: u32 = 10;
 
 /// The embedded bundle's sequence where a test is not about it: nothing is embedded, so
 /// every stored sequence (at least 1) is above it.

@@ -463,15 +463,30 @@ impl Stage {
 
     /// Waits for `session` to report `what`, giving the main thread its turns.
     pub(super) fn wait(&mut self, session: u64, what: &str) {
-        self.wait_until(session, what, true);
+        self.wait_until(session, what, true, |reported| reported == what);
+    }
+
+    /// Waits for `session` to report something that starts with `prefix`, giving the main
+    /// thread its turns.
+    pub(super) fn wait_prefix(&mut self, session: u64, prefix: &str) {
+        self.wait_until(session, prefix, true, |reported| {
+            reported.starts_with(prefix)
+        });
     }
 
     /// Waits for `session` to report `what` while the main thread does nothing.
     pub(super) fn wait_still(&mut self, session: u64, what: &str) {
-        self.wait_until(session, what, false);
+        self.wait_until(session, what, false, |reported| reported == what);
     }
 
-    fn wait_until(&mut self, session: u64, what: &str, turns: bool) {
+    /// Waits for a report of `session` that `found` accepts; `wanted` says what for a failure.
+    fn wait_until(
+        &mut self,
+        session: u64,
+        wanted: &str,
+        turns: bool,
+        found: impl Fn(&str) -> bool,
+    ) {
         loop {
             // Taken first, so a report after the check is still signalled.
             let _ = self.nudged.try_recv();
@@ -486,13 +501,13 @@ impl Stage {
                 .recorder
                 .seen()
                 .iter()
-                .any(|seen| seen.session == Some(session) && seen.what == what);
+                .any(|seen| seen.session == Some(session) && found(&seen.what));
             if reported {
                 return;
             }
             assert!(
                 self.nudged.recv_timeout(WATCHDOG).is_ok(),
-                "session {session} never reported {what:?}: {:?}",
+                "session {session} never reported {wanted:?}: {:?}",
                 self.all()
             );
         }
@@ -509,6 +524,29 @@ impl Stage {
         self.loader.quit();
         self.native.settle();
         assert!(self.native.stopped());
+        self.outcome()
+    }
+
+    /// Waits for the app to end by itself, giving the main thread its turns, and returns its
+    /// outcome.
+    pub(super) fn wait_exit(&mut self) -> Outcome {
+        loop {
+            // Taken first, so an output after the check is still signalled.
+            let _ = self.nudged.try_recv();
+            self.native.settle();
+            if self.native.stopped() {
+                return self.outcome();
+            }
+            assert!(
+                self.nudged.recv_timeout(WATCHDOG).is_ok(),
+                "the app never ended: {:?}",
+                self.all()
+            );
+        }
+    }
+
+    /// The one outcome the app ended with.
+    fn outcome(&self) -> Outcome {
         let exits = self.exits.borrow();
         assert_eq!(exits.len(), 1);
         exits[0]
@@ -786,6 +824,11 @@ impl Single {
     pub(super) fn close(&mut self) -> Outcome {
         self.native.close_window();
         self.native.settle();
+        self.outcome()
+    }
+
+    /// The outcome of a process that ended.
+    pub(super) fn outcome(&self) -> Outcome {
         assert!(self.native.stopped());
         let exits = self.exits.borrow();
         assert_eq!(exits.len(), 1);

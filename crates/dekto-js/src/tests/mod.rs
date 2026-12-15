@@ -305,16 +305,49 @@ impl Running {
         (running, release)
     }
 
-    /// The console lines JS wrote by the time it is quiescent again: a heap answer comes
-    /// only once the runtime has parked with nothing pending.
-    fn settled(&mut self) -> Vec<String> {
+    /// Presses the first node an app can create.
+    fn press(&self) {
+        self.handle
+            .event(Event {
+                node: dekto_core::NodeId::new(1).unwrap(),
+                kind: dekto_core::EventKind::Press,
+            })
+            .unwrap();
+    }
+
+    /// The outputs up to the first one `last` matches, which is included.
+    fn until(&self, last: impl Fn(&Output) -> bool) -> Vec<Output> {
+        let mut outputs = Vec::new();
+        loop {
+            match self.outputs.recv_timeout(DEADLINE) {
+                Ok(output) => {
+                    let done = last(&output);
+                    outputs.push(output);
+                    if done {
+                        return outputs;
+                    }
+                }
+                Err(error) => panic!("{error} after {outputs:?}"),
+            }
+        }
+    }
+
+    /// The outputs JS sent by the time it is quiescent again: a heap answer comes only once
+    /// the runtime has parked with nothing pending.
+    fn quiet(&self) -> Vec<Output> {
         self.handle
             .collected_heap()
             .unwrap()
             .recv_timeout(DEADLINE)
             .unwrap();
+        self.outputs.try_iter().collect()
+    }
+
+    /// The console lines JS wrote by the time it is quiescent again.
+    fn settled(&mut self) -> Vec<String> {
+        let outputs = self.quiet();
         let mut lines = std::mem::take(&mut self.evaluated);
-        lines.extend(self.outputs.try_iter().filter_map(|output| match output {
+        lines.extend(outputs.into_iter().filter_map(|output| match output {
             Output::Console { text, .. } => Some(text),
             _ => None,
         }));
@@ -422,6 +455,7 @@ mod module_events;
 mod modules;
 mod notifications;
 mod outline_heap;
+mod quit;
 mod refresh;
 mod regression;
 mod shadows;

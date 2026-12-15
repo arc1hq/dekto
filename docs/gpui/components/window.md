@@ -288,7 +288,9 @@ While the running session says it has a handler (`Handle::set_quit_requests`), t
 asked before the person's quits. What the rules are is in
 [QUIT-2](../../decisions/QUIT-2.md); `quit_gate::QuitGate` decides them and
 `quit_driver::QuitDriver`, one per process and the gate's only caller, carries them out.
-Nothing in the JS packages sets the flag yet (ask-4), so every app quits as it did.
+A bundle sets its listener with `__dekto.quitRequests`
+([host.md](../../host.md#quit-requests-host-interface-10)); the runner passes the flag, the
+question and the answer between the engine and the driver.
 
 | Path                                                                                                                        | Asks?                                                                                   |
 | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |

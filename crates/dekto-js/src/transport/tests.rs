@@ -93,6 +93,25 @@ fn a_refused_post_leaves_the_wake_for_the_next_admitted_one()
 }
 
 #[test]
+fn a_waiting_quit_question_keeps_js_from_parking_until_deliveries_close()
+-> Result<(), Box<dyn std::error::Error>> {
+    let first = dekto_core::QuitRequestId::FIRST;
+    let inbox = Inbox::new(3);
+    let requests = crate::QuitRequests(inbox.quits.clone());
+    assert!(inbox.park()?);
+    requests.ask(first);
+    assert!(!inbox.park()?);
+    assert!(inbox.quits.take(first));
+    assert!(inbox.park()?);
+    inbox.close_deliveries();
+    requests.ask(first);
+    // A question nobody will take leaves JS free to park, and counts as taken back.
+    assert!(inbox.park()?);
+    assert!(requests.withdraw(first));
+    Ok(())
+}
+
+#[test]
 fn a_waiting_refresh_keeps_js_from_parking() -> Result<(), Box<dyn std::error::Error>> {
     let inbox = Inbox::new(3);
     let (sender, _receiver) = mpsc::sync_channel(WAKE_CAPACITY);

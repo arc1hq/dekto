@@ -2,7 +2,7 @@
 //! started with `Options::refresh`.
 
 use super::*;
-use dekto_core::{EventKind, NodeId, Op, Reason};
+use dekto_core::{Op, Reason};
 
 /// Logged where a test's sink holds the JS thread.
 const HOLD: &str = "hold";
@@ -83,32 +83,6 @@ impl Running {
             .refreshes()
             .post(script(number, source))
             .unwrap();
-    }
-
-    fn press(&self) {
-        self.handle
-            .event(Event {
-                node: NodeId::new(1).unwrap(),
-                kind: EventKind::Press,
-            })
-            .unwrap();
-    }
-
-    /// The outputs up to the first one `last` matches, which is included.
-    fn until(&self, last: impl Fn(&Output) -> bool) -> Vec<Output> {
-        let mut outputs = Vec::new();
-        loop {
-            match self.outputs.recv_timeout(DEADLINE) {
-                Ok(output) => {
-                    let done = last(&output);
-                    outputs.push(output);
-                    if done {
-                        return outputs;
-                    }
-                }
-                Err(error) => panic!("{error} after {outputs:?}"),
-            }
-        }
     }
 
     /// The outputs up to the next answer, which is included.

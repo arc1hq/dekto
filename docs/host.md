@@ -1,4 +1,4 @@
-# Dekto host interface version 9
+# Dekto host interface version 10
 
 This is the contract between the JS engine crate (`dekto-js`) and the JavaScript that
 runs inside it (`packages/dekto` and app bundles). `docs/protocol.md` defines the data
@@ -20,6 +20,9 @@ inherited prototype setters cannot intercept their construction.
   `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `fetch`,
   `Headers`, `Request` and `Response`, which `crates/dekto-js/src/web.js` defines before
   the bundle runs ([Web globals](#web-globals-host-interface-7)).
+- Host interface 10 adds `ReadableStream`, `ReadableStreamDefaultReader` and
+  `ReadableStreamDefaultController`, which load on their first use
+  ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -138,7 +141,8 @@ operate while the sheet is up. Slot release precedes Promise settlement so react
 can submit another request. No resolver or engine handle crosses threads.
 
 Results settle in later native tasks after the current task and its microtasks.
-Native turns rotate through Alert, Clipboard, Linking, Dialog, environment, update status, native
+Native turns rotate through Alert, Clipboard, Linking, Dialog, the [quit question](#quit-requests-host-interface-10),
+environment, update status, native
 module replies and events (one queue, in the order they were posted), notification
 replies, notification clicks, file completions (in completion order), HTTP completions
 (in completion order), a [refresh script](#refresh-scripts) and ordinary events, skipping sources with nothing pending. At most one source is delivered per native turn,
@@ -931,6 +935,56 @@ calls complete `stopped`, and a call still running is given one second
 access the runner completes every call on a live handle `unavailable`. The wire is
 unchanged: a file call emits no batch, op or event.
 
+### Quit requests (host interface 10)
+
+Host interface 10 is host interface 9 plus one immutable member, `quitRequests`, with which
+the app is asked before the person's quit ([QUIT-2](decisions/QUIT-2.md)), and the
+[stream globals](#globals-that-load-on-first-use-host-interface-10). A runner older than 10
+has no such member and never asks.
+
+```ts
+quitRequests(listener: (() => unknown) | null): void;
+```
+
+The app has at most one listener. A call replaces the one before it, and `null` takes it
+away; anything else throws a `TypeError` and changes nothing. The call needs no
+acknowledgement and emits no batch, op or event.
+
+**The answer.** Native calls the listener with no arguments, in a task of its own, and
+awaits what it returns, a thenable included. `true` quits and anything else, a truthy value
+included, keeps the app open. A listener that throws or whose promise rejects keeps it open
+too, and the error is reported as an unhandled rejection, which does not end the session. A
+promise that never settles answers nothing: the app has all the time it wants, until the
+person asks again and Dekto's own alert offers to quit anyway. What JS does meanwhile is
+ordinary work: the listener can show an alert, store, fetch and commit.
+
+- **Nothing to answer with.** A bundle can only return a decision. The prelude hands it to a
+  native function made for that one question, whose first call counts. It is on neither
+  `globalThis` nor `__dekto`, and no stack trace names it, so a bundle that calls every
+  function it can reach still answers only what its listener was asked.
+- **Which listener.** The one set when JS takes the question answers it, whatever the app
+  sets later. If the app has none by then, the answer is `true`: nothing is in the way.
+- **The flag.** Native asks only while the app has a listener
+  (`Output::QuitRequests`). It hears of a new listener at once, and that the app has none
+  only once the task and its microtasks have ended. So replacing a listener, or taking it
+  away and setting the next within a task, never looks like having none, and any number of
+  changes in one task is told at most twice.
+- **Taking the question.** It waits in a slot of its own (`dekto_js::QuitRequests`), which
+  no queue of other work holds up and which never waits for JS. Asking, taking it back
+  (`withdraw`) and JS taking it share one short lock, so a question is delivered or taken
+  back, never both; after `withdraw` returned true JS never sees it.
+- **After the sheets.** JS takes the question only when no result of an alert or of an open
+  or save panel waits for it. Native ends the sheet that is up before it asks, so the
+  listener finds that result settled, and its own alert is not refused as `busy`.
+- **The end.** When the session stops (a rejected or malformed commit, heap exhaustion, an
+  engine failure) the waiting question is dropped, the flag goes to "none" before the app's
+  `fatal` handler runs, and no answer is sent any more. A shutdown drops the question too.
+  `withdraw` returns true from then on, also for a question JS had taken.
+
+In the runner a session that failed, for whatever reason, counts as one without a
+listener, also when its engine goes on and sets another. `Output::QuitAnswer` is passed on
+all the same: native drops every answer but the first to the question that is open.
+
 ## Heap exhaustion
 
 When the engine heap reaches `Limits::memory_bytes`, the session stops with
@@ -1192,21 +1246,22 @@ nor the end of stdin.
 
 ## Environment
 
-| Global                                                | Contract                                                                                                                                                                                        |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `console.log/info/warn/error/debug`                   | Forwarded to native with a level and one string. Strings pass through; other values are rendered with a simple inspector (primitives, arrays, plain objects, `Error` with stack). Never throws. |
-| `setTimeout(fn, ms?, ...args)` / `clearTimeout(id)`   | Standard semantics. Delay is clamped to 0..=2^31−1 ms; NaN becomes zero. Ids are positive integers, unique per runtime.                                                                         |
-| `setInterval(fn, ms?, ...args)` / `clearInterval(id)` | Standard semantics; shares the id space with timeouts.                                                                                                                                          |
-| `setImmediate(fn, ...args)` / `clearImmediate(id)`    | Runs `fn` as a task, after the current task and its microtasks.                                                                                                                                 |
-| `queueMicrotask(fn)`                                  | Standard semantics.                                                                                                                                                                             |
-| `performance.now()`                                   | Monotonic milliseconds since the runtime started, with sub-millisecond resolution.                                                                                                              |
-| `atob(data)` / `btoa(data)`                           | From the engine. Standard semantics; invalid input throws a `DOMException` named `InvalidCharacterError`.                                                                                       |
-| `DOMException`                                        | From the engine. The standard constructor `(message?, name?)`, with `name`, `message` and the legacy `code`.                                                                                    |
-| `Event`, `EventTarget`                                | Installed by the web prelude. See [Web globals](#web-globals-host-interface-7).                                                                                                                 |
-| `AbortController`, `AbortSignal`                      | Installed by the web prelude, with `AbortSignal.abort`, `.timeout` and `.any`. See [Web globals](#web-globals-host-interface-7).                                                                |
-| `URL`, `URLSearchParams`                              | Installed by the web prelude; parsing and form-urlencoding are native. See [Web globals](#web-globals-host-interface-7).                                                                        |
-| `TextEncoder`, `TextDecoder`                          | Installed by the web prelude; UTF-8 only. See [Web globals](#web-globals-host-interface-7).                                                                                                     |
-| `fetch`, `Headers`, `Request`, `Response`             | Installed by the web prelude; bodies are buffered and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).      |
+| Global                                                                             | Contract                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `console.log/info/warn/error/debug`                                                | Forwarded to native with a level and one string. Strings pass through; other values are rendered with a simple inspector (primitives, arrays, plain objects, `Error` with stack). Never throws. |
+| `setTimeout(fn, ms?, ...args)` / `clearTimeout(id)`                                | Standard semantics. Delay is clamped to 0..=2^31−1 ms; NaN becomes zero. Ids are positive integers, unique per runtime.                                                                         |
+| `setInterval(fn, ms?, ...args)` / `clearInterval(id)`                              | Standard semantics; shares the id space with timeouts.                                                                                                                                          |
+| `setImmediate(fn, ...args)` / `clearImmediate(id)`                                 | Runs `fn` as a task, after the current task and its microtasks.                                                                                                                                 |
+| `queueMicrotask(fn)`                                                               | Standard semantics.                                                                                                                                                                             |
+| `performance.now()`                                                                | Monotonic milliseconds since the runtime started, with sub-millisecond resolution.                                                                                                              |
+| `atob(data)` / `btoa(data)`                                                        | From the engine. Standard semantics; invalid input throws a `DOMException` named `InvalidCharacterError`.                                                                                       |
+| `DOMException`                                                                     | From the engine. The standard constructor `(message?, name?)`, with `name`, `message` and the legacy `code`.                                                                                    |
+| `Event`, `EventTarget`                                                             | Installed by the web prelude. See [Web globals](#web-globals-host-interface-7).                                                                                                                 |
+| `AbortController`, `AbortSignal`                                                   | Installed by the web prelude, with `AbortSignal.abort`, `.timeout` and `.any`. See [Web globals](#web-globals-host-interface-7).                                                                |
+| `URL`, `URLSearchParams`                                                           | Installed by the web prelude; parsing and form-urlencoding are native. See [Web globals](#web-globals-host-interface-7).                                                                        |
+| `TextEncoder`, `TextDecoder`                                                       | Installed by the web prelude; UTF-8 only. See [Web globals](#web-globals-host-interface-7).                                                                                                     |
+| `fetch`, `Headers`, `Request`, `Response`                                          | Installed by the web prelude; bodies are buffered and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).      |
+| `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamDefaultController` | The Streams standard's, without byte streams. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                     |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 
@@ -1326,8 +1381,7 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   read the body once: a second read rejects with a `TypeError`, and `bodyUsed` is then
   true. A null body reads as empty every time and is never used. `blob()` and `formData()`
   reject with a `TypeError` whose `code` is `"unsupported"`. `body` is always `null`:
-  bodies are buffered and there is no `ReadableStream`, so `response.body.getReader()`
-  throws a `TypeError`.
+  bodies are buffered, so `response.body.getReader()` throws a `TypeError`.
 - **`Request`.** `new Request(input, init?)` takes a URL string, a `URL` (its string) or
   a `Request`. A string is parsed without a base: a relative URL is a `TypeError`
   ("Invalid URL"), and so is a URL with a user name or password. A URL over 32,768 bytes
@@ -1437,6 +1491,32 @@ request reject `unavailable`.
   quit waits for the workers at most `dekto_net::STOP_WAIT` (200 ms). A worker inside a
   name lookup or TCP connect is left to end with the process.
 
+## Globals that load on first use (host interface 10)
+
+`crates/dekto-js/src/web/load.js` runs after `web.js` and before the bundle. It defines each
+of these globals as a configurable, non-enumerable accessor;
+`crates/dekto-js/src/web/load.rs` holds the files.
+
+- **First read.** Reading one (a `typeof` counts) compiles and runs its file once, and every
+  global of that file becomes the plain writable, configurable, non-enumerable property it
+  is on the web platform. `in`, `Object.keys` and `Object.getOwnPropertyDescriptor` load
+  nothing.
+- **Replacing one.** Assigning, redefining or deleting a global replaces it like any other
+  and loads nothing. A later load for another global of the file leaves it as the bundle
+  made it.
+- **What a file uses.** Only syntax and the built-ins captured before the bundle ran, so a
+  patched prototype or a replaced global changes nothing. One exception, which the Streams
+  standard has too: a promise the app returns from `pull`, `cancel` or `start` is looked at
+  through its own `constructor`.
+- **A load that fails** (out of heap or stack) throws the engine's error out of the read and
+  changes nothing. The next read tries again.
+- **Cost.** A session that uses none of them keeps about 4 KB of heap for them; the stream
+  file keeps about 69 KB.
+- **Streams.** `ReadableStream` with `start`, `pull`, `cancel`, a queuing strategy,
+  `getReader`, `cancel`, `tee`, `values`, async iteration and `ReadableStream.from`. A source
+  with a `type` (byte streams) and a reader with a `mode` (BYOB) throw a `TypeError`.
+  `pipeTo`, `pipeThrough` and the other stream classes do not exist yet.
+
 ## Tasks and ordering
 
 - The runtime runs one task at a time on the JS thread: the initial script, a timer
@@ -1447,7 +1527,7 @@ request reject `unavailable`.
 - Node events retain EventLog ordering. Service replies, environment snapshots, update
   statuses and HTTP completions have no ordering fence with node input or commits and may
   overtake queued events.
-- Native turns rotate among ready service replies, environment, update status, native
+- Native turns rotate among ready service replies, the quit question, environment, update status, native
   module replies and events, file completions, HTTP completions, a refresh script, and node events, delivering at most one before draining microtasks. Timers and immediates retain
   their outer rotation with native turns. Fatal always takes precedence.
 - Immediates run in the order they were queued. Timers run in order of due time, then
