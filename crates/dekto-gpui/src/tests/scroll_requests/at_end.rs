@@ -296,7 +296,7 @@ fn an_answer_that_a_retirement_may_have_dropped_is_posted_again(app: &mut TestAp
 }
 
 #[gpui::test]
-fn a_view_that_is_gone_or_in_another_window_answers_there_or_nowhere(app: &mut TestAppContext) {
+fn what_js_was_told_goes_with_a_view_to_another_window_and_ends_with_it(app: &mut TestAppContext) {
     let mut ops = watched(0, VIEW, CONTENT);
     ops.push(Op::OpenWindow {
         root: id(SECOND),
@@ -305,21 +305,20 @@ fn a_view_that_is_gone_or_in_another_window_answers_there_or_nowhere(app: &mut T
     let mut main = TestWindow::new(app, ops).unwrap();
     let mut beside = main.beside(SECOND);
     assert_answers(&mut main, &[false]);
-    // The window it comes to cannot know what JS was told, so it tells.
+    // JS knows that already.
     main.commit(vec![remove(0, VIEW), append(SECOND, VIEW)])
         .unwrap();
     main.draw();
-    // Once: its old window has nothing to say.
-    assert_answers(&mut beside, &[false]);
+    assert_answers(&mut beside, &[]);
     main.commit(vec![to_end(VIEW, false)]).unwrap();
     main.draw();
     assert_answers(&mut beside, &[true]);
-    // So too where a new View would have nothing to tell.
+    // Back at its start in the other window, it has left its end.
     main.commit(vec![remove(SECOND, VIEW), append(0, VIEW)])
         .unwrap();
     beside.draw();
-    main.commit(vec![to_end(VIEW, false)]).unwrap();
-    main.take_events();
+    assert_answers(&mut main, &[false]);
+    // And it is at its end in the first frame there, where a new View would say nothing.
     main.commit(vec![
         remove(0, VIEW),
         append(SECOND, VIEW),
@@ -377,7 +376,13 @@ fn a_blocked_js_side_gets_one_event_per_crossing_and_holds_nothing_up(app: &mut 
 fn views_that_declare_nothing_about_their_end_are_not_kept(app: &mut TestAppContext) {
     let mut window = opened(app);
     let kept = |window: &mut TestWindow| window.read(|surface| surface.renderer.ends_kept());
-    assert_eq!(kept(&mut window), (0, 0));
+    let told = |window: &mut TestWindow| {
+        let core = window
+            .entity
+            .read_with(&window.cx, |surface, _| surface.core.clone());
+        core.read_with(&window.cx, |core, _| core.told_ends.views.len())
+    };
+    assert_eq!((kept(&mut window), told(&mut window)), ((0, 0), 0));
     window
         .commit(vec![stick(VIEW, true), watch(VIEW, true)])
         .unwrap();
@@ -386,7 +391,7 @@ fn views_that_declare_nothing_about_their_end_are_not_kept(app: &mut TestAppCont
     window
         .commit(vec![scroll_along(VIEW, Scroll::Both)])
         .unwrap();
-    assert_eq!(kept(&mut window), (0, 1));
+    assert_eq!((kept(&mut window), told(&mut window)), ((0, 1), 1));
     window
         .commit(vec![scroll_along(VIEW, Scroll::Vertical)])
         .unwrap();
@@ -399,5 +404,5 @@ fn views_that_declare_nothing_about_their_end_are_not_kept(app: &mut TestAppCont
             Op::Destroy { id: id(VIEW) },
         ])
         .unwrap();
-    assert_eq!(kept(&mut window), (0, 0));
+    assert_eq!((kept(&mut window), told(&mut window)), ((0, 0), 0));
 }

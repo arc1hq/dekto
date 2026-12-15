@@ -7,7 +7,7 @@
 //! its own.
 
 use crate::application::{DiagnosticCallback, EventCallback, Surface};
-use crate::retained::Renderer;
+use crate::retained::{Renderer, ToldEnds};
 use dekto_core::{ChangeSet, Event, EventKind, Kind, NodeId, NodeKind, Tree};
 use gpui::{AnyWindowHandle, App, Context, EntityId, WeakEntity};
 use std::{
@@ -53,6 +53,8 @@ pub(crate) struct SessionCore {
     status_declared: bool,
     /// The session's status item icon loads, cache and reports (TRAY-1).
     status_icons: crate::status_item::icons::Icons,
+    /// What JS was last told about the ends of its Views (`at_end_change`).
+    pub(crate) told_ends: ToldEnds,
     /// Splits each commit's changes by window (mw-5).
     pub(crate) router: crate::window_router::WindowRouter,
     /// The windows the session opened beside its main window and what the commit being
@@ -98,6 +100,7 @@ impl SessionCore {
             status_synced: None,
             status_declared: false,
             status_icons: crate::status_item::icons::Icons::default(),
+            told_ends: ToldEnds::default(),
             router: crate::window_router::WindowRouter::new(root),
             windows: crate::windows::SessionWindows::default(),
             fonts: crate::fonts::SessionFonts::default(),

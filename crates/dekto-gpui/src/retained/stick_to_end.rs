@@ -85,51 +85,35 @@ impl Followers {
     }
 }
 
-/// How a window came to read a node's declarations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Origin {
-    /// The commit created the node.
-    Created,
-    /// Another window held the node until the commit.
-    Adopted,
-    /// The window held the node already.
-    Changed,
-}
-
 impl Renderer {
-    /// Reads what the Views of a commit declare about their end, and gives up the answers
-    /// that went with the channels it `retired`. Call it once their derived state is final.
-    /// One test per change of a node that says nothing about its end.
-    pub(super) fn declare_ends(
-        &mut self,
-        live_changes: &[(&NodeChange, NodeRef<'_>)],
-        retired: &[NodeId],
-    ) {
+    /// Reads what the Views of a commit declare about their end. Call it once their derived
+    /// state is final. One test per change of a node that says nothing about its end.
+    pub(super) fn declare_ends(&mut self, live_changes: &[(&NodeChange, NodeRef<'_>)]) {
         for &(change, node) in live_changes {
-            if change.created {
-                self.declare_end(node, Origin::Created);
-            } else if change.scroll || change.list {
-                self.declare_end(node, Origin::Changed);
+            if change.created || change.scroll || change.list {
+                self.declare_end(node, change.created);
             }
         }
-        self.animation.at_ends.retire(retired);
     }
 
-    /// Reads what `node` declares about its end. A new View follows its end. One that gets
-    /// `stick_to_end` later does if it is there now, where the last layout left it.
-    pub(super) fn declare_end(&mut self, node: NodeRef<'_>, origin: Origin) {
+    /// Reads what `node` declares about its end. A View that is `new` to this window follows
+    /// its end. One that gets `stick_to_end` later does if it is there now, where the last
+    /// layout left it.
+    pub(super) fn declare_end(&mut self, node: NodeRef<'_>, new: bool) {
         let Some(props) = props(node) else {
             return;
         };
         let id = node.id();
-        self.animation
-            .at_ends
-            .declare(id, props.at_end_change, origin);
+        if props.at_end_change {
+            self.animation.end_watchers.insert(id);
+        } else if !self.animation.end_watchers.is_empty() {
+            self.animation.end_watchers.remove(&id);
+        }
         if !props.stick_to_end || request_axis(node).is_none() {
             self.animation.followers.remove(id);
             return;
         }
-        let stick = if origin != Origin::Changed {
+        let stick = if new {
             Stick::Following
         } else if self.animation.followers.views.contains_key(&id) {
             return;

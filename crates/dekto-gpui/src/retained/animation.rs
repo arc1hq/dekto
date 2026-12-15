@@ -10,7 +10,8 @@
 //! target from then on.
 use super::nodes::Decoration;
 use dekto_core::{
-    Color, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef, TransitionEasing,
+    Color, Kind, LayerAnimation, ModalLayer, NodeId, NodeKind, NodeMap, NodeRef, NodeSet,
+    TransitionEasing,
 };
 use gpui::{App, Bounds, Hsla, Path, PathBuilder, Pixels, Rgba, Window, point, px};
 use std::time::{Duration, Instant};
@@ -235,8 +236,8 @@ pub(super) struct Animations {
     pub(super) motions: super::scroll_motion::Motions,
     /// Views that stay at their end; empty without `stick_to_end`.
     pub(super) followers: super::stick_to_end::Followers,
-    /// What JS was told about the ends of Views; empty without `at_end_change`.
-    pub(super) at_ends: super::at_end_change::AtEnds,
+    /// Views that declare `at_end_change`, whatever axes they scroll.
+    pub(super) end_watchers: NodeSet,
 }
 
 impl Animations {
@@ -273,7 +274,7 @@ impl Animations {
         self.indicators.remove(id);
         self.motions.remove(id);
         self.followers.remove(id);
-        self.at_ends.remove(id);
+        self.end_watchers.remove(&id);
     }
 
     /// Follows the system scroller style: `true` hides scroll indicators at rest.

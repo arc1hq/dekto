@@ -71,6 +71,7 @@ impl Surface {
                     return Err(error);
                 }
             };
+            core.told_ends.commit(&core.tree, &changes);
             let changes = route(changes, &held_steppers, renderer, core, &mut secondary, cx);
             if stepper_config_patch {
                 renderer.stop_stepper(&core.tree);

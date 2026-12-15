@@ -44,7 +44,7 @@ impl Renderer {
         let animation = &self.animation;
         (
             animation.followers.views.len(),
-            animation.at_ends.views.len(),
+            animation.end_watchers.len(),
         )
     }
 }

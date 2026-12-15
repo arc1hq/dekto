@@ -80,6 +80,7 @@ mod combobox_keys;
 #[path = "../tests/split.rs"]
 mod split_tests;
 
+pub(crate) use at_end_change::ToldEnds;
 pub(crate) use element::{LastFrame, SurfaceElement};
 pub(crate) use input::{KeyAction, is_secure, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
@@ -774,7 +775,7 @@ impl Renderer {
         }
         self.commit_toolbars(tree, changes, &mut pending);
         self.finish(tree, pending, &changes.destroyed);
-        self.declare_ends(&live_changes, &changes.retired_channels);
+        self.declare_ends(&live_changes);
         self.commit_interaction(tree, changes);
         self.settle_requests(tree, changes);
         self.refresh_combobox(tree, changes);
@@ -821,7 +822,7 @@ impl Renderer {
             if props(node).is_some_and(|props| !props.inactive_style.is_empty()) {
                 self.inactive_styled.insert(node.id());
             }
-            self.declare_end(node, stick_to_end::Origin::Adopted);
+            self.declare_end(node, true);
             stack.extend(node.children());
         }
         if self.nodes.slot(id).is_some() || self.active_role(root).is_none() {

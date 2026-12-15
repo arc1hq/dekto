@@ -136,6 +136,7 @@ impl Element for SurfaceElement {
             let (cursor, divider, input) = core.update(cx, |core, cx| {
                 let tree = &mut core.tree;
                 renderer.paint(tree, fill, bounds, window, cx);
+                renderer.post_at_end_changes(tree, &mut core.told_ends);
                 if renderer.text_autoscrolling() || renderer.reorder_autoscrolling() {
                     window.request_animation_frame();
                 }
@@ -155,7 +156,6 @@ impl Element for SurfaceElement {
             // Paint ends the frame and its rehover pass can lay out again, so this one
             // drain sees everything prepaint and paint measured.
             surface.deliver_frame_output(cx);
-            surface.renderer.post_at_end_changes(surface.tree(cx));
             surface.arm_tooltip_timer(cx);
             surface.arm_indicator_timer(cx);
             surface.arm_caret_timer(cx);

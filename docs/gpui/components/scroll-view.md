@@ -5,13 +5,14 @@ A View that scrolls one axis can be asked to move, to an offset or to its end
 when it is back (`at_end_change`). The decisions are in [CTL-1](../../decisions/CTL-1.md).
 All of it runs in Rust; JS takes no part after the commit.
 
-| Code                        | Does                                         | State, by node id |
-| --------------------------- | -------------------------------------------- | ----------------- |
-| `retained/scroll_motion.rs` | carries requests out, at once or over 250 ms | `Motions`         |
-| `retained/stick_to_end.rs`  | keeps a View at its end                      | `Followers`       |
-| `retained/at_end_change.rs` | tells JS                                     | `AtEnds`          |
+| Code                        | Does                                         | State, by node id          |
+| --------------------------- | -------------------------------------------- | -------------------------- |
+| `retained/scroll_motion.rs` | carries requests out, at once or over 250 ms | `Motions`                  |
+| `retained/stick_to_end.rs`  | keeps a View at its end                      | `Followers`                |
+| `retained/at_end_change.rs` | tells JS                                     | `end_watchers`, `ToldEnds` |
 
-`retained::animation::Animations` owns the three. Lists carry out their own requests
+`retained::animation::Animations` owns a window's state. `ToldEnds`, what JS was told, belongs
+to the session (`SessionCore`). Lists carry out their own requests
 ([list.md](list.md)) and store the other two without effect.
 
 ## From commit to frame
@@ -106,7 +107,7 @@ places the View judges it.
 ## Telling JS about the end
 
 A View that declares `at_end_change` is judged once per drawn frame, after everything that
-moves it (`post_at_end_changes`, called from the surface's paint). The test is the same 1 pt
+moves it (`post_at_end_changes`, called when the surface has painted). The test is the same 1 pt
 one, and `stick_to_end` is not needed. Native remembers what it last told JS and posts the
 answer only if it is another. So content that a View follows posts nothing, and an animated
 request posts once when it leaves the end and once when it reaches it.
@@ -116,8 +117,8 @@ request posts once when it leaves the end and once when it reaches it.
   the frame that shows it again.
 - A commit that retires a node's event channels may drop an answer that JS has not read yet
   (`ChangeSet::retired_channels`). If native had posted one, it posts the answer of that
-  commit's frame whatever it is. Another window that takes the View over always posts its
-  first answer.
+  commit's frame whatever it is.
+- What JS was told goes with the View to another window, which posts only another answer.
 - The memory ends with the interest. A View that declares it again is a new one to JS.
 
 The event is latest-value: while JS is blocked, only the newest answer waits for it.
