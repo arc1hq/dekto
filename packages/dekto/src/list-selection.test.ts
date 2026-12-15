@@ -13,7 +13,7 @@ import {
   RowSpace,
   resolveSelection,
 } from "./list-selection.js";
-import type { Batch, Event, SelectionRange } from "./protocol.js";
+import type { Batch, Event, Modifiers, SelectionRange } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { normalizeStyle } from "./style.js";
 
@@ -598,6 +598,51 @@ test("row_action reaches onRowAction only for a list row at its committed index"
     { item: "b", index: 1 },
     { item: "b", index: 0 },
   ]);
+});
+
+test("Enter on the list reaches onRowAction for the cursor's row", () => {
+  const runtime = realm();
+  const actions: unknown[] = [];
+  const render = (data: readonly string[]) =>
+    runtime.render("list", {
+      data,
+      selectionMode: "multiple",
+      onRowAction: (info: unknown) => actions.push(info),
+    });
+  const press = (key: string, held: Partial<Modifiers> = {}, repeat = false) =>
+    runtime.event({
+      node: LIST,
+      kind: "key_down",
+      key,
+      modifiers: {
+        control: false,
+        alt: false,
+        shift: false,
+        platform: false,
+        function: false,
+        ...held,
+      },
+      repeat,
+      priority: "discrete",
+    });
+  render(["a", "b", "c"]);
+  // Nothing has the cursor yet.
+  press("enter");
+  expect(actions).toEqual([]);
+  // The cursor, and not the whole selection.
+  runtime.snapshot(1, 1, [{ start: 0, count: 2 }], false, 0, 1);
+  press("enter");
+  expect(actions).toEqual([{ item: "b", index: 1 }]);
+  for (const held of ["control", "alt", "shift", "platform", "function"])
+    press("enter", { [held]: true });
+  press("enter", {}, true);
+  press("space");
+  expect(actions).toHaveLength(1);
+  // An edit of the data takes the cursor along, before native says so.
+  render(["new", "a", "b", "c"]);
+  press("enter");
+  expect(actions.at(-1)).toEqual({ item: "b", index: 2 });
+  expect(actions).toHaveLength(2);
 });
 
 test("SectionList row actions carry the section item and ignore headers", () => {

@@ -11,7 +11,7 @@ interface SidebarProps {
   readonly onDelete: (chat: string) => void;
 }
 
-/** The conversations. A double-click renames one, and a right click offers both commands. */
+/** The conversations. Enter or a double-click renames one, and a right click offers both commands. */
 export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactNode {
   const { chats, selected, onSelect, onRename, onDelete } = props;
   const styles = useStyles();

@@ -33,6 +33,7 @@ import {
 } from "./list-selection.js";
 import type {
   Disclosure,
+  KeyEvent,
   ListConfig,
   ListRowMetadata,
   ListRun,
@@ -77,8 +78,9 @@ export interface ListSelectionProps<Info> {
   /** `"none"` keeps the selection but paints no native row highlight. */
   selectionHighlight?: "native" | "none";
   /**
-   * Called on a double-click on a selectable row, after its selection change. Rows
-   * whose content is a Pressable act on press instead. Enter does not call it.
+   * Called on a double-click on a selectable row, after its selection change, and on
+   * Enter for the row the keyboard is at while the list itself has focus. Rows whose
+   * content is a Pressable act on press instead.
    */
   onRowAction?: (info: Info) => void;
 }
@@ -543,7 +545,13 @@ function renderList<T>(
             ...(selection.request
               ? { listSelectionRequest: selection.request }
               : {}),
-            ...(props.onRowAction ? { onListRowAction: selection.action } : {}),
+            // A popup's list never has the focus, so no key comes to it.
+            ...(props.onRowAction
+              ? {
+                  onListRowAction: selection.action,
+                  onKeyDown: selection.keyDown,
+                }
+              : {}),
           }
         : {}),
     },
@@ -565,6 +573,8 @@ interface SelectionBinding {
   selected(index: number): boolean;
   receive(event: SelectionChange): void;
   action(index: number): void;
+  /** Enter on the list itself acts on the cursor's row. */
+  keyDown(event: KeyEvent): void;
 }
 
 /** The latest native snapshot JS observed, in the committed row space. */
@@ -783,6 +793,10 @@ function useListSelection<T>(
   });
   if (mode === undefined || base === undefined) return undefined;
   const controlled = props.selection !== undefined;
+  const action = (index: number) => {
+    if (index < props.source.count && space.isItem(index))
+      props.onRowAction?.({ item: props.source.itemAt(index), index });
+  };
   return {
     config: {
       mode,
@@ -840,9 +854,17 @@ function useListSelection<T>(
         if (changed && (controlled || subscribed.current)) rerender();
       }
     },
-    action(index) {
-      if (index < props.source.count && space.isItem(index))
-        props.onRowAction?.({ item: props.source.itemAt(index), index });
+    action,
+    keyDown({ key, modifiers, repeat }) {
+      // Every selection snapshot native posted before the key has arrived before it.
+      const row = mirror.current?.value.cursorRow;
+      if (
+        key === "enter" &&
+        !repeat &&
+        typeof row === "number" &&
+        !Object.values(modifiers).includes(true)
+      )
+        action(row);
     },
   };
 }

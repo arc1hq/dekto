@@ -294,6 +294,37 @@ fn ordinary_selection_keys_and_order_before_disclosure() -> TestResult {
     Ok(())
 }
 
+/// The JS `List` acts on Enter itself, for the cursor of the latest snapshot: the key has to
+/// reach the focused list after that snapshot, and no native `row_action` may join it.
+#[test]
+fn enter_reaches_a_focused_list_as_a_key_after_the_cursors_snapshot_and_does_nothing_else()
+-> TestResult {
+    for outline in [false, true] {
+        let (mut tree, mut renderer, list) = fixture_with_outline(3, 3, outline)?;
+        for name in ["down", "down", "enter"] {
+            renderer.key(&mut tree, name, Modifiers::default(), true, false);
+        }
+        let events: Vec<String> = renderer
+            .outline_test_events()
+            .iter()
+            .map(|event| {
+                assert_eq!(event.node, list);
+                match &event.kind {
+                    EventKind::KeyDown { key, .. } => key.as_str().to_owned(),
+                    EventKind::SelectionChange(change) => format!("cursor {:?}", change.cursor),
+                    other => format!("{other:?}"),
+                }
+            })
+            .collect();
+        assert_eq!(
+            events,
+            ["down", "cursor Some(0)", "down", "cursor Some(1)", "enter"],
+            "outline: {outline}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn inactive_embedded_focus_and_destroyed_targets_do_not_disclose() -> TestResult {
     let (mut tree, mut renderer, list) = fixture(3, 1)?;
