@@ -27,7 +27,16 @@ impl std::ops::Sub for Counters {
             growth_child_reads: self.growth_child_reads - earlier.growth_child_reads,
             input_reveals: self.input_reveals - earlier.input_reveals,
             layer_order_reads: self.layer_order_reads - earlier.layer_order_reads,
+            scroll_requests: self.scroll_requests - earlier.scroll_requests,
         }
+    }
+}
+
+impl Renderer {
+    /// Whether no scroll request of a View waits or travels and the latest frame read no
+    /// clock.
+    pub(crate) fn scroll_requests_idle(&self) -> bool {
+        self.animation.motions.is_idle() && self.animation.frame_time().is_none()
     }
 }
 

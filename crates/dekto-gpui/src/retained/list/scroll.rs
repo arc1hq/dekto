@@ -49,7 +49,7 @@ impl Renderer {
     /// drops waiting requests and settling holds the commit made stale. A request
     /// supersedes older native intents in its own list only: a pending or settling
     /// focus reveal of one of its rows, a Tab waiting on one of its rows and its hold.
-    /// Keyboard focus itself never moves. A request for a View without a list does nothing.
+    /// Keyboard focus itself never moves. A request for a View without a list is not for here.
     pub(in crate::retained) fn prepare_list_scrolls(
         &mut self,
         tree: &Tree,
@@ -77,8 +77,8 @@ impl Renderer {
         }
         for request in &changes.list_scrolls {
             let list = request.id;
-            // Core accepts scrolling Views too (CTL-1). Their requests must not reach the
-            // list state below, and no layout pass reads them yet.
+            // Core accepts scrolling Views too (CTL-1). `record_scroll_requests` takes
+            // theirs, which must not reach the list state below.
             if props(live(tree, list)).is_none_or(|props| props.list.is_none()) {
                 continue;
             }

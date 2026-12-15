@@ -2,6 +2,7 @@
 //! rectangle of it is in view.
 use crate::retained::Renderer;
 use crate::retained::nodes::Slot;
+use crate::retained::scroll_motion::Mover;
 use dekto_core::Tree;
 
 /// A rectangle to reveal, in logical points relative to its node's border box.
@@ -52,6 +53,7 @@ impl Renderer {
         let mut top = logical(placement.y) + rect.top;
         let width = rect.width;
         let height = rect.height;
+        let target = self.nodes.get(slot).id;
         let mut child = slot;
         let mut parent = self.nodes.get(slot).parent;
         while let Some(slot) = parent {
@@ -89,8 +91,8 @@ impl Renderer {
             let placement = self.placement(slot);
             let state = self.nodes.get_mut(slot);
             let border = self.layout.border(state.layout);
-            let mut moved = false;
-            if let Some(scroll) = state.scroll.as_mut() {
+            let mut before = None;
+            if let Some(scroll) = state.scroll.as_deref_mut() {
                 let offset = scroll.logical_offset();
                 let mut delta = crate::retained::scroll::LogicalAxes {
                     x: adjustment(
@@ -120,15 +122,22 @@ impl Renderer {
                         delta.y = main;
                     }
                 }
-                moved = if list {
-                    scroll.consume(&mut delta)
+                let mut revealed = *scroll;
+                if list {
+                    revealed.consume(&mut delta);
                 } else {
-                    scroll.consume_drawing(crate::retained::Axes {
+                    revealed.consume_drawing(crate::retained::Axes {
                         x: crate::style::number(delta.x),
                         y: crate::style::number(delta.y),
-                    })
-                };
-                let offset = scroll.logical_offset();
+                    });
+                }
+                // A View that a newer scroll request placed stays there. The containers
+                // around it still bring the place into view where the target would show.
+                if !self.animation.motions.outranks(target, state.id) {
+                    *scroll = revealed;
+                    before = Some(offset);
+                }
+                let offset = revealed.logical_offset();
                 left -= offset.x;
                 top -= offset.y;
             }
@@ -136,9 +145,7 @@ impl Renderer {
             top += logical(placement.y);
             parent = state.parent;
             child = slot;
-            if moved {
-                self.animation.indicator_scrolled(state.id);
-            }
+            let moved = before.is_some_and(|before| self.scrolled(slot, before, Mover::Native));
             if moved && list {
                 moved_lists.push(slot);
             }

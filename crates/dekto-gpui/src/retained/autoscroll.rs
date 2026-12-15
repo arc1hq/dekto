@@ -10,7 +10,9 @@
 //! it. Offsets change through `ScrollState::consume`, as a wheel does, so windowed
 //! lists post their coalesced range requests through `windowed_scrolled`. Nothing runs
 //! per frame unless a client is autoscrolling; each client keeps its step out of line.
-use super::{Renderer, nodes::Slot, paint::padding_box, props, scroll::LogicalAxes};
+use super::{
+    Renderer, nodes::Slot, paint::padding_box, props, scroll::LogicalAxes, scroll_motion::Mover,
+};
 use dekto_core::NodeRef;
 use gpui::{Bounds, Pixels, Point};
 use std::time::{Duration, Instant};
@@ -157,9 +159,10 @@ impl Renderer {
                         .scroll
                         .as_deref_mut()
                         .unwrap_or_else(|| unreachable!("the viewport came from its scroll"));
-                    if state.consume(&mut remaining) {
+                    let before = state.logical_offset();
+                    state.consume(&mut remaining);
+                    if self.scrolled(slot, before, Mover::Native) {
                         moved = true;
-                        self.animation.indicator_scrolled(node.id());
                         self.windowed_scrolled(node.id(), input);
                     }
                 }

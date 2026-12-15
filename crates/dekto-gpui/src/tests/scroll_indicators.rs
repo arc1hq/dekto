@@ -429,6 +429,42 @@ fn a_keyboard_focus_reveal_shows_the_indicator_and_one_that_moves_nothing_does_n
 }
 
 #[test]
+fn a_scroll_request_shows_the_indicator_and_one_that_moves_nothing_does_not() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
+    mounted_at_rest(cx, &view)?;
+    let to = |offset, animated| -> Result<Vec<Op>, Box<dyn Error>> {
+        let target = dekto_core::ScrollTarget::Offset(dekto_core::ScrollOffset::new(offset)?);
+        Ok(vec![super::commit_requests::scroll(
+            VIEWPORT, target, animated,
+        )])
+    };
+    commit(cx, &view, to(0.0, true)?)?;
+    assert!(bars(cx).is_empty());
+    assert_eq!((next(cx), timer_starts(cx, &view)), (0, 0));
+    commit(cx, &view, to(100.0, false)?)?;
+    assert_eq!(bars(cx), [shade(1.0)]);
+    advance(cx, 500);
+    advance(cx, 250);
+    next(cx);
+    assert!(bars(cx).is_empty());
+    // An animated one shows it while it travels, and the hold starts at its end.
+    commit(cx, &view, to(300.0, true)?)?;
+    for _ in 0..5 {
+        advance(cx, 50);
+        next(cx);
+        assert_eq!(bars(cx), [shade(1.0)]);
+    }
+    advance(cx, 499);
+    assert_eq!(bars(cx), [shade(1.0)]);
+    advance(cx, 1);
+    advance(cx, 250);
+    next(cx);
+    assert!(bars(cx).is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_wheel_under_a_still_pointer_on_the_strip_holds_the_bar() -> TestResult {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));

@@ -302,6 +302,24 @@ fn autoscroll_stops_at_the_extent_and_selects_to_the_end() -> TestResult {
 }
 
 #[test]
+fn autoscroll_ends_the_travel_of_a_scroll_request() -> TestResult {
+    let mut harness = Harness::new(scrolled(&lines()))?;
+    harness.press_owner()?;
+    let pointer = below(&mut harness, VIEWPORT, 20.0)?;
+    harness.drag(pointer);
+    harness.commit(vec![super::commit_requests::scroll(
+        VIEWPORT,
+        dekto_core::ScrollTarget::End,
+        true,
+    )])?;
+    harness.step(50);
+    // The held drag moved the view in this frame, so the request moves it no further.
+    let offset = harness.offset(VIEWPORT);
+    assert!(close(offset, travelled(20.0, 50)), "{offset}");
+    Ok(())
+}
+
+#[test]
 fn clearing_the_selection_stops_autoscroll() -> TestResult {
     let content = lines();
     let mut harness = Harness::new(scrolled(&content))?;

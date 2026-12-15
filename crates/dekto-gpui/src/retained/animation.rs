@@ -101,7 +101,7 @@ impl Mix for Premultiplied {
 
 /// GPUI's easing curve for a protocol easing (crates/gpui/src/elements/animation.rs:
 /// `linear` 490, `quadratic` 495, `ease_in_out` 500, `ease_out_quint` 510).
-fn ease(easing: TransitionEasing, progress: f32) -> f32 {
+pub(super) fn ease(easing: TransitionEasing, progress: f32) -> f32 {
     match easing {
         TransitionEasing::Linear => gpui::linear(progress),
         TransitionEasing::EaseIn => gpui::quadratic(progress),
@@ -231,6 +231,8 @@ pub(super) struct Animations {
     dimmed: Option<(NodeId, f32)>,
     /// Overlay scroll indicators that are not hidden; empty at rest.
     indicators: super::indicator::Indicators,
+    /// Scroll requests of Views that wait or travel; empty at rest.
+    pub(super) motions: super::scroll_motion::Motions,
 }
 
 impl Animations {
@@ -265,6 +267,7 @@ impl Animations {
         self.running.remove(&id);
         self.transitions.remove(&id);
         self.indicators.remove(id);
+        self.motions.remove(id);
     }
 
     /// Follows the system scroller style: `true` hides scroll indicators at rest.
@@ -571,6 +574,7 @@ impl Animations {
         if self.running.is_empty()
             && self.transitions.is_empty()
             && self.indicators.is_empty()
+            && self.motions.is_idle()
             && !self.modals.values().any(|motion| motion.tween.is_some())
         {
             self.frame_time = None;
@@ -588,6 +592,16 @@ impl Animations {
         if self.frame_time.is_none() {
             self.begin_frame(cx);
         }
+    }
+
+    /// This frame's clock; `None` when nothing needed one as the frame began.
+    pub(super) fn frame_time(&self) -> Option<Instant> {
+        self.frame_time
+    }
+
+    /// Reduce Motion as this frame's clock was read.
+    pub(super) fn reduces_motion(&self) -> bool {
+        self.reduce_motion
     }
 
     /// Starts one recording of the frame; only the final one decides demand.
@@ -616,7 +630,7 @@ impl Animations {
     }
 
     pub(super) fn request_frame(&self, window: &Window, cx: &App) {
-        if self.painted && !cx.reduce_motion() {
+        if (self.painted || self.motions.is_travelling()) && !cx.reduce_motion() {
             window.request_animation_frame();
         }
     }

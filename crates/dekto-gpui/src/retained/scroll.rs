@@ -79,6 +79,12 @@ impl OrdinaryScroll {
         self.offset != before
     }
 
+    /// Puts the offset at `offset`, or the nearest reachable one, along each scrolling axis.
+    fn place(&mut self, offset: Axes) {
+        self.offset = offset;
+        self.clamp(self.max);
+    }
+
     /// Overlay bars along each scrolling axis whose content overflows `viewport`.
     pub(super) fn indicators(&self, viewport: Bounds<Pixels>) -> [Option<Bounds<Pixels>>; 2] {
         let width = f32::from(viewport.size.width);
@@ -104,6 +110,17 @@ impl OrdinaryScroll {
         });
         [vertical, horizontal]
     }
+}
+
+/// An ordinary container's position along the only axis it scrolls.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MainScroll {
+    /// `Vertical` or `Horizontal`.
+    pub(super) axis: Scroll,
+    /// Within `0..=max`.
+    pub(super) offset: f32,
+    /// The content extent beyond the viewport from the latest layout.
+    pub(super) max: f32,
 }
 
 /// Per-axis logical points, retaining list precision through nested wheel routing.
@@ -196,6 +213,36 @@ impl ScrollState {
             x: crate::style::number(offset.x),
             y: crate::style::number(offset.y),
         }
+    }
+
+    /// Position along the one axis; `None` for a list and for a container of two axes.
+    pub(super) fn main(&self) -> Option<MainScroll> {
+        let Self::Ordinary(OrdinaryScroll { axes, offset, max }) = *self else {
+            return None;
+        };
+        let (offset, max) = match axes {
+            Scroll::Vertical => (offset.y, max.y),
+            Scroll::Horizontal => (offset.x, max.x),
+            Scroll::None | Scroll::Both => return None,
+        };
+        Some(MainScroll {
+            axis: axes,
+            offset,
+            max,
+        })
+    }
+
+    /// Moves a container that has a `main` position to the nearest offset it can reach.
+    /// Not input: it leaves no wheel remainder.
+    pub(super) fn place_main(&mut self, offset: f32) {
+        let Self::Ordinary(state) = self else {
+            unreachable!("a list is placed by `place_logical`");
+        };
+        // The clamp zeroes the axis the container does not scroll.
+        state.place(Axes {
+            x: offset,
+            y: offset,
+        });
     }
 
     /// Clamps an ordinary container using its f32 layout extent.

@@ -52,6 +52,7 @@ mod pointer;
 mod popover;
 mod root_layers;
 mod scroll;
+mod scroll_motion;
 mod selection;
 mod sheet;
 mod slider;
@@ -102,6 +103,7 @@ use layout::{LayoutTree, TextLeaf};
 use nodes::{Content, Decoration, NodeState, Nodes, Slot, Ticket};
 pub(crate) use scroll::LogicalAxes;
 use scroll::{Axes, ScrollState};
+use scroll_motion::Mover;
 use std::collections::HashSet;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use table::TableCounters;
@@ -230,6 +232,9 @@ pub(crate) struct Counters {
     /// Root children examined to derive the root's layer paint order. Only a commit that
     /// re-reads the root's children while it has layers does this; a frame never does.
     pub(crate) layer_order_reads: u64,
+    /// Scroll requests of Views that layouts looked at while they waited or travelled, and
+    /// the nodes visited to tell whether those Views show.
+    pub(crate) scroll_requests: u64,
 }
 
 /// Which derived state a core node needs: fixed by its own kind and its parent's kind.
@@ -773,12 +778,19 @@ impl Renderer {
         self.commit_toolbars(tree, changes, &mut pending);
         self.finish(tree, pending, &changes.destroyed);
         self.commit_interaction(tree, changes);
-        self.settle_commit_focus(tree, &changes.focuses);
-        self.validate_focus(tree, changes);
+        self.settle_requests(tree, changes);
         self.refresh_combobox(tree, changes);
         if let Some(popup) = previous_popup {
             self.focus.order_combobox_blur(event_boundary, popup);
         }
+    }
+
+    /// Moves focus where the commit puts it, then records its scroll requests: the reveal
+    /// that focus asked for is older than they are.
+    fn settle_requests(&mut self, tree: &Tree, changes: &ChangeSet) {
+        self.settle_commit_focus(tree, &changes.focuses);
+        self.validate_focus(tree, changes);
+        self.record_scroll_requests(tree, changes);
     }
 
     /// Derives the core subtree at `id`, which another window's renderer held until the
@@ -1461,7 +1473,7 @@ impl Renderer {
         if !self.tables.is_empty() && self.tables.take_unresolved() {
             window.request_animation_frame();
         }
-        self.clamp_scrollers(scale, window.text_system());
+        self.settle_scrollers(tree, scale, window.text_system());
         // Focus overlays can resize the target; reveal its newly laid-out border box.
         if let Some(target) = self.focus.reveal {
             if let Some(slot) = self.nodes.slot(target) {
@@ -1473,7 +1485,7 @@ impl Renderer {
                     // Their windows were computed for the old offsets; rows that the reveal
                     // brought into view must be laid out in this frame, not the next.
                     self.layout_list_set(tree, moved, scale, window);
-                    self.clamp_scrollers(scale, window.text_system());
+                    self.settle_scrollers(tree, scale, window.text_system());
                 }
             } else if self.focus_unreachable(tree, target) {
                 // A capped or zero-sized viewport (including precision collapse) can
@@ -1487,10 +1499,11 @@ impl Renderer {
                 unreachable!("fixed windows realize a reachable, revealable target");
             }
         }
+        self.animation.motions.settle_reveal(self.focus.reveal);
         let moved = self.reveal_input_caret(tree, window.text_system(), scale);
         if !moved.is_empty() {
             self.layout_list_set(tree, moved, scale, window);
-            self.clamp_scrollers(scale, window.text_system());
+            self.settle_scrollers(tree, scale, window.text_system());
         }
         let measurement = &mut self.lists.measurement;
         if measurement.pending && measurement.continuation != Some(measurement.frame) {
@@ -1724,13 +1737,10 @@ impl Renderer {
                 continue;
             };
             let input = remaining;
-            let consumed = state.consume(&mut remaining);
-            moved |= consumed;
-            let id = self.nodes.get(slot).id;
-            if consumed {
-                self.animation.indicator_scrolled(id);
-            }
-            self.windowed_scrolled(id, input);
+            let before = state.logical_offset();
+            state.consume(&mut remaining);
+            moved |= self.scrolled(slot, before, Mover::Native);
+            self.windowed_scrolled(self.nodes.get(slot).id, input);
         }
         self.a11y_dirty |= moved;
         if moved {

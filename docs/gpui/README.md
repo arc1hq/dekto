@@ -22,6 +22,7 @@ This directory is the reference for that crate:
 | Topic                                                                         | File                                                  |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------- |
 | Lists: windowing, placement, programmatic scrolling                           | [list.md](components/list.md)                         |
+| ScrollView: scroll requests and their animation                               | [scroll-view.md](components/scroll-view.md)           |
 | Sticky section headers                                                        | [sticky.md](components/sticky.md)                     |
 | List selection (pointer, keys, paint, accessibility)                          | [list-selection.md](components/list-selection.md)     |
 | Overlay scroll indicators                                                     | [scroll-indicator.md](components/scroll-indicator.md) |
