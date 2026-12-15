@@ -1,7 +1,7 @@
 //! A selectable list answers keys and presses in the window a commit moves it to.
 use super::*;
 use dekto_core::{
-    Color, Combobox, Layer, NonNegative, OutlineRow, PopoverAlign, PopoverAnchor,
+    Color, Combobox, DisclosureAction, Layer, NonNegative, OutlineRow, PopoverAlign, PopoverAnchor,
     PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, SelectionConfig,
     SelectionHighlight, SelectionMode, TextInputProps,
 };
@@ -69,6 +69,17 @@ fn assert_cursor(window: &mut TestWindow, cursor: u32) {
     assert_eq!(selected, Some(cursor));
 }
 
+/// What the rows of an outline asked for since the last call: the row and the action.
+fn disclosures(window: &mut TestWindow) -> Vec<(u32, DisclosureAction)> {
+    let events = window.take_events().into_iter();
+    events
+        .filter_map(|event| match event.kind {
+            EventKind::Disclosure(asked) => Some((asked.index(), asked.action)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn a_selectable_list_takes_keys_in_another_window() {
     let mut main = TestWindow::committed(selectable_list()).expect("accepted");
@@ -83,14 +94,7 @@ fn a_selectable_list_takes_keys_in_another_window() {
     assert_cursor(&mut beside, 2);
     beside.take_events();
     beside.key("right");
-    let asked = beside
-        .take_events()
-        .into_iter()
-        .find_map(|event| match event.kind {
-            EventKind::Disclosure(asked) => Some(asked.index()),
-            _ => None,
-        });
-    assert_eq!(asked, Some(2));
+    assert_eq!(disclosures(&mut beside), [(2, DisclosureAction::Right)]);
     // And back, with rows its first window never counted.
     let mut ops = move_to(WINDOW, 0, OUTER).to_vec();
     ops.push(rows(OUTER, 2, 3, 10, 4));
@@ -99,6 +103,21 @@ fn a_selectable_list_takes_keys_in_another_window() {
     main.click((60.0, 50.0));
     main.key("down");
     assert_cursor(&mut main, 3);
+}
+
+#[test]
+fn an_outline_row_keeps_its_declaration_in_another_window() {
+    let mut main = TestWindow::committed(selectable_list()).expect("accepted");
+    main.commit(move_to(0, WINDOW, OUTER).to_vec())
+        .expect("accepted");
+    let mut beside = main.beside(WINDOW);
+    beside.activate();
+    beside.click((60.0, 50.0));
+    beside.take_events();
+    beside.key("left");
+    assert_eq!(disclosures(&mut beside), [], "a collapsed row at the top");
+    beside.click((10.0, 50.0));
+    assert_eq!(disclosures(&mut beside), [(2, DisclosureAction::Expand)]);
 }
 
 #[test]
