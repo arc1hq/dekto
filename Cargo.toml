@@ -45,6 +45,9 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-pr
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 # dekto-net inflates gzip responses under its body cap; the exact flate2 png and usvg already lock.
 flate2 = "=1.1.11"
+# The operating system's random bytes for dekto-js's `crypto` global; the exact getrandom the
+# tree already locks. No feature: it is called for one buffer at a time.
+getrandom = { version = "=0.4.3", default-features = false }
 # WHATWG URL parsing: dekto-js's URL and URLSearchParams globals and dekto-net's request
 # policy and redirects; the exact url GPUI already locks.
 url = "=2.5.8"

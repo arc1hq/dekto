@@ -1511,6 +1511,19 @@ a browser from a server with `typeof window` takes its server path. TanStack Que
 and then uses its server defaults for retries and for how long unused data is kept: set
 `retry` and `gcTime` in the `QueryClient`'s `defaultOptions`.
 
+## Secure random values
+
+```ts
+const id = crypto.randomUUID();
+const key = crypto.getRandomValues(new Uint8Array(32));
+```
+
+`crypto` is a global (needs host interface 10), as in a browser, with these two functions.
+The bytes come from the operating system. `getRandomValues` fills an integer typed array of at
+most 65,536 bytes. There is no `crypto.subtle`, so there are no hashes, signatures or
+encryption. The exact behaviour is in
+[host.md](host.md#globals-that-load-on-first-use-host-interface-10).
+
 ## Concurrency, rates and errors
 
 Call services from handlers or effects, never during render; a `Storage` read is the

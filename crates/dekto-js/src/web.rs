@@ -1,6 +1,6 @@
 //! Native helpers behind the web globals: WHATWG URL parsing and setters, form-urlencoding
-//! for `URLSearchParams`, and UTF-8 encoding and decoding for `TextEncoder` and
-//! `TextDecoder`.
+//! for `URLSearchParams`, UTF-8 encoding and decoding for `TextEncoder` and `TextDecoder`,
+//! and the operating system's random bytes for `crypto` ([`random`]).
 //!
 //! The prelude that defines those globals receives the helpers from [`install`] as a
 //! closure argument, so they are never on `globalThis` or `__dekto`. They still trust
@@ -13,6 +13,7 @@
 pub(crate) mod bytes;
 mod form;
 pub(crate) mod load;
+pub(crate) mod random;
 pub(crate) mod text;
 mod url;
 
@@ -48,6 +49,9 @@ pub(crate) enum WebError {
     /// An argument that must be a boolean is not one.
     #[error("expected a boolean")]
     NotABoolean,
+    /// An argument that must be a whole number from 0 is not one.
+    #[error("expected a whole number from 0")]
+    NotALength,
     /// The URL or its base does not parse, or an `href` setter's value does not.
     #[error("Invalid URL")]
     InvalidUrl,

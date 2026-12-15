@@ -120,7 +120,7 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "environmentRoots", MAX_ENVIRONMENT_ROOTS)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
-        let web = web_globals(&ctx, state, &options.http)?;
+        let web = web_globals(&ctx, state, &options.http, random_source(&options))?;
         let mut eval = rquickjs::context::EvalOptions::default();
         eval.filename = Some(options.name);
         eval.strict = false;
@@ -150,6 +150,18 @@ fn microtask_function<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
     })
 }
 
+/// Where `crypto` gets its bytes: the operating system. Outside tests there is no way to
+/// name another source.
+#[cfg(not(test))]
+fn random_source(_options: &Options) -> crate::web::random::Source {
+    crate::web::random::system
+}
+
+#[cfg(test)]
+fn random_source(options: &Options) -> crate::web::random::Source {
+    options.random
+}
+
 /// What the web globals' native functions hold weakly, kept for the session.
 struct WebKeys {
     keys: Rc<crate::web::Keys>,
@@ -159,11 +171,12 @@ struct WebKeys {
 /// Evaluates `web.js` with the native web helpers and fetch's request primitive, after
 /// `host.js` (its timers and `performance.now`) and before the bundle. The helpers, `send`
 /// and `cancel` stay in the prelude's closure: they are never on `globalThis` or `__dekto`.
-/// The globals that load on first use follow it.
+/// The globals that load on first use follow it; `random` is where `crypto` gets its bytes.
 fn web_globals(
     ctx: &Ctx<'_>,
     state: &Rc<Session>,
     http: &crate::NativeHttp,
+    random: crate::web::random::Source,
 ) -> rquickjs::Result<WebKeys> {
     let helpers = crate::web::install(ctx)?;
     let request = crate::session::http_calls::functions(ctx, state, http)?;
@@ -171,7 +184,7 @@ fn web_globals(
     expose_http(ctx, http, &request)?;
     let prelude = crate::web::load::evaluate(ctx, "dekto:web", include_str!("web.js"))?;
     prelude.call::<_, ()>((helpers.object, request.send, request.cancel))?;
-    crate::web::load::install(ctx)?;
+    crate::web::load::install(ctx, random)?;
     Ok(WebKeys {
         keys: helpers.keys,
         http_keys: request.keys,

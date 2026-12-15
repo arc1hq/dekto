@@ -1,7 +1,8 @@
-(streams, transforms) => {
-  // Globals whose file loads when a bundle first reads one of them. Each argument is
-  // native's loader of one file (load.rs), which compiles it and returns its function;
-  // the loaders stay in this closure. A file loads after the bundle has run, so it may
+(streams, transforms, random, randomBytes) => {
+  // Globals whose file loads when a bundle first reads one of them. The first three
+  // arguments are native's loaders of one file each (load.rs), which compile it and return
+  // its function, and `randomBytes` is the native helper of the third (random.rs); they
+  // all stay in this closure. A file loads after the bundle has run, so it may
   // use nothing but syntax and these built-ins, captured here before the bundle runs: a
   // bundle that patches a prototype or replaces a global cannot change how it works.
   const define = Object.defineProperty,
@@ -9,6 +10,7 @@
     descriptor = Object.getOwnPropertyDescriptor,
     global = globalThis;
   const getter = (type, key) => descriptor(type.prototype, key).get;
+  const TypedArray = Object.getPrototypeOf(Uint8Array);
   const builtins = {
     __proto__: null,
     define,
@@ -39,14 +41,22 @@
     encode: TextEncoder.prototype.encode,
     TextDecoderType: TextDecoder,
     decode: TextDecoder.prototype.decode,
+    DOMExceptionType: DOMException,
+    Uint8ArrayType: Uint8Array,
+    arrayTypeOf: getter(TypedArray, Symbol.toStringTag),
+    bufferOf: getter(TypedArray, "buffer"),
+    offsetOf: getter(TypedArray, "byteOffset"),
+    bytesOf: getter(TypedArray, "byteLength"),
+    setBytes: TypedArray.prototype.set,
   };
 
   // Runs a file when it is first needed and keeps what it returns: `globals`, by name, and
-  // `internals`, which the file that `needs` this one builds on and no bundle can reach. A
-  // run that throws keeps nothing, so the next one tries again.
-  const once = (load, needs) => {
+  // `internals`, which another file may build on and no bundle can reach. `given` returns
+  // what this file needs besides the built-ins. A run that throws keeps nothing, so the
+  // next one tries again.
+  const once = (load, given) => {
     let file;
-    return () => (file ??= load()(builtins, needs?.().internals));
+    return () => (file ??= load()(builtins, given?.()));
   };
 
   // Makes each of `names` an accessor that the first read of any of them replaces, all at
@@ -102,7 +112,8 @@
     "ReadableStreamDefaultReader",
     "ReadableStreamDefaultController",
   ]);
-  lazily(once(transforms, readable), [
+  const readableInternals = () => readable().internals;
+  lazily(once(transforms, readableInternals), [
     "WritableStream",
     "WritableStreamDefaultWriter",
     "WritableStreamDefaultController",
@@ -113,4 +124,8 @@
     "CountQueuingStrategy",
     "ByteLengthQueuingStrategy",
   ]);
+  lazily(
+    once(random, () => randomBytes),
+    ["crypto", "Crypto"],
+  );
 };

@@ -22,8 +22,9 @@ inherited prototype setters cannot intercept their construction.
   the bundle runs ([Web globals](#web-globals-host-interface-7)).
 - Host interface 10 adds the stream globals: `ReadableStream`, `WritableStream`,
   `TransformStream`, their reader, writer and controllers, `TextDecoderStream`,
-  `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. They load on
-  their first use ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
+  `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. It also adds
+  `crypto` and `Crypto`. All of them load on their first use
+  ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -1265,6 +1266,7 @@ nor the end of stdin.
 | `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamDefaultController`                                                                                                             | The Streams standard's, without byte streams. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                     |
 | `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | The Streams standard's. Loaded on first use.                                                                                                                                                    |
 | `TextDecoderStream`, `TextEncoderStream`                                                                                                                                                       | The Encoding standard's, UTF-8 only like `TextDecoder`. Loaded on first use.                                                                                                                    |
+| `crypto`, `Crypto`                                                                                                                                                                             | `getRandomValues` and `randomUUID` only, from the operating system's random source; there is no `subtle`. Loaded on first use.                                                                  |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 
@@ -1527,11 +1529,12 @@ of these globals as a configurable, non-enumerable accessor;
   through its own `constructor`.
 - **A load that fails** (out of heap or stack) throws the engine's error out of the read and
   changes nothing. The next read tries again.
-- **Two files.** `streams.js` holds the three `ReadableStream` globals and `transforms.js` the
-  other nine. Reading one of the nine runs both files, but turns only the nine into plain
-  properties.
-- **Cost.** A session that uses none of them keeps about 9 KB of heap for them. `streams.js`
-  keeps about 86 KB more, and `transforms.js` about 106 KB on top of that.
+- **Three files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
+  other nine of the streams and `random.js` the two of `crypto`. Reading one of the nine runs
+  `streams.js` too, but turns only the nine into plain properties.
+- **Cost.** A session that uses none of them keeps about 11 KB of heap for them. `streams.js`
+  keeps about 86 KB more, and `transforms.js` about 106 KB on top of that; `random.js` keeps about
+  8 KB.
 - **Streams.** `ReadableStream` has `start`, `pull`, `cancel`, a queuing strategy, `getReader`,
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a
@@ -1543,6 +1546,14 @@ of these globals as a configurable, non-enumerable accessor;
 - **Text.** `TextDecoderStream` takes `fatal` and `ignoreBOM`. A character cut over chunks is
   decoded whole, and one that is unfinished at the end becomes U+FFFD, or an error when `fatal`.
   `TextEncoderStream` joins a surrogate pair cut over two chunks.
+- **`crypto`.** `getRandomValues(array)` fills an integer typed array, `BigInt64Array` and
+  `BigUint64Array` included, and returns it. It writes the bytes the array covers now, so an
+  empty or detached one is returned as it is. Anything else throws a `DOMException` named
+  `TypeMismatchError`, and an array of more than 65,536 bytes one named `QuotaExceededError`.
+  `randomUUID()` returns a version 4 UUID in lower case. The operating system is the only
+  source (`crates/dekto-js/src/web/random.rs`): when it fails, both throw a `DOMException`
+  named `OperationError`. A call that throws leaves the array as it was. `new Crypto()` throws
+  a `TypeError`.
 
 ## Tasks and ordering
 

@@ -182,6 +182,7 @@ fn every_post_and_retire_is_stopped_after_a_latch() -> Result<(), Box<dyn std::e
         files: crate::NativeFiles::default(),
         storage: crate::Options::memory_storage(),
         refresh: false,
+        random: crate::web::random::system,
     };
     let handle = spawn(options, move |output| {
         let pause = matches!(&output, Output::Console { text, .. } if text == "blocked");

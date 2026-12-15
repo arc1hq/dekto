@@ -17,7 +17,17 @@ const HELPERS: &str = r"
 /// Runs `body` as a bundle on the virtual clock until it idles, and returns each value it
 /// logged. An uncaught exception fails the test.
 pub(super) fn logged(body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
-    let outputs = manual(&format!("{HELPERS}\n{body}"), vec![])?;
+    read(options(&bundle(body)))
+}
+
+/// `body` after [`HELPERS`], the bundle [`logged`] runs.
+pub(super) fn bundle(body: &str) -> String {
+    format!("{HELPERS}\n{body}")
+}
+
+/// [`logged`] for `options` whose source is a [`bundle`].
+pub(super) fn read(options: Options) -> Result<Vec<Json>, Box<dyn StdError>> {
+    let (outputs, _) = manual_options(options, vec![])?;
     if let Some(exception) = outputs
         .iter()
         .find(|output| matches!(output, Output::Exception { .. }))
@@ -271,7 +281,7 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             for (const key of Reflect.ownKeys(value)) {
                 const name = String(key);
                 if (['parseUrl', 'setUrl', 'formParse', 'formSerialize', 'utf8Encode',
-                    'utf8Decode', 'web', 'streams', 'transforms', 'builtins', 'internals', 'microtask',
+                    'utf8Decode', 'web', 'streams', 'transforms', 'randomBytes', 'builtins', 'internals', 'microtask',
                     'PromiseType', 'requests', 'writes', 'aborter', 'finished'].includes(name))
                     found.push(`${path}.${name}`);
                 const property = Object.getOwnPropertyDescriptor(value, key);
@@ -298,7 +308,7 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             chunks: new ReadableStream().values(), branches: new ReadableStream().tee(),
             writable, writing, writer: writable.getWriter(), transform, transforming,
             encoding: new TextEncoderStream(), decoding: new TextDecoderStream(),
-            counting: new CountQueuingStrategy({ highWaterMark: 1 }) };
+            counting: new CountQueuingStrategy({ highWaterMark: 1 }), crypto };
         visit(samples, 'samples', 0);
         log(found);
         ",

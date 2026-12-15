@@ -21,6 +21,7 @@ fn options(source: &str) -> Options {
         files: crate::NativeFiles::default(),
         storage: Options::memory_storage(),
         refresh: false,
+        random: crate::web::random::system,
     }
 }
 
@@ -474,6 +475,7 @@ mod updates;
 mod watchdog;
 mod web_fetch;
 mod web_globals;
+mod web_random;
 mod web_streams;
 mod web_text;
 mod web_transforms;

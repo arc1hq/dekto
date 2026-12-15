@@ -1096,6 +1096,7 @@ dependencies = [
  "dekto-core",
  "dekto-module",
  "dekto-storage",
+ "getrandom 0.4.3",
  "rquickjs",
  "thiserror 2.0.21",
  "url",
