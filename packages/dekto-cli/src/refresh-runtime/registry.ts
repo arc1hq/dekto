@@ -14,6 +14,7 @@ import type {
   Outcome,
   Registry,
 } from "./contract.js";
+import { type Effects, trackEffects } from "./effects.js";
 
 // The modules of a development bundle, inside the running engine. A later script runs the
 // changed ones again and React's refresh runtime swaps their components in place
@@ -38,6 +39,8 @@ interface Instance {
   readonly module: { exports: unknown };
   /** The components its code named, in order. */
   readonly components: { readonly type: unknown; readonly name: string }[];
+  /** What its code started as it ran, which ends with it. */
+  readonly effects: Effects;
 }
 
 /** An instance and the key of its module. */
@@ -85,6 +88,7 @@ export function createRegistry(): Registry {
   let script: Script | null = null;
   /** The module whose top level is running. */
   let current: Instance | null = null;
+  const followDekto = trackEffects(() => current?.effects);
 
   /** The exports of `key` in `build`, whose code runs now if it has not yet. */
   function load(build: Build, key: string): unknown {
@@ -100,6 +104,7 @@ export function createRegistry(): Registry {
       source,
       module: { exports: {} },
       components: [],
+      effects: new Set(),
     };
     // Before the code runs: modules that require each other see what is there so far.
     build.instances.set(key, instance);
@@ -122,12 +127,16 @@ export function createRegistry(): Registry {
           const running = draft ?? live;
           if (running === null)
             throw new Error("Fast Refresh: the app did not start");
-          return load(running, target);
+          const exports = load(running, target);
+          // Nothing can have a facade of Dekto before it required one.
+          if (specifier === "dekto") followDekto(exports);
+          return exports;
         },
       );
     } catch (error) {
       // As in a bundle, whoever requires it next runs it again.
       build.instances.delete(key);
+      stop([instance]);
       throw error;
     } finally {
       current = outer;
@@ -256,7 +265,11 @@ export function createRegistry(): Registry {
       if (ready === null) throw new Error("Fast Refresh: no script to run");
       const next = draftOf(ready);
       draft = next;
-      let outcome: Outcome;
+      // A module of the draft starts its timers and listeners beside those of the live
+      // module it replaces, which must keep them for as long as the draft can be dropped.
+      // Nothing can fire meanwhile: from here to the end all is one synchronous call, and
+      // the engine runs timers, events and promise callbacks after the script.
+      let outcome: Outcome | null = null;
       try {
         if (live === null) {
           load(next, next.entry);
@@ -264,16 +277,32 @@ export function createRegistry(): Registry {
         } else outcome = refresh(live, next);
       } finally {
         draft = null;
+        // One that threw stopped its own effects.
+        if (outcome === null || "reload" in outcome)
+          stop(next.ran.map(([, instance]) => instance));
       }
       if (!("reload" in outcome)) {
+        // Also the first run of a module that had to run twice for this draft.
+        const ran = [...(live?.instances ?? []), ...next.ran];
+        stop(
+          ran.flatMap(([key, instance]) =>
+            next.instances.get(key) === instance ? [] : [instance],
+          ),
+        );
         if (live === null) original = new Map(next.definitions);
         live = next;
         adopt(next, next.ran);
+        // After the old effects ended: what React runs now can start some of its own.
         performReactRefresh();
       }
       return JSON.stringify(outcome);
     },
   };
+}
+
+/** Ends what modules that no build has any more started as they ran. */
+function stop(instances: readonly Instance[]): void {
+  for (const { effects } of instances) for (const end of effects) end();
 }
 
 /**

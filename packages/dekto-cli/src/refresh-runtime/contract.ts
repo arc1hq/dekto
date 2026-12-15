@@ -73,7 +73,9 @@ export interface Registry {
    *
    * All of the script counts or none: if it is incomplete or is for another full script, or
    * if a module throws, this throws and every module, and React, stay with the code they had.
-   * What a module did to the world outside before that, a call of `render` included, is done.
+   * What a module did to the world outside before that, a call of `render` included, is done,
+   * but for the timers it started and the listeners it gave Dekto's facades: those end with
+   * the module, be it dropped with its script, replaced or left out by a later one.
    */
   run(): string;
 }

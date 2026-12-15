@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 import { runInContext } from "node:vm";
 import { build } from "esbuild";
 import { transformSync } from "oxc-transform";
+import type { NotificationsMember, ServiceHost } from "../../dekto/src/host.js";
 import type { Batch } from "../../dekto/src/protocol.js";
 import { createRealm, type Realm } from "../../dekto/src/realm.test-helper.js";
+import type { UpdateStatus } from "../../dekto/src/updates.js";
 import { buildRefreshRuntime } from "../build.js";
 import { bundleOptions } from "./bundler.js";
 import { type CompiledModule, RefreshCompiler } from "./refresh-compile.js";
@@ -55,6 +57,12 @@ interface AppBuild {
   readonly modules: ReadonlyMap<string, CompiledModule>;
 }
 
+/** How the realm of an app differs. */
+export interface AppOptions {
+  /** Holds timers with a delay until `realm.fire`. Else they run like any other task. */
+  readonly delayedTimers?: boolean;
+}
+
 /**
  * A small app on Dekto's real renderer, React and React's refresh runtime, in one realm that
  * runs on from save to save. Its modules are compiled as `dekto dev` compiles them.
@@ -67,13 +75,18 @@ export class RefreshApp {
   readonly realm: Realm;
   /** Set by the app's code. */
   readonly handlers: Record<string, () => void> = {};
+  /** Delivers one event to each of Dekto's facades that can have listeners. */
+  readonly #announcements: (() => void)[] = [];
   #logged: unknown[] = [];
   #taken = 0;
   readonly #compiler: RefreshCompiler;
   /** The hash each module had in the full script. */
   readonly #base = new Map<string, string>();
 
-  private constructor(directory: string) {
+  private constructor(
+    directory: string,
+    { delayedTimers = false }: AppOptions,
+  ) {
     this.directory = directory;
     this.#compiler = new RefreshCompiler({
       app: directory,
@@ -85,6 +98,8 @@ export class RefreshApp {
       // that is how react-refresh tells a component from an old-style class.
       intrinsics: "own",
       environmentService: true,
+      delayedTimers,
+      services: () => this.#services(),
       globals: {
         handlers: this.handlers,
         // A copy, since the realm's own arrays and objects equal none of this one.
@@ -99,8 +114,11 @@ export class RefreshApp {
    * Builds the app and loads it whole, as the first build of `dekto dev` does. What that
    * logged and drew is dropped.
    */
-  static async start(files: AppFiles): Promise<RefreshApp> {
-    const { app, script } = await RefreshApp.#load(files);
+  static async start(
+    files: AppFiles,
+    options: AppOptions = {},
+  ): Promise<RefreshApp> {
+    const { app, script } = await RefreshApp.#load(files, options);
     app.evaluate(script);
     await app.settle();
     app.takeLog();
@@ -108,13 +126,25 @@ export class RefreshApp {
     return app;
   }
 
-  /** The script that loads the app whole, for another engine to run. */
-  static async fullScript(files: AppFiles): Promise<string> {
-    return (await RefreshApp.#load(files)).script;
+  /**
+   * The script that loads the app whole and then that of each save of `edits`, for another
+   * engine to run.
+   */
+  static async scripts(
+    files: AppFiles,
+    ...edits: readonly AppFiles[]
+  ): Promise<readonly [string, ...string[]]> {
+    const { app, script } = await RefreshApp.#load(files);
+    const later: string[] = [];
+    for (const edit of edits) {
+      app.write(edit);
+      later.push(await app.script());
+    }
+    return [script, ...later];
   }
 
-  static async #load(files: AppFiles) {
-    const app = new RefreshApp(realpathSync(temporaryDirectory()));
+  static async #load(files: AppFiles, options: AppOptions = {}) {
+    const app = new RefreshApp(realpathSync(temporaryDirectory()), options);
     // Like every example, a `"type": "module"` package.
     app.write({
       "package.json": '{"type":"module"}',
@@ -165,6 +195,47 @@ export class RefreshApp {
     handler();
     await this.settle();
     return this.#takeBatches();
+  }
+
+  /**
+   * Gives each facade that can have listeners one event, as native would: another colour
+   * scheme and window width, an update status, a click on a notification and the event
+   * `changed` of the native module `files`. Runs the tasks that were waiting, too.
+   */
+  announce(): void {
+    const { color_scheme, window } = this.realm.host.getEnvironment();
+    this.realm.publish({
+      color_scheme: color_scheme === "dark" ? "light" : "dark",
+      window: { ...window, width: window.width + 1 },
+    });
+    for (const deliver of this.#announcements) deliver();
+    this.realm.drain();
+  }
+
+  #services(): Partial<ServiceHost> {
+    const status: UpdateStatus = {
+      running: { kind: "embedded", sequence: 0, trial: false },
+      pending: null,
+      check: "none",
+    };
+    return {
+      getUpdates: () => status,
+      listenUpdates: (listener) => {
+        this.#announcements.push(() => listener(status));
+      },
+      // Only its `listen` is asked for, whose answer nothing reads.
+      notifications: (() =>
+        Promise.resolve()) as unknown as NotificationsMember,
+      listenNotifications: (listener) => {
+        this.#announcements.push(() => listener({ id: "1", data: null }));
+      },
+      modules: [{ name: "files", version: 1, functions: [] }],
+      listenModules: (listener) => {
+        this.#announcements.push(() =>
+          listener({ module: "files", event: "changed", value: null }),
+        );
+      },
+    };
   }
 
   /**

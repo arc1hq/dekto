@@ -120,7 +120,10 @@ test("Node does what the standard asks of each loop", async () => {
 test.skipIf(missing).each([
   ["a production bundle", () => bundled(APP, true)],
   ["a development bundle", () => bundled(APP, false)],
-  ["the modules of Fast Refresh", () => RefreshApp.fullScript(APP)],
+  [
+    "the modules of Fast Refresh",
+    async () => (await RefreshApp.scripts(APP))[0],
+  ],
 ])(
   "the real engine runs the loops of %s as the standard asks",
   async (_, make) => {
