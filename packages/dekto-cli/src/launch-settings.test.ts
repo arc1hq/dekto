@@ -64,6 +64,27 @@ test("the fixed config with a minimum size writes the shared fixture byte for by
   ).toEqual(SHARED_MINIMUM);
 });
 
+/** The menu-bar-only app's file both suites read, as the shared fixture above. */
+const SHARED_MENU_BAR = readFileSync(
+  new URL("../../../fixtures/packaging/launch-menu-bar.json", import.meta.url),
+);
+
+test("the fixed config of a menu-bar-only app writes the shared fixture byte for byte", () => {
+  expect(
+    launchSettingsBytes(
+      { app: "com.example.notes", name: "Notes", menuBarApp: true },
+      { title: "Notes" },
+      { key: KEY },
+    ),
+  ).toEqual(SHARED_MENU_BAR);
+});
+
+test("menuBarApp is written only when it is true, so an older runner reads any other app's file", () => {
+  expect(launchSettingsBytes({ ...NOTES, menuBarApp: false }, {})).toEqual(
+    launchSettingsBytes(NOTES, {}),
+  );
+});
+
 test("a minimum is written on its own axis only, after the original members", () => {
   expect(launchSettingsBytes(NOTES, { minHeight: 200 }).toString()).toBe(
     '{\n  "format": 1,\n  "app": "com.example.notes",\n  "name": "Caf\u00e9 Notes",\n  "window": {\n    "minHeight": 200\n  }\n}\n',

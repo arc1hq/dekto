@@ -36,7 +36,9 @@ Options
   --help                print this text
 
 Defaults for entry, title, width, height, minWidth, minHeight and titlebar
-come from the "dekto" object in the app's package.json.
+come from the "dekto" object in the app's package.json. An app whose
+"dekto".menuBarApp is true runs from the menu bar only, as it does once
+packaged; there is no option for it.
 
 Keys while it runs: r reloads, q quits (Ctrl-C too).`;
 
@@ -111,6 +113,8 @@ Options
 The app's name comes from "dekto".name in the app's package.json, else
 "dekto".title; its id from "dekto".app, its version from "version" and
 its icon, if any, from "dekto".icon (a .png or .icns file in the app).
+With "dekto".menuBarApp true it runs from the menu bar only, with no Dock
+icon; no update changes that.
 With "dekto".updates (its key and an optional source) the app updates
 over the air, and --embed names the package it starts with; packaging
 never needs the private key.

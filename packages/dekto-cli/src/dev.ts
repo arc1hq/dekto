@@ -17,6 +17,7 @@ import {
   moduleTypesLine,
   moduleTypesPath,
 } from "./module-types-file.js";
+import { askVersions, checkMenuBarApp, runProgram } from "./package.js";
 import { startRunner } from "./runner-process.js";
 import { screenData } from "./screen-data.js";
 import {
@@ -40,15 +41,23 @@ const END_SIGNALS: readonly EndSignal[] = ["SIGINT", "SIGTERM", "SIGHUP"];
  * Runs the app until its window closes or the command is ended, and resolves to the exit
  * code. By then everything it started is stopped and every bundle it wrote is removed.
  * With `"dekto".native`, the app's module types are written first
- * ({@link moduleTypesOnStart}); a refusal there throws before anything else is done. On
- * macOS, an app with an id runs the runner through its dev app ({@link devApp}), which
- * stays for the next run.
+ * ({@link moduleTypesOnStart}); a refusal there throws before anything else is done. With
+ * `"dekto".menuBarApp`, the runner is asked whether it knows the mode and refused when it
+ * does not: one from before it would answer the flag with its usage alone. On macOS, an
+ * app with an id runs the runner through its dev app ({@link devApp}), which stays for the
+ * next run.
  */
 export async function dev(
   settings: DevSettings,
   runnerPath: string,
   dekto: DektoPackage | null,
 ): Promise<number> {
+  if (settings.menuBarApp === true)
+    checkMenuBarApp(
+      "is passed to the runner as --menu-bar-app",
+      askVersions(runProgram, runnerPath),
+      runnerPath,
+    );
   const newerModules =
     settings.native === undefined
       ? []
@@ -162,6 +171,7 @@ export async function dev(
     appId: settings.appId,
     name: settings.name,
     title: settings.title,
+    menuBarApp: settings.menuBarApp === true,
     runner: runnerPath,
     platform: process.platform,
   });

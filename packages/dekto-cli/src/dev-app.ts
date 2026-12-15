@@ -41,6 +41,8 @@ export interface DevAppRequest {
   readonly name: string | undefined;
   /** The window title, the name when `"dekto".name` is not set, as `dekto package` has it. */
   readonly title: string | undefined;
+  /** `"dekto".menuBarApp`; the dev app then states it as the packaged app does. */
+  readonly menuBarApp: boolean;
   /** Absolute path of the runner `dekto dev` resolved. */
   readonly runner: string;
   readonly platform: NodeJS.Platform;
@@ -63,13 +65,13 @@ class NotOurs extends Error {
  * The executable to start the runner by. On macOS, for an app with an id, that is
  * `<app>/node_modules/.cache/dekto/dev-app.noindex/<Name> Dev.app/Contents/MacOS/dekto-runner`,
  * a symbolic link to `runner`, beside an Info.plist with `CFBundleIdentifier`
- * `<app id>.dev` and `CFBundleName` `<Name> Dev`. `<Name>` is `"dekto".name`, else the
- * window title, else the app id: the first that makes a name by the app name rule. The
- * dev app is made when missing, used as it is when current, and made again when its
- * Info.plist or its link differs. Nothing that is not exactly what this function makes is
- * followed, read beyond its size or replaced. Elsewhere, without an id, or when the dev
- * app cannot be made or is not one dekto made, it is `runner`, the last two with a
- * warning that says why.
+ * `<app id>.dev`, `CFBundleName` `<Name> Dev` and, for a menu-bar-only app, `LSUIElement`.
+ * `<Name>` is `"dekto".name`, else the window title, else the app id: the first that makes
+ * a name by the app name rule. The dev app is made when missing, used as it is when
+ * current, and made again when its Info.plist or its link differs. Nothing that is not
+ * exactly what this function makes is followed, read beyond its size or replaced.
+ * Elsewhere, without an id, or when the dev app cannot be made or is not one dekto made,
+ * it is `runner`, the last two with a warning that says why.
  */
 export function devApp(request: DevAppRequest): DevAppLaunch {
   const { app, appId, runner } = request;
@@ -102,6 +104,7 @@ export function devApp(request: DevAppRequest): DevAppLaunch {
     executable: DEV_APP_EXECUTABLE,
     version: DEV_APP_VERSION,
     build: DEV_APP_VERSION,
+    menuBarApp: request.menuBarApp,
   });
   try {
     stage(root, bundle, plist, runner);

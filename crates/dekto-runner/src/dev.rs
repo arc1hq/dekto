@@ -87,6 +87,7 @@ pub(crate) fn version(json: bool, modules: &ModuleVersions) -> Result<String, Er
             versions,
             launch: LaunchKeys {
                 window: &crate::args::LAUNCH_WINDOW_KEYS,
+                menu_bar_app: true,
             },
         })?)
     } else {
@@ -102,11 +103,15 @@ struct VersionReport {
     launch: LaunchKeys,
 }
 
-/// The `launch.json` keys this runner reads, by object, so `dekto package` never writes
-/// one the runner would refuse at start.
+/// The `launch.json` keys this runner reads, so `dekto package` never writes one the runner
+/// would refuse at start: `window`'s by name, then `menuBarApp`, which a runner from before
+/// the key does not state. That runner knows no `--menu-bar-app` either, so `dekto dev`
+/// asks for the same member.
 #[derive(serde::Serialize)]
 struct LaunchKeys {
     window: &'static [&'static str],
+    #[serde(rename = "menuBarApp")]
+    menu_bar_app: bool,
 }
 
 /// The process's stdout, which nothing else in the process writes to from here on: what

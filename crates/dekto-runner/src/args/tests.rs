@@ -80,6 +80,29 @@ fn dev_takes_the_window_s_flags_and_no_others() -> Result<(), UsageError> {
 }
 
 #[test]
+fn the_menu_bar_flag_is_taken_by_every_run_and_is_off_without_it() -> Result<(), UsageError> {
+    for arguments in [vec!["app.js"], vec!["--dev"]] {
+        assert!(!window(&arguments)?.menu_bar_app, "{arguments:?}");
+        let mut asked = arguments.clone();
+        asked.extend(["--title", "Notes", "--menu-bar-app"]);
+        let asked = window(&asked)?;
+        assert!(asked.menu_bar_app, "{arguments:?}");
+        assert_eq!(asked.title, "Notes");
+        // It takes no value, and is given once.
+        for wrong in [["--menu-bar-app", "true"], ["--menu-bar-app"; 2]] {
+            let mut arguments = arguments.clone();
+            arguments.extend(wrong);
+            assert_eq!(command(&arguments).err(), Some(UsageError::Syntax));
+        }
+    }
+    let Command::Run(updating) = with_updates(&["--menu-bar-app"])? else {
+        panic!("a package was given")
+    };
+    assert!(updating.window.menu_bar_app);
+    Ok(())
+}
+
+#[test]
 fn only_a_dev_quit_removes_delivered_notifications() -> Result<(), UsageError> {
     let Command::Dev(dev) = command(&["--dev", "--title", "App"])? else {
         panic!("--dev was asked for")

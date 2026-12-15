@@ -69,11 +69,12 @@ impl Packaged {
     }
 
     /// The run `launch.json` describes: its window has the settings' title, size, minimum
-    /// size and titlebar, the app's name in the menu bar is the settings' `name` when they
-    /// state one, its app id ([`Arguments::app()`]) is the settings' `app`, with or without
-    /// `updates`, and everything else is as a run with no flags. Without `updates` the
-    /// bundle is `package/bundle.js` beside it. With `updates`, `package` is the embedded
-    /// update package, trusted for the settings' app and key, and the store is
+    /// size and titlebar, it is a menu-bar-only app when the settings' `menuBarApp` is true,
+    /// the app's name in the menu bar is the settings' `name` when they state one, its app
+    /// id ([`Arguments::app()`]) is the settings' `app`, with or without `updates`, and
+    /// everything else is as a run with no flags. Without `updates` the bundle is
+    /// `package/bundle.js` beside it. With `updates`, `package` is the embedded update
+    /// package, trusted for the settings' app and key, and the store is
     /// `<home>/Library/Application Support/<app>/updates`, where `home` is the process's
     /// `HOME`.
     ///
@@ -132,7 +133,9 @@ pub struct LaunchSettings {
     pub name: Option<String>,
     /// The window: the defaults, with each member `window` states, validated as the
     /// `--title`, `--width`, `--height`, `--titlebar`, `--min-width` and `--min-height` flags
-    /// are, a minimum no larger than the initial size on its axis.
+    /// are, a minimum no larger than the initial size on its axis. Its `menu_bar_app` is
+    /// what `menuBarApp` says, and false when the file states none: a file from before the
+    /// key is a normal app's.
     pub window: dekto_gpui::Options,
     /// What `updates` says, if it is present.
     pub updates: Option<LaunchUpdates>,
@@ -164,7 +167,7 @@ impl LaunchObject {
     /// The keys format 1 defines in this object, for an error message.
     fn keys(self) -> &'static str {
         match self {
-            Self::Root => "format, app, name, window and updates",
+            Self::Root => "format, app, name, menuBarApp, window and updates",
             Self::Window => "title, width, height, titlebar, minWidth and minHeight",
             Self::Updates => "key and source",
         }
@@ -192,6 +195,8 @@ pub enum LaunchField {
     App,
     /// `name`.
     Name,
+    /// `menuBarApp`.
+    MenuBarApp,
     /// `window`.
     Window,
     /// `window.title`.
@@ -221,6 +226,7 @@ impl fmt::Display for LaunchField {
             Self::Format => "format",
             Self::App => "app",
             Self::Name => "name",
+            Self::MenuBarApp => "menuBarApp",
             Self::Window => "window",
             Self::Title => "window.title",
             Self::Width => "window.width",
@@ -246,6 +252,8 @@ pub enum JsonType {
     UnsignedInteger,
     /// A number.
     Number,
+    /// `true` or `false`.
+    Boolean,
 }
 
 impl fmt::Display for JsonType {
@@ -255,6 +263,7 @@ impl fmt::Display for JsonType {
             Self::String => "a string",
             Self::UnsignedInteger => "a non-negative integer",
             Self::Number => "a number",
+            Self::Boolean => "a boolean",
         })
     }
 }
@@ -405,11 +414,11 @@ impl LaunchSettings {
             });
         };
         let Keys {
-            values: [format, app, name, window, updates],
+            values: [format, app, name, menu_bar_app, window, updates],
             unknown,
         } = json::keys(
             root,
-            ["format", "app", "name", "window", "updates"],
+            ["format", "app", "name", "menuBarApp", "window", "updates"],
             LaunchObject::Root,
         )?;
         // Format first, so a newer format with new keys reports itself rather than a key.
@@ -444,10 +453,13 @@ impl LaunchSettings {
                 Ok(name)
             })
             .transpose()?;
-        let window = match window {
+        let mut window = match window {
             None => dekto_gpui::Options::default(),
             Some(window) => decode_window(window)?,
         };
+        if let Some(menu_bar_app) = menu_bar_app {
+            window.menu_bar_app = boolean(&menu_bar_app, LaunchField::MenuBarApp)?;
+        }
         let updates = updates.map(decode_updates).transpose()?;
         Ok(Self {
             app,
@@ -646,6 +658,16 @@ fn string(value: Json, field: LaunchField) -> Result<String, LaunchError> {
         _ => Err(LaunchError::WrongType {
             field,
             expected: JsonType::String,
+        }),
+    }
+}
+
+fn boolean(value: &Json, field: LaunchField) -> Result<bool, LaunchError> {
+    match value {
+        Json::Bool(value) => Ok(*value),
+        _ => Err(LaunchError::WrongType {
+            field,
+            expected: JsonType::Boolean,
         }),
     }
 }

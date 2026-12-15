@@ -137,7 +137,9 @@ pub struct Options {
     /// it, the `open` status role and re-opening the app show it, and the status items
     /// always offer a way to open and quit it: a fallback item while none is declared,
     /// and a Quit appended when no declared menu has one. Ignored on other platforms,
-    /// where status items show nothing. Off by default; no runner sets it yet.
+    /// where status items show nothing. Off by default. It belongs to the process: the
+    /// runner sets it from `--menu-bar-app` or a packaged app's `launch.json`, never from a
+    /// bundle or an update.
     pub menu_bar_app: bool,
 }
 

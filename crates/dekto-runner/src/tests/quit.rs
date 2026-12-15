@@ -11,7 +11,7 @@ use super::{
 };
 use crate::Outcome;
 use dekto_core::QuitRequestId;
-use dekto_gpui::headless::Headless;
+use dekto_gpui::headless::{Headless, MainWindowCall, StatusRow};
 use dekto_js::Output;
 use std::sync::{atomic::Ordering, mpsc};
 
@@ -211,6 +211,67 @@ fn the_listener_s_alert_replaces_the_app_s_own_and_decides() -> TestResult {
         }
         assert_eq!(times(&stage, app, "log: kept"), 1);
     }
+    Ok(())
+}
+
+/// How long a menu-bar-only app waits for a status item before it shows its own.
+const FALLBACK_WAIT: u64 = 1_000;
+
+/// Chooses Quit, the last row of the status item a menu-bar-only app shows of itself.
+fn quit_from_the_menu_bar(stage: &mut Stage) {
+    let shown = stage.native.status_items();
+    let Some(StatusRow::Item { tag: Some(tag), .. }) = shown[0].menu.last() else {
+        panic!("a Quit row: {shown:?}")
+    };
+    stage.native.select_status(*tag);
+}
+
+/// A menu-bar-only app's window is hidden most of the time, and its quit comes from the
+/// status item then. The listener's alert is a sheet on that window, so the window is back
+/// on screen before the app is asked, and a second time after the app stayed.
+#[test]
+fn a_menu_bar_app_whose_window_is_hidden_is_asked_and_answers_in_its_alert() -> TestResult {
+    let mut stage = Stage::open_menu_bar_app()?;
+    let app = mounted(
+        &mut stage,
+        "let asked=0;__dekto.quitRequests(async()=>{
+            const turn=++asked;
+            console.log('asked '+turn);
+            const asking=__dekto.alert({root:0,title:'Save?',
+                buttons:[{text:'Discard'},{text:'Stay'}],level:'info'});
+            console.log('showing '+turn);
+            const chosen=await asking;
+            setTimeout(()=>console.log('answered '+turn));
+            return chosen.index===0;
+        });",
+    );
+    stage.native.advance_clock(FALLBACK_WAIT);
+    for (turn, choice) in [(1, "Stay"), (2, "Discard")] {
+        // Hiding asks nothing.
+        stage.native.choose_close_window();
+        assert_eq!(
+            stage.native.take_main_window_calls(),
+            [MainWindowCall::Hide, MainWindowCall::GiveFront]
+        );
+        assert_eq!(times(&stage, app, &format!("log: asked {turn}")), 0);
+        quit_from_the_menu_bar(&mut stage);
+        // In the call that asks, so before any JS ran.
+        assert_eq!(
+            stage.native.take_main_window_calls(),
+            [MainWindowCall::Unhide, MainWindowCall::Show]
+        );
+        stage.wait(app, &format!("log: showing {turn}"));
+        stage.native.settle();
+        assert_eq!(alert(&stage).as_deref(), Some("Save?"));
+        assert!(!stage.native.stopped());
+        stage.native.answer_alert(choice);
+        if choice == "Stay" {
+            stage.wait(app, "log: answered 1");
+            stage.native.advance_clock(DELIVERY);
+            assert!(!stage.native.stopped());
+        }
+    }
+    assert_eq!(stage.wait_exit(), Outcome::Success);
     Ok(())
 }
 

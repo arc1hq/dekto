@@ -27,14 +27,19 @@ export interface InfoPlist {
    * as in the dev app, whose runner `dekto dev` starts itself.
    */
   readonly minimumSystemVersion?: string;
+  /**
+   * `LSUIElement`: whether the app runs from the menu bar only, so that macOS starts it
+   * with no Dock icon and no menu bar of its own.
+   */
+  readonly menuBarApp?: boolean;
   /** `CFBundleIconFile`, the icon's name in `Contents/Resources`; absent without an icon. */
   readonly iconFile?: string;
 }
 
 /**
  * The text of the Info.plist that states `plist`, keys in a fixed order;
- * `LSMinimumSystemVersion` only with a minimum, and `CFBundleIconFile` last, and only with
- * an icon.
+ * `LSMinimumSystemVersion` only with a minimum, `LSUIElement` only for a menu-bar-only
+ * app, and `CFBundleIconFile` last, and only with an icon.
  */
 export function infoPlist(plist: InfoPlist): string {
   const strings: readonly (readonly [string, string])[] = [
@@ -61,6 +66,9 @@ export function infoPlist(plist: InfoPlist): string {
     ]),
     "\t<key>NSHighResolutionCapable</key>",
     "\t<true/>",
+    ...(plist.menuBarApp === true
+      ? ["\t<key>LSUIElement</key>", "\t<true/>"]
+      : []),
     ...(plist.iconFile === undefined
       ? []
       : [

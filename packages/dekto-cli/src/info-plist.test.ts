@@ -54,6 +54,19 @@ test("CFBundleIconFile comes last, and only with an icon", () => {
   );
 });
 
+test("LSUIElement is there only for a menu-bar-only app, before the icon", () => {
+  const icon = { ...NOTES, iconFile: "AppIcon" };
+  const without = infoPlist(icon);
+  expect(without).not.toContain("LSUIElement");
+  expect(infoPlist({ ...icon, menuBarApp: false })).toBe(without);
+  expect(infoPlist({ ...icon, menuBarApp: true })).toBe(
+    without.replace(
+      "\t<true/>\n",
+      "\t<true/>\n\t<key>LSUIElement</key>\n\t<true/>\n",
+    ),
+  );
+});
+
 test("&, < and > in the name are escaped", () => {
   const text = infoPlist({ ...NOTES, name: 'Notes & <Co> > "it\'s"' });
   expect(text).toContain(
@@ -98,7 +111,10 @@ test("plutil accepts it, and reads back every value", ({ skip }) => {
   skip(process.platform !== "darwin", "plutil is part of macOS only");
   const path = join(temporaryDirectory(), "Info.plist");
   const name = "Notes & <Co> ✎";
-  writeFileSync(path, infoPlist({ ...NOTES, name, iconFile: "AppIcon" }));
+  writeFileSync(
+    path,
+    infoPlist({ ...NOTES, name, iconFile: "AppIcon", menuBarApp: true }),
+  );
   expect(execFileSync("plutil", ["-lint", path], { encoding: "utf8" })).toBe(
     `${path}: OK\n`,
   );
@@ -118,6 +134,7 @@ test("plutil accepts it, and reads back every value", ({ skip }) => {
     CFBundleVersion: "42",
     LSMinimumSystemVersion: "11.0",
     NSHighResolutionCapable: true,
+    LSUIElement: true,
     CFBundleIconFile: "AppIcon",
   });
 });

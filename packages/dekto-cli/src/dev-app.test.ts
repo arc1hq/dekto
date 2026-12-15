@@ -31,6 +31,7 @@ function notes(
     appId: "com.example.notes",
     name: "Notes",
     title: "Notes window",
+    menuBarApp: false,
     runner,
     platform: "darwin",
     ...overrides,
@@ -70,6 +71,20 @@ describe("devApp", () => {
       join(request.app, "node_modules/.cache/dekto/dev-app.noindex"),
     );
     expect(readdirSync(request.root)).toEqual(["Notes Dev.app"]);
+  });
+
+  test("a menu-bar-only app's states LSUIElement, and is made again when the app changes to one or back", () => {
+    const request = notes();
+    const plist = plistOf(bundleOf(request));
+    devApp(request);
+    const regular = readFileSync(plist, "utf8");
+    expect(regular).not.toContain("LSUIElement");
+    devApp({ ...request, menuBarApp: true });
+    expect(readFileSync(plist, "utf8")).toContain(
+      "\t<key>LSUIElement</key>\n\t<true/>\n",
+    );
+    devApp(request);
+    expect(readFileSync(plist, "utf8")).toBe(regular);
   });
 
   test("nothing off macOS or without an app id", () => {

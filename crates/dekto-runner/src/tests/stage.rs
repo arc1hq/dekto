@@ -298,11 +298,23 @@ impl Stage {
             None,
             Rc::new(Running::none()),
             None,
+            false,
+        )
+    }
+
+    /// [`Stage::open`] for a menu-bar-only app, as `--menu-bar-app` starts it.
+    pub(super) fn open_menu_bar_app() -> Result<Self, Box<dyn Error>> {
+        Self::start(
+            dekto_js::Limits::default(),
+            None,
+            Rc::new(Running::none()),
+            None,
+            true,
         )
     }
 
     pub(super) fn open_with(limits: dekto_js::Limits) -> Result<Self, Box<dyn Error>> {
-        Self::start(limits, None, Rc::new(Running::none()), None)
+        Self::start(limits, None, Rc::new(Running::none()), None, false)
     }
 
     /// Requests session 1 of `source` before there is a window.
@@ -312,12 +324,13 @@ impl Stage {
             Some(source),
             Rc::new(Running::none()),
             None,
+            false,
         )
     }
 
     /// A process whose sessions call `modules`, which its quit stops.
     pub(super) fn open_modules(modules: Rc<Running>) -> Result<Self, Box<dyn Error>> {
-        Self::start(dekto_js::Limits::default(), None, modules, None)
+        Self::start(dekto_js::Limits::default(), None, modules, None, false)
     }
 
     /// A process whose sessions share `storage`, which its quit stops.
@@ -327,6 +340,7 @@ impl Stage {
             None,
             Rc::new(Running::none()),
             Some(storage),
+            false,
         )
     }
 
@@ -335,6 +349,7 @@ impl Stage {
         early: Option<&str>,
         modules: Rc<Running>,
         storage: Option<Rc<AppStorage>>,
+        menu_bar_app: bool,
     ) -> Result<Self, Box<dyn Error>> {
         // One slot: a full one already makes the main thread look again.
         let (nudge, nudged) = mpsc::sync_channel(1);
@@ -356,6 +371,7 @@ impl Stage {
                 reveal_picked_paths: true,
                 ..dekto_core::HostApiPolicy::default()
             },
+            menu_bar_app,
             ..dekto_gpui::Options::default()
         };
         let (loader, host) = refreshable_host(Config {
@@ -707,16 +723,32 @@ impl Single {
         bundle: Bundle,
         measurement: Option<crate::timings::Timings>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::wired(settings, bundle, measurement, None, None)
+        Self::wired(
+            settings,
+            dekto_gpui::Options::default(),
+            bundle,
+            measurement,
+            None,
+            None,
+        )
     }
 
     /// A process launched with update settings, as `run` wires it: `launched`'s bundle runs,
     /// its observer hears the session, its ending runs as the process exits, and a trial's
     /// judge may replace its session.
     pub(super) fn launched(launched: Launched) -> Result<Self, Box<dyn Error>> {
+        Self::launched_in(launched, dekto_gpui::Options::default())
+    }
+
+    /// [`Self::launched`] in the window a packaged app's `launch.json` describes.
+    pub(super) fn launched_in(
+        launched: Launched,
+        window: dekto_gpui::Options,
+    ) -> Result<Self, Box<dyn Error>> {
         let settings = Settings::of(launched.observer, false, Scope::Single);
         Self::wired(
             settings,
+            window,
             launched.bundle,
             None,
             Some(launched.ending),
@@ -733,6 +765,7 @@ impl Single {
         settings.modules = modules;
         Self::wired(
             settings,
+            dekto_gpui::Options::default(),
             launched.bundle,
             None,
             Some(launched.ending),
@@ -750,6 +783,7 @@ impl Single {
         settings.refreshes = refreshes;
         Self::wired(
             settings,
+            dekto_gpui::Options::default(),
             launched.bundle,
             None,
             Some(launched.ending),
@@ -768,6 +802,7 @@ impl Single {
         settings.net = patient_net();
         Self::wired(
             settings,
+            dekto_gpui::Options::default(),
             launched.bundle,
             None,
             Some(launched.ending),
@@ -777,6 +812,7 @@ impl Single {
 
     fn wired(
         settings: Settings,
+        window: dekto_gpui::Options,
         bundle: Bundle,
         measurement: Option<crate::timings::Timings>,
         ending: Option<Ending>,
@@ -794,7 +830,7 @@ impl Single {
             sessions,
         } = Wiring::single(
             settings,
-            dekto_gpui::Options::default(),
+            window,
             bundle,
             measurement,
             Box::new(move |outcome| {

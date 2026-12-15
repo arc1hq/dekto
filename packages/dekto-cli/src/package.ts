@@ -259,11 +259,11 @@ interface Bundle {
  * valid Developer ID Application identity in the keychain it names. Only then is the
  * runner found, read and asked its versions, which must be those of the embedded package
  * or, without one, of the app's `dekto`, its native modules, which must serve those
- * package.json `"dekto".native` needs, and the `launch.json` window keys it reads, which
- * must include every one the app sets. With `"dekto".native`, the runner's module types
- * are compared with the app's file, which is never written: a stale or missing file, a
- * runner that cannot say its types, and each module newer than package.json needs are
- * warnings.
+ * package.json `"dekto".native` needs, and the `launch.json` keys it reads, which must
+ * include every window key the app sets and, for a menu-bar-only app, `menuBarApp`. With
+ * `"dekto".native`, the runner's module types are compared with the app's file, which is
+ * never written: a stale or missing file, a runner that cannot say its types, and each
+ * module newer than package.json needs are warnings.
  */
 export async function packageApp(
   request: PackageRequest,
@@ -271,7 +271,12 @@ export async function packageApp(
   const { settings, run, rename = renameSync } = request;
   const bundle = bundleSettings(request);
   const embedding = embedSettings(request);
-  const launch = launchSettingsBytes(bundle, settings, embedding?.updates);
+  const menuBarApp = settings.menuBarApp === true;
+  const launch = launchSettingsBytes(
+    { ...bundle, menuBarApp },
+    settings,
+    embedding?.updates,
+  );
   if (request.platform !== "darwin")
     throw new PackageError(
       `dekto package makes macOS apps and signs them with macOS's codesign, so it runs on macOS only, not ${request.platform}`,
@@ -327,6 +332,12 @@ export async function packageApp(
   );
   if (unmet !== null) throw new PackageError(unmet);
   checkWindowKeys(settings, versions, runnerPath);
+  if (menuBarApp)
+    checkMenuBarApp(
+      "is written to launch.json as menuBarApp",
+      versions,
+      runnerPath,
+    );
   const typesWarnings =
     types === null
       ? []
@@ -351,6 +362,7 @@ export async function packageApp(
     version: bundle.version,
     build: bundle.build,
     minimumSystemVersion,
+    menuBarApp,
     ...(icon === undefined ? {} : { iconFile: ICON_FILE }),
   });
   onDisk(`making ${out}`, () => mkdirSync(out, { recursive: true }));
@@ -525,7 +537,7 @@ function embedSettings({
 }
 
 /** What a runner says it is by `--version --json`. */
-interface RunnerReport extends RunnerVersions {
+export interface RunnerReport extends RunnerVersions {
   /** Its native modules; `null` when it states them in a shape this CLI does not read. */
   readonly modules: ModuleVersions | null;
   /**
@@ -534,13 +546,18 @@ interface RunnerReport extends RunnerVersions {
    * shape this CLI does not read.
    */
   readonly windowKeys: readonly string[] | null;
+  /**
+   * Whether it says that it reads `launch.json`'s `menuBarApp` (`launch.menuBarApp`), and
+   * so knows `--menu-bar-app`; a runner older than the mode says nothing of it.
+   */
+  readonly menuBarApp: boolean;
 }
 
 /**
  * The versions the runner at `path` says it has, by `--version --json`, and its native
  * modules; refused when it cannot run or does not say its versions.
  */
-function askVersions(run: Run, path: string): RunnerReport {
+export function askVersions(run: Run, path: string): RunnerReport {
   let output: string;
   try {
     output = run(path, ["--version", "--json"]);
@@ -564,6 +581,7 @@ function askVersions(run: Run, path: string): RunnerReport {
     ...versions,
     modules: runnerModules(value.modules),
     windowKeys: runnerWindowKeys(value.launch),
+    menuBarApp: isObject(value.launch) && value.launch.menuBarApp === true,
   };
 }
 
@@ -602,6 +620,22 @@ function checkWindowKeys(
         `${written}, which ${runner} does not read, so the app would not start; pass a dekto-runner of this release with --runner <path>`,
       );
   }
+}
+
+/**
+ * Refuses a runner that does not say it knows menu-bar-only apps: one from before the mode
+ * refuses the `launch.json` key and the flag alike, so the app would not start. `use` says
+ * what becomes of `"dekto".menuBarApp`.
+ */
+export function checkMenuBarApp(
+  use: string,
+  versions: RunnerReport,
+  path: string,
+): void {
+  if (versions.menuBarApp) return;
+  throw new PackageError(
+    `package.json "dekto".menuBarApp ${use}, but the runner ${versions.runner} at ${path} does not say that it knows menu-bar-only apps (--version --json), and one that does not would not start the app; pass a dekto-runner of this release with --runner <path>`,
+  );
 }
 
 /** How a runner is named in a message. */

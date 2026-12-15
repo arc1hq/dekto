@@ -79,7 +79,7 @@ fn the_version_names_the_protocol_and_the_host_interface() -> Result<(), Box<dyn
         format!(
             "{{\"runner\":\"{runner}\",\"protocol\":{protocol},\"host_interface\":{host},\
              \"modules\":{{}},\"launch\":{{\"window\":[\"title\",\"width\",\"height\",\
-             \"titlebar\",\"minWidth\",\"minHeight\"]}}}}\n"
+             \"titlebar\",\"minWidth\",\"minHeight\"],\"menuBarApp\":true}}}}\n"
         )
     );
     Ok(())

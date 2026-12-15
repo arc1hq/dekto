@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "app": "com.example.notes",
+  "name": "Notes",
+  "menuBarApp": true,
+  "window": {
+    "title": "Notes"
+  },
+  "updates": {
+    "key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A="
+  }
+}

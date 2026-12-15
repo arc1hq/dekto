@@ -100,6 +100,7 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
         title: "Notes",
         width: 480,
         icon: "art/icon.png",
+        menuBarApp: true,
       },
     }),
     "art/icon.png": png(1024),
@@ -144,6 +145,15 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
       { encoding: "utf8" },
     ),
   ).toBe("AppIcon\n");
+  expect(
+    execFileSync(
+      "plutil",
+      ["-extract", "LSUIElement", "raw", "-o", "-", plist],
+      {
+        encoding: "utf8",
+      },
+    ),
+  ).toBe("true\n");
   // iconutil made all ten images: 16 to 512 points at 1x and 2x, 1024 px the largest.
   expect(icnsEntries(join(app, "Contents/Resources/AppIcon.icns"))).toEqual(
     expect.arrayContaining(ICNS_IMAGES),
@@ -181,9 +191,13 @@ test("dekto package makes an app that codesign verifies and that runs its own bu
     stderr:
       "[fatal] bundle is not UTF-8: invalid utf-8 sequence of 1 bytes from index 0\n",
   });
-  expect(
-    readFileSync(join(app, "Contents/Resources/dekto/launch.json"), "utf8"),
-  ).toContain('"width": 480');
+  const launch = readFileSync(
+    join(app, "Contents/Resources/dekto/launch.json"),
+    "utf8",
+  );
+  expect(launch).toContain('"width": 480');
+  // So the runner both says that it knows the mode and reads the key.
+  expect(launch).toContain('"menuBarApp": true');
 }, 120_000);
 
 test("an app packaged with --embed starts its embedded package, with its store under HOME", ({

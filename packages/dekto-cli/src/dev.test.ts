@@ -573,6 +573,46 @@ console.log("second", boom);
     });
   });
 
+  describe("a menu-bar-only app", () => {
+    const files = {
+      [ENTRY]: 'console.log("app");',
+      "package.json": JSON.stringify({ dekto: { menuBarApp: true } }),
+    };
+
+    test("starts the runner with --menu-bar-app", async () => {
+      const run = await start({ files });
+      expect((await run.event("spawned")).args).toEqual([
+        "--dev",
+        "--menu-bar-app",
+      ]);
+      await run.printed(`Loaded ${ENTRY}.`);
+      expect(run.errorOutput).toBe("");
+    });
+
+    test("is refused with a runner from before the mode, which is not started", async () => {
+      const runner = join(temporaryDirectory(), "old-runner");
+      const { protocol, hostInterface } = DEKTO_RUNNER;
+      const versions = JSON.stringify({
+        runner: "0.0.0",
+        protocol,
+        host_interface: hostInterface,
+        modules: {},
+        launch: { window: ["title"] },
+      });
+      // Started as `dekto dev` starts a runner, it would say so on stdout.
+      writeFileSync(
+        runner,
+        `#!/bin/sh\nif [ "$1" = --version ]; then echo '${versions}'; else echo started; fi\n`,
+        { mode: 0o755 },
+      );
+      const run = await start({ files, runner });
+      expect(await run.ended).toEqual({ code: 1, signal: null });
+      expect(run.output).toBe(
+        `dekto: package.json "dekto".menuBarApp is passed to the runner as --menu-bar-app, but the runner 0.0.0 at ${runner} does not say that it knows menu-bar-only apps (--version --json), and one that does not would not start the app; pass a dekto-runner of this release with --runner <path>\n`,
+      );
+    });
+  });
+
   test("console text, diagnostics and unknown lines reach the terminal", async () => {
     const run = await start({ files: { [ENTRY]: 'console.log("app");' } });
     await run.event("load");

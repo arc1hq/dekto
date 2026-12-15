@@ -15,10 +15,14 @@ export const MAX_LAUNCH_SETTINGS_BYTES = 16 * 1024;
 /** The launch settings' file name in `Resources/dekto`. */
 export const LAUNCH_SETTINGS_FILE = "launch.json";
 
-/** The app `launch.json` is for: its id and its name as `CFBundleName` holds it. */
+/**
+ * The app `launch.json` is for: its id, its name as `CFBundleName` holds it and whether it
+ * runs from the menu bar only.
+ */
 export interface LaunchApp {
   readonly app: string;
   readonly name: string;
+  readonly menuBarApp?: boolean;
 }
 
 /** The window members of `launch.json`; an absent one keeps the runner's default. */
@@ -54,9 +58,11 @@ export function launchWindowKeys(window: LaunchWindow): (keyof LaunchWindow)[] {
 }
 
 /**
- * The bytes of a format 1 `launch.json` for `launch`: `format`, `app`, `name`, when any
- * member is set `window` with the set members only, and with `updates` its `key` and, if
- * set, its `source`, as two-space indented JSON with a final newline. `name` is written
+ * The bytes of a format 1 `launch.json` for `launch`: `format`, `app`, `name`, for a
+ * menu-bar-only app `menuBarApp`, when any member is set `window` with the set members
+ * only, and with `updates` its `key` and, if set, its `source`, as two-space indented JSON
+ * with a final newline. Any other app's file has no `menuBarApp`, so a runner from before
+ * the key still reads it. `name` is written
  * as given, the same string as `CFBundleName`: the runner names the app in its menu bar
  * from it, because the path it is started from can spell the name in another Unicode
  * form. The values must already obey the config rules (`app` the app id rule, `name` the
@@ -82,6 +88,7 @@ export function launchSettingsBytes(
     format: LAUNCH_SETTINGS_FORMAT,
     app: launch.app,
     name: launch.name,
+    ...(launch.menuBarApp === true ? { menuBarApp: true } : {}),
     ...(Object.keys(members).length === 0 ? {} : { window: members }),
     ...(updates === undefined
       ? {}

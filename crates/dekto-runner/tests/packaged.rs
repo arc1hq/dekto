@@ -140,7 +140,7 @@ fn launch_settings_that_do_not_decode_are_fatal_and_name_the_field() {
         ),
         (
             r#"{"format":1,"app":"com.example.notes","icon":"x"}"#,
-            "[fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates\n",
+            "[fatal] launch.json: the object has an unknown key; format 1 defines format, app, name, menuBarApp, window and updates\n",
         ),
         (
             r#"{"format":1,"app":"com.example.notes","updates":{}}"#,

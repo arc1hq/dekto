@@ -127,6 +127,13 @@ fn rejects_unknown_keys_at_every_level() {
             object: Field::Root
         })
     ));
+    // What launch.json alone states: an update cannot make an app a menu-bar-only one.
+    assert!(matches!(
+        with(|value| value["menuBarApp"] = json!(true)),
+        Err(ManifestError::UnknownKey {
+            object: Field::Root
+        })
+    ));
     assert!(matches!(
         with(|value| value["bundle"]["mode"] = json!(0o644)),
         Err(ManifestError::UnknownKey {

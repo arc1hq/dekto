@@ -44,6 +44,7 @@ describe("parseConfig", () => {
       minWidth: 300,
       minHeight: 240.5,
       titlebar: "transparent:40.5",
+      menuBarApp: true,
     };
     expect(parseConfig(config)).toEqual(config);
     expect(parseConfig({ app: "com.example.notes" })).toEqual({
@@ -74,12 +75,12 @@ describe("parseConfig", () => {
     [
       "widht",
       640,
-      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp)",
     ],
     [
       "__proto__",
       {},
-      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar)",
+      "is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp)",
     ],
     ["app", 7, appId],
     ["app", "", appId],
@@ -116,6 +117,9 @@ describe("parseConfig", () => {
     ["titlebar", "transparent:96.1", titlebar],
     ["titlebar", "transparent:NaN", titlebar],
     ["titlebar", "transparent:40 ", titlebar],
+    ["menuBarApp", "true", "must be true or false"],
+    ["menuBarApp", 1, "must be true or false"],
+    ["menuBarApp", null, "must be true or false"],
   ])("%s %j is refused by name", (key, value, message) => {
     const parsed: unknown = JSON.parse(
       `{${JSON.stringify(key)}:${JSON.stringify(value)}}`,
@@ -513,6 +517,20 @@ test("only what is configured becomes a runner argument", () => {
     "--min-height",
     "100",
   ]);
+});
+
+test("only a menu-bar-only app's runner is started with --menu-bar-app", () => {
+  const started = (dekto: unknown) =>
+    runnerArguments(settings(parseConfig(dekto), {}));
+  expect(started({ titlebar: "standard", menuBarApp: true })).toEqual([
+    "--dev",
+    "--titlebar",
+    "standard",
+    "--menu-bar-app",
+  ]);
+  // A runner from before the flag still runs every other app.
+  for (const dekto of [{}, { menuBarApp: false }])
+    expect(started(dekto)).toEqual(["--dev"]);
 });
 
 test("the app id becomes --app, so the runner knows which app's data a dev run keeps", () => {

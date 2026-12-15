@@ -49,7 +49,8 @@ fn the_versions_name_the_modules_in_registration_order() -> TestResult {
         format!(
             "{{\"runner\":\"{runner_version}\",\"protocol\":{protocol},\"host_interface\":{host},\
              \"modules\":{{\"files\":1,\"clock\":7}},\"launch\":{{\"window\":[\"title\",\
-             \"width\",\"height\",\"titlebar\",\"minWidth\",\"minHeight\"]}}}}\n"
+             \"width\",\"height\",\"titlebar\",\"minWidth\",\"minHeight\"],\
+             \"menuBarApp\":true}}}}\n"
         )
     );
     let output = runner("listed", &["--version"])?;

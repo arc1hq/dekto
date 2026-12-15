@@ -7,15 +7,17 @@ use super::{
     uncaught::MOUNT,
 };
 use crate::{
-    Error, Observation, Observer, Outcome, Running, StoreLocation, Update, UpdateSettings,
-    UpdateSource,
+    Error, Observation, Observer, Outcome, Packaged, Running, StoreLocation, Update,
+    UpdateSettings, UpdateSource,
     modules::ModuleVersions,
     observer::Line,
+    packaged::tests::app as packaged_app,
     updates::{Clock, Launched, launch},
 };
+use dekto_gpui::headless::MainWindowCall;
 use dekto_updates::{
     AppId, Launch, PackageError, SETTLE, STARTUP_DEADLINE, Store, StoreError, Trust, VerifyError,
-    testing::{TEST_APP, TestPackage, test_key},
+    testing::{TEST_APP, TestPackage, base64, test_key},
 };
 use std::{
     path::PathBuf,
@@ -281,6 +283,45 @@ fn a_committed_package_newer_than_the_embedded_one_runs_and_nothing_is_written()
     assert_eq!(watch.texts()[0], update("running package 5"));
     assert_eq!(count(&watch, "log: embedded"), 0);
     assert_eq!(std::fs::read(launcher.store().join("state.json"))?, before);
+    Ok(())
+}
+
+/// Whether the app is a menu-bar-only one is the package's to say, in its launch.json. The
+/// update that runs instead of the embedded package gets the same mode either way, and has
+/// no place to state another: its manifest refuses the key
+/// (`crates/dekto-updates/src/manifest/tests.rs`), as launch.json's `updates` does
+/// (`packaged/tests.rs`).
+#[test]
+fn an_update_runs_in_the_mode_the_package_states() -> TestResult {
+    for menu_bar_app in [false, true] {
+        let launcher = Launcher::new();
+        launcher.commit(5);
+        let launch_json = format!(
+            r#"{{"format":1,"app":"{TEST_APP}","menuBarApp":{menu_bar_app},"updates":{{"key":"{}"}}}}"#,
+            base64(&test_key()?.to_bytes())
+        );
+        let executable = packaged_app(&launcher.directory.0, Some(&launch_json));
+        let arguments = Packaged::find(&[], Some(&executable))
+            .ok_or("not packaged")?
+            .arguments(None)?;
+        let settings = UpdateSettings {
+            store: StoreLocation::Directory(launcher.store()),
+            ..*arguments.updates.ok_or("no update settings")?
+        };
+        let watch = Watch::new();
+        let launch = launcher.launch_as(&settings, watch.recorder.clone())?;
+        let mut single = Single::launched_in(launch, arguments.window)?;
+        watch.wait(&mut single.native, "log: package 5");
+        watch.wait(&mut single.native, "applied");
+        single.native.choose_close_window();
+        // It hides in the one mode and quits in the other.
+        let hidden = single
+            .native
+            .take_main_window_calls()
+            .contains(&MainWindowCall::Hide);
+        assert_eq!(hidden, menu_bar_app);
+        assert_eq!(single.native.stopped(), !menu_bar_app);
+    }
     Ok(())
 }
 

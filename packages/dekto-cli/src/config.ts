@@ -100,6 +100,12 @@ export interface AppConfig {
   /** The shortest the user may make the window (key `minHeight`), in points. */
   readonly minHeight?: number;
   readonly titlebar?: string;
+  /**
+   * Whether the app runs from the menu bar only (key `menuBarApp`): no Dock icon, and a
+   * main window that opens hidden. It belongs to the packaged app, so no update changes
+   * it, and no option of `dekto dev` does.
+   */
+  readonly menuBarApp?: boolean;
 }
 
 /** Everything `dekto dev` needs to know about the app it runs. */
@@ -128,6 +134,8 @@ export interface DevSettings {
   /** See {@link AppConfig.minHeight}. */
   readonly minHeight?: number;
   readonly titlebar?: string;
+  /** See {@link AppConfig.menuBarApp}. */
+  readonly menuBarApp?: boolean;
 }
 
 /** A package.json value or flag that cannot be used; the message names it. */
@@ -205,9 +213,12 @@ export function parseConfig(value: unknown): AppConfig {
       case "titlebar":
         config = { ...config, titlebar: titlebar(text(member, name), name) };
         break;
+      case "menuBarApp":
+        config = { ...config, menuBarApp: flag(member, name) };
+        break;
       default:
         throw new ConfigError(
-          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar)`,
+          `${name} is not a known key (app, entry, name, icon, updates, signing, native, title, width, height, minWidth, minHeight, titlebar, menuBarApp)`,
         );
     }
   }
@@ -297,8 +308,16 @@ function refuseMinimumAboveSize(settings: DevSettings, flags: DevFlags): void {
  * app's stored data under `dekto dev`; an app without one keeps none past the run.
  */
 export function runnerArguments(settings: DevSettings): string[] {
-  const { appId, title, width, height, minWidth, minHeight, titlebar } =
-    settings;
+  const {
+    appId,
+    title,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    titlebar,
+    menuBarApp = false,
+  } = settings;
   return [
     "--dev",
     ...(appId === undefined ? [] : ["--app", appId]),
@@ -308,6 +327,7 @@ export function runnerArguments(settings: DevSettings): string[] {
     ...(minWidth === undefined ? [] : ["--min-width", `${minWidth}`]),
     ...(minHeight === undefined ? [] : ["--min-height", `${minHeight}`]),
     ...(titlebar === undefined ? [] : ["--titlebar", titlebar]),
+    ...(menuBarApp ? ["--menu-bar-app"] : []),
   ];
 }
 
@@ -320,6 +340,12 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 function text(value: unknown, name: string): string {
   if (typeof value !== "string" || value.includes("\0"))
     throw new ConfigError(`${name} must be a string without NUL characters`);
+  return value;
+}
+
+function flag(value: unknown, name: string): boolean {
+  if (typeof value !== "boolean")
+    throw new ConfigError(`${name} must be true or false`);
   return value;
 }
 

@@ -180,7 +180,7 @@ pub(crate) fn limits(development: bool) -> dekto_js::Limits {
 pub enum UsageError {
     /// Missing bundle, unknown flag, or missing option value.
     #[error(
-        "usage: dekto-runner <bundle.js> [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--timings] [--development]\n       dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above but --app]\n       dekto-runner --dev [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>]\n       dekto-runner --version [--json]\n       dekto-runner --module-types"
+        "usage: dekto-runner <bundle.js> [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--menu-bar-app] [--timings] [--development]\n       dekto-runner <package dir> --update-app <id> --update-key <base64> --update-store <dir> [--update-source <dir>|<https://url>] [the flags above but --app]\n       dekto-runner --dev [--app <id>] [--title <text>] [--width <points>] [--height <points>] [--min-width <points>] [--min-height <points>] [--titlebar standard|transparent|transparent:<points>] [--menu-bar-app]\n       dekto-runner --version [--json]\n       dekto-runner --module-types"
     )]
     Syntax,
     /// A dimension must be positive and finite.
@@ -379,6 +379,7 @@ impl Flags {
                             SourceError::Url(error) => UsageError::SourceUrl(error),
                         })?);
                 }
+                "--menu-bar-app" => result.window.menu_bar_app = true,
                 "--title" => {
                     result.window.title = arguments
                         .next()

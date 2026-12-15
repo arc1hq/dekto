@@ -9,7 +9,8 @@ import type { RefreshFailure } from "./lines.js";
 // protocol on stdin and stdout, and tells the test what happened over a Unix socket the test
 // owns, so the test still hears it when the CLI is dead. It ends with that socket. Asked
 // `--module-types`, it prints the file the test names and exits, or without one answers as
-// a runner older than the flag does. It answers a load by itself. A refresh can end in
+// a runner older than the flag does. Asked `--version --json`, it says what a runner of this
+// release does, as far as the CLI reads it. It answers a load by itself. A refresh can end in
 // many ways, so in either mode it waits for the test to say which.
 
 /** What the fake runner tells the test, one JSON object per line. */
@@ -102,6 +103,32 @@ function shellQuoted(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
+/**
+ * What this repository's `dekto` needs of a runner, read here because Node runs this file on
+ * its own and so cannot import the TypeScript helper that reads the same field.
+ */
+function needs(): {
+  readonly protocol: number;
+  readonly hostInterface: number;
+} {
+  return JSON.parse(
+    readFileSync(new URL("../../dekto/package.json", import.meta.url), "utf8"),
+  ).dektoRunner;
+}
+
+/** Answers `--version --json` and exits once the answer is written. */
+function versions(): void {
+  const { protocol, hostInterface } = needs();
+  const report = {
+    runner: "0.0.0",
+    protocol,
+    host_interface: hostInterface,
+    modules: {},
+    launch: { window: [], menuBarApp: true },
+  };
+  process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0));
+}
+
 /** Answers `--module-types` and exits once the answer is written. */
 function moduleTypes(file: string | undefined): void {
   if (file === undefined) {
@@ -184,11 +211,7 @@ function run(socketPath: string, manual: boolean): void {
     executable: process.env[EXECUTABLE_VARIABLE] ?? "",
   });
   if (manual) return;
-  // It speaks what this repository's `dekto` needs, read here because Node runs this file
-  // on its own and so cannot import the TypeScript helper that reads the same field.
-  const { protocol, hostInterface } = JSON.parse(
-    readFileSync(new URL("../../dekto/package.json", import.meta.url), "utf8"),
-  ).dektoRunner;
+  const { protocol, hostInterface } = needs();
   answer({
     type: "hello",
     line_protocol: 1,
@@ -201,8 +224,9 @@ function run(socketPath: string, manual: boolean): void {
 }
 
 const socketPath = process.env[SOCKET_VARIABLE];
-// Only the process the executable starts has the flag as its first argument.
+// Only the process the executable starts has such a flag as its first argument.
 if (process.argv[2] === "--module-types")
   moduleTypes(process.env[MODULE_TYPES_VARIABLE]);
+else if (process.argv[2] === "--version") versions();
 else if (socketPath !== undefined)
   run(socketPath, process.env[MODE_VARIABLE] === "manual");

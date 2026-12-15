@@ -1137,6 +1137,68 @@ test.each<[string, unknown]>([
   },
 );
 
+const MENU_BAR = { ...CONFIG, menuBarApp: true };
+
+/** The launch.json and Info.plist of the packaged Notes.app. */
+function stated(root: string): { launch: unknown; plist: string } {
+  const contents = join(root, "dist/Notes.app/Contents");
+  return {
+    launch: JSON.parse(
+      readFileSync(join(contents, "Resources/dekto/launch.json"), "utf8"),
+    ),
+    plist: readFileSync(join(contents, "Info.plist"), "utf8"),
+  };
+}
+
+test("a menu-bar-only app states it in launch.json and Info.plist", async () => {
+  const paths = app();
+  const versions = versionsWithLaunch({
+    window: WINDOW_KEYS,
+    menuBarApp: true,
+  });
+  const { run } = fakeRun(undefined, undefined, versions);
+  const result = await packageAt(paths, { dekto: MENU_BAR, run });
+  expect(result.type).toBe("packaged");
+  const { launch, plist } = stated(paths.root);
+  expect(launch).toMatchObject({ app: CONFIG.app, menuBarApp: true });
+  expect(plist).toContain("\t<key>LSUIElement</key>\n\t<true/>\n");
+});
+
+test("any other app states nothing of it, and a runner from before the mode packages it", async () => {
+  for (const dekto of [CONFIG, { ...CONFIG, menuBarApp: false }]) {
+    const paths = app();
+    expect((await packageAt(paths, { dekto })).type).toBe("packaged");
+    const { launch, plist } = stated(paths.root);
+    expect(launch).not.toHaveProperty("menuBarApp");
+    expect(plist).not.toContain("LSUIElement");
+  }
+});
+
+test.each<[string, unknown]>([
+  ["states no launch keys", undefined],
+  ["lists the window keys alone", { window: WINDOW_KEYS }],
+  ["says no", { window: WINDOW_KEYS, menuBarApp: false }],
+  ["states it as a string", { window: WINDOW_KEYS, menuBarApp: "true" }],
+  ["states its launch keys as a number", 7],
+])(
+  "a menu-bar-only app on a runner that %s is refused before anything is written",
+  async (_, launch) => {
+    const paths = app();
+    const { run, calls } = fakeRun(
+      undefined,
+      undefined,
+      launch === undefined ? versionsJson() : versionsWithLaunch(launch),
+    );
+    await expect(packageAt(paths, { dekto: MENU_BAR, run })).rejects.toThrow(
+      new PackageError(
+        `package.json "dekto".menuBarApp is written to launch.json as menuBarApp, but the runner 0.0.0 at ${paths.runner} does not say that it knows menu-bar-only apps (--version --json), and one that does not would not start the app; pass a dekto-runner of this release with --runner <path>`,
+      ),
+    );
+    expect(calls).toEqual([]);
+    expect(existsSync(join(paths.root, "dist"))).toBe(false);
+  },
+);
+
 const HELLO_MODULES = realpathSync(
   new URL("../../../fixtures/updates/hello-modules", import.meta.url),
 );

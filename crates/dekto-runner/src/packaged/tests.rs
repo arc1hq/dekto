@@ -147,6 +147,36 @@ fn the_launch_settings_dekto_package_writes_with_a_minimum_size_decode_to_its_co
     );
 }
 
+/// What `dekto package` writes for a fixed menu-bar-only config; the CLI's suite asserts it
+/// writes these exact bytes (`packages/dekto-cli/src/launch-settings.test.ts`).
+const CLI_LAUNCH_MENU_BAR: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/packaging/launch-menu-bar.json"
+));
+
+#[test]
+fn the_launch_settings_dekto_package_writes_for_a_menu_bar_app_decode_to_its_config() {
+    let settings = LaunchSettings::decode(CLI_LAUNCH_MENU_BAR).unwrap();
+    assert!(settings.window.menu_bar_app);
+    assert_eq!(settings.window.title, "Notes");
+    assert!(settings.updates.is_some());
+}
+
+#[test]
+fn a_file_is_a_menu_bar_app_s_only_when_it_says_so() {
+    let menu_bar_app = |members: &str| {
+        let text = format!(r#"{{"format":1,"app":"com.example.notes"{members}}}"#);
+        decode(&text).unwrap().window.menu_bar_app
+    };
+    // Every file from before the key, with a window or without.
+    assert!(!menu_bar_app(""));
+    assert!(!menu_bar_app(r#","window":{"title":"Notes"}"#));
+    assert!(!decode(LAUNCH).unwrap().window.menu_bar_app);
+    assert!(!menu_bar_app(r#","menuBarApp":false"#));
+    assert!(menu_bar_app(r#","menuBarApp":true"#));
+    assert!(menu_bar_app(r#","window":{"title":"a"},"menuBarApp":true"#));
+}
+
 /// `dekto package` refuses a title that is not well-formed Unicode because the escape
 /// `JSON.stringify` writes for a lone surrogate is refused here.
 #[test]
@@ -223,6 +253,21 @@ fn a_missing_unknown_or_duplicate_key_is_refused_by_name() {
         (
             r#"{"format":1,"app":"com.example.notes","window":{"size":1}}"#,
             "UnknownKey { object: Window }",
+        ),
+        // It is the app's, not the main window's and not the updates'.
+        (
+            r#"{"format":1,"app":"com.example.notes","window":{"menuBarApp":true}}"#,
+            "UnknownKey { object: Window }",
+        ),
+        (
+            format!(
+                r#"{{"format":1,"app":"com.example.notes","updates":{{"key":"{TEST_KEY}","menuBarApp":true}}}}"#
+            ).as_str(),
+            "UnknownKey { object: Updates }",
+        ),
+        (
+            r#"{"format":1,"app":"com.example.notes","menuBarApp":true,"menuBarApp":true}"#,
+            "DuplicateKey { object: Root }",
         ),
         (
             r#"{"format":1,"format":1,"app":"com.example.notes"}"#,
@@ -356,11 +401,24 @@ fn a_value_of_the_wrong_type_is_refused_by_name() {
 }
 
 #[test]
+fn a_menu_bar_key_that_is_no_boolean_is_refused_by_name() {
+    for value in [r#""true""#, "1", "0", "null", "{}", "[true]"] {
+        assert_eq!(
+            refused(&format!(
+                r#"{{"format":1,"app":"a.b","menuBarApp":{value}}}"#
+            )),
+            "WrongType { field: MenuBarApp, expected: Boolean }",
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn the_messages_name_the_field_and_never_echo_the_file() {
     for (text, message) in [
         (
             r#"{"format":1,"app":"com.example.notes","secret":1}"#,
-            "launch.json: the object has an unknown key; format 1 defines format, app, name, window and updates",
+            "launch.json: the object has an unknown key; format 1 defines format, app, name, menuBarApp, window and updates",
         ),
         (
             r#"{"format":1,"app":"a.b","name":"secret/"}"#,
@@ -405,6 +463,10 @@ fn the_messages_name_the_field_and_never_echo_the_file() {
         (
             r#"{"format":1,"app":"a.b","window":{"width":"secret"}}"#,
             "launch.json: window.width must be a number",
+        ),
+        (
+            r#"{"format":1,"app":"a.b","menuBarApp":"secret"}"#,
+            "launch.json: menuBarApp must be a boolean",
         ),
         (r#"{"format":1}"#, "launch.json: app is missing"),
         ("[]", "launch.json: the document must be an object"),

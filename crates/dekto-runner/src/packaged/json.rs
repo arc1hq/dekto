@@ -1,8 +1,8 @@
 //! A JSON value tree that keeps every object entry, so a duplicate key stays visible:
 //! `serde_json::Value` keeps only the last of two equal keys. The rules are those of
 //! dekto-updates' tree for `latest.json`, whose module is private to that crate; this one
-//! keeps a number's value, because a window's width and height need it. `serde_json` bounds
-//! the nesting depth.
+//! keeps a number's and a boolean's value, because a window's size and `menuBarApp` need
+//! them. `serde_json` bounds the nesting depth.
 
 use super::{LaunchError, LaunchObject};
 use serde::Deserialize;
@@ -13,7 +13,7 @@ use std::fmt;
 #[derive(Debug)]
 pub(super) enum Json {
     Null,
-    Bool,
+    Bool(bool),
     Number(serde_json::Number),
     String(String),
     Array,
@@ -40,8 +40,8 @@ impl<'de> Visitor<'de> for JsonVisitor {
         Ok(Json::Null)
     }
 
-    fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Json, E> {
-        Ok(Json::Bool)
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Json, E> {
+        Ok(Json::Bool(value))
     }
 
     fn visit_u64<E: de::Error>(self, value: u64) -> Result<Json, E> {
