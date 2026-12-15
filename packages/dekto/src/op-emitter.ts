@@ -2,6 +2,7 @@ import {
   accessibilityDeclaration,
   accessibilityEqual,
 } from "./accessibility.js";
+import type { ScrollViewHandle } from "./components.js";
 import {
   bindSplitPane,
   emitRows,
@@ -58,6 +59,7 @@ import type {
   ListScrollRequest,
   ListSelectionRequest,
   SplitPaneCommand,
+  ViewScrollRequest,
 } from "./shadow-tree.js";
 import {
   type ChildNode,
@@ -326,6 +328,17 @@ function warnUnfocusable(target: ChildNode): void {
   );
 }
 
+/**
+ * Development only: native lays a nested Text out as part of its paragraph, so it has no
+ * frame to report.
+ */
+function warnInlineLayout(instance: ElementNode): void {
+  if (instance.parent?.type === "Text")
+    console.warn(
+      "Text: onLayout is never called on a Text inside a Text; put it on the outer one",
+    );
+}
+
 /** Native press interest: `onPress`, or a toolbar's » activation (`toolbar_overflow`). */
 function pressable(props: HostProps): boolean {
   return Boolean(props.onPress || props.onToolbarOverflow);
@@ -419,7 +432,10 @@ export function createEmitter(
     has: (id: number) => liveNodes.has(String(id)),
     values: () => liveNodes.values(),
   };
-  const pendingScrolls = new Map<ElementNode, ListScrollRequest>();
+  const pendingScrolls = new Map<
+    ElementNode,
+    ListScrollRequest | ViewScrollRequest
+  >();
   // The props each list declares at flush, for its rows and metadata. Queued before an
   // update's checks, because React edits a list's children before its own update. An
   // update that applied makes them the instance's props, so they differ only after a
@@ -451,10 +467,13 @@ export function createEmitter(
   // Weak, so neither costs a removal anything. A handle holds its element's ID and not the
   // element, so one the app keeps after unmount keeps no removed element alive.
   const focused = new WeakSet<ChildNode>();
-  const handles = new WeakMap<ElementNode, ViewHandle>();
+  const handles = new WeakMap<ElementNode, ViewHandle | ScrollViewHandle>();
   // What makes React commit in the caller's lane: one dispatch per mounted root, since the
   // element's own need not be known. The first commit carries the requests of all.
   const committers = new Set<() => void>();
+  function requestCommit(): void {
+    for (const commit of committers) commit();
+  }
   function queueFocus(id: number, focused: boolean): void {
     const key = `${id}${focused}`;
     pendingFocuses.delete(key);
@@ -463,14 +482,21 @@ export function createEmitter(
   function requestFocus(id: number, focused: boolean): void {
     if (!live.has(id)) return;
     queueFocus(id, focused);
-    for (const commit of committers) commit();
+    requestCommit();
   }
   /** What a ref on `instance` holds: one object for the instance's whole life. */
-  function handleOf(instance: ElementNode): ViewHandle {
+  function handleOf(instance: ElementNode): ViewHandle | ScrollViewHandle {
     let handle = handles.get(instance);
     if (!handle) {
       const id = nativeId(instance);
-      handle = {
+      handle = instance.props.createHandle?.((read) => {
+        const target = live.get(id);
+        if (!target || target.type === "Raw") return;
+        const request = read(target.props.scroll);
+        if (!request) return;
+        pendingScrolls.set(target, request);
+        requestCommit();
+      }) ?? {
         focus: () => requestFocus(id, true),
         blur: () => requestFocus(id, false),
         isFocused() {
@@ -634,6 +660,12 @@ export function createEmitter(
         if (current.type === "Text" && current.props.selectable)
           props.selectable = true;
         if (pressable(current.props)) props.press = true;
+        if (current.props.onLayout) {
+          props.layout_change = true;
+          if (process.env.NODE_ENV !== "production") warnInlineLayout(current);
+        }
+        if (current.props.stickToEnd) props.stick_to_end = true;
+        if (current.props.onAtEndChange) props.at_end_change = true;
         if (current.type === "View") {
           if (current.props.windowDrag) props.window_drag = true;
           if (current.props.onFileDrop) props.drop = { files: true };
@@ -1061,6 +1093,16 @@ export function createEmitter(
       inputPatch.animating =
         props.animating === undefined ? "reset" : { set: props.animating };
     }
+    const observes = Boolean(props.onLayout);
+    if (observes !== Boolean(instance.props.onLayout)) {
+      inputPatch.layout_change = { set: observes };
+      if (process.env.NODE_ENV !== "production" && observes)
+        warnInlineLayout(instance);
+    }
+    if (Boolean(props.stickToEnd) !== Boolean(instance.props.stickToEnd))
+      inputPatch.stick_to_end = { set: Boolean(props.stickToEnd) };
+    if (Boolean(props.onAtEndChange) !== Boolean(instance.props.onAtEndChange))
+      inputPatch.at_end_change = { set: Boolean(props.onAtEndChange) };
     // A request is checked against the limit in force when it applies, so it goes
     // before a patch that lowers the limit and after one that raises or removes it.
     let requestFirst = false;

@@ -449,16 +449,11 @@ const SOURCE_VARIANTS: {
 export type KindProps<Tag extends keyof Kind> = NonNullable<Kind[Tag]>;
 
 /**
- * Keys the wire takes and no host prop declares yet (CTL-1): the emitter sends none of
- * them, so they have no case and are not in `PAIRS`. The unit that emits one takes it out
- * of here, and tsc then demands its case.
+ * Keys the wire takes and no host prop declares yet, none today: the emitter sends none
+ * of them, so they have no case and are not in `PAIRS`. The unit that emits one takes it
+ * out of here, and tsc then demands its case.
  */
-export const UNSENT = {
-  view: ["stick_to_end", "at_end_change", "layout_change"],
-  text: ["layout_change"],
-  text_input: ["layout_change"],
-  image: ["layout_change"],
-} as const satisfies {
+export const UNSENT = {} as const satisfies {
   readonly [Tag in Exclude<
     keyof Kind,
     "raw"
@@ -506,6 +501,9 @@ export const CASES: {
       sends: "patch",
       changed: { focusEntry: 1 },
     },
+    layout_change: flag("onLayout"),
+    stick_to_end: flag("stickToEnd", true),
+    at_end_change: flag("onAtEndChange"),
     scroll: {
       declared: { scroll: "vertical" },
       sends: "patch",
@@ -635,6 +633,7 @@ export const CASES: {
     inactive_style: textOverlay("inactiveStyle"),
     selected_style: textOverlay("selectedStyle"),
     context_menu: { declared: { onContextMenu: press }, sends: "patch" },
+    layout_change: flag("onLayout"),
     selectable: { declared: { selectable: true }, sends: "patch" },
     number_of_lines: {
       declared: { numberOfLines: 1 },
@@ -684,6 +683,7 @@ export const CASES: {
     },
     change_text: flag("onChangeText"),
     submit: flag("onSubmit"),
+    layout_change: flag("onLayout"),
     multiline: {
       declared: { multiline: MULTILINE },
       sends: "patch",
@@ -719,6 +719,7 @@ export const CASES: {
       changed: { resizeMode: "stretch" },
       removed: { set: "contain" },
     },
+    layout_change: flag("onLayout"),
     load_start: flag("onLoadStart"),
     load: flag("onLoad"),
     error: flag("onError"),

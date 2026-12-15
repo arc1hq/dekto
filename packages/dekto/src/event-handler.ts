@@ -221,6 +221,27 @@ export function handlerFor(
           callback({ nativeEvent: { pageX: event.x, pageY: event.y } });
       break;
     }
+    case "layout_change": {
+      const callback = props.onLayout;
+      if (callback)
+        handler = () =>
+          callback({
+            nativeEvent: {
+              layout: {
+                x: event.x,
+                y: event.y,
+                width: event.width,
+                height: event.height,
+              },
+            },
+          });
+      break;
+    }
+    case "at_end_change": {
+      const callback = props.onAtEndChange;
+      if (callback) handler = () => callback(event.at_end);
+      break;
+    }
     case "change_text": {
       if (instance.type !== "TextInput") break;
       instance.native = {

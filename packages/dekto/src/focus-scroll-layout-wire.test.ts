@@ -107,7 +107,8 @@ test("an undefined at_end is malformed", () => {
 });
 
 test("the two events reach a live element, run no handler and raise nothing", async () => {
-  // Every handler an element can hold, so that a kind falling into a neighbour's shows.
+  // Handlers of other events, so that a kind falling into a neighbour's shows. The two
+  // events' own are in scroll-and-layout.test.ts.
   const script = await compile(`import React from 'react';
 import {createRoot, Text, View} from './src/index.ts';
 const h = React.createElement;

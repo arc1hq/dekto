@@ -45,11 +45,13 @@ const KIND_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
  */
 const DEFAULTS: Declaration = {
   animating: true,
+  at_end_change: false,
   change_text: false,
   chevron: { direction: "down" },
   ellipsize_mode: "tail",
   error: false,
   hidden: false,
+  layout_change: false,
   layer: {
     popover: { initial_focus: "first" },
     sheet: { open: true },
@@ -77,6 +79,7 @@ const DEFAULTS: Declaration = {
     collapsible: false,
     default_collapsed: false,
   },
+  stick_to_end: false,
   submit: false,
   table: { alternating: false },
 };

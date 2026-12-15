@@ -23,7 +23,9 @@ export interface SupportedHostConfig {
   getChildHostContext: (_context: string, type: string) => string;
   getPublicInstance: (
     instance: import("./shadow-tree.js").ElementNode,
-  ) => import("./focus-props.js").ViewHandle;
+  ) =>
+    | import("./focus-props.js").ViewHandle
+    | import("./components.js").ScrollViewHandle;
   createInstance: (
     type: string,
     props: HostProps,

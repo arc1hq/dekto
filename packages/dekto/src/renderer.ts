@@ -216,7 +216,8 @@ function session(host: Host) {
       if (!instance) return;
       // Snapshots synchronize retained edit state even after a hide, and a range
       // posted just before a hide still updates the reservoir; interaction events
-      // queued before a hide must still be dropped.
+      // queued before a hide must still be dropped. Native does not repeat a frame or an
+      // end it posted, so one dropped here would be missing once the element is shown.
       if (
         event.kind !== "blur" &&
         event.kind !== "change_text" &&
@@ -224,6 +225,8 @@ function session(host: Host) {
         event.kind !== "list_range" &&
         event.kind !== "selection_change" &&
         event.kind !== "split_change" &&
+        event.kind !== "layout_change" &&
+        event.kind !== "at_end_change" &&
         // A closing layer must still be removed when it is hidden, or it would stay
         // mounted with nothing left to dismiss it.
         event.kind !== "dismiss" &&

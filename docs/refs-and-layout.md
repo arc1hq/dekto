@@ -1,8 +1,9 @@
 # Refs and layout
 
 A `ref` on a component gives your code a handle on the element native drew for it. This
-file says which components take one and what its methods do. The design and its reasons are
-in [CTL-1](decisions/CTL-1.md).
+file says which components take one and what its methods do, how a `ScrollView` stays at its
+end, and how to learn an element's size. The design and its reasons are in
+[CTL-1](decisions/CTL-1.md).
 
 ## Focus
 
@@ -46,8 +47,8 @@ Each of these gives its ref a `ViewHandle`:
 | `TextInput`, `SearchField`, `ComboBox`      | the text field                                                  |
 | `Slider`, `Stepper`, `DatePicker`           | the control                                                     |
 
-`List`, `SectionList`, `Table` and `SplitView` have handles of their own, with other
-methods.
+`ScrollView` has a handle that moves its content ([Scrolling](#scrolling)). `List`,
+`SectionList`, `Table` and `SplitView` have handles of their own, with other methods.
 
 A `SegmentedControl` has one handle for all its segments. `focus()` leaves focus on the
 segment that has it. If none does, it goes where Tab would: to the selected segment, or to
@@ -99,3 +100,130 @@ element that mounted hidden. If several mount in one window, the last one wins.
   whatever commit comes next, which may be much later. Call it outside.
 - **Do not put `autoFocus` in a List row.** A row that scrolls out of view and back mounts
   again, and takes focus again each time.
+
+## Scrolling
+
+A `ref` on a `ScrollView` holds a `ScrollViewHandle`:
+
+| Method                          | What it does                                                         |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `scrollTo({x?, y?, animated?})` | moves the content to a distance in points from its start             |
+| `scrollToEnd({animated?})`      | moves to the end of the content, the content of this commit included |
+
+A `ScrollView` scrolls one axis, so `scrollTo` reads `y`, or `x` when the `ScrollView` is
+`horizontal` at the time of the call, and ignores the other. Without a value for that axis
+nothing moves. A value past the end stops at the end, and a negative one counts as 0. A value
+that is not a finite number throws a `TypeError`.
+
+`animated` is `false` by default, unlike in React Native. An animated scroll takes a quarter
+of a second and runs in Rust. It jumps when Reduce Motion is on, and the person's own
+scrolling stops it where it is.
+
+A request goes to native as `focus()` does: with the next commit, after that commit's other
+changes. So `setMessages(…)`, `scrollToEnd()` and `focus()` in one handler reach native
+together, and the view lands on the new end. Of several requests for one `ScrollView` only the
+last is sent. If the commit also focuses something inside the `ScrollView`, the scroll
+request decides where the content stops. After the `ScrollView` unmounts, a handle you kept
+does nothing.
+
+There is no `onScroll`. Native scrolls without waiting for JavaScript, and the next section
+covers what a chat needs.
+
+### Staying at the end
+
+`stickToEnd` keeps a `ScrollView` at its end while its content grows or its own size changes.
+The frame that draws the new content already shows the end, also while JavaScript is busy.
+
+- The view opens at its end.
+- Scrolling towards the start, by any amount, stops it. Content that arrives while the person
+  reads earlier messages does not move what they see.
+- Scrolling back to within a point of the end resumes it, and so does `scrollToEnd()`.
+  `scrollTo()` resumes it if it lands there and stops it if it does not.
+- If you add the prop later, it starts only when the view is at its end at that moment.
+
+`onAtEndChange(atEnd)` is called with `false` when the view leaves its end and with `true` when
+it is back, once per crossing. It works with or without `stickToEnd`. A view that opens at its
+end sends nothing, so start your state at `true`:
+
+```tsx
+import { useRef, useState } from "react";
+import { Button, ScrollView, type ScrollViewHandle, Text, View } from "dekto";
+
+interface Message {
+  readonly id: string;
+  readonly text: string;
+}
+
+function Transcript({ messages }: { messages: readonly Message[] }) {
+  const view = useRef<ScrollViewHandle>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView
+        ref={view}
+        stickToEnd
+        onAtEndChange={setAtEnd}
+        style={{ flex: 1 }}
+      >
+        {messages.map((message) => (
+          <Text key={message.id}>{message.text}</Text>
+        ))}
+      </ScrollView>
+      {atEnd ? null : (
+        <Button
+          title="Jump to latest"
+          onPress={() => view.current?.scrollToEnd({ animated: true })}
+        />
+      )}
+    </View>
+  );
+}
+```
+
+`stickToEnd` does not anchor content. If you add earlier messages above while the person reads,
+what they see moves down by the height you added. A `List` does anchor its rows, but it has no
+`stickToEnd`.
+
+## Layout events
+
+`View`, `Text`, `Image`, `TextInput`, `Pressable` and `ScrollView` take `onLayout`. It receives
+the element's frame in React Native's shape:
+
+```tsx
+<View
+  onLayout={({ nativeEvent: { layout } }) => {
+    setWide(layout.width >= 600);
+  }}
+/>;
+```
+
+`layout` has `x`, `y`, `width` and `height` in points. They describe the element's border box
+relative to its parent's, rounded to device pixels. A `ScrollView` reports its viewport, not its
+content. Inside a `List`, the parent of what you render is the row's wrapper, so the row's place
+in the list is not reported.
+
+- It is called once when the element is first laid out, and again only when the frame changed.
+  Scrolling a parent does not change it.
+- If JavaScript is slow you get the newest frame, not each one in between.
+- While the window is resized or a split is dragged, it can be called once per drawn frame.
+  While a style transition changes the layout, it waits for the transition's last frame.
+- A hidden element reports nothing. Once it is shown, it reports if its frame is not the last
+  one you were told.
+- It is never called on a `Text` inside a `Text`, which has no box of its own. Development logs a
+  warning. Put it on the outer `Text`.
+
+### Do not size elements with it
+
+The answer always comes late. Native draws the first frame, then calls `onLayout`, and what you
+change in it shows at least one frame after that. An element whose size comes from `onLayout`
+is therefore seen at the wrong size first.
+
+- For sizes, use flex, percentages, `minWidth` and `maxWidth`. Native resolves them in the same
+  frame.
+- Use `onLayout` for decisions that styles cannot make, such as the number of columns. Start from
+  a good guess, for example from `useWindowDimensions()`.
+- If the handler changes the element's own size, native calls it again. A handler whose answer
+  never settles keeps the app busy, though the window goes on responding.
+
+There is no `measure()`. Its answer could be out of date when it arrives. To place something beside
+an element, use `Menu` or `Popover`, which native anchors.

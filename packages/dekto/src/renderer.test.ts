@@ -1133,7 +1133,8 @@ test("every golden has a scenario", () => {
   // date-picker.test.ts; date-calendar-edge-page by date-calendar.test.ts; toolbar
   // and toolbar-squeeze by toolbar.test.ts, toolbar-overflow-menu by toolbar-overflow.test.ts;
   // text-emphasis, tabular-numbers, per-side-borders, shadows by own .test.ts; display-none by display-style.test.ts;
-  // status-items by status-item.test.ts; focus-requests by focus-handles.test.ts.
+  // status-items by status-item.test.ts; focus-requests by focus-handles.test.ts;
+  // scroll-and-layout by scroll-and-layout.test.ts.
   // This file's app (renderer.test-helper.ts) also runs text-input-controlled in
   // text-input-controlled.test.ts, list-windowed-* (7) in list-windowed.test.ts and
   // drag-drop-api in drag-drop.test.ts.
@@ -1141,7 +1142,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(81);
+  ).toHaveLength(82);
 });
 
 test("dependency probe folding preserves application globals", async () => {

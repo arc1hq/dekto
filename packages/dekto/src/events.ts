@@ -9,6 +9,27 @@ export interface ContextMenuRequestEvent {
   nativeEvent: { pageX: number; pageY: number };
 }
 
+/**
+ * Passed to `onLayout`: the element's border box in points, relative to the border box of
+ * its parent, as React Native's.
+ */
+export interface LayoutEvent {
+  nativeEvent: {
+    layout: { x: number; y: number; width: number; height: number };
+  };
+}
+
+/** The layout callback of the elements native reports frames for. */
+export interface LayoutProps {
+  /**
+   * Receives this element's frame after native laid it out: once when it is first laid
+   * out, then each time the frame changed, newest value only. Scrolling a parent does not
+   * change it. The answer is always at least one drawn frame late, so size elements with
+   * `style` and use this for decisions, such as a number of columns.
+   */
+  onLayout?: (event: LayoutEvent) => void;
+}
+
 /** Opaque file capability, valid only in the native session that issued it. */
 export type DroppedFileHandle = number & {
   readonly __droppedFile: unique symbol;

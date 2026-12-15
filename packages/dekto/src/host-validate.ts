@@ -129,6 +129,18 @@ const KIND_ONLY = {
       falsyIsAbsent: true,
       message: (type) => `${type} does not support onContextMenu`,
     },
+    {
+      props: ["onLayout"],
+      kinds: ["View", "Text", "TextInput", "Image"],
+      falsyIsAbsent: true,
+      message: (type) => `${type} does not support onLayout`,
+    },
+    {
+      props: ["stickToEnd", "onAtEndChange"],
+      kinds: VIEW,
+      falsyIsAbsent: true,
+      message: (type) => `${type} does not support stickToEnd`,
+    },
   ],
   /** Checked when React creates an instance, after its styles, and on update. */
   structure: [
@@ -278,8 +290,9 @@ export function sameSplitPane(
 const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
 
 /**
- * Rejects window drag, file drops and context menus on host kinds that cannot carry
- * them, then invalid window drag and file drop values, which only a View reaches.
+ * Rejects window drag, file drops, context menus, layout events and staying at the end on
+ * host kinds that cannot carry them, then invalid window drag and file drop values, which
+ * only a View reaches.
  */
 export function validateDragDropAndContextMenu(
   type: string,

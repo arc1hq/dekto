@@ -19,6 +19,7 @@ export { ComboBox, type ComboBoxProps } from "./combo-box.js";
 export type {
   MultilineTextInputProps,
   PressableProps,
+  ScrollViewHandle,
   ScrollViewProps,
   SingleLineTextInputProps,
   TextInputProps,
@@ -76,6 +77,7 @@ export type {
   DroppedFile,
   DroppedFileHandle,
   FileDropEvent,
+  LayoutEvent,
 } from "./events.js";
 export {
   type FileHandle,

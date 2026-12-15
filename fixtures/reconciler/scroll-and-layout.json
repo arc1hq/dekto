@@ -1,0 +1,253 @@
+{
+  "scenario": "scroll-and-layout",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "press": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {
+                "direction": "column"
+              },
+              "stick_to_end": true,
+              "at_end_change": true,
+              "scroll": "vertical"
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65538,
+          "kind": {
+            "view": {
+              "style": {
+                "shrink": 0
+              }
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65539,
+          "kind": {
+            "text": {
+              "layout_change": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65540,
+          "kind": {
+            "raw": "a"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65539,
+          "child": 65540
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "append",
+          "parent": 65537,
+          "child": 65538
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "create",
+          "id": 65541,
+          "kind": {
+            "view": {
+              "layout_change": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65542,
+          "kind": {
+            "text_input": {
+              "focusable": true,
+              "layout_change": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65541,
+          "child": 65542
+        },
+        {
+          "op": "append",
+          "parent": 65536,
+          "child": 65541
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65543,
+          "kind": {
+            "text": {
+              "layout_change": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65544,
+          "kind": {
+            "raw": "b"
+          }
+        },
+        {
+          "op": "append",
+          "parent": 65543,
+          "child": 65544
+        },
+        {
+          "op": "append",
+          "parent": 65538,
+          "child": 65543
+        },
+        {
+          "op": "scroll_list",
+          "id": 65537,
+          "end": true
+        },
+        {
+          "op": "focus",
+          "id": 65542,
+          "focused": true
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "scroll_list",
+          "id": 65537,
+          "offset": 0,
+          "animated": true
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "layout_change": {
+              "set": true
+            },
+            "stick_to_end": {
+              "set": false
+            },
+            "at_end_change": {
+              "set": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65538,
+          "child": 65539
+        },
+        {
+          "op": "destroy",
+          "id": 65539
+        },
+        {
+          "op": "patch",
+          "id": 65538,
+          "props": {
+            "style": {
+              "set": {
+                "shrink": 0,
+                "direction": "row"
+              }
+            }
+          }
+        },
+        {
+          "op": "patch",
+          "id": 65537,
+          "props": {
+            "layout_change": {
+              "set": false
+            },
+            "style": {
+              "set": {
+                "direction": "row"
+              }
+            },
+            "scroll": {
+              "set": "horizontal"
+            }
+          }
+        },
+        {
+          "op": "scroll_list",
+          "id": 65537,
+          "end": true,
+          "animated": true
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65537
+        },
+        {
+          "op": "destroy",
+          "id": 65537
+        },
+        {
+          "op": "remove",
+          "parent": 65536,
+          "child": 65541
+        },
+        {
+          "op": "destroy",
+          "id": 65541
+        }
+      ]
+    }
+  ]
+}

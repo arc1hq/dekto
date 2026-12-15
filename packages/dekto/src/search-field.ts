@@ -15,7 +15,7 @@ import type { StyleInput, ViewStyle } from "./style.js";
 export interface SearchFieldProps
   extends Omit<
     SingleLineTextInputProps,
-    "onChangeText" | "onSubmit" | "accessibilityRole" | "style"
+    "onChangeText" | "onSubmit" | "onLayout" | "accessibilityRole" | "style"
   > {
   /** Called for edits and non-empty clears; accept controlled edits by updating value. */
   onChangeText?: (text: string) => void;

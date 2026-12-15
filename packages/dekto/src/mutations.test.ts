@@ -119,6 +119,7 @@ test("public instances expose no mutable renderer state, and leave none on the n
   expect(
     Object.values(handle).every((value) => typeof value === "function"),
   ).toBe(true);
+  if (!("focus" in handle)) throw new Error("a View's handle is no ViewHandle");
   handle.focus();
   emitter.flush();
   // An element without a ref pays nothing, so one with a ref keeps its state elsewhere too.

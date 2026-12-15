@@ -1,7 +1,11 @@
 import { createElement, type ReactNode, type Ref, useReducer } from "react";
 import { jsx } from "react/jsx-runtime";
 import type { AccessibilityProps } from "./accessibility.js";
-import type { ContextMenuRequestEvent, FileDropEvent } from "./events.js";
+import type {
+  ContextMenuRequestEvent,
+  FileDropEvent,
+  LayoutProps,
+} from "./events.js";
 import type {
   FocusProps,
   FocusTargetProps,
@@ -11,9 +15,11 @@ import {
   type AccessibilityRole,
   type ChangeTextEvent,
   MAX_MULTILINE_LINES,
+  MAX_SCROLL_OFFSET,
   MAX_TEXT_BYTES,
   type Multiline,
 } from "./protocol.js";
+import type { RequestScroll } from "./shadow-tree.js";
 import {
   type StyleInput,
   StyleSheet,
@@ -38,6 +44,7 @@ const hostElement: ForwardHostElement =
 export interface ViewProps
   extends FocusProps<ViewStyle>,
     FocusTargetProps,
+    LayoutProps,
     AccessibilityProps {
   /** Declares a native window drag region; omit to disable. */
   windowDrag?: true;
@@ -93,7 +100,10 @@ export interface ViewProps
   onContextMenu?: (event: ContextMenuRequestEvent) => void;
 }
 /** Uncontrolled single-line native input; later defaultValue changes are ignored. */
-export interface ImageProps extends FocusProps<ViewStyle>, AccessibilityProps {
+export interface ImageProps
+  extends FocusProps<ViewStyle>,
+    LayoutProps,
+    AccessibilityProps {
   ref?: Ref<ViewHandle>;
   source:
     | Exclude<import("./protocol.js").ImageSource, { dropped: number }>
@@ -118,6 +128,7 @@ export function Image(props: ImageProps): ReactNode {
 interface TextInputCommonProps
   extends FocusProps<TextStyle>,
     FocusTargetProps,
+    LayoutProps,
     Omit<AccessibilityProps, "accessibilityRole"> {
   /** As `AccessibilityProps.accessibilityRole`, and `"searchbox"` makes it a search field. */
   accessibilityRole?: AccessibilityRole;
@@ -277,6 +288,7 @@ export function TextInput(props: TextInputProps): ReactNode {
 export interface TextProps
   extends FocusProps<TextStyle>,
     FocusTargetProps,
+    LayoutProps,
     AccessibilityProps {
   children?: ReactNode;
   style?: StyleInput<TextStyle>;
@@ -308,6 +320,7 @@ export interface TextProps
 export interface PressableProps
   extends FocusProps<ViewStyle>,
     FocusTargetProps,
+    LayoutProps,
     AccessibilityProps {
   children?: ReactNode;
   onPress?: () => void;
@@ -324,8 +337,38 @@ export interface PressableProps
   inactiveStyle?: StyleInput<ViewStyle>;
   hidden?: boolean;
 }
-export interface ScrollViewProps extends AccessibilityProps {
+/** What a ref on a ScrollView holds. After unmount both methods do nothing. */
+export interface ScrollViewHandle {
+  /**
+   * Moves the content to a distance in points from its start, on the axis the ScrollView
+   * scrolls when you call it; the other one is ignored, and without a value for its own
+   * axis nothing moves. Native stops at the end of the content. A value that is not a
+   * finite number throws a TypeError, and a negative one counts as 0.
+   *
+   * The request goes with the commit the call starts or joins, as `ViewHandle.focus` does,
+   * and of several for one ScrollView the last wins. `animated` (default false, unlike
+   * React Native) moves over a quarter of a second, in Rust.
+   */
+  scrollTo(params: { x?: number; y?: number; animated?: boolean }): void;
+  /** Moves to the end of the content, the content of the same commit included. */
+  scrollToEnd(params?: { animated?: boolean }): void;
+}
+/** `onLayout` reports the viewport, not the content. */
+export interface ScrollViewProps extends LayoutProps, AccessibilityProps {
   children?: ReactNode;
+  ref?: Ref<ScrollViewHandle>;
+  /**
+   * Keeps the view at its end while its content or its size changes, as a chat does, in
+   * the frame that draws the change. Scrolling towards the start stops it, and returning
+   * to the end or `scrollToEnd()` resumes it. Native does this without JS.
+   */
+  stickToEnd?: boolean;
+  /**
+   * Called with false when the view leaves its end and with true when it is back, however
+   * it moved and with or without `stickToEnd`: once per crossing, never per frame. Start
+   * from true: a view that opens at its end sends nothing.
+   */
+  onAtEndChange?: (atEnd: boolean) => void;
   /** Scrolls along the horizontal axis instead of the vertical one. */
   horizontal?: boolean;
   /**
@@ -349,6 +392,34 @@ const scrollStyles = StyleSheet.create({
   verticalContent: { flexShrink: 0 },
   horizontalContent: { flexShrink: 0, flexDirection: "row" },
 });
+/** A coordinate of `scrollTo`, in the range native takes. */
+function scrollOffset(
+  name: "x" | "y",
+  value: number | undefined,
+): number | undefined {
+  if (value === undefined) return value;
+  if (!Number.isFinite(value))
+    throw new TypeError(`scrollTo ${name} must be a finite number`);
+  return Math.min(Math.max(value, 0), MAX_SCROLL_OFFSET);
+}
+/** The wire takes no undefined `animated`, and only a boolean. */
+const animation = (animated: boolean | undefined) =>
+  animated ? ({ animated: true } as const) : {};
+const scrollHandle = (request: RequestScroll): ScrollViewHandle => ({
+  scrollTo({ x, y, animated }) {
+    request((scroll) => {
+      const left = scrollOffset("x", x);
+      const top = scrollOffset("y", y);
+      const offset = scroll === "horizontal" ? left : top;
+      return offset === undefined
+        ? undefined
+        : { offset, ...animation(animated) };
+    });
+  },
+  scrollToEnd({ animated } = {}) {
+    request(() => ({ end: true, ...animation(animated) }));
+  },
+});
 /** A View whose content scrolls natively; the offset never round-trips through JS. */
 export function ScrollView(props: ScrollViewProps): ReactNode {
   const {
@@ -356,13 +427,14 @@ export function ScrollView(props: ScrollViewProps): ReactNode {
     horizontal: horizontalProp,
     style,
     contentContainerStyle,
-    ...accessibility
+    ...viewport
   } = props;
   const horizontal = horizontalProp === true;
   return createElement(
     "View",
     {
-      ...accessibility,
+      ...viewport,
+      createHandle: scrollHandle,
       style: [
         style,
         horizontal ? scrollStyles.horizontal : scrollStyles.vertical,

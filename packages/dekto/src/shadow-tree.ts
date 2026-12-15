@@ -3,7 +3,12 @@ import {
   accessibilityDeclaration,
   type HostAccessibilityProps,
 } from "./accessibility.js";
-import type { ContextMenuRequestEvent, FileDropEvent } from "./events.js";
+import type { ScrollViewHandle } from "./components.js";
+import type {
+  ContextMenuRequestEvent,
+  FileDropEvent,
+  LayoutProps,
+} from "./events.js";
 import type { FocusProps } from "./focus-props.js";
 import type { ListSplice, ListWindow } from "./list-diff.js";
 import type {
@@ -101,6 +106,7 @@ export type HostLayer =
 /** Host props share a wire-compatible style input; component validation enforces kind. */
 export interface HostProps
   extends FocusProps<ViewStyle | TextStyle>,
+    LayoutProps,
     HostAccessibilityProps {
   onFileDrop?: (event: FileDropEvent) => void;
   windowDrag?: true;
@@ -202,6 +208,12 @@ export interface HostProps
   anchor?: AnchorToken;
   /** Set by ScrollView on its viewport View; a Text with it is rejected. */
   scroll?: Scroll;
+  /** View only: asks native to keep a View that scrolls one axis at its end. */
+  stickToEnd?: boolean;
+  /** View only: called when a View that scrolls one axis leaves or reaches its end. */
+  onAtEndChange?: (atEnd: boolean) => void;
+  /** Set by ScrollView: makes what its ref holds, in place of a `ViewHandle`. */
+  createHandle?: (request: RequestScroll) => ScrollViewHandle;
   list?: ListConfig;
   rows?: ListRows;
   /** Internal commit-only native scroll bridge, never serialized. */
@@ -694,6 +706,20 @@ export type ListScrollRequest =
   | { index: number; view_position: number; view_offset: number }
   | { offset: number }
   | { end: true };
+
+/** A movement of a View that scrolls one axis; `animated` is absent rather than false. */
+export type ViewScrollRequest = ({ offset: number } | { end: true }) & {
+  animated?: true;
+};
+
+/**
+ * Queues what `read` returns for the element's committed `scroll` and brings about the
+ * commit that carries it, in place of the element's earlier request. Does nothing when
+ * `read` returns nothing, and does not call it once the element is gone.
+ */
+export type RequestScroll = (
+  read: (scroll: Scroll | undefined) => ViewScrollRequest | undefined,
+) => void;
 
 /** Commit-only bridge between a list sentinel and its current native instance. */
 export interface ListScrollMailbox {
