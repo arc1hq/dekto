@@ -23,7 +23,7 @@ inherited prototype setters cannot intercept their construction.
 - Host interface 10 adds the stream globals: `ReadableStream`, `WritableStream`,
   `TransformStream`, their reader, writer and controllers, `TextDecoderStream`,
   `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. It also adds
-  `crypto` and `Crypto`. All of them load on their first use
+  `crypto`, `Crypto` and `structuredClone`. All of them load on their first use
   ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
   From it on, `fetch` resolves at a response's head and `response.body` streams.
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
@@ -1268,6 +1268,7 @@ nor the end of stdin.
 | `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | The Streams standard's. Loaded on first use.                                                                                                                                                    |
 | `TextDecoderStream`, `TextEncoderStream`                                                                                                                                                       | The Encoding standard's, UTF-8 only like `TextDecoder`. Loaded on first use.                                                                                                                    |
 | `crypto`, `Crypto`                                                                                                                                                                             | `getRandomValues` and `randomUUID` only, from the operating system's random source; there is no `subtle`. Loaded on first use.                                                                  |
+| `structuredClone(value, { transfer? })`                                                                                                                                                        | The HTML standard's, for plain data. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                              |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 
@@ -1555,14 +1556,14 @@ of these globals as a configurable, non-enumerable accessor;
   through its own `constructor`.
 - **A load that fails** (out of heap or stack) throws the engine's error out of the read and
   changes nothing. The next read tries again.
-- **Four files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
-  other nine of the streams and `random.js` the two of `crypto`. Reading one of the nine runs
-  `streams.js` too, but turns only the nine into plain properties. `body-streams.js` defines no
+- **Five files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
+  other nine of the streams, `random.js` the two of `crypto` and `clone.js` `structuredClone`.
+  Reading one of the nine runs `streams.js` too, but turns only the nine into plain properties. `body-streams.js` defines no
   global: it and `streams.js` run when the bundle first reads a response's `body`, or clones a
   response that is still coming, and no global is replaced by that.
-- **Cost.** A session that uses none of them keeps about 11 KB of heap for them. `streams.js`
+- **Cost.** A session that uses none of them keeps about 20 KB of heap for them. `streams.js`
   keeps about 86 KB more, and `transforms.js` about 106 KB or `body-streams.js` about 19 KB on
-  top of that; `random.js` keeps about 8 KB.
+  top of that; `random.js` keeps about 8 KB and `clone.js` about 47 KB.
 - **Streams.** `ReadableStream` has `start`, `pull`, `cancel`, a queuing strategy, `getReader`,
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a
@@ -1582,6 +1583,17 @@ of these globals as a configurable, non-enumerable accessor;
   source (`crates/dekto-js/src/web/random.rs`): when it fails, both throw a `DOMException`
   named `OperationError`. A call that throws leaves the array as it was. `new Crypto()` throws
   a `TypeError`.
+- **`structuredClone`.** Copies primitives, boxed primitives, arrays (holes and extra
+  properties included), plain objects, `Date`, `RegExp`, `Map`, `Set`, the standard `Error`
+  types, `DOMException`, `ArrayBuffer` and its views, however deep, and keeps cycles and shared
+  references. An error keeps `message`, `cause` and `stack`, and loses other properties. A type
+  is told by the object itself, not by its prototype or tag. A buffer in `transfer` is moved
+  without a copy and is detached; a call that throws has moved none. Functions, symbols,
+  promises, iterators, weak collections, `SharedArrayBuffer` and the objects of the web globals
+  throw a `DOMException` named `DataCloneError`. Differences from the standard: a `Proxy` is
+  read through its traps instead of refused, and a view that ends where its resizable buffer
+  ends follows the copy's length. Many small objects take about 15 times as long as a JSON round
+  trip, because each is asked for its type.
 
 ## Tasks and ordering
 

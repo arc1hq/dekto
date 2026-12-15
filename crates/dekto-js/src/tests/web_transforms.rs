@@ -1151,7 +1151,6 @@ fn transforms_loaded_after_a_bundle_patched_everything_still_work() -> TestResul
         const out = {{ __proto__: null, unloaded: kinds(TRANSFORMS).join(), text: '', bytes: '', sink: '' }};
         const aborter = new AbortController(), {{ signal }} = aborter, {{ abort }} = AbortController.prototype;
         const euro = [new Uint8Array([0xe2]), new Uint8Array([0x82, 0xac]), new Uint8Array([0x21, 0xf0])];
-        const StringPrototype = String.prototype, {{ concat }} = StringPrototype;
         poisonAll([String.prototype, AbortController, AbortController.prototype, AbortSignal,
             AbortSignal.prototype, EventTarget, EventTarget.prototype, Event, Event.prototype,
             TextEncoder, TextEncoder.prototype, TextDecoder, TextDecoder.prototype,
@@ -1162,8 +1161,6 @@ fn transforms_loaded_after_a_bundle_patched_everything_still_work() -> TestResul
             'fatal', 'ignoreBOM', 'stream', 'writer', 'reader', 'late', 'done'],
         ['AbortController', 'AbortSignal', 'EventTarget', 'Event', 'TextEncoder', 'TextDecoder',
             'Uint8Array', 'ArrayBuffer', 'String']);
-        // The engine joins template literals with it, and the text globals in web.js have some.
-        defineProperty(StringPrototype, 'concat', {{ __proto__: null, value: concat }});
 
         const open = () => {{
             let controller;

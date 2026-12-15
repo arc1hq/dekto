@@ -1,4 +1,4 @@
-(builtins, randomBytes) => {
+(builtins, randomBytes, tellBy) => {
   // `crypto` and its class `Crypto`, with the two members of the Web Cryptography standard
   // that need no algorithm: getRandomValues and randomUUID. There is no `subtle`, so a
   // library that looks for it takes its other path.
@@ -54,6 +54,9 @@
     #genuine;
     constructor(key = undefined) {
       if (key !== internal) throw new TypeErrorType("Illegal constructor");
+    }
+    static {
+      tellBy((value) => #genuine in value);
     }
     static #check(value) {
       if (!(#genuine in value)) throw new TypeErrorType("Illegal invocation");

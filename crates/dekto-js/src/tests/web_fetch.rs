@@ -1066,7 +1066,7 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
             const groups = [
                 [Array.prototype, ['push', 'map', 'join', 'sort', 'slice', Symbol.iterator]],
                 [String.prototype, ['toLowerCase', 'toUpperCase', 'charCodeAt', 'slice',
-                    'toWellFormed', 'valueOf']],
+                    'toWellFormed', 'valueOf', 'concat']],
                 [Promise.prototype, ['then', 'catch']], [JSON, ['parse', 'stringify']],
                 [Object, ['getOwnPropertyDescriptor', 'defineProperty']],
                 [Reflect, ['apply', 'ownKeys']],
@@ -1082,16 +1082,21 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
             for (let name = 0; name < members.length; name++)
                 defineProperty(Object.prototype, members[name], {get: poison, set: poison,
                     configurable: true});
+            // What a property descriptor may have. These two stay to the end.
+            const accessors = ['get', 'set'];
+            for (let name = 0; name < accessors.length; name++)
+                defineProperty(Object.prototype, accessors[name],
+                    {__proto__: null, get: poison, set: poison});
             for (let name = 0; name < globals.length; name++) globalThis[globals[name]] = undefined;
             const response = await fetch(target, {method: 'POST', body: new Params('q=1'),
                 headers: {'x-z': ' z '}});
             const status = response.status, a = get.call(response.headers, 'A');
             for (let name = 0; name < members.length; name++) delete Object.prototype[members[name]];
             const text = await response.text();
-            // `then` and `catch` are still poisoned.
+            // `then`, `catch` and `concat` are still poisoned.
             let failed = 'resolved';
             try { await fetch('https://example.test/', {headers: {a: '\u0007'}}); }
-            catch (error) { failed = [error.constructor.name, error.code]; }
+            catch (error) { failed = [error.constructor.name, error.code, error.message]; }
             console.log(stringify([status, a, text, failed]));
         })();
         ",
@@ -1103,7 +1108,11 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
             201,
             "1",
             "{\"ok\":true}",
-            ["TypeError", "invalid_argument"]
+            [
+                "TypeError",
+                "invalid_argument",
+                "Network request failed: the request is invalid"
+            ]
         ])]
     );
     let seen = host.seen();

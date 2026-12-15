@@ -89,8 +89,8 @@ use watchdog::Watchdog;
 /// Version 10 is version 9 plus `__dekto.quitRequests` (QUIT-2), with which the app sets the
 /// one listener that decides whether it may quit when the person asks, through
 /// [`Handle::quit_requests`], the globals of `web/load.js`, which load when a bundle first
-/// reads one of them (the streams, and `crypto` with `Crypto`), and a `fetch` that resolves
-/// at a response's head and whose `response.body` is a stream.
+/// reads one of them (the streams, `crypto` with `Crypto`, and `structuredClone`), and a
+/// `fetch` that resolves at a response's head and whose `response.body` is a stream.
 pub const HOST_INTERFACE_VERSION: u32 = 10;
 
 /// Engine heap and execution-stack budgets, in bytes, and the ordered event capacity.

@@ -243,14 +243,15 @@ pub(super) fn heap_after(source: &str) -> i64 {
 
 #[test]
 fn a_session_that_uses_no_stream_pays_only_for_the_accessors() {
-    // Deleting the fourteen accessors lets go of them. The loader stays: a response's body
+    // Deleting the fifteen accessors lets go of them. The loader stays: a response's body
     // may still need the files.
     let without = heap_after(
         "for (const name of ['ReadableStream', 'ReadableStreamDefaultReader',
             'ReadableStreamDefaultController', 'WritableStream', 'WritableStreamDefaultWriter',
             'WritableStreamDefaultController', 'TransformStream',
             'TransformStreamDefaultController', 'TextEncoderStream', 'TextDecoderStream',
-            'CountQueuingStrategy', 'ByteLengthQueuingStrategy', 'crypto', 'Crypto'])
+            'CountQueuingStrategy', 'ByteLengthQueuingStrategy', 'crypto', 'Crypto',
+            'structuredClone'])
             delete globalThis[name];",
     );
     let unused = heap_after("");

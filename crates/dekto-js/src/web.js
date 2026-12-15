@@ -31,6 +31,7 @@
     charCode = String.prototype.charCodeAt,
     fromCharCode = String.fromCharCode,
     sliceString = String.prototype.slice,
+    concatString = String.prototype.concat,
     isView = ArrayBuffer.isView,
     notANumber = Number.isNaN,
     max = Math.max,
@@ -53,28 +54,34 @@
   // Lets AbortSignal construct itself; nothing outside this closure holds it.
   const internal = {};
 
-  // Appends without [[Set]], so a setter a bundle puts on Array.prototype never runs.
+  // What a template literal of `parts` makes, which the engine joins by calling
+  // `String.prototype.concat`: a bundle can patch that. Throws for a Symbol, as one does.
+  const joined = (...parts) => apply(concatString, "", parts);
+  // Appends without [[Set]], so a setter a bundle puts on Array.prototype never runs. A
+  // descriptor has no prototype, so that no `get` or `set` is found on Object.prototype.
   const append = (list, value) =>
     define(list, list.length, {
+      __proto__: null,
       value,
       writable: true,
       enumerable: true,
       configurable: true,
     });
   const required = (count, needed, name) => {
-    if (count < needed)
-      throw new TypeErrorType(
-        `${name} requires ${needed} argument${needed === 1 ? "" : "s"}, but only ${count} present`,
-      );
+    if (count >= needed) return;
+    const wanted = joined(needed, needed === 1 ? " argument" : " arguments");
+    throw new TypeErrorType(
+      joined(name, " requires ", wanted, ", but only ", count, " present"),
+    );
   };
-  // WebIDL DOMString and USVString: a template literal throws for a Symbol, as they do.
-  const domString = (value) => `${value}`;
-  const usvString = (value) => apply(wellFormed, `${value}`, []);
+  // WebIDL DOMString and USVString, which throw for a Symbol.
+  const domString = (value) => apply(concatString, "", [value]);
+  const usvString = (value) => apply(wellFormed, domString(value), []);
   // An absent dictionary reads as no members, never as Object.prototype's.
   const dictionary = (value, name) => {
     if (value === undefined || value === null) return { __proto__: null };
     if (typeof value !== "object" && typeof value !== "function")
-      throw new TypeErrorType(`${name} must be an object`);
+      throw new TypeErrorType(joined(name, " must be an object"));
     return value;
   };
   const isError = (error, prototype) =>
@@ -1050,7 +1057,7 @@
       label = domString(label);
       if (labels[labelOf(label)] !== true)
         throw new RangeErrorType(
-          `The encoding label is not supported: ${label}`,
+          joined("The encoding label is not supported: ", label),
         );
       const init = dictionary(options, "options");
       this.#fatal = !!init.fatal;
@@ -1116,6 +1123,7 @@
   const coded = (message, code) => {
     const error = new TypeErrorType(message);
     define(error, "code", {
+      __proto__: null,
       value: code,
       writable: true,
       enumerable: true,
@@ -1133,7 +1141,7 @@
         : undefined;
     if (code === undefined || !("value" in code)) return error;
     return coded(
-      `Network request failed: ${descriptor(error, "message").value}`,
+      joined("Network request failed: ", descriptor(error, "message").value),
       code.value,
     );
   };
@@ -1144,7 +1152,10 @@
       return convert();
     } catch (error) {
       if (isError(error, rangeErrorPrototype))
-        throw coded(`Network request failed: ${error.message}`, "too_large");
+        throw coded(
+          joined("Network request failed: ", error.message),
+          "too_large",
+        );
       throw error;
     }
   };
@@ -1161,6 +1172,7 @@
     coded,
     failure,
     isParams,
+    joined,
     limited,
     onAbort,
     pairsOf,
@@ -1191,14 +1203,18 @@
     for (let index = 0; index < text.length; index++)
       if (apply(charCode, text, [index]) > 0xff)
         throw new TypeErrorType(
-          `Cannot convert to a ByteString: the character at ${index} is above U+00FF`,
+          joined(
+            "Cannot convert to a ByteString: the character at ",
+            index,
+            " is above U+00FF",
+          ),
         );
     return text;
   };
   const headerName = (value) => {
     const name = byteString(value);
     if (!isToken(name))
-      throw new TypeErrorType(`Invalid header name: "${name}"`);
+      throw new TypeErrorType(joined('Invalid header name: "', name, '"'));
     return apply(lowerCase, name, []);
   };
   const httpWhitespace = (code) =>
@@ -1262,7 +1278,9 @@
       for (let index = 0; index < list.length; index++)
         if (list[index][0] === name)
           value =
-            value === null ? list[index][1] : `${value}, ${list[index][1]}`;
+            value === null
+              ? list[index][1]
+              : joined(value, ", ", list[index][1]);
       return value;
     }
     getSetCookie() {
@@ -1346,7 +1364,7 @@
           const pair = list[index],
             last = result.length === 0 ? null : result[result.length - 1];
           if (last !== null && last[0] === pair[0] && pair[0] !== "set-cookie")
-            last[1] = `${last[1]}, ${pair[1]}`;
+            last[1] = joined(last[1], ", ", pair[1]);
           else append(result, [pair[0], pair[1]]);
         }
         headers.#sorted = result;
@@ -1496,10 +1514,12 @@
       if (method !== undefined) {
         const name = byteString(method);
         if (!isToken(name))
-          throw new TypeErrorType(`Invalid method: "${name}"`);
+          throw new TypeErrorType(joined('Invalid method: "', name, '"'));
         const upper = apply(upperCase, name, []);
         if (forbiddenMethods[upper])
-          throw new TypeErrorType(`The method "${name}" is not allowed`);
+          throw new TypeErrorType(
+            joined('The method "', name, '" is not allowed'),
+          );
         this.#method = methods[upper] ? upper : name;
       }
       if (
@@ -1511,7 +1531,9 @@
       if (redirect !== undefined) {
         const mode = domString(redirect);
         if (!redirects[mode])
-          throw new TypeErrorType(`Invalid redirect mode: "${mode}"`);
+          throw new TypeErrorType(
+            joined('Invalid redirect mode: "', mode, '"'),
+          );
         this.#redirect = mode;
       }
       this.#headers = new Headers();
@@ -1800,7 +1822,7 @@
         if (extracted !== null) {
           if (nullBody(code))
             throw new TypeErrorType(
-              `A response with status ${code} cannot have a body`,
+              joined("A response with status ", code, " cannot have a body"),
             );
           withType(response.#headers, extracted.type);
         }

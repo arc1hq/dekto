@@ -1,4 +1,4 @@
-(builtins) => {
+(builtins, _needed, tellBy) => {
   // ReadableStream with its default reader and controller, as the Streams standard defines
   // them. Byte streams, and so BYOB readers, are refused with a TypeError.
   //
@@ -21,6 +21,7 @@
     iterator,
     tag,
     asyncIteratorPrototype,
+    concatString,
   } = builtins;
   // Lets the classes construct each other; nothing outside this closure holds it.
   const internal = {};
@@ -30,6 +31,8 @@
     (typeof value === "object" && value !== null) ||
     typeof value === "function";
   const isNothing = (value) => value === undefined || value === null;
+  // A template literal calls `String.prototype.concat`, which a bundle can patch.
+  const joined = (...parts) => apply(concatString, "", parts);
 
   const deferred = () => {
     const result = { __proto__: null };
@@ -467,12 +470,13 @@
   // A dictionary argument: absent, or an object.
   const dictionary = (value, name) => {
     if (isNothing(value)) return { __proto__: null };
-    if (!isObject(value)) throw new TypeErrorType(`${name} must be an object`);
+    if (!isObject(value))
+      throw new TypeErrorType(joined(name, " must be an object"));
     return value;
   };
   const callback = (value, name) => {
     if (value !== undefined && typeof value !== "function")
-      throw new TypeErrorType(`${name} must be a function`);
+      throw new TypeErrorType(joined(name, " must be a function"));
     return value;
   };
 
@@ -528,6 +532,9 @@
     error(reason = undefined) {
       errorStream(this.#controller.stream, reason);
     }
+    static {
+      tellBy((value) => #controller in value);
+    }
   }
 
   class ReadableStreamDefaultReader {
@@ -561,6 +568,9 @@
     }
     releaseLock() {
       if (this.#reader.stream !== undefined) release(this.#reader);
+    }
+    static {
+      tellBy((value) => #reader in value);
     }
   }
 
@@ -647,6 +657,9 @@
         );
       });
     }
+    static {
+      tellBy((value) => #reader in value);
+    }
   }
   delete StreamIterator.prototype.constructor;
   setPrototype(StreamIterator.prototype, asyncIteratorPrototype);
@@ -671,7 +684,7 @@
         type = source.type;
       if (type !== undefined)
         throw new TypeErrorType(
-          `An underlying source of type "${type}" is not supported`,
+          joined('An underlying source of type "', type, '" is not supported'),
         );
       setUp(
         this.#record,
@@ -703,7 +716,9 @@
     getReader(options = undefined) {
       const { mode } = dictionary(options, "options");
       if (mode !== undefined)
-        throw new TypeErrorType(`A reader of mode "${mode}" is not supported`);
+        throw new TypeErrorType(
+          joined('A reader of mode "', mode, '" is not supported'),
+        );
       return new ReadableStreamDefaultReader(this);
     }
     pipeThrough(transform, options = undefined) {
@@ -722,6 +737,7 @@
       );
     }
     static {
+      tellBy((value) => #record in value);
       recordOf = (stream) => stream.#record;
       isStream = (value) => isObject(value) && #record in value;
     }

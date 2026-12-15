@@ -12,6 +12,7 @@
     coded,
     failure,
     isParams,
+    joined,
     limited,
     onAbort,
     pairsOf,
@@ -314,7 +315,7 @@
     unsupported: (read, name) =>
       new PromiseType(() => {
         read();
-        throw coded(`${name} bodies are not supported`, "unsupported");
+        throw coded(joined(name, " bodies are not supported"), "unsupported");
       }),
 
     // The body that follows `head`, the native head of request `token`. `signal` is the

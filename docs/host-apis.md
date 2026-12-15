@@ -1535,6 +1535,20 @@ most 65,536 bytes. There is no `crypto.subtle`, so there are no hashes, signatur
 encryption. The exact behaviour is in
 [host.md](host.md#globals-that-load-on-first-use-host-interface-10).
 
+## Copying data
+
+```ts
+const draft = structuredClone(saved);
+const moved = structuredClone(buffer, { transfer: [buffer] });
+```
+
+`structuredClone` is a global (needs host interface 10), as in a browser. It copies plain data
+of any depth, cycles included: primitives, arrays, plain objects, `Date`, `RegExp`, `Map`,
+`Set`, `Error`, `ArrayBuffer` and its views. An instance of a class becomes a plain object. An
+`ArrayBuffer` in `transfer` is moved without a copy and is detached here. A function, a symbol,
+a Promise and a host object (a `Response`, a stream, an `AbortSignal`) throw a `DOMException`
+named `DataCloneError`.
+
 ## Concurrency, rates and errors
 
 Call services from handlers or effects, never during render; a `Storage` read is the

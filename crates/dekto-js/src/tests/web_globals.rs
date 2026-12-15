@@ -281,7 +281,7 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             for (const key of Reflect.ownKeys(value)) {
                 const name = String(key);
                 if (['parseUrl', 'setUrl', 'formParse', 'formSerialize', 'utf8Encode',
-                    'utf8Decode', 'web', 'streams', 'transforms', 'randomBytes', 'builtins', 'internals', 'microtask',
+                    'utf8Decode', 'web', 'streams', 'transforms', 'isHost', 'tellBy', 'randomBytes', 'builtins', 'internals', 'microtask',
                     'PromiseType', 'requests', 'writes', 'aborter', 'finished'].includes(name))
                     found.push(`${path}.${name}`);
                 const property = Object.getOwnPropertyDescriptor(value, key);
@@ -308,7 +308,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             chunks: new ReadableStream().values(), branches: new ReadableStream().tee(),
             writable, writing, writer: writable.getWriter(), transform, transforming,
             encoding: new TextEncoderStream(), decoding: new TextDecoderStream(),
-            counting: new CountQueuingStrategy({ highWaterMark: 1 }), crypto };
+            counting: new CountQueuingStrategy({ highWaterMark: 1 }), crypto,
+            copy: structuredClone({ error: new Error('x'), map: new Map([[1, new Date(0)]]) }) };
         visit(samples, 'samples', 0);
         log(found);
         ",
@@ -975,6 +976,125 @@ fn patched_prototypes_and_replaced_globals_do_not_change_the_web_globals() -> Te
             ]),
             json!(["timeout", "TimeoutError"])
         ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_patched_string_concat_changes_no_conversion_and_no_message() -> TestResult {
+    // The engine joins a template literal by calling `String.prototype.concat`, so the web
+    // files have none, and this bundle uses `+` once it has patched it.
+    let logged = logged(
+        r"
+        const message = (f) => {
+            try { f(); return 'returned'; }
+            catch (error) { return error.name + ': ' + error.message; }
+        };
+        const headers = new Headers([['a', '1'], ['a', '2'], ['b', '3']]);
+        const probes = [
+            () => new TextDecoder().decode(new TextEncoder().encode('é€')),
+            () => new URL('b?c=d', 'https://a/').href,
+            () => new URLSearchParams('q=1').get('q'),
+            () => new DOMException('text', 'AbortError').message,
+            () => new Event('ping').type,
+            () => headers.get('a') + '|' + [...headers].length,
+            () => new Response('x', { statusText: 'fine' }).statusText,
+            () => message(() => new Event()),
+            () => message(() => headers.append('a')),
+            () => message(() => new Event('a', 1)),
+            () => message(() => new Event(Symbol())),
+            () => message(() => new TextDecoder('latin1')),
+            () => message(() => headers.append('a', 'x€')),
+            () => message(() => headers.append('a b', '')),
+            () => message(() => new Request('https://a/', { method: 'a b' })),
+            () => message(() => new Request('https://a/', { method: 'TRACE' })),
+            () => message(() => new Request('https://a/', { redirect: 'never' })),
+            () => message(() => new Response('x', { status: 204 })),
+            () => message(() => new ReadableStream({ type: 'bytes' })),
+            () => message(() => new ReadableStream().getReader({ mode: 'byob' })),
+            () => message(() => new ReadableStream().getReader(1)),
+            () => message(() => new ReadableStream({ pull: 1 })),
+        ];
+        const run = () => probes.map((probe) => probe());
+        const before = run();
+        String.prototype.concat = () => { throw new Error('poisoned'); };
+        const thrownAt = run().findIndex((text, index) => text !== before[index]);
+        // One that returns is worse than one that throws: nothing reports it.
+        String.prototype.concat = () => 'changed';
+        log([before, thrownAt, run().findIndex((text, index) => text !== before[index])]);
+        ",
+    )?;
+    assert_eq!(
+        logged,
+        [json!([
+            [
+                "é€",
+                "https://a/b?c=d",
+                "1",
+                "text",
+                "ping",
+                "1, 2|2",
+                "fine",
+                "TypeError: Event requires 1 argument, but only 0 present",
+                "TypeError: append requires 2 arguments, but only 1 present",
+                "TypeError: eventInitDict must be an object",
+                "TypeError: cannot convert symbol to string",
+                "RangeError: The encoding label is not supported: latin1",
+                "TypeError: Cannot convert to a ByteString: the character at 1 is above U+00FF",
+                "TypeError: Invalid header name: \"a b\"",
+                "TypeError: Invalid method: \"a b\"",
+                "TypeError: The method \"TRACE\" is not allowed",
+                "TypeError: Invalid redirect mode: \"never\"",
+                "TypeError: A response with status 204 cannot have a body",
+                "TypeError: An underlying source of type \"bytes\" is not supported",
+                "TypeError: A reader of mode \"byob\" is not supported",
+                "TypeError: options must be an object",
+                "TypeError: pull must be a function"
+            ],
+            -1,
+            -1
+        ])]
+    );
+    Ok(())
+}
+
+#[test]
+fn accessors_named_like_a_descriptors_members_change_no_web_global() -> TestResult {
+    // A descriptor with a prototype would find these `get` and `set` there, and one that has
+    // both a `get` and a `value` is refused.
+    let logged = logged(
+        r"
+        for (const name of ['get', 'set'])
+            Reflect.defineProperty(Object.prototype, name,
+                { __proto__: null, get: () => { throw new Error('poisoned'); }, configurable: true });
+        const order = [], target = new EventTarget(), controller = new AbortController();
+        target.addEventListener('ping', () => order.push('ping'), { signal: controller.signal });
+        target.dispatchEvent(new Event('ping'));
+        const any = AbortSignal.any([controller.signal]);
+        any.onabort = () => order.push('any');
+        controller.abort();
+        target.dispatchEvent(new Event('ping'));
+        const decoder = new TextDecoder(), bytes = new TextEncoder().encode('é€😀');
+        let text = '';
+        for (const byte of bytes) text += decoder.decode(new Uint8Array([byte]), { stream: true });
+        text += decoder.decode();
+        const url = new URL('https://a/?b=2&a=1');
+        url.searchParams.append('c', '3');
+        url.searchParams.sort();
+        const headers = new Headers({ b: '2', a: '1' });
+        headers.append('a', '3');
+        log([order, text, url.href, [...url.searchParams].length, [...headers]]);
+        ",
+    )?;
+    assert_eq!(
+        logged,
+        [json!([
+            ["ping", "any"],
+            "é€😀",
+            "https://a/?a=1&b=2&c=3",
+            3,
+            [["a", "1, 3"], ["b", "2"]]
+        ])]
     );
     Ok(())
 }

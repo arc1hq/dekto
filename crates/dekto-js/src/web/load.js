@@ -1,17 +1,35 @@
-(streams, transforms, bodies, connect, random, randomBytes) => {
+(streams, transforms, bodies, connect, random, clone, randomBytes) => {
   // Globals whose file loads when a bundle first reads one of them. `streams`, `transforms`,
-  // `bodies` and `random` are native's loaders of one file each (load.rs), which compile it
-  // and return its function; `connect` is body.js's and takes the way to what a response
-  // needs of the streams; `randomBytes` is the native helper of random.js (random.rs). They
-  // all stay in this closure. A file loads after the bundle has run, so it may use nothing
-  // but syntax and these built-ins, captured here before the bundle runs: a bundle that
-  // patches a prototype or replaces a global cannot change how it works.
+  // `bodies`, `random` and `clone` are native's loaders of one file each (load.rs), which
+  // compile it and return its function; `connect` is body.js's and takes the way to what a
+  // response needs of the streams; `randomBytes` is the native helper of random.js
+  // (random.rs). They all stay in this closure. A file loads after the bundle has run, so it
+  // may use nothing but syntax and these built-ins, captured here before the bundle runs: a
+  // bundle that patches a prototype or replaces a global cannot change how it works.
   const define = Object.defineProperty,
     attempt = Reflect.defineProperty,
     descriptor = Object.getOwnPropertyDescriptor,
     global = globalThis;
   const getter = (type, key) => descriptor(type.prototype, key).get;
   const TypedArray = Object.getPrototypeOf(Uint8Array);
+  const arrayTypes = { __proto__: null };
+  for (const type of [
+    Int8Array,
+    Uint8Array,
+    Uint8ClampedArray,
+    Int16Array,
+    Uint16Array,
+    Int32Array,
+    Uint32Array,
+    BigInt64Array,
+    BigUint64Array,
+    Float16Array,
+    Float32Array,
+    Float64Array,
+  ])
+    arrayTypes[type.name] = type;
+  const limit = descriptor(Error, "stackTraceLimit"),
+    prepare = descriptor(Error, "prepareStackTrace");
   const builtins = {
     __proto__: null,
     define,
@@ -49,15 +67,128 @@
     offsetOf: getter(TypedArray, "byteOffset"),
     bytesOf: getter(TypedArray, "byteLength"),
     setBytes: TypedArray.prototype.set,
+    // The rest are for clone.js, which tells the type of an object by its own built-ins.
+    prototypeOf: Object.getPrototypeOf,
+    descriptor,
+    hasOwn: Object.hasOwn,
+    ownNames: Object.keys,
+    isPrototype: Object.prototype.isPrototypeOf,
+    ObjectType: Object,
+    isArray: Array.isArray,
+    iteratorPrototype: Object.getPrototypeOf(
+      Object.getPrototypeOf([][Symbol.iterator]()),
+    ),
+    valueOfBoolean: Boolean.prototype.valueOf,
+    valueOfNumber: Number.prototype.valueOf,
+    valueOfString: String.prototype.valueOf,
+    valueOfBigInt: BigInt.prototype.valueOf,
+    valueOfSymbol: Symbol.prototype.valueOf,
+    DateType: Date,
+    valueOfDate: Date.prototype.valueOf,
+    RegExpType: RegExp,
+    patternOf: getter(RegExp, "source"),
+    regExpFlags: {
+      __proto__: null,
+      d: getter(RegExp, "hasIndices"),
+      g: getter(RegExp, "global"),
+      i: getter(RegExp, "ignoreCase"),
+      m: getter(RegExp, "multiline"),
+      s: getter(RegExp, "dotAll"),
+      u: getter(RegExp, "unicode"),
+      v: getter(RegExp, "unicodeSets"),
+      y: getter(RegExp, "sticky"),
+    },
+    MapType: Map,
+    sizeOfMap: getter(Map, "size"),
+    getEntry: Map.prototype.get,
+    setEntry: Map.prototype.set,
+    eachEntry: Map.prototype.forEach,
+    SetType: Set,
+    sizeOfSet: getter(Set, "size"),
+    addValue: Set.prototype.add,
+    eachValue: Set.prototype.forEach,
+    ErrorType: Error,
+    errorTypes: {
+      __proto__: null,
+      EvalError,
+      RangeError,
+      ReferenceError,
+      SyntaxError,
+      TypeError,
+      URIError,
+    },
+    isError: Error.isError,
+    stackOf: getter(Error, "stack"),
+    getLimit: limit.get,
+    setLimit: limit.set,
+    getPrepare: prepare.get,
+    setPrepare: prepare.set,
+    exceptionName: getter(DOMException, "name"),
+    exceptionMessage: getter(DOMException, "message"),
+    ArrayBufferType: ArrayBuffer,
+    lengthOfBuffer: getter(ArrayBuffer, "byteLength"),
+    maxLengthOfBuffer: getter(ArrayBuffer, "maxByteLength"),
+    isResizable: getter(ArrayBuffer, "resizable"),
+    isDetached: getter(ArrayBuffer, "detached"),
+    isImmutable: getter(ArrayBuffer, "immutable"),
+    transferBuffer: ArrayBuffer.prototype.transfer,
+    lengthOfShared: getter(SharedArrayBuffer, "byteLength"),
+    isView: ArrayBuffer.isView,
+    arrayTypes,
+    countOf: getter(TypedArray, "length"),
+    arrayKeys: TypedArray.prototype.keys,
+    DataViewType: DataView,
+    bufferOfView: getter(DataView, "buffer"),
+    offsetOfView: getter(DataView, "byteOffset"),
+    bytesOfView: getter(DataView, "byteLength"),
+    isRawJson: JSON.isRawJSON,
+    // Each throws a TypeError for an object of another type and changes none of its own.
+    slotTests: [
+      WeakMap.prototype.has,
+      WeakSet.prototype.has,
+      WeakRef.prototype.deref,
+      FinalizationRegistry.prototype.unregister,
+      getter(DisposableStack, "disposed"),
+      getter(AsyncDisposableStack, "disposed"),
+    ],
+    // The same for the classes of web.js.
+    hostTests: [
+      getter(Event, "type"),
+      EventTarget.prototype.removeEventListener,
+      getter(AbortController, "signal"),
+      getter(URL, "href"),
+      getter(URLSearchParams, "size"),
+      getter(TextEncoder, "encoding"),
+      getter(TextDecoder, "encoding"),
+      Headers.prototype.has,
+      getter(Request, "method"),
+      getter(Response, "status"),
+    ],
   };
+  // Whether one of the files below made `value`. Each file that loads adds its own test.
+  let isHost = () => false;
 
   // Runs a file when it is first needed and keeps what it returns: `globals`, by name, and
-  // `internals`, which another file may build on and no bundle can reach. `given` returns
-  // what this file needs besides the built-ins. A run that throws keeps nothing, so the
-  // next one tries again.
+  // `internals`, which another file may build on and no bundle can reach. A file calls
+  // `tellBy` with a test for the instances of each class it has, by a private name, which no
+  // prototype or property can fake or hide. `given` returns what else the file needs. A run
+  // that throws keeps nothing, so the next one tries again.
   const once = (load, given) => {
     let file;
-    return () => (file ??= load()(builtins, given?.()));
+    return () => {
+      if (file === undefined) {
+        // First, because it may load another file.
+        const needed = given?.();
+        let tests = isHost;
+        const tellBy = (test) => {
+          const before = tests;
+          tests = (value) => test(value) || before(value);
+        };
+        file = load()(builtins, needed, tellBy);
+        isHost = tests;
+      }
+      return file;
+    };
   };
 
   // Makes each of `names` an accessor that the first read of any of them replaces, all at
@@ -139,5 +270,9 @@
   lazily(
     once(random, () => randomBytes),
     ["crypto", "Crypto"],
+  );
+  lazily(
+    once(clone, () => (value) => isHost(value)),
+    ["structuredClone"],
   );
 };

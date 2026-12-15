@@ -1,4 +1,4 @@
-(builtins, streams) => {
+(builtins, streams, tellBy) => {
   // WritableStream, TransformStream, the text encoding streams, the two queuing strategies,
   // and ReadableStream's pipeTo and pipeThrough, as the Streams and Encoding standards
   // define them.
@@ -774,6 +774,9 @@
     error(reason = undefined) {
       errorWritable(this.#controller.stream, reason);
     }
+    static {
+      tellBy((value) => #controller in value);
+    }
   }
 
   class WritableStreamDefaultWriter {
@@ -809,6 +812,9 @@
     }
     write(chunk = undefined) {
       return promised(() => write(this.#writer, chunk));
+    }
+    static {
+      tellBy((value) => #writer in value);
     }
   }
 
@@ -862,6 +868,7 @@
       return new WritableStreamDefaultWriter(this);
     }
     static {
+      tellBy((value) => #record in value);
       writableOf = (stream) => stream.#record;
     }
   }
@@ -887,6 +894,9 @@
         this.#stream,
         new TypeErrorType("The transform stream has been terminated"),
       );
+    }
+    static {
+      tellBy((value) => #stream in value);
     }
   }
 
@@ -942,6 +952,9 @@
     get writable() {
       return this.#record.writable;
     }
+    static {
+      tellBy((value) => #record in value);
+    }
   }
 
   class TextEncoderStream {
@@ -976,6 +989,9 @@
     }
     get writable() {
       return this.#stream.writable;
+    }
+    static {
+      tellBy((value) => #stream in value);
     }
   }
 
@@ -1027,6 +1043,9 @@
     get writable() {
       return this.#stream.writable;
     }
+    static {
+      tellBy((value) => #stream in value);
+    }
   }
 
   // QueuingStrategyInit, whose one member is required and not checked further.
@@ -1051,6 +1070,9 @@
       this.#highWaterMark;
       return countSize;
     }
+    static {
+      tellBy((value) => #highWaterMark in value);
+    }
   }
   class ByteLengthQueuingStrategy {
     #highWaterMark;
@@ -1063,6 +1085,9 @@
     get size() {
       this.#highWaterMark;
       return byteSize;
+    }
+    static {
+      tellBy((value) => #highWaterMark in value);
     }
   }
 
