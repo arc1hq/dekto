@@ -16,6 +16,7 @@ mod multiline_tests;
 #[cfg(test)]
 mod offset_tests;
 mod paragraphs;
+mod redacted;
 #[cfg(test)]
 mod word_tests;
 mod words;
@@ -97,8 +98,9 @@ pub enum EditError {
 
 /// One native editing command for a live input, applied atomically by
 /// [`crate::Tree::edit_input`]. UTF-16 ranges and offsets are normalized by the
-/// conversion rules above, so no value can split a scalar.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// conversion rules above, so no value can split a scalar. `Debug` shows a text's byte
+/// length, never its contents (PWD-1).
+#[derive(Clone, PartialEq, Eq)]
 pub enum EditCommand<'a> {
     /// Typed or committed text, as [`EditState::replace_text_in_range`].
     Replace {
@@ -554,8 +556,8 @@ pub fn utf8_range_to_utf16(text: &str, range: Range<ByteOffset>) -> Range<Utf16O
 
 /// What [`EditState::replace_state`] overwrote, so a rejected batch can restore it.
 /// The old text is moved here only when the text changed, so a selection-only request
-/// never copies the buffer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// never copies the buffer. `Debug` shows the text's byte length only (PWD-1).
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ReplacedState {
     history: History,
     text: Option<String>,
@@ -683,8 +685,10 @@ struct TextChange {
 /// its result fits the limit.
 /// IME endpoints may be scalar boundaries inside a grapheme. Native moves snap both
 /// selection endpoints to extended grapheme boundaries. Marked ranges are byte ranges.
-/// Equality compares editing state only, not the renderer's pending damage.
-#[derive(Clone, Debug)]
+/// Equality compares editing state only, not the renderer's pending damage. `Debug` shows
+/// the byte lengths of the live text and of every text in the undo history, never their
+/// contents (PWD-1).
+#[derive(Clone)]
 pub struct EditState {
     multiline: bool,
     history: History,

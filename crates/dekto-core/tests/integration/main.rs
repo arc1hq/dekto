@@ -39,6 +39,8 @@ mod image;
 
 mod inactive_style;
 
+mod input_debug;
+
 mod layer;
 
 mod list_metadata;

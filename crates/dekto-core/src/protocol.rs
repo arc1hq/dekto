@@ -5,6 +5,7 @@ use crate::{MAX_TEXT_BYTES, NodeId, Overlay, ValueError};
 pub(crate) mod wire;
 
 mod drop_files;
+mod input_debug;
 mod view;
 pub use drop_files::{
     DragDropError, DropFiles, DroppedFile, DroppedFileHandle, MAX_DROP_BYTES, MAX_DROP_FILES,
@@ -451,8 +452,9 @@ pub struct Combobox {
 }
 
 /// Changes to the properties only a `TextInput` has. `PropsPatch` stores this out of
-/// line so that the much more common ops of other kinds stay compact.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// line so that the much more common ops of other kinds stay compact. `Debug` shows the
+/// texts' byte lengths, never their contents (PWD-1).
+#[derive(Clone, PartialEq, Default)]
 pub struct TextInputPatch {
     /// Initial text; later patches are validated but ignored.
     pub default_value: Patch<String>,
@@ -543,8 +545,9 @@ pub struct PropsPatch {
 }
 
 /// Leaf input declaration. Live text belongs to the node's `EditState`; `value` selects
-/// controlled mode once, at creation.
-#[derive(Debug, Clone, PartialEq)]
+/// controlled mode once, at creation. `Debug` shows the texts' byte lengths, never their
+/// contents (PWD-1).
+#[derive(Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -750,7 +753,8 @@ pub enum Op {
 /// `expected_revision`. Construction guarantees that at least one of text and
 /// selection is present and that the revision is at most `MAX_EDIT_REVISION`; the
 /// text and selection rules that depend on the target are checked by `Tree::apply`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Debug` shows the text's byte length, never its contents (PWD-1).
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",
@@ -1212,7 +1216,8 @@ pub struct TextRange {
 /// (2^53 - 1), and that every selection and composing offset is a scalar boundary no
 /// greater than the text's UTF-16 length, so none splits a surrogate pair. A composing
 /// range also has `start <= end`. `sync` is false unless set by [`Self::with_sync`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Debug` shows the text's byte length, never its contents (PWD-1).
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "serde",

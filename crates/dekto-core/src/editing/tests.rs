@@ -928,3 +928,14 @@ fn multiline_normalizes_initial_typing_paste_and_composition() -> Result<(), Edi
     }
     Ok(())
 }
+
+/// What a controlled request replaced waits in the batch's undo journal (PWD-1).
+#[test]
+fn replaced_state_debug_shows_its_byte_length() -> Result<(), EditError> {
+    let mut state = EditState::new("hunter2", None)?;
+    let replaced = state.replace_state(Some("JS".into()), Selection::caret(2))?;
+    let shown = format!("{replaced:?}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert!(shown.contains("text_bytes: Some(7)"), "{shown}");
+    Ok(())
+}

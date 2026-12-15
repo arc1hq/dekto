@@ -38,6 +38,7 @@ records explain why it is that way.
 | [DLG-1](DLG-1.md)                       | Picked files are handles with rights, in the table drops already use          |
 | [TRAY-1](TRAY-1.md)                     | Status items: one main-root declaration, shown by process-owned native items  |
 | [NTF-1](NTF-1.md)                       | Notifications use Dekto's own adapter, only inside a `.app`, from first use   |
+| [PWD-1](PWD-1.md)                       | A password field is a TextInput that native masks, and no `Debug` shows text  |
 
 ## Stage IDs cited in code
 
@@ -142,6 +143,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | PICK-P3b      | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |
 | PICKER-DARK   | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |
 | PL-1          | Not a GPUI topic: the gallery retained-heap gate in the `dekto-js` memory tests (card 42's inline calendar mounted)                                                                                             |
+| PWD-1         | [ADR PWD-1](PWD-1.md)                                                                                                                                                                                           |
 | QUIT-1        | [ADR QUIT-1](QUIT-1.md), [alert](../gpui/components/alert.md), [window](../gpui/components/window.md)                                                                                                           |
 | QUIT-2        | [ADR QUIT-2](QUIT-2.md)                                                                                                                                                                                         |
 | R-GPUI-10     | [list](../gpui/components/list.md) (declined: the list math stays in dekto-gpui)                                                                                                                                |

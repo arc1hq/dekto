@@ -1,5 +1,5 @@
 //! Delta history: bounded records plus one bounded composition baseline.
-use std::{collections::VecDeque, ops::Range, sync::Arc};
+use std::{collections::VecDeque, fmt, ops::Range, sync::Arc};
 
 use super::{
     Affixes, EditEffect, EditError, EditState, MAX_TEXT_BYTES, Selection, TextChange, check_length,
@@ -19,7 +19,8 @@ pub(super) enum Origin {
     Replay,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `Debug` shows the byte lengths of what was removed and inserted only (PWD-1).
+#[derive(Clone, PartialEq, Eq)]
 struct Entry {
     start: usize,
     removed: String,
@@ -27,6 +28,28 @@ struct Entry {
     before: Selection,
     after: Selection,
     origin: Origin,
+}
+
+impl fmt::Debug for Entry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            start,
+            removed,
+            inserted,
+            before,
+            after,
+            origin,
+        } = self;
+        formatter
+            .debug_struct("Entry")
+            .field("start", start)
+            .field("removed_bytes", &removed.len())
+            .field("inserted_bytes", &inserted.len())
+            .field("before", before)
+            .field("after", after)
+            .field("origin", origin)
+            .finish()
+    }
 }
 
 struct ReplacementRanges {
@@ -95,10 +118,22 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `Debug` shows the text's byte length only (PWD-1).
+#[derive(Clone, PartialEq, Eq)]
 struct Baseline {
     text: String,
     selection: Selection,
+}
+
+impl fmt::Debug for Baseline {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { text, selection } = self;
+        formatter
+            .debug_struct("Baseline")
+            .field("text_bytes", &text.len())
+            .field("selection", selection)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
