@@ -30,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// kept ones because a session keeps a bounded number and no load or refresh is served while
 /// more than [`MAX_BACKLOG_BYTES`] of them wait. A refresh that ends unserved keeps one short
 /// line at once, since the thread that reads the CLI's lines must not wait: a CLI that asks
-/// and never reads makes as many wait as it writes.
+/// and never reads makes as many wait as it writes. One `reload` waits at a time.
 #[derive(Clone)]
 pub(crate) struct Lines(Arc<Shared>);
 
@@ -52,6 +52,8 @@ struct State {
     /// Offered lines are dropped until half of the room is free again, so that a reader
     /// that is only slower does not get a count for every line.
     dropping: bool,
+    /// Whether a `reload` waits. Another would ask for nothing more.
+    reload_waits: bool,
     stage: Stage,
     /// Writes completed.
     written: u64,
@@ -113,6 +115,9 @@ impl State {
             self.kept.remove(entry.weight);
         } else {
             self.offered.remove(entry.weight);
+        }
+        if entry.message == Message::Reload {
+            self.reload_waits = false;
         }
         Some(entry)
     }
@@ -186,6 +191,18 @@ impl Lines {
         if state.stage == Stage::Open {
             state.count_dropped();
             state.push(message, true);
+            self.0.filled.notify_one();
+        }
+    }
+
+    /// Queues a `reload`, which is never dropped, unless one waits already: however often the
+    /// person asks while the CLI does not read, it finds one.
+    pub(crate) fn reload(&self) {
+        let mut state = self.state();
+        if state.stage == Stage::Open && !state.reload_waits {
+            state.count_dropped();
+            state.push(Message::Reload, true);
+            state.reload_waits = true;
             self.0.filled.notify_one();
         }
     }

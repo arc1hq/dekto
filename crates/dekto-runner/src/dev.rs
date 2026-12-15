@@ -152,11 +152,12 @@ struct Process {
 
 impl Process {
     /// `hello` names `modules`. `asked` is called after every request to the main thread,
-    /// which a platform's event loop sees by itself.
+    /// which a platform's event loop sees by itself. Only here does a window get the
+    /// `Develop` menu, so no run but `--dev` has it.
     fn start(
         input: impl BufRead + Send + 'static,
         output: impl Write + Send + 'static,
-        window: dekto_gpui::Options,
+        mut window: dekto_gpui::Options,
         modules: ModuleVersions,
         asked: impl Fn() + Clone + Send + 'static,
     ) -> Result<Self, Error> {
@@ -166,6 +167,10 @@ impl Process {
             versions: Versions::of(modules),
             refresh: REFRESH_LINES,
         });
+        // The session numbers, the bundles and the error screen are the CLI's, so `Reload`
+        // asks it. On the main thread, which here only queues a line.
+        let reloads = lines.clone();
+        window.develop_menu = Some(dekto_gpui::DevelopMenu::new(move || reloads.reload()));
         let (loader, host) = refreshable_host(Config {
             window,
             development: true,

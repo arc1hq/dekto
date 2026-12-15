@@ -89,6 +89,7 @@ fn every_line_is_the_frozen_one() {
             Message::stopped(1, Reason::OutOfMemory, "d".into()),
             r#"{"type":"stopped","session":1,"reason":"out_of_memory","detail":"d"}"#.into(),
         ),
+        (Message::Reload, r#"{"type":"reload"}"#.into()),
         (
             Message::diagnostic(long),
             format!(r#"{{"type":"diagnostic","text":"{kept}","truncated":true}}"#),

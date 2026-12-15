@@ -211,6 +211,7 @@ test("the lines to the command are the ones it reads, with the members it needs"
     "refreshed",
     "refresh_failed",
     "diagnostic",
+    "reload",
     "bye",
   ]);
   for (const { type, members } of toCommand) {

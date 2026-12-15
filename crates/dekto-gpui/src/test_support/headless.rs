@@ -1,4 +1,5 @@
 //! Optional deterministic harness for measuring protocol-driven render passes.
+pub(crate) mod menu_keys;
 mod sessions;
 
 use super::{Command, Handle, application::Surface};

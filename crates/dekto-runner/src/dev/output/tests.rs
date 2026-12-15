@@ -8,6 +8,7 @@ enum Said {
     Kept(u64),
     Offered(String),
     Dropped(String),
+    Reload,
     Bye,
 }
 
@@ -25,6 +26,7 @@ fn said(line: &str) -> Said {
         "loaded" => Said::Kept(line["session"].as_u64().unwrap()),
         "console" => Said::Offered(line["text"].as_str().unwrap().into()),
         "diagnostic" => Said::Dropped(line["text"].as_str().unwrap().into()),
+        "reload" => Said::Reload,
         "bye" => Said::Bye,
         other => panic!("unexpected {other}"),
     }
@@ -292,6 +294,43 @@ fn offered_lines_leave_room_for_loads() {
     }
     assert!(lines.state().offered.bytes > MAX_BACKLOG_BYTES);
     assert!(guarded("waiting for room", move || lines.wait_for_room()));
+}
+
+#[test]
+fn one_reload_waits_at_a_time_however_often_the_person_asks() {
+    let lines = Lines::new();
+    lines.keep(kept(1));
+    for _ in 0..1000 {
+        lines.reload();
+    }
+    lines.keep(kept(2));
+    lines.reload();
+    assert_eq!(lines.state().queue.len(), 3);
+    // Once it is with the writer the next one is asked for again.
+    let written = lines.state().batch().expect("three messages");
+    assert_eq!(
+        written,
+        [kept(1), Message::Reload, kept(2)],
+        "in the order they came"
+    );
+    lines.reload();
+    lines.reload();
+    assert_eq!(drain(&lines), [Said::Reload]);
+    // Nothing is queued after the end.
+    lines.reload();
+    assert!(lines.state().queue.is_empty());
+}
+
+#[test]
+fn a_reload_is_not_dropped_when_offered_lines_are() {
+    let lines = Lines::new();
+    for _ in 0..=MAX_OFFERED_LINES {
+        lines.offer(offered("x"));
+    }
+    lines.reload();
+    let said = drain(&lines);
+    assert_eq!(said.len(), MAX_OFFERED_LINES + 2);
+    assert_eq!(said.last(), Some(&Said::Reload));
 }
 
 #[test]

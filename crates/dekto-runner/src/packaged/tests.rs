@@ -207,6 +207,18 @@ fn the_window_and_each_of_its_members_are_optional() {
 }
 
 #[test]
+fn the_menu_of_dekto_dev_is_no_setting_of_an_app() {
+    assert_eq!(
+        refused(r#"{"format":1,"app":"com.example.notes","developMenu":true}"#),
+        "UnknownKey { object: Root }"
+    );
+    assert_eq!(
+        refused(r#"{"format":1,"app":"com.example.notes","window":{"developMenu":true}}"#),
+        "UnknownKey { object: Window }"
+    );
+}
+
+#[test]
 fn a_missing_unknown_or_duplicate_key_is_refused_by_name() {
     for (text, error) in [
         (
@@ -659,6 +671,7 @@ fn an_executable_inside_a_bundle_with_launch_settings_and_no_arguments_is_packag
     );
     assert!(!arguments.timings);
     assert!(!arguments.development);
+    assert!(arguments.window.develop_menu.is_none());
     assert!(arguments.updates.is_none());
     // Any argument, even one the runner refuses, is parsed as always.
     for argument in ["--version", "bundle.js", "--bad", ""] {

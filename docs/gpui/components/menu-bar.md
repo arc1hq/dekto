@@ -3,7 +3,8 @@
 Every Dekto app has a native macOS menu bar: the default bar without a JS declaration,
 the declared menus mapped onto native menus with one. The default bar, actions and
 platform effects are `dekto_gpui::app_menu` (`menus`, `PlatformEffects`,
-`MenuCommand`, `MenuDisabled`, `RebuildBudget`). The declaration grammar and its
+`MenuCommand`, `MenuDisabled`, `RebuildBudget`), with the menu of `dekto dev` in
+`app_menu::develop`. The declaration grammar and its
 validation are `dekto_core::menu_bar` (`MenuShortcut`), the JS API
 `packages/dekto/src/menu-bar.ts`. Item availability is decided on the Surface
 (`application::Surface::window_items` and the Edit item listeners).
@@ -28,10 +29,28 @@ name), not this name. The path is not used when launch.json states a name becaus
 point is reported decomposed (seen on macOS 26), which made the items differ from the
 title in text matching.
 
+## The Develop menu
+
+`Options::develop_menu` adds a fourth menu, `Develop`, with one item, `Reload`, after every
+other menu of every bar: the default one and each the app declares. The option is a callback
+(`DevelopMenu`), `None` by default. `dekto-runner` sets it in one place, when it serves
+`dekto dev` (`--dev`), so no bundle, launch.json or other flag can bring the menu into a
+packaged app. The runner's callback writes the `reload` line
+([dev.md](../../dev.md#reload-from-the-window)); it does not load anything itself.
+
+- `Reload` is an app-level `on_action` listener, as Quit is. It is there with no window, with no
+  focus, while a native sheet or a Dekto sheet is up and after the session failed, and nothing
+  on its path waits for JS: the callback runs on the main thread and queues one line.
+- Its ⌘R is a label as every shortcut of the bar is. If the app's declaration has exactly ⌘R,
+  enabled or disabled and at any depth, `Reload` is installed without a binding, since two items
+  with one key equivalent would leave the choice to AppKit. Each rebuild decides it anew, so a
+  later declaration without ⌘R gives it back. ⇧⌘R and the like take nothing.
+- It counts as one action in the rebuild budget, at the start and at every rebuild.
+
 ## Label-only shortcuts
 
-Menu shortcuts (⌘H, ⌥⌘H, ⌘Q, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘M, ⌘W and every declared
-shortcut) are labels only. Every binding requires the `dekto_menu_label` key context
+Menu shortcuts (⌘H, ⌥⌘H, ⌘Q, ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘M, ⌘W, the ⌘R of the
+[Develop menu](#the-develop-menu) and every declared shortcut) are labels only. Every binding requires the `dekto_menu_label` key context
 (`app_menu::LABEL_CONTEXT`), which no element declares, so GPUI never matches one at
 key time and keys keep their route: JS `key_down`, then the focused TextInput's own
 clipboard and undo keys. The macOS backend still shows each binding as its item's key
@@ -117,7 +136,7 @@ About sheet, a file panel ([file dialog](file-dialog.md)) or
 [Dekto's own alert](alert.md#dektos-own-alert) is up. While it holds, the
 Surface withdraws the Edit, Close Window and About listeners; Minimize, Zoom and the
 global Quit and Hide listeners stay. The Edit gate wraps `edit_availability` once, and
-stale Edit and Close listeners also check the flag when dispatched. Sheet completion notifies the Surface, which restores the
+stale Edit and Close listeners also check the flag when dispatched. `Reload` stays too. Sheet completion notifies the Surface, which restores the
 listeners in its next frame.
 
 ## JS declarations
@@ -159,7 +178,7 @@ cumulative cap is 2,000,000 action items (`RebuildBudget::CAP`), counting duplic
 native roles and every startup action; the startup bar counts against it. On
 exhaustion, if a declared bar is installed, one final rebuild restores the exact default
 bar and keymap, which removes custom commands whose JS handlers may already be stale;
-its fixed 14-action cost may exceed the cap. No further rebuild happens; later commits
+its fixed cost, 14 actions and one more with the Develop menu, may exceed the cap. No further rebuild happens; later commits
 still validate and retain, and one typed `MenuBudget` diagnostic is deferred per session.
 The count outlives a session, as the actions do, and restoring the default bar for the
 next session is charged too. The cap bounds the leak at roughly 64 MB at an estimated 32
@@ -169,9 +188,10 @@ bytes per action, a design estimate, not a measured process-memory bound.
 
 - No menu shortcut is ever matched at key time; keys reach JS and the focused input
   first.
-- Quit, Hide, Hide Others and Show All are always available, and the main thread never waits
-  on JS for them.
+- Quit, Hide, Hide Others, Show All and, under `dekto dev`, Reload are always available, and the
+  main thread never waits on JS for them.
+- Without `Options::develop_menu` there is no Develop menu, no `Reload` listener and no ⌘R.
 - No render, layout or paint path calls JS or rebuilds the native menu.
 - Native rebuilds are bounded per batch, per 250 ms and in total.
 
-Stage IDs: MB-M0a, MB-M0b, MB-M0c, MB-M0d, MB-M2, MB-FIX
+Stage IDs: HOT-1, MB-M0a, MB-M0b, MB-M0c, MB-M0d, MB-M2, MB-FIX

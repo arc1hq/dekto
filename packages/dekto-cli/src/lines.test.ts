@@ -138,6 +138,7 @@ describe("parseRunnerLine", () => {
       '{"type":"diagnostic","text":"t"}',
       { type: "diagnostic", text: "t", truncated: false },
     ],
+    ['{"type":"reload"}', { type: "reload" }],
     ['{"type":"bye","code":0}', { type: "bye" }],
     [
       '{"type":"started","session":7,"unknown":{"member":[1]}}',

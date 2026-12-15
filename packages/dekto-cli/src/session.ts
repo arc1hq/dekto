@@ -564,6 +564,9 @@ function runnerLine(state: SessionState, text: string): Step {
     );
   const answered = "session" in line ? answer(state, line) : state;
   switch (line.type) {
+    // The menu is there without a terminal too, so this is not the key's way in.
+    case "reload":
+      return reload(state);
     case "window":
       return flush(state, { ...state, runner: "ready" });
     case "started":
@@ -999,12 +1002,29 @@ function key(state: SessionState, pressed: string): Step {
   }
 }
 
+/**
+ * Whether a load of the newest bundle waits behind another that is not over, so that one more
+ * would show nothing else. A shortcut that is held down asks again and again. A session that
+ * blocks never says `loaded`, so alone it holds nothing back.
+ */
+function isReloadAhead(state: SessionState): boolean {
+  const { unanswered, running, loaded, newest, wanted, screen } = state;
+  const isStarting = running !== null && running.session !== loaded;
+  return (
+    unanswered.length + (isStarting ? 1 : 0) > 1 &&
+    unanswered.at(-1)?.bundle === newest?.bundle &&
+    wanted === null &&
+    screen === null
+  );
+}
+
+/** Loads the newest bundle whole, for the key `r` and for `Reload` in the menu bar. */
 function reload(state: SessionState): Step {
   if (state.closing !== null) return only(state);
   if (state.newest === null)
     return only(state, print("Nothing to reload yet."));
-  if (state.runner !== "ready") return only(state);
-  // A person asked, so a load the runner has not answered does not hold this one back.
+  if (state.runner !== "ready" || isReloadAhead(state)) return only(state);
+  // A person asked, so one load the runner has not answered does not hold this one back.
   return send(
     state,
     {

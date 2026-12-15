@@ -131,6 +131,8 @@ export type RunnerLine =
       readonly text: string;
       readonly truncated: boolean;
     }
+  /** A person chose `Reload` in the menu bar or pressed its shortcut. */
+  | { readonly type: "reload" }
   | { readonly type: "bye" };
 
 /** `command` as the bytes of one line. */
@@ -227,6 +229,8 @@ export function parseRunnerLine(line: string): RunnerLine | null {
       return typeof text === "string"
         ? { type: "diagnostic", text, truncated }
         : null;
+    case "reload":
+      return { type: "reload" };
     case "bye":
       return { type: "bye" };
     default:

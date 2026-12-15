@@ -80,6 +80,8 @@ pub(crate) enum Message {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
     },
+    /// The person chose `Reload` in the `Develop` menu.
+    Reload,
     Diagnostic {
         text: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -243,6 +245,7 @@ impl Message {
             | Self::Started { .. }
             | Self::Loaded { .. }
             | Self::Applied { .. }
+            | Self::Reload
             | Self::Bye { .. } => 0,
             Self::Refreshed { result, .. } => result.as_ref().map_or(0, String::len),
             Self::LoadFailed { message: text, .. }

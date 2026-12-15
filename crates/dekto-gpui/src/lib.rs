@@ -99,7 +99,7 @@ mod transport;
 mod window_router;
 mod windows;
 
-pub use app_menu::MenuError;
+pub use app_menu::{MenuError, develop::DevelopMenu};
 pub use application::run;
 pub use notifications::NotificationResponses;
 pub use quit_lane::QuitQuestions;

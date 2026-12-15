@@ -102,6 +102,33 @@ unset; any value, an empty one too, turns them off. Control characters other tha
 tab are removed from everything the command prints. The runner's stderr is passed on as it
 is.
 
+### Reload from the window
+
+While `dekto dev` runs the app, its menu bar has one more menu after the app's own, `Develop`,
+with one item: `Reload`, Cmd-R. It does exactly what `r` does in the terminal, also when the
+command has no terminal: the app starts again, whole and with fresh state. A save is different:
+it [keeps the state](#fast-refresh) where it can, and a refresh that is still on its way gives
+way to the reload. The menu is there only under `dekto dev`; a packaged app, or one run from a
+bundle, never has it.
+
+| What is going on                             | Cmd-R                                                  | `Develop`, `Reload` |
+| -------------------------------------------- | ------------------------------------------------------ | ------------------- |
+| The app runs, or the error screen is up      | Reloads                                                | Reloads             |
+| The app hangs, in `while (true) {}` for one  | Reloads                                                | Reloads             |
+| The app's own menu has Cmd-R                 | Does what the app's item says                          | Reloads             |
+| The same, and the app hangs                  | Shows nothing: the app's item waits for its JavaScript | Reloads             |
+| An alert, a sheet or a file dialog is up     | Reloads; an answer it would have given goes nowhere    | Reloads             |
+| No window is open, as in a menu-bar-only app | Reloads while the app is the active one                | Reloads             |
+
+- The app comes first. If its [menu](gpui/components/menu-bar.md#the-develop-menu) declares
+  exactly Cmd-R, a disabled item too, `Reload` has no shortcut until a later menu leaves
+  Cmd-R out.
+- An app that takes Cmd-R only in `onKeyDown` gets the key and is loaded again as well. Declare
+  the command in the app's menu instead: then Cmd-R is the app's alone.
+- However often it is asked for, by a key that is held down for one, at most one more load waits
+  behind the one that runs.
+- Before the first build has succeeded the terminal says "Nothing to reload yet."
+
 ### How it ends
 
 | Exit code     | When                                                                                         |
@@ -204,8 +231,9 @@ Whenever a refresh could leave the app in a state that its code never makes:
 | `after many refreshes, to free memory`                                       | React keeps the old components of a session ([Limits](#limits))                                                                                                                                                                                          |
 | `the refresh did not run (…)` and two that say the answer was not understood | Not expected; please report it                                                                                                                                                                                                                           |
 
-`r` loads the newest build at any time and gives no reason. Use it when an app looks stale: a
-module that did not run again may still hold what it computed from the old code.
+`r`, or [`Reload`](#reload-from-the-window) in the window, loads the newest build at any time and
+gives no reason. Use it when an app looks stale: a module that did not run again may still hold
+what it computed from the old code.
 
 An app that uses something only a whole bundle can have runs as its bundle, and every save loads
 it again: a `data:` URL import, a file imported as another type than its name says, or a file
@@ -329,8 +357,8 @@ replaced for a build that fails: it stays as it is, and the errors are in the te
 when that is hidden, so look at the terminal. It removes the app's menu bar icons, and the icon
 Dekto shows in their place has "Open _App_", which shows the window with the error screen.
 
-A good build, or `r`, loads the app again. While a build fails `r` loads the last version that
-worked. These are never an error screen:
+A good build, `r` or `Reload` loads the app again. While a build fails the last two load the last
+version that worked. These are never an error screen:
 
 - a build warning, and an error that a React boundary caught or React recovered from;
 - an exception in an event handler: it is an error in the terminal, with its place, and the
@@ -358,7 +386,8 @@ dekto dev (Node)                          dekto-runner --dev (Rust)
         |  stdin: load, refresh, quit       dekto-load       reads bundles, the newest load only
         +---------------------------->      dekto-output     writes stdout's lines
         <----------------------------+      one helper       per replaced session: joins its JS
-           stdout: what sessions did                         thread, so the main thread never waits
+           stdout: what sessions did,                        thread, so the main thread never waits
+                   and reload
            stderr: free text
 ```
 
@@ -670,6 +699,7 @@ reads no order from `refresh`; in a `refresh` line each is at most 9,007,199,254
 | `refreshed`      | `session` `refresh` `result`?                                            | The refresh script and its microtasks have completed. `result` is its value if that is a text, which the runner passes on unread              |
 | `refresh_failed` | `session` `refresh` `reason` `message`                                   | Any other end of a refresh; `message` is for people. `reason` is `failed`, `superseded`, `replaced`, `stopped`, `not_running` or `unreadable` |
 | `diagnostic`     | `text`                                                                   | Anything else worth a line in the terminal                                                                                                    |
+| `reload`         |                                                                          | A person chose `Reload` in the menu bar or pressed its shortcut. The command answers with a `load`, or not at all                             |
 | `bye`            | `code`                                                                   | The last line of an orderly exit                                                                                                              |
 
 - A line with `"truncated":true` has a `message`, `stack`, `text` or `detail` that was cut, at
@@ -688,7 +718,10 @@ reads no order from `refresh`; in a `refresh` line each is at most 9,007,199,254
   `out_of_memory`.
 - `console`, `diagnostic` and a session's later `exception` lines may be dropped if the
   command reads too slowly; one `diagnostic` then says how many, where they would have been.
-  No other line is dropped.
+  No other line is dropped, but at most one `reload` waits to be written.
+- The main thread writes `reload` whatever the session does, and the runner does nothing else
+  with it: what is loaded is the command's decision. A command that does not know the line
+  prints it as free text.
 - The process exits with 0 after an orderly quit, also if sessions failed, and with another
   code only if the runner itself could not run. SIGTERM ends it without `bye`; closing its
   stdin is the orderly way.
@@ -813,7 +846,6 @@ Checking the packaged runner's hash costs about 7 ms at the start.
 
 - An API for modules to take part in a refresh (`import.meta.hot`), and state that survives an
   error at run time.
-- A Reload menu item or Cmd-R in the window.
 - React DevTools and a JavaScript debugger.
 - Type checking: run `tsc --noEmit --watch` beside it.
 - esbuild plugins or options of the app's own.

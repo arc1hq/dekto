@@ -141,6 +141,10 @@ pub struct Options {
     /// runner sets it from `--menu-bar-app` or a packaged app's `launch.json`, never from a
     /// bundle or an update.
     pub menu_bar_app: bool,
+    /// The `Develop` menu, which `dekto dev` has after the app's own menus. `None`, the
+    /// default, is an app without it. It belongs to the process: the runner sets it for
+    /// `--dev` alone, never from a flag of its own, a file, a bundle or an update.
+    pub develop_menu: Option<crate::DevelopMenu>,
 }
 
 impl Options {
@@ -212,6 +216,7 @@ impl Default for Options {
             notification_responses: crate::NotificationResponses::default(),
             remove_delivered_notifications_at_quit: false,
             menu_bar_app: false,
+            develop_menu: None,
         }
     }
 }

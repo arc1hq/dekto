@@ -411,6 +411,9 @@ mod cancel_press;
 
 mod app_menu;
 
+#[path = "app_menu/develop/tests.rs"]
+mod app_menu_develop;
+
 mod app_menu_edit;
 
 mod text_selection;

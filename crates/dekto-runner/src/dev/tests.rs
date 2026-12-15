@@ -15,6 +15,7 @@ use std::{
 };
 
 mod refresh;
+mod reload;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

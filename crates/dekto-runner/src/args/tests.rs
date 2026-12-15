@@ -116,6 +116,28 @@ fn only_a_dev_quit_removes_delivered_notifications() -> Result<(), UsageError> {
 }
 
 #[test]
+fn no_command_line_has_the_develop_menu_by_itself() -> Result<(), UsageError> {
+    let menu = |command: Command| match command {
+        Command::Run(run) => run.window.develop_menu,
+        Command::Dev(dev) => dev.window.develop_menu,
+        _ => panic!("the command has a window"),
+    };
+    for arguments in [&["app.js"][..], &["app.js", "--timings"], &["--dev"]] {
+        assert!(menu(command(arguments)?).is_none(), "{arguments:?}");
+    }
+    assert!(menu(with_updates(&[])?).is_none());
+    // `dev::run` gives it to the window it serves, so nothing else has a flag for it.
+    for flag in ["--develop-menu", "--reload"] {
+        assert_eq!(
+            command(&["app.js", flag]).err(),
+            Some(UsageError::Syntax),
+            "{flag}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn version_takes_json_and_nothing_else() {
     assert!(matches!(
         command(&["--version"]),

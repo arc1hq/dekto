@@ -505,6 +505,18 @@ console.log("second", boom);
     expect(load.source).toContain('"three"');
   });
 
+  test("Reload in the window loads the bundle again, though the command has no terminal", async () => {
+    const run = await start({ files: { [ENTRY]: 'console.log("one");' } });
+    const first = await run.loadWith('"one"');
+    await run.printed(`Loaded ${ENTRY}.`);
+    run.order({ order: "write", line: '{"type":"reload"}' });
+    const again = await run.event("load");
+    expect(again).toEqual({ ...first, session: 2 });
+    await run.printed(`Reloaded ${ENTRY}.`);
+    // Nothing was built for it.
+    expect(run.output.match(/^Built /gm)).toHaveLength(1);
+  });
+
   test("the runner's native modules are printed once, after its hello", async () => {
     const run = await start({
       files: { [ENTRY]: 'console.log("one");' },

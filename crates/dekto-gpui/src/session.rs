@@ -1279,6 +1279,7 @@ pub(crate) fn run_process(
         let effects = Rc::new(crate::app_menu::Native {
             quits: quits.clone(),
         });
+        crate::app_menu::develop::install(options.develop_menu.clone(), cx);
         if let Err(error) = crate::app_menu::install(cx, &options.app_name, effects) {
             *result.borrow_mut() = Err(error.into());
             exit.quit(cx);

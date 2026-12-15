@@ -15,6 +15,8 @@
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, Window};
 use std::rc::Rc;
 
+pub(crate) mod develop;
+
 gpui::actions!(
     dekto,
     [
@@ -340,7 +342,8 @@ pub(crate) fn menus(app_name: &str) -> Vec<Menu> {
     ]
 }
 
-/// Installs the default menu bar, its label-only shortcuts and the app-level listeners.
+/// Installs the default menu bar, its label-only shortcuts and the app-level listeners. The
+/// bar has the `Develop` menu if [`develop::install`] was given one before.
 ///
 /// # Errors
 /// Returns a [`MenuError`] before changing anything if a default shortcut does not load.
@@ -358,8 +361,9 @@ pub(crate) fn install_shortcuts(
     cx: &mut App,
     app_name: &str,
     effects: Rc<dyn PlatformEffects>,
-    shortcuts: Vec<Shortcut>,
+    mut shortcuts: Vec<Shortcut>,
 ) -> Result<(), MenuError> {
+    shortcuts.extend(develop::shortcut(std::iter::empty(), cx));
     let bindings = bindings(shortcuts, cx)?;
     cx.set_global(WindowMenu {
         app_name: app_name.to_owned(),
@@ -383,7 +387,7 @@ pub(crate) fn install_shortcuts(
     });
     // The macOS backend reads key equivalents from the keymap while building the bar.
     cx.bind_keys(bindings);
-    cx.set_menus(menus(app_name));
+    cx.set_menus(menus(app_name).into_iter().chain(develop::menu(cx)));
     Ok(())
 }
 
@@ -702,7 +706,7 @@ pub(crate) fn declared_menus(
     let Some(window) = defaults.next() else {
         unreachable!("default Window menu exists")
     };
-    let mapped = if let Some(declaration) = declaration {
+    let mut mapped = if let Some(declaration) = declaration {
         app.items.splice(
             1..1,
             map_items(&declaration.app_items, app_name, session, &mut shortcuts),
@@ -752,8 +756,13 @@ pub(crate) fn declared_menus(
     } else {
         vec![app, edit, window]
     };
-    let mut loaded =
-        bindings(default_shortcuts(), cx).map_err(|_| crate::RenderDiagnostic::MenuShortcut)?;
+    mapped.extend(develop::menu(cx));
+    let mut fixed = default_shortcuts();
+    fixed.extend(develop::shortcut(
+        shortcuts.iter().map(|(keys, _)| keys.as_str()),
+        cx,
+    ));
+    let mut loaded = bindings(fixed, cx).map_err(|_| crate::RenderDiagnostic::MenuShortcut)?;
     let predicate = KeyBindingContextPredicate::parse(LABEL_CONTEXT)
         .map_err(|_| crate::RenderDiagnostic::MenuShortcut)?;
     let predicate = Rc::new(predicate);
@@ -794,20 +803,20 @@ pub(crate) struct RebuildBudget {
     pub(crate) declared: bool,
 }
 
-impl Default for RebuildBudget {
-    fn default() -> Self {
+impl RebuildBudget {
+    pub(crate) const INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+    pub(crate) const CAP: usize = 2_000_000;
+
+    /// The budget of a process whose startup bar was installed now, which it is charged for.
+    pub(crate) fn started(cx: &App) -> Self {
         Self {
-            last: None,
-            rebuilt: action_count(&menus("")),
+            last: Some(cx.background_executor().now()),
+            rebuilt: action_count(&menus(""))
+                + develop::menu(cx).map_or(0, |menu| action_count(&[menu])),
             exhausted: false,
             declared: false,
         }
     }
-}
-
-impl RebuildBudget {
-    pub(crate) const INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
-    pub(crate) const CAP: usize = 2_000_000;
 
     /// Replaces the native bar and the keymap, charging the actions GPUI keeps.
     /// `declared` tells a session's bar from the default one.

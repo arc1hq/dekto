@@ -65,7 +65,10 @@ impl Sessions {
         let quits = QuitDriver::new(exit.clone(), &options.app_name);
         let menu_effects = Rc::new(crate::app_menu::Recorded::quitting(quits.clone()));
         let effects = menu_effects.clone();
-        app.update(|cx| crate::app_menu::install(cx, &options.app_name, effects))?;
+        app.update(|cx| {
+            crate::app_menu::develop::install(options.develop_menu.clone(), cx);
+            crate::app_menu::install(cx, &options.app_name, effects)
+        })?;
         let platform = Platform {
             motion: || crate::motion::Preference::new(|| None),
             scroller: || crate::scroller::Preference::new(|| None),
@@ -320,6 +323,29 @@ impl Sessions {
             self.context.dispatch_action(crate::app_menu::CloseWindow);
         }
         self.settle();
+    }
+
+    /// Presses the shortcut `keys`, in the form `cmd-r`, in the active window; if the window
+    /// does not take it, the menu item that shows it is chosen, as macOS does. Then settles.
+    /// Returns the label of every item that shows it: more than one would be a fault of the bar.
+    pub fn press_shortcut(&mut self, keys: &'static str) -> Vec<String> {
+        let labels = self
+            .context
+            .cx
+            .update(|cx| super::menu_keys::press(keys, cx));
+        self.settle();
+        labels
+    }
+
+    /// Chooses the menu item labelled `label`, as the person's click does, then settles.
+    /// Returns false if the bar has none or shows it disabled.
+    pub fn choose_menu_item(&mut self, label: &str) -> bool {
+        let chosen = self
+            .context
+            .cx
+            .update(|cx| super::menu_keys::choose(label, cx));
+        self.settle();
+        chosen
     }
 
     /// Opens the running app again, as Finder, Spotlight or Launchpad do while no window

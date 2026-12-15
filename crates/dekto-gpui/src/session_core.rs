@@ -93,10 +93,7 @@ impl SessionCore {
             image_roots: None,
             sheet_open: Rc::default(),
             alerts: RefCell::default(),
-            menu_budget: crate::app_menu::RebuildBudget {
-                last: Some(cx.background_executor().now()),
-                ..Default::default()
-            },
+            menu_budget: crate::app_menu::RebuildBudget::started(cx),
             menu_timer: None,
             status_timer: None,
             status_synced: None,
