@@ -59,7 +59,8 @@ config drops the request.
 
 It is consumed in the list's next `layout_list`, after splice restore, keyed anchor
 restore and the clamp, and before `reveal_list_row`: it replaces its own commit's anchor,
-and only a reveal native input started later can still move the list. The offset is
+and only a reveal started later, by native input or by a `focus` request in the same
+commit, can still move the list. The offset is
 absolute and `place_logical` clamps it:
 
 - `index`: `start - view_position * (viewport - extent) - view_offset`; starts include
@@ -80,7 +81,9 @@ joins focus-destination admission under the same budgets, while an unmounted one
 tokens; and every pass that accepts measurements re-solves the target, including its own
 `view_position * delta_extent`, before placing rows. The hold ends
 (`Renderer::release_settled_list_scrolls`) when every window is ready and the target is
-mounted, and on `cancel_reveal` (wheel, primary press, focus change), a newer request, a
+mounted, and on `cancel_reveal` (wheel, primary press, a focus change by the
+user; a `focus` request ends only the holds of the lists around its target, also one that
+the same commit would start, so the focused row stays in view), a newer request, a
 splice, a `list` change, a mounted-list child change or destruction. A commit that only
 mounts rows keeps it. A hold whose target never mounts asks for no frames. With nothing
 waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes.

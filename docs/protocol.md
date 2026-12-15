@@ -2593,8 +2593,9 @@ Native focus and keyboard behavior follows these rules.
 - **Off the JS thread:** all focus, navigation, activation and style resolution
   runs on the main thread and keeps working while JS is blocked.
 - **Requests from JS:** the `focus` op (v69, see [Ordered operations](#ordered-operations))
-  asks native to focus an element, or to blur it if it has focus. Native does not act on it
-  yet, and no component or ref sends it.
+  asks native to focus an element, or to blur it if it has focus. Native carries out a
+  commit's requests as one focus change per window, after the whole batch
+  ([rules](gpui/components/focus.md#focus-requests)). No component or ref sends it yet.
 - **Out of scope:** focus()/blur() methods, autoFocus, tab order props, focus
   scopes beyond blocking layers and declared focus groups, and window-level shortcuts.
   Arrow navigation exists in menus and in declared `focus_group`s (below).

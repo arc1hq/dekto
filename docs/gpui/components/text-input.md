@@ -142,7 +142,7 @@ hides it. Dekto matches that.
 
 - `focus::is_text_field` is an editable single-line TextInput whose accessibility state
   does not declare it disabled. `Focus::text_field` caches the answer for the focus
-  target. `change_focus` sets it and `refresh_text_field` re-reads it after every commit
+  target. `move_focus` sets it and `refresh_text_field` re-reads it after every commit
   (one tree read), so an `editable` or accessibility patch takes effect in that commit.
 - `Focus::shows_ring_on` is true for the focus target of an active window while focus is
   keyboard-visible or the target is a text field. It is the single predicate behind
