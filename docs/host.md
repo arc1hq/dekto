@@ -25,7 +25,8 @@ inherited prototype setters cannot intercept their construction.
   `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. It also adds
   `crypto`, `Crypto` and `structuredClone`. All of them load on their first use
   ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
-  From it on, `fetch` resolves at a response's head and `response.body` streams.
+  From it on, `fetch` resolves at a response's head, `response.body` streams, some network
+  errors have a `cause` and `TextEncoder` has `encodeInto`.
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -1345,7 +1346,12 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   would make the URL longer than 32,768 bytes throws a `RangeError` and changes neither.
   A form string of more than 16 MiB is refused with a `RangeError`.
 - **`TextEncoder`.** `encoding` is `"utf-8"`; `encode(input = "")` returns a new
-  `Uint8Array` (lone surrogates become U+FFFD). No `encodeInto`.
+  `Uint8Array` (lone surrogates become U+FFFD). `encodeInto(source, destination)` writes into
+  the `Uint8Array` it is given, also one over a `SharedArrayBuffer` or a resizable buffer, and
+  returns `{read, written}`: how many UTF-16 code units it took and how many bytes it wrote. It
+  stops before the first character that does not fit whole, touches no byte after `written`,
+  and does no more work than the destination's length asks for, however long the source is. A
+  detached destination has no room (`0` and `0`). Anything but a `Uint8Array` is a `TypeError`.
 - **`TextDecoder`.** UTF-8 only: the labels `utf-8`, `utf8`, `unicode-1-1-utf-8`,
   `unicode11utf8`, `unicode20utf8` and `x-unicode20utf8`, ASCII case-insensitive and
   trimmed of ASCII whitespace; any other label is a `RangeError`. `fatal` turns malformed
@@ -1453,6 +1459,23 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   rejects at once; the rest reject when the client reports them. A body that fails after the
   head rejects what reads it, then or later, with the same `TypeError`, and errors its stream.
   If nobody reads it, nothing is reported.
+- **`cause` of a failure.** Libraries made for Node send a request again when the error, or the
+  `cause` it has, carries one of Node's codes. So a `TypeError` of the network whose `code` is
+  one of these three also has an own `cause`, which is not enumerable: an `Error` with the same
+  reason as its message and Node's name as its `code`.
+
+  | `code`     | `cause.code`   |
+  | ---------- | -------------- |
+  | `connect`  | `ECONNREFUSED` |
+  | `protocol` | `ECONNRESET`   |
+  | `timeout`  | `ETIMEDOUT`    |
+
+  The names are approximate, because one of our codes covers what Node tells apart: `connect` is
+  also a name that did not resolve and a server that closed the connection without answering, so
+  it does not prove that the server never had the request. `protocol` is also an answer that is
+  not HTTP. Every other code is of a failure that the next try would meet again, or one of this
+  session and not of the network, and has no `cause`. Neither has an argument error or an
+  abort. App code should read `code`.
 - **Abort.** With an aborted `signal`, `fetch` rejects with `signal.reason` and sends
   nothing. Aborting while the request is in flight rejects the promise with
   `signal.reason` at once, inside `abort()` (so its reactions run as microtasks after
@@ -1568,10 +1591,24 @@ of these globals as a configurable, non-enumerable accessor;
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a
   sink with a `type` and a transformer with a `readableType` or `writableType` are refused.
-  Streams cannot be transferred, and there is no `CompressionStream`. When the body of a
-  `for await` loop throws, the stream is cancelled and unlocked at once, but the engine does
-  not wait for the source's `cancel`, as the language says it should. After a `break` or a
-  `return` it does.
+  Streams cannot be transferred, and there is no `CompressionStream`.
+- **`for await`.** The engine's own loop differs from the language in two ways. When `next()`
+  fails, it calls the iterator's `return()`, which the language does not; a stream that failed
+  then rejects once more with nobody to hear it, and that is reported as an unhandled
+  rejection. When the loop's body throws, it calls `return()` as it should but does not wait for
+  it, so the loop ends before the source's `cancel` has. The tools in `dekto-cli` write every
+  `for await` out as a plain loop without either fault, in production bundles, development
+  bundles and the modules of Fast Refresh, packages included. Only code that did not go through
+  them meets the engine's loop: a bundle made by other means, or text given to `eval` or
+  `new Function`. `for of` is right in both.
+
+  A loop that was written out does not check that `next()` gave an object: a broken iterator
+  whose `next()` resolves to a number, a string or a boolean, which the language refuses with a
+  `TypeError`, makes it go round for ever. No timer, input or other callback of the app runs
+  then, while the window still draws. The watchdog of a full heap
+  ([Heap exhaustion](#heap-exhaustion)) does not end it. A reload does, and so does
+  quitting. `undefined` and `null` do throw a `TypeError`. No stream of this host and no async
+  generator gives such a result.
 - **Piping and signals.** `pipeTo` and `pipeThrough` take `preventClose`, `preventAbort`,
   `preventCancel` and `signal`. An app listener that stops the signal's event from going
   further does not stop the pipe from ending.

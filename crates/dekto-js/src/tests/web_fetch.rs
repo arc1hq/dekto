@@ -901,40 +901,48 @@ fn a_manual_redirect_resolves_with_the_redirect_response_itself() -> TestResult 
     Ok(())
 }
 
-#[test]
-fn network_failures_reject_with_type_errors_that_carry_their_codes() -> TestResult {
-    let errors = [
-        HttpError::Timeout,
-        HttpError::Connect,
-        HttpError::Tls,
-        HttpError::Certificate,
-        HttpError::Protocol,
-        HttpError::Redirect,
-        HttpError::TooLarge,
-        HttpError::Denied,
-        HttpError::Busy,
-        HttpError::Stopped,
-        HttpError::Reentrant,
-        HttpError::TokenExhausted,
-        HttpError::Unavailable,
-        HttpError::InvalidArgument,
-        HttpError::Crashed,
-    ];
+/// Every way a request fails, in the order [`failed`] gives them.
+const ERRORS: [HttpError; 15] = [
+    HttpError::Timeout,
+    HttpError::Connect,
+    HttpError::Tls,
+    HttpError::Certificate,
+    HttpError::Protocol,
+    HttpError::Redirect,
+    HttpError::TooLarge,
+    HttpError::Denied,
+    HttpError::Busy,
+    HttpError::Stopped,
+    HttpError::Reentrant,
+    HttpError::TokenExhausted,
+    HttpError::Unavailable,
+    HttpError::InvalidArgument,
+    HttpError::Crashed,
+];
+
+/// Logs one array: for each of [`ERRORS`], the value of the JS expression `shown` for the
+/// `error` a `fetch` that failed with it rejects with.
+fn failed(shown: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
     let next = AtomicUsize::new(0);
-    let host = Answering::new(move |_| Err(errors[next.fetch_add(1, Ordering::SeqCst)]));
-    let logged = fetched(
+    let host = Answering::new(move |_| Err(ERRORS[next.fetch_add(1, Ordering::SeqCst)]));
+    fetched(
         &format!(
             r"
             const failures = [];
-            for (let i = 0; i < {}; i++) failures.push(fetch(target).catch((error) =>
-                [error instanceof TypeError, Object.keys(error).join(), named(error)]));
+            for (let i = 0; i < {}; i++)
+                failures.push(fetch(target).catch((error) => {shown}));
             Promise.all(failures).then(log);
             ",
-            errors.len()
+            ERRORS.len()
         ),
         Some(host),
-    )?;
-    let expected: Vec<Json> = errors
+    )
+}
+
+#[test]
+fn network_failures_reject_with_type_errors_that_carry_their_codes() -> TestResult {
+    let logged = failed("[error instanceof TypeError, Object.keys(error).join(), named(error)]")?;
+    let expected: Vec<Json> = ERRORS
         .iter()
         .map(|error| {
             json!([
@@ -954,6 +962,64 @@ fn network_failures_reject_with_type_errors_that_carry_their_codes() -> TestResu
         [json!(
             "TypeError: Network request failed: networking is unavailable [unavailable]"
         )]
+    );
+    Ok(())
+}
+
+/// Libraries made for Node look for these names to decide whether to send a request again.
+#[test]
+fn only_a_failure_a_retry_can_mend_has_a_cause_with_the_code_node_gives_it() -> TestResult {
+    let logged = failed(
+        r"(() => {
+            const own = Object.getOwnPropertyDescriptor(error, 'cause');
+            // As the packages look for a timeout: in both texts at once.
+            const timeout = /timed? ?out/i.test(String(error) + String(error.cause));
+            if (own === undefined) return ['cause' in error, timeout];
+            const { value: cause, ...attributes } = own;
+            return [attributes, timeout, Object.getPrototypeOf(cause) === Error.prototype,
+                Object.keys(cause), named(cause), 'cause' in cause];
+        })()",
+    )?;
+    let expected: Vec<Json> = ERRORS
+        .iter()
+        .map(|error| {
+            let code = match error {
+                HttpError::Connect => "ECONNREFUSED",
+                HttpError::Protocol => "ECONNRESET",
+                HttpError::Timeout => "ETIMEDOUT",
+                _ => return json!([false, false]),
+            };
+            json!([
+                {"writable": true, "enumerable": false, "configurable": true},
+                matches!(error, HttpError::Timeout),
+                true,
+                ["code"],
+                format!("Error: {error} [{code}]"),
+                false,
+            ])
+        })
+        .collect();
+    assert_eq!(logged, [Json::Array(expected)]);
+    // Neither a refused argument nor an abort is a failure of the network.
+    let others = fetched(
+        r"
+        const aborted = new AbortController();
+        aborted.abort();
+        Promise.all([fetch(target, {signal: aborted.signal}), fetch('nope'),
+            fetch(target, {headers: {'a b': 'c'}}), fetch(target, {headers: {a: '\u0007'}})]
+            .map((request) => request.catch((error) => [error.name, 'cause' in error])))
+            .then(log);
+        ",
+        Some(ok()),
+    )?;
+    assert_eq!(
+        others,
+        [json!([
+            ["AbortError", false],
+            ["TypeError", false],
+            ["TypeError", false],
+            ["TypeError", false],
+        ])]
     );
     Ok(())
 }
@@ -1046,7 +1112,10 @@ fn a_bundle_cannot_reach_the_request_primitive_through_any_object_or_stack() -> 
 
 #[test]
 fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
-    let host = Answering::new(|_| {
+    let host = Answering::new(|request| {
+        if request.url().as_str().ends_with("/gone") {
+            return Err(HttpError::Connect);
+        }
         Ok(answer(
             201,
             &[("b", b"2"), ("a", b"1"), ("set-cookie", b"c")],
@@ -1061,7 +1130,7 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
             const poison = () => { throw new Error('poisoned'); };
             // Members of the native response, the internal records and arrays, and the
             // init members given; an absent init member is read through the prototype.
-            const members = ['status', 'url', 'headers', 'body', 'redirected', 'code',
+            const members = ['status', 'url', 'headers', 'body', 'redirected', 'code', 'cause',
                 'message', 'bytes', 'used', 'method', '0', '1', '-1'];
             const groups = [
                 [Array.prototype, ['push', 'map', 'join', 'sort', 'slice', Symbol.iterator]],
@@ -1072,8 +1141,9 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
                 [Reflect, ['apply', 'ownKeys']],
                 [Object.getPrototypeOf(Uint8Array.prototype), ['set', 'subarray']],
                 [Headers.prototype, ['append', 'has', 'get', 'set']],
-                [AbortSignal, ['any']]];
-            const globals = ['Promise', 'Uint8Array', 'TypeError', 'URL', 'Request',
+                [AbortSignal, ['any']], [Error, ['captureStackTrace']],
+                [Error.prototype, ['code', 'cause', 'message', 'name', 'toString']]];
+            const globals = ['Promise', 'Uint8Array', 'TypeError', 'Error', 'URL', 'Request',
                 'AbortSignal', 'Headers', 'JSON'];
             // Index loops: the array iterator is poisoned too.
             for (let group = 0; group < groups.length; group++)
@@ -1091,13 +1161,16 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
             const response = await fetch(target, {method: 'POST', body: new Params('q=1'),
                 headers: {'x-z': ' z '}});
             const status = response.status, a = get.call(response.headers, 'A');
+            let gone = 'resolved';
+            try { await fetch('https://example.test/gone'); } catch (error) { gone = error; }
             for (let name = 0; name < members.length; name++) delete Object.prototype[members[name]];
+            gone = [gone.code, gone.message, gone.cause.code, gone.cause.message];
             const text = await response.text();
             // `then`, `catch` and `concat` are still poisoned.
             let failed = 'resolved';
             try { await fetch('https://example.test/', {headers: {a: '\u0007'}}); }
             catch (error) { failed = [error.constructor.name, error.code, error.message]; }
-            console.log(stringify([status, a, text, failed]));
+            console.log(stringify([status, a, text, failed, gone]));
         })();
         ",
         Some(host.clone()),
@@ -1112,6 +1185,12 @@ fn patched_prototypes_and_globals_do_not_change_fetch() -> TestResult {
                 "TypeError",
                 "invalid_argument",
                 "Network request failed: the request is invalid"
+            ],
+            [
+                "connect",
+                "Network request failed: could not connect to the server",
+                "ECONNREFUSED",
+                "could not connect to the server"
             ]
         ])]
     );

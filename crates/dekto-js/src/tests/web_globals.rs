@@ -162,7 +162,7 @@ fn the_url_and_text_globals_have_the_standard_shape() -> TestResult {
             },
             "TextEncoder": {
                 "property": global, "name": "TextEncoder", "length": 0, "tag": tag("TextEncoder"),
-                "members": {"encoding": get, "encode": 0}, "statics": {}, "enumerable": [],
+                "members": {"encoding": get, "encode": 0, "encodeInto": 2}, "statics": {}, "enumerable": [],
             },
             "TextDecoder": {
                 "property": global, "name": "TextDecoder", "length": 0, "tag": tag("TextDecoder"),
@@ -579,6 +579,155 @@ fn text_encoder_and_decoder_handle_utf_8_and_its_labels() -> TestResult {
     Ok(())
 }
 
+/// The cases of the Web Platform Tests' `encoding/encodeInto.any.js`.
+#[test]
+fn encode_into_passes_the_web_platform_tests() -> TestResult {
+    let logged = logged(
+        r"
+        const cases = [
+            ['Hi', 0, 0, []],
+            ['Hi', 10, 2, [0x48, 0x69]],
+            ['\u{1D306}', 3, 0, []],
+            ['\u{1D306}', 4, 2, [0xF0, 0x9D, 0x8C, 0x86]],
+            ['\uD834A\uDF06A¥Hi', 10, 5, [0xEF, 0xBF, 0xBD, 0x41, 0xEF, 0xBF, 0xBD, 0x41, 0xC2, 0xA5]],
+            ['A\uDF06', 4, 2, [0x41, 0xEF, 0xBF, 0xBD]],
+            ['¥¥', 4, 2, [0xC2, 0xA5, 0xC2, 0xA5]],
+        ];
+        const encoder = new TextEncoder(), wrong = [];
+        for (const [text, length, read, bytes] of cases)
+            for (const [extra, offset] of [[0, 0], [10, 4]])
+                for (const filler of [0, 0x80, 0xA7])
+                    for (const type of [ArrayBuffer, SharedArrayBuffer]) {
+                        const all = new Uint8Array(new type(length + extra)).fill(filler);
+                        const expected = [...all];
+                        expected.splice(offset, bytes.length, ...bytes);
+                        const result = encoder.encodeInto(text, new Uint8Array(all.buffer, offset, length));
+                        if (JSON.stringify([result, [...all]]) !==
+                            JSON.stringify([{ read, written: bytes.length }, expected]))
+                            wrong.push([text, length, offset, filler, type.name, result, [...all]]);
+                    }
+        log(wrong);
+        const refused = [];
+        for (const type of [DataView, Int8Array, Int16Array, Int32Array, Uint16Array, Uint32Array,
+            Uint8ClampedArray, BigInt64Array, BigUint64Array, Float16Array, Float32Array, Float64Array])
+            for (const buffer of [new ArrayBuffer(0), new SharedArrayBuffer(0)])
+                refused.push(thrown(() => encoder.encodeInto('', new type(buffer))));
+        for (const value of [new ArrayBuffer(10), new SharedArrayBuffer(10), [], null, undefined, 'x',
+            new Proxy(new Uint8Array(4), {})])
+            refused.push(thrown(() => encoder.encodeInto('', value)));
+        log([refused.length, [...new Set(refused)]]);
+        const detached = new Uint8Array(10);
+        detached.buffer.transfer();
+        log([encoder.encodeInto('', detached), encoder.encodeInto('Hi', detached)]);
+        ",
+    )?;
+    assert_eq!(
+        logged,
+        [
+            json!([]),
+            json!([31, ["TypeError: The destination must be a Uint8Array"]]),
+            json!([{"read": 0, "written": 0}, {"read": 0, "written": 0}]),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn encode_into_writes_whole_characters_only_at_any_length() -> TestResult {
+    let logged = logged(
+        r"
+        const encoder = new TextEncoder(), wrong = [];
+        const same = (text, length) => {
+            let read = 0;
+            const bytes = [];
+            for (const character of text) {
+                const next = encoder.encode(character);
+                if (bytes.length + next.length > length) break;
+                read += character.length;
+                for (const byte of next) bytes.push(byte);
+            }
+            // One byte more than it may use, to see that it stays as it was.
+            const all = new Uint8Array(length + 1).fill(0xFF);
+            const result = encoder.encodeInto(text, all.subarray(0, length));
+            const written = bytes.length;
+            while (bytes.length <= length) bytes.push(0xFF);
+            if (result.read !== read || result.written !== written ||
+                !bytes.every((byte, index) => byte === all[index]))
+                wrong.push([text.length, length, result, read, written]);
+        };
+        const mixed = 'a\uFEFFé\uD83D€😀\uDE00\uD83D😀\uDE00😀z\uD83D';
+        for (let length = 0; length <= encoder.encode(mixed).length + 1; length++) same(mixed, length);
+        // Around the length of the pieces a long text is written in.
+        const piece = 65536;
+        for (const before of [piece - 2, piece - 1, piece])
+            for (const after of ['😀b', '\uD83Db', '\uD83D', '\uDE00b', '€b'])
+                for (const room of [-1, 0, 1, 2, 3, 4, 5, 6])
+                    same('a'.repeat(before) + after, before + room);
+        log(wrong);
+        // Longer than what one call of the native encoder takes, and much longer than the room.
+        const long = 17 * 1024 * 1024, text = 'é'.repeat(long);
+        log([encoder.encodeInto('a'.repeat(long), new Uint8Array(long)),
+            encoder.encodeInto(text, new Uint8Array(5))]);
+        ",
+    )?;
+    assert_eq!(
+        logged,
+        [
+            json!([]),
+            json!([{"read": 17_825_792, "written": 17_825_792}, {"read": 2, "written": 4}]),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn encode_into_converts_its_source_before_it_looks_at_the_destination() -> TestResult {
+    let logged = logged(
+        r"
+        const encoder = new TextEncoder(), taken = new Uint8Array(4);
+        class Mine extends Uint8Array {}
+        const mine = new Mine(3);
+        const result = encoder.encodeInto(12, mine);
+        log([
+            thrown(() => encoder.encodeInto()), thrown(() => encoder.encodeInto('a')),
+            thrown(() => encoder.encodeInto(Symbol(), 1)),
+            thrown(() => encoder.encodeInto({ toString() { throw new RangeError('first'); } }, 1)),
+            thrown(() => TextEncoder.prototype.encodeInto.call({}, 'a', taken)),
+            encoder.encodeInto({ toString() { taken.buffer.transfer(); return 'ab'; } }, taken),
+            [result, [...mine]],
+            [Object.getPrototypeOf(result) === Object.prototype, Object.keys(result)],
+        ]);
+        ",
+    )?;
+    let values = logged[0].as_array().ok_or("expected an array")?;
+    assert_eq!(
+        values[0],
+        "TypeError: encodeInto requires 2 arguments, but only 0 present"
+    );
+    assert_eq!(
+        values[1],
+        "TypeError: encodeInto requires 2 arguments, but only 1 present"
+    );
+    assert_eq!(values[2], "TypeError: cannot convert symbol to string");
+    assert_eq!(values[3], "RangeError: first");
+    assert!(
+        values[4]
+            .as_str()
+            .is_some_and(|text| text.starts_with("TypeError: ")),
+        "{}",
+        values[4]
+    );
+    assert_eq!(
+        values[5..],
+        [
+            json!({"read": 0, "written": 0}),
+            json!([{"read": 2, "written": 2}, [0x31, 0x32, 0]]),
+            json!([true, ["read", "written"]]),
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn streaming_decodes_sequences_split_across_chunks() -> TestResult {
     let logged = logged(
@@ -916,15 +1065,15 @@ fn patched_prototypes_and_replaced_globals_do_not_change_the_web_globals() -> Te
             [String.prototype, ['toWellFormed', 'slice', 'charCodeAt', 'toLowerCase']],
             [WeakRef.prototype, ['deref']], [Reflect, ['apply', 'ownKeys']],
             [Object, ['defineProperty', 'getPrototypeOf', 'getOwnPropertyDescriptor']],
-            [ArrayBuffer, ['isView']], [Math, ['max']], [Number, ['isNaN']],
+            [ArrayBuffer, ['isView']], [Math, ['max', 'min']], [Number, ['isNaN']],
             [typed, ['set', 'subarray', 'slice']], [performance, ['now']],
             [globalThis, ['setTimeout', 'queueMicrotask', 'DOMException', 'URLSearchParams', 'Event', 'EventTarget', 'WeakRef', 'Uint8Array']],
         ];
         // Absent dictionaries must not read these from Object.prototype.
         const getters = [[typed, ['buffer', 'byteOffset', 'byteLength', 'length', Symbol.toStringTag]],
             [DataView.prototype, ['buffer', 'byteOffset', 'byteLength']], [ArrayBuffer.prototype, ['byteLength']],
-            [Object.prototype, ['bubbles', 'cancelable', 'composed', 'fatal', 'ignoreBOM', 'stream']]];
-        const SavedEvent = Event, SavedTarget = EventTarget;
+            [Object.prototype, ['bubbles', 'cancelable', 'composed', 'fatal', 'ignoreBOM', 'stream', 'read', 'written']]];
+        const SavedEvent = Event, SavedTarget = EventTarget, Uint8Typed = Uint8Array;
         const define = Reflect.defineProperty, signals = new Set();
         const bufferOf = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(typed, 'buffer').get);
         // Index loops only from here: the array iterator is one of the poisoned members.
@@ -950,6 +1099,7 @@ fn patched_prototypes_and_replaced_globals_do_not_change_the_web_globals() -> Te
         const timeout = AbortSignal.timeout(5);
         timeout.onabort = () => log(['timeout', timeout.reason.name]);
         const encoded = new TextEncoder().encode('é€😀');
+        const room = new Uint8Typed(8), into = new TextEncoder().encodeInto('é€😀', room);
         const decoder = new TextDecoder();
         let text = '';
         for (let index = 0; index < 9; index++)
@@ -959,7 +1109,7 @@ fn patched_prototypes_and_replaced_globals_do_not_change_the_web_globals() -> Te
         target.addEventListener('ping', () => { order += ',ping'; });
         target.dispatchEvent(ping);
         log([url.href, keys, order, any.reason.name, text, thrown(() => new AbortSignal()),
-            ping.bubbles || ping.cancelable || ping.composed]);
+            ping.bubbles || ping.cancelable || ping.composed, into.read, into.written, room[4], room[5]]);
         ",
     )?;
     assert_eq!(
@@ -972,7 +1122,11 @@ fn patched_prototypes_and_replaced_globals_do_not_change_the_web_globals() -> Te
                 "AbortError",
                 "é€😀",
                 "TypeError: Illegal constructor",
-                false
+                false,
+                2,
+                5,
+                0xAC,
+                0
             ]),
             json!(["timeout", "TimeoutError"])
         ]
@@ -993,6 +1147,8 @@ fn a_patched_string_concat_changes_no_conversion_and_no_message() -> TestResult 
         const headers = new Headers([['a', '1'], ['a', '2'], ['b', '3']]);
         const probes = [
             () => new TextDecoder().decode(new TextEncoder().encode('é€')),
+            () => JSON.stringify(new TextEncoder().encodeInto('é€', new Uint8Array(4))),
+            () => message(() => new TextEncoder().encodeInto('a')),
             () => new URL('b?c=d', 'https://a/').href,
             () => new URLSearchParams('q=1').get('q'),
             () => new DOMException('text', 'AbortError').message,
@@ -1029,6 +1185,8 @@ fn a_patched_string_concat_changes_no_conversion_and_no_message() -> TestResult 
         [json!([
             [
                 "é€",
+                "{\"read\":1,\"written\":2}",
+                "TypeError: encodeInto requires 2 arguments, but only 1 present",
                 "https://a/b?c=d",
                 "1",
                 "text",

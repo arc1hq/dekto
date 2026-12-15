@@ -1418,6 +1418,43 @@ async function ask(
 }
 ```
 
+**With a client library.** `openai`, `@anthropic-ai/sdk` and `ai` (with `@ai-sdk/openai` and
+`@ai-sdk/anthropic`) stream a reply, stop when you leave the loop or abort, and retry after a 429
+or a lost connection, as they do in Node (run with versions 7.74, 1.21 and 7.1 against a local
+server). `openai` bundles as it is. Each of the other two brings a package that does not bundle and
+that an app does not need, `standardwebhooks` and `@vercel/oidc`. Put one of your own in its place,
+with pnpm in `pnpm-workspace.yaml`:
+
+```yaml
+overrides:
+  standardwebhooks: link:./stubs/standardwebhooks # for @anthropic-ai/sdk
+  "@vercel/oidc": link:./stubs/vercel-oidc # for ai
+```
+
+Each directory has a `package.json` with the package's `name`, a `version`, `"type": "module"` and
+`"exports": "./index.js"`, and an `index.js`:
+
+```js
+// stubs/standardwebhooks/index.js
+export class Webhook {
+  constructor() {
+    throw new Error("this app checks no webhooks");
+  }
+}
+```
+
+```js
+// stubs/vercel-oidc/index.js
+export const getContext = () => ({});
+export const getVercelOidcToken = async () => {
+  throw new Error("this app does not run on Vercel");
+};
+```
+
+Give `ai` a provider's model, as `createOpenAI({ apiKey })("<model>")` makes one; a model's bare
+name goes to Vercel's gateway. Anyone who has the app can read an API key in its bundle, so ask
+for the user's own or send the requests through a server of yours.
+
 **Stopping it.** Give `fetch` the signal of an `AbortController` and call `abort()` from your
 Stop button: the read that waits rejects with `signal.reason` and the connection closes.
 Leaving the loop early, as `break` does, closes it too, and so does `response.body.cancel()`.

@@ -14,7 +14,8 @@
     apply = Reflect.apply;
   const iterator = Symbol.iterator,
     tag = Symbol.toStringTag;
-  const TypeErrorType = TypeError,
+  const ErrorType = Error,
+    TypeErrorType = TypeError,
     RangeErrorType = RangeError,
     PromiseType = Promise,
     DOMExceptionType = DOMException,
@@ -35,6 +36,7 @@
     isView = ArrayBuffer.isView,
     notANumber = Number.isNaN,
     max = Math.max,
+    min = Math.min,
     then = Promise.prototype.then,
     stringifyJson = JSON.stringify,
     lowerCase = String.prototype.toLowerCase,
@@ -45,6 +47,7 @@
     typedBuffer = getter(typedArray, "buffer"),
     typedOffset = getter(typedArray, "byteOffset"),
     typedLength = getter(typedArray, "byteLength"),
+    typedSet = typedArray.set,
     viewBuffer = getter(DataView.prototype, "buffer"),
     viewOffset = getter(DataView.prototype, "byteOffset"),
     viewLength = getter(DataView.prototype, "byteLength"),
@@ -948,6 +951,19 @@
     configurable: true,
   });
 
+  // Where the piece of `text` that starts at `start` ends, for `room` bytes. A code unit takes
+  // one byte or more, so a longer piece could not fit, and a piece is never so long that the
+  // encoder refuses it. It ends between two characters, so it is empty if the next one is a
+  // surrogate pair and the room is one byte.
+  const pieceEnd = (text, start, room) => {
+    const end = start + min(room, 65536);
+    if (end >= text.length) return text.length;
+    const last = apply(charCode, text, [end - 1]),
+      next = apply(charCode, text, [end]);
+    const cutsPair = (last & 0xfc00) === 0xd800 && (next & 0xfc00) === 0xdc00;
+    return cutsPair ? end - 1 : end;
+  };
+
   class TextEncoder {
     #check() {}
     get encoding() {
@@ -957,6 +973,43 @@
     encode(input = "") {
       this.#check();
       return utf8Encode(usvString(input));
+    }
+    encodeInto(source, destination) {
+      this.#check();
+      // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given
+      required(arguments.length, 2, "encodeInto");
+      // Not well-formed yet: the encoder sees to that, for the piece it is given.
+      const text = domString(source);
+      if (apply(typedTag, destination, []) !== "Uint8Array")
+        throw new TypeErrorType("The destination must be a Uint8Array");
+      const size = apply(typedLength, destination, []);
+      let read = 0,
+        written = 0;
+      while (read < text.length && written < size) {
+        const room = size - written;
+        const end = pieceEnd(text, read, room);
+        const bytes = utf8Encode(apply(sliceString, text, [read, end]));
+        const length = apply(typedLength, bytes, []);
+        if (length > room) {
+          let cut = room;
+          while ((bytes[cut] & 0xc0) === 0x80) cut--;
+          const whole = new Uint8ArrayType(
+            apply(typedBuffer, bytes, []),
+            0,
+            cut,
+          );
+          apply(typedSet, destination, [whole, written]);
+          read += utf8Decode(whole, false, false).length;
+          written += cut;
+          break;
+        }
+        apply(typedSet, destination, [bytes, written]);
+        read = end;
+        written += length;
+        // The room left is less than the character that comes next.
+        if (length === 0) break;
+      }
+      return { read, written };
     }
   }
 
@@ -1120,17 +1173,27 @@
   }
 
   // Fetch. body.js holds the bodies.
-  const coded = (message, code) => {
-    const error = new TypeErrorType(message);
-    define(error, "code", {
+  const withOwn = (error, key, value, enumerable) =>
+    define(error, key, {
       __proto__: null,
-      value: code,
+      value,
       writable: true,
-      enumerable: true,
+      enumerable,
       configurable: true,
     });
-    return error;
-  };
+  const coded = (message, code) =>
+    withOwn(new TypeErrorType(message), "code", code, true);
+  // Node's name for a failure that sending the request again can mend. Libraries made for Node
+  // look for these on an error and on its `cause`, and retry. The names are the nearest ones:
+  // one of our codes covers several of Node's (docs/host.md).
+  const nodeCode = (code) =>
+    code === "connect"
+      ? "ECONNREFUSED"
+      : code === "protocol"
+        ? "ECONNRESET"
+        : code === "timeout"
+          ? "ETIMEDOUT"
+          : null;
   // A refusal from `send` or the network, as fetch rejects with it. The native error's
   // `message` and `code` are its own data properties; anything else (an engine error)
   // passes unchanged.
@@ -1140,10 +1203,16 @@
         ? descriptor(error, "code")
         : undefined;
     if (code === undefined || !("value" in code)) return error;
-    return coded(
-      joined("Network request failed: ", descriptor(error, "message").value),
+    const reason = descriptor(error, "message").value;
+    const failed = coded(
+      joined("Network request failed: ", reason),
       code.value,
     );
+    const name = nodeCode(code.value);
+    if (name === null) return failed;
+    // As `new Error(message, { cause })` has it, but for what a bundle put on the prototypes.
+    const cause = withOwn(new ErrorType(reason), "code", name, true);
+    return withOwn(failed, "cause", cause, false);
   };
   // A helper's RangeError (a URL or a body over its limit) is a TypeError with the
   // code the native side gives the same refusal.

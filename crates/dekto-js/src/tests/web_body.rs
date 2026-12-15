@@ -531,9 +531,10 @@ fn giving_a_stream_up_cancels_the_request_at_once() {
 #[test]
 fn a_body_that_breaks_off_fails_as_fetch_did_however_it_is_read() {
     let error = HttpError::Protocol;
-    let text = format!("true protocol Network request failed: {error} code");
+    let text = format!("true protocol Network request failed: {error} code ECONNRESET");
     let shown = "const fail = (promise) => promise.then(() => log('no error'), (error) =>
-        log(error instanceof TypeError, error.code, error.message, Object.keys(error)));";
+        log(error instanceof TypeError, error.code, error.message, Object.keys(error),
+            error.cause?.code));";
     for (then, parts) in [
         ("fail(response.text());", 0),
         ("fail(response.body.getReader().read());", 0),
