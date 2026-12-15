@@ -978,7 +978,9 @@ test("every function of the examples maps to its own line and column", async () 
   for (const { path } of files) {
     const source = readFileSync(path, "utf8");
     const module = moduleOf(modules, path);
-    for (const [declaration] of source.matchAll(/\bfunction \w+\(/g)) {
+    for (const [declaration] of source.matchAll(
+      /\b(?:async )?function \w+\(/g,
+    )) {
       const once = (text: string) => text.split(declaration).length === 2;
       if (!once(source) || !once(module.code)) continue;
       expect([declaration, originOf(declaration, module)]).toEqual([
