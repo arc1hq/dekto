@@ -20,6 +20,7 @@ records explain why it is that way.
 | [PF-5](PF-5.md)                         | Every function starts on a 64-byte boundary                                   |
 | [TL-5](TL-5.md)                         | Inactive-window style is a declared overlay, merged just above `style`        |
 | [QUIT-1](QUIT-1.md)                     | Replace AppKit's quit Apple Event handler                                     |
+| [QUIT-2](QUIT-2.md)                     | The app may ask before it closes, and the person can always quit anyway       |
 | [MENU-FIX2](MENU-FIX2.md)               | Consume presses while the painted popover scope is stale                      |
 | [POP-HIT](POP-HIT.md)                   | A passive popover records a plain occluding box                               |
 | [TIP-T3](TIP-T3.md)                     | The tooltip is drawn outside the paint op list                                |
@@ -142,6 +143,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | PICKER-DARK   | [menu](../gpui/components/menu.md), [picker](../gpui/components/picker.md)                                                                                                                                      |
 | PL-1          | Not a GPUI topic: the gallery retained-heap gate in the `dekto-js` memory tests (card 42's inline calendar mounted)                                                                                             |
 | QUIT-1        | [ADR QUIT-1](QUIT-1.md), [alert](../gpui/components/alert.md), [window](../gpui/components/window.md)                                                                                                           |
+| QUIT-2        | [ADR QUIT-2](QUIT-2.md)                                                                                                                                                                                         |
 | R-GPUI-10     | [list](../gpui/components/list.md) (declined: the list math stays in dekto-gpui)                                                                                                                                |
 | SC-1          | [scroll-indicator](../gpui/components/scroll-indicator.md)                                                                                                                                                      |
 | SC-2          | [scroll-indicator](../gpui/components/scroll-indicator.md)                                                                                                                                                      |

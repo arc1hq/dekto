@@ -49,6 +49,23 @@ impl LinkRequestId {
     }
 }
 
+/// Native-generated identity of one quit question, whether the app or Dekto's own alert
+/// asks it (QUIT-2). Unlike the other families it belongs to the process, not to a
+/// session, so a replaced session's answer never names a later question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuitRequestId(u64);
+
+impl QuitRequestId {
+    /// First identity in the process.
+    pub const FIRST: Self = Self(1);
+
+    /// Advances without wrapping; none once every identity is used.
+    #[must_use]
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
 /// Exact clipboard operation; get cannot carry text. `Debug` shows the text's byte
 /// length only, never its contents.
 #[derive(Clone, PartialEq, Eq)]
@@ -558,6 +575,8 @@ mod tests {
             Some(ClipboardRequestId::FIRST)
         );
         assert_ne!(LinkRequestId::FIRST.next(), Some(LinkRequestId::FIRST));
+        assert_eq!(QuitRequestId(u64::MAX).next(), None);
+        assert_ne!(QuitRequestId::FIRST.next(), Some(QuitRequestId::FIRST));
         let policy = HostApiPolicy::default();
         assert!(!policy.read_clipboard && policy.write_clipboard && policy.allow_https);
         assert!(!policy.allow_http && !policy.allow_mailto && policy.notifications);

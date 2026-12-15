@@ -81,6 +81,7 @@ mod paragraph;
 mod prompt;
 #[cfg(target_os = "macos")]
 mod quit_event;
+mod quit_gate;
 mod retained;
 mod scroller;
 mod selection_colors;
