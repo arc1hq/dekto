@@ -528,7 +528,7 @@ pub enum BodyDemand {
 }
 
 /// Whether `bytes` is an RFC 9110 token: one or more `tchar`s.
-fn is_token(bytes: &[u8]) -> bool {
+pub(crate) fn is_token(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(|&byte| is_tchar(byte))
 }
 

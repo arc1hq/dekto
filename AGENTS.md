@@ -42,7 +42,7 @@ crates/dekto-js       the only crate that depends on rquickjs; owns the JS threa
 crates/dekto-runner   the runner binary; dekto_runner::main(Modules) is the whole entry an app's own runner calls
 crates/dekto-assets   bounded PNG/JPEG and TTF/OTF loading for asset sources; depends on dekto-core for font family names, never on GPUI or the JS engine
 crates/dekto-updates  signed update packages, the update store, launch choice and trials; with dekto-net, the only crates that name an HTTP or TLS crate
-crates/dekto-net      the HTTP client behind `fetch`: policy, limits, worker threads and cancellation; no UI or JS dependency; its ureq transport also carries dekto-updates
+crates/dekto-net      the HTTP client behind `fetch` and the WebSocket client: policy, limits, worker threads and cancellation; no UI or JS dependency; its ureq transport also carries dekto-updates
 crates/dekto-module   the Module trait, typed modules (Native, record!, string_enum!, TypedModule), values, Context, Emitter and limits for native modules; no engine, GPUI or dekto-core dependency
 crates/dekto-storage  bounded persistent key-value store for apps; no UI, JS or HTTP dependency
 crates/dekto-fs       hardened file access shared by assets, updates, storage and the runner; std and rustix only

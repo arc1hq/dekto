@@ -14,6 +14,8 @@ pub mod http;
 /// Native slider declarations and live state.
 pub mod slider;
 
+pub mod socket;
+
 /// Arrows-only numeric leaf declarations.
 pub mod stepper;
 

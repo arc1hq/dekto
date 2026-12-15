@@ -43,6 +43,12 @@ sha2 = "=0.10.9"
 # dekto-net worker, never on the JS or GPUI thread.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+# dekto-net's WebSocket handshake (WEB-SOCKET): httparse reads the response head, ring (rustls'
+# provider here) computes the SHA-1 of `Sec-WebSocket-Accept`, base64 writes that and the key.
+# Each is the exact version the HTTPS stack above already locks.
+httparse = "=1.10.1"
+ring = { version = "=0.17.14", default-features = false }
+base64 = "=0.22.1"
 # dekto-net inflates gzip responses under its body cap; the exact flate2 png and usvg already lock.
 flate2 = "=1.1.11"
 # The operating system's random bytes for dekto-js's `crypto` global; the exact getrandom the

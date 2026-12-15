@@ -39,6 +39,7 @@ mod classify;
 mod client;
 mod exchange;
 pub mod policy;
+mod socket;
 pub mod transport;
 
 #[cfg(any(test, feature = "test-support"))]

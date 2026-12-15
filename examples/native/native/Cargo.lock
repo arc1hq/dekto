@@ -1113,9 +1113,12 @@ dependencies = [
 name = "dekto-net"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "dekto-core",
  "dekto-thread",
  "flate2",
+ "httparse",
+ "ring",
  "rustls",
  "ureq",
  "url",

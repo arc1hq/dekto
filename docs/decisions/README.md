@@ -42,6 +42,7 @@ records explain why it is that way.
 | [PWD-1](PWD-1.md)                       | A password field is a TextInput that native masks, and no `Debug` shows text  |
 | [HOT-1](HOT-1.md)                       | Fast Refresh runs changed modules again in the running engine, in dev only    |
 | [CTL-1](CTL-1.md)                       | Focus and scroll requests ride the commit's batch; native does the rest       |
+| [WEB-SOCKET](WEB-SOCKET.md)             | Dekto has its own WebSocket client: pure codec and handshake, no new package  |
 
 ## Stage IDs cited in code
 

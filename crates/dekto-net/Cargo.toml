@@ -21,6 +21,11 @@ dekto-thread = { path = "../dekto-thread" }
 # gzip is inflated here, under the body cap, never by ureq: ureq's `gzip` feature must stay
 # off because features unify and dekto-updates must see `Content-Encoding` (unit net-d).
 flate2.workspace = true
+# The WebSocket handshake (WEB-SOCKET): the response head, the accept value's SHA-1, and the
+# key's and accept value's base64.
+httparse.workspace = true
+ring.workspace = true
+base64.workspace = true
 # Only for the ring crypto provider and classifying certificate failures, and in `testing`
 # for the HTTPS test server.
 rustls.workspace = true

@@ -167,7 +167,12 @@ impl HeaderList {
 
     /// Drops every native-owned entry, keeping the others in order.
     pub(super) fn remove_native_owned(&mut self) {
-        self.entries.retain(|header| !header.name.is_native_owned());
+        self.remove_where(HeaderName::is_native_owned);
+    }
+
+    /// Drops every entry whose name `owned` holds for, keeping the others in order.
+    pub(crate) fn remove_where(&mut self, owned: impl Fn(&HeaderName) -> bool) {
+        self.entries.retain(|header| !owned(&header.name));
         self.bytes = self
             .entries
             .iter()
