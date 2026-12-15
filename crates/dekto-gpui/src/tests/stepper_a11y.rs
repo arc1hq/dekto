@@ -316,6 +316,7 @@ fn estimated_list_mounted_stepper_keeps_numeric_semantics_and_refreshes() -> Tes
                     outline: false,
                     reorder: false,
                     selection: None,
+                    stick_to_end: false,
                 })),
                 style: sized(200.0, 100.0).into(),
                 ..Props::default()
@@ -445,6 +446,7 @@ fn sticky_header_stepper_refreshes_in_its_presented_box() -> TestResult {
         outline: false,
         reorder: false,
         selection: None,
+        stick_to_end: false,
     };
     let mut ops = vec![
         view(

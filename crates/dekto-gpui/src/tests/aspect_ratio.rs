@@ -517,6 +517,7 @@ fn list(extent: ListExtent) -> Props {
             axis: ListAxis::Vertical,
             extent,
             overscan: None,
+            stick_to_end: false,
         })),
         style: sized(200.0, 100.0).into(),
         ..Props::default()

@@ -278,6 +278,7 @@ fn list_config(extent: ListExtent) -> ListConfig {
         axis: ListAxis::Vertical,
         extent,
         overscan: None,
+        stick_to_end: false,
     }
 }
 

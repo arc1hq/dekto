@@ -113,6 +113,7 @@ fn replacement_reset_and_rollback_restore_shared_table() {
                 .collect::<Vec<_>>(),
         )
         .unwrap(),
+        stick_to_end: false,
     };
     let batch = Batch {
         version: PROTOCOL_VERSION,

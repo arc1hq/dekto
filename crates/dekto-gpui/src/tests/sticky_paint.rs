@@ -45,6 +45,7 @@ fn rows(
                     } else {
                         ListMetadata::default()
                     },
+                    stick_to_end: false,
                 })),
                 style: Style {
                     width: Some(points(100.0)),
@@ -283,6 +284,7 @@ fn nested_list_clip_contains_overlay_and_its_hits() -> TestResult {
                     selection: None,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
+                    stick_to_end: false,
                 })),
                 style: Style {
                     width: Some(points(40.0)),
@@ -434,6 +436,7 @@ fn wheel_over_pin_ignores_nested_scroller_in_underlying_row() -> TestResult {
                     selection: None,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
+                    stick_to_end: false,
                 })),
                 style: Style {
                     width: Some(points(100.0)),
@@ -770,6 +773,7 @@ impl Measured {
                 ])?,
                 None => ListMetadata::default(),
             },
+            stick_to_end: false,
         })
     }
 
@@ -1177,6 +1181,7 @@ fn nested_scroller(declaration: Measured, parent: u64) -> Result<Vec<Op>, Box<dy
                     selection: None,
                     windowed: false,
                     row_metadata: ListMetadata::default(),
+                    stick_to_end: false,
                 })),
                 style: Style {
                     width: Some(points(if declaration.horizontal() {

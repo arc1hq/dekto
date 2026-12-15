@@ -23,6 +23,7 @@ fn config(estimate: f64, overscan: f64, windowed: bool) -> Result<ListConfig, Bo
         axis: ListAxis::Vertical,
         extent: ListExtent::Estimated(EstimatedItemExtent::new(estimate)?),
         overscan: Some(Overscan::new(overscan)?),
+        stick_to_end: false,
     })
 }
 

@@ -584,6 +584,7 @@ fn reorder_drag(stage: &mut Stage) -> TestResult {
                 axis: ListAxis::Vertical,
                 extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                 overscan: None,
+                stick_to_end: false,
             })),
             style: sized(200.0, 100.0).into(),
             ..Props::default()

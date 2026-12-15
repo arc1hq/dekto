@@ -555,6 +555,7 @@ fn an_estimated_list_row_field_publishes_its_long_date_and_follows_the_locale() 
                     outline: false,
                     reorder: false,
                     selection: None,
+                    stick_to_end: false,
                 })),
                 style: sized(200.0, 100.0).into(),
                 ..Props::default()

@@ -7,6 +7,7 @@ pub(crate) mod wire;
 mod drop_files;
 mod focus_group;
 mod input_debug;
+mod layout_change;
 mod view;
 pub use drop_files::{
     DragDropError, DropFiles, DroppedFile, DroppedFileHandle, MAX_DROP_BYTES, MAX_DROP_FILES,
@@ -16,6 +17,7 @@ pub use focus_group::{
     FocusGroup, FocusGroupActivation, FocusGroupError, FocusGroupOrientation,
     MAX_FOCUS_GROUP_COLUMNS,
 };
+pub use layout_change::LayoutChange;
 pub use view::{Drop, ViewDeclarations, ViewDeclarationsStorage, ViewPatch, ViewPatchStorage};
 
 /// Three-way property update; absence defaults to Keep.
@@ -778,6 +780,14 @@ pub enum EventKind {
     /// Ordered activation of a toolbar's overflow button (v58), posted in place of
     /// `press` while the bar conceals an item; boxed to preserve event storage size.
     ToolbarOverflow(Box<crate::ToolbarOverflow>),
+    /// Latest border box of an element that declares `layout_change` (CTL-1).
+    LayoutChange(LayoutChange),
+    /// Whether a View that declares `at_end_change` is at the end of its one scroll axis
+    /// (CTL-1), posted when that changes.
+    AtEndChange {
+        /// The view is at its end.
+        at_end: bool,
+    },
 }
 
 wire_enum! {
@@ -832,7 +842,10 @@ impl EventKind {
     #[must_use]
     pub const fn priority(&self) -> Priority {
         match self {
-            Self::ListRange(_) | Self::SplitChange(_) => Priority::Continuous,
+            Self::ListRange(_)
+            | Self::SplitChange(_)
+            | Self::LayoutChange(_)
+            | Self::AtEndChange { .. } => Priority::Continuous,
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Priority::Default
             }
@@ -869,6 +882,8 @@ impl EventKind {
             Self::ListRange(_) => Delivery::Latest(Channel::Range),
             Self::SelectionChange(_) => Delivery::Latest(Channel::Selection),
             Self::SplitChange(_) => Delivery::Latest(Channel::Split),
+            Self::LayoutChange(_) => Delivery::Latest(Channel::Layout),
+            Self::AtEndChange { .. } => Delivery::Latest(Channel::AtEnd),
             Self::ImageLoadStart { .. } | Self::ImageLoad { .. } | Self::ImageError { .. } => {
                 Delivery::Latest(Channel::Image)
             }
@@ -926,6 +941,8 @@ impl EventKind {
             | Self::Press
             | Self::Focus
             | Self::Blur
+            | Self::LayoutChange(_)
+            | Self::AtEndChange { .. }
             | Self::ValueChange(_) => 0,
             Self::KeyDown { key, .. } | Self::KeyUp { key, .. } => key.as_str().len(),
             Self::ChangeText(change) => change.text().len(),
@@ -954,6 +971,11 @@ pub enum Channel {
     Selection,
     /// Split View pane snapshots.
     Split,
+    /// Border boxes of elements that declare `layout_change`.
+    Layout,
+    /// Whether a scrolling View is at its end. Not shared with `Layout`: the newest value
+    /// per channel is all that arrives, and neither value stands in for the other.
+    AtEnd,
     /// Slider numeric snapshots.
     Value,
     /// Image lifecycle state shared by start, success and failure.
@@ -1363,6 +1385,7 @@ impl ListExtent {
     feature = "serde",
     serde(from = "wire::MapOnly<wire::ListWire>", into = "wire::ListWire")
 )]
+#[expect(clippy::struct_excessive_bools, reason = "independent wire flags")]
 pub struct ListConfig {
     /// Sparse immutable row classifications, empty when absent.
     pub row_metadata: crate::ListMetadata,
@@ -1380,6 +1403,9 @@ pub struct ListConfig {
     pub extent: ListExtent,
     /// Window extension on either side; absent means one viewport length.
     pub overscan: Option<crate::Overscan>,
+    /// Keep the list at its end while its content or viewport changes (CTL-1); stored
+    /// without effect until the native half lands (ctl-7).
+    pub stick_to_end: bool,
 }
 
 /// Maximum source path length; mirrors the bounded asset loader.

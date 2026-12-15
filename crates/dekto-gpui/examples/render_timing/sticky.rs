@@ -107,6 +107,7 @@ impl StickyShape {
             },
             overscan: None,
             row_metadata: dekto_core::ListMetadata::default(),
+            stick_to_end: false,
         };
         if sticky {
             let entries = headers

@@ -716,6 +716,7 @@ pub fn list(rows: usize, root: NodeId, base: usize) -> Result<ScrollList, ValueE
                         axis: dekto_core::ListAxis::Vertical,
                         extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(25.0)?),
                         overscan: None,
+                        stick_to_end: false,
                     }));
                 }
                 Op::Append { parent, .. } if *parent == content => *parent = shape.viewport,
@@ -813,6 +814,7 @@ pub fn lean_list(
                     contents.item_extent,
                 )?),
                 overscan: None,
+                stick_to_end: false,
             })),
             ..Props::default()
         }),
@@ -1146,6 +1148,7 @@ fn windowed_list(
                         axis: dekto_core::ListAxis::Vertical,
                         extent: config_extent,
                         overscan: None,
+                        stick_to_end: false,
                     })),
                     ..Props::default()
                 }),

@@ -593,6 +593,7 @@ fn nested_list_press_is_consumed_and_lost_realization_stops_repeat() -> TestResu
         axis: dekto_core::ListAxis::Vertical,
         extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(30.0)?),
         overscan: None,
+        stick_to_end: false,
     };
     let mut ops = vec![
         view(

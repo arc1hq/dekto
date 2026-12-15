@@ -252,7 +252,7 @@ fn value_snapshots_are_charged_against_the_sealed_and_tail_budgets() -> TestResu
 
 /// Every channel retires together in one lookup per channel, even for a hostile producer.
 #[test]
-fn retire_visits_all_six_latest_channels() -> TestResult {
+fn retire_visits_every_latest_channel() -> TestResult {
     let mut log = EventLog::new(8);
     let node = NodeId::new(9)?;
     log.post(value(9, 1, false)?)?;
@@ -279,7 +279,7 @@ fn retire_visits_all_six_latest_channels() -> TestResult {
         kind: EventKind::ListRange(dekto_core::ListRange::new(1, 0, 1, None)?),
     })?;
     assert_eq!(log.retire(&[node]).len(), 4);
-    assert_eq!(log.retire_lookups(), 6);
+    assert_eq!(log.retire_lookups(), 8);
     log.audit()?;
     assert!(log.pop().is_none());
     Ok(())

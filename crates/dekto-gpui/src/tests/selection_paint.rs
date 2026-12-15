@@ -322,6 +322,7 @@ fn fragments_follow_a_pinned_sticky_header() -> TestResult {
         selection: None,
         windowed: false,
         row_metadata: ListMetadata::new(&[ListRowMetadata::new(0, ListRowKind::Header, true)?])?,
+        stick_to_end: false,
     };
     let mut ops = vec![
         view(

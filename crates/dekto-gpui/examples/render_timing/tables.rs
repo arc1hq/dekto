@@ -167,6 +167,7 @@ fn table_batch(
                 reorder: false,
                 row_metadata: ListMetadata::default(),
                 selection: None,
+                stick_to_end: false,
             })),
             ..Props::default()
         },

@@ -1,5 +1,5 @@
 //! A View's `list` declaration: axis, row extents, overscan, row metadata, reorder,
-//! outline and selection.
+//! outline, selection and `stick_to_end`.
 use super::{
     At, Atom, Budget, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, boolean,
     fail, number, true_only, u32_integer, variant,
@@ -47,6 +47,7 @@ impl Decoder<'_> {
                 reorder,
                 selection,
                 outline,
+                stick_to_end,
             }
         }
 
@@ -85,6 +86,10 @@ impl Decoder<'_> {
             axis,
             extent,
             overscan,
+            // A plain boolean like the View prop of the same name (CTL-1).
+            stick_to_end: object
+                .optional(list::field::stick_to_end, boolean)?
+                .unwrap_or(false),
         }))
     }
 

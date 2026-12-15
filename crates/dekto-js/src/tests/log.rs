@@ -477,10 +477,10 @@ fn retire_with_no_latest_entry_takes_the_fast_path() -> TestResult {
     assert!(log.retire(&nodes).is_empty());
     assert_eq!(log.retire_lookups(), 0);
 
-    // With one key held, the same call looks up every node on each of the six channels.
+    // With one key held, the same call looks up every node on each of the eight channels.
     log.post(text(5, 1, "x")?)?;
     assert_eq!(log.retire(&nodes).len(), 1);
-    assert_eq!(log.retire_lookups(), 6_000);
+    assert_eq!(log.retire_lookups(), 8_000);
     log.audit()?;
     Ok(())
 }
@@ -680,6 +680,7 @@ fn destroyed_windowed_list_retires_sealed_and_tail_ranges() -> TestResult {
         axis: dekto_core::ListAxis::Vertical,
         extent: dekto_core::ListExtent::Fixed(extent),
         overscan: None,
+        stick_to_end: false,
     };
     tree.apply(batch(vec![
         dekto_core::Op::Create {
@@ -785,6 +786,7 @@ fn a_selectable_list_that_stops_being_windowed_keeps_its_pending_selection() -> 
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(extent),
         overscan: None,
+        stick_to_end: false,
     };
     let batch = |op| Batch {
         version: dekto_core::PROTOCOL_VERSION,
@@ -858,10 +860,10 @@ fn split_snapshots_replace_in_place_and_retire_with_their_view() -> TestResult {
 
 #[test]
 fn selection_tail_budget_matches_documented_aggregate_arithmetic() {
-    assert_eq!(crate::MAX_TAIL_KEYS, 2 * dekto_core::MAX_NODES);
+    assert_eq!(crate::MAX_TAIL_KEYS, 4 * dekto_core::MAX_NODES);
     assert_eq!(dekto_core::MAX_TOTAL_SELECTION_RANGES, 262_144);
     assert_eq!(size_of::<dekto_core::SplitPaneSnapshot>(), 24);
-    assert_eq!(crate::MAX_TAIL_BYTES, 59_674_368);
+    assert_eq!(crate::MAX_TAIL_BYTES, 85_274_368);
     assert_eq!(
         crate::MAX_TAIL_BYTES,
         dekto_core::MAX_TOTAL_TEXT_BYTES

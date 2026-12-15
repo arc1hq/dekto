@@ -34,6 +34,8 @@ struct TextProps {
     focusable: bool,
     #[serde(default)]
     hidden: bool,
+    #[serde(default)]
+    layout_change: bool,
     #[serde(
         default,
         deserialize_with = "crate::accessibility::wire::decode_declaration"
@@ -69,6 +71,8 @@ struct TextPropsRef<'a> {
     ellipsize_mode: crate::protocol::EllipsizeMode,
     focusable: bool,
     hidden: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    layout_change: bool,
     #[serde(skip_serializing_if = "undeclared")]
     accessibility: &'a Option<Box<crate::Accessibility>>,
 }
@@ -114,6 +118,8 @@ pub(in crate::protocol) fn serialize<S: serde::Serializer>(
         || props.chevron.is_some()
         || props.focus_entry.is_some()
         || props.toolbar.is_some()
+        || props.stick_to_end
+        || props.at_end_change
     {
         return Err(serde::ser::Error::custom(
             "text has no scroll, list, layer or focus_group prop",
@@ -134,6 +140,7 @@ pub(in crate::protocol) fn serialize<S: serde::Serializer>(
             ellipsize_mode: props.ellipsize_mode,
             focusable: props.focusable,
             hidden: props.hidden,
+            layout_change: props.layout_change,
             accessibility: &props.accessibility,
         },
         serializer,
@@ -157,6 +164,7 @@ pub(in crate::protocol) fn deserialize<'de, D: serde::Deserializer<'de>>(
         ellipsize_mode,
         focusable,
         hidden,
+        layout_change,
         accessibility,
     }) = serde::Deserialize::deserialize(deserializer)?;
     Ok(Props {
@@ -177,6 +185,7 @@ pub(in crate::protocol) fn deserialize<'de, D: serde::Deserializer<'de>>(
             ellipsize_mode,
             selected_style,
             inactive_style,
+            layout_change,
             ..crate::protocol::ViewDeclarations::default()
         }
         .into(),

@@ -351,6 +351,7 @@ fn a_group_cell_inside_a_list_row_is_owned_by_the_nearer_group() -> TestResult {
         extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
         overscan: None,
         row_metadata: dekto_core::ListMetadata::default(),
+        stick_to_end: false,
     };
     harness.commit(vec![
         create(
@@ -563,6 +564,7 @@ fn a_group_cell_change_keeps_an_unrelated_lists_stamp() -> TestResult {
         extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
         overscan: None,
         row_metadata: dekto_core::ListMetadata::default(),
+        stick_to_end: false,
     };
     harness.commit(vec![
         create(

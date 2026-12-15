@@ -79,6 +79,7 @@ impl Fixture {
                     .map(|&row| ListRowMetadata::new(row, ListRowKind::Header, false))
                     .collect::<Result<Vec<_>, _>>()?,
             )?,
+            stick_to_end: false,
         })
     }
 

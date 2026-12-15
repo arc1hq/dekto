@@ -52,6 +52,7 @@ fn measured_list(list: u64, parent: NodeId, windowed: bool, nested: Option<u64>)
         overscan: None,
         row_metadata: ListMetadata::default(),
         windowed,
+        stick_to_end: false,
     };
     let mut ops = vec![
         Op::Create {

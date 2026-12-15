@@ -17,6 +17,7 @@ fn child_change_tracking_only_visits_nonwindowed_selectable_lists()
         overscan: None,
         reorder: false,
         row_metadata: crate::ListMetadata::default(),
+        stick_to_end: false,
     };
     for declaration in [
         None,
@@ -99,6 +100,7 @@ fn selection_edges_are_commit_local_and_rollback_discards_them()
                         allow_empty: true,
                         highlight: crate::SelectionHighlight::Native,
                     }),
+                    stick_to_end: false,
                 })),
                 ..Props::default()
             }),
@@ -349,6 +351,7 @@ fn rows_splice_validation_and_binding_do_not_scan_mounted_children()
             axis: crate::ListAxis::Vertical,
             extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
             overscan: None,
+            stick_to_end: false,
         };
         let mut ops = vec![Op::Create {
             id: list,
@@ -418,6 +421,7 @@ fn mode_toggle_child_scans_are_bounded_once_per_batch() -> Result<(), Box<dyn st
             axis: crate::ListAxis::Vertical,
             extent: crate::ListExtent::Fixed(crate::ItemExtent::new(40.0)?),
             overscan: None,
+            stick_to_end: false,
         };
         let mut tree = Tree::new();
         let mut ops = vec![Op::Create {

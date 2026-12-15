@@ -77,6 +77,12 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
     if change.press {
         old.window_drag = new.window_drag;
         old.drop = new.drop;
+        old.layout_change = new.layout_change;
+    }
+    // The scroll flag also reports the two declarations about a scroller's end (CTL-1).
+    if change.scroll {
+        old.stick_to_end = new.stick_to_end;
+        old.at_end_change = new.at_end_change;
     }
     // One shared bit reports the rare container declarations, the toolbar role (v58)
     // among them.

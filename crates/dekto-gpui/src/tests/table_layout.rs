@@ -109,6 +109,7 @@ fn list() -> Result<Props, Box<dyn Error>> {
             overscan: Some(Overscan::new(0.0)?),
             windowed: false,
             row_metadata: dekto_core::ListMetadata::default(),
+            stick_to_end: false,
         })),
         style: Style {
             grow: Some(number(1.0)),

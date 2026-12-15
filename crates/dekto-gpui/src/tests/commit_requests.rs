@@ -49,6 +49,7 @@ fn list() -> ListConfig {
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(20.0).unwrap()),
         overscan: None,
+        stick_to_end: false,
     }
 }
 

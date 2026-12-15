@@ -55,8 +55,14 @@ pub struct ChangeSet {
     /// Nodes created and destroyed within this commit are omitted: no consumer state
     /// existed for them. Slot reuse never merges different identities.
     pub destroyed: Vec<NodeId>,
-    /// Identities whose latest-value channels were destroyed or left windowed mode.
-    /// This subset excludes nodes created and destroyed in the same commit.
+    /// Identities whose pending latest values are all void: destroyed nodes that owned a
+    /// latest channel, Views whose split, logical rows or selection was reset, and
+    /// survivors that gave up `layout_change` or `at_end_change` and own no channel any
+    /// more. Nodes created in the same commit are excluded.
+    ///
+    /// Retirement drops every channel of a node. A survivor that still declares
+    /// `layout_change` or `at_end_change` therefore loses those pending values too:
+    /// whoever posts them must treat it as never reported and post its value again.
     pub retired_channels: Vec<NodeId>,
     /// Slider and Stepper `value_change` snapshots: controlled sync replies, then
     /// native range-patch snapshots in op order.
@@ -111,14 +117,16 @@ pub struct NodeChange {
     pub focus_style: bool,
     /// The pressed overlay changed.
     pub pressed_style: bool,
-    /// Native press, context-menu or selection interest changed; these declarations
-    /// decide hit regions and inline-span targets as native behavior is implemented.
+    /// Native press, context-menu, selection or layout interest changed; all but the last
+    /// decide hit regions and inline-span targets. `layout_change` (CTL-1) shares the flag
+    /// because the record has no spare bit.
     pub press: bool,
     /// Whether focus eligibility changed.
     pub focusable: bool,
     /// Hidden state changed.
     pub hidden: bool,
-    /// Scroll axes changed.
+    /// Scroll axes changed, or a View's `stick_to_end` or `at_end_change` (CTL-1), which
+    /// share the flag because the record has no spare bit.
     pub scroll: bool,
     /// List configuration changed or windowed mode reset within this batch.
     /// A surviving windowed list also in `retired_channels` needs a fresh logical index.
@@ -716,16 +724,21 @@ impl Tree {
         changes: &mut ChangeSet,
         is_created: impl Fn(NodeId) -> bool,
     ) {
-        // A mode patch before destroy must not strand a previously posted range.
+        // A patch that gave up a channel must not strand the value posted on it: neither
+        // when the node is destroyed later in the commit, nor when it survives without a
+        // channel, because no later commit would retire it then. A survivor that still
+        // owns a channel keeps its pending values and is retired when it gives up the last.
         let mark = self.marks.entry(slot, self.revision);
-        if let Some(id) = mark.retired
+        let abandoned = if let Some(id) = mark.retired {
+            declares_latest_channel(props).then_some(id)
+        } else {
+            let node = self.slots.get(slot);
+            ((props.layout_change || props.at_end_change) && !owns_latest_channel(&node.kind))
+                .then_some(node.id)
+        };
+        if let Some(id) = abandoned
             && !is_created(id)
             && !mark.channel_retired
-            && (props.split.is_some()
-                || props
-                    .list
-                    .as_ref()
-                    .is_some_and(|list| list.windowed || list.selection.is_some()))
         {
             changes.retired_channels.push(id);
             mark.channel_retired = true;
@@ -912,10 +925,13 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         || props.context_menu != current.context_menu
         || props.selectable != current.selectable
         || props.window_drag != current.window_drag
-        || props.drop != current.drop;
+        || props.drop != current.drop
+        || props.layout_change != current.layout_change;
     change.focusable = props.focusable != current.focusable;
     change.hidden = props.hidden != current.hidden;
-    change.scroll = props.scroll != current.scroll;
+    change.scroll = props.scroll != current.scroll
+        || props.stick_to_end != current.stick_to_end
+        || props.at_end_change != current.at_end_change;
     change.list = props.list != current.list;
     // Both sides are canonical, so an empty declaration never differs from none.
     change.accessibility = props.accessibility != current.accessibility;
@@ -993,21 +1009,27 @@ fn numeric_state(kind: &NodeKind) -> Option<(f64, u64, bool)> {
     }
 }
 
-// Leaf state owners and windowed Views are disjoint; each owns one latest channel.
+/// Whether a node can have a pending latest value. Leaf state owners do by kind, every
+/// other element by declaration.
 fn owns_latest_channel(kind: &NodeKind) -> bool {
     match kind {
         NodeKind::Element(
             Kind::TextInput(_) | Kind::Image(_) | Kind::Slider(_) | Kind::Stepper(_),
         ) => true,
-        NodeKind::Element(Kind::View(props)) => {
-            props.split.is_some()
-                || props
-                    .list
-                    .as_ref()
-                    .is_some_and(|list| list.windowed || list.selection.is_some())
-        }
-        _ => false,
+        NodeKind::Element(Kind::View(props) | Kind::Text(props)) => declares_latest_channel(props),
+        NodeKind::Element(Kind::ActivityIndicator(_) | Kind::Raw(_)) | NodeKind::Root => false,
     }
+}
+
+/// Whether these props declare anything native answers on a latest channel.
+fn declares_latest_channel(props: &Props) -> bool {
+    props.split.is_some()
+        || props.layout_change
+        || props.at_end_change
+        || props
+            .list
+            .as_ref()
+            .is_some_and(|list| list.windowed || list.selection.is_some())
 }
 
 // `NodeChange::new` sets every flag to its empty value, so comparing against it covers

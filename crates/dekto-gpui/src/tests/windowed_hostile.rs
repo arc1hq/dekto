@@ -18,6 +18,7 @@ fn config(windowed: bool) -> Result<ListConfig, dekto_core::ValueError> {
         extent: ListExtent::Fixed(ItemExtent::new(10.0)?),
         overscan: None,
         windowed,
+        stick_to_end: false,
     })
 }
 

@@ -403,6 +403,7 @@ fn spaced_list(axis: ListAxis, style: &Style) -> Result<Vec<Op>, Box<dyn Error>>
             axis,
             extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
             overscan: None,
+            stick_to_end: false,
         })),
         style: Style {
             width: Some(points(200.0)),

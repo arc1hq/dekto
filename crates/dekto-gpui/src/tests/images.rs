@@ -345,6 +345,7 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
                     axis: ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(ItemExtent::new(40.0)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    stick_to_end: false,
                 })),
                 ..styled(sized(100.0, 40.0))
             },

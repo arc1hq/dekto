@@ -615,6 +615,7 @@ fn list_row_island_relayouts_on_readiness_and_keeps_its_extent() -> TestResult {
                         axis: ListAxis::Vertical,
                         extent: dekto_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: None,
+                        stick_to_end: false,
                     })),
                     style: (sized(200.0, 100.0)).into(),
                     ..Props::default()

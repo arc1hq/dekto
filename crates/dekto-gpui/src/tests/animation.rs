@@ -368,6 +368,7 @@ fn scroll_and_list_culling_stop_demand_and_preserve_phase() -> TestResult {
                     axis: dekto_core::ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
                     overscan: Some(dekto_core::Overscan::new(0.0)?),
+                    stick_to_end: false,
                 }))
             } else {
                 None
@@ -927,6 +928,7 @@ fn created_revealed_and_realized_nodes_show_their_style_at_once() -> TestResult 
             axis: dekto_core::ListAxis::Vertical,
             extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(40.0)?),
             overscan: Some(dekto_core::Overscan::new(0.0)?),
+            stick_to_end: false,
         })),
         ..styled(Style {
             width: Some(points(40.0)),
@@ -1353,6 +1355,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
                     dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(80.0)?)
                 },
                 overscan: Some(dekto_core::Overscan::new(0.0)?),
+                stick_to_end: false,
             })),
             ..styled(Style {
                 width: Some(points(100.0)),
@@ -1413,6 +1416,7 @@ fn margin_in_measured_rows_snaps_but_fixed_rows_animate() -> TestResult {
                                 dekto_core::EstimatedItemExtent::new(80.0)?,
                             ),
                             overscan: Some(dekto_core::Overscan::new(0.0)?),
+                            stick_to_end: false,
                         }))),
                         ..Default::default()
                     },

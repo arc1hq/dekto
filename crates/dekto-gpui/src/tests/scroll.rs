@@ -814,6 +814,7 @@ fn precise_list_passes_fractional_edge_remainder_to_ordinary_scroll_view() -> Te
                 axis: dekto_core::ListAxis::Vertical,
                 extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(16_777_215.75)?),
                 overscan: Some(dekto_core::Overscan::new(0.0)?),
+                stick_to_end: false,
             }));
         }
     }

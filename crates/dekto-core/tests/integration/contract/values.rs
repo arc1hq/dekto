@@ -659,6 +659,8 @@ fn delivery_and_priority_tables_cover_every_kind() {
         EventKind::SplitChange(change) => {
             (Delivery::Latest(Channel::Split), change.panes().len() * 24)
         }
+        EventKind::LayoutChange(_) => (Delivery::Latest(Channel::Layout), 0),
+        EventKind::AtEndChange { .. } => (Delivery::Latest(Channel::AtEnd), 0),
         EventKind::DropFiles(_)
         | EventKind::Reorder(_)
         | EventKind::RowAction(_)

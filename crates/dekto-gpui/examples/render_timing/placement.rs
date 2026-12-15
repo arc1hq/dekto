@@ -353,6 +353,7 @@ fn outline_ops(
                         allow_empty: true,
                         highlight: SelectionHighlight::Native,
                     }),
+                    stick_to_end: false,
                 })),
                 style: Style {
                     width: points(400.0)?,

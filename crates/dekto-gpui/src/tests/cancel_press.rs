@@ -588,6 +588,7 @@ fn review_alert_sheet_cancels_armed_and_dragging_reorders() -> TestResult {
                         axis: dekto_core::ListAxis::Vertical,
                         extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(40.0)?),
                         overscan: None,
+                        stick_to_end: false,
                     })),
                     style: sized(100.0, 120.0).into(),
                     ..Props::default()

@@ -150,6 +150,7 @@ impl Decoder<'_> {
             props.selected_style = style;
         }
         self.inactive_style(&object, text::field::inactive_style, &mut props)?;
+        layout_change(&object, text::field::layout_change, &mut props)?;
         Ok(props)
     }
 
@@ -517,6 +518,7 @@ impl Decoder<'_> {
                 error,
                 accessibility,
                 inactive_style,
+                layout_change,
             }
         }
 
@@ -525,6 +527,7 @@ impl Decoder<'_> {
         let mut props = self.common_props(&object, false)?;
         props.accessibility = self.declaration(&object, image::field::accessibility)?;
         self.inactive_style(&object, image::field::inactive_style, &mut props)?;
+        layout_change(&object, image::field::layout_change, &mut props)?;
         Ok(dekto_core::ImageProps {
             props,
             source: std::sync::Arc::new(
@@ -570,6 +573,7 @@ impl Decoder<'_> {
                 multiline,
                 combobox,
                 inactive_style,
+                layout_change,
             }
         }
 
@@ -577,6 +581,7 @@ impl Decoder<'_> {
         let mut props = self.common_props(&object, true)?;
         props.accessibility = self.declaration(&object, input::field::accessibility)?;
         self.inactive_style(&object, input::field::inactive_style, &mut props)?;
+        layout_change(&object, input::field::layout_change, &mut props)?;
         let mut result = dekto_core::TextInputProps {
             props,
             ..dekto_core::TextInputProps::default()
@@ -672,6 +677,19 @@ impl Decoder<'_> {
         }
         Ok(())
     }
+}
+
+/// Decodes the interest in `layout_change` (CTL-1) when the object carries `field`, the key
+/// in the shape's scan list; View, Text, `TextInput` and Image each list the key.
+pub(super) fn layout_change(
+    object: &Scanned<'_, '_>,
+    field: Field,
+    props: &mut Props,
+) -> Result<(), DecodeError> {
+    if let Some(layout_change) = object.optional(field, boolean)? {
+        props.layout_change = layout_change;
+    }
+    Ok(())
 }
 
 fn focus_group_columns(group: FocusGroup, value: Value<'_>) -> Result<FocusGroup, DecodeError> {

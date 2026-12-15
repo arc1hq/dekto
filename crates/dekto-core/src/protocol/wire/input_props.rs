@@ -24,6 +24,8 @@ pub(in crate::protocol) struct Wire {
     focusable: bool,
     #[serde(default)]
     hidden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    layout_change: bool,
     #[serde(default)]
     default_value: String,
     #[serde(default)]
@@ -92,6 +94,7 @@ impl From<super::MapOnly<Wire>> for TextInputProps {
                 accessibility: wire.accessibility,
                 view: crate::protocol::ViewDeclarations {
                     inactive_style: wire.inactive_style,
+                    layout_change: wire.layout_change,
                     ..crate::protocol::ViewDeclarations::default()
                 }
                 .into(),
@@ -118,6 +121,7 @@ impl From<TextInputProps> for Wire {
             hover_style: input.props.hover_style,
             focus_style: input.props.focus_style,
             inactive_style: input.props.view.inactive_style.clone(),
+            layout_change: input.props.view.layout_change,
             pressed_style: input.props.pressed_style,
             press: input.props.press,
             focusable: input.props.focusable,

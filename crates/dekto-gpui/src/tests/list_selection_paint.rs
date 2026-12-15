@@ -89,6 +89,7 @@ fn config(windowed: bool, native: bool) -> ListConfig {
         extent: ListExtent::Fixed(ItemExtent::new(20.0).expect("test extent")),
         overscan: None,
         row_metadata: ListMetadata::default(),
+        stick_to_end: false,
     }
 }
 

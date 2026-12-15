@@ -308,6 +308,7 @@ fn stale_placeholder_reveal_cannot_scroll_a_background_list() -> TestResult {
             axis: ListAxis::Vertical,
             extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
             overscan: None,
+            stick_to_end: false,
         })),
         style: sized(200.0, 100.0).into(),
         ..Props::default()

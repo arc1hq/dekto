@@ -419,6 +419,7 @@ fn fixed_list(style: &Style) -> Result<Props, Box<dyn Error>> {
             axis: ListAxis::Vertical,
             extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
             overscan: None,
+            stick_to_end: false,
         })),
         style: Style {
             width: Some(points(200.0)),

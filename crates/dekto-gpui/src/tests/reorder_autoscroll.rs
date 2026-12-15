@@ -45,6 +45,7 @@ fn config(windowed: bool) -> Result<ListConfig, Box<dyn Error>> {
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(ROW_EXTENT)?),
         overscan: None,
+        stick_to_end: false,
     })
 }
 

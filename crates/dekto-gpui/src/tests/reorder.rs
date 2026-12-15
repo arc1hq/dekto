@@ -68,6 +68,7 @@ fn config(windowed: bool, extent: ListExtent) -> ListConfig {
         axis: ListAxis::Vertical,
         extent,
         overscan: None,
+        stick_to_end: false,
     }
 }
 

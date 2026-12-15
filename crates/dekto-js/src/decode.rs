@@ -637,6 +637,9 @@ keys! {
     chevron,
     focus_entry,
     toolbar,
+    stick_to_end,
+    at_end_change,
+    layout_change,
     bar,
     space,
     alternating,
@@ -784,6 +787,9 @@ scan_list! {
         focus_entry,
         inactive_style,
         toolbar,
+        stick_to_end,
+        at_end_change,
+        layout_change,
     }
 }
 
@@ -805,10 +811,11 @@ scan_list! {
         number_of_lines,
         ellipsize_mode,
         inactive_style,
+        layout_change,
     }
 }
 
-// Every key a props patch may carry; 57 keys, so the mask is wider than 32 bits.
+// Every key a props patch may carry; 60 keys, so the mask is wider than 32 bits.
 scan_list! {
     props_patch {
         style,
@@ -868,6 +875,9 @@ scan_list! {
         focus_entry,
         inactive_style,
         toolbar,
+        stick_to_end,
+        at_end_change,
+        layout_change,
     }
 }
 

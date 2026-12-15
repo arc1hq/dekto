@@ -410,6 +410,7 @@ fn pending_list_row_search_resolves_group_entry_in_both_directions() -> TestResu
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: None,
+                        stick_to_end: false,
                     })),
                     style: Style {
                         width: Some(Length::Points(NonNegative::new(200.0)?)),

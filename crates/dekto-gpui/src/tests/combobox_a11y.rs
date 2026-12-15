@@ -143,6 +143,7 @@ impl Fixture {
                             allow_empty: true,
                             highlight: SelectionHighlight::Native,
                         }),
+                        stick_to_end: false,
                     })),
                     accessibility: self.list_hidden.then(|| {
                         Box::new(Accessibility {

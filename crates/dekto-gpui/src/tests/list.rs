@@ -20,6 +20,7 @@ pub(super) fn config(
         axis,
         extent: dekto_core::ListExtent::Fixed(ItemExtent::new(extent)?),
         overscan: overscan.map(Overscan::new).transpose()?,
+        stick_to_end: false,
     }))
 }
 
@@ -230,6 +231,7 @@ fn measured_config(
         axis,
         extent: dekto_core::ListExtent::Estimated(dekto_core::EstimatedItemExtent::new(extent)?),
         overscan: Some(Overscan::new(overscan)?),
+        stick_to_end: false,
     }))
 }
 

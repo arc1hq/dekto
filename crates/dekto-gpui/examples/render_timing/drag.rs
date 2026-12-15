@@ -62,6 +62,7 @@ pub(crate) fn native_selection_list(
                     axis: dekto_core::ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
                     overscan: None,
+                    stick_to_end: false,
                 })),
                 style: dekto_core::Style {
                     width: Some(dekto_core::Length::Points(dekto_core::NonNegative::new(

@@ -413,6 +413,7 @@ fn list(windowed: bool, headers: &[u32]) -> Result<ListConfig, Box<dyn Error>> {
         } else {
             ListMetadata::new(&entries)?
         },
+        stick_to_end: false,
     })
 }
 

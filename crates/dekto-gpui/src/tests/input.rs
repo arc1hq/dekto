@@ -593,6 +593,7 @@ fn inputs_outside_a_list_window_are_never_shaped() -> TestResult {
                     axis: ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    stick_to_end: false,
                 })),
                 style: (sized(200.0, 100.0)).into(),
                 ..Props::default()

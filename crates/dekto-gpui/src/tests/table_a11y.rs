@@ -99,6 +99,7 @@ fn fixture(
                     overscan: Some(Overscan::new(0.0)?),
                     windowed: false,
                     row_metadata: dekto_core::ListMetadata::default(),
+                    stick_to_end: false,
                 })),
                 style: sized(600.0, 72.0).into(),
                 ..Default::default()

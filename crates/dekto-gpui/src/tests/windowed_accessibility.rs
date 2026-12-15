@@ -45,6 +45,7 @@ fn fixture(start: u32, mounted: u32) -> Result<Vec<Op>, Box<dyn Error>> {
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: None,
+                    stick_to_end: false,
                 })),
                 style: Style {
                     shrink: Some(NonNegative::new(0.0)?),
@@ -478,6 +479,7 @@ fn measured(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) ->
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Estimated(EstimatedItemExtent::new(ESTIMATE)?),
                     overscan: None,
+                    stick_to_end: false,
                 })),
                 style: Style {
                     shrink: Some(NonNegative::new(0.0)?),

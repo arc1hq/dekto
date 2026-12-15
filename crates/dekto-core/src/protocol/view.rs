@@ -18,6 +18,7 @@ pub struct Drop {
 /// Empty overlays have their usual canonical form.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[expect(clippy::struct_excessive_bools, reason = "independent wire flags")]
 pub struct ViewDeclarations {
     /// View-only native drag-region declaration; absence disables it.
     #[cfg_attr(
@@ -160,6 +161,27 @@ pub struct ViewDeclarations {
         )
     )]
     pub toolbar: Option<crate::Toolbar>,
+    /// View-only: native keeps the View at its end while its content or viewport changes
+    /// (CTL-1). Stored without effect on a View that does not scroll exactly one axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub stick_to_end: bool,
+    /// View-only interest in `at_end_change` events, independent of `stick_to_end`
+    /// (CTL-1). Stored without effect on a View that does not scroll exactly one axis.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub at_end_change: bool,
+    /// Interest in `layout_change` events (CTL-1). Valid on View, Text, `TextInput` and
+    /// Image; an inline Text stores it without effect.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub layout_change: bool,
 }
 
 /// Rare replacement patches, including the View/Text selected-row overlay.
@@ -201,6 +223,13 @@ pub struct ViewPatch {
     pub focus_entry: Patch<u32>,
     /// Keep, remove or replace the View-only toolbar overflow role (v58).
     pub toolbar: Patch<crate::Toolbar>,
+    /// Keep, reset or replace the View-only stick-to-end declaration (CTL-1).
+    pub stick_to_end: Patch<bool>,
+    /// Keep, reset or replace the View-only interest in `at_end_change` (CTL-1).
+    pub at_end_change: Patch<bool>,
+    /// Keep, reset or replace the interest in `layout_change` (CTL-1). Valid on View,
+    /// Text, `TextInput` and Image.
+    pub layout_change: Patch<bool>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.

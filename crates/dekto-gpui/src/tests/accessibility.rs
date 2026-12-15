@@ -154,6 +154,7 @@ fn list(extent: f64) -> Result<Vec<Op>, Box<dyn Error>> {
                     axis: ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(ItemExtent::new(extent)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    stick_to_end: false,
                 })),
                 style: (sized(200.0, 100.0)).into(),
                 ..Props::default()

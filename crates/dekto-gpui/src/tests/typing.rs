@@ -217,6 +217,8 @@ pub(super) fn labels(events: &[Event]) -> Vec<String> {
             EventKind::SelectionChange(_) => "selection_change".into(),
             EventKind::RowAction(_) => "row_action".into(),
             EventKind::SplitChange(_) => "split_change".into(),
+            EventKind::LayoutChange(_) => "layout_change".into(),
+            EventKind::AtEndChange { .. } => "at_end_change".into(),
             EventKind::Reorder(_) => "reorder".into(),
             EventKind::Press => "press".into(),
             EventKind::Focus => format!("focus:{}", event.node.get()),

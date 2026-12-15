@@ -592,6 +592,7 @@ fn rust_text_cannot_carry_or_patch_list() {
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0).unwrap()),
         overscan: None,
+        stick_to_end: false,
     };
     let mut tree = Tree::new();
     let result = tree.apply(Batch {

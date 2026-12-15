@@ -33,6 +33,7 @@ fn large_fixture() -> Result<(Tree, Renderer, NodeId), Box<dyn std::error::Error
                         allow_empty: true,
                         highlight: SelectionHighlight::Native,
                     }),
+                    stick_to_end: false,
                 })),
                 ..Props::default()
             }),
@@ -151,6 +152,7 @@ fn selectable_config(windowed: bool) -> Result<ListConfig, Box<dyn std::error::E
             allow_empty: true,
             highlight: SelectionHighlight::Native,
         }),
+        stick_to_end: false,
     })
 }
 

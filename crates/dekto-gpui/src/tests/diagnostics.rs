@@ -37,6 +37,7 @@ fn over_cap_rows() -> Result<Vec<Op>, Box<dyn Error>> {
                     axis: ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: Some(Overscan::new(0.0)?),
+                    stick_to_end: false,
                 })),
                 style: (list_style(200.0)).into(),
                 ..Props::default()

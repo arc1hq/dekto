@@ -52,6 +52,7 @@ fn fixture_with_outline(
                         allow_empty: true,
                         highlight: SelectionHighlight::Native,
                     }),
+                    stick_to_end: false,
                 })),
                 ..Props::default()
             }),

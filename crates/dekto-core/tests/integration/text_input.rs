@@ -454,6 +454,7 @@ fn inputs_cannot_be_created_as_scroll_or_list_containers() -> TestResult {
         axis: ListAxis::Vertical,
         extent: ListExtent::Fixed(ItemExtent::new(40.0)?),
         overscan: None,
+        stick_to_end: false,
     };
     let mut tree = Tree::new();
     for props in [

@@ -26,6 +26,7 @@ fn list_config(extent: f64, overscan: Option<f64>) -> Result<ListConfig, Box<dyn
         axis: ListAxis::Vertical,
         extent: dekto_core::ListExtent::Fixed(ItemExtent::new(extent)?),
         overscan: overscan.map(Overscan::new).transpose()?,
+        stick_to_end: false,
     })
 }
 

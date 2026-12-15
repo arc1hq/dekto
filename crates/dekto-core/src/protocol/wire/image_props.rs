@@ -34,6 +34,8 @@ pub(in crate::protocol) struct Wire {
     focusable: bool,
     #[serde(default)]
     hidden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    layout_change: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -61,6 +63,7 @@ impl From<super::MapOnly<Wire>> for ImageProps {
                 accessibility: wire.accessibility,
                 view: crate::protocol::ViewDeclarations {
                     inactive_style: wire.inactive_style,
+                    layout_change: wire.layout_change,
                     ..crate::protocol::ViewDeclarations::default()
                 }
                 .into(),
@@ -82,6 +85,7 @@ impl From<ImageProps> for Wire {
             hover_style: image.props.hover_style,
             pressed_style: image.props.pressed_style,
             inactive_style: image.props.view.inactive_style.clone(),
+            layout_change: image.props.view.layout_change,
             focus_style: image.props.focus_style,
             press: image.props.press,
             focusable: image.props.focusable,

@@ -458,6 +458,7 @@ fn estimated_slider_fixture(nested: bool, disabled: bool) -> TestResultBatch {
                 reorder: false,
                 selection: None,
                 windowed: false,
+                stick_to_end: false,
             })),
             style: Style {
                 width: Some(Length::Points(NonNegative::new(200.0)?)),

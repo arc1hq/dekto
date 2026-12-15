@@ -137,6 +137,7 @@ impl Shape {
                 ListExtent::Fixed(ItemExtent::new(20.0)?)
             },
             overscan: Some(Overscan::new(0.0)?),
+            stick_to_end: false,
         })
     }
 

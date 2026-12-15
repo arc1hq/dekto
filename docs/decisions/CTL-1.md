@@ -24,9 +24,9 @@ and the op goes at the end of that commit's one batch.
   - A new op, `focus {id, focused}`, both fields required.
   - `scroll_list` keeps its name and also takes a View with exactly one scroll axis. It
     gains an optional `animated`, default `false`.
-  - `stick_to_end` and an at-end-change interest on a View, `stick_to_end` in a list
-    config, and `layout_change` on View, Text, Image and TextInput, each with the event it
-    needs.
+  - `stick_to_end` and the interest `at_end_change` on a View, `stick_to_end` in a list
+    config, and the interest `layout_change` on View, Text, Image and TextInput. Each
+    interest has one event of the same name.
 - **What core checks.**
   - A `focus` target must exist (`missing`) and be an element with props (`kind` for a
     root or raw text) when the op runs. Core does not know whether it can take focus, so
@@ -53,7 +53,9 @@ and the op goes at the end of that commit's one batch.
   1 point of the end, or `scrollToEnd()`, resumes it.
 - **`onAtEndChange(atEnd)`** posts one latest-value event per crossing of that same 1-point
   test, only for a view that declares it, with or without `stickToEnd`. The first value is
-  posted only if it is `false` after the first layout.
+  posted only if it is `false` after the first layout. `at_end_change` and `layout_change`
+  each have their own latest channel: a View can declare both, and sharing one would let a
+  new frame replace an undelivered answer.
 - **`onLayout`** posts an element's frame relative to its parent, rounded to device pixels,
   after a layout that changed it. Only the newest value is kept, at most
   1,024 are posted per frame, and an app that declares none pays one comparison per frame.

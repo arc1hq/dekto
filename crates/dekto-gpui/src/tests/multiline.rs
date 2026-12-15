@@ -616,6 +616,7 @@ fn first_list_realization_measures_live_multiline_text() -> TestResult {
             axis: ListAxis::Vertical,
             extent: ListExtent::Estimated(EstimatedItemExtent::new(20.)?),
             overscan: Some(Overscan::new(0.)?),
+            stick_to_end: false,
         })),
         ..Default::default()
     };

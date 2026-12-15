@@ -400,6 +400,9 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch_optional(&mut current.focus_group, update.focus_group);
     patch_optional(&mut current.focus_entry, update.focus_entry);
     patch_optional(&mut current.toolbar, update.toolbar);
+    patch(&mut current.stick_to_end, update.stick_to_end);
+    patch(&mut current.at_end_change, update.at_end_change);
+    patch(&mut current.layout_change, update.layout_change);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     patch_optional(
         &mut current.layer,
@@ -514,13 +517,15 @@ pub(super) fn patch_optional<Value, Stored: From<Value>>(
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
 /// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`,
-/// `chevron`, `focus_entry`, `toolbar`) unchanged, as a patch must on every other kind with
-/// props.
+/// `chevron`, `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change`) unchanged, as a
+/// patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.window_drag == Patch::Keep
         && props.chevron == Patch::Keep
         && props.focus_entry == Patch::Keep
         && props.toolbar == Patch::Keep
+        && props.stick_to_end == Patch::Keep
+        && props.at_end_change == Patch::Keep
         && props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep
@@ -556,8 +561,10 @@ fn keeps_leaf_only(props: &crate::PropsPatch) -> bool {
 }
 
 /// Whether a Slider, Stepper or `ActivityIndicator` patch leaves every declaration those
-/// kinds lack unchanged: the leaf-only ones and `inactive_style` (v53), which only View,
-/// Text, `TextInput` and Image take.
+/// kinds lack unchanged: the leaf-only ones, and `inactive_style` (v53) and
+/// `layout_change` (CTL-1), which only View, Text, `TextInput` and Image take.
 fn keeps_control_only(props: &crate::PropsPatch) -> bool {
-    keeps_leaf_only(props) && props.inactive_style == Patch::Keep
+    keeps_leaf_only(props)
+        && props.inactive_style == Patch::Keep
+        && props.layout_change == Patch::Keep
 }

@@ -433,6 +433,9 @@ fn declared_styles(props: &Props) -> impl Iterator<Item = &Style> {
         chevron: _,
         focus_entry: _,
         toolbar: _,
+        stick_to_end: _,
+        at_end_change: _,
+        layout_change: _,
     } = &**view;
     let overlays = [
         hover_style,
@@ -485,6 +488,8 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.chevron.is_some()
                 || props.focus_entry.is_some()
                 || props.toolbar.is_some()
+                || props.stick_to_end
+                || props.at_end_change
         })
     {
         return Err(Reason::Kind { id });
@@ -498,7 +503,8 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
     if !matches!(
         kind,
         Kind::View(_) | Kind::Text(_) | Kind::TextInput(_) | Kind::Image(_)
-    ) && kind_props(kind).is_some_and(|props| !props.inactive_style.is_empty())
+    ) && kind_props(kind)
+        .is_some_and(|props| !props.inactive_style.is_empty() || props.layout_change)
     {
         return Err(Reason::Kind { id });
     }

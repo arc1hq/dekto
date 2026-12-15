@@ -26,6 +26,7 @@ fn configuration(axis: ListAxis) -> Result<ListConfig, Box<dyn std::error::Error
         windowed: false,
         overscan: None,
         row_metadata: dekto_core::ListMetadata::default(),
+        stick_to_end: false,
     })
 }
 

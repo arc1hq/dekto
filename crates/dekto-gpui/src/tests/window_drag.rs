@@ -149,6 +149,7 @@ fn list() -> Result<Vec<Op>, Box<dyn Error>> {
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(10.0)?),
                     overscan: None,
+                    stick_to_end: false,
                 })),
                 style: Style {
                     shrink: Some(NonNegative::new(0.0)?),

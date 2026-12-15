@@ -112,6 +112,7 @@ impl Fixture {
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: Some(dekto_core::Overscan::new(0.0)?),
                         row_metadata: ListMetadata::default(),
+                        stick_to_end: false,
                     })),
                     ..Props::default()
                 }),

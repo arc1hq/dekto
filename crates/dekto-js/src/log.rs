@@ -28,21 +28,26 @@ use std::collections::{HashMap, VecDeque};
 pub const ENTRY_OVERHEAD_BYTES: usize = 128;
 
 /// Largest fixed payload of a latest channel other than text or selection. Text is bounded by the tree's text
-/// budget instead. Image lifecycle, slider values and list ranges use fixed-size fields.
-/// The constant reserves headroom in [`MAX_TAIL_BYTES`] so that future fixed-size channels keep the
-/// budget valid.
+/// budget instead. Image lifecycle, slider values, list ranges, layout frames and at-end
+/// values have fixed-size fields, which [`ENTRY_OVERHEAD_BYTES`] already covers: they report
+/// no payload. One such payload per node in [`MAX_TAIL_BYTES`] is therefore pure headroom.
 pub const MAX_FIXED_PAYLOAD_BYTES: usize = 128;
 
 /// Most bytes of latest values held before the seal line. The ordered post that would seal
 /// past it is refused with [`QueueFullReason::StateBudget`].
 pub const SEALED_STATE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Most keys held after the seal line. Only a `TextInput`, Image, Slider, a
-/// windowed or selectable list View, or a split View owns latest channels. A
-/// windowed selectable list owns two; a split View cannot carry a list, so no node
-/// owns more. Only posting for destroyed nodes without retiring them reaches this
-/// cap.
-pub const MAX_TAIL_KEYS: usize = 2 * MAX_NODES;
+/// Latest channels one node can own at once. A windowed selectable list View owns the most:
+/// `Range`, `Selection`, and `Layout` and `AtEnd` if it declares those interests (CTL-1).
+/// A split View cannot carry a list, so it owns at most three, and every other kind has at
+/// most one channel of its own beside `Layout`. Native posts `AtEnd` only for a View that
+/// scrolls, which a list never does, but a value posted before the View became a list may
+/// still be pending, so it counts.
+const MAX_NODE_CHANNELS: usize = 4;
+
+/// Most keys held after the seal line: every channel a node can own, for every node. Only
+/// posting for destroyed nodes without retiring them reaches this cap.
+pub const MAX_TAIL_KEYS: usize = MAX_NODE_CHANNELS * MAX_NODES;
 
 /// Most bytes of latest values held after the seal line: a backstop like
 /// [`MAX_TAIL_KEYS`].
@@ -52,8 +57,8 @@ pub const MAX_TAIL_BYTES: usize = MAX_TOTAL_TEXT_BYTES
     + dekto_core::MAX_TOTAL_SELECTION_RANGES * size_of::<dekto_core::SelectionRange>()
     + MAX_NODES * size_of::<dekto_core::SplitPaneSnapshot>();
 
-// Two tail values per live node, each a copy of state the tree already bounds, must always
-// fit. If this fails, a legitimate app could hit the backstop.
+// Every channel's value of every live node, each a copy of state the tree already bounds,
+// must always fit. If this fails, a legitimate app could hit the backstop.
 const _: () = assert!(
     MAX_TAIL_BYTES
         >= MAX_TOTAL_TEXT_BYTES
@@ -68,13 +73,15 @@ const _: () = assert!(
 const _: () = assert!(SEALED_STATE_BYTES >= dekto_core::MAX_TEXT_BYTES + ENTRY_OVERHEAD_BYTES);
 
 /// Every latest channel, for retiring all of a node's keys.
-const CHANNELS: [Channel; 6] = [
+const CHANNELS: [Channel; 8] = [
     Channel::Text,
     Channel::Image,
     Channel::Value,
     Channel::Range,
     Channel::Selection,
     Channel::Split,
+    Channel::Layout,
+    Channel::AtEnd,
 ];
 
 // A channel added to core fails this match; add it to `CHANNELS` too, or `retire` would
@@ -85,7 +92,9 @@ const _: fn(Channel) = |channel| match channel {
     | Channel::Value
     | Channel::Range
     | Channel::Selection
-    | Channel::Split => {}
+    | Channel::Split
+    | Channel::Layout
+    | Channel::AtEnd => {}
 };
 
 /// Absolute position of an entry in one log.

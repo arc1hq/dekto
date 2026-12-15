@@ -527,6 +527,7 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
                         axis: ListAxis::Vertical,
                         extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                         overscan: None,
+                        stick_to_end: false,
                     })),
                     style: Style {
                         shrink: Some(NonNegative::new(0.0)?),

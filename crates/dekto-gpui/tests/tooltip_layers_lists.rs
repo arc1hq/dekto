@@ -204,6 +204,7 @@ fn mounted_list(native: &mut Headless, sticky: bool) -> TestResult {
                     selection: None,
                     windowed: false,
                     row_metadata: metadata,
+                    stick_to_end: false,
                 })),
                 style: sized(200.0, 60.0).into(),
                 ..Props::default()

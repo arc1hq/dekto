@@ -82,6 +82,7 @@ fn rust_declarations_reject_container_props() {
                 axis: ListAxis::Vertical,
                 extent: ListExtent::Fixed(ItemExtent::new(20.0).unwrap()),
                 overscan: None,
+                stick_to_end: false,
             })),
             ..Props::default()
         },

@@ -104,6 +104,7 @@ impl Shape {
                 overscan: Some(Overscan::new(0.0)?),
                 windowed: self.windowed,
                 row_metadata: ListMetadata::default(),
+                stick_to_end: false,
             })),
             focusable: true,
             style: Style {

@@ -17,6 +17,7 @@ fn frame_list_config() -> Result<Box<ListConfig>, dekto_core::ValueError> {
         axis: ListAxis::Vertical,
         extent: dekto_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(0.0)?),
+        stick_to_end: false,
     }))
 }
 
@@ -202,6 +203,7 @@ fn geometry_tree() -> Result<Tree, Box<dyn std::error::Error>> {
         axis: ListAxis::Vertical,
         extent: dekto_core::ListExtent::Fixed(ItemExtent::new(20.0)?),
         overscan: Some(Overscan::new(80.0)?),
+        stick_to_end: false,
     }));
     ops.extend(tests::create(65_552, Kind::View(list_props), 65_536));
     for index in 0..20 {

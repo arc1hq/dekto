@@ -194,6 +194,7 @@ fn a_first_drawn_overflowing_list_shows_nothing_and_requests_nothing() -> TestRe
                     axis: dekto_core::ListAxis::Vertical,
                     extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
                     overscan: None,
+                    stick_to_end: false,
                 })),
                 style: sized(200.0, 200.0).into(),
                 ..Props::default()

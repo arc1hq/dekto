@@ -70,6 +70,7 @@ fn list_config() -> ListConfig {
             allow_empty: true,
             highlight: SelectionHighlight::Native,
         }),
+        stick_to_end: false,
     }
 }
 

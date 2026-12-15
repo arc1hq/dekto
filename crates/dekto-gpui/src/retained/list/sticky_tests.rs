@@ -43,6 +43,7 @@ fn config(horizontal: bool, windowed: bool) -> ListConfig {
         overscan: Some(dekto_core::Overscan::new(0.0).unwrap()),
         row_metadata: metadata(&[(0, true), (10_000, true)]),
         windowed,
+        stick_to_end: false,
     }
 }
 

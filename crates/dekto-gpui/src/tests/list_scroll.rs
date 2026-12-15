@@ -108,6 +108,7 @@ impl Shape {
                 ListExtent::Fixed(ItemExtent::new(20.0)?)
             },
             overscan: self.overscan.map(Overscan::new).transpose()?,
+            stick_to_end: false,
         })
     }
 

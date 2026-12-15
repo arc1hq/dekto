@@ -2,6 +2,7 @@ use crate::Overlay;
 use crate::protocol::{
     Combobox, FocusGroup, Layer, ListConfig, Patch, PropsPatch, Scroll, TextInputPatch,
 };
+use crate::slider::wire::{DefaultValue, SliderNumber};
 
 /// The flat wire record. Field order matches the order before the input fields
 /// moved out of line, so serialized patches are unchanged.
@@ -9,7 +10,7 @@ use crate::protocol::{
 #[serde(deny_unknown_fields)]
 pub(in crate::protocol) struct Wire {
     #[serde(default)]
-    min: Patch<crate::slider::wire::SliderNumber>,
+    min: Patch<SliderNumber>,
     #[serde(default)]
     date: Patch<Box<crate::DateMode>>,
     #[serde(default)]
@@ -17,7 +18,7 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     autorepeat: Patch<bool>,
     #[serde(default)]
-    max: Patch<crate::slider::wire::SliderNumber>,
+    max: Patch<SliderNumber>,
     #[serde(default)]
     step: Patch<crate::slider::wire::StepNumber>,
     #[serde(default)]
@@ -47,7 +48,7 @@ pub(in crate::protocol) struct Wire {
     error: crate::protocol::Patch<bool>,
 
     #[serde(default)]
-    default_value: Patch<crate::slider::wire::DefaultValue>,
+    default_value: Patch<DefaultValue>,
     #[serde(default)]
     placeholder: Patch<String>,
     #[serde(default)]
@@ -57,7 +58,7 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     max_length_utf16: Patch<usize>,
     #[serde(default)]
-    value: Patch<crate::slider::wire::DefaultValue>,
+    value: Patch<DefaultValue>,
     #[serde(default)]
     change_text: Patch<bool>,
     #[serde(default)]
@@ -124,6 +125,34 @@ pub(in crate::protocol) struct Wire {
     focus_entry: Patch<u32>,
     #[serde(default)]
     toolbar: Patch<crate::Toolbar>,
+    #[serde(default)]
+    stick_to_end: Patch<bool>,
+    #[serde(default)]
+    at_end_change: Patch<bool>,
+    #[serde(default)]
+    layout_change: Patch<bool>,
+}
+
+/// Splits a patch of `value` or `default_value`, which a `TextInput` takes as text and a
+/// Slider or Stepper as a number, into its text and number halves. A reset names neither
+/// kind and goes to the text half.
+fn split_value(value: Patch<DefaultValue>) -> (Patch<String>, Patch<f64>) {
+    match value {
+        Patch::Keep => (Patch::Keep, Patch::Keep),
+        Patch::Reset => (Patch::Reset, Patch::Keep),
+        Patch::Set(DefaultValue::Text(text)) => (Patch::Set(text), Patch::Keep),
+        Patch::Set(DefaultValue::Number(number)) => (Patch::Keep, Patch::Set(number.0)),
+    }
+}
+
+/// The inverse of [`split_value`]; a number that is not kept wins over the text.
+fn join_value(number: Patch<f64>, text: Patch<String>) -> Patch<DefaultValue> {
+    match (number, text) {
+        (Patch::Set(number), _) => Patch::Set(DefaultValue::Number(SliderNumber(number))),
+        (Patch::Reset, _) | (Patch::Keep, Patch::Reset) => Patch::Reset,
+        (Patch::Keep, Patch::Set(text)) => Patch::Set(DefaultValue::Text(text)),
+        (Patch::Keep, Patch::Keep) => Patch::Keep,
+    }
 }
 
 impl From<super::MapOnly<Wire>> for PropsPatch {
@@ -140,7 +169,9 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
             wraps: wire.wraps,
             autorepeat: wire.autorepeat,
         };
-        let mut slider = crate::SliderPatch {
+        let (default_value, default_number) = split_value(wire.default_value);
+        let (value, number) = split_value(wire.value);
+        let slider = crate::SliderPatch {
             stepper: (!stepper.is_keep()).then(|| Box::new(stepper)),
             min: wire.min.map_number(),
             max: wire.max.map_number(),
@@ -151,25 +182,8 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
             track_color: wire.track_color,
             fill_color: wire.fill_color,
             thumb_color: wire.thumb_color,
-            ..crate::SliderPatch::default()
-        };
-        let default_value = match wire.default_value {
-            Patch::Keep => Patch::Keep,
-            Patch::Reset => Patch::Reset,
-            Patch::Set(crate::slider::wire::DefaultValue::Text(text)) => Patch::Set(text),
-            Patch::Set(crate::slider::wire::DefaultValue::Number(number)) => {
-                slider.default_value = Patch::Set(number.0);
-                Patch::Keep
-            }
-        };
-        let value = match wire.value {
-            Patch::Keep => Patch::Keep,
-            Patch::Reset => Patch::Reset,
-            Patch::Set(crate::slider::wire::DefaultValue::Text(text)) => Patch::Set(text),
-            Patch::Set(crate::slider::wire::DefaultValue::Number(number)) => {
-                slider.value = Patch::Set(number.0);
-                Patch::Keep
-            }
+            default_value: default_number,
+            value: number,
         };
         let input = TextInputPatch {
             default_value,
@@ -225,6 +239,9 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
                 chevron: wire.chevron,
                 focus_entry: wire.focus_entry,
                 toolbar: wire.toolbar,
+                stick_to_end: wire.stick_to_end,
+                at_end_change: wire.at_end_change,
+                layout_change: wire.layout_change,
             }
             .into(),
         }
@@ -260,32 +277,12 @@ impl From<PropsPatch> for Wire {
             load_start: image.load_start,
             load: image.load,
             error: image.error,
-            default_value: match slider.default_value {
-                Patch::Set(value) => Patch::Set(crate::slider::wire::DefaultValue::Number(
-                    crate::slider::wire::SliderNumber(value),
-                )),
-                Patch::Reset => Patch::Reset,
-                Patch::Keep => match input.default_value {
-                    Patch::Keep => Patch::Keep,
-                    Patch::Reset => Patch::Reset,
-                    Patch::Set(text) => Patch::Set(crate::slider::wire::DefaultValue::Text(text)),
-                },
-            },
+            default_value: join_value(slider.default_value, input.default_value),
             placeholder: input.placeholder,
             editable: input.editable,
             secure: input.secure,
             max_length_utf16: input.max_length_utf16,
-            value: match slider.value {
-                Patch::Reset => Patch::Reset,
-                Patch::Set(value) => Patch::Set(crate::slider::wire::DefaultValue::Number(
-                    crate::slider::wire::SliderNumber(value),
-                )),
-                Patch::Keep => match input.value {
-                    Patch::Keep => Patch::Keep,
-                    Patch::Reset => Patch::Reset,
-                    Patch::Set(text) => Patch::Set(crate::slider::wire::DefaultValue::Text(text)),
-                },
-            },
+            value: join_value(slider.value, input.value),
             change_text: input.change_text,
             submit: input.submit,
             multiline: input.multiline,
@@ -331,6 +328,9 @@ impl From<PropsPatch> for Wire {
             chevron: patch.view.chevron.clone(),
             focus_entry: patch.view.focus_entry.clone(),
             toolbar: patch.view.toolbar.clone(),
+            stick_to_end: patch.view.stick_to_end.clone(),
+            at_end_change: patch.view.at_end_change.clone(),
+            layout_change: patch.view.layout_change.clone(),
         }
     }
 }

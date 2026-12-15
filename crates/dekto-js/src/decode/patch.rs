@@ -246,6 +246,13 @@ impl Decoder<'_> {
         )? {
             result.inactive_style = patch;
         }
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::layout_change, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.layout_change = patch;
+        }
         Ok(result)
     }
 

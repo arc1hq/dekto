@@ -353,6 +353,7 @@ fn a_list_view_keeps_one_line_as_the_scroll_container_it_is()
                 axis,
                 extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                 overscan: None,
+                stick_to_end: false,
             })),
             ..Props::default()
         };

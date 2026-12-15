@@ -156,6 +156,17 @@ fn encode_disclosure(
     Ok("disclosure")
 }
 
+fn encode_layout(
+    object: &Object<'_>,
+    frame: dekto_core::LayoutChange,
+) -> rquickjs::Result<&'static str> {
+    define_own(object, "x", frame.x.get())?;
+    define_own(object, "y", frame.y.get())?;
+    define_own(object, "width", frame.width.get())?;
+    define_own(object, "height", frame.height.get())?;
+    Ok("layout_change")
+}
+
 pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Value<'js>> {
     let object = Object::new(ctx.clone())?;
     define_own(&object, "node", event.node.get())?;
@@ -207,6 +218,11 @@ pub(crate) fn event<'js>(ctx: &Ctx<'js>, event: &Event) -> rquickjs::Result<Valu
             EventKind::ContextMenu(point) => window_point(&object, *point, "context_menu")?,
             EventKind::ToolbarOverflow(overflow) => {
                 encode_toolbar_overflow(ctx, &object, overflow)?
+            }
+            EventKind::LayoutChange(frame) => encode_layout(&object, *frame)?,
+            EventKind::AtEndChange { at_end } => {
+                define_own(&object, "at_end", *at_end)?;
+                "at_end_change"
             }
             EventKind::Press => "press",
             EventKind::Focus => "focus",

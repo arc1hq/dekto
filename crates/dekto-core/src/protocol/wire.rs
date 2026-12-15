@@ -5,11 +5,11 @@
 use super::{
     Acknowledgement, ActivityIndicatorProps, Batch, Combobox, DragDropError, Drop, DropFiles,
     DroppedFile, DroppedFileHandle, Event, EventKind, FocusGroup, ImageDimension, ImageErrorCode,
-    ImageProps, ImageRequestId, InputStateRequest, Kind, Layer, LayerAnimation, ListAxis,
-    ListConfig, ListExtent, MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES, ModalLayer, Modifiers, Op,
-    Patch, PopoverInitialFocus, PopoverLayer, Priority, Props, Reorder, ReorderInput, SheetLayer,
-    SliderValueRequest, Startup, StepperValueRequest, TextChange, TextInputProps, TextRange,
-    TextSelection, WindowPoint, submitted_metadata_entries,
+    ImageProps, ImageRequestId, InputStateRequest, Kind, Layer, LayerAnimation, LayoutChange,
+    ListAxis, ListConfig, ListExtent, MAX_IMAGE_DATA_BYTES, MAX_IMAGE_PATH_BYTES, ModalLayer,
+    Modifiers, Op, Patch, PopoverInitialFocus, PopoverLayer, Priority, Props, Reorder,
+    ReorderInput, SheetLayer, SliderValueRequest, Startup, StepperValueRequest, TextChange,
+    TextInputProps, TextRange, TextSelection, WindowPoint, submitted_metadata_entries,
 };
 use crate::editing::Utf16Offset;
 use crate::{NodeId, ValueError};
@@ -476,6 +476,13 @@ impl TryFrom<EventWire> for Event {
     }
 }
 
+/// The payload of an `at_end_change` event.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AtEndWire {
+    at_end: bool,
+}
+
 impl<'de> serde::Deserialize<'de> for EventKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // Empty struct variants reject surplus payload fields, unlike serde unit variants.
@@ -525,6 +532,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Dismiss {},
             ContextMenu(WindowPoint),
             ToolbarOverflow(Box<crate::ToolbarOverflow>),
+            LayoutChange(LayoutChange),
+            AtEndChange(AtEndWire),
             Press {},
             Focus {},
             Blur {},
@@ -571,6 +580,8 @@ impl<'de> serde::Deserialize<'de> for EventKind {
             Input::Dismiss {} => Self::Dismiss,
             Input::ContextMenu(point) => Self::ContextMenu(point),
             Input::ToolbarOverflow(overflow) => Self::ToolbarOverflow(overflow),
+            Input::LayoutChange(frame) => Self::LayoutChange(frame),
+            Input::AtEndChange(AtEndWire { at_end }) => Self::AtEndChange { at_end },
             Input::Press {} => Self::Press,
             Input::Focus {} => Self::Focus,
             Input::Blur {} => Self::Blur,
@@ -670,6 +681,7 @@ pub(super) enum ListWire {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(clippy::struct_excessive_bools, reason = "independent wire flags")]
 pub(super) struct FixedListWire {
     #[serde(default, skip_serializing_if = "crate::ListMetadata::is_empty")]
     row_metadata: crate::ListMetadata,
@@ -705,10 +717,13 @@ pub(super) struct FixedListWire {
         deserialize_with = "decode_overscan"
     )]
     overscan: Option<crate::Overscan>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stick_to_end: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(clippy::struct_excessive_bools, reason = "independent wire flags")]
 pub(super) struct EstimatedListWire {
     #[serde(default, skip_serializing_if = "crate::ListMetadata::is_empty")]
     row_metadata: crate::ListMetadata,
@@ -744,6 +759,8 @@ pub(super) struct EstimatedListWire {
         deserialize_with = "decode_overscan"
     )]
     overscan: Option<crate::Overscan>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stick_to_end: bool,
 }
 
 impl From<MapOnly<ListWire>> for ListConfig {
@@ -758,6 +775,7 @@ impl From<MapOnly<ListWire>> for ListConfig {
                 outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
+                stick_to_end: value.stick_to_end,
             },
             ListWire::Estimated(value) => Self {
                 row_metadata: value.row_metadata,
@@ -768,6 +786,7 @@ impl From<MapOnly<ListWire>> for ListConfig {
                 outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
+                stick_to_end: value.stick_to_end,
             },
         }
     }
@@ -785,6 +804,7 @@ impl From<ListConfig> for ListWire {
                 outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
+                stick_to_end: value.stick_to_end,
             }),
             ListExtent::Estimated(estimated_item_extent) => Self::Estimated(EstimatedListWire {
                 row_metadata: value.row_metadata,
@@ -795,6 +815,7 @@ impl From<ListConfig> for ListWire {
                 outline: value.outline,
                 reorder: value.reorder,
                 selection: value.selection,
+                stick_to_end: value.stick_to_end,
             }),
         }
     }

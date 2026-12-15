@@ -1,5 +1,7 @@
 //! The rare View declarations and their patches: `split` through `table_cell`,
-//! `chevron`, `focus_entry` and the toolbar overflow role (v58).
+//! `chevron`, `focus_entry`, the toolbar overflow role (v58), and `stick_to_end` with the
+//! `at_end_change` and `layout_change` interests (CTL-1).
+use super::kind_props::layout_change;
 use super::split_values::{split_priority, split_thickness};
 use super::{
     Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean, fail,
@@ -10,7 +12,7 @@ use rquickjs::Value;
 
 impl Decoder<'_> {
     /// Decodes the rare View declarations: `split` through `table_cell`, `chevron`,
-    /// `focus_entry` and `toolbar`.
+    /// `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change` and `layout_change`.
     pub(super) fn view_declarations(
         &self,
         object: &Scanned<'_, '_>,
@@ -46,7 +48,13 @@ impl Decoder<'_> {
         if let Some(toolbar) = object.optional(view::field::toolbar, |value| self.toolbar(value))? {
             props.toolbar = Some(toolbar);
         }
-        Ok(())
+        if let Some(stick_to_end) = object.optional(view::field::stick_to_end, boolean)? {
+            props.stick_to_end = stick_to_end;
+        }
+        if let Some(at_end_change) = object.optional(view::field::at_end_change, boolean)? {
+            props.at_end_change = at_end_change;
+        }
+        layout_change(object, view::field::layout_change, props)
     }
 
     fn split(&self, value: Value<'_>) -> Result<dekto_core::Split, DecodeError> {
@@ -183,7 +191,8 @@ impl Decoder<'_> {
     }
 
     /// Decodes the rare View declaration patches: `split` through `outline_row`,
-    /// `table`, `table_cell`, `chevron`, `focus_entry` and `toolbar`.
+    /// `table`, `table_cell`, `chevron`, `focus_entry`, `toolbar`, `stick_to_end` and
+    /// `at_end_change`.
     pub(super) fn view_declarations_patch(
         &mut self,
         object: &Scanned<'_, '_>,
@@ -244,6 +253,20 @@ impl Decoder<'_> {
             })?
         {
             result.toolbar = patch;
+        }
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::stick_to_end, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.stick_to_end = patch;
+        }
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::at_end_change, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.at_end_change = patch;
         }
         Ok(())
     }

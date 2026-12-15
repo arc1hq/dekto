@@ -47,6 +47,7 @@ fn fixture(count: u32, start: u32, windowed: bool) -> Result<Vec<Op>, Box<dyn Er
                     axis: ListAxis::Vertical,
                     extent: ListExtent::Fixed(ItemExtent::new(20.0)?),
                     overscan: None,
+                    stick_to_end: false,
                 })),
                 style: sized(200.0, 100.0).into(),
                 ..Default::default()
@@ -470,6 +471,7 @@ fn million_row_tab_requests_and_reveals_the_last_row() -> TestResult {
                             ListExtent::Fixed(ItemExtent::new(25.0)?)
                         },
                         overscan: None,
+                        stick_to_end: false,
                     }));
                 } else if *node == id(ROW) {
                     props.style = sized(200.0, 25.0).into();
