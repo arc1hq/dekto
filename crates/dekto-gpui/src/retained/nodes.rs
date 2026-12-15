@@ -890,6 +890,10 @@ pub(super) struct SelectionStyles {
     /// Some commit has declared `selected_style`. Until then commits skip ownership
     /// entirely, so a tree that never declares it pays one flag test per change.
     pub(super) declared: bool,
+    /// Rows with overlays that the commit being applied moved here from another window,
+    /// for it to build once its tree and lists are in place: its changes name only the
+    /// root of what moved.
+    pub(super) adopted: NodeSet,
 }
 
 /// What decides whether a row's `selected_style` overlays apply (protocol v49).

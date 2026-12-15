@@ -768,7 +768,10 @@ impl Renderer {
             }
         }
         self.update_list_visibility(tree, changes);
-        if !self.splits.containers.is_empty() || !self.splits.split_layouts.is_empty() {
+        if !self.splits.containers.is_empty()
+            || !self.splits.split_layouts.is_empty()
+            || self.splits.released
+        {
             self.commit_splits(tree, changes, &mut pending);
         }
         if !self.tables.is_empty() {
@@ -810,18 +813,27 @@ impl Renderer {
 
     /// Derives the core subtree at `id` (`adopt_subtrees`) as a list row is realised: first
     /// the bookkeeping a created change would have driven and realisation does not (each
-    /// list's index, each `inactive_style` declaration), then the derived state of every
-    /// node an ordinary commit would give state. The commit's own change for `id` (its
-    /// `parent` flag) then finds `id` derived and attaches it where it now is. A node
-    /// this renderer gives no state of its own (inline text, or the row of a list that
-    /// has not placed it) is left to its paragraph or list. O(subtree), once per move.
+    /// list's index and selection, each `inactive_style`, `selected_style` and outline
+    /// declaration), then the derived state of every node an ordinary commit would give
+    /// state. The commit's own change for `id` (its `parent` flag) then finds `id` derived
+    /// and attaches it where it now is. A node this renderer gives no state of its own
+    /// (inline text, or the row of a list that has not placed it) is left to its paragraph
+    /// or list. O(subtree), once per move.
     fn adopt_subtree(&mut self, tree: &Tree, id: NodeId) {
         let root = live(tree, id);
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             self.adopt_list(tree, node);
-            if props(node).is_some_and(|props| !props.inactive_style.is_empty()) {
-                self.inactive_styled.insert(node.id());
+            if let Some(props) = props(node) {
+                if !props.inactive_style.is_empty() {
+                    self.inactive_styled.insert(node.id());
+                }
+                if let Some(declaration) = props.outline_row {
+                    self.declare_outline_row(node.id(), declaration);
+                }
+                if !props.selected_style.is_empty() {
+                    self.adopt_selected_style(node);
+                }
             }
             self.declare_end(node, true);
             stack.extend(node.children());
@@ -830,14 +842,18 @@ impl Renderer {
             return;
         }
         // The commit may create the parent. The window root stands in for it while the
-        // subtree is derived, and attaching under the parent then sets it.
+        // subtree is derived.
         let parent = root
             .parent()
-            .and_then(|parent| self.nodes.slot(parent.id()));
+            .and_then(|parent| self.nodes.slot(parent.id()))
+            .unwrap_or(self.root);
         let mut pending = Pending::default();
-        let slot = self.queue_realize_row(tree, id, parent.unwrap_or(self.root), &mut pending);
+        let slot = self.queue_realize_row(tree, id, parent, &mut pending);
         self.finish(tree, pending, &[]);
-        self.nodes.get_mut(slot).parent = parent;
+        // Unlinked until its parent attaches it, like a node that moves within this window
+        // (`unlink_departed`): a list that releases that parent then finds it among the
+        // arrivals, and no link to a freed slot stays.
+        self.nodes.get_mut(slot).parent = None;
     }
 
     /// Reads the props of every node this commit gave derived state and queues its
@@ -1107,9 +1123,14 @@ impl Renderer {
         if restyle {
             self.queue_restyle(slot);
         }
-        if hidden_changed && let Some(parent) = node.parent() {
+        // What gives a node state also attaches it, after this reads whether it is concealed.
+        // Its parent may be attaching it now, or have no state yet (`adopt_subtree`).
+        if hidden_changed
+            && !self.nodes.get(slot).marks.fresh
+            && let Some(parent) = node.parent()
+        {
             let Some(parent) = self.nodes.slot(parent.id()) else {
-                unreachable!("the parent of a View or paragraph owns derived state");
+                unreachable!("the parent of a settled View or paragraph owns derived state");
             };
             if !self.is_list(parent) {
                 self.queue_resync(parent, pending);
@@ -1220,8 +1241,10 @@ impl Renderer {
         // A chain that ends in a detached Text has no laid-out paragraph yet; it is built
         // in full when that Text is attached under a View or the root.
         if let Some(paragraph) = owning_paragraph(node) {
+            // Without state, the paragraph is in a row its list has not placed, or the
+            // commit took it out of that row or ended that list: whatever attaches it then
+            // builds it in full too, from the tree after the commit.
             let Some(slot) = self.nodes.slot(paragraph.id()) else {
-                debug_assert!(self.active_role(paragraph).is_none());
                 return;
             };
             self.queue_paragraph(slot, pending);
@@ -1312,8 +1335,7 @@ impl Renderer {
     /// offset goes with it.
     fn retire(&mut self, slot: Slot) {
         if !self.splits.containers.is_empty() || !self.splits.split_layouts.is_empty() {
-            self.splits.containers.remove(&slot);
-            self.splits.split_layouts.remove(&slot);
+            self.retire_split(slot);
         }
         if !self.tables.is_empty() {
             self.retire_table_state(slot);

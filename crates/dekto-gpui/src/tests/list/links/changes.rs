@@ -1,0 +1,473 @@
+//! Commits in which a node changes what it keeps its children as, or leaves a list, while
+//! the same commit changes its window, its rows or its children.
+use super::*;
+
+/// List `node` of 20-point rows in the window of `root` counts `count`: it scrolls past all
+/// but the 100 points it shows.
+#[track_caller]
+#[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
+fn assert_rows(main: &mut TestWindow, root: u64, node: u64, count: u32, context: &str) {
+    main.commit(vec![scroll(node, ScrollTarget::End, false)])
+        .expect("accepted");
+    let mut beside;
+    let window = if root == 0 {
+        main
+    } else {
+        beside = main.beside(root);
+        &mut beside
+    };
+    window.redraw();
+    let end = window.read(|surface| surface.renderer.logical_scroll_offset(id(node)));
+    assert_eq!(
+        end.expect("a realized list").y,
+        f64::from(count) * 20.0 - 100.0,
+        "{context}"
+    );
+}
+
+/// List `OUTER`, windowed over ten rows of which three are mounted, and `OTHER`.
+fn windowed_list(config: ListConfig) -> Vec<Op> {
+    let mut ops = vec![
+        open_window(),
+        view(
+            OUTER,
+            Props {
+                list: Some(Box::new(config)),
+                ..styled(list_style())
+            },
+        ),
+        append(0, OUTER),
+        view(OTHER, styled(sized(200.0, 100.0))),
+        append(0, OTHER),
+    ];
+    for row in 1..=3 {
+        ops.extend([view(OTHER + row, percent(50.0)), append(OUTER, OTHER + row)]);
+    }
+    ops.push(rows(OUTER, 1, 3, 0, 10));
+    ops
+}
+
+#[test]
+fn a_windowed_list_changes_windows_as_its_rows_change() {
+    for (context, count) in [("grows", 14), ("shrinks", 6)] {
+        let mut main = TestWindow::committed(windowed_list(windowed(false))).expect("accepted");
+        let mut ops = move_to(0, WINDOW, OUTER).to_vec();
+        ops.push(rows(OUTER, 2, 3, 10, count));
+        main.commit(ops).expect("accepted");
+        assert_rows(&mut main, WINDOW, OUTER, count, context);
+        // Back inside a View that arrives with it, and changed again.
+        main.commit(move_to(0, WINDOW, OTHER).to_vec())
+            .expect("accepted");
+        let mut ops = move_to(WINDOW, OTHER, OUTER).to_vec();
+        ops.extend(move_to(WINDOW, 0, OTHER));
+        ops.push(rows(OUTER, 3, 3, count, 9));
+        main.commit(ops).expect("accepted");
+        assert_rows(&mut main, 0, OUTER, 9, context);
+    }
+}
+
+#[test]
+fn a_windowed_list_that_starts_again_in_another_window_counts_its_new_rows() {
+    let mut main = TestWindow::committed(windowed_list(windowed(false))).expect("accepted");
+    let mut ops = move_to(0, WINDOW, OUTER).to_vec();
+    ops.extend([
+        turn(OUTER, None),
+        turn(OUTER, Some(windowed(false))),
+        // The revision the list that ended had, for other rows.
+        rows(OUTER, 1, 3, 0, 12),
+    ]);
+    main.commit(ops).expect("accepted");
+    assert_rows(&mut main, WINDOW, OUTER, 12, "new rows");
+}
+
+#[test]
+fn a_windowed_list_comes_back_with_the_rows_it_took_on_elsewhere() {
+    let mut main = TestWindow::committed(windowed_list(windowed(false))).expect("accepted");
+    main.commit(move_to(0, WINDOW, OUTER).to_vec())
+        .expect("accepted");
+    // The revision the list had here, for other rows.
+    main.commit(vec![
+        turn(OUTER, None),
+        turn(OUTER, Some(windowed(false))),
+        rows(OUTER, 1, 3, 0, 12),
+    ])
+    .expect("accepted");
+    main.commit(move_to(WINDOW, 0, OUTER).to_vec())
+        .expect("accepted");
+    assert_rows(&mut main, 0, OUTER, 12, "back");
+}
+
+#[test]
+fn a_scroller_becomes_a_list_in_one_batch() {
+    for dormant in [false, true] {
+        for config in [list(), windowed(false), windowed(true)] {
+            let context = format!("dormant {dormant}, windowed {}", config.windowed);
+            let counts = config.windowed;
+            let mut ops = long_list(LONG);
+            ops.extend(nested(false));
+            ops.extend([
+                keep(OUTER, Kept::Scroller(Scroll::Vertical)),
+                view(INSIDE + 10, styled(sized(50.0, 900.0))),
+                append(OUTER, INSIDE + 10),
+            ]);
+            if dormant {
+                ops.extend(move_to(0, LONG + 1, OUTER));
+            }
+            let mut window = TestWindow::committed(ops).expect("accepted");
+            let to = ScrollTarget::Offset(ScrollOffset::new(50.0).expect("an offset"));
+            window
+                .commit(vec![scroll(OUTER, to, false)])
+                .expect("accepted");
+            let start = ScrollTarget::Offset(ScrollOffset::new(0.0).expect("the start"));
+            if dormant {
+                window
+                    .commit(vec![scroll(LONG, ScrollTarget::End, false)])
+                    .expect("accepted");
+            }
+            let mut ops = vec![turn(OUTER, Some(config))];
+            if counts {
+                ops.push(rows(OUTER, 1, 2, 0, 20));
+            }
+            window.commit(ops).expect("accepted");
+            if dormant {
+                window
+                    .commit(vec![scroll(LONG, start, false)])
+                    .expect("accepted");
+                window.redraw();
+            }
+            let offset = window.read(|surface| surface.renderer.logical_scroll_offset(id(OUTER)));
+            let offset = offset.expect("a realized list").y;
+            assert!(offset.abs() < 0.01, "{context}: at {offset}");
+            assert_linked(&mut window, &context);
+        }
+    }
+}
+
+/// Split `node` of two panes, which are the IDs after it.
+fn split_of_two(node: u64) -> Vec<Op> {
+    vec![
+        view(node, split()),
+        view(node + 1, declares(pane())),
+        append(node, node + 1),
+        view(node + 2, declares(pane())),
+        append(node, node + 2),
+    ]
+}
+
+const SPLIT: u64 = 65_700;
+
+#[track_caller]
+fn assert_panes(window: &mut TestWindow, context: &str) {
+    window.redraw();
+    assert_linked(window, context);
+    for pane in [SPLIT + 1, SPLIT + 2] {
+        assert!(window.painted(pane).is_some(), "{context}: pane {pane}");
+    }
+}
+
+#[test]
+fn a_split_leaves_a_list() {
+    for (context, parent) in [("row", LONG), ("in an omitted row", LAST_ROW)] {
+        let mut ops = vec![open_window()];
+        ops.extend(long_list(LONG));
+        ops.extend(nested(false));
+        ops.extend(split_of_two(SPLIT));
+        ops.push(append(parent, SPLIT));
+        let mut main = TestWindow::committed(ops).expect("accepted");
+        let mut beside = main.beside(WINDOW);
+        main.commit(move_to(parent, OTHER, SPLIT).to_vec())
+            .expect("accepted");
+        assert_panes(&mut main, context);
+        main.commit(move_to(OTHER, parent, SPLIT).to_vec())
+            .expect("accepted");
+        main.commit(move_to(parent, WINDOW, SPLIT).to_vec())
+            .expect("accepted");
+        assert_panes(&mut beside, context);
+    }
+}
+
+#[test]
+fn a_split_in_a_row_stays_or_goes_after_its_first_frame() {
+    for parent in [LONG, LONG + 1] {
+        let mut ops = long_list(LONG);
+        ops.extend(split_of_two(SPLIT));
+        ops.push(if parent == LONG {
+            Op::Insert {
+                parent: id(LONG),
+                child: id(SPLIT),
+                before: id(LONG + 1),
+            }
+        } else {
+            append(parent, SPLIT)
+        });
+        let mut drawn = TestWindow::committed(ops.clone()).expect("accepted");
+        assert_panes(&mut drawn, "drawn again");
+        let mut window = TestWindow::committed(ops).expect("accepted");
+        window
+            .commit(vec![
+                fixtures::remove(parent, SPLIT),
+                Op::Destroy { id: id(SPLIT) },
+            ])
+            .expect("accepted");
+        assert_linked(&mut window, "destroyed");
+    }
+}
+
+#[test]
+fn a_table_in_a_row_goes_after_its_first_frame() {
+    const TABLE: u64 = 65_750;
+    for parent in [LONG, LONG + 1] {
+        let mut ops = long_list(LONG);
+        ops.extend(table(TABLE));
+        ops.push(append(parent, TABLE));
+        if parent == LONG {
+            // In view, so that the list realizes it.
+            ops.push(scroll(LONG, ScrollTarget::End, false));
+        }
+        let mut window = TestWindow::committed(ops).expect("accepted");
+        window
+            .commit(vec![
+                fixtures::remove(parent, TABLE),
+                Op::Destroy { id: id(TABLE) },
+            ])
+            .expect("accepted");
+        assert_linked(&mut window, "destroyed");
+    }
+}
+
+#[test]
+fn a_collapsed_pane_shows_once_it_leaves_its_split() {
+    let mut ops = nested(false);
+    ops.extend(split_of_two(SPLIT));
+    ops.extend([append(0, SPLIT), command(SPLIT + 1, None, Some(true))]);
+    let mut window = TestWindow::committed(ops).expect("accepted");
+    assert_eq!(window.painted(SPLIT + 1), None);
+    window
+        .commit(move_to(SPLIT, OTHER, SPLIT + 1).to_vec())
+        .expect("accepted");
+    assert!(window.painted(SPLIT + 1).is_some());
+}
+
+#[test]
+fn a_collapsed_pane_leaves_a_list_with_its_split() {
+    let mut ops = long_list(LONG);
+    ops.extend(nested(false));
+    ops.extend(split_of_two(SPLIT));
+    ops.extend([
+        append(LONG, SPLIT),
+        command(SPLIT + 1, None, Some(true)),
+        // In view, so that the list realizes it.
+        scroll(LONG, ScrollTarget::End, false),
+    ]);
+    let mut window = TestWindow::committed(ops).expect("accepted");
+    window
+        .commit(move_to(LONG, OTHER, SPLIT).to_vec())
+        .expect("accepted");
+    window.redraw();
+    assert_linked(&mut window, "moved");
+    let painted = [SPLIT + 1, SPLIT + 2].map(|pane| window.painted(pane).is_some());
+    assert_eq!(painted, [false, true]);
+}
+
+#[test]
+fn a_pane_leaves_its_split_as_a_list_releases_the_split() {
+    for collapsed in [false, true] {
+        let mut ops = long_list(LONG);
+        ops.extend(nested(false));
+        ops.extend([
+            view(SPLIT, split()),
+            view(
+                SPLIT + 1,
+                Props {
+                    view: pane().into(),
+                    ..styled(sized(30.0, 10.0))
+                },
+            ),
+            append(SPLIT, SPLIT + 1),
+            append(LONG + 1, SPLIT),
+            command(SPLIT + 1, None, Some(collapsed)),
+        ]);
+        let mut window = TestWindow::committed(ops).expect("accepted");
+        window.redraw();
+        // The split's new row is not in view.
+        let mut ops = move_to(LONG + 1, LAST_ROW, SPLIT).to_vec();
+        ops.extend(move_to(SPLIT, OTHER, SPLIT + 1));
+        window.commit(ops).expect("accepted");
+        let pane = window.painted(SPLIT + 1).map(|bounds| bounds.size);
+        assert_eq!(
+            pane,
+            Some(size(px(30.0), px(10.0))),
+            "collapsed {collapsed}"
+        );
+    }
+}
+
+#[test]
+fn a_split_becomes_a_list_and_a_list_a_split() {
+    for windowed_rows in [false, true] {
+        let context = format!("windowed {windowed_rows}");
+        let mut ops = split_of_two(SPLIT);
+        for row in 3..=20 {
+            ops.extend([
+                view(SPLIT + row, declares(pane())),
+                append(SPLIT, SPLIT + row),
+            ]);
+        }
+        ops.push(append(0, SPLIT));
+        let mut window = TestWindow::committed(ops).expect("accepted");
+        let mut to_list = vec![keep(
+            SPLIT,
+            Kept::List(ListConfig {
+                windowed: windowed_rows,
+                ..list()
+            }),
+        )];
+        if windowed_rows {
+            to_list.push(rows(SPLIT, 1, 20, 0, 20));
+        }
+        for _ in 0..2 {
+            window.commit(to_list.clone()).expect("accepted");
+            assert_linked(&mut window, &context);
+            window
+                .commit(vec![keep(SPLIT, Kept::Split)])
+                .expect("accepted");
+            assert_panes(&mut window, &context);
+        }
+    }
+}
+
+#[test]
+fn a_collapsed_pane_goes_to_a_split_made_with_it() {
+    const NEW: u64 = 65_750;
+    for target in [0, WINDOW, OTHER] {
+        let context = format!("at {target}");
+        let mut ops = vec![open_window()];
+        ops.extend(nested(false));
+        ops.extend(split_of_two(SPLIT));
+        ops.extend([append(0, SPLIT), command(SPLIT + 1, None, Some(true))]);
+        let mut main = TestWindow::committed(ops).expect("accepted");
+        let mut beside = main.beside(WINDOW);
+        let mut ops = vec![view(NEW, split()), append(target, NEW)];
+        ops.extend(move_to(SPLIT, NEW, SPLIT + 1));
+        main.commit(ops).expect("accepted");
+        for window in [&mut main, &mut beside] {
+            assert_linked(window, &context);
+        }
+        for shown in [false, true] {
+            main.commit(vec![command(SPLIT + 1, None, Some(!shown))])
+                .expect("accepted");
+            let painted = [&mut main, &mut beside].map(|window| {
+                window.redraw();
+                window.painted(SPLIT + 1).is_some()
+            });
+            assert_eq!(painted.contains(&true), shown, "{context}");
+        }
+    }
+}
+
+#[test]
+fn a_held_divider_ends_with_the_row_its_split_is_in() {
+    for wheel in [false, true] {
+        for moves in [false, true] {
+            let context = format!("by wheel {wheel}, then a move {moves}");
+            let mut ops = long_list(LONG);
+            ops.extend(split_of_two(SPLIT));
+            ops.push(append(LONG + 1, SPLIT));
+            let mut window = TestWindow::committed(ops).expect("accepted");
+            // The split has its bands once a frame starts with its row.
+            window.redraw();
+            let pane = window.painted(SPLIT + 2).expect("a painted pane");
+            window.press(pane.origin + point(px(0.0), px(5.0)));
+            let held = |window: &mut TestWindow| {
+                window.read(|surface| surface.renderer.dragged_panes().is_some())
+            };
+            assert!(held(&mut window), "{context}");
+            if wheel {
+                window.wheel(point(px(5.0), px(5.0)), -350.0);
+            } else {
+                window
+                    .commit(move_to(LONG + 1, LAST_ROW, SPLIT).to_vec())
+                    .expect("accepted");
+            }
+            window.redraw();
+            let to = pane.origin + point(px(5.0), px(5.0));
+            if moves {
+                window.drag(to);
+                assert!(!held(&mut window), "{context}");
+            }
+            window.release(to);
+        }
+    }
+}
+
+#[test]
+fn a_view_arrives_below_a_list_that_ends_as_its_parent_becomes_one() {
+    let starts = turn(OUTER, Some(list()));
+    let ends = turn(CONTENT, None);
+    // A commit lists the node a batch changes last first.
+    for changes in [[starts.clone(), ends.clone()], [ends, starts]] {
+        let mut ops = vec![open_window()];
+        ops.extend(nested(false));
+        ops.push(turn(CONTENT, Some(list())));
+        ops.extend(move_to(0, WINDOW, OTHER));
+        let mut main = TestWindow::committed(ops).expect("accepted");
+        let mut ops = move_to(WINDOW, CONTENT, OTHER).to_vec();
+        ops.extend(changes);
+        main.commit(ops).expect("accepted");
+        assert_linked(&mut main, "arrived");
+    }
+}
+
+#[test]
+fn text_in_a_row_changes_as_the_row_leaves_its_list() {
+    const TEXT: u64 = 65_700;
+    for ends in [false, true] {
+        let mut ops = long_list(LONG);
+        ops.extend([
+            text(TEXT, Props::default()),
+            text(TEXT + 1, Props::default()),
+            raw(TEXT + 2, "inner"),
+            append(TEXT + 1, TEXT + 2),
+            append(TEXT, TEXT + 1),
+            append(LAST_ROW, TEXT),
+        ]);
+        let mut window = TestWindow::committed(ops).expect("accepted");
+        let leaves = if ends {
+            turn(LONG, None)
+        } else {
+            fixtures::remove(LONG, LAST_ROW)
+        };
+        window
+            .commit(vec![leaves, hide(TEXT + 1, true)])
+            .expect("accepted");
+        assert_linked(&mut window, &format!("the list ends {ends}"));
+    }
+}
+
+#[test]
+fn a_list_in_a_measured_row_takes_the_width_its_row_gets() {
+    for windowed_rows in [false, true] {
+        let mut config = windowed(true);
+        config.windowed = windowed_rows;
+        let mut ops = nested(false);
+        ops.extend([turn(OUTER, Some(config)), turn(CONTENT, Some(list()))]);
+        if windowed_rows {
+            ops.push(rows(OUTER, 1, 1, 0, 1));
+        }
+        let mut window = TestWindow::committed(ops).expect("accepted");
+        window
+            .commit(vec![patch(
+                OUTER,
+                PropsPatch {
+                    style: Patch::Set(sized(120.0, 100.0).into()),
+                    ..PropsPatch::default()
+                },
+            )])
+            .expect("accepted");
+        let widths = [CONTENT, CONTROL].map(|node| {
+            let bounds = window.painted(node).expect("a painted row");
+            bounds.size.width
+        });
+        assert_eq!(widths, [px(120.0); 2], "windowed {windowed_rows}");
+    }
+}

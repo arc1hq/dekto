@@ -20,6 +20,9 @@ use dekto_core::{ListAxis, NodeId, NodeMap, NodeRef, Tree};
 pub(in crate::retained) struct Windowed {
     pub(super) axis: ListAxis,
     pub(in crate::retained) rows: LogicalRows,
+    /// Revision of the declaration `rows` counts. A commit's splices lead from the one
+    /// before it to its own, so they apply only to rows that are behind the declaration.
+    revision: u64,
     /// Remembered-extent cap of this list: `LIST_REMEMBERED_BYTES` outside tests.
     pub(super) remembered_cap: usize,
     /// Leading row of the latest measurement pass, which surface-cap eviction keeps
@@ -62,10 +65,12 @@ pub(super) struct PostedRange {
 }
 
 impl Windowed {
-    fn new(config: WindowedConfig, count: u32) -> Self {
+    /// All the rows `declaration` counts, with no measurement and none mounted yet.
+    fn new(config: WindowedConfig, declaration: &dekto_core::ListRowsState) -> Self {
         Self {
             axis: config.axis,
-            rows: core_invariant(LogicalRows::new(count, config.extent.get())),
+            rows: core_invariant(LogicalRows::new(declaration.count(), config.extent.get())),
+            revision: declaration.revision(),
             remembered_cap: LIST_REMEMBERED_BYTES,
             leading: LogicalRow(0),
             binding: core_invariant(RunBinding::new(0, &[], [])),
@@ -417,12 +422,18 @@ impl Renderer {
             declaration.mounted(),
             node.children().map(NodeRef::id),
         ));
-        let fresh = !self.lists.windowed.contains_key(&node.id());
-        let splices = if fresh { &[] } else { splices };
         let mut state = self.lists.windowed.remove(&node.id()).unwrap_or_else(|| {
             self.reset_list_offset(node.id());
-            Windowed::new(WindowedConfig::from(config), declaration.count())
+            Windowed::new(WindowedConfig::from(config), declaration)
         });
+        // Rows made from this declaration count its splices already: the ones made here,
+        // and those `adopt_list` made of a list this commit moves here from another window.
+        let splices = if state.revision == declaration.revision() {
+            &[]
+        } else {
+            splices
+        };
+        state.revision = declaration.revision();
         debug_assert_eq!(
             measured_extent(state.config.extent),
             measured_extent(config.extent)

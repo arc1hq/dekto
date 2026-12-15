@@ -40,7 +40,8 @@ pub(super) const DIVIDER_STEP: f64 = 10.0;
 pub(super) const MAX_SPLIT_PASSES: usize = 3;
 
 /// The renderer's split state. Empty on a surface without splits, so each test of it
-/// on an ordinary path costs one or two container `is_empty` checks.
+/// on an ordinary path costs one or two container `is_empty` checks, and in a commit a
+/// flag besides.
 #[derive(Default)]
 pub(super) struct Splits {
     /// Every live slot whose props declare `split`; empty means layout takes the base
@@ -49,6 +50,9 @@ pub(super) struct Splits {
     /// Panes, bases and holding tier of each split container layout has seen. Named
     /// like the binding `record_frame` and `paint_reorder_preview` destructure it into.
     pub(super) split_layouts: HashMap<Slot, SplitLayout>,
+    /// Whether a split's derived state was released since the last commit that read splits.
+    /// A pane that left it in the same commit still has the size it gave.
+    pub(super) released: bool,
     /// Panes that hold the top tier in the next split layout, so their siblings absorb
     /// the change: commit split requests, panes shown again and accessibility divider
     /// moves. Cleared after each split layout.
@@ -608,6 +612,7 @@ impl Renderer {
         changes: &ChangeSet,
         pending: &mut Pending,
     ) {
+        self.splits.released = false;
         self.splits
             .pins
             .extend(changes.split_requests.iter().copied());
@@ -620,10 +625,17 @@ impl Renderer {
                 if let Some(parent) = live(tree, change.id).parent() {
                     affected.insert(parent.id());
                 }
+                // The split it left sized it and may have concealed it.
                 if change.parent
                     && let Some(slot) = self.nodes.slot(change.id)
                 {
                     self.queue_restyle(slot);
+                    let node = live(tree, change.id);
+                    let state = self.nodes.get(slot);
+                    let settled = !state.marks.fresh && !state.marks.retire;
+                    if settled && state.hidden != concealed(node) {
+                        self.refresh_props(slot, node, false, pending);
+                    }
                 }
             }
         }
@@ -635,15 +647,9 @@ impl Renderer {
         let containers: Vec<_> = self.splits.containers.iter().copied().collect();
         for slot in containers {
             let id = self.nodes.get(slot).id;
-            if affected.contains(&id) || !self.splits.split_layouts.contains_key(&slot) {
+            if affected.contains(&id) {
                 self.splits.split_layouts.entry(slot).or_default().dirty = true;
-                for child in live(tree, id).children() {
-                    let child_slot = self
-                        .nodes
-                        .slot(child.id())
-                        .unwrap_or_else(|| unreachable!("split children own derived state"));
-                    self.refresh_props(child_slot, child, false, pending);
-                }
+                self.refresh_split_children(tree, slot, false, pending);
             }
         }
         // Clearing a container declaration restores ordinary child sizing and reveals
@@ -658,15 +664,31 @@ impl Renderer {
         for slot in removed {
             self.splits.split_layouts.remove(&slot);
             if self.nodes.occupied(slot) {
-                let id = self.nodes.get(slot).id;
                 self.queue_restyle(slot);
-                for child in live(tree, id).children() {
-                    let child_slot = self
-                        .nodes
-                        .slot(child.id())
-                        .unwrap_or_else(|| unreachable!("split children own derived state"));
-                    self.refresh_props(child_slot, child, true, pending);
-                }
+                self.refresh_split_children(tree, slot, true, pending);
+            }
+        }
+    }
+
+    /// Reads the props of each child of `slot`, which is or was a split, as native state
+    /// may conceal it now or no longer. A child may have no derived state yet, or none any
+    /// more, if the commit re-reads its parent's children: `finish` then derives it from the
+    /// same tree, or it became a row, which the list's window realizes. Or the commit
+    /// releases the split, and what it took in has no state to bring in step.
+    fn refresh_split_children(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        restyle: bool,
+        pending: &mut Pending,
+    ) {
+        let state = self.nodes.get(slot);
+        let unsettled = state.marks.children || state.marks.retire;
+        for child in live(tree, state.id).children() {
+            if let Some(child_slot) = self.nodes.slot(child.id()) {
+                self.refresh_props(child_slot, child, restyle, pending);
+            } else if !unsettled {
+                unreachable!("a settled split's children own derived state");
             }
         }
     }
@@ -689,7 +711,11 @@ impl Renderer {
         self.splits.viewport = Some(viewport);
         let mut layouts = std::mem::take(&mut self.splits.split_layouts);
         for &slot in &self.splits.containers {
-            layouts.entry(slot).or_default();
+            // New with this commit, or in a row a list realized after the last preparation.
+            layouts.entry(slot).or_insert_with(|| SplitLayout {
+                dirty: true,
+                ..SplitLayout::default()
+            });
         }
         for (&slot, cache) in &mut layouts {
             if !cache.dirty && !resized {
@@ -1242,6 +1268,23 @@ impl Renderer {
             // release can see it.
             (None, true) => unreachable!("a released drag's split is registered"),
             (None, false) => {}
+        }
+    }
+
+    /// Forgets retiring derived state `slot` as a split: a commit releases it, or a list
+    /// that scrolled its row away. A drag of one of its dividers ends silently, as the
+    /// split has no layout left to move. O(1).
+    pub(super) fn retire_split(&mut self, slot: Slot) {
+        let declared = self.splits.containers.remove(&slot);
+        let laid_out = self.splits.split_layouts.remove(&slot).is_some();
+        self.splits.released |= declared || laid_out;
+        let id = self.nodes.get(slot).id;
+        if self
+            .pointer
+            .get::<SplitDrag>()
+            .is_some_and(|drag| drag.split == id)
+        {
+            self.end_split_drag(false);
         }
     }
 

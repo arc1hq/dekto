@@ -1,21 +1,36 @@
-//! Random trees of Views, lists and text whose nodes come, go, hide and change what they
-//! are, against renderers that mount what is left of them at once.
+//! Random trees of Views, lists, splits, scrollers, tables and leaves whose nodes come, go,
+//! hide, change windows and change what they are, against renderers that mount what is left
+//! of them at once.
 use super::*;
 use crate::retained::DerivedNode;
 
 /// The window roots, and the IDs the tree starts with.
 const ROOTS: [u64; 2] = [0, WINDOW];
 const FIRST_NODE: u64 = 65_536;
-/// The first one reached a link to a released slot in its second commit, before
-/// `Renderer::unlink_departed`.
-const SEEDS: std::ops::Range<u64> = 92..108;
+/// Each panic that a test of `changes` reduces from a window move, a scroller that becomes a
+/// list or a split that leaves one was reached by several of these.
+const SEEDS: std::ops::Range<u64> = 0..40;
 const STEPS: u32 = 80;
 
-/// What a node is in the batch under construction.
+/// What a node is in the batch under construction. Only a View holds nodes the test moves,
+/// apart from text in text: a table keeps the header and the rows it is created with.
 #[derive(Clone, Copy, PartialEq)]
 enum Content {
-    View,
+    View(Use),
     Text,
+    Input,
+    Stepper,
+    Table,
+}
+
+/// What a View does with its children.
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Plain,
+    List,
+    Windowed,
+    Split,
+    Scroller,
 }
 
 /// The tree a bundle has built, and the batch it is building on it.
@@ -26,33 +41,30 @@ struct Scene {
     parents: BTreeMap<u64, u64>,
     /// The revision and count each windowed list last declared, zero before the first.
     rows: BTreeMap<u64, (u64, u32)>,
-    /// Whether the scene has windowed lists, and nodes that change windows if not. The
-    /// renderer counts rows twice when one batch moves a windowed list to another window
-    /// and changes its rows.
-    windowed: bool,
-    /// Each View that has been a scroller. The renderer cannot turn one into a windowed
-    /// list.
-    scrolled: BTreeSet<u64>,
+    /// The nodes whose children the batch changes.
+    parted: BTreeSet<u64>,
+    /// The panes the batch has a command for, which takes one for each.
+    commanded: BTreeSet<u64>,
     ops: Vec<Op>,
 }
 
 impl Scene {
-    fn new(windowed: bool) -> Self {
+    fn new() -> Self {
         let mut scene = Self {
             tree: rooted_tree(),
             next: FIRST_NODE,
             contents: BTreeMap::new(),
             parents: BTreeMap::new(),
             rows: BTreeMap::new(),
-            windowed,
-            scrolled: BTreeSet::new(),
+            parted: BTreeSet::new(),
+            commanded: BTreeSet::new(),
             ops: vec![open_window()],
         };
         for _ in 0..3 {
-            let outer = scene.create(Content::View);
+            let outer = scene.create(Content::View(Use::Plain));
             scene.attach(ROOTS[0], outer);
             for _ in 0..3 {
-                let inner = scene.create(Content::View);
+                let inner = scene.create(Content::View(Use::Plain));
                 scene.attach(outer, inner);
             }
         }
@@ -61,7 +73,7 @@ impl Scene {
 
     fn create(&mut self, content: Content) -> u64 {
         let node = self.next;
-        self.next += 2;
+        self.next += TABLE_NODES;
         let props = styled(Style {
             width: Some(Length::Percent(number(80.0))),
             height: Some(points(45.0)),
@@ -69,7 +81,17 @@ impl Scene {
             ..Style::default()
         });
         match content {
-            Content::View => self.ops.push(view(node, props)),
+            // Every View is a pane, so that a command can give it a size in any split.
+            Content::View(_) => self.ops.push(view(
+                node,
+                Props {
+                    view: pane().into(),
+                    ..props
+                },
+            )),
+            Content::Table => self.ops.extend(table(node)),
+            Content::Input => self.ops.push(input(node, props)),
+            Content::Stepper => self.ops.push(stepper(node, props)),
             Content::Text => self.ops.extend([
                 text(node, Props::default()),
                 raw(node + 1, "text"),
@@ -82,11 +104,13 @@ impl Scene {
 
     fn attach(&mut self, parent: u64, node: u64) {
         self.parents.insert(node, parent);
+        self.parted.insert(parent);
         self.ops.push(append(parent, node));
     }
 
     fn detach(&mut self, node: u64) {
         if let Some(parent) = self.parents.remove(&node) {
+            self.parted.insert(parent);
             self.ops.push(fixtures::remove(parent, node));
         }
     }
@@ -103,17 +127,17 @@ impl Scene {
             .contents
             .iter()
             .filter(|&(&parent, &content)| {
-                (content == Content::View || self.contents[&node] == Content::Text)
-                    && !self.below(parent, node)
+                let holds = match content {
+                    Content::View(_) => true,
+                    Content::Text => self.contents[&node] == Content::Text,
+                    Content::Input | Content::Stepper | Content::Table => false,
+                };
+                holds && !self.below(parent, node)
             })
             .map(|(&parent, _)| parent)
             .collect();
         let parent = if parents.is_empty() || random.below(5) == 0 {
-            if self.windowed {
-                ROOTS[0]
-            } else {
-                pick(random, &ROOTS)
-            }
+            pick(random, &ROOTS)
         } else {
             pick(random, &parents)
         };
@@ -136,39 +160,36 @@ impl Scene {
         }
     }
 
-    /// Makes View `node` a list of some kind or a View again, and sets its scroll axis,
-    /// which resets its offset.
+    /// Makes View `node` a list of some kind, a split, a scroller or a plain View, and
+    /// starts its scrolling again.
     fn change(&mut self, random: &mut Random, node: u64) {
-        let fixed = list();
-        let config = match random.below(5) {
-            0 => None,
-            1 => Some(ListConfig {
-                extent: ListExtent::Estimated(EstimatedItemExtent::new(45.0).expect("estimate")),
-                ..fixed
-            }),
-            2 if self.windowed && !self.scrolled.contains(&node) => Some(ListConfig {
-                windowed: true,
-                ..fixed
-            }),
-            _ => Some(fixed),
-        };
-        if config.as_ref().is_some_and(|config| config.windowed) {
+        let used = [
+            Use::Plain,
+            Use::List,
+            Use::List,
+            Use::Windowed,
+            Use::Windowed,
+            Use::Split,
+            Use::Split,
+            Use::Scroller,
+        ];
+        let used = pick(random, &used);
+        let measured = random.below(3) == 0;
+        self.contents.insert(node, Content::View(used));
+        if used == Use::Windowed {
             self.rows.entry(node).or_insert((0, 0));
         } else {
             self.rows.remove(&node);
         }
-        let scroll = if config.is_none() && random.below(2) == 0 {
-            self.scrolled.insert(node);
-            Patch::Set(Scroll::Vertical)
-        } else {
-            Patch::Reset
-        };
-        self.ops.push(patch(
+        let mut config = windowed(measured);
+        config.windowed = used == Use::Windowed;
+        self.ops.push(keep(
             node,
-            PropsPatch {
-                list: Some(Box::new(config.map_or(Patch::Reset, Patch::Set))),
-                scroll,
-                ..PropsPatch::default()
+            match used {
+                Use::Plain => Kept::Plain,
+                Use::List | Use::Windowed => Kept::List(config),
+                Use::Split => Kept::Split,
+                Use::Scroller => Kept::Scroller(Scroll::Vertical),
             },
         ));
     }
@@ -176,13 +197,21 @@ impl Scene {
     fn step(&mut self, random: &mut Random) {
         let nodes: Vec<u64> = self.contents.keys().copied().collect();
         if nodes.len() < 8 {
-            let node = self.create(Content::View);
+            let node = self.create(Content::View(Use::Plain));
             return self.place(random, node);
         }
         let node = pick(random, &nodes);
-        match random.below(16) {
+        match random.below(17) {
             0 if nodes.len() < 30 => {
-                let content = [Content::View, Content::View, Content::Text];
+                let content = [
+                    Content::View(Use::Plain),
+                    Content::View(Use::Plain),
+                    Content::View(Use::Plain),
+                    Content::Text,
+                    Content::Input,
+                    Content::Stepper,
+                    Content::Table,
+                ];
                 let node = self.create(pick(random, &content));
                 self.place(random, node);
             }
@@ -193,9 +222,36 @@ impl Scene {
             }
             7 => self.destroy(node),
             8..=10 => self.ops.push(hide(node, random.below(3) != 0)),
-            _ if self.contents[&node] == Content::View => self.change(random, node),
+            11 => self.collapse(random, node),
+            _ if matches!(self.contents[&node], Content::View(_)) => self.change(random, node),
             _ => {}
         }
+    }
+
+    /// Collapses or restores View `node`, which shows only in a split.
+    fn collapse(&mut self, random: &mut Random, node: u64) {
+        if matches!(self.contents[&node], Content::View(_)) && self.commanded.insert(node) {
+            let collapsed = Some(random.below(3) != 0);
+            self.ops.push(command(node, None, collapsed));
+        }
+    }
+
+    /// Asks one node that scrolls to go somewhere, with a travel if it may have one.
+    fn request(&mut self, random: &mut Random) {
+        let nodes: Vec<u64> = self.contents.keys().copied().collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let node = pick(random, &nodes);
+        let Content::View(used) = self.contents[&node] else {
+            return;
+        };
+        let animated = match used {
+            Use::Plain | Use::Split => return,
+            Use::List | Use::Windowed => false,
+            Use::Scroller => random.below(2) == 0,
+        };
+        self.ops.push(scroll(node, ScrollTarget::End, animated));
     }
 
     /// A batch of up to five steps, sometimes of none.
@@ -204,6 +260,8 @@ impl Scene {
             self.step(random);
         }
         self.declare_rows();
+        self.request(random);
+        self.commanded.clear();
         let ops = std::mem::take(&mut self.ops);
         self.tree
             .apply(batch(ops.clone()))
@@ -211,18 +269,20 @@ impl Scene {
         ops
     }
 
-    /// Declares the rows of each windowed list whose children are not the ones it counts:
-    /// all of them mounted, and two more that are not.
+    /// Declares the rows of each windowed list that is new or whose children change: all of
+    /// them mounted, and two more that are not.
     fn declare_rows(&mut self) {
+        let parted = std::mem::take(&mut self.parted);
         for (&list, (revision, count)) in &mut self.rows {
-            let children = self.parents.values().filter(|&&parent| parent == list);
-            let mounted = u32::try_from(children.count()).expect("few rows");
-            if *count == mounted + 2 {
+            if *revision > 0 && !parted.contains(&list) {
                 continue;
             }
+            let children = self.parents.values().filter(|&&parent| parent == list);
+            let mounted = u32::try_from(children.count()).expect("few rows");
             *revision += 1;
             let replaced = std::mem::replace(count, mounted + 2);
-            self.ops.push(rows(list, *revision, mounted, replaced));
+            self.ops
+                .push(rows(list, *revision, mounted, replaced, *count));
         }
     }
 
@@ -236,7 +296,22 @@ impl Scene {
                     .is_some_and(|props| props.list.is_some() || props.scroll != Scroll::None)
             })
             .map(|node| scroll(node.id().get(), start, false))
+            .chain(self.panes())
             .collect()
+    }
+
+    /// Gives every pane one size, and the collapsed state it has: a pane keeps the size
+    /// its last split gave it, which a tree mounted at once cannot know.
+    fn panes(&self) -> impl Iterator<Item = Op> {
+        self.tree.nodes().filter_map(|node| {
+            crate::retained::props(node)?.split_pane?;
+            let state = self.tree.pane_state(node.id()).expect("a declared pane");
+            Some(command(
+                node.id().get(),
+                Some(number(20.0)),
+                Some(state.collapsed),
+            ))
+        })
     }
 
     /// One batch that builds the tree as it is now.
@@ -257,27 +332,11 @@ impl Scene {
             ops.extend(children.map(|child| append(node.id().get(), child)));
         }
         for (&list, &(_, count)) in &self.rows {
-            ops.push(rows(list, 1, count - 2, 0));
+            ops.push(rows(list, 1, count - 2, 0, count));
         }
+        ops.extend(self.panes());
         ops
     }
-}
-
-/// Declares `mounted` rows of `list` and two more that are not, in place of `replaced`.
-pub(super) fn rows(list: u64, revision: u64, mounted: u32, replaced: u32) -> Op {
-    let count = mounted + 2;
-    let run = (mounted > 0).then_some(ListRun {
-        start: 0,
-        count: mounted,
-    });
-    let splice = ListSplice {
-        at: 0,
-        remove: replaced,
-        insert: count,
-    };
-    let runs = run.into_iter().collect();
-    let request = ListRowsRequest::new(id(list), revision, count, runs, Box::new([splice]));
-    Op::ListRows(Box::new(request.expect("valid rows")))
 }
 
 fn pick<T: Copy>(random: &mut Random, items: &[T]) -> T {
@@ -288,26 +347,32 @@ fn pick<T: Copy>(random: &mut Random, items: &[T]) -> T {
 fn brief(ops: &[Op]) -> String {
     let words = ops.iter().map(|op| match op {
         Op::Create { id, kind } => {
-            let kind = if matches!(kind, Kind::View(_)) {
-                "view"
-            } else {
-                "text"
+            let kind = match kind {
+                Kind::View(props) if props.table.is_some() => "table",
+                Kind::View(_) => "view",
+                Kind::TextInput(_) => "input",
+                Kind::Stepper(_) => "stepper",
+                _ => "text",
             };
             format!("{kind} {}", id.get())
         }
         Op::Append { parent, child } => format!("{} into {}", child.get(), parent.get()),
         Op::Remove { parent, child } => format!("{} out of {}", child.get(), parent.get()),
         Op::Destroy { id } => format!("destroy {}", id.get()),
-        Op::ListRows(_) => "rows".into(),
+        Op::ListRows(rows) => format!("{} rows of {}", rows.count(), rows.id().get()),
+        Op::SetSplitPane(pane) => format!("{} collapsed {:?}", pane.id().get(), pane.collapsed()),
+        Op::ScrollList(request) => format!("{} scrolls to {:?}", request.id.get(), request.target),
         Op::Patch { id, props } => {
             let kind = match props.list.as_deref() {
-                Some(Patch::Set(config)) if config.windowed => "windowed",
-                Some(Patch::Set(config)) => match config.extent {
-                    ListExtent::Fixed(_) => "list",
-                    ListExtent::Estimated(_) => "measured",
+                Some(Patch::Set(config)) => match (config.windowed, config.extent) {
+                    (false, ListExtent::Fixed(_)) => "list",
+                    (false, ListExtent::Estimated(_)) => "measured",
+                    (true, ListExtent::Fixed(_)) => "windowed",
+                    (true, ListExtent::Estimated(_)) => "measured windowed",
                 },
-                Some(_) if props.scroll == Patch::Reset => "view",
-                Some(_) => "scroller",
+                Some(_) if props.scroll != Patch::Reset => "scroller",
+                Some(_) if props.view.split != Patch::Reset => "split",
+                Some(_) => "view",
                 None if props.hidden == Patch::Set(true) => "hide",
                 None => "show",
             };
@@ -318,8 +383,29 @@ fn brief(ops: &[Op]) -> String {
     words.collect::<Vec<_>>().join(", ")
 }
 
-/// What a window derives for each attached node of the tree, and where it painted it.
-type Drawn = BTreeMap<u64, (Option<DerivedNode>, Option<Bounds<gpui::Pixels>>)>;
+/// Whether the box of `node` depends on more than the tree, as a split sizes it that is:
+/// - in a row of a list, as a table's header may be: layout sizes panes before lists lay out
+///   their rows, so a pane's box depends on the frames drawn since the row was realized;
+/// - holding a leaf: a pane keeps the size its last split gave it, and a command resets it
+///   only for a View.
+fn sized_by_history(node: NodeRef<'_>) -> bool {
+    let above: Vec<_> = std::iter::successors(node.parent(), |node| node.parent())
+        .filter_map(|node| Some((node, crate::retained::props(node)?)))
+        .collect();
+    above.iter().enumerate().any(|(index, &(node, props))| {
+        let in_row = above[index + 1..]
+            .iter()
+            .any(|(_, props)| props.list.is_some());
+        let holds_leaf = node.children().any(|pane| {
+            crate::retained::props(pane).is_none_or(|props| props.split_pane.is_none())
+        });
+        (props.split.is_some() && (in_row || holds_leaf)) || (props.table.is_some() && in_row)
+    })
+}
+
+/// What a window derives for each attached node of the tree and where it painted it; nothing
+/// for a node [`sized_by_history`], as a list's box decides the rows it derives too.
+type Drawn = BTreeMap<u64, Option<(Option<DerivedNode>, Option<Bounds<gpui::Pixels>>)>>;
 
 /// What both windows derive and draw once their measured rows have settled.
 fn drawn(main: &mut TestWindow, tree: &Tree) -> [Drawn; 2] {
@@ -336,7 +422,8 @@ fn drawn(main: &mut TestWindow, tree: &Tree) -> [Drawn; 2] {
             })
             .map(|node| {
                 let id = node.id().get();
-                (id, (derived.remove(&node.id()), window.painted(id)))
+                let drawn = (derived.remove(&node.id()), window.painted(id));
+                (id, (!sized_by_history(node)).then_some(drawn))
             })
             .collect()
     })
@@ -345,7 +432,7 @@ fn drawn(main: &mut TestWindow, tree: &Tree) -> [Drawn; 2] {
 /// One seed's run. A failure names the seed, the step and the batch it happened in.
 fn run(seed: u64) {
     let mut random = Random(0x6c73_7431 + seed);
-    let mut scene = Scene::new(seed.is_multiple_of(2));
+    let mut scene = Scene::new();
     let first = scene.batch(&mut random);
     let mut main = TestWindow::committed(first).expect("accepted");
     for step in 0..STEPS {

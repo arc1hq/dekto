@@ -19,6 +19,9 @@ pub(super) struct PointerSelection {
     pub(super) paint: Option<Box<super::paint::selection_paint::Buffers>>,
     lists: BTreeSet<NodeId>,
     items: BTreeMap<NodeId, LogicalRows>,
+    /// Lists in `lists` that the commit being applied moved here from another window:
+    /// registered before its changes are read, which then index their items.
+    moved: BTreeSet<NodeId>,
     deferred: Option<Deferred>,
     combobox_press: Option<RowPress>,
     extension: Option<Extension>,
@@ -199,7 +202,10 @@ impl Renderer {
     }
 
     fn register_selectable_lists(&mut self, tree: &Tree, changes: &ChangeSet) -> BTreeSet<NodeId> {
-        let mut rebuild = BTreeSet::new();
+        let mut rebuild = match self.pointer_selection.as_mut() {
+            Some(state) => std::mem::take(&mut state.moved),
+            None => BTreeSet::new(),
+        };
         for change in &changes.live {
             // Core marks row-space initialization as `list`, including creations
             // that declare selection. Plain creations need no identity lookup.
@@ -221,6 +227,15 @@ impl Renderer {
             }
         }
         rebuild
+    }
+
+    /// Registers selectable `list`, which another window's renderer kept until the commit
+    /// about to be applied moved it here; `refresh_selectable_lists` then indexes its
+    /// items, as no change of the commit need name the list.
+    pub(super) fn adopt_selectable_list(&mut self, list: NodeId) {
+        let state = self.pointer_selection.get_or_insert_default();
+        state.lists.insert(list);
+        state.moved.insert(list);
     }
 
     /// Handles list-owned keys out of line; descendants retain their own keys.
@@ -1197,6 +1212,16 @@ impl Renderer {
         }
     }
 
+    /// Leaves the row of `node`, which declares `selected_style` and which the commit about
+    /// to be applied moved here from another window, to `commit_selection_styles`.
+    pub(super) fn adopt_selected_style(&mut self, node: NodeRef<'_>) {
+        let styles = &mut self.interaction.selection_styles;
+        styles.declared = true;
+        styles
+            .adopted
+            .extend(selected_row(node).map(|(row, _)| row.id()));
+    }
+
     /// Rebuilds overlay ownership only for rows touched by a commit. Stored ancestor
     /// paths find the old row when a subtree moved or was destroyed.
     pub(super) fn commit_selection_styles(&mut self, tree: &Tree, changes: &ChangeSet) {
@@ -1210,7 +1235,7 @@ impl Renderer {
             }
             self.interaction.selection_styles.declared = true;
         }
-        let mut touched = NodeSet::default();
+        let mut touched = std::mem::take(&mut self.interaction.selection_styles.adopted);
         let structural: NodeSet = changes
             .live
             .iter()

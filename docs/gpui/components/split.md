@@ -108,7 +108,8 @@ Moves write native pane state and pin the pair, so container resizes go to other
 panes. Any button release ends the drag and owes a final `active: false` snapshot, as
 do a move without the primary button, a press during the drag and cancel-held-press
 (deactivation, alert sheets). A commit that destroys, detaches or hides the split or a
-pane, removes the declaration or resets a pane ends it silently.
+pane, removes the declaration or resets a pane ends it silently, and so does a list that
+releases the row the split is in.
 
 A move that collapses or restores a pane brings popovers and focus in step as a commit
 would (`Renderer::after_native_concealment`): a popover anchored inside a pane the drag

@@ -7,9 +7,9 @@ use crate::retained::list_anchor::Change;
 use crate::retained::list_index::ExtentMode;
 use crate::retained::list_logical::Splice;
 use crate::retained::nodes::{Content, Slot};
-use crate::retained::scroll::LogicalAxes;
-use crate::retained::{Pending, Renderer, Role, live, props};
-use dekto_core::{NodeId, NodeMap, NodeRef, NodeSet, Tree};
+use crate::retained::scroll::{LogicalAxes, ScrollState};
+use crate::retained::{Pending, Renderer, Role, live, props, scroll_axes};
+use dekto_core::{NodeId, NodeMap, NodeRef, NodeSet, Scroll, Tree};
 use std::collections::HashSet;
 
 /// The changes that make a node a list, reconfigure it or make it a View again.
@@ -215,8 +215,9 @@ impl Renderer {
         switched: &[(&dekto_core::NodeChange, NodeRef<'_>)],
     ) {
         for &(change, node) in switched {
-            if props(node).is_some_and(|props| props.list.is_some()) {
+            if let Some(declared) = props(node).filter(|props| props.list.is_some()) {
                 self.lists.declared.insert(change.id);
+                self.start_list_scroll(change.id, scroll_axes(declared));
                 if !change.created
                     && let Some(slot) = self.nodes.slot(change.id)
                 {
@@ -240,6 +241,23 @@ impl Renderer {
         }
         // After membership, so a request's list and a removed config are both known.
         self.prepare_list_scrolls(tree, changes);
+    }
+
+    /// Gives a scroller that becomes list `id` the scroll state of a list, at its start:
+    /// the rest of the commit places lists by logical offsets, before the node's props are
+    /// read again, or while the node is in a row that has no derived state.
+    fn start_list_scroll(&mut self, id: NodeId, axes: Scroll) {
+        let realized = self
+            .nodes
+            .slot(id)
+            .and_then(|slot| self.nodes.get_mut(slot).scroll.as_deref_mut());
+        let dormant = self.dormant_scroll.get_mut(&id);
+        for scroll in realized.into_iter().chain(dormant.map(Box::as_mut)) {
+            // A list that only changes keeps its offset for the anchor taken below.
+            if matches!(scroll, ScrollState::Ordinary(_)) {
+                scroll.configure(axes, true);
+            }
+        }
     }
 
     fn prepare_windowed_lists(
@@ -438,12 +456,15 @@ impl Renderer {
     /// `initialize_list_indices` does for each list of a new renderer's tree: for a list
     /// another window's renderer kept until a commit moved it here (mw-5).
     pub(in crate::retained) fn adopt_list(&mut self, tree: &Tree, node: NodeRef<'_>) {
-        if props(node).is_some_and(|props| props.list.is_some())
+        if let Some(list) = props(node).and_then(|props| props.list.as_deref())
             && !self.list_indices.contains_key(&node.id())
         {
             self.lists.declared.insert(node.id());
             self.rebuild_list_index(node, false);
             self.update_windowed(tree, node, &[]);
+            if list.selection.is_some() {
+                self.adopt_selectable_list(node.id());
+            }
         }
     }
 

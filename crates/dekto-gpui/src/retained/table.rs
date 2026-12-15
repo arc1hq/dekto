@@ -223,11 +223,13 @@ impl Renderer {
                 self.restyle_cells_of(node);
             }
         }
+        // A table in a row realized since the last mirror is dirty as well, and the commit may
+        // destroy it: it has no parts to read then, and is unregistered as it retires.
         let dirty: Vec<Slot> = self
             .tables
             .registered
             .iter()
-            .filter(|(_, table)| table.dirty)
+            .filter(|(slot, table)| table.dirty && tree.get(self.nodes.get(**slot).id).is_some())
             .map(|(&slot, _)| slot)
             .collect();
         for slot in dirty {

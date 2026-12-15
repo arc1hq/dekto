@@ -137,10 +137,7 @@ impl Renderer {
                 .and_then(|props| props.outline_row);
             test_count!(VIEW_READS);
             if let Some(declaration) = declaration {
-                self.outline_rows
-                    .get_or_insert_default()
-                    .rows
-                    .insert(change.id, declaration);
+                self.declare_outline_row(change.id, declaration);
             } else if let Some(state) = self.outline_rows.as_mut() {
                 state.rows.remove(&change.id);
             }
@@ -152,6 +149,13 @@ impl Renderer {
         {
             self.outline_rows = None;
         }
+    }
+
+    /// Records the outline declaration of `row`, which changed or arrived from another
+    /// window.
+    pub(super) fn declare_outline_row(&mut self, row: NodeId, declaration: OutlineRow) {
+        let state = self.outline_rows.get_or_insert_default();
+        state.rows.insert(row, declaration);
     }
 
     /// Routes only a focused live outline list; embedded controls keep their keys.

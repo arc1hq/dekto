@@ -10,7 +10,7 @@ use crate::retained::list_anchor::{self as anchor, Configuration, Mode, Position
 use crate::retained::list_index::ExtentMode;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
-use dekto_core::{NodeSet, Tree};
+use dekto_core::{NodeMap, NodeSet, Tree};
 use gpui::Window;
 
 impl Renderer {
@@ -51,7 +51,7 @@ impl Renderer {
         } else {
             4
         };
-        let mut fixed_visited = NodeSet::default();
+        let mut fixed_sizes = NodeMap::default();
         for phase in 0..phases {
             self.lists.row_phase = phase;
             lists = initial
@@ -105,7 +105,13 @@ impl Renderer {
                     }
                     if self.shown(tree, self.nodes.get(slot).id) {
                         let id = self.nodes.get(slot).id;
-                        if self.lists.estimated.contains(&id) || fixed_visited.insert(id) {
+                        // One phase is enough for a fixed list, unless a measured list
+                        // resized the row it is in after that.
+                        let layout::Placement { width, height, .. } = self.placement(slot);
+                        let size = [width, height].map(f32::to_bits);
+                        if self.lists.estimated.contains(&id)
+                            || fixed_sizes.insert(id, size) != Some(size)
+                        {
                             self.layout_list(tree, slot, scale, window);
                         }
                     } else {

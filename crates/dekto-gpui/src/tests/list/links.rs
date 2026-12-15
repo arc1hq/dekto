@@ -5,12 +5,15 @@ use super::super::commit_requests::{list, scroll};
 use super::super::random::Random;
 use super::*;
 use dekto_core::{
-    EstimatedItemExtent, ListExtent, ListRowsRequest, ListRun, ListSplice, Scroll, ScrollOffset,
-    ScrollTarget, WindowExtent, WindowSpec,
+    EstimatedItemExtent, ListExtent, ListRowsRequest, ListRun, ListSplice, NonNegative, Scroll,
+    ScrollOffset, ScrollTarget, Split, SplitPane, SplitPaneRequest, StepperProps, Table, TableCell,
+    TextInputProps, ViewDeclarations, ViewPatch, WindowExtent, WindowSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod changes;
 mod random;
+mod selection;
 
 /// The root of the window beside the main one.
 const WINDOW: u64 = 1;
@@ -38,17 +41,164 @@ fn hidden(props: Props) -> Props {
     }
 }
 
-/// Turns `node` into a list of 20-point rows, or back into a View.
-fn turn(node: u64, config: Option<ListConfig>) -> Op {
-    let config = config.map_or(Patch::Reset, Patch::Set);
+/// What a View keeps its children as.
+enum Kept {
+    Plain,
+    List(ListConfig),
+    Split,
+    Scroller(Scroll),
+}
+
+/// Makes View `node` keep its children another way, and no more as it did.
+fn keep(node: u64, kept: Kept) -> Op {
+    let mut list = Patch::Reset;
+    let mut scroll = Patch::Reset;
+    let mut split = Patch::Reset;
+    match kept {
+        Kept::Plain => {}
+        Kept::List(config) => list = Patch::Set(config),
+        Kept::Split => split = Patch::Set(Split::default()),
+        Kept::Scroller(axes) => scroll = Patch::Set(axes),
+    }
     patch(
         node,
         PropsPatch {
-            list: Some(Box::new(config)),
-            scroll: Patch::Reset,
+            list: Some(Box::new(list)),
+            scroll,
+            view: ViewPatch {
+                split,
+                ..ViewPatch::default()
+            }
+            .into(),
             ..PropsPatch::default()
         },
     )
+}
+
+/// Turns `node` into a list of 20-point rows, or back into a View.
+fn turn(node: u64, config: Option<ListConfig>) -> Op {
+    keep(node, config.map_or(Kept::Plain, Kept::List))
+}
+
+/// A windowed list, of 20-point rows or of rows it measures.
+fn windowed(measured: bool) -> ListConfig {
+    let mut config = ListConfig {
+        windowed: true,
+        ..list()
+    };
+    if measured {
+        config.extent = ListExtent::Estimated(EstimatedItemExtent::new(45.0).expect("estimate"));
+    }
+    config
+}
+
+fn declares(view: ViewDeclarations) -> Props {
+    Props {
+        view: view.into(),
+        ..percent(50.0)
+    }
+}
+
+fn split() -> Props {
+    declares(ViewDeclarations {
+        split: Some(Split::default()),
+        ..ViewDeclarations::default()
+    })
+}
+
+fn pane() -> ViewDeclarations {
+    ViewDeclarations {
+        split_pane: Some(SplitPane::default()),
+        ..ViewDeclarations::default()
+    }
+}
+
+fn input(node: u64, props: Props) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::TextInput(Box::new(TextInputProps {
+            props,
+            ..TextInputProps::default()
+        })),
+    }
+}
+
+fn stepper(node: u64, props: Props) -> Op {
+    Op::Create {
+        id: id(node),
+        kind: Kind::Stepper(Box::new(StepperProps {
+            props,
+            ..StepperProps::default()
+        })),
+    }
+}
+
+/// A command to pane `node`: a size, a collapse or both.
+fn command(node: u64, size: Option<NonNegative>, collapsed: Option<bool>) -> Op {
+    Op::SetSplitPane(SplitPaneRequest::new(id(node), size, collapsed).expect("a command"))
+}
+
+/// The IDs [`table`] uses, `node` included.
+const TABLE_NODES: u64 = 17;
+
+/// Table `node` of two columns and four rows, of which three are in view.
+fn table(node: u64) -> Vec<Op> {
+    let (header, body) = (node + 1, node + 4);
+    let mut ops = vec![
+        view(
+            node,
+            Props {
+                view: ViewDeclarations {
+                    table: Some(Table::default()),
+                    ..ViewDeclarations::default()
+                }
+                .into(),
+                ..styled(sized(200.0, 80.0))
+            },
+        ),
+        view(header, split()),
+        append(node, header),
+        view(node + 2, declares(pane())),
+        append(header, node + 2),
+        view(node + 3, declares(pane())),
+        append(header, node + 3),
+        view(
+            body,
+            Props {
+                list: Some(Box::new(list())),
+                ..styled(sized(200.0, 50.0))
+            },
+        ),
+        append(node, body),
+    ];
+    for row in (body + 1..node + TABLE_NODES).step_by(3) {
+        ops.extend([view(row, percent(50.0)), append(body, row)]);
+        for (cell, column) in [(row + 1, 0), (row + 2, 1)] {
+            let cells = ViewDeclarations {
+                table_cell: Some(TableCell::new(column).expect("a column")),
+                ..ViewDeclarations::default()
+            };
+            ops.extend([view(cell, declares(cells)), append(row, cell)]);
+        }
+    }
+    ops
+}
+
+/// Declares `count` rows of windowed list `node`, in place of the `replaced` ones it had:
+/// its children, which are the first `mounted`, and others that are not mounted.
+fn rows(node: u64, revision: u64, mounted: u32, replaced: u32, count: u32) -> Op {
+    let run = (mounted > 0).then_some(ListRun {
+        start: 0,
+        count: mounted,
+    });
+    let splice = ListSplice {
+        at: 0,
+        remove: replaced,
+        insert: count,
+    };
+    let runs = run.into_iter().collect();
+    let request = ListRowsRequest::new(id(node), revision, count, runs, Box::new([splice]));
+    Op::ListRows(Box::new(request.expect("valid rows")))
 }
 
 fn move_to(from: u64, to: u64, node: u64) -> [Op; 2] {
