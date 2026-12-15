@@ -130,7 +130,9 @@ The value and chevrons take `labelColor` in both appearances (look-6): look-6's 
 probe resolves it under aqua to black at exactly 216/255, 36 on the 235 face, where
 desk-6 read NSPopUpButton's ink at 36 and Dekto's opaque black at 0. App colours win while enabled: `style` merges over the face, and `itemStyle`
 styles both the trigger's value and the item titles, its colour also drawing the chevron,
-so a Picker on an app's own surface reads in either appearance.
+so a Picker on an app's own surface reads in either appearance. With a
+[colour pair](appearance.md#colour-pairs) there, native swaps the value's colour at a change of
+appearance and the chevrons follow with the next commit, as a chevron takes one colour.
 
 **Chevron position (look-6).** NSPopUpButton right-aligns its chevrons: look-6's headless
 probe, at `sizeToFit` for "A", "Medium" and "A much longer title" (57, 97 and 163 pt
