@@ -33,8 +33,8 @@ included, emit no batch.
 
 Button declares `focusable: "keyboard"` ([focus](focus.md#primary-presses-without-a-focus-destination)):
 Tab and `focus()` reach it, and a click presses it without taking the focus, as a push
-button does on a Mac. Checkbox, Switch, RadioGroup, SegmentedControl, Picker's trigger,
-DisclosureGroup's header and Toolbar's items do the same. A field being edited therefore keeps
+button does on a Mac. Checkbox, Switch, RadioGroup, SegmentedControl, the bar of Tabs,
+Picker's trigger, DisclosureGroup's header and Toolbar's items do the same. A field being edited therefore keeps
 its caret and gets no `onBlur`; an app that commits on blur must also commit in `onPress`
 ([what a click focuses](../../refs-and-layout.md#what-a-click-focuses)).
 

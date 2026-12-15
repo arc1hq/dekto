@@ -91,8 +91,8 @@ After the component unmounts, a handle you kept does nothing and `isFocused()` i
 A click on a `TextInput`, a `Slider`, a `Stepper`, a plain `Pressable` or anything
 `focusable` gives it the focus. A click on one of these leaves the focus where it is, as a
 click on a Mac button does: `Button`, `Checkbox`, `Switch`, `RadioGroup`, `SegmentedControl`,
-the button of a `Picker`, the header of a `DisclosureGroup` and the items of a `Toolbar`. The
-caret stays in the field, and the next key goes there. Tab and `focus()` still reach them.
+the tabs of `Tabs`, the button of a `Picker`, the header of a `DisclosureGroup` and the items
+of a `Toolbar`. The caret stays in the field, and the next key goes there. Tab and `focus()` still reach them.
 
 So a field's `onBlur` does not fire when the next click is on one of them. **An app that
 saves on `onBlur` must also save in the button's `onPress`:**

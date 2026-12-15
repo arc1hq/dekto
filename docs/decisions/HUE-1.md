@@ -66,7 +66,7 @@ record is what was settled before they were built. A unit that learns otherwise 
 - A click on one of Dekto's eight button-like controls no longer takes the focus. They use
   `focusable: "keyboard"`, a third value of the prop there is. `onBlur` therefore no longer
   fires when the next click is on a button, which the docs must say. Toolbar's » counts
-  as one of the items.
+  as one of the items, and the bar of Tabs is a SegmentedControl.
 - VoiceOver's press still focuses such a control before pressing it. A menu it opens has to
   return the focus to its own button, and the cursor is there already. Selecting Text
   inside such a node still clears the focus, or Command-C would copy from the field.

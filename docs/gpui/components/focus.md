@@ -231,7 +231,7 @@ the user last did.
 eligible `"keyboard"` node first, and `Unclaimed` at the root. Only `Take` moves the focus.
 
 `"keyboard"` ([HUE-1](../../decisions/HUE-1.md)) is what Dekto's button-like controls
-declare: Button, Checkbox, Switch, RadioGroup, SegmentedControl, Picker's trigger,
+declare: Button, Checkbox, Switch, RadioGroup, SegmentedControl, Tabs' bar, Picker's trigger,
 DisclosureGroup's header, and Toolbar's items and ». A click on one leaves the caret in the
 field, so a sheet, menu or popover that it opens returns the focus to the field
 (`tests::sheet_focus::a_sheet_opened_by_a_click_on_a_keyboard_only_button_returns_focus_to_the_field`).
