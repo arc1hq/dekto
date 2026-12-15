@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BuildOptions, build, type Plugin } from "esbuild";
 import { expect, test } from "vitest";
@@ -7,6 +7,8 @@ import * as script from "../../../scripts/bundle.mjs";
 import { MINIMAL_APP } from "../../dekto/src/bundle.test-helper.js";
 import { createRealm } from "../../dekto/src/realm.test-helper.js";
 import * as bundler from "./bundler.js";
+import { temporaryDirectory } from "./temporary-directory.test-helper.js";
+import { writeFiles } from "./update.test-helper.js";
 
 const example = (name: string) =>
   fileURLToPath(
@@ -46,6 +48,7 @@ test("a development bundle differs from a production one by NODE_ENV and minific
     minify: true,
     jsx: "automatic",
     conditions: ["default"],
+    mainFields: ["module", "main"],
     define: { "process.env.NODE_ENV": '"production"' },
     write: false,
   });
@@ -64,6 +67,35 @@ test("builds an example into a script and an external map", async () => {
   expect(
     result.outputFiles?.find(({ path }) => path.endsWith(".js"))?.text,
   ).not.toContain("sourceMappingURL");
+});
+
+test("a package without exports is found by its module field, then by its main field", async () => {
+  const app = temporaryDirectory();
+  writeFiles(app, {
+    "index.ts": 'import "only-main"; import "both"; import "main-and-browser";',
+    "node_modules/only-main/package.json": '{"main": "lib/code.js"}',
+    "node_modules/only-main/lib/code.js": 'log("only-main main");',
+    "node_modules/both/package.json":
+      '{"main": "main.js", "module": "module.js"}',
+    "node_modules/both/main.js": 'log("both main");',
+    "node_modules/both/module.js": 'log("both module");',
+    "node_modules/main-and-browser/package.json":
+      '{"main": "main.js", "browser": "browser.js"}',
+    "node_modules/main-and-browser/main.js": 'log("main-and-browser main");',
+    "node_modules/main-and-browser/browser.js":
+      'log("main-and-browser browser");',
+  });
+  const { outputFiles } = await bundler.bundle({
+    entry: join(app, "index.ts"),
+    outfile: join(app, "app.js"),
+    write: false,
+  });
+  const code = outputFiles?.find(({ path }) => path.endsWith(".js"))?.text;
+  expect(code?.match(/(?<=log\(")[^"]+/g)).toEqual([
+    "only-main main",
+    "both module",
+    "main-and-browser main",
+  ]);
 });
 
 // The refresh hook (docs/decisions/HOT-1.md).

@@ -198,6 +198,9 @@ export function bundleOptions({
     minify: production,
     jsx: "automatic",
     conditions: ["default"],
+    // Many npm packages name their code only here, and esbuild reads neither for a neutral
+    // platform. Not `browser`: what it names may need a DOM.
+    mainFields: ["module", "main"],
     define: hostDefines(production),
     plugins: hostPlugins(),
     write,

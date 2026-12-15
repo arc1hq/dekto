@@ -85,6 +85,10 @@ development build and the JavaScript heap is larger than in production. The app'
 printed as `[log]`, `[info]`, `[debug]`, `[warn]` and `[error]` lines; the last two go to
 stderr.
 
+An npm package is found by its `exports`, under the conditions `import` and `default`, and
+without `exports` by `module` and then `main`. `browser` is not read, and Node's modules do
+not exist, so a package that needs a DOM or `fs` does not bundle or does not work.
+
 In a terminal, `r` reloads the last bundle that built, also while a build fails, and `q` or
 Ctrl-C ends the command. Keys are not read from a pipe or a file. `r` does not build.
 

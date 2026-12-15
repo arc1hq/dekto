@@ -1421,27 +1421,17 @@ async function ask(
 **With a client library.** `openai`, `@anthropic-ai/sdk` and `ai` (with `@ai-sdk/openai` and
 `@ai-sdk/anthropic`) stream a reply, stop when you leave the loop or abort, and retry after a 429
 or a lost connection, as they do in Node (run with versions 7.74, 1.21 and 7.1 against a local
-server). `openai` bundles as it is. Each of the other two brings a package that does not bundle and
-that an app does not need, `standardwebhooks` and `@vercel/oidc`. Put one of your own in its place,
-with pnpm in `pnpm-workspace.yaml`:
+server). `openai` and `@anthropic-ai/sdk` bundle as they are. `ai` brings `@vercel/oidc`, which needs
+Node's modules and which an app does not need. Put one of your own in its place, with pnpm in
+`pnpm-workspace.yaml`:
 
 ```yaml
 overrides:
-  standardwebhooks: link:./stubs/standardwebhooks # for @anthropic-ai/sdk
-  "@vercel/oidc": link:./stubs/vercel-oidc # for ai
+  "@vercel/oidc": link:./stubs/vercel-oidc
 ```
 
-Each directory has a `package.json` with the package's `name`, a `version`, `"type": "module"` and
+That directory has a `package.json` with `"name": "@vercel/oidc"`, a `version`, `"type": "module"` and
 `"exports": "./index.js"`, and an `index.js`:
-
-```js
-// stubs/standardwebhooks/index.js
-export class Webhook {
-  constructor() {
-    throw new Error("this app checks no webhooks");
-  }
-}
-```
 
 ```js
 // stubs/vercel-oidc/index.js
