@@ -533,5 +533,7 @@ impl Renderer {
             scroll.clamp_logical(along(axis, max));
             scroll.place_logical(along(axis, offset));
         }
+        // Between a commit and its layout input may come, which must find the list there.
+        self.pull_list(id);
     }
 }

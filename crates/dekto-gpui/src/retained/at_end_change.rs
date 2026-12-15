@@ -1,5 +1,5 @@
-//! `at_end_change` (CTL-1): tells JS when a View leaves the end of its one scroll axis and
-//! when it is back there, for a "Jump to latest" button.
+//! `at_end_change` (CTL-1): tells JS when a View or a list leaves the end of its one scroll
+//! axis and when it is back there, for a "Jump to latest" button.
 //!
 //! The answer is judged once per drawn frame, after everything that moves a View in it, and
 //! posted only if it differs from the last one. JS takes a new View to be at its end, so a
@@ -81,11 +81,7 @@ impl Renderer {
                 if !self.animation.end_watchers.contains(&state.id) {
                     return None;
                 }
-                let at_end = state
-                    .scroll
-                    .as_deref()
-                    .and_then(ScrollState::main)?
-                    .at_end();
+                let at_end = state.scroll.as_deref().and_then(ScrollState::at_end)?;
                 // The extent of a View that does not show is an old layout's.
                 (told.lacks(state.id, at_end) && self.shown_below(tree, state.id, &mut shown))
                     .then_some((state.id, at_end))

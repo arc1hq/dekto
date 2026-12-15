@@ -1081,6 +1081,7 @@ export function createEmitter(
         list?.windowed !== previousList?.windowed ||
         list?.reorder !== previousList?.reorder ||
         list?.outline !== previousList?.outline ||
+        list?.stick_to_end !== previousList?.stick_to_end ||
         !sameSelectionConfig(list?.selection, previousList?.selection) ||
         !sameRowMetadata(list?.row_metadata, previousList?.row_metadata));
     const scrollChanged =

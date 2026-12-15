@@ -353,7 +353,7 @@ export interface Props {
   stick_to_end?: boolean;
   /**
    * View-only: native posts `at_end_change` events to this node (v69), with or without
-   * `stick_to_end`. Inert unless `scroll` names exactly one axis.
+   * `stick_to_end`. Inert unless it has `list` or `scroll` names exactly one axis.
    */
   at_end_change?: boolean;
   /**

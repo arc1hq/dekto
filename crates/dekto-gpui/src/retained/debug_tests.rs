@@ -41,7 +41,16 @@ impl Renderer {
         self.animation.motions.is_idle() && self.animation.frame_time().is_none()
     }
 
-    /// How many Views are kept for `stick_to_end`, and how many for `at_end_change`.
+    /// Whether list `id` is at its end, and whether it follows that; `None` while it has no
+    /// derived state. Panics for a View of no or two axes.
+    pub(crate) fn list_end(&self, id: NodeId) -> Option<(bool, bool)> {
+        let slot = self.nodes.slot(id)?;
+        let follows =
+            self.animation.followers.views.get(&id) == Some(&super::stick_to_end::Stick::Following);
+        Some((self.at_end(slot), follows))
+    }
+
+    /// How many containers are kept for `stick_to_end`, and how many for `at_end_change`.
     pub(crate) fn ends_kept(&self) -> (usize, usize) {
         let animation = &self.animation;
         (

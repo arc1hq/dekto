@@ -30,5 +30,8 @@ request race rules.
 - The request threshold is coarse (stage LC-6) and the JS heap while scrolling a 100,000
   row list is bounded by a test (stage LC-12, `dekto-js` `windowed_heap` tests).
 - List behaviour, budgets and placeholders: [list](../gpui/components/list.md).
+- `stick_to_end` keeps to this. JS mounts the window at the end and nothing before it, and
+  Rust holds the end in every frame, with placeholders for rows JS has not mounted yet
+  ([how](../gpui/components/scroll-view.md#lists)).
 
 Stage IDs: LC-6, LC-12

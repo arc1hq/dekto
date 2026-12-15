@@ -8,7 +8,7 @@ use super::support::TestWindow;
 use super::{fixtures::*, *};
 use dekto_core::{NonNegative, Patch, PropsPatch, Scroll, ScrollOffset, ScrollTarget};
 
-mod at_end;
+pub(super) mod at_end;
 mod focus;
 pub(super) mod hostile;
 mod model;

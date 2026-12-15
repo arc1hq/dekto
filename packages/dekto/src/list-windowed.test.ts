@@ -190,6 +190,47 @@ test("data that arrives after an empty windowed mount mounts the initial reservo
   ]);
 });
 
+test("a List that stays at its end mounts the rows there, and those that come", () => {
+  const runtime = realm(script);
+  const options = { initialNumToRender: 3, stickToEnd: true };
+  const data = Array.from({ length: 400 }, (_, index) => String(index));
+  const mounted = () => {
+    const declared = rowsOps(runtime, runtime.batches.length - 1)?.[0];
+    return declared?.op === "list_rows" ? declared.mounted : undefined;
+  };
+  const show = (rows: string[]) => {
+    runtime.api.windowList(rows, options);
+    runtime.drain();
+    return mounted();
+  };
+  // The usual load-then-show: nothing, then everything at once.
+  expect(show([])).toEqual([]);
+  expect(show([...data])).toEqual([{ start: 397, count: 3 }]);
+  data.push("one more");
+  expect(show([...data])).toEqual([{ start: 397, count: 4 }]);
+  data.unshift("older");
+  expect(show([...data])).toEqual([{ start: 398, count: 4 }]);
+  // Native takes it away from the end, and then rows that come are not mounted.
+  runtime.api.listRange({ revision: 3, start: 100, end: 120, focus: null });
+  runtime.drain();
+  expect(mounted()).toEqual([{ start: 100, count: 20 }]);
+  data.push("and one more");
+  expect(show([...data])).toEqual([{ start: 100, count: 20 }]);
+  expect(runtime.errors).toEqual([]);
+});
+
+test("stickToEnd mounts an initial row that the app names instead of the end", () => {
+  const runtime = realm(script);
+  runtime.api.windowList(
+    Array.from({ length: 50 }, (_, index) => String(index)),
+    { initialNumToRender: 3, stickToEnd: true, initialScrollIndex: 20 },
+  );
+  runtime.drain();
+  expect(rowsOps(runtime, 0)?.[0]).toMatchObject({
+    mounted: [{ start: 20, count: 3 }],
+  });
+});
+
 test("a discarded windowed render diffs against the last committed data", () => {
   const runtime = realm(script);
   runtime.api.windowList(["a", "b"], { initialNumToRender: 2 });

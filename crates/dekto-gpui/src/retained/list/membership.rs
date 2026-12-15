@@ -216,14 +216,18 @@ impl Renderer {
     ) {
         for &(change, node) in switched {
             if let Some(declared) = props(node).filter(|props| props.list.is_some()) {
-                self.lists.declared.insert(change.id);
+                let new = self.lists.declared.insert(change.id);
                 self.start_list_scroll(change.id, scroll_axes(declared));
+                self.declare_list_end(node, new);
                 if !change.created
                     && let Some(slot) = self.nodes.slot(change.id)
                 {
                     self.release_former_children(tree, slot, node);
                 }
             } else {
+                if self.lists.contains(change.id) {
+                    self.declare_list_end(node, true);
+                }
                 self.lists.forget(change.id);
                 self.list_indices.remove(change.id);
                 if let Some(slot) = self.nodes.slot(change.id) {

@@ -214,6 +214,7 @@ impl Renderer {
                 self.focus.revealed = None;
             }
         }
+        self.pull_list(id);
         self.lists.presented.insert(id, presented);
         if !self.lists.scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
             self.apply_list_scroll(tree, slot, geometry);

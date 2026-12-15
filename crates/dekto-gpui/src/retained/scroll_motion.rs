@@ -332,7 +332,7 @@ impl Renderer {
     /// A request has put View `slot` where it asked: the View follows its end from now on
     /// if that is there.
     fn landed(&mut self, slot: Slot) {
-        self.settle_following(slot, self.main_scroll(slot).at_end());
+        self.settle_following(slot, self.at_end(slot));
     }
 
     /// The scroll state of a View that scrolls exactly one axis.
@@ -361,11 +361,12 @@ impl Renderer {
     }
 
     /// Something other than its own layout may have moved scroll container `slot` away from
-    /// the offset `before`. Every such movement of a View comes through here with what caused
-    /// it; the direction is `before` against the offset now. A movement shows the indicator,
-    /// and ends a request's travel unless it is a step of one. One that native made also
-    /// decides whether the View follows its end (`stick_to_end`): however small a step towards
-    /// the start, it does not. Returns whether there was any movement.
+    /// the offset `before`. Every such movement comes through here with what caused it, but a
+    /// request's of a list (`place_list_scroll`); the direction is `before` against the offset
+    /// now. A movement shows the indicator, and ends a request's travel unless it is a step of
+    /// one. One that native made also decides whether the container follows its end
+    /// (`stick_to_end`): however small a step towards the start, it does not. Returns whether
+    /// there was any movement.
     pub(super) fn scrolled(&mut self, slot: Slot, before: LogicalAxes, mover: Mover) -> bool {
         let state = self.nodes.get(slot);
         let Some(scroll) = state.scroll.as_deref() else {
@@ -375,14 +376,14 @@ impl Renderer {
         if offset == before {
             return false;
         }
-        let (id, main) = (state.id, scroll.main());
+        let (id, at_end) = (state.id, scroll.at_end());
         self.animation.indicator_scrolled(id);
         if mover == Mover::Native {
             self.animation.motions.interrupt(id);
-            if let Some(main) = main {
-                // Only the one axis a View scrolls can have moved.
+            if let Some(at_end) = at_end {
+                // Only the one axis the container scrolls can have moved.
                 let towards_end = offset.x > before.x || offset.y > before.y;
-                self.settle_following(slot, towards_end && main.at_end());
+                self.settle_following(slot, towards_end && at_end);
             }
         }
         true

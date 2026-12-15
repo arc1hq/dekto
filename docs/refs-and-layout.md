@@ -129,16 +129,22 @@ does nothing.
 There is no `onScroll`. Native scrolls without waiting for JavaScript, and the next section
 covers what a chat needs.
 
+A `List` and a `SectionList` have their own handle, with `scrollToIndex`, `scrollToOffset` and
+`scrollToEnd`. It sends its requests the same way and cannot animate them: `animated: true`
+throws a `TypeError`.
+
 ### Staying at the end
 
-`stickToEnd` keeps a `ScrollView` at its end while its content grows or its own size changes.
-The frame that draws the new content already shows the end, also while JavaScript is busy.
+`stickToEnd` keeps a `ScrollView`, a `List` or a `SectionList` at its end while its content
+grows or its own size changes. The frame that draws the new content already shows the end, also
+while JavaScript is busy. "View" below means any of the three.
 
 - The view opens at its end.
 - Scrolling towards the start, by any amount, stops it. Content that arrives while the person
   reads earlier messages does not move what they see.
 - Scrolling back to within a point of the end resumes it, and so does `scrollToEnd()`.
-  `scrollTo()` resumes it if it lands there and stops it if it does not.
+  `scrollTo()`, and a list's `scrollToIndex()` and `scrollToOffset()`, resume it if they land
+  there and stop it if they do not.
 - If you add the prop later, it starts only when the view is at its end at that moment.
 
 `onAtEndChange(atEnd)` is called with `false` when the view leaves its end and with `true` when
@@ -183,9 +189,60 @@ function Transcript({ messages }: { messages: readonly Message[] }) {
 A selection in a `selectable` `Text` stays while that text grows at its end. A change before the
 end of the selection clears it.
 
-`stickToEnd` does not anchor content. If you add earlier messages above while the person reads,
-what they see moves down by the height you added. A `List` does anchor its rows, but it has no
-`stickToEnd`. `examples/chat/src/transcript.tsx` is this example in a whole app.
+### A long transcript
+
+A `ScrollView` mounts every message. A `windowed` `List` mounts only the ones near the viewport,
+so opening a conversation of 400 messages costs the same as opening one of 40:
+
+```tsx
+import { useRef, useState } from "react";
+import { Button, List, type ListHandle, Text, View } from "dekto";
+
+interface Message {
+  readonly id: string;
+  readonly text: string;
+}
+
+function Transcript({ messages }: { messages: readonly Message[] }) {
+  const list = useRef<ListHandle>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  return (
+    <View style={{ flex: 1 }}>
+      <List
+        ref={list}
+        windowed
+        stickToEnd
+        onAtEndChange={setAtEnd}
+        style={{ flex: 1 }}
+        data={messages}
+        keyExtractor={(message) => message.id}
+        estimatedItemExtent={80}
+        renderItem={({ item }) => <Text>{item.text}</Text>}
+      />
+      {atEnd ? null : (
+        <Button
+          title="Jump to latest"
+          onPress={() => list.current?.scrollToEnd()}
+        />
+      )}
+    </View>
+  );
+}
+```
+
+- It opens at its end and mounts its last `initialNumToRender` rows first. With
+  `initialScrollIndex` it opens at that row instead, and follows its end only if that row
+  leaves it there.
+- `estimatedItemExtent` is a guess at a row's height and may be far off. Native measures the rows
+  at the end before it places them, so the end is exact in the first frame.
+- If JavaScript is too busy to mount a new last row, the list still goes to the end, where an
+  empty row stands until the real one is mounted.
+- Earlier messages you add above do not move what the person reads. In a `ScrollView` they move
+  it down by the height you added.
+- A message that scrolls far out of view is unmounted, and a text selection in it is lost.
+- A `List` has no `contentContainerStyle`. Put the space around messages into the rows.
+
+`examples/chat/src/transcript.tsx` is this in a whole app.
 
 ## Layout events
 

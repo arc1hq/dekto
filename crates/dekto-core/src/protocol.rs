@@ -1410,8 +1410,7 @@ pub struct ListConfig {
     pub extent: ListExtent,
     /// Window extension on either side; absent means one viewport length.
     pub overscan: Option<crate::Overscan>,
-    /// Keep the list at its end while its content or viewport changes (CTL-1); stored
-    /// without effect until the native half lands (ctl-7).
+    /// Keep the list at its end while its content or viewport changes (CTL-1).
     pub stick_to_end: bool,
 }
 

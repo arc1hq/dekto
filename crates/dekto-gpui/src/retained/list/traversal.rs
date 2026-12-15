@@ -8,6 +8,7 @@ use super::{along, bound_row, list_row_of, main_axis};
 use crate::retained::Renderer;
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::scroll::LogicalAxes;
+use crate::retained::scroll_motion::Mover;
 use dekto_core::{NodeId, NodeRef, Tree};
 
 /// The adjacent logical row a traversal must wait on when it moves from mounted
@@ -170,9 +171,7 @@ impl Renderer {
         if let Some(scroll) = self.nodes.get_mut(slot).scroll.as_deref_mut() {
             let before = scroll.logical_offset();
             scroll.place_logical(along(geometry.axis, desired));
-            if scroll.logical_offset() != before {
-                self.animation.indicator_scrolled(traversal.list);
-            }
+            self.scrolled(slot, before, Mover::Native);
         }
     }
 

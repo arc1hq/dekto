@@ -8,7 +8,7 @@ use dekto_core::{
     SelectionHighlight, SelectionMode, ViewPatch,
 };
 
-pub(super) fn watch(node: u64, declares: bool) -> Op {
+pub(in crate::tests) fn watch(node: u64, declares: bool) -> Op {
     patch(
         node,
         PropsPatch {
@@ -258,12 +258,12 @@ fn an_answer_that_a_retirement_may_have_dropped_is_posted_again(app: &mut TestAp
     });
     assert_answers(&mut window, &[false]);
 
-    // An ordinary list retires nothing. What JS was told still stands, so it hears nothing
-    // while that is true, and hears at once when it is not.
+    // An ordinary list retires nothing. Its one row fits, so it is at its end, and the View
+    // that comes back is not.
     window.commit(vec![turn(Some(false))]).unwrap();
     window.commit(vec![turn(None)]).unwrap();
     assert_eq!(*retired.borrow(), []);
-    assert_answers(&mut window, &[]);
+    assert_answers(&mut window, &[true, false]);
     window.commit(vec![turn(Some(false))]).unwrap();
     window
         .commit(vec![turn(None), to_end(VIEW, false)])

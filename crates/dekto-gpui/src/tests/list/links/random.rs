@@ -174,7 +174,7 @@ impl Scene {
             Use::Scroller,
         ];
         let used = pick(random, &used);
-        let measured = random.below(3) == 0;
+        let (measured, sticks) = (random.below(3) == 0, random.below(2) == 0);
         self.contents.insert(node, Content::View(used));
         if used == Use::Windowed {
             self.rows.entry(node).or_insert((0, 0));
@@ -183,6 +183,7 @@ impl Scene {
         }
         let mut config = windowed(measured);
         config.windowed = used == Use::Windowed;
+        config.stick_to_end = sticks;
         self.ops.push(keep(
             node,
             match used {
@@ -456,6 +457,8 @@ fn run(seed: u64) {
         if step % 8 == 7 {
             main.commit(scene.rewind()).expect("accepted");
             let mut fresh = TestWindow::committed(scene.mount()).expect("accepted");
+            // A list that stays at its end opens there.
+            fresh.commit(scene.rewind()).expect("accepted");
             let expected = drawn(&mut fresh, &scene.tree);
             let drawn = drawn(&mut main, &scene.tree);
             for (window, expected) in drawn.iter().zip(&expected) {

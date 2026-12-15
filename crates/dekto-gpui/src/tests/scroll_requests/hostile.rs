@@ -70,6 +70,26 @@ impl Scrolling {
 
 const ROWS_LIST: u64 = 65_601;
 
+fn rows_extent() -> ListExtent {
+    ListExtent::Fixed(ItemExtent::new(50.0).unwrap())
+}
+
+/// Declares list `node` again, with or without `stick_to_end`.
+fn list_declaration(node: u64, stick_to_end: bool, extent: ListExtent) -> Op {
+    let config = ListConfig {
+        extent,
+        stick_to_end,
+        ..list()
+    };
+    patch(
+        node,
+        PropsPatch {
+            list: Some(Box::new(Patch::Set(config))),
+            ..PropsPatch::default()
+        },
+    )
+}
+
 impl Scene {
     pub(in crate::tests) fn new() -> (Self, Vec<Op>) {
         const OUTER: u64 = 65_600;
@@ -77,7 +97,7 @@ impl Scene {
         const FIRST_ROW: u64 = 65_610;
         const ROWS: u64 = 30;
         let config = ListConfig {
-            extent: ListExtent::Fixed(ItemExtent::new(50.0).unwrap()),
+            extent: rows_extent(),
             ..list()
         };
         let mut ops = vec![
@@ -142,12 +162,20 @@ impl Scene {
                         ops.push(remove(parent, node));
                     }
                 }
-                9 => ops.push(self.toggle_list(chosen)),
+                9 => ops.push(self.toggle_list(random, chosen)),
                 10 => ops.push(focus(node, random.below(4) != 0)),
                 _ => {
                     // Core takes both on a list and on a View of no or two axes.
-                    let (view, _) = self.views[chosen];
+                    let (view, scrolling) = self.views[chosen];
                     ops.push(super::stick::stick(view, random.below(4) != 0));
+                    if scrolling == Scrolling::List {
+                        ops.push(list_declaration(view, random.below(4) != 0, list().extent));
+                    }
+                    ops.push(list_declaration(
+                        ROWS_LIST,
+                        random.below(2) == 0,
+                        rows_extent(),
+                    ));
                     ops.push(super::at_end::watch(view, random.below(4) != 0));
                 }
             }
@@ -189,14 +217,18 @@ impl Scene {
     }
 
     /// Turns a View into a list with its child as the only row, or back.
-    fn toggle_list(&mut self, chosen: usize) -> Op {
+    fn toggle_list(&mut self, random: &mut Random, chosen: usize) -> Op {
         let (node, scrolling) = &mut self.views[chosen];
         let (config, axis) = if *scrolling == Scrolling::List {
             *scrolling = Scrolling::Along(Scroll::Vertical);
             (Patch::Reset, Patch::Set(Scroll::Vertical))
         } else {
             *scrolling = Scrolling::List;
-            (Patch::Set(list()), Patch::Reset)
+            let config = ListConfig {
+                stick_to_end: random.below(2) == 0,
+                ..list()
+            };
+            (Patch::Set(config), Patch::Reset)
         };
         patch(
             *node,

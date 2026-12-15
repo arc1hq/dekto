@@ -161,6 +161,8 @@ pub(super) struct WindowKey {
     pub(super) measurable: bool,
     pub(super) focus_row: Option<NodeId>,
     pub(super) metadata_identity: usize,
+    /// Whether the rows are ranked from the end upwards (`Renderer::keeps_end`).
+    pub(super) keeps_end: bool,
     pub(super) sticky_phase: bool,
     pub(super) sticky_marker: Option<(super::list_logical::LogicalRow, u64)>,
 }

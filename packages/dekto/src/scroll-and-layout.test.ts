@@ -508,6 +508,74 @@ describe("onLayout", () => {
   });
 });
 
+describe("a List that stays at its end", () => {
+  const LISTS = ["List", "SectionList"] as const;
+  const build =
+    (kind: (typeof LISTS)[number], props: object): Build =>
+    (h, { List, SectionList, View }) => {
+      const common = {
+        estimatedItemExtent: 20,
+        keyExtractor: String,
+        renderItem: () => h(View, {}),
+        ...props,
+      };
+      return kind === "List"
+        ? h(List<string>, { data: ["a", "b"], ...common })
+        : h(SectionList<string>, {
+            sections: [{ key: "only", data: ["a", "b"] }],
+            ...common,
+          });
+    };
+
+  test.each(LISTS)("%s declares both props, and each change of one", (kind) => {
+    const { batches, show } = start(
+      build(kind, { stickToEnd: true, onAtEndChange: () => {} }),
+    );
+    const declared = [...createdProps(batches[0])].flatMap(([node, props]) =>
+      props.list ? [{ node, props }] : [],
+    );
+    expect(declared).toHaveLength(1);
+    const { node, props } = declared[0] ?? { node: 0, props: {} };
+    expect(props).toMatchObject({
+      list: { stick_to_end: true },
+      at_end_change: true,
+    });
+    // The list's own declaration says it, and not a ScrollView's prop on its host.
+    expect(props).not.toHaveProperty("stick_to_end");
+    const [[without] = []] = show(
+      build(kind, { stickToEnd: false, onAtEndChange: () => {} }),
+    );
+    expect(without).toMatchObject({ op: "patch", id: node });
+    expect(JSON.stringify(without)).not.toContain("stick_to_end");
+    expect(show(build(kind, {}))).toEqual([
+      [{ op: "patch", id: node, props: { at_end_change: { set: false } } }],
+    ]);
+    const [[again] = []] = show(build(kind, { stickToEnd: true }));
+    expect(again).toMatchObject({
+      op: "patch",
+      id: node,
+      props: { list: { set: { stick_to_end: true } } },
+    });
+  });
+
+  test("onAtEndChange gets each answer, and a changed callback sends nothing", () => {
+    const calls: unknown[] = [];
+    const named = (name: string) =>
+      build("List", {
+        onAtEndChange: (value: boolean) => calls.push([name, value]),
+      });
+    const { show, find, event } = start(named("first"));
+    const id = find({ at_end_change: true });
+    event(atEnd(id, false));
+    expect(show(named("second"))).toEqual([]);
+    event(atEnd(id, true));
+    expect(calls).toEqual([
+      ["first", false],
+      ["second", true],
+    ]);
+  });
+});
+
 describe("a ScrollView that stays at its end", () => {
   const build =
     (props: object): Build =>

@@ -130,6 +130,13 @@ interface ListCommonProps<T>
   horizontal?: boolean;
   /** Extra layout distance on either side, in points; defaults to one viewport. */
   overscan?: number;
+  /**
+   * Keeps the list at its end, as a ScrollView's `stickToEnd` does. It opens there, unless
+   * `initialScrollIndex` names a row, and in windowed mode mounts its last rows first.
+   */
+  stickToEnd?: boolean;
+  /** As a ScrollView's `onAtEndChange`: once per crossing, with or without `stickToEnd`. */
+  onAtEndChange?: (atEnd: boolean) => void;
   /** Accessible name of the native list container. */
   accessibilityLabel?: string;
   /** Style of the native list container. */
@@ -457,6 +464,7 @@ function renderList<T>(
   if (props.rowMetadata?.length) list.row_metadata = props.rowMetadata;
   if (props.overscan !== undefined) list.overscan = props.overscan;
   if (props.outline) list.outline = true;
+  if (props.stickToEnd) list.stick_to_end = true;
   // The React keys of this render's mounted rows. A repeated key makes React keep or
   // drop the wrong children, so native's children and mounted runs disagree and
   // native refuses the batch. Development refuses a repeat; production makes it
@@ -510,6 +518,7 @@ function renderList<T>(
     {
       list,
       scrollMailbox,
+      onAtEndChange: props.onAtEndChange,
       ...(props.onReorder
         ? {
             onReorder: (event: {
@@ -980,11 +989,16 @@ function WindowedList<T>(
   // Only this initial reservoir (first mount, or data arriving into an empty list)
   // may exceed MAX_REQUEST_ROWS, as the app asked. After that, mapWindow never lets an
   // edit grow the window past the larger of its current length and that cap.
-  const initialWindow = (count: number): ListWindow => ({
-    start: count === 0 ? 0 : (props.initialScrollIndex ?? 0),
-    end: Math.min(count, (props.initialScrollIndex ?? 0) + initialNumToRender),
-    focus: null,
-  });
+  const initialWindow = (count: number): ListWindow => {
+    const first =
+      props.initialScrollIndex ??
+      (props.stickToEnd ? Math.max(0, count - initialNumToRender) : 0);
+    return {
+      start: count === 0 ? 0 : first,
+      end: Math.min(count, first + initialNumToRender),
+      focus: null,
+    };
+  };
   const [requested, setRequested] = useState(() => ({
     revision: 0,
     window: initialWindow(props.source.count),
@@ -1011,6 +1025,7 @@ function WindowedList<T>(
             previous: previous.source.count,
             next: props.source.count,
             outline: props.outline === true,
+            atEnd: props.stickToEnd ? initialNumToRender : undefined,
           });
   const revision = (previous?.revision ?? 0) + (splices.length > 0 ? 1 : 0);
   const selection = useListSelection(props, true, revision, splices);

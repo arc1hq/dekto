@@ -107,16 +107,12 @@ type FieldChanges<Declaration> = {
 
 /**
  * One variant per field of a compound declaration: `prop` goes from `wrap(base)` to
- * `wrap(change)`. tsc demands a change for every field the declaration type has, but the
- * `Unsent` ones, which no host prop declares yet.
+ * `wrap(change)`. tsc demands a change for every field the declaration type has.
  */
-function eachField<
-  Declaration,
-  Unsent extends KeysOfUnion<Declaration> = never,
->(
+function eachField<Declaration>(
   prop: string,
   base: Declaration,
-  changes: Omit<FieldChanges<Declaration>, Unsent>,
+  changes: FieldChanges<Declaration>,
   wrap: (declaration: Declaration) => unknown = (declaration) => declaration,
 ): Variant[] {
   return Object.values<Declaration>(changes).map((change) => ({
@@ -513,14 +509,14 @@ export const CASES: {
       declared: { list: LIST },
       sends: "patch",
       variants: [
-        // No host prop declares a list's `stick_to_end` yet (CTL-1).
-        ...eachField<ListConfig, "stick_to_end">("list", LIST, {
+        ...eachField<ListConfig>("list", LIST, {
           axis: { ...LIST, axis: "horizontal" },
           item_extent: { ...LIST, item_extent: 30 },
           estimated_item_extent: ESTIMATED,
           windowed: { ...LIST, windowed: true },
           reorder: { ...LIST, reorder: true },
           outline: { ...LIST, outline: true },
+          stick_to_end: { ...LIST, stick_to_end: true },
           selection: {
             axis: "vertical",
             item_extent: 20,

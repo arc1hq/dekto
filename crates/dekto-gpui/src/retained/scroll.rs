@@ -123,14 +123,6 @@ pub(super) struct MainScroll {
     pub(super) max: f32,
 }
 
-impl MainScroll {
-    /// Whether the container is at its end: the one test behind `stick_to_end` and
-    /// `at_end_change`. Content that does not overflow is at its end.
-    pub(super) fn at_end(self) -> bool {
-        self.max - self.offset <= END_TOLERANCE
-    }
-}
-
 /// How far from its end a container still counts as there, in logical points.
 const END_TOLERANCE: f32 = 1.0;
 
@@ -241,6 +233,41 @@ impl ScrollState {
             offset,
             max,
         })
+    }
+
+    /// Whether the container is at the end of the one axis it scrolls: the one test behind
+    /// `stick_to_end` and `at_end_change`, for a `ScrollView` and a list alike. Content that
+    /// does not overflow is at its end. `None` for a container of two axes.
+    pub(super) fn at_end(&self) -> Option<bool> {
+        match *self {
+            Self::Ordinary(_) => {
+                let MainScroll { offset, max, .. } = self.main()?;
+                Some(max - offset <= END_TOLERANCE)
+            }
+            Self::List { axes, offset, max } => {
+                let beyond = match axes {
+                    Scroll::Vertical => max.y - offset.y,
+                    Scroll::Horizontal => max.x - offset.x,
+                    Scroll::None | Scroll::Both => return None,
+                };
+                Some(beyond <= f64::from(END_TOLERANCE))
+            }
+        }
+    }
+
+    /// Moves the container to the end of the one axis it scrolls, and returns whether it
+    /// was not exactly there. Not input: it leaves no wheel remainder.
+    pub(super) fn place_end(&mut self) -> bool {
+        let before = self.logical_offset();
+        match self {
+            Self::Ordinary(state) => {
+                let end = state.max;
+                state.place(end);
+            }
+            // Along the other axis the maximum is zero.
+            Self::List { offset, max, .. } => *offset = *max,
+        }
+        self.logical_offset() != before
     }
 
     /// Moves a container that has a `main` position to the nearest offset it can reach.

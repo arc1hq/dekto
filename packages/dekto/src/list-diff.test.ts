@@ -526,6 +526,55 @@ test("a refilled window keeps at most the request cap and the pins mapWindow giv
   });
 });
 
+test("the window of a list that stays at its end goes along with that", () => {
+  const atEnd = (previous: number, next: number) => ({
+    ...flat(previous, next),
+    atEnd: 10,
+  });
+  const window = { start: 80, end: 100, focus: 3, drag: 4 };
+  const appended = (insert: number) => [{ at: 100, remove: 0, insert }];
+  // Appended rows join the rows it holds, up to ten; then the first of those go.
+  expect(mapFilledWindow(window, appended(1), atEnd(100, 101))).toEqual({
+    ...window,
+    end: 101,
+  });
+  expect(mapFilledWindow(window, appended(10), atEnd(100, 110))).toEqual({
+    ...window,
+    end: 110,
+  });
+  expect(mapFilledWindow(window, appended(400), atEnd(100, 500))).toEqual({
+    ...window,
+    start: 470,
+    end: 500,
+  });
+  // Rows above it move it, and its length comes back when its last rows go.
+  expect(
+    mapFilledWindow(window, [{ at: 0, remove: 0, insert: 5 }], atEnd(100, 105)),
+  ).toEqual({ start: 85, end: 105, focus: 8, drag: 9 });
+  expect(
+    mapFilledWindow(window, [{ at: 95, remove: 5, insert: 0 }], atEnd(100, 95)),
+  ).toEqual({ ...window, start: 75, end: 95 });
+  expect(
+    mapFilledWindow(window, [{ at: 8, remove: 92, insert: 0 }], atEnd(100, 8)),
+  ).toEqual({ ...window, start: 0, end: 8 });
+  // It grows to the cap of one request and no further; an app may have asked for more.
+  const long = { start: 0, end: 600, focus: null };
+  expect(
+    mapFilledWindow(
+      { ...long, start: 90 },
+      [{ at: 600, remove: 0, insert: 5 }],
+      atEnd(600, 605),
+    ),
+  ).toEqual({ ...long, start: 93, end: 605 });
+  expect(
+    mapFilledWindow(long, [{ at: 600, remove: 0, insert: 5 }], atEnd(600, 605)),
+  ).toEqual({ ...long, start: 5, end: 605 });
+  expect(mapFilledWindow(long, [], atEnd(600, 600))).toEqual(long);
+  // Away from its end it is like any other.
+  const above = { start: 40, end: 60, focus: null };
+  expect(mapFilledWindow(above, appended(5), atEnd(100, 105))).toEqual(above);
+});
+
 test("mapFilledWindow is mapWindow unless that loses rows, and is bounded and in range", () => {
   // A deterministic LCG; each case is a random valid edit of a random window.
   let seed = 7;

@@ -315,6 +315,11 @@ export interface WindowCounts {
   readonly next: number;
   /** Native restores an outline's removed anchor to the surviving row before it. */
   readonly outline: boolean;
+  /**
+   * Set for a list that stays at its end: how many rows more than it holds its window
+   * may grow by when it ended at the old last row and the edit puts rows after it.
+   */
+  readonly atEnd?: number | undefined;
 }
 
 /**
@@ -326,6 +331,12 @@ export interface WindowCounts {
  * rows native shows next instead of leaving placeholders for a later request.
  * A window starting at row 0 stays there, as an unscrolled native list does. Pins
  * map as in `mapWindow`. Runs in O(splices), visiting no rows.
+ *
+ * With `counts.atEnd`, a window that held the last row ends at the new last row, so
+ * an appended row is mounted by the commit that brings it. It keeps the rows it held
+ * unless more than `atEnd` rows came at once; then its first rows go. That is right
+ * for a list that is following its end. One whose reader is a little above it shows
+ * placeholders until native asks again, as JS cannot tell the two apart.
  */
 export function mapFilledWindow(
   window: ListWindow,
@@ -338,8 +349,21 @@ export function mapFilledWindow(
     MAX_REQUEST_ROWS,
     counts.next,
   );
-  if (splices.length === 0 || mapped.end - mapped.start >= length)
-    return mapped;
+  if (splices.length === 0) return mapped;
+  if (counts.atEnd !== undefined && window.end === counts.previous) {
+    const held = window.end - window.start;
+    const most = Math.max(
+      held,
+      Math.min(held + counts.atEnd, MAX_REQUEST_ROWS),
+    );
+    const start = Math.min(mapped.start, counts.next - length);
+    return {
+      ...mapped,
+      start: Math.max(0, start, counts.next - most),
+      end: counts.next,
+    };
+  }
+  if (mapped.end - mapped.start >= length) return mapped;
   const top = window.start === 0 ? 0 : restoreTop(window, splices, counts);
   const start = Math.min(Math.max(0, top), counts.next - length);
   return { ...mapped, start, end: start + length };

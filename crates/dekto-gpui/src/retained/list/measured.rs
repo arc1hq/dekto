@@ -47,8 +47,8 @@ pub(super) enum Computed {
 }
 
 /// What a measured pass keeps on screen while its measurements change row extents,
-/// in this order: the end when a held `end` scroll keeps it, a held row at its screen
-/// position at the start of the pass, offset 0, or the leading row `position`
+/// in this order: the end when the list keeps that (`Renderer::keeps_end`), a held row at
+/// its screen position at the start of the pass, offset 0, or the leading row `position`
 /// captured before the pass with its `old_extent`. One rule for both correction
 /// sites: per accepted row in mounted lists, once per pass over windowed logical
 /// rows.
@@ -136,7 +136,7 @@ impl Renderer {
         self.constrain_list(tree, id, geometry, window);
         // A settling programmatic scroll, or else a reveal, pending or settling,
         // overrides the leading-row anchor: corrections keep its row at the screen
-        // position this pass starts with. An end request keeps the end instead.
+        // position this pass starts with. A list that keeps its end does that instead.
         let scroll_hold = self.focus.scroll_holds.get(&id).copied();
         let held = match scroll_hold {
             Some(crate::retained::focus::ScrollHold::Index(target)) => {
@@ -165,7 +165,7 @@ impl Renderer {
                 )
             }),
         };
-        let keeps_end = scroll_hold == Some(crate::retained::focus::ScrollHold::End);
+        let keeps_end = self.keeps_end(id);
         let index = self.list_indices.get_mut(id);
         if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
@@ -389,6 +389,7 @@ impl Renderer {
             geometry,
             offset,
             self.measurement_destination(tree, id, None),
+            self.keeps_end(id),
             self.list_indices
                 .find(id)
                 .and_then(RowIndex::sticky_placement),
@@ -412,7 +413,10 @@ impl Renderer {
         candidates
     }
 
-    /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work.
+    /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work. It
+    /// starts at the leading row, or at the last one of a list that keeps its end, whose
+    /// rows grow upwards: there a leading row that takes more than its estimate only leaves
+    /// the viewport, and measuring it first would spend the frame's budget on such rows.
     /// Each row costs one metrics query when its cursor reaches it, so an order of k
     /// rows makes O(k) index queries; a full admission is ranked by `admitted_order`.
     pub(super) fn measured_candidates(
@@ -455,7 +459,19 @@ impl Renderer {
         let mut candidates = Vec::new();
         let mut selected = NodeSet::default();
         let focus_row = self.measurement_destination(tree, id, None);
-        let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
+        let keeps_end = self.keeps_end(id);
+        let anchor = if keeps_end {
+            index.select(bounds.end - 1).and_then(|last| {
+                let positive = index.row_info(last).is_some_and(|(_, extent)| extent > 0.0);
+                if positive {
+                    Some(last)
+                } else {
+                    index.positive_neighbor(last, false)
+                }
+            })
+        } else {
+            index.seek(offset, geometry.gap, f64::from(geometry.start))
+        };
         let center = anchor.or_else(|| index.select(bounds.start));
         if let Some(admitted) = self
             .lists
@@ -473,6 +489,7 @@ impl Renderer {
                     offset,
                     focus_row,
                     anchor,
+                    keeps_end,
                 },
             );
         }
@@ -613,6 +630,7 @@ impl Renderer {
                     geometry,
                     offset,
                     self.measurement_destination(tree, id, Some(state)),
+                    self.keeps_end(id),
                     index
                         .sticky_placement()
                         .and_then(|placement| placement.node),
@@ -760,6 +778,8 @@ struct AdmittedWindow {
     offset: f64,
     focus_row: Option<NodeId>,
     anchor: Option<NodeId>,
+    /// Whether rows equally near come from the end upwards.
+    keeps_end: bool,
 }
 
 /// The candidate order of a list whose admission is full: its admitted rows that are
@@ -799,7 +819,14 @@ fn admitted_order(
         left.priority
             .cmp(&right.priority)
             .then_with(|| left.distance.total_cmp(&right.distance))
-            .then_with(|| left.rank.cmp(&right.rank))
+            .then_with(|| {
+                let downwards = left.rank.cmp(&right.rank);
+                if window.keeps_end {
+                    downwards.reverse()
+                } else {
+                    downwards
+                }
+            })
     });
     keyed
         .into_iter()
@@ -891,8 +918,9 @@ pub(super) fn outside_viewport(start: f64, extent: f64, offset: f64, viewport: f
 }
 
 /// The layout phase of a candidate before the sticky pin phase is inserted
-/// (`prioritize_pin`): 0 for the focus destination, 1 for the leading anchor row, 2
-/// inside the viewport, 3 in overscan. Both candidate orders rank by it.
+/// (`prioritize_pin`): 0 for the focus destination, 1 for the anchor row, which is the
+/// leading one or the last one of a list that keeps its end, 2 inside the viewport, 3 in
+/// overscan. Both candidate orders rank by it.
 #[inline]
 pub(super) fn phase_priority(focus: bool, anchor: bool, distance: f64) -> u8 {
     if focus {

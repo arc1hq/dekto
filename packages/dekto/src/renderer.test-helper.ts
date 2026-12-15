@@ -109,7 +109,12 @@ export type RendererApi = {
   selectable(value?: boolean): void;
   windowList(
     values: (string | { id: string; label: string })[],
-    options?: { windowed?: boolean; initialNumToRender?: number },
+    options?: {
+      windowed?: boolean;
+      initialNumToRender?: number;
+      initialScrollIndex?: number;
+      stickToEnd?: boolean;
+    },
   ): void;
   sessionList(
     values: string[],

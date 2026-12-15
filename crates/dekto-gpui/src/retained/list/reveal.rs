@@ -5,6 +5,7 @@ use super::sticky::ListReveal;
 use super::{along, list_row_of, list_scroll, list_scroll_mut, main_axis};
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::nodes::Slot;
+use crate::retained::scroll_motion::Mover;
 use crate::retained::{Renderer, live, props};
 use dekto_core::{NodeId, Tree};
 
@@ -72,10 +73,16 @@ impl Renderer {
             ListReveal::Offset(desired) => desired,
             ListReveal::Pinned { .. } => current,
         };
+        self.move_list(slot, geometry, current - desired);
+    }
+
+    /// Takes list `slot` `delta` logical points towards its start (a negative one towards
+    /// its end), or as far as it goes, for a reveal or a key (`scrolled`).
+    fn move_list(&mut self, slot: Slot, geometry: ListGeometry, delta: f64) {
         let scroll = list_scroll_mut(&mut self.nodes, slot);
-        if scroll.consume(&mut along(geometry.axis, current - desired)) {
-            self.animation.indicator_scrolled(id);
-        }
+        let before = scroll.logical_offset();
+        scroll.consume(&mut along(geometry.axis, delta));
+        self.scrolled(slot, before, Mover::Native);
     }
 
     /// Main-axis reveal of `list` for a span at `start` with `length` inside its
@@ -138,11 +145,7 @@ impl Renderer {
                 ListReveal::Offset(desired) => desired,
                 ListReveal::Pinned { .. } => current,
             };
-        if list_scroll_mut(&mut self.nodes, slot)
-            .consume(&mut along(geometry.axis, current - desired))
-        {
-            self.animation.indicator_scrolled(list);
-        }
+        self.move_list(slot, geometry, current - desired);
         self.focus.reveal = Some(list);
         self.a11y_dirty = true;
     }
@@ -166,11 +169,7 @@ impl Renderer {
             "pagedown" => current + f64::from(geometry.viewport),
             _ => return,
         };
-        if list_scroll_mut(&mut self.nodes, slot)
-            .consume(&mut along(geometry.axis, current - desired))
-        {
-            self.animation.indicator_scrolled(list);
-        }
+        self.move_list(slot, geometry, current - desired);
         self.a11y_dirty = true;
     }
 
@@ -204,11 +203,7 @@ impl Renderer {
             ListReveal::Offset(desired) => desired,
             ListReveal::Pinned { .. } => current,
         };
-        let scroll = list_scroll_mut(&mut self.nodes, slot);
-        let mut delta = along(geometry.axis, current - desired);
-        if scroll.consume(&mut delta) {
-            self.animation.indicator_scrolled(list);
-        }
+        self.move_list(slot, geometry, current - desired);
         // The arithmetic row has no core path; the list supplies the path through
         // outer scroll ancestors without changing keyboard focus.
         self.focus.reveal = Some(list);

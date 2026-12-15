@@ -190,6 +190,7 @@ impl Renderer {
                 geometry,
                 offset,
                 self.focus.reveal,
+                self.keeps_end(id),
                 self.list_indices
                     .find(id)
                     .and_then(RowIndex::sticky_placement),
@@ -256,6 +257,7 @@ impl Renderer {
 
 /// The inputs outside the index of list `id`'s candidate order at `offset`, with
 /// `reveal` the pending focus reveal target.
+#[expect(clippy::too_many_arguments, reason = "each is one input of the key")]
 pub(super) fn window_key(
     sticky_phase: bool,
     tree: &Tree,
@@ -263,6 +265,7 @@ pub(super) fn window_key(
     geometry: ListGeometry,
     offset: f64,
     reveal: Option<NodeId>,
+    keeps_end: bool,
     sticky: Option<crate::retained::list_sticky::StickyPlacement>,
 ) -> WindowKey {
     WindowKey {
@@ -274,6 +277,7 @@ pub(super) fn window_key(
         overscan: geometry.overscan.to_bits(),
         measurable: list_cross(geometry) > 0.0,
         focus_row: list_row_of(tree, id, reveal),
+        keeps_end,
         sticky_marker: sticky.map(|placement| {
             (
                 placement.row,

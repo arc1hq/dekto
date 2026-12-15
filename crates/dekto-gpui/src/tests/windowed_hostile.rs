@@ -8,7 +8,7 @@ use dekto_core::{Patch, PropsPatch};
 const LIST: u64 = 65_536;
 const ROW: u64 = 65_537;
 
-fn config(windowed: bool) -> Result<ListConfig, dekto_core::ValueError> {
+fn config(windowed: bool, stick_to_end: bool) -> Result<ListConfig, dekto_core::ValueError> {
     Ok(ListConfig {
         outline: false,
         reorder: false,
@@ -18,15 +18,15 @@ fn config(windowed: bool) -> Result<ListConfig, dekto_core::ValueError> {
         extent: ListExtent::Fixed(ItemExtent::new(10.0)?),
         overscan: None,
         windowed,
-        stick_to_end: false,
+        stick_to_end,
     })
 }
 
-fn mode(windowed: bool) -> Result<Op, dekto_core::ValueError> {
+fn mode(windowed: bool, sticks: bool) -> Result<Op, dekto_core::ValueError> {
     Ok(Op::Patch {
         id: id(LIST),
         props: PropsPatch {
-            list: Some(Box::new(Patch::Set(config(windowed)?))),
+            list: Some(Box::new(Patch::Set(config(windowed, sticks)?))),
             ..Default::default()
         },
     })
@@ -56,7 +56,9 @@ fn declaration(
 
 #[::core::prelude::v1::test]
 fn hostile_reset_batches_rebuild_from_the_final_declaration() -> TestResult {
-    for declaration_before_reset in [false, true] {
+    for (declaration_before_reset, sticks) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
         let mut app = TestAppContext::single();
         let (entity, cx) =
             app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
@@ -67,7 +69,7 @@ fn hostile_reset_batches_rebuild_from_the_final_declaration() -> TestResult {
                 view(
                     LIST,
                     Props {
-                        list: Some(Box::new(config(true)?)),
+                        list: Some(Box::new(config(true, sticks)?)),
                         style: Style {
                             width: Some(points(200.0)),
                             height: Some(points(100.0)),
@@ -83,25 +85,36 @@ fn hostile_reset_batches_rebuild_from_the_final_declaration() -> TestResult {
                 declaration(1000, 1, 0, 1000)?,
             ],
         )?;
-        assert!(painted(cx, &entity, id(ROW)).is_some());
+        // JS mounted the first row, which is not in view of a list that opens at its end.
+        assert_eq!(painted(cx, &entity, id(ROW)).is_none(), sticks);
         wheel(cx, 200.0);
         let ops = if declaration_before_reset {
             vec![
                 declaration(1005, 2, 0, 5)?,
-                mode(false)?,
-                mode(true)?,
+                mode(false, sticks)?,
+                mode(true, sticks)?,
                 Op::Remove {
                     parent: id(LIST),
                     child: id(ROW),
                 },
             ]
         } else {
-            vec![mode(false)?, mode(true)?, declaration(17, 1, 6, 17)?]
+            vec![
+                mode(false, sticks)?,
+                mode(true, sticks)?,
+                declaration(17, 1, 6, 17)?,
+            ]
         };
         // Production apply plus a headless frame must not use stale row keys/counts.
         commit(cx, &entity, ops)?;
         let offset = cx.update(|_, cx| entity.read(cx).renderer.scroll_offset(id(LIST)));
-        assert_eq!(offset.map(|offset| offset.y), Some(px(0.0)));
+        // One that was let go of follows its end again, as a new list does.
+        let start = if sticks && !declaration_before_reset {
+            70.0
+        } else {
+            0.0
+        };
+        assert_eq!(offset.map(|offset| offset.y), Some(px(start)));
         if declaration_before_reset {
             assert!(painted(cx, &entity, id(ROW)).is_none());
         } else {
@@ -109,7 +122,7 @@ fn hostile_reset_batches_rebuild_from_the_final_declaration() -> TestResult {
                 painted(cx, &entity, id(ROW))
                     .ok_or("new row not painted")?
                     .top(),
-                px(60.0)
+                px(60.0 - start)
             );
         }
         wheel(cx, 10_000.0);
@@ -149,7 +162,7 @@ mod pinned_ranges {
 
     fn window(sectioned: bool, focus: bool) -> Result<Headless, Box<dyn Error>> {
         let mut window = Headless::new()?;
-        let mut declaration = config(true)?;
+        let mut declaration = config(true, false)?;
         declaration.overscan = Some(dekto_core::Overscan::new(0.0)?);
         if sectioned {
             declaration.row_metadata = ListMetadata::new(&[

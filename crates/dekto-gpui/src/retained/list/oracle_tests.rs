@@ -9,6 +9,26 @@ use crate::retained::Renderer;
 use gpui::Window;
 use std::collections::HashSet;
 
+/// The last row before position `end` that has an extent.
+fn last_positive_reference(index: &RowIndex, end: usize) -> Option<NodeId> {
+    let last = index.select(end - 1)?;
+    if index.row_info(last).is_some_and(|(_, extent)| extent > 0.0) {
+        return Some(last);
+    }
+    index.positive_neighbor(last, false)
+}
+
+/// The order of two rows equally near the viewport: from the start, or from the end.
+fn rank_order_reference(
+    index: &RowIndex,
+    left: NodeId,
+    right: NodeId,
+    from_end: bool,
+) -> std::cmp::Ordering {
+    let order = index.rank(left).cmp(&index.rank(right));
+    if from_end { order.reverse() } else { order }
+}
+
 impl Renderer {
     /// `measured_candidates` as first written, querying the index for both cursors
     /// on every step and for both rows on every comparison; test builds check every
@@ -28,7 +48,12 @@ impl Renderer {
         let mut candidates = Vec::new();
         let mut selected = HashSet::new();
         let focus_row = self.measurement_destination(tree, id, None);
-        let anchor = index.seek(offset, geometry.gap, f64::from(geometry.start));
+        let keeps_end = self.keeps_end(id);
+        let anchor = if keeps_end {
+            last_positive_reference(index, bounds.end)
+        } else {
+            index.seek(offset, geometry.gap, f64::from(geometry.start))
+        };
         let center = anchor.or_else(|| index.select(bounds.start));
         let mut append = |row, priority| {
             if bounds.contains(&index.rank(row)) && selected.insert(row) {
@@ -83,7 +108,7 @@ impl Renderer {
                 left_priority
                     .cmp(&right_priority)
                     .then_with(|| distance(left).total_cmp(&distance(right)))
-                    .then_with(|| index.rank(left).cmp(&index.rank(right)))
+                    .then_with(|| rank_order_reference(index, left, right, keeps_end))
             });
             return bounded;
         }

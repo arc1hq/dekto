@@ -248,6 +248,7 @@ impl Renderer {
                     geometry,
                     offset,
                     list_row_of(tree, id, self.focus.reveal),
+                    self.keeps_end(id),
                     index
                         .sticky_placement()
                         .and_then(|placement| placement.node),

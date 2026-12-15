@@ -169,7 +169,8 @@ pub struct ViewDeclarations {
     )]
     pub stick_to_end: bool,
     /// View-only interest in `at_end_change` events, independent of `stick_to_end`
-    /// (CTL-1). Stored without effect on a View that does not scroll exactly one axis.
+    /// (CTL-1). Stored without effect on a View that is no list and does not scroll
+    /// exactly one axis.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "std::ops::Not::not")

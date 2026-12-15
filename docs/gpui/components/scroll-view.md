@@ -3,17 +3,18 @@
 A View that scrolls one axis can be asked to move, to an offset or to its end
 (`scroll_list`), can stay at its end (`stick_to_end`), and can say when it leaves its end and
 when it is back (`at_end_change`). The decisions are in [CTL-1](../../decisions/CTL-1.md).
+A list carries out its requests itself ([list.md](list.md)). The other two mean the same for a
+list as for a View, and [Lists](#lists) says what is special about its end.
 All of it runs in Rust; JS takes no part after the commit.
 
 | Code                        | Does                                         | State, by node id          |
 | --------------------------- | -------------------------------------------- | -------------------------- |
 | `retained/scroll_motion.rs` | carries requests out, at once or over 250 ms | `Motions`                  |
-| `retained/stick_to_end.rs`  | keeps a View at its end                      | `Followers`                |
+| `retained/stick_to_end.rs`  | keeps a View or a list at its end            | `Followers`                |
 | `retained/at_end_change.rs` | tells JS                                     | `end_watchers`, `ToldEnds` |
 
 `retained::animation::Animations` owns a window's state. `ToldEnds`, what JS was told, belongs
-to the session (`SessionCore`). Lists carry out their own requests
-([list.md](list.md)) and store the other two without effect.
+to the session (`SessionCore`).
 
 ## From commit to frame
 
@@ -77,22 +78,23 @@ layout puts a View that follows at the end it has just measured. So content that
 drawn at its end in the frame that first draws it, the first frame included, and the same
 holds when a viewport changes or a hidden View shows again.
 
-"At its end" has one meaning here: at most 1 pt before it (`MainScroll::at_end`). Content
+"At its end" has one meaning here: at most 1 pt before it (`ScrollState::at_end`). Content
 that fits is at its end.
 
-| What happens                                                          | The flag afterwards                                       |
-| --------------------------------------------------------------------- | --------------------------------------------------------- |
-| The View is created, or another window takes it over                  | follows                                                   |
-| The person or a reveal moves it towards the start, by any amount      | does not follow                                           |
-| The person or a reveal moves it towards the end                       | follows if that leaves it at its end                      |
-| A request jumps, arrives, or finds the View there already             | follows if the View is at its end                         |
-| An animated request starts to travel                                  | follows if it asked for the end; nothing pulls on the way |
-| A wheel, drag or reveal ends a travel                                 | as for that movement                                      |
-| Its content or viewport changes                                       | stays as it was                                           |
-| The prop is added later                                               | follows if the last layout left the View at its end       |
-| The prop is removed                                                   | gone; the offset stays                                    |
-| The View scrolls both axes or none, or becomes a list, and comes back | judged again, as if the prop was added then               |
-| It turns from one axis to the other                                   | stays as it was                                           |
+| What happens                                                     | The flag afterwards                                       |
+| ---------------------------------------------------------------- | --------------------------------------------------------- |
+| The View is created, or another window takes it over             | follows                                                   |
+| The person or a reveal moves it towards the start, by any amount | does not follow                                           |
+| The person or a reveal moves it towards the end                  | follows if that leaves it at its end                      |
+| A request jumps, arrives, or finds the View there already        | follows if the View is at its end                         |
+| An animated request starts to travel                             | follows if it asked for the end; nothing pulls on the way |
+| A wheel, drag or reveal ends a travel                            | as for that movement                                      |
+| Its content or viewport changes                                  | stays as it was                                           |
+| The prop is added later                                          | follows if the last layout left the View at its end       |
+| The prop is removed                                              | gone; the offset stays                                    |
+| The View scrolls both axes or none, and comes back               | judged again, as if the prop was added then               |
+| The View becomes a list, or the reverse                          | follows if it declares the prop, like a new one           |
+| It turns from one axis to the other                              | stays as it was                                           |
 
 The direction matters because a slow trackpad moves less than a point per event. Judged by
 its place alone, a View would be pulled back on every frame and nobody could leave its end.
@@ -103,6 +105,27 @@ does so later shows no scroll indicator, since nobody scrolled.
 The flag is kept by node id and not in the row's derived state, so a View in a list row that
 is not mounted natively keeps it. If the prop is added to such a row, the first layout that
 places the View judges it.
+
+### Lists
+
+A list declares `stick_to_end` in its config and `at_end_change` on its View. The flag and its
+rules above hold for it, except that its requests never travel. Its end is harder to know,
+because it adds up rows that are only estimated or not mounted:
+
+- The offset is the end again after everything that moves it: a commit's row splices
+  (`place_windowed_offset`), every pass that measures rows, and the clamp after layout. So a
+  wrong estimate never shows.
+- While a list keeps its end (`Renderer::keeps_end`), it measures its last row first and then
+  upwards from it, in place of the leading row and downwards. From the top, estimates that are
+  far too small would spend the frame's 32 measurements on rows that then leave the viewport.
+- A windowed list that measures its rows repeats the pass while one measured something, within
+  the frame's 32 measurements, since rows that turn out short let others into view.
+- The range request that follows is for the rows at the end. Until JS answers, placeholders
+  stand there, and the list is at its end all the same.
+- A `scrollToIndex` decides by where it lands, and again in each pass while it settles, since
+  measured rows move its place. A settling `scrollToEnd` keeps the end without the prop.
+- JS mounts the last rows first (`initialWindow`), and while its window reaches the last row it
+  takes in rows that are added there, in the commit that adds them (`mapFilledWindow`).
 
 ## Telling JS about the end
 
@@ -132,9 +155,10 @@ something else interrupted. `Native` includes the reveal that a `focus` request 
 `Native` movement also decides whether the View follows its end; a request does so where it
 lands.
 
-Four things do not pass through it: a clamp into a new layout, the move of a View that
-follows its end, a request that finds its View already there, and the scrolling that lists
-and text areas do for themselves.
+Five things do not pass through it: a clamp into a new layout, the move of a View that
+follows its end, a request that finds its View already there, a list's requests
+(`place_list_scroll`, which settles the flag itself), and the scrolling that text areas do for
+themselves.
 
 ## Cost
 
@@ -155,7 +179,12 @@ A commit tests each changed node once for the two props. While any View declares
   at its end, it still does not, and a wheel that pushes on at the end moves nothing and
   changes nothing. Scrolling up and down again, or `scrollToEnd()`, makes it follow.
 - A View that does not follow has no scroll anchoring: content added above what it shows moves
-  that down.
+  that down. A list anchors its rows.
+- A focus reveal of a list row goes by the extent the list knows then. If the last row has not
+  been measured and its estimate is taller than the viewport, the reveal shows its start, so
+  the list does not follow, even if the row then turns out to be short and leaves it at its end.
+- A viewport with more than 512 rows in view (`MAX_ADMITTED_ROWS`) shows the last 512 of them
+  while it keeps its end.
 - A waiting request costs a lookup and its ancestor walk in every frame that something else
   draws.
 

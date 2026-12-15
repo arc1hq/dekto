@@ -160,6 +160,8 @@ impl Renderer {
             let id = self.nodes.get(slot).id;
             self.animation.indicator_scrolled(id);
         }
+        // As a View's request does (`landed`), whether or not it moved anything.
+        self.settle_following(slot, self.at_end(slot));
         moved
     }
 

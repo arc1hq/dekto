@@ -70,9 +70,21 @@ impl Renderer {
             self.verify_skipped_measurement(tree, slot, geometry, window, offset);
             return;
         }
-        self.measure_windowed_phase(tree, slot, geometry, window);
+        let mut geometry = geometry;
+        // A pass ranks its rows once, by the extents it starts with. Where those were far too
+        // long, rows that are in the viewport now were not ranked for it. A list that keeps
+        // its end asks again until it is filled, so that it opens there without placeholders.
+        // Every repeat follows a measurement, which the frame's row budget bounds.
+        while let Some(length) = self.measure_windowed_phase(tree, slot, geometry, window) {
+            if !self.keeps_end(id) {
+                break;
+            }
+            geometry.length = length;
+        }
     }
 
+    /// One pass of `layout_windowed_measured`. Returns the content length it leaves if it
+    /// measured a row.
     #[expect(clippy::too_many_lines, reason = "one ordered measurement transaction")]
     pub(super) fn measure_windowed_phase(
         &mut self,
@@ -80,7 +92,7 @@ impl Renderer {
         slot: Slot,
         geometry: ListGeometry,
         window: &Window,
-    ) {
+    ) -> Option<f64> {
         let id = self.nodes.get(slot).id;
         let axis = geometry.axis;
         let anchor_geometry = anchor::Geometry {
@@ -97,7 +109,7 @@ impl Renderer {
             .remove(&id)
             .unwrap_or_else(|| unreachable!("measured windowed list state"));
         // A settling programmatic scroll, mounted or not, or else a reveal, pending or
-        // settling, overrides the leading-row anchor. An end request keeps the end.
+        // settling, overrides the leading-row anchor. A list that keeps its end does that.
         let scroll_hold = self.focus.scroll_holds.get(&id).copied();
         let held = match scroll_hold {
             Some(crate::retained::focus::ScrollHold::Index(target)) => {
@@ -116,7 +128,7 @@ impl Renderer {
                 (logical, row_start(&state.rows, logical, geometry) - offset)
             }),
         };
-        let keeps_end = scroll_hold == Some(crate::retained::focus::ScrollHold::End);
+        let keeps_end = self.keeps_end(id);
         let index = self.list_indices.get_mut(id);
         if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
@@ -140,6 +152,7 @@ impl Renderer {
             geometry,
             offset,
             self.measurement_destination(tree, id, Some(&state)),
+            keeps_end,
             self.list_indices
                 .find(id)
                 .and_then(RowIndex::sticky_placement)
@@ -229,6 +242,7 @@ impl Renderer {
             window,
             MeasuredMode::Windowed,
         );
+        (!measured.is_empty()).then_some(length)
     }
 
     /// Brings the remembered extents of every windowed list on this surface under
@@ -280,23 +294,25 @@ pub(super) struct WindowedCandidate {
     pub(super) id: NodeId,
     pub(super) row: LogicalRow,
     /// The layout phase that measures it, as in `candidate_order`: 0 holds the focus
-    /// reveal, 1 is the sticky pin, 2 is the leading row, 3 intersects the viewport,
-    /// and 4 is overscan.
+    /// reveal, 1 is the sticky pin, 2 is the anchor row, 3 intersects the viewport, and 4
+    /// is overscan.
     priority: u8,
 }
 
 /// Measurement and placement order of a measured windowed list at `offset`: at most
 /// `MAX_ADMITTED_ROWS` of its mounted, shown, positive rows inside the layout window,
-/// by phase priority, then viewport distance, then logical order. Mounted spans are
+/// by phase priority, then viewport distance, then logical order, which a list that
+/// `keeps_end` reverses: its anchor is its last row. Mounted spans are
 /// walked from the leading row forward until the cap, and backward over at most
 /// `MAX_ADMITTED_ROWS` logical rows before it, so the cost is bounded by the cap,
 /// never by the mounted rows of the window. Overscan rows farther above that stretch
-/// wait until they come nearer.
+/// wait until they come nearer. A list that keeps its end is walked backward from it.
 pub(super) fn windowed_candidates(
     state: &Windowed,
     geometry: ListGeometry,
     offset: f64,
     focus: Option<NodeId>,
+    keeps_end: bool,
     pin: Option<NodeId>,
     sticky_phase: bool,
 ) -> Vec<WindowedCandidate> {
@@ -315,10 +331,15 @@ pub(super) fn windowed_candidates(
     let end = rows.seek(upper, gap, padding).map_or(rows.count(), |row| {
         row.0 + u32::from(row_start(rows, row, geometry) < upper)
     });
-    let anchor = rows
-        .seek(offset.max(0.0), gap, padding)
-        .filter(|row| row.0 < end);
-    let leading = anchor.map_or(end, |row| row.0).clamp(first.0, end);
+    let (anchor, leading) = if keeps_end {
+        (end.checked_sub(1).map(LogicalRow), end)
+    } else {
+        let anchor = rows
+            .seek(offset.max(0.0), gap, padding)
+            .filter(|row| row.0 < end);
+        (anchor, anchor.map_or(end, |row| row.0))
+    };
+    let leading = leading.clamp(first.0, end);
     // A shown, positive row starting inside the window, with its viewport distance.
     let distance = |row: LogicalRow| {
         let info = core_invariant(rows.row_info(row));
@@ -357,7 +378,13 @@ pub(super) fn windowed_candidates(
         priority(left.1, left.0, left.2)
             .cmp(&priority(right.1, right.0, right.2))
             .then_with(|| left.0.total_cmp(&right.0))
-            .then_with(|| left.1.cmp(&right.1))
+            .then_with(|| {
+                if keeps_end {
+                    right.1.cmp(&left.1)
+                } else {
+                    left.1.cmp(&right.1)
+                }
+            })
     });
     let mut candidates: Vec<_> = keyed
         .into_iter()
