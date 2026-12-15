@@ -1,6 +1,6 @@
 import { hash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename, extname, join, resolve, sep } from "node:path";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { type BuildOptions, build, type Plugin, transform } from "esbuild";
 import type { transformSync } from "oxc-transform";
 import { bundleOptions, hostPlugins } from "./bundler.js";
@@ -54,7 +54,10 @@ export async function loadRefreshTransform(
 export interface ModuleFile {
   /** Absolute. */
   readonly path: string;
-  /** The metafile's `format` of the input; `undefined` for JSON, text and style sheets. */
+  /**
+   * The metafile's `format` of the input. `undefined` for JSON, text and style sheets, and for
+   * a script that neither imports nor exports anything, if no package.json gives its type.
+   */
   readonly format: "cjs" | "esm" | undefined;
 }
 
@@ -77,7 +80,7 @@ export interface CompiledModule {
   readonly request: "reset" | "reload" | null;
 }
 
-/** oxc cannot read a file that esbuild compiled. */
+/** A file that esbuild can bundle cannot be made a module of its own. */
 export class RefreshCompileError extends Error {
   override readonly name = "RefreshCompileError";
 }
@@ -155,8 +158,9 @@ export class RefreshCompiler {
    * last call's, and files the build no longer has are forgotten. One call at a time.
    *
    * Rejects if a file cannot be read, with esbuild's `BuildFailure` if one does not compile
-   * and with a {@link RefreshCompileError} if oxc cannot read one. A build that just succeeded
-   * with the same files leaves only an edit made since. The cache is then as it was.
+   * and with a {@link RefreshCompileError} if oxc cannot read one or its path from the app's
+   * directory has a `*`. A build that just succeeded with the same files leaves only that and
+   * an edit made since. The cache is then as it was.
    */
   async compile(
     files: readonly ModuleFile[],
@@ -218,7 +222,7 @@ export class RefreshCompiler {
       ...FILE_OPTIONS,
       ...output,
       entryPoints: files.map(({ path }, index) => ({
-        in: path,
+        in: this.#entryPoint(path),
         out: String(index),
       })),
       outdir,
@@ -229,10 +233,25 @@ export class RefreshCompiler {
     files.forEach(({ path }, index) => {
       const code = written.get(join(outdir, `${index}.js`));
       const map = written.get(join(outdir, `${index}.js.map`));
-      if (code === undefined || map === undefined) return;
-      outputs.set(path, { code, map: withAbsoluteSources(map, outdir) });
+      if (code !== undefined && map !== undefined)
+        outputs.set(path, { code, map: withAbsoluteSources(map, outdir) });
+      else if (!written.has(join(outdir, `${index}.css`)))
+        throw new Error(`esbuild compiled ${path} to nothing`);
     });
     return outputs;
+  }
+
+  /**
+   * esbuild takes an entry point with a `*` for a pattern and has no way to escape one. Named
+   * from the app's directory, a file is free of those in the directories above.
+   */
+  #entryPoint(path: string): string {
+    const entry = `./${relative(this.#options.app, path)}`;
+    if (entry.includes("*"))
+      throw new RefreshCompileError(
+        `esbuild cannot compile ${path} by itself, because its path has a *`,
+      );
+    return entry;
   }
 
   /** Adds the refresh calls to a script of the app, and makes a CommonJS body of a module. */

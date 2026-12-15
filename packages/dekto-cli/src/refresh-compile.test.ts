@@ -386,7 +386,7 @@ test("oxc reads every script of the examples as esbuild writes it, and adds noth
 async function bundleOf(app: string) {
   const { outputFiles, metafile } = await build({
     ...bundleOptions({
-      entry: join(app, ENTRY),
+      entry: `./${ENTRY}`,
       outfile: join(app, "dist/app.js"),
       production: false,
       write: false,
@@ -672,6 +672,24 @@ test("a CommonJS file of the app stays one, and its component is registered", as
   expect(registered).toEqual(["Part"]);
 });
 
+test("a script without a format, as of a package without a type, runs and is registered", async () => {
+  const app = makeApp({
+    ...FAKE_REACT,
+    "package.json": "{}",
+    [ENTRY]: 'import "./setup";',
+    "src/setup.ts": "function Part(): null { return null; }\nlog(typeof Part);",
+  });
+  const { metafile, files } = await bundleOf(app);
+  expect(files).toContainEqual({
+    path: join(app, "src/setup.ts"),
+    format: undefined,
+  });
+  const modules = await compilerFor(app).compile(files);
+  const { logged, registered } = runModules(app, metafile, modules);
+  expect(logged).toEqual(["function"]);
+  expect(registered).toEqual(["Part"]);
+});
+
 test("the reconciler reads the registry's hook, and React and the scheduler none", async () => {
   const counter = join(EXAMPLES, "counter");
   const { files } = await bundleOf(counter);
@@ -844,6 +862,21 @@ test("a file esbuild cannot compile rejects with esbuild's messages and leaves t
   expect(taken()).toEqual([]);
 });
 
+test("a file esbuild would take for a pattern rejects", async () => {
+  const root = makeApp({
+    "app/src/index.tsx": "export {};",
+    "a*b/index.ts": "export const a = 1;",
+    "axxb/index.ts": "export const a = 2;",
+  });
+  await expect(
+    compilerFor(join(root, "app")).compile([moduleFile(root, "a*b/index.ts")]),
+  ).rejects.toThrow(
+    new RefreshCompileError(
+      `esbuild cannot compile ${join(root, "a*b/index.ts")} by itself, because its path has a *`,
+    ),
+  );
+});
+
 test("a file that is gone rejects", async () => {
   const app = makeApp({});
   await expect(
@@ -959,7 +992,7 @@ test("every function of the examples maps to its own line and column", async () 
 });
 
 test("an error thrown in a module is found in its file, whatever its directory is called", async () => {
-  const app = join(makeApp({}), "a (1)+[%20]#?b é");
+  const app = join(makeApp({}), "a (1)+[%20]#?*b é");
   const thrower = `\
 type Reason = string;
 
