@@ -606,6 +606,7 @@
     const reader = acquire(source),
       writer = acquireWriter(sink),
       done = deferred();
+    source.disturbed = true;
     const readerClosed = reader.closed.promise,
       writerClosed = writer.closed.promise;
     let ending = false,

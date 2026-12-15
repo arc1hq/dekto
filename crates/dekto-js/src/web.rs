@@ -206,6 +206,7 @@ pub(crate) struct Helpers<'js> {
 /// - `formSerialize(pairs)` serialises `[name, value]` string pairs back to one.
 /// - `utf8Encode(input)` returns a new `Uint8Array` with the string's UTF-8 bytes.
 /// - `utf8Decode(bytes, fatal, stripBom)` decodes an `ArrayBuffer` or `Uint8Array`.
+/// - `maxBodyBytes` is [`MAX_TEXT_BYTES`], for a response body the prelude collects itself.
 pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Helpers<'js>> {
     let keys = Rc::new(Keys::new(ctx)?);
     let object = Object::new(ctx.clone())?;
@@ -261,6 +262,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Helpers<'js>> {
         },
     )?;
     define_own(&object, "utf8Decode", decode)?;
+    define_own(&object, "maxBodyBytes", MAX_TEXT_BYTES)?;
     Ok(Helpers { object, keys })
 }
 

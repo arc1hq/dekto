@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use dekto_core::HostApiError;
 use dekto_core::http::{
-    BodyDemand, BodyPart, Header, HeaderList, HeaderName, HeaderValue, HttpError, HttpHead,
-    HttpRequest, HttpUrl, MAX_IN_FLIGHT, MAX_METHOD_BYTES, MAX_REQUEST_BODY_BYTES,
+    BodyDemand, BodyPart, HeadBody, Header, HeaderList, HeaderName, HeaderValue, HttpError,
+    HttpHead, HttpRequest, HttpUrl, MAX_IN_FLIGHT, MAX_METHOD_BYTES, MAX_REQUEST_BODY_BYTES,
     MAX_REQUEST_BYTES_IN_FLIGHT, MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS, MAX_URL_BYTES,
     Method, RedirectMode, RequestBody,
 };
@@ -547,11 +547,12 @@ impl Session {
     }
 
     /// A response's head as the prelude receives it, as own data properties of an object
-    /// without a prototype: `{status, url, redirected, headers, read, whole}`. `headers`
+    /// without a prototype: `{status, url, redirected, headers, body, read, whole}`. `headers`
     /// alternates names and values in the order received, each byte of a value one code unit
-    /// (an isomorphic decode). `read` is [`http_read`](Self::http_read), and `whole` a promise
-    /// of the same, for a body that ends before `read` was called; after such a call it never
-    /// settles. Also returns `whole`'s resolvers.
+    /// (an isomorphic decode). `body` is false when none follows the head. `read` is
+    /// [`http_read`](Self::http_read), and `whole` a promise of the same, for a body that ends
+    /// before `read` was called; after such a call it never settles. Also returns `whole`'s
+    /// resolvers.
     fn head_value<'js>(
         self: &Rc<Self>,
         ctx: &Ctx<'js>,
@@ -569,6 +570,7 @@ impl Session {
         define_own(&object, "url", head.url.as_str())?;
         define_own(&object, "redirected", head.redirected)?;
         define_own(&object, "headers", header_values(ctx, &head.headers)?)?;
+        define_own(&object, "body", head.body == HeadBody::Follows)?;
         define_own(&object, "read", read)?;
         define_own(&object, "whole", whole)?;
         Ok((object.into_value(), saved(ctx, resolve, reject)))

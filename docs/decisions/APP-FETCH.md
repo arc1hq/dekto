@@ -20,9 +20,9 @@ redirects, no proxies, no decompression, Mozilla's roots only.
 - Defaults: HTTPS to any host; plain `http://` only to `localhost`, 127.0.0.0/8 and
   `[::1]`; a redirect never moves a request onto this machine (loopback, `0.0.0.0` or
   `localhost`, however spelled, over http or https and on any port) unless the URL that
-  redirected was on this machine too; no proxy, cookie jar or streaming bodies; gzip
-  inflated by dekto-net; 16 MiB request and response bodies; 256 requests in flight per
-  session.
+  redirected was on this machine too; no proxy, cookie jar or streaming request bodies;
+  gzip inflated by dekto-net; 16 MiB for a request body and for a response body read whole;
+  256 requests in flight per session.
 - ureq's own decompression features stay off workspace-wide: features unify, and
   dekto-updates must see `Content-Encoding`. A dekto-net test pins this.
 - App traffic verifies certificates against the macOS trust store, through ureq's
@@ -64,8 +64,8 @@ agent holds. Where the two report a failure differently (a body that breaks off 
 doc lists every difference.
 
 How dekto-net reads a body piece by piece, and which limits a streamed body keeps, is in
-[NET-STREAM](NET-STREAM.md). Every app request is opened at its head, and `fetch` then asks
-for the whole body, so none is a stream for JS yet.
+[NET-STREAM](NET-STREAM.md). Every app request is opened at its head, where `fetch` resolves.
+The body is asked for when the app reads it: whole, or part by part through `response.body`.
 
 What apps get, and every default above in detail, is in
 [host-apis.md](../host-apis.md#networking) ("Networking") and

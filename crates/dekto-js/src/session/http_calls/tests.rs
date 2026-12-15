@@ -29,8 +29,33 @@ const SETUP: &str = "
     )[1];
 ";
 
+/// What `web.js` takes from `host.js`, which needs a JS thread.
+const HOST: &str = "
+    globalThis.setTimeout = () => {};
+    globalThis.performance = {now: () => 0};
+";
+
 /// Runs `test` with an engine whose session takes requests.
 fn with_engine(test: impl FnOnce(&Engine)) {
+    with_engine_and(|_, _, _| (), test);
+}
+
+/// [`with_engine`] with `fetch` and the other web globals too.
+fn with_fetch(test: impl FnOnce(&Engine)) {
+    with_engine_and(
+        |ctx, state, http| {
+            ctx.eval::<(), _>(HOST).unwrap();
+            crate::host::web_globals(ctx, state, http, crate::web::random::system).unwrap()
+        },
+        test,
+    );
+}
+
+/// [`with_engine`] after `install`, whose result lives as long as the engine does.
+fn with_engine_and<Kept>(
+    install: impl FnOnce(&Ctx<'_>, &Rc<Session>, &NativeHttp) -> Kept,
+    test: impl FnOnce(&Engine),
+) {
     let runtime = Runtime::new().unwrap();
     runtime.set_gc_threshold(usize::MAX);
     let memory_bytes = Limits::default().memory_bytes;
@@ -46,13 +71,14 @@ fn with_engine(test: impl FnOnce(&Engine)) {
     ));
     *state.phase.borrow_mut() = Phase::Running;
     let host = Arc::new(ByHand::default());
-    let keys = context.with(|ctx| {
+    let (keys, kept) = context.with(|ctx| {
         let http = NativeHttp::new(host.clone());
+        let kept = install(&ctx, &state, &http);
         let HttpFunctions { send, cancel, keys } = functions(&ctx, &state, &http).unwrap();
         ctx.globals().set("send", send).unwrap();
         ctx.globals().set("cancel", cancel).unwrap();
         ctx.eval::<(), _>(SETUP).unwrap();
-        keys
+        (keys, kept)
     });
     let engine = Engine {
         runtime: runtime.clone(),
@@ -65,7 +91,7 @@ fn with_engine(test: impl FnOnce(&Engine)) {
     // The engine goes last, with every handle to it gone.
     engine.state.clear_services();
     drop(engine);
-    drop(keys);
+    drop((keys, kept));
 }
 
 impl Engine {
@@ -289,5 +315,150 @@ fn a_head_that_does_not_fit_the_heap_cancels_its_request() {
         engine.runtime.set_memory_limit(usize::MAX);
         assert_eq!(told.cancels(), 1);
         assert_eq!(engine.entries(), 0);
+    });
+}
+
+/// `open(then)`: fetches with `signal`, which the whole app shares, and gives `then` the
+/// response.
+const OPEN: &str = "
+    const controller = new AbortController();
+    const {signal} = controller;
+    const open = then => { fetch('https://example.test/', {signal}).then(then); };
+";
+
+/// Nothing an app does without a stream object may wait for a collection: not while the
+/// signal lives on, and not when the app made the request with one that follows it.
+#[test]
+fn a_dropped_fetch_response_is_cancelled_without_a_collection_though_its_signal_lives_on() {
+    for source in [
+        "open(response => { log(response.status); });",
+        "(async () => { const {status} = await fetch('https://example.test/', {signal}); log(status); })();",
+        "{
+            const request = new Request('https://example.test/', {signal: AbortSignal.any([signal])});
+            fetch(request).then(({status}) => { log(status); });
+        }",
+        "open(response => { response.bodyUsed; response.headers.get('a'); log(response.status); });",
+    ] {
+        with_fetch(|engine| {
+            engine.run(OPEN);
+            let (_body, told, lines) = engine.head(source);
+            assert_eq!(lines, ["200"], "{source}");
+            assert_eq!(told.cancels(), 1, "{source}");
+            assert_eq!(engine.run("log(signal.aborted);"), ["false"]);
+        });
+    }
+}
+
+#[test]
+fn a_body_that_is_awaited_keeps_its_request_though_the_response_is_dropped() {
+    for (source, expected) in [
+        ("open(response => { response.text().then(log); });", "all"),
+        (
+            "open(response => { response.body.getReader().read()
+                .then(({value}) => { log(value.length); }); });",
+            "3",
+        ),
+    ] {
+        with_fetch(|engine| {
+            engine.run(OPEN);
+            let (mut body, told, lines) = engine.head(source);
+            assert_eq!(lines, Vec::<String>::new());
+            engine.runtime.run_gc();
+            assert_eq!(told.cancels(), 0, "{source}");
+            body.part(last(b"all"), engine.lease());
+            assert_eq!(engine.turn(), [expected]);
+            assert_eq!(told.cancels(), 0, "{source}");
+        });
+    }
+}
+
+/// The rest of the body is not wanted once its reader has failed or stopped, and a signal
+/// that lives on keeps nothing of the body it could have ended.
+#[test]
+fn a_body_read_to_its_end_leaves_nothing_with_the_signal() {
+    with_fetch(|engine| {
+        engine.run(OPEN);
+        let used = || {
+            engine.runtime.run_gc();
+            engine.runtime.memory_usage().memory_used_size
+        };
+        let round = || {
+            let (mut body, _, _) = engine.head("open(response => { response.text().then(log); });");
+            body.part(last(b"all"), engine.lease());
+            assert_eq!(engine.turn(), ["all"]);
+        };
+        for _ in 0..50 {
+            round();
+        }
+        let before = used();
+        for _ in 0..400 {
+            round();
+        }
+        let after = used();
+        // The signal prunes what is gone when its list has doubled, so a few links may wait.
+        assert!(after - before < 20_000, "{before} -> {after}");
+    });
+}
+
+/// Not only cancelled: what native keeps for it goes too, with no request or arrival after it.
+#[test]
+fn giving_a_body_up_forgets_its_request_at_once() {
+    for (then, step) in [
+        ("response.text().catch(log);", "controller.abort('why');"),
+        (
+            "globalThis.body = response.body;",
+            "controller.abort('why');",
+        ),
+        (
+            "globalThis.body = response.body;",
+            "body.cancel().then(() => { log('why'); });",
+        ),
+    ] {
+        with_fetch(|engine| {
+            engine.run(OPEN);
+            let (_body, told, _) = engine.head(&format!(
+                "open(response => {{ globalThis.held = response; {then} }});"
+            ));
+            assert_eq!((engine.entries(), told.cancels()), (1, 0), "{then}");
+            engine.run(step);
+            assert_eq!((engine.entries(), told.cancels()), (0, 1), "{then} {step}");
+        });
+    }
+}
+
+/// More than an app can have in flight, so each one has to be let go of for the next to be
+/// sent, with no collection to help.
+#[test]
+fn a_thousand_dropped_responses_leave_nothing_with_the_signal_they_shared() {
+    with_fetch(|engine| {
+        engine.run(OPEN);
+        let mut after_first = 0;
+        for round in 0..1000 {
+            let (_body, told, lines) = engine.head("open(({status}) => { log(status); });");
+            assert_eq!(lines, ["200"], "{round}");
+            assert_eq!(told.cancels(), 1, "{round}");
+            if round == 99 {
+                after_first = engine.runtime.memory_usage().memory_used_size;
+            }
+        }
+        let used = engine.runtime.memory_usage().memory_used_size;
+        // A response is over a kilobyte, and the signal alone could keep 900 of them.
+        assert!(used - after_first < 100_000, "{after_first} -> {used}");
+        assert_eq!(
+            engine.run("controller.abort(); log(signal.aborted);"),
+            ["true"]
+        );
+    });
+}
+
+/// The streams of an app that drops them are in reference cycles, so those wait.
+#[test]
+fn a_dropped_stream_is_cancelled_by_the_next_collection() {
+    with_fetch(|engine| {
+        engine.run(OPEN);
+        let (_body, told, _) = engine.head("open(response => { response.body; });");
+        assert_eq!(told.cancels(), 0);
+        engine.runtime.run_gc();
+        assert_eq!(told.cancels(), 1);
     });
 }

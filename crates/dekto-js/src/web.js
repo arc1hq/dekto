@@ -1,6 +1,7 @@
-(web, send, cancel) => {
-  // The web globals. `web` holds the native helpers (web.rs), and `send` and `cancel` are
-  // fetch's request primitive (session/http_calls.rs); they all stay in this closure.
+(web, send, cancel, bodies) => {
+  // The web globals. `web` holds the native helpers (web.rs), `send` and `cancel` are
+  // fetch's request primitive (session/http_calls.rs), and `bodies` is body.js; they all
+  // stay in this closure. It returns how body.js gets at the streams that load later.
   // Everything this file calls later is captured here, before the bundle runs, so a
   // bundle that patches a prototype or replaces a global cannot change how these work.
   const { parseUrl, setUrl, formParse, formSerialize, utf8Encode, utf8Decode } =
@@ -34,18 +35,15 @@
     notANumber = Number.isNaN,
     max = Math.max,
     then = Promise.prototype.then,
-    parseJson = JSON.parse,
     stringifyJson = JSON.stringify,
     lowerCase = String.prototype.toLowerCase,
-    upperCase = String.prototype.toUpperCase,
-    stringValue = String.prototype.valueOf;
+    upperCase = String.prototype.toUpperCase;
   const getter = (object, key) => descriptor(object, key).get;
   const typedArray = prototypeOf(Uint8Array.prototype);
   const typedTag = getter(typedArray, tag),
     typedBuffer = getter(typedArray, "buffer"),
     typedOffset = getter(typedArray, "byteOffset"),
     typedLength = getter(typedArray, "byteLength"),
-    typedSet = typedArray.set,
     viewBuffer = getter(DataView.prototype, "buffer"),
     viewOffset = getter(DataView.prototype, "byteOffset"),
     viewLength = getter(DataView.prototype, "byteLength"),
@@ -281,7 +279,7 @@
     typeof options === "object" || typeof options === "function"
       ? options !== null && !!options.capture
       : !!options;
-  let follow, unfollow, abortedOf, reasonOf, dependentOf;
+  let follow, unfollow, onAbort, abortedOf, reasonOf, dependentOf;
 
   class EventTarget {
     #listeners = { __proto__: null };
@@ -539,6 +537,9 @@
             return;
           }
       };
+      // `follow` for a signal that only its follower keeps: nothing keeps it for the step,
+      // so the two go together, and there is nothing to undo.
+      onAbort = (signal, algorithm) => append(signal.#algorithms, algorithm);
       // The DOM standard's "signal abort": every dependent is aborted, with the same
       // reason, before any of their algorithms or listeners run.
       abortSignal = (signal, reason) => {
@@ -1111,8 +1112,7 @@
     }
   }
 
-  // Fetch. Bodies are buffered: a body is a Uint8Array over a whole ArrayBuffer this
-  // closure owns (null for none), held in a record no bundle can reach.
+  // Fetch. body.js holds the bodies.
   const coded = (message, code) => {
     const error = new TypeErrorType(message);
     define(error, "code", {
@@ -1148,6 +1148,27 @@
       throw error;
     }
   };
+
+  // Reacts to a promise native made. `then` looks its `constructor` up, which a bundle can
+  // patch on Promise.prototype, so the promise gets one of its own: undefined, for Promise.
+  const react = (promise, fulfilled, rejected) => {
+    define(promise, "constructor", { __proto__: null, value: undefined });
+    apply(then, promise, [fulfilled, rejected]);
+  };
+  const body = bodies(web, {
+    __proto__: null,
+    cancel,
+    coded,
+    failure,
+    isParams,
+    limited,
+    onAbort,
+    pairsOf,
+    react,
+    reasonOf,
+    sizeOf,
+    usvString,
+  });
 
   // HTTP tokens: visible ASCII except the delimiters.
   const delimiters = '"(),/:;<=>?@[\\]{}';
@@ -1407,93 +1428,6 @@
     configurable: true,
   });
 
-  // A copy of the bytes of an ArrayBuffer or a view of one (none when detached), or null
-  // for a SharedArrayBuffer and views of one, which WebIDL's BufferSource excludes.
-  const copyOf = (source) => {
-    const view = isView(source),
-      typed = view && apply(typedTag, source, []) !== undefined;
-    const buffer = view
-      ? apply(typed ? typedBuffer : viewBuffer, source, [])
-      : source;
-    let size;
-    try {
-      size = apply(bufferLength, buffer, []);
-    } catch (_) {
-      return null;
-    }
-    let offset = 0,
-      length = size;
-    if (view && size !== 0) {
-      offset = apply(typed ? typedOffset : viewOffset, source, []);
-      length = apply(typed ? typedLength : viewLength, source, []);
-    }
-    const copy = new Uint8ArrayType(length);
-    if (length !== 0)
-      apply(typedSet, copy, [new Uint8ArrayType(buffer, offset, length)]);
-    return copy;
-  };
-  const isStringObject = (value) => {
-    try {
-      apply(stringValue, value, []);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  };
-  const encoded = (text) => limited(() => utf8Encode(text));
-  // The Fetch standard's "extract": the body's bytes and its default Content-Type. An
-  // object that is not a string, URLSearchParams or buffer is refused, not stringified.
-  const extract = (body) => {
-    if (typeof body === "function")
-      throw new TypeErrorType("The body must not be a function");
-    if (typeof body === "object") {
-      if (isParams(body))
-        return [
-          encoded(formSerialize(pairsOf(body))),
-          "application/x-www-form-urlencoded;charset=UTF-8",
-        ];
-      if (isView(body) || sizeOf(body) >= 0) {
-        const bytes = copyOf(body);
-        if (bytes === null)
-          throw new TypeErrorType("A SharedArrayBuffer cannot be a body");
-        return [bytes, null];
-      }
-      if (!isStringObject(body))
-        throw new TypeErrorType(
-          "The body must be a string, an ArrayBuffer, an ArrayBufferView or URLSearchParams",
-        );
-      body = apply(stringValue, body, []);
-    }
-    return [encoded(usvString(body)), "text/plain;charset=UTF-8"];
-  };
-  const bodyRecord = (bytes) => ({ __proto__: null, bytes, used: false });
-  // Takes the body for one read: a second read of a body is refused, and a null body
-  // reads as empty every time.
-  const consume = (read, convert) =>
-    new PromiseType((resolve) => {
-      const record = read();
-      if (record.used)
-        throw new TypeErrorType("Body has already been consumed");
-      const bytes = record.bytes;
-      if (bytes !== null) {
-        record.used = true;
-        record.bytes = null;
-      }
-      resolve(convert(bytes === null ? new Uint8ArrayType(0) : bytes));
-    });
-  const text = (bytes) => utf8Decode(bytes, false, true);
-  const arrayBuffer = (bytes) => apply(typedBuffer, bytes, []);
-  const json = (bytes) => parseJson(text(bytes));
-  const bytesOfBody = (bytes) => bytes;
-  const unsupported = (read, name) =>
-    new PromiseType(() => {
-      read();
-      throw coded(`${name} bodies are not supported`, "unsupported");
-    });
-  const cloneRecord = (record) => {
-    if (record.used) throw new TypeErrorType("Body has already been consumed");
-    return bodyRecord(record.bytes === null ? null : copyOf(record.bytes));
-  };
   const withType = (headers, type) => {
     if (type === null) return;
     const list = headerList(headers);
@@ -1554,7 +1488,7 @@
       }
       const options = dictionary(init, "init");
       // Read once each, in the dictionary's (lexicographic) order.
-      const body = options.body,
+      const content = options.body,
         headers = options.headers,
         method = options.method,
         redirect = options.redirect,
@@ -1589,26 +1523,23 @@
       }
       // A used body is still a body; it has no bytes left to send.
       const inputBody = source === null ? null : source.#body;
-      const inherits =
-        inputBody !== null && (inputBody.used || inputBody.bytes !== null);
-      const given = body !== undefined && body !== null;
+      const inherits = inputBody !== null && !body.isNull(inputBody);
+      const given = content !== undefined && content !== null;
       if (
         (given || inherits) &&
         (this.#method === "GET" || this.#method === "HEAD")
       )
         throw new TypeErrorType("A GET or HEAD request cannot have a body");
       if (given) {
-        const extracted = extract(body);
-        withType(this.#headers, extracted[1]);
-        this.#body = bodyRecord(extracted[0]);
-      } else if (inherits) {
-        // The new request takes the body, so the source's is used now.
-        if (inputBody.used)
-          throw new TypeErrorType("Body has already been consumed");
-        this.#body = bodyRecord(inputBody.bytes);
-        inputBody.used = true;
-        inputBody.bytes = null;
-      } else this.#body = bodyRecord(null);
+        const extracted = body.extract(content);
+        withType(this.#headers, extracted.type);
+        this.#body = extracted.body;
+      }
+      // The new request takes a body it inherits, so the source's is used now.
+      else
+        this.#body = inherits
+          ? body.bodyWith(body.takeBytes(inputBody))
+          : body.nullBody();
       const follows =
         signal !== undefined ? signal : source === null ? null : source.#signal;
       this.#signal =
@@ -1679,50 +1610,47 @@
       return null;
     }
     get bodyUsed() {
-      return this.#body.used;
+      return body.isUsed(this.#body);
     }
     clone() {
-      const body = cloneRecord(this.#body);
+      const cloned = body.clone(this.#body);
       const copy = new Request(internal);
       copy.#method = this.#method;
       copy.#url = this.#url;
       copy.#headers = makeHeaders(headerList(this.#headers), false);
-      copy.#body = body;
+      copy.#body = cloned;
       copy.#signal = dependentOf([this.#signal]);
       copy.#redirect = this.#redirect;
       return copy;
     }
     arrayBuffer() {
-      return consume(() => this.#body, arrayBuffer);
+      return body.arrayBuffer(() => this.#body);
     }
     blob() {
-      return unsupported(() => this.#body, "Blob");
+      return body.unsupported(() => this.#body, "Blob");
     }
     bytes() {
-      return consume(() => this.#body, bytesOfBody);
+      return body.bytes(() => this.#body);
     }
     formData() {
-      return unsupported(() => this.#body, "FormData");
+      return body.unsupported(() => this.#body, "FormData");
     }
     json() {
-      return consume(() => this.#body, json);
+      return body.json(() => this.#body);
     }
     text() {
-      return consume(() => this.#body, text);
+      return body.text(() => this.#body);
     }
     static {
-      requestOf = (request) => {
-        const body = request.#body;
-        return {
-          __proto__: null,
-          url: request.#url,
-          method: request.#method,
-          headers: headerList(request.#headers),
-          body,
-          signal: request.#signal,
-          redirect: request.#redirect,
-        };
-      };
+      requestOf = (request) => ({
+        __proto__: null,
+        url: request.#url,
+        method: request.#method,
+        headers: headerList(request.#headers),
+        body: request.#body,
+        signal: request.#signal,
+        redirect: request.#redirect,
+      });
     }
   }
 
@@ -1761,18 +1689,21 @@
     #statusText = "";
     #headers;
     #body;
-    constructor(body = null, init = undefined) {
+    constructor(content = null, init = undefined) {
       // The other fields of an error, a network response or a clone are set by them.
-      if (body === internal) return;
-      initialize(this, init, body === null ? null : extract(body));
+      if (content === internal) return;
+      initialize(
+        this,
+        init,
+        content === null ? null : body.extractForResponse(content),
+      );
     }
-    #check() {}
     static error() {
       const response = new Response(internal);
       response.#type = "error";
       response.#status = 0;
       response.#headers = makeHeaders([], true);
-      response.#body = bodyRecord(null);
+      response.#body = body.nullBody();
       return response;
     }
     static json(data, init = undefined) {
@@ -1782,7 +1713,11 @@
       if (text === undefined)
         throw new TypeErrorType("The data cannot be serialised as JSON");
       const response = new Response(internal);
-      initialize(response, init, [encoded(text), "application/json"]);
+      initialize(response, init, {
+        __proto__: null,
+        body: body.encoded(text),
+        type: "application/json",
+      });
       return response;
     }
     get type() {
@@ -1807,14 +1742,13 @@
       return this.#headers;
     }
     get body() {
-      this.#check();
-      return null;
+      return body.streamOf(this.#body);
     }
     get bodyUsed() {
-      return this.#body.used;
+      return body.isUsed(this.#body);
     }
     clone() {
-      const record = cloneRecord(this.#body);
+      const cloned = body.clone(this.#body);
       const copy = new Response(internal);
       copy.#type = this.#type;
       copy.#url = this.#url;
@@ -1825,26 +1759,26 @@
         headerList(this.#headers),
         this.#type !== "default",
       );
-      copy.#body = record;
+      copy.#body = cloned;
       return copy;
     }
     arrayBuffer() {
-      return consume(() => this.#body, arrayBuffer);
+      return body.arrayBuffer(() => this.#body);
     }
     blob() {
-      return unsupported(() => this.#body, "Blob");
+      return body.unsupported(() => this.#body, "Blob");
     }
     bytes() {
-      return consume(() => this.#body, bytesOfBody);
+      return body.bytes(() => this.#body);
     }
     formData() {
-      return unsupported(() => this.#body, "FormData");
+      return body.unsupported(() => this.#body, "FormData");
     }
     json() {
-      return consume(() => this.#body, json);
+      return body.json(() => this.#body);
     }
     text() {
-      return consume(() => this.#body, text);
+      return body.text(() => this.#body);
     }
     static {
       // The Fetch standard's "initialize a response", with the extracted body or null.
@@ -1868,12 +1802,13 @@
             throw new TypeErrorType(
               `A response with status ${code} cannot have a body`,
             );
-          withType(response.#headers, extracted[1]);
+          withType(response.#headers, extracted.type);
         }
-        response.#body = bodyRecord(extracted === null ? null : extracted[0]);
+        response.#body = extracted === null ? body.nullBody() : extracted.body;
       };
-      // A response from the network: `result` is the native head, own data throughout.
-      networkResponse = (result, bytes) => {
+      // A response from the network: `result` is the native head, own data throughout, and
+      // `content` its body.
+      networkResponse = (result, content) => {
         const response = new Response(internal);
         response.#type = "basic";
         response.#url = result.url;
@@ -1884,15 +1819,15 @@
         for (let index = 0; index < flat.length; index += 2)
           append(list, [flat[index], flat[index + 1]]);
         response.#headers = makeHeaders(list, true);
-        response.#body = bodyRecord(new Uint8ArrayType(bytes));
+        response.#body = content;
         return response;
       };
     }
   }
 
   // Requests are rejected as the standard rejects them, settling exactly once: with the
-  // signal's reason as soon as it aborts, with the response, or with a TypeError that
-  // carries the native code.
+  // signal's reason as soon as it aborts, with the response once its head is there, or with
+  // a TypeError that carries the native code.
   const { fetch } = {
     fetch(input, init = undefined) {
       // biome-ignore lint/complexity/noArguments: WebIDL counts the arguments given; a rest parameter would change the function's length
@@ -1904,9 +1839,7 @@
         if (abortedOf(signal)) return reject(reasonOf(signal));
         // The request is fetch's own, so nothing reads its body again; dropping the bytes
         // lets a large body go while the request is in flight.
-        const record = request.body;
-        const body = record.bytes;
-        record.bytes = null;
+        const content = body.takeBytes(request.body);
         const headers = [];
         for (let index = 0; index < request.headers.length; index++) {
           append(headers, request.headers[index][0]);
@@ -1918,7 +1851,7 @@
             url: request.url,
             method: request.method,
             headers,
-            body,
+            body: content,
             redirect: request.redirect,
           });
         } catch (error) {
@@ -1932,28 +1865,31 @@
           reject(reasonOf(signal));
         };
         follow(signal, abort);
-        const settle = (convert, finish) => (value) => {
+        const settle = (finish) => (value) => {
           if (settled) return;
           settled = true;
           unfollow(signal, abort);
           try {
-            finish(convert(value));
+            finish(value);
           } catch (error) {
             reject(error);
           }
         };
-        const fail = settle(failure, reject);
-        // The promise waits for the whole body, so it is asked for with the head, which
-        // `respond` holds until then: native cancels a response whose `read` is gone.
-        const readAll = (head) => {
-          const respond = (part) => networkResponse(head, part.bytes);
-          try {
-            apply(then, head.read(true), [settle(respond, resolve), fail]);
-          } catch (error) {
-            fail(error);
-          }
+        const respond = (head) => {
+          const bodiless = request.method === "HEAD" || nullBody(head.status);
+          if (bodiless) body.ignore(head, token);
+          resolve(
+            networkResponse(
+              head,
+              bodiless ? body.nullBody() : body.arriving(head, token, signal),
+            ),
+          );
         };
-        apply(then, sent[1], [readAll, fail]);
+        react(
+          sent[1],
+          settle(respond),
+          settle((error) => reject(failure(error))),
+        );
       });
     },
   };
@@ -1974,4 +1910,5 @@
     writable: true,
     configurable: true,
   });
+  return body.connect;
 };

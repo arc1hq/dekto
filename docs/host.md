@@ -25,6 +25,7 @@ inherited prototype setters cannot intercept their construction.
   `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. It also adds
   `crypto` and `Crypto`. All of them load on their first use
   ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
+  From it on, `fetch` resolves at a response's head and `response.body` streams.
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -1262,7 +1263,7 @@ nor the end of stdin.
 | `AbortController`, `AbortSignal`                                                                                                                                                               | Installed by the web prelude, with `AbortSignal.abort`, `.timeout` and `.any`. See [Web globals](#web-globals-host-interface-7).                                                                |
 | `URL`, `URLSearchParams`                                                                                                                                                                       | Installed by the web prelude; parsing and form-urlencoding are native. See [Web globals](#web-globals-host-interface-7).                                                                        |
 | `TextEncoder`, `TextDecoder`                                                                                                                                                                   | Installed by the web prelude; UTF-8 only. See [Web globals](#web-globals-host-interface-7).                                                                                                     |
-| `fetch`, `Headers`, `Request`, `Response`                                                                                                                                                      | Installed by the web prelude; bodies are buffered and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).      |
+| `fetch`, `Headers`, `Request`, `Response`                                                                                                                                                      | Installed by the web prelude; response bodies stream and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).   |
 | `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamDefaultController`                                                                                                             | The Streams standard's, without byte streams. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                     |
 | `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | The Streams standard's. Loaded on first use.                                                                                                                                                    |
 | `TextDecoderStream`, `TextEncoderStream`                                                                                                                                                       | The Encoding standard's, UTF-8 only like `TextDecoder`. Loaded on first use.                                                                                                                    |
@@ -1272,8 +1273,8 @@ Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 
 ## Web globals (host interface 7)
 
-A prelude in the engine crate, `crates/dekto-js/src/web.js`, runs in every session after
-the host functions and before the bundle. It installs `Event`, `EventTarget`,
+A prelude in the engine crate, `crates/dekto-js/src/web.js` with `web/body.js`, runs in every
+session after the host functions and before the bundle. It installs `Event`, `EventTarget`,
 `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`,
 `TextDecoder`, `Headers`, `Request`, `Response` and `fetch` as the web platform does:
 writable, configurable, non-enumerable properties of `globalThis`. A bundle pays no bytes
@@ -1376,7 +1377,9 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   `null` or `undefined` (none). A number, boolean or bigint is sent as its string, as
   WebIDL converts it. Anything else, a `SharedArrayBuffer` and views of one included, is a
   `TypeError`: Dekto refuses an unknown object rather than send `"[object Object]"`.
-  `FormData`, `Blob` and `ReadableStream` bodies are therefore refused. A `Content-Type`
+  `FormData` and `Blob` bodies are therefore refused, and so is a `ReadableStream` as a
+  request's body. A response can be made from one that is neither locked nor read (else a
+  `TypeError`); it has no default type and its chunks must be `Uint8Array`s. A `Content-Type`
   the app sets is kept. The bytes are copied when the `Request` or `Response` is made,
   so changing the source afterwards changes nothing. A string or form body over 16 MiB is
   a `TypeError` with `code: "too_large"`.
@@ -1385,8 +1388,18 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   `SyntaxError`), `arrayBuffer()` and `bytes()` (a `Uint8Array`) each return a promise and
   read the body once: a second read rejects with a `TypeError`, and `bodyUsed` is then
   true. A null body reads as empty every time and is never used. `blob()` and `formData()`
-  reject with a `TypeError` whose `code` is `"unsupported"`. `body` is always `null`:
-  bodies are buffered, so `response.body.getReader()` throws a `TypeError`.
+  reject with a `TypeError` whose `code` is `"unsupported"`.
+- **`body`.** A request's is always `null`. A response's is a `ReadableStream`, the same one
+  each time until the response is cloned, or `null` for a null body: that of a HEAD request or of status 204, 205 or 304.
+  Its chunks are `Uint8Array`s, each over a buffer of its own. Making the stream asks native
+  for nothing. One read that waits asks for the next bytes, one ask at a time, and nothing is
+  asked for ahead. A body that had already arrived, or that was given to `new Response` as
+  bytes, is one chunk. `bodyUsed` is true once the body was read, piped or cancelled. While a
+  reader holds the stream, the reading methods reject and `clone()` throws a `TypeError`.
+  Cancelling the stream, as leaving a `for await` loop early does, cancels the request.
+- **The fast path.** A reading method on a body from the network that no read was made of asks
+  native for all of it at once, also when `response.body` was looked at. It makes no stream
+  object, and an app that only calls these methods never loads `streams.js`.
 - **`Request`.** `new Request(input, init?)` takes a URL string, a `URL` (its string) or
   a `Request`. A string is parsed without a base: a relative URL is a `TypeError`
   ("Invalid URL"), and so is a URL with a user name or password. A URL over 32,768 bytes
@@ -1412,12 +1425,16 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   default `Content-Type: application/json`) and `Response.error()` (`type` `"error"`,
   status 0, immutable headers). No `Response.redirect`. Getters: `type` (`"basic"` from
   the network, else `"default"` or `"error"`), `url` (`""` unless from the network),
-  `redirected`, `status`, `ok` (200–299), `statusText` and `headers`. `clone()` copies the
-  body (a used one is a `TypeError`) and keeps the type, URL, status and headers.
+  `redirected`, `status`, `ok` (200–299), `statusText`, `headers`, `body` and `bodyUsed`.
+  `clone()` (a `TypeError` for a used or locked body) keeps the type, URL, status and headers.
+  It copies a body that has arrived. One that is still coming is read by both responses
+  through a `tee`: what one has read and the other has not stays on the engine heap, without a
+  limit of its own, and the clone gets copies of the chunks. `text()` and the like then
+  collect the chunks, at most 16 MiB of them (`too_large`).
 - **`fetch(input, init?)`.** Builds a `Request` from its arguments and returns a promise.
   It never throws: every argument error rejects. It needs no acknowledgement and no
-  window: a bundle may fetch at module top level. The promise resolves once the whole
-  response has arrived (the body is buffered), with a `Response` whose `type` is
+  window: a bundle may fetch at module top level. The promise resolves once the response's
+  head has arrived, whatever its body does, with a `Response` whose `type` is
   `"basic"`, `url` the final URL after redirects, `redirected` whether a redirect was
   followed, `status` the status code, `statusText` always `""` (the client does not report
   the reason phrase) and immutable `headers`. Repeated names stay apart, each name's
@@ -1432,15 +1449,19 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   body), and whose own enumerable `code` is one of the codes in
   [host-apis.md](host-apis.md#networking). A refusal at admission (`reentrant`,
   `stopped`, `unavailable`, `busy`, `token_exhausted`, `too_large`, `invalid_argument`)
-  rejects at once; the rest reject when the client reports them.
+  rejects at once; the rest reject when the client reports them. A body that fails after the
+  head rejects what reads it, then or later, with the same `TypeError`, and errors its stream.
+  If nobody reads it, nothing is reported.
 - **Abort.** With an aborted `signal`, `fetch` rejects with `signal.reason` and sends
   nothing. Aborting while the request is in flight rejects the promise with
   `signal.reason` at once, inside `abort()` (so its reactions run as microtasks after
   it), forgets the request and cancels it in the client; a response that arrives later is
   dropped. The default reason is a `DOMException` named `AbortError`;
-  `AbortSignal.timeout(ms)` gives one named `TimeoutError`. Aborting after the promise has
-  resolved changes nothing, since the body has already arrived. A signal used by many
-  requests keeps nothing of a request once it has settled.
+  `AbortSignal.timeout(ms)` gives one named `TimeoutError`. The signal stays connected until
+  the body has ended. Aborting before that cancels the request, errors the stream and rejects
+  a read or `text()` that waits, and all later ones, with `signal.reason`. Once the body has
+  arrived, read or not, aborting changes nothing. A signal used by many requests keeps nothing
+  of a request once its body has ended or its response was let go of.
 
 ### What native guarantees
 
@@ -1460,7 +1481,9 @@ member read once with `[[Get]]` while no borrow is held, and every cap of
   (`crates/dekto-js/src/web/bytes.rs`, the second narrow `unsafe` in dekto-js after the
   heap probe), so a view of a resizable buffer is copied at its length when sent.
 - A response reaches JS as its head and then its body, in parts that are each asked for, or
-  whole. The prelude asks for all of it as soon as it has the head, so `fetch` gets one part.
+  whole. The head also says whether a body follows. The prelude asks for nothing until the app
+  reads, then for all of it, or for the next part when the app reads the stream. A short body
+  that ends before that comes whole, unasked.
 - A body part is copied once onto the engine heap as a new `ArrayBuffer`, so the
   heap limit bounds what a bundle keeps. The native copy is released when JS takes it.
 - Heads, parts and failures reach JS in the order they arrived, one per native turn, after
@@ -1471,8 +1494,11 @@ member read once with `[[Get]]` while no borrow is held, and every cap of
   dropped, never queued.
 - A client that loses a request or its body without ending it fails it `crashed`.
 - A response that JS lets go of before its body ended is cancelled when the engine frees it,
-  which needs no collection unless the bundle put it in a reference cycle. What native kept
-  for it goes with the next request or the next arrival.
+  which needs no collection unless the bundle put it in a reference cycle. A stream object is
+  in one, so a response whose `body` was looked at, or that was cloned while it was coming, is
+  cancelled by the next collection, unless the app cancels the stream, or by the client's
+  limits. A signal the app still holds never keeps a response. What native kept for it goes
+  with the next request or the next arrival.
 - A fatal, a shutdown or the end of the runtime cancels every request still in flight, bodies
   included, and closes the session's lane: nothing that arrives later reaches JS.
 
@@ -1486,8 +1512,8 @@ request reject `unavailable`.
 - The client runs at most `MAX_WORKERS` (6) requests at once, over all sessions and
   hosts. A body that waits for JS to ask for it is lent its thread and leaves the six
   ([NET-STREAM](decisions/NET-STREAM.md#lending)), at most `MAX_STREAMS` (32) at a time.
-  `fetch` asks with the head, so that happens only to a body that reached 16 MiB, or
-  announced more, before JS took its head. The threads are named `dekto-net-<n>`, where `n`
+  That is every body that the app streams, and one that reached 16 MiB, or announced more,
+  before the app read it. The threads are named `dekto-net-<n>`, where `n`
   only goes up. They start on demand: a process
   whose bundle never calls `fetch` starts none. With the first response body one more
   thread starts, `dekto-net-clock`, which ends a body that is past its limits
@@ -1529,12 +1555,14 @@ of these globals as a configurable, non-enumerable accessor;
   through its own `constructor`.
 - **A load that fails** (out of heap or stack) throws the engine's error out of the read and
   changes nothing. The next read tries again.
-- **Three files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
+- **Four files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
   other nine of the streams and `random.js` the two of `crypto`. Reading one of the nine runs
-  `streams.js` too, but turns only the nine into plain properties.
+  `streams.js` too, but turns only the nine into plain properties. `body-streams.js` defines no
+  global: it and `streams.js` run when the bundle first reads a response's `body`, or clones a
+  response that is still coming, and no global is replaced by that.
 - **Cost.** A session that uses none of them keeps about 11 KB of heap for them. `streams.js`
-  keeps about 86 KB more, and `transforms.js` about 106 KB on top of that; `random.js` keeps about
-  8 KB.
+  keeps about 86 KB more, and `transforms.js` about 106 KB or `body-streams.js` about 19 KB on
+  top of that; `random.js` keeps about 8 KB.
 - **Streams.** `ReadableStream` has `start`, `pull`, `cancel`, a queuing strategy, `getReader`,
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a

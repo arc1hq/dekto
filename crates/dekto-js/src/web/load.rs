@@ -4,25 +4,34 @@
 //! `load.js` defines the accessors that stand in for those globals and holds the built-ins
 //! the files may use. It runs before the bundle, as `web.js` does. Each file is one function
 //! that takes those built-ins, and what else it needs (what the file it builds on gives it,
-//! or a native helper), and returns the globals it defines by name.
+//! or a native helper), and returns the globals it defines by name. `body-streams.js` defines
+//! none: it loads when a response needs a stream object.
 
 use super::random;
 use rquickjs::{Ctx, Function, context::EvalOptions};
 
-/// Defines the globals that load on first use. Call it before any bundle code runs. `source`
-/// gives `crypto` its random bytes.
+/// Defines the globals that load on first use, and gives `connect`, which `web.js` returned,
+/// the way to what a response's body needs of them. Call it before any bundle code runs.
+/// `source` gives `crypto` its random bytes.
 ///
 /// The loaders are closure arguments of `load.js`, so no bundle can name them, and they
 /// take no input. A load that fails, for example out of heap or stack, throws the engine's
 /// own error out of the bundle's read and leaves every global as it was.
-pub(crate) fn install(ctx: &Ctx<'_>, source: random::Source) -> rquickjs::Result<()> {
+pub(crate) fn install<'js>(
+    ctx: &Ctx<'js>,
+    connect: Function<'js>,
+    source: random::Source,
+) -> rquickjs::Result<()> {
     let streams = loader(ctx, "dekto:streams", include_str!("streams.js"))?;
     let transforms = loader(ctx, "dekto:transforms", include_str!("transforms.js"))?;
+    let bodies = loader(ctx, "dekto:body-streams", include_str!("body-streams.js"))?;
     let random = loader(ctx, "dekto:random", include_str!("random.js"))?;
     let random_bytes = random::function(ctx, source)?;
     evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((
         streams,
         transforms,
+        bodies,
+        connect,
         random,
         random_bytes,
     ))

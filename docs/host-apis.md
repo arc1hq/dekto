@@ -1386,10 +1386,12 @@ whether a redirect was followed. The fragment is never sent.
 
 ### What differs from a browser
 
-- **Bodies are buffered.** `fetch` resolves once the whole body has arrived, and `body`
-  is always `null`, so `response.body.getReader()` throws a `TypeError`. Read with `text()`, `json()`, `arrayBuffer()` or `bytes()`. Server-sent
-  events, token-by-token LLM output and long polls wait for the body to end, or fail
-  `timeout` at the 300 s deadline. Aborting after `fetch` resolved changes nothing.
+- **A response's body streams, a request's does not.** `fetch` resolves once the headers have
+  arrived, as in a browser. `response.body` is a `ReadableStream` of `Uint8Array` chunks, or
+  `null` for a HEAD request and for status 204, 205 and 304. `text()`, `json()`,
+  `arrayBuffer()` and `bytes()` wait for the rest. Native reads ahead of the app by at most
+  256 KiB once it streams. A request's `body` is always `null`, and a stream as a request body
+  is a `TypeError`.
 - **No `Blob` or `FormData`.** `blob()` and `formData()` reject with `code:
   "unsupported"`, and such a body is a `TypeError`. Build a multipart body yourself as
   bytes. An object that is not a string, `URLSearchParams`, `ArrayBuffer` or view is a
@@ -1417,44 +1419,53 @@ whether a redirect was followed. The fragment is never sent.
   them does not work.
 
 If your TypeScript configuration includes the DOM library, it types members Dekto does
-not have (`body` as a stream, `blob()`, `FormData`); they fail at run time as above.
+not have (a request's `body` as a stream, `blob()`, `FormData`); they fail at run time as above.
 
 ### Limits
 
-| Limit                                          | Value                                                                                  | Past it                      |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------- |
-| URL                                            | 32,768 UTF-8 bytes                                                                     | `too_large`                  |
-| Method                                         | 64 bytes                                                                               | `too_large`                  |
-| Request headers                                | 128, and 65,536 bytes of names and values                                              | `too_large`                  |
-| Request body                                   | 16 MiB                                                                                 | `too_large`                  |
-| Response head                                  | 65,536 bytes and 128 headers                                                           | `protocol`                   |
-| Response body, on the wire and after inflation | 16 MiB                                                                                 | `too_large`                  |
-| Requests in flight per session                 | 256                                                                                    | `busy`                       |
-| Request bodies held per session                | 32 MiB                                                                                 | `busy`                       |
-| Arrived bodies JS has not taken, per session   | 32 MiB                                                                                 | `busy`; queued requests wait |
-| Requests running at once, per process          | 6, all hosts, and up to 32 bodies that wait for JavaScript; the rest queue in order    | they wait                    |
-| Redirects                                      | 20                                                                                     | `redirect`                   |
-| Connect                                        | 15 s per name lookup and per connect with its TLS handshake                            | `timeout`                    |
-| Idle                                           | 60 s between two reads or two writes                                                   | `timeout`                    |
-| Deadline                                       | 300 s from when a worker starts the request, redirects and the last body byte included | `timeout`                    |
+| Limit                                                      | Value                                                                                  | Past it                      |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------- |
+| URL                                                        | 32,768 UTF-8 bytes                                                                     | `too_large`                  |
+| Method                                                     | 64 bytes                                                                               | `too_large`                  |
+| Request headers                                            | 128, and 65,536 bytes of names and values                                              | `too_large`                  |
+| Request body                                               | 16 MiB                                                                                 | `too_large`                  |
+| Response head                                              | 65,536 bytes and 128 headers                                                           | `protocol`                   |
+| Response body read whole, on the wire and after inflation  | 16 MiB; none for a body read through `response.body`                                   | `too_large`                  |
+| Requests in flight per session                             | 256, each until its response's body has ended or was let go of                         | `busy`                       |
+| Request bodies held per session                            | 32 MiB                                                                                 | `busy`                       |
+| Arrived bodies JS has not taken, per session               | 32 MiB                                                                                 | `busy`; queued requests wait |
+| Requests running at once, per process                      | 6, all hosts, and up to 32 bodies that wait for JavaScript; the rest queue in order    | they wait                    |
+| Redirects                                                  | 20                                                                                     | `redirect`                   |
+| Connect                                                    | 15 s per name lookup and per connect with its TLS handshake                            | `timeout`                    |
+| Idle                                                       | 60 s between two reads or two writes                                                   | `timeout`                    |
+| Deadline                                                   | 300 s from when a worker starts the request, redirects and the last body byte included | `timeout`                    |
+| Silence while a body streams, instead of idle and deadline | 300 s in which no byte came from the server and the app took none                      | `timeout`                    |
 
 The limits are Rust constants in `dekto_core::http`, and the six workers are
-`dekto_net::MAX_WORKERS`. A `Content-Length` over 16 MiB fails as soon as JavaScript has
-the response's head, and a gzip body fails once it inflates past 16 MiB, so a decompression bomb costs at most 16 MiB; a body whose compressed size is over
-16 MiB fails too. A body shorter than its `Content-Length` is `protocol`. Before the head
-has arrived the deadline bounds each step by itself (sending the request, receiving the
-head), so a server slow at several of them can hold a request longer than 300 s. Time spent
-waiting for one of the six workers does not count towards the deadline: for a bound on
-the whole call, pass `AbortSignal.timeout(ms)` as the `signal`.
+`dekto_net::MAX_WORKERS`. What fails after the headers rejects `text()` or the stream's
+read, not `fetch`, with the same `TypeError` and `code`. Reading a body whole whose
+`Content-Length` is over 16 MiB fails at once, and a gzip body fails once it inflates past
+16 MiB, so a decompression bomb costs at most 16 MiB; a body whose compressed size is over
+16 MiB fails too. The text of a `clone()` and of a `Response` made from a stream has the
+same 16 MiB limit. A body shorter than its `Content-Length` is `protocol`. A body that
+streams may go on for as long as it likes. One that is still coming and that the app
+neither reads nor drops is `timeout` at the 300 s deadline, or after 300 s of silence once
+16 MiB of it wait. Before the head has arrived the deadline bounds each step by itself
+(sending the request, receiving the head), so a server slow at several of them can hold a
+request longer than 300 s. Time spent waiting for one of the six workers does not count
+towards the deadline: for a bound on the whole call, pass `AbortSignal.timeout(ms)` as the
+`signal`.
 
 ### Abort
 
-With an aborted `signal`, `fetch` rejects with `signal.reason` and sends nothing.
-Aborting a request in flight rejects its promise with `signal.reason` at once, inside
-`abort()`. A queued request then never reaches the server; a running one has its
-connection closed, unless it is still looking up the host name or connecting, which ends
-within the 15 s connect limit. A POST the server already received may have had its
-effect: the app cannot learn the outcome.
+With an aborted `signal`, `fetch` rejects with `signal.reason` and sends nothing. Aborting
+a request in flight rejects its promise with `signal.reason` at once, inside `abort()`. The
+signal covers the body too: until that has ended, aborting rejects a waiting `text()` or
+read with `signal.reason` and fails every later one, so `AbortSignal.timeout(ms)` bounds
+the whole call. Once the body has arrived, aborting changes nothing. A queued request then
+never reaches the server; a running one has its connection closed, unless it is still
+looking up the host name or connecting, which ends within the 15 s connect limit. A POST
+the server already received may have had its effect: the app cannot learn the outcome.
 
 ### Certificates
 
@@ -1504,12 +1515,12 @@ is there.
 ### Libraries
 
 Libraries that call the global `fetch`, read bodies with `text()` or `json()` and cancel
-with `AbortController` (a REST client, a GraphQL client's plain queries) need nothing
-more. Features that read `response.body` as a stream (`@defer`, multipart subscriptions,
-upload or download progress) do not work. There is no `window`, so a library that tells
-a browser from a server with `typeof window` takes its server path. TanStack Query does,
-and then uses its server defaults for retries and for how long unused data is kept: set
-`retry` and `gcTime` in the `QueryClient`'s `defaultOptions`.
+with `AbortController` (a REST client, a GraphQL client's plain queries) need nothing more.
+Features that read `response.body` as a stream (`@defer`, multipart subscriptions, download
+progress) can read it; upload progress does not work. There is no `window`, so a library
+that tells a browser from a server with `typeof window` takes its server path. TanStack
+Query does, and then uses its server defaults for retries and for how long unused data is
+kept: set `retry` and `gcTime` in the `QueryClient`'s `defaultOptions`.
 
 ## Secure random values
 

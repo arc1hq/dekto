@@ -53,7 +53,7 @@ fn a_body_is_read_part_by_part_each_asked_for_once() {
     );
     assert_eq!(
         running.settled(),
-        ["null status,url,redirected,headers,read,whole"]
+        ["null status,url,redirected,headers,body,read,whole"]
     );
     for piece in [more(b"one"), more(b"three"), last(b"")] {
         assert_eq!(told.asks(), [BodyDemand::Next]);
@@ -174,27 +174,8 @@ fn a_failure_rejects_the_read_that_waits_or_is_thrown_by_the_next_one() {
     assert_eq!(told.cancels(), 0);
 }
 
-/// `fetch` still resolves only once the whole body is there, and asks for all of it.
 #[test]
-fn fetch_waits_for_the_whole_body_and_asks_for_it_with_the_head() {
-    let host = Arc::new(ByHand::default());
-    let mut running = Running::start(fetching(
-        "fetch(target).then(async response =>
-             console.log(response.status, await response.text()));",
-        Some(host.clone()),
-    ));
-    let (reply, told) = host.only();
-    let mut body = reply.head(head(200));
-    assert_eq!(running.settled(), Vec::<String>::new());
-    assert_eq!(told.asks(), [BodyDemand::Rest]);
-    body.part(last(b"all of it"), Box::new(()));
-    assert_eq!(running.settled(), ["200 all of it"]);
-    running.stop();
-    assert_eq!(told.cancels(), 0);
-}
-
-#[test]
-fn fetch_fails_after_the_head_exactly_as_before_it() {
+fn text_fails_after_the_head_exactly_as_fetch_does_before_it() {
     const FAILURES: [HttpError; 8] = [
         HttpError::Timeout,
         HttpError::Connect,
@@ -209,7 +190,7 @@ fn fetch_fails_after_the_head_exactly_as_before_it() {
     let mut running = Running::start(fetching(
         &format!(
             "for (let i = 0; i < {}; i++)
-                 fetch(target).then(() => console.log('resolved'), error => console.log(
+                 fetch(target).then(response => response.text()).then(() => console.log('resolved'), error => console.log(
                      error instanceof TypeError, error.code, error.message,
                      Object.keys(error).join()));",
             2 * FAILURES.len() + 2
@@ -240,32 +221,6 @@ fn fetch_fails_after_the_head_exactly_as_before_it() {
     drop(body);
     assert_eq!(running.settled(), [crashed]);
     running.stop();
-}
-
-#[test]
-fn aborting_a_fetch_in_mid_body_rejects_it_and_cancels_the_request() {
-    let host = Arc::new(ByHand::default());
-    let source = format!(
-        "{ACK}
-         const controller = new AbortController();
-         __dekto.listen({{event() {{ controller.abort(); }}, fatal() {{}}}});
-         fetch(target, {{signal: controller.signal}})
-             .then(() => console.log('resolved'), error => console.log(error.name));",
-        ACK = super::http::ACK
-    );
-    let mut running = Running::start(fetching(&source, Some(host.clone())));
-    let (reply, told) = host.only();
-    let mut body = reply.head(head(200));
-    assert_eq!(running.settled(), Vec::<String>::new());
-    running.press();
-    assert_eq!(running.settled(), ["AbortError"]);
-    assert_eq!(told.cancels(), 1);
-    let leases = Arc::new(AtomicUsize::new(0));
-    body.part(last(b"late"), Box::new(Lease(leases.clone())));
-    assert_eq!(leases.load(Ordering::SeqCst), 1);
-    assert_eq!(running.settled(), Vec::<String>::new());
-    running.stop();
-    assert_eq!(told.cancels(), 1);
 }
 
 /// A promise resolved with an object reads its `then`, so one on `Object.prototype` would be

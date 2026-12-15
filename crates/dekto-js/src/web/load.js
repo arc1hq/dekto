@@ -1,10 +1,11 @@
-(streams, transforms, random, randomBytes) => {
-  // Globals whose file loads when a bundle first reads one of them. The first three
-  // arguments are native's loaders of one file each (load.rs), which compile it and return
-  // its function, and `randomBytes` is the native helper of the third (random.rs); they
-  // all stay in this closure. A file loads after the bundle has run, so it may
-  // use nothing but syntax and these built-ins, captured here before the bundle runs: a
-  // bundle that patches a prototype or replaces a global cannot change how it works.
+(streams, transforms, bodies, connect, random, randomBytes) => {
+  // Globals whose file loads when a bundle first reads one of them. `streams`, `transforms`,
+  // `bodies` and `random` are native's loaders of one file each (load.rs), which compile it
+  // and return its function; `connect` is body.js's and takes the way to what a response
+  // needs of the streams; `randomBytes` is the native helper of random.js (random.rs). They
+  // all stay in this closure. A file loads after the bundle has run, so it may use nothing
+  // but syntax and these built-ins, captured here before the bundle runs: a bundle that
+  // patches a prototype or replaces a global cannot change how it works.
   const define = Object.defineProperty,
     attempt = Reflect.defineProperty,
     descriptor = Object.getOwnPropertyDescriptor,
@@ -106,7 +107,13 @@
     }
   };
 
-  const readable = once(streams);
+  // Until then no stream exists, so nothing needs to load to tell that a value is none.
+  let streamsLoaded = false;
+  const readable = once(() => {
+    const run = streams();
+    streamsLoaded = true;
+    return run;
+  });
   lazily(readable, [
     "ReadableStream",
     "ReadableStreamDefaultReader",
@@ -124,6 +131,11 @@
     "CountQueuingStrategy",
     "ByteLengthQueuingStrategy",
   ]);
+  const bodyStreams = once(bodies, readableInternals);
+  connect(
+    () => bodyStreams().internals,
+    () => streamsLoaded,
+  );
   lazily(
     once(random, () => randomBytes),
     ["crypto", "Crypto"],

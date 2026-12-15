@@ -817,6 +817,8 @@ fn aborting_after_the_response_arrived_changes_nothing() -> TestResult {
         (async () => {
             const controller = new AbortController();
             const response = await fetch(target, {signal: controller.signal});
+            // Arrivals keep their order, so the first body is there once the second is.
+            await (await fetch(target)).text();
             controller.abort();
             log([response.status, await response.text(), controller.signal.aborted]);
         })();

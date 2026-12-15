@@ -2,7 +2,7 @@
 
 ## Context
 
-`fetch` settles once, with the whole body ([APP-FETCH](APP-FETCH.md)). An app that shows an
+`fetch` settled once, with the whole body ([APP-FETCH](APP-FETCH.md)). An app that shows an
 AI reply as it is written needs the head first and then each piece as it arrives, for as
 long as the reply takes.
 
@@ -30,8 +30,8 @@ also fixed at that point, when nobody knows yet whether the app will stream the 
   can still end a read in the middle of its wait.
 - **A pipe joins the thread that reads a body to the JS thread that asks for it**
   (`client/pipe.rs`). Every request of a `Client` runs through one. `Owner::open` hands out
-  the head, and `Ticket::read` asks for the body. App `fetch` asks for all of it as soon as JS
-  has the head.
+  the head, and `Ticket::read` asks for the body. App `fetch` asks once the app reads: for all
+  of it, or for the next part when the app reads `response.body`.
 - **A body that can wait for JS is lent its thread**, so that open streams do not hold up
   other requests ([Lending](#lending)).
 - **One clock per client ends every body that is due** ([The clock](#the-clock)).

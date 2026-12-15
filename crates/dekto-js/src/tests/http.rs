@@ -564,7 +564,8 @@ fn at_most_max_in_flight_requests_and_settling_or_aborting_one_admits_another() 
             for (let i = 0; i < {MAX_IN_FLIGHT}; i++) {{
                 const controller = new AbortController();
                 controllers.push(controller);
-                fetch(target, {{signal: controller.signal}}).then(() => {{
+                // A response counts until its body has ended.
+                fetch(target, {{signal: controller.signal}}).then(response => response.text()).then(() => {{
                     console.log('settled');
                     fetch(target);
                 }}, () => {{}});
@@ -826,8 +827,8 @@ fn arrivals_take_one_native_turn_each_after_module_replies_and_before_events() {
     assert_eq!(
         running.settled(),
         [
-            // The first HTTP turn is the first response's head, which settles nothing yet.
-            "module 1", "press", "module 2", "http 1", "http 2"
+            // The second HTTP turn is the first response's body, which nobody waits for.
+            "module 1", "http 1", "press", "module 2", "http 2"
         ]
     );
     running.stop();
@@ -868,11 +869,12 @@ fn aborting_after_the_reply_arrived_drops_the_waiting_completion_and_its_lease()
         fetch(target, {signal: controller.signal})
             .then(() => console.log('settled'), error => console.log(error.name));
         controller.abort();
-        fetch(target).then(response => console.log('settled', response.status));
+        fetch(target).then(async response =>
+            console.log('settled', response.status, (await response.text()).length));
         ",
         Some(host.clone()),
     ));
-    assert_eq!(running.settled(), ["AbortError", "settled 200"]);
+    assert_eq!(running.settled(), ["AbortError", "settled 200 0"]);
     assert_eq!(host.leases.load(Ordering::SeqCst), 2);
     assert_eq!(host.cancels.load(Ordering::SeqCst), 1);
     running.stop();

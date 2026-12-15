@@ -220,6 +220,7 @@
 
   const readInto = (reader, request) => {
     const stream = reader.stream;
+    stream.disturbed = true;
     if (stream.state === "closed") return request.close();
     if (stream.state === "errored") return request.error(stream.error);
     const controller = stream.controller;
@@ -239,6 +240,7 @@
     request.chunk(value);
   };
   const cancelStream = async (stream, reason) => {
+    stream.disturbed = true;
     if (stream.state === "closed") return;
     if (stream.state === "errored") throw stream.error;
     closeStream(stream);
@@ -276,6 +278,8 @@
   const newStream = () => ({
     __proto__: null,
     state: "readable",
+    // Whether it was ever read, piped or cancelled, for a response's `bodyUsed`.
+    disturbed: false,
     error: undefined,
     reader: undefined,
     controller: undefined,
@@ -311,7 +315,7 @@
       (error) => errorStream(stream, error),
     );
   };
-  let recordOf;
+  let recordOf, isStream;
   const create = (source, highWaterMark, size) => {
     const stream = new ReadableStream(internal);
     setUp(recordOf(stream), source, highWaterMark, size);
@@ -319,20 +323,17 @@
   };
 
   // Two streams that each get every chunk. The slower one's queue holds what the faster
-  // one has read. The source is cancelled once both are.
-  const tee = (stream) => {
+  // one has read. The source is cancelled once both are. At a `highWaterMark` of 0 neither
+  // reads ahead of its reader. `copy`, if given, makes the second stream's chunk of the
+  // first one's.
+  const tee = (stream, highWaterMark = 1, copy = undefined) => {
     const reader = acquire(stream),
       cancelled = deferred();
     const first = { __proto__: null, cancelled: false, reason: undefined },
       second = { __proto__: null, cancelled: false, reason: undefined };
     let reading = false,
       readAgain = false;
-    const each = (step) => {
-      if (!first.cancelled && canEnqueue(first.controller))
-        step(first.controller);
-      if (!second.cancelled && canEnqueue(second.controller))
-        step(second.controller);
-    };
+    const open = (side) => !side.cancelled && canEnqueue(side.controller);
     const pull = () => {
       if (reading) {
         readAgain = true;
@@ -346,13 +347,18 @@
         chunk: (value) =>
           microtask(() => {
             readAgain = false;
-            each((controller) => enqueue(controller, value));
+            // Copied before the first stream's reader can change it.
+            const other =
+              copy !== undefined && open(second) ? copy(value) : value;
+            if (open(first)) enqueue(first.controller, value);
+            if (open(second)) enqueue(second.controller, other);
             reading = false;
             if (readAgain) pull();
           }),
         close: () => {
           reading = false;
-          each(closeController);
+          if (open(first)) closeController(first.controller);
+          if (open(second)) closeController(second.controller);
           if (!first.cancelled || !second.cancelled)
             cancelled.resolve(undefined);
         },
@@ -379,7 +385,7 @@
             return cancelled.promise;
           },
         },
-        1,
+        highWaterMark,
       );
       side.controller = recordOf(result).controller;
       return result;
@@ -717,6 +723,7 @@
     }
     static {
       recordOf = (stream) => stream.#record;
+      isStream = (value) => isObject(value) && #record in value;
     }
   }
   define(ReadableStream.prototype, asyncIterator, {
@@ -733,7 +740,7 @@
     ReadableStreamDefaultController,
   };
   for (const name in globals) tagged(globals[name], name);
-  // What transforms.js builds on.
+  // What transforms.js and body-streams.js build on.
   const internals = {
     __proto__: null,
     nothing,
@@ -752,6 +759,8 @@
     tagged,
     create,
     recordOf,
+    isStream,
+    tee,
     desiredSize,
     canEnqueue,
     wantsChunk,

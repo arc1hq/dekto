@@ -163,16 +163,17 @@ fn random_source(options: &Options) -> crate::web::random::Source {
 }
 
 /// What the web globals' native functions hold weakly, kept for the session.
-struct WebKeys {
+pub(crate) struct WebKeys {
     keys: Rc<crate::web::Keys>,
     http_keys: Rc<crate::session::http_calls::HttpKeys>,
 }
 
-/// Evaluates `web.js` with the native web helpers and fetch's request primitive, after
-/// `host.js` (its timers and `performance.now`) and before the bundle. The helpers, `send`
-/// and `cancel` stay in the prelude's closure: they are never on `globalThis` or `__dekto`.
-/// The globals that load on first use follow it; `random` is where `crypto` gets its bytes.
-fn web_globals(
+/// Evaluates `web.js` with the native web helpers, fetch's request primitive and `body.js`,
+/// after `host.js` (its timers and `performance.now`) and before the bundle. The helpers,
+/// `send` and `cancel` stay in the prelude's closure: they are never on `globalThis` or
+/// `__dekto`. The globals that load on first use follow it; `random` is where `crypto` gets
+/// its bytes.
+pub(crate) fn web_globals(
     ctx: &Ctx<'_>,
     state: &Rc<Session>,
     http: &crate::NativeHttp,
@@ -182,9 +183,10 @@ fn web_globals(
     let request = crate::session::http_calls::functions(ctx, state, http)?;
     #[cfg(test)]
     expose_http(ctx, http, &request)?;
+    let bodies = crate::web::load::evaluate(ctx, "dekto:body", include_str!("web/body.js"))?;
     let prelude = crate::web::load::evaluate(ctx, "dekto:web", include_str!("web.js"))?;
-    prelude.call::<_, ()>((helpers.object, request.send, request.cancel))?;
-    crate::web::load::install(ctx, random)?;
+    let connect = prelude.call((helpers.object, request.send, request.cancel, bodies))?;
+    crate::web::load::install(ctx, connect, random)?;
     Ok(WebKeys {
         keys: helpers.keys,
         http_keys: request.keys,
