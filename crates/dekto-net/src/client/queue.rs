@@ -95,6 +95,11 @@ impl Queue {
         }
     }
 
+    /// Whether `owner` is neither closed nor forgotten since.
+    pub(super) fn is_open(&self, owner: OwnerId) -> bool {
+        self.owners.get(&owner).is_some_and(|queue| !queue.closed)
+    }
+
     /// Whether the bytes of `owner` that JS has not taken, delivered or still in a pipe, are
     /// at the cap.
     fn is_full(&self, owner: OwnerId) -> bool {

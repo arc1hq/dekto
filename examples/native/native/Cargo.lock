@@ -1119,7 +1119,9 @@ dependencies = [
  "flate2",
  "httparse",
  "ring",
+ "rustix",
  "rustls",
+ "rustls-platform-verifier",
  "ureq",
  "url",
 ]

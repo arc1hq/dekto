@@ -1,6 +1,6 @@
-//! The HTTP client behind app `fetch`: the URL policy, redirects followed in Dekto code,
-//! gzip inflated under the body cap, and every failure classified into
-//! [`dekto_core::http::HttpError`].
+//! The HTTP client behind app `fetch`, and the WebSocket client: the URL policy, redirects
+//! followed in Dekto code, gzip inflated under the body cap, and every failure classified
+//! into [`dekto_core::http::HttpError`].
 //!
 //! [`Agent::execute`] runs one [`HttpRequest`] to completion on the calling thread and
 //! returns a whole [`HttpResponse`]. Everything a server sends is untrusted: the head is
@@ -21,6 +21,9 @@
 //! and is checked again on every redirect hop, where a target on this machine is admitted
 //! only from a URL on this machine. Certificates are verified by the platform (`SecTrust`).
 //! No proxy, no cookies, HTTP/1.1 only.
+//!
+//! [`Owner::connect`] opens a WebSocket (WEB-SOCKET), under the same policy and the same
+//! certificate check, on a thread of its own.
 //!
 //! [`transport`] is the ureq agent builder, error classification and deadline this client
 //! shares with dekto-updates' HTTPS source, each crate passing in its own trust policy.
@@ -55,6 +58,7 @@ pub use client::{
     Stopped, Ticket,
 };
 pub use exchange::OpenResponse;
+pub use socket::{Socket, SocketReceive};
 
 /// The `User-Agent` a request carries unless the app sets its own: the crate and its
 /// version, nothing about the app, the user or the machine.

@@ -21,6 +21,9 @@
 //!
 //! A request's deadline counts from when a worker starts it, so time spent in the queue does
 //! not count against it.
+//!
+//! An owner's sockets ([`Owner::connect`]) have threads of their own and share nothing with
+//! its requests but the owner's close and the client's stop.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -32,6 +35,7 @@ pub use dekto_thread::Stopped;
 use dekto_thread::ThreadGroup;
 
 use crate::exchange::{self, Bound};
+use crate::socket::{Link, Setup};
 use crate::transport::Deadline;
 use crate::{Agent, Cancel, Config, OpenResponse};
 
@@ -41,6 +45,7 @@ mod pipe;
 mod pool;
 mod queue;
 mod receive;
+mod sockets;
 mod worker;
 
 #[cfg(test)]
@@ -52,6 +57,8 @@ pub use pipe::AskError;
 use pool::{Most, Pool};
 use queue::{Closed, Queue};
 pub use receive::Receive;
+pub(crate) use receive::caught;
+use sockets::Sockets;
 use worker::Wake;
 
 /// The most worker threads a [`Client`] runs, over all owners and hosts: `NSURLSession`'s
@@ -73,7 +80,9 @@ pub enum Refusal {
     /// The owner's untaken response bytes are at
     /// [`MAX_UNTAKEN_BYTES`](dekto_core::http::MAX_UNTAKEN_BYTES): those delivered, until
     /// their [`Lease`] is dropped, and those a held body or a stream keeps waiting beyond its
-    /// first [`STREAM_WINDOW_BYTES`](dekto_core::http::STREAM_WINDOW_BYTES).
+    /// first [`STREAM_WINDOW_BYTES`](dekto_core::http::STREAM_WINDOW_BYTES). For a socket: the
+    /// owner has [`MAX_SOCKETS`](dekto_core::socket::MAX_SOCKETS), or the system has no thread
+    /// or file left for one more.
     Busy,
     /// The owner was closed.
     Closed,
@@ -81,7 +90,7 @@ pub enum Refusal {
     Stopped,
 }
 
-/// A refused request, with its receiver handed back unused.
+/// A refused request or socket, with its receiver handed back unused.
 pub struct Refused<R> {
     /// Why it was refused.
     pub reason: Refusal,
@@ -124,7 +133,7 @@ fn open_to_head<'cancel>(
 struct Sequence(u64);
 
 /// One owner of a client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct OwnerId(u64);
 
 /// The HTTP client of one process: the queue and the threads. Dropping it stops it without
@@ -148,12 +157,17 @@ pub struct Client {
 /// code that holds the client's may not ask a pipe anything.
 ///
 /// The slot's and the receiver's are leaves: no other lock of the client is taken inside.
+///
+/// A socket's lock (`socket::Link`) is a leaf too, and is not taken while `state` is held
+/// either: whoever ends sockets copies them out first.
 struct Shared {
     config: Config,
     most: Most,
     /// Makes each thread's agent; [`Agent::new`] outside tests.
     agent: fn(&Config) -> Agent,
     open: Box<Open>,
+    /// What every socket runs with.
+    sockets: Arc<Setup>,
     state: Mutex<State>,
     /// Signalled when a request becomes startable or the client stops.
     startable: Condvar,
@@ -190,6 +204,7 @@ struct State {
     queue: Queue,
     pool: Pool,
     clock: Clock,
+    sockets: Sockets,
     next_sequence: Sequence,
     next_owner: OwnerId,
 }
@@ -202,8 +217,8 @@ impl State {
 
     /// Whether the receiver of `job` may still be called: not once the client is stopped or
     /// the owner closed.
-    fn admits(&mut self, job: &Job) -> bool {
-        self.open() && self.queue.charge(job.owner, 0)
+    fn admits(&self, job: &Job) -> bool {
+        self.open() && self.queue.is_open(job.owner)
     }
 }
 
@@ -213,6 +228,7 @@ struct Parts {
     most: Most,
     agent: fn(&Config) -> Agent,
     open: Box<Open>,
+    sockets: Setup,
     #[cfg(test)]
     reports: Reports,
 }
@@ -229,9 +245,32 @@ impl Client {
             },
             agent: Agent::new,
             open: Box::new(open_to_head),
+            sockets: Setup::default(),
             #[cfg(test)]
             reports: Reports::default(),
         })
+    }
+
+    /// A client whose sockets run with `sockets` and trust what `agent`'s agents do.
+    #[cfg(test)]
+    pub(crate) fn with_sockets(agent: fn(&Config) -> Agent, sockets: Setup) -> Self {
+        Self::with_parts(Parts {
+            config: Config::default(),
+            most: Most {
+                workers: 0,
+                lent: 0,
+            },
+            agent,
+            open: Box::new(open_to_head),
+            sockets,
+            reports: Reports::default(),
+        })
+    }
+
+    /// How many sockets have a slot, over all owners.
+    #[cfg(test)]
+    pub(crate) fn sockets(&self) -> usize {
+        self.shared.lock().sockets.all().count()
     }
 
     fn with_parts(parts: Parts) -> Self {
@@ -240,6 +279,7 @@ impl Client {
             queue: Queue::default(),
             pool: Pool::new(parts.most),
             clock: Clock::default(),
+            sockets: Sockets::default(),
             next_sequence: Sequence(0),
             next_owner: OwnerId(0),
         };
@@ -249,6 +289,7 @@ impl Client {
                 most: parts.most,
                 agent: parts.agent,
                 open: parts.open,
+                sockets: Arc::new(parts.sockets),
                 state: Mutex::new(state),
                 startable: Condvar::new(),
                 due: Condvar::new(),
@@ -274,15 +315,18 @@ impl Client {
     /// Stops the client, the first time: every later submit is refused
     /// [`Refusal::Stopped`], queued requests are dropped, and running ones are cancelled
     /// wherever they are (waiting for the network, or for JS), so nothing is delivered whose
-    /// request was not over. Then waits for the threads to end, at most `wait`; one the
-    /// shutdown cannot interrupt (in a name lookup or TCP connect) is left to end with the
-    /// process. The second time it does nothing and returns zeros.
+    /// request was not over. Every socket is ended as by [`Owner::close`]. Then waits for the
+    /// threads to end, at most `wait`; one the shutdown cannot interrupt (in a name lookup or
+    /// TCP connect) is left to end with the process. The second time it does nothing and
+    /// returns zeros.
     ///
     /// It waits for every thread, and counts the clock and the first [`MAX_WORKERS`] started:
-    /// those that replaced a lent one are not in the result.
+    /// those that replaced a lent one, and the sockets' own, are not in the result. A socket's
+    /// helper is not waited for while it is inside a name lookup or a TCP connect: it shares
+    /// nothing with the client by then but the socket's slot.
     #[must_use]
     pub fn stop(&self, wait: Duration) -> Stopped {
-        let (jobs, threads) = {
+        let (jobs, links, threads) = {
             let mut state = self.shared.lock();
             let Some(threads) = state.threads.take() else {
                 return Stopped::default();
@@ -291,8 +335,12 @@ impl Client {
             self.shared.due.notify_all();
             let mut jobs = state.queue.drain();
             jobs.extend(state.queue.running().cloned());
-            (jobs, threads)
+            let links: Vec<Arc<Link>> = state.sockets.all().cloned().collect();
+            (jobs, links, threads)
         };
+        for link in &links {
+            link.leave();
+        }
         for job in &jobs {
             self.shared.cancel(job);
         }
@@ -306,7 +354,8 @@ impl Drop for Client {
     }
 }
 
-/// One session's submitter. Closing or dropping it cancels every request it submitted.
+/// One session's submitter. Closing or dropping it cancels every request it submitted and ends
+/// every socket it opened.
 pub struct Owner {
     shared: Arc<Shared>,
     id: OwnerId,
@@ -370,9 +419,18 @@ impl Owner {
 
     /// Closes the owner: later submits are refused [`Refusal::Closed`], its queued requests
     /// are dropped, and its running ones are cancelled, with what JS has not read of their
-    /// bodies. Idempotent; never blocks.
+    /// bodies. Its sockets end without another call to their receivers: each server is told
+    /// 1001, going away, if that can be sent without waiting, and the connection is closed.
+    /// Idempotent; never blocks.
     pub fn close(&self) {
-        let jobs = self.shared.lock().queue.close(self.id);
+        let (jobs, links) = {
+            let mut state = self.shared.lock();
+            let links: Vec<Arc<Link>> = state.sockets.of(self.id).cloned().collect();
+            (state.queue.close(self.id), links)
+        };
+        for link in &links {
+            link.leave();
+        }
         for job in &jobs {
             self.shared.cancel(job);
         }

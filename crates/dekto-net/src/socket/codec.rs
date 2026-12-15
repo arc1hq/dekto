@@ -75,7 +75,6 @@ pub(crate) enum Violation {
 
 impl Violation {
     /// The code of the close frame that answers it (§7.4.1).
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 answers with it"))]
     pub(crate) const fn close_code(self) -> CloseCode {
         match self {
             Self::NotUtf8 => CloseCode::INVALID_DATA,
@@ -94,7 +93,6 @@ impl Violation {
     }
 
     /// The failure the app sees.
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 ends the socket with it"))]
     pub(crate) const fn error(self) -> HttpError {
         match self {
             Self::TooBig => HttpError::TooLarge,
@@ -198,10 +196,6 @@ pub(crate) struct Decoder {
 impl Decoder {
     /// A decoder for the bytes after the upgrade's head, accepting messages of at most
     /// `max_message` bytes or [`MAX_MESSAGE_BYTES`], whichever is less.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "ws-2 reads a socket through it")
-    )]
     pub(crate) fn new(max_message: usize) -> Self {
         Self {
             max_message: max_message.min(MAX_MESSAGE_BYTES),
@@ -220,10 +214,6 @@ impl Decoder {
     /// The first [`Violation`], as soon as the bytes show it: what an earlier byte decides
     /// does not wait for a later one. What was joined so far is dropped, and every later call
     /// returns the same violation.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "ws-2 reads a socket through it")
-    )]
     pub(crate) fn decode(&mut self, input: &mut &[u8]) -> Result<Option<Event>, Violation> {
         loop {
             match std::mem::replace(&mut self.stage, Stage::Header(Header::Start)) {
@@ -449,7 +439,6 @@ pub(crate) struct MaskingKey([u8; 4]);
 
 impl MaskingKey {
     /// A key of four bytes nobody can predict.
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 draws the keys"))]
     pub(crate) fn new(random: [u8; 4]) -> Self {
         Self(random)
     }
@@ -470,16 +459,19 @@ pub(crate) struct Outgoing {
 
 impl Outgoing {
     /// A message of which nothing has been framed.
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 sends through it"))]
     pub(crate) fn new(message: SocketMessage) -> Self {
         Self { message, framed: 0 }
+    }
+
+    /// The message's bytes that are in no frame yet.
+    pub(crate) fn left(&self) -> usize {
+        self.message.data().as_bytes().len() - self.framed
     }
 
     /// Appends the message's next frame to `output` and returns the message when it has
     /// more. Control frames may go between any two of its frames, another message may not
     /// (§5.4). An empty message is one empty frame, and a text may be cut inside a character
     /// (§5.6).
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 sends through it"))]
     pub(crate) fn next_frame(self, key: MaskingKey, output: &mut Vec<u8>) -> Option<Self> {
         let Self { message, framed } = self;
         let (_, rest) = message.data().as_bytes().split_at(framed);
@@ -497,10 +489,10 @@ impl Outgoing {
 }
 
 /// A control frame to send.
-#[cfg_attr(not(test), expect(dead_code, reason = "ws-2 sends them"))]
 #[derive(Debug)]
 pub(crate) enum Control {
     /// Asks the server for a pong. It carries nothing.
+    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2b asks a silent server"))]
     Ping,
     /// Answers a ping with its payload.
     Pong(PingPayload),
@@ -509,7 +501,6 @@ pub(crate) enum Control {
 }
 
 /// Appends a control frame to `output`.
-#[cfg_attr(not(test), expect(dead_code, reason = "ws-2 sends through it"))]
 pub(crate) fn encode_control(control: &Control, key: MaskingKey, output: &mut Vec<u8>) {
     match control {
         Control::Ping => write_frame(FIN | PING, &[], key, output),

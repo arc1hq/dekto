@@ -1,10 +1,11 @@
 //! Loopback test servers on 127.0.0.1 for this crate's tests and, through the
 //! `test-support` feature, other crates' (dekto-updates' and the runner's): a plain-HTTP
-//! [`Server`], an HTTPS one with a test-only root ([`tls`]), and the [`Loopback`] core both
-//! are built on. [`Server`] is scripted per request: it reads the whole request (the head,
-//! then a `Content-Length` body; chunked request bodies are not read, and this crate never
-//! sends one), records it, and answers with what the handler returns for it. Nothing here
-//! reaches the network, and nothing panics: failures are returned.
+//! [`Server`], an HTTPS one with a test-only root ([`tls`]), a WebSocket one whose side of
+//! each connection the test plays itself ([`socket`]), and the [`Loopback`] core they are
+//! built on. [`Server`] is scripted per request: it reads the whole request (the head, then
+//! a `Content-Length` body; chunked request bodies are not read, and this crate never sends
+//! one), records it, and answers with what the handler returns for it. Nothing here reaches
+//! the network, and nothing panics: failures are returned.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -15,6 +16,7 @@ use std::thread::JoinHandle;
 use dekto_core::http::{MAX_REQUEST_BODY_BYTES, MAX_REQUEST_HEADER_BYTES};
 
 mod script;
+pub mod socket;
 pub mod tls;
 
 use script::Scripts;
@@ -187,8 +189,8 @@ impl<Record> Records<Record> {
     }
 }
 
-/// The part every loopback test server shares, [`Server`] and [`tls::TlsServer`]: a
-/// listener on `127.0.0.1:<free port>` whose thread hands each accepted connection, one at
+/// The part every loopback test server shares, [`Server`], [`tls::TlsServer`] and
+/// [`socket::SocketServer`]: a listener on `127.0.0.1:<free port>` whose thread hands each accepted connection, one at
 /// a time, to the server's handler, a count of the connections, the records the handler
 /// keeps, and a stop. On drop it shuts the connection being served down on both sides
 /// (ending a stalled reply or a read waiting on the client), wakes the accept loop and

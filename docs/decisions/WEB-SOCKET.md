@@ -8,8 +8,8 @@ against the macOS trust store, and worker threads with a bounded stop
 ([APP-FETCH](APP-FETCH.md)). What is missing is the opening handshake, the framing, and a
 thread that keeps one connection going both ways.
 
-This record covers the types, the codec and the handshake. Nothing uses them yet: the socket
-thread, the engine's side and the `WebSocket` global build on them.
+This record covers the types, the codec, the handshake and the socket's thread. No app can
+reach them yet: the engine's side and the `WebSocket` global build on them.
 
 ## Decision
 
@@ -53,8 +53,10 @@ wrong in use, tungstenite without `handshake` can replace `codec.rs` alone.
 
 ## Limits
 
-In `dekto_core::socket`. The thread and the engine's side keep the ones that count sockets,
-queues and time.
+In `dekto_core::socket`. Of these, `MAX_UNTAKEN_MESSAGES`, `MAX_UNTAKEN_MESSAGE_BYTES`,
+`MAX_SEND_QUEUE_BYTES`, `PING_AFTER` and `PONG_WAIT` are not enforced yet: unit ws-2b adds
+them to the thread. Until then messages go to the app as fast as they arrive, any number can
+wait to be sent, and a server that goes silent is not noticed.
 
 | Constant                    | Value           | Past it                                         |
 | --------------------------- | --------------- | ----------------------------------------------- |
@@ -115,10 +117,62 @@ because a server may send its first frame in the same packet.
   them, so it never waits for a whole 16 MiB message, and only one frame's bytes are copied
   to be masked.
 
+## The thread
+
+Each socket has one thread, which waits in one `poll` for its connection and for the app.
+What the app does goes into a `Link` behind a mutex, and a byte on a socket pair wakes the
+thread. So `send` and `close` never wait, and no lock is held while the thread does.
+
+- **The lookup and the TCP connect have a helper thread**, because neither can be
+  interrupted. The socket's own thread waits for the result like for everything else, so an
+  app can close a socket whose lookup hangs and hear of it at once.
+- **The helper holds the socket's slot** until the lookup and the connect are over. Sockets
+  opened and closed in a loop against a name server that does not answer therefore stop at
+  `MAX_SOCKETS`, and cannot pile up threads.
+- **Trust is `fetch`'s.** The policy is checked with `wss` as `https` and `ws` as `http`. The
+  roots are read from the agent `fetch` uses, so one function chooses them for both. Roots of
+  a kind the socket does not know fail it.
+- **Each step of connecting** (the lookup, TCP, TLS, the handshake) has `fetch`'s connect
+  timeout, 15 s. The addresses of a name share TCP's: each but the last gets half of what is
+  left.
+- **A frame is added only when the last one is gone.** A pong goes first, then messages, then
+  the app's close frame. Only the latest ping is answered (RFC 6455 §5.5.3 allows that), so a
+  flood of them keeps one pong.
+- **The nonce and the masking keys** come from the operating system through ring. If it gives
+  none, the socket fails `crashed` and nothing more is sent, not even a close frame.
+
+rustls's own buffers are bounded too. It takes at most 64 KiB of plaintext ahead of the
+connection, which is two frames, and it is given one at a time. It keeps at most 16 KiB of
+received plaintext unread before it refuses more, and one incomplete record of at most
+18,437 bytes, or 64 KiB while it joins a handshake message.
+
+### Endings
+
+| What happens                           | The app gets                     | The server gets                |
+| -------------------------------------- | -------------------------------- | ------------------------------ |
+| The app closes, and the server answers | the server's code and reason     | the queued messages, the close |
+| The app closes while connecting        | `stopped`                        | the connection's end           |
+| The server closes                      | its code and reason              | the same close frame back      |
+| The server breaks the protocol         | `protocol` or `too_large`        | 1002, 1007 or 1009             |
+| The connection ends with no close      | `connect`                        | nothing                        |
+| TLS fails                              | `tls`, or `certificate`          | TLS's own alert                |
+| A limit on time passes                 | `timeout`                        | the connection's end           |
+| The owner closes or the client stops   | nothing; its receiver is dropped | 1001, if it fits in at once    |
+
+After a close frame that ends the connection, the thread stays for at most `CLOSE_WAIT` until
+the server has closed its side. Closing first, with bytes of the server's unread, would reset
+the connection, and the server could lose the frame. The app has been told by then, and an
+owner's close or a stop ends the wait.
+
+`Client::stop` waits for the sockets' threads within its bound. Two things it cannot
+interrupt: a helper inside a lookup or a connect, which it does not wait for and which shares
+only the slot with the client, and macOS verifying a certificate, as with `fetch`.
+
 ## What the code must keep doing
 
 No byte sequence from a server may panic, and no announced length may cause an allocation.
 `codec.rs` and `handshake.rs` stay free of I/O, clocks and randomness. Every frame we send
-has a masking key of its own, drawn from the operating system's randomness. No extension is
-accepted without the code that implements it. `codec/tests/peer.rs` is written from the RFC
+has a masking key of its own, drawn from the operating system's randomness. A socket's thread
+blocks nowhere but in its `poll`, apart from the certificate check, and holds no lock there.
+No extension is accepted without the code that implements it. `codec/tests/peer.rs` is written from the RFC
 and does not call the codec, so that the two can disagree.

@@ -40,7 +40,7 @@ pub trait Receive: Send + Sync + 'static {
 
 /// What `work` returns, or `None` when it panicked: the code of a receiver, or of a request,
 /// must not end the thread it runs on.
-pub(super) fn caught<Out>(work: impl FnOnce() -> Out) -> Option<Out> {
+pub(crate) fn caught<Out>(work: impl FnOnce() -> Out) -> Option<Out> {
     match catch_unwind(AssertUnwindSafe(work)) {
         Ok(out) => Some(out),
         Err(payload) => {

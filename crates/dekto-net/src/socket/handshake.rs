@@ -25,7 +25,6 @@ pub(crate) struct HandshakeKey(String);
 
 impl HandshakeKey {
     /// The key of a nonce nobody can predict, a new one for each connection (§4.1 point 7).
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 draws the nonce"))]
     pub(crate) fn new(nonce: [u8; 16]) -> Self {
         Self(STANDARD.encode(nonce))
     }
@@ -47,7 +46,6 @@ impl HandshakeKey {
 ///
 /// # Errors
 /// `InvalidArgument` for a URL without a host.
-#[cfg_attr(not(test), expect(dead_code, reason = "ws-2 sends it"))]
 pub(crate) fn request_head(
     url: &Url,
     request: &SocketRequest,
@@ -102,7 +100,6 @@ pub(crate) struct Answer {
 }
 
 /// What an [`Answer`] is after some more bytes.
-#[cfg_attr(not(test), expect(dead_code, reason = "ws-2 acts on it"))]
 pub(crate) enum Reading {
     /// Its head is not complete.
     More(Answer),
@@ -113,7 +110,6 @@ pub(crate) enum Reading {
 
 impl Answer {
     /// The answer to a request with `key` that offered `offered`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 reads the answer"))]
     pub(crate) fn new(key: &HandshakeKey, offered: Subprotocols) -> Self {
         Self {
             accept: key.accept(),
@@ -130,7 +126,6 @@ impl Answer {
     /// `Protocol` for a head over that limit or over [`MAX_REQUEST_HEADERS`] headers, one
     /// that is not HTTP/1.1, and any answer but a 101 that §4.1 and the WebSocket standard
     /// accept: see [`Answer::judge`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "ws-2 reads the answer"))]
     pub(crate) fn read(mut self, input: &mut &[u8]) -> Result<Reading, HttpError> {
         while !input.is_empty() {
             let line_end = input.iter().position(|&byte| byte == b'\n');

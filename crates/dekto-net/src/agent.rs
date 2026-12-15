@@ -57,6 +57,12 @@ impl Agent {
         }
     }
 
+    /// The roots its certificates are checked against, for the connections this crate makes
+    /// without ureq.
+    pub(crate) fn roots(&self) -> &RootCerts {
+        self.agent.config().tls_config().root_certs()
+    }
+
     /// Runs `request` on the calling thread until its final response's head has arrived: the
     /// policy on its URL, then each hop with the policy again on its target. The body stays on
     /// the connection for the caller to read. The deadline counts from this call and bounds
@@ -111,9 +117,10 @@ impl Agent {
     }
 }
 
-/// The trust anchors for app traffic: the platform verifier, so a certificate the Mac
-/// trusts (an enterprise CA, a TLS-inspecting proxy's root) is trusted here too, unlike
-/// dekto-updates, which keeps Mozilla's roots. The one place that chooses them.
+/// The trust anchors for app traffic, requests and sockets ([`Agent::roots`]): the platform
+/// verifier, so a certificate the Mac trusts (an enterprise CA, a TLS-inspecting proxy's root)
+/// is trusted here too, unlike dekto-updates, which keeps Mozilla's roots. The one place that
+/// chooses them.
 fn root_certs() -> RootCerts {
     RootCerts::PlatformVerifier
 }

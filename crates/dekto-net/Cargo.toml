@@ -21,14 +21,18 @@ dekto-thread = { path = "../dekto-thread" }
 # gzip is inflated here, under the body cap, never by ureq: ureq's `gzip` feature must stay
 # off because features unify and dekto-updates must see `Content-Encoding` (unit net-d).
 flate2.workspace = true
-# The WebSocket handshake (WEB-SOCKET): the response head, the accept value's SHA-1, and the
-# key's and accept value's base64.
+# The WebSocket client (WEB-SOCKET): the response head; the accept value's SHA-1 and the random
+# key and masks; the key's and accept value's base64.
 httparse.workspace = true
 ring.workspace = true
 base64.workspace = true
-# Only for the ring crypto provider and classifying certificate failures, and in `testing`
-# for the HTTPS test server.
+# A WebSocket's thread waits for its connection and for the app in one `poll`.
+rustix = { workspace = true, features = ["event"] }
+# The ring crypto provider, classifying certificate failures, a WebSocket's TLS, and in
+# `testing` the HTTPS test server.
 rustls.workspace = true
+# The certificate check ureq uses for `fetch`, for a WebSocket's TLS.
+rustls-platform-verifier.workspace = true
 ureq.workspace = true
 # The URL policy and redirect targets are judged on a parsed WHATWG URL.
 url.workspace = true

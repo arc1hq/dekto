@@ -19,6 +19,7 @@ use super::{
     Client, Lease, MAX_STREAMS, MAX_WORKERS, Open, Parts, Refusal, Reports, STOP_WAIT, Stopped,
     open_to_head,
 };
+use crate::socket::Setup;
 use crate::testing::{Reply, Server};
 use crate::transport::Deadline;
 use crate::{Agent, Cancel, Config, OpenResponse};
@@ -74,6 +75,7 @@ fn parts() -> Parts {
         },
         agent: Agent::new,
         open: Box::new(open_to_head),
+        sockets: Setup::default(),
         reports: Reports::default(),
     }
 }

@@ -43,8 +43,12 @@ sha2 = "=0.10.9"
 # dekto-net worker, never on the JS or GPUI thread.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+# The same check of app traffic's certificates for dekto-net's WebSocket connections, which do
+# not go through ureq (WEB-SOCKET); the exact version ureq's `platform-verifier` locks.
+rustls-platform-verifier = "=0.7.1"
 # dekto-net's WebSocket handshake (WEB-SOCKET): httparse reads the response head, ring (rustls'
-# provider here) computes the SHA-1 of `Sec-WebSocket-Accept`, base64 writes that and the key.
+# provider here) computes the SHA-1 of `Sec-WebSocket-Accept` and draws the key and the masks
+# from the operating system's randomness, base64 writes the key and the accept value.
 # Each is the exact version the HTTPS stack above already locks.
 httparse = "=1.10.1"
 ring = { version = "=0.17.14", default-features = false }

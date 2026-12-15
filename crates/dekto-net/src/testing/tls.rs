@@ -78,19 +78,7 @@ impl TlsServer {
     /// Returns why the listener could not be bound, the TLS configuration built, or the
     /// thread started.
     pub fn start(handler: impl Fn(&str) -> Reply + Send + Sync + 'static) -> io::Result<Self> {
-        let config = Arc::new(
-            rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(io::Error::other)?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from(LEAF.to_vec())],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(LEAF_KEY.to_vec())),
-            )
-            .map_err(io::Error::other)?,
-        );
+        let config = server_config()?;
         let handler: Box<Handler> = Box::new(handler);
         let scripts = Scripts::default();
         let loopback = Loopback::start("tls-test-server", {
@@ -123,6 +111,22 @@ impl TlsServer {
     pub fn connections(&self) -> usize {
         self.loopback.connections()
     }
+}
+
+/// What a test server does TLS with: the certificate [`TEST_ROOT`] signed, and no client
+/// authentication.
+pub(super) fn server_config() -> io::Result<Arc<rustls::ServerConfig>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(LEAF.to_vec())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(LEAF_KEY.to_vec())),
+        )
+        .map_err(io::Error::other)?;
+    Ok(Arc::new(config))
 }
 
 /// Reads one request head over TLS, records it, and answers it as `handler` says.
