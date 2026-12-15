@@ -54,11 +54,21 @@ below are the prototype's, on one Mac, unless they say otherwise.
   step, esbuild gives a file of a `"type": "module"` package Node's default import, which is
   all of `module.exports`. In a registry every module is required, so `import App from
   "./app"` would get the module and not the component.
+- **The linker writes what the bundle means.** `refresh-link.ts` takes what every import means
+  from the metafile of today's bundle, so a module gets from `require` what the bundle gives
+  it. One case needs the registry's help: the default import that a Node ES module (`.mts`,
+  `.mjs`, or the nearest package.json says `"type": "module"`) has of a CommonJS module is all
+  of `module.exports`. The graph names those specifiers as `nodeImports`, and the registry
+  hands out a copy of the exports whose `default` is the exports themselves, as esbuild's
+  `__toESM(x, 1)` does. A script is strict exactly if the bundle is.
 - **A full reload is the answer whenever a refresh is not safe**, and the terminal says why:
   a module that begins to export something else than components, a change in `dekto`,
   `node_modules`, `assets`, package.json or tsconfig.json, a `// @refresh reload` comment,
   no answer in time, or too many patches in one session. `// @refresh reset` remounts a
-  file's components.
+  file's components. An app that uses what a bundle has and a module by itself cannot have
+  runs as its bundle and never refreshes: a `data:` URL, a file imported as another type than
+  its name says, or a file that both imports and requires a module when the bundle gives it
+  two different things.
 - **The registry undoes module-scope side effects it knows**: timers (`setTimeout`,
   `setInterval`), and listeners of Dekto's own facades. They belong to the module that was
   running when they started. They end when a script that replaced or dropped that module
@@ -124,6 +134,13 @@ scheduled an update; the prototype's load times showed no difference beyond nois
 - A production build never names a hook.
 - The registry (`packages/dekto-cli/src/refresh-runtime/`) keeps the full script's code of every
   module of the app: a save that takes an edit back sends nothing for that file.
+- A patch has the code of every module that is not as it was in the last full load, and no
+  other, and names that load. It is sent without code too: an edit that was taken back, or an
+  import that means another module now, is a change that only the graph tells.
+- `refresh-link.test.ts` runs apps as the bundle and as a full script and compares what they
+  log, and what every example draws. A new esbuild may change what `moduleFiles` and
+  `refreshBuild` read of the metafile (`original`, `with`, `format`, `<runtime>`); those tests
+  say so.
 - The facades of `dekto` that take a listener are plain objects whose methods can be replaced,
   and each has a row in `refresh-runtime/effects.ts`. `refresh-effects.test.ts` reads the
   types of every export of `dekto` and fails if one has no row.
