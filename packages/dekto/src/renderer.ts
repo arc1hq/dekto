@@ -173,6 +173,10 @@ function session(host: Host) {
     }
   };
   const reconciler = Reconciler(config);
+  // Hands React's refresh functions to the hook a refreshable development build names
+  // (HOT-1). Elsewhere the hook is folded to undefined and this does nothing; a production
+  // build drops the line.
+  if (process.env.NODE_ENV !== "production") reconciler.injectIntoDevTools();
   host.listen({
     fatal,
     event(event) {

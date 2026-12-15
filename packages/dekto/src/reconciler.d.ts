@@ -32,6 +32,8 @@ declare module "react-reconciler" {
       key?: string | null,
     ): ReactNode;
     flushPassiveEffects(): boolean;
+    /** Calls the build's `__REACT_DEVTOOLS_GLOBAL_HOOK__`; false when it has none. */
+    injectIntoDevTools(): boolean;
   }
   export default function reconciler(
     config: import("./host-config-types.js").SupportedHostConfig,

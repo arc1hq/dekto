@@ -106,8 +106,15 @@ export function hostDefines(production: boolean): Record<string, string> {
  * Scope absent-global folding to the pinned dependency sources, preserving app names, and
  * patch the reconciler builds (`patchReconciler`). Frames in them map to the files' lines
  * as they are on disk.
+ *
+ * `devtoolsHook` is the global, or a member of one, that a reconciler build reads as
+ * `__REACT_DEVTOOLS_GLOBAL_HOOK__` (docs/decisions/HOT-1.md). By default there is none. A
+ * named one must exist before the reconciler's module runs, which reads it as it loads.
+ * React and the scheduler, which only report their own start to it, never see it.
  */
-export function hostPlugins(): NonNullable<BuildOptions["plugins"]> {
+export function hostPlugins(
+  devtoolsHook = "undefined",
+): NonNullable<BuildOptions["plugins"]> {
   return [
     {
       name: "dekto-react-probes",
@@ -124,7 +131,8 @@ export function hostPlugins(): NonNullable<BuildOptions["plugins"]> {
             const known = folded.get(path);
             if (known?.source === source)
               return { contents: known.contents, loader: "js" };
-            const input = RECONCILER_BUILD.test(path)
+            const reconciler = RECONCILER_BUILD.test(path);
+            const input = reconciler
               ? await patchedReconciler(path, source)
               : source;
             const { code: contents } = await transform(input, {
@@ -140,8 +148,11 @@ export function hostPlugins(): NonNullable<BuildOptions["plugins"]> {
                 reportError: "undefined",
                 // Reconciler AbortControllerLocal uses its built-in signal fallback.
                 AbortController: "undefined",
-                // React and scheduler module start/stop and reconciler DevTools injection are skipped.
-                __REACT_DEVTOOLS_GLOBAL_HOOK__: "undefined",
+                // React and scheduler module start/stop are skipped, and so is reconciler DevTools
+                // injection unless the build names a hook.
+                __REACT_DEVTOOLS_GLOBAL_HOOK__: reconciler
+                  ? devtoolsHook
+                  : "undefined",
                 // warnIfUpdatesNotWrappedWithActDEV: absent flag disables act warnings.
                 IS_REACT_ACT_ENVIRONMENT: "false",
               },

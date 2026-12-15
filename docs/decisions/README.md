@@ -39,6 +39,7 @@ records explain why it is that way.
 | [TRAY-1](TRAY-1.md)                     | Status items: one main-root declaration, shown by process-owned native items  |
 | [NTF-1](NTF-1.md)                       | Notifications use Dekto's own adapter, only inside a `.app`, from first use   |
 | [PWD-1](PWD-1.md)                       | A password field is a TextInput that native masks, and no `Debug` shows text  |
+| [HOT-1](HOT-1.md)                       | Fast Refresh runs changed modules again in the running engine, in dev only    |
 
 ## Stage IDs cited in code
 
@@ -116,6 +117,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | DP-FIX-7      | [chevron](../gpui/components/chevron.md), [date-picker](../gpui/components/date-picker.md), [stepper](../gpui/components/stepper.md)                                                                            |
 | FONTS-1       | [ADR FONTS-1](FONTS-1.md)                                                                                                                                                                                       |
 | GALLERY-HEAP  | [host](../host.md)                                                                                                                                                                                              |
+| HOT-1         | [ADR HOT-1](HOT-1.md)                                                                                                                                                                                           |
 | JSP-1         | [disclosure-group](../gpui/components/disclosure-group.md), [search-field](../gpui/components/search-field.md)                                                                                                  |
 | LAYER-ORDER   | [window](../gpui/components/window.md)                                                                                                                                                                          |
 | LC-12         | [ADR LIST-WINDOW](LIST-WINDOW.md), [list](../gpui/components/list.md)                                                                                                                                           |

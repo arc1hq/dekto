@@ -1,0 +1,120 @@
+# HOT-1: Fast Refresh runs changed modules again in the running engine, in development only
+
+## Context
+
+A save under `dekto dev` builds one script and replaces the whole session with it: a new
+JavaScript engine, and every `useState`, scroll position, focus and open window gone
+([dev](../dev.md#what-a-reload-keeps)). Other React toolchains keep that state with Fast
+Refresh: they run only the changed modules again, and React swaps the components in place.
+
+React does the swap itself. The development build of react-reconciler holds
+`setRefreshHandler` and `scheduleRefresh`, and gives both to
+`__REACT_DEVTOOLS_GLOBAL_HOOK__.inject` when the renderer calls `injectIntoDevTools`.
+React's refresh runtime (`react-refresh`) provides that hook and calls back through it.
+Two things kept them apart in Dekto. Nothing called `injectIntoDevTools`, and dekto-cli's
+`hostPlugins` folds the hook to `undefined` in React's files, because the engine has no
+such global.
+
+A prototype ran the module registry, the transform and React's refresh on Dekto's real
+renderer, in Node and in the unmodified debug runner, where the bundle evaluated later
+patches itself. It did not cover the runner, the line protocol or the menu. The figures
+below are the prototype's, on one Mac, unless they say otherwise.
+
+## Decision
+
+- **The reconciler's side, which this stage adds.**
+  - `renderer.ts` calls `reconciler.injectIntoDevTools()` once, right after it makes the
+    reconciler, under `process.env.NODE_ENV !== "production"`.
+  - `hostPlugins(devtoolsHook = "undefined")` takes the name that stands in for the hook in
+    the reconciler's file. React and the scheduler always get `undefined`: they only report
+    their own start to a hook. A build that names none, which is every build today, behaves
+    as before.
+- **A refreshable build is a list of modules, not one script.** Each module is a function,
+  kept by a small registry inside the engine, `__dektoHot`, whose `hook` is the name the
+  build passes to `hostPlugins`. A save sends only the modules that changed since the last
+  full load. The registry climbs from each to its importers until it reaches a boundary (a
+  module that exports only components, or the entry module), runs those modules again and
+  lets React's runtime swap the components. React flushes the swap synchronously, so a
+  refresh is at most one op batch.
+- **Today's build stays.** The same esbuild bundle is built on every save. It reports every
+  error and warning, and says what each import resolves to.
+- **oxc-transform 0.161.0 adds React's two refresh calls**, and only that: esbuild still
+  compiles TypeScript and JSX. It is a dependency of `dekto-cli` alone and is loaded only by
+  `dekto dev`. The prototype ran 0.163.0, then one day old; a build tool is pinned to a
+  release at least two weeks old, so golden tests have to prove 0.161.0 again.
+  `react-refresh` 0.19.0 is a devDependency, embedded into `dekto-cli`'s
+  `dist/` with its licence.
+- **A full reload is the answer whenever a refresh is not safe**, and the terminal says why:
+  a module that begins to export something else than components, a change in `dekto`,
+  `node_modules`, `assets`, package.json or tsconfig.json, a `// @refresh reload` comment,
+  no answer in time, or too many patches in one session. `// @refresh reset` remounts a
+  file's components.
+- **The registry undoes module-scope side effects it knows**: timers, and listeners of
+  Dekto's own facades. It does so from outside; the facades themselves do not change. A
+  socket or a store opened at module scope is not undone.
+- **Errors.** A build error leaves the running app and its state on screen. A run-time error
+  goes to the error screen as before, and the next good save is a full load.
+- **The line protocol stays 1.** The runner states `"refresh":1` in `hello`. Neither the wire
+  protocol nor the host interface changes for this, and only a `--dev` runner accepts a
+  refresh.
+- **A `Develop` menu with `Reload`**, Cmd-R, under `dekto dev` only. An app whose own menu
+  declares Cmd-R keeps it, and `Reload` then shows no shortcut.
+- **On by default**, with `--no-fast-refresh` and `"dekto": { "fastRefresh": false }` to turn
+  it off.
+
+## Why
+
+**Why a registry.** Evaluating the whole rebuilt script again while keeping module instances
+was built first and rejected: esbuild's script has no boundary between ES modules, so every
+module must be forced to CommonJS and import errors are lost, and each save sends 1.4 to
+1.8 MB. Patches are 31 to 57 KB. Reading hooks from a function's text needs no transform, but
+components that are not exported would lose their state, which is all of a one-file app.
+
+**Why a guarded line and not a development-only module.** esbuild folds
+`process.env.NODE_ENV` and drops the statement, so a production bundle is byte for byte what
+it would be without it. Production is what ships over the air, and `minimalApp` prices every
+byte of it. The same care rules out a line in each listener facade: in the prototype that
+changed production bytes, by 3 to 4 bytes of gzip.
+
+**Why the hook's name is a parameter.** A bundle that assigned a real
+`__REACT_DEVTOOLS_GLOBAL_HOOK__` would show it to React, the scheduler and app code as well.
+A name that only the reconciler's file reads reaches the one reader that needs it, and every
+other build keeps the folding it has.
+
+**Cost.** A development bundle grows by 47 bytes (20 to 22 bytes of gzip in counter, stall
+and gallery, measured on this change). With a hook present React also records which fibers
+scheduled an update; the prototype's load times showed no difference beyond noise.
+
+## What the code must keep doing
+
+- The production bundles of the minimal app, counter and gallery are byte for byte what they
+  would be without the `injectIntoDevTools` line. `packages/dekto-cli/src/bundler.test.ts`
+  builds each with and without it, and once with the call unguarded to show that the
+  comparison can fail. It compares scripts, not source maps: a map holds the text of
+  `renderer.ts`.
+- The named hook exists before the reconciler's module runs. The reconciler reads it as it
+  loads, so a member of a missing global throws there.
+- Only the reconciler's file reads it. The same test file runs a refresh through a named hook,
+  checks that state is kept and that one batch is sent, and that a build that names no hook
+  reaches none.
+- A production build never names a hook.
+- A react-reconciler upgrade checks that `injectIntoDevTools` still passes
+  `setRefreshHandler` and `scheduleRefresh`.
+
+## Consequences
+
+- Units: hot-1 (this record, the line and the name), hot-2a and hot-2b (the registry and its
+  cleanup), hot-3 (compiling one file), hot-4a and hot-4b (linking, and errors over several
+  scripts), hot-5 (the engine), hot-6a and hot-6b (the runner and the line protocol), hot-7a
+  and hot-7b (the command's rules, its wiring and the guide), hot-8 (the `Develop` menu),
+  hot-9 (a strip over the running app while the build fails; it may be dropped), hot-10
+  (measurements). Until hot-7b every save reloads.
+- A development bundle differs more from a production one than before: nothing is
+  tree-shaken, and modules run in `require` order. `--no-fast-refresh` gives the old shape
+  back.
+- A refresh can look right and be stale, for example when a module that did not run again
+  cached a value. Reload is the answer.
+- Old code stays referenced by React's component families: the prototype's process grew 7 to
+  8 KB per refresh.
+- Not in this version: an `import.meta.hot` API, keeping state across a run-time error, and
+  React DevTools.
