@@ -141,6 +141,10 @@ scheduled an update; the prototype's load times showed no difference beyond nois
   log, and what every example draws. A new esbuild may change what `moduleFiles` and
   `refreshBuild` read of the metafile (`original`, `with`, `format`, `<runtime>`); those tests
   say so.
+- The command keeps a patch on disk, and its map, for as long as a module runs with the code it
+  brought. `ownersAfter` in `packages/dekto-cli/src/bundle-files.ts` says which patches those are,
+  by the rules of `draftOf` in the registry. `refresh-errors.test.ts` runs both over the same saves
+  and compares, so a change to one needs the other.
 - The facades of `dekto` that take a listener are plain objects whose methods can be replaced,
   and each has a row in `refresh-runtime/effects.ts`. `refresh-effects.test.ts` reads the
   types of every export of `dekto` and fails if one has no row.
