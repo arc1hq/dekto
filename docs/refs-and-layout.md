@@ -206,6 +206,8 @@ in the list is not reported.
   Scrolling a parent does not change it.
 - If JavaScript is slow you get the newest frame, not each one in between.
 - While the window is resized or a split is dragged, it can be called once per drawn frame.
+- A window reports at most 1,024 elements per drawn frame. After a change that moves more than
+  that, the rest follow in the next frames.
   While a style transition changes the layout, it waits for the transition's last frame.
 - A hidden element reports nothing. Once it is shown, it reports if its frame is not the last
   one you were told.
