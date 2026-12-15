@@ -892,7 +892,10 @@ describe("TypeScript wire defaults equal the Rust defaults they mirror", () => {
   });
 
   test("focusGroup columns accepts Rust's MAX_FOCUS_GROUP_COLUMNS and no more", () => {
-    const maximum = rustNumber("MAX_FOCUS_GROUP_COLUMNS", "protocol.rs");
+    const maximum = rustNumber(
+      "MAX_FOCUS_GROUP_COLUMNS",
+      "protocol/focus_group.rs",
+    );
     const accepted = realm();
     accepted.run((api) => api.focusGroup({ columns: maximum }));
     expect(accepted.errors).toEqual([]);
