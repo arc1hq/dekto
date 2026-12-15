@@ -1805,7 +1805,8 @@ is there.
 
 Libraries that call the global `fetch`, read bodies with `text()` or `json()` and cancel
 with `AbortController` (a REST client, a GraphQL client's plain queries) need nothing more,
-nor do those that upload a `FormData`, such as the file uploads of the `openai` package.
+nor do those that upload a `FormData`, such as the file uploads of the `openai` and
+`@anthropic-ai/sdk` packages.
 Features that read `response.body` as a stream (`@defer`, multipart subscriptions, download
 progress) can read it; upload progress does not work. There is no `window`, so a library
 that tells a browser from a server with `typeof window` takes its server path. TanStack
@@ -1899,7 +1900,7 @@ token even though the reader remains unavailable. Sequential awaits can still hi
 | `io_failed`                                                        | Any other OS error during file access, or a lost native answer; the message names the error kind, never the path.                                                                                    |
 | `timeout`, `connect`, `tls`, `certificate`, `protocol`, `redirect` | A `fetch` failed on the network ([Errors](#errors)).                                                                                                                                                 |
 | `crashed`                                                          | The runner's HTTP client lost a `fetch` request.                                                                                                                                                     |
-| `unsupported`                                                      | `blob()` or `formData()` on a `Request` or `Response`.                                                                                                                                               |
+| `unsupported`                                                      | `formData()` on a `Request` or `Response`.                                                                                                                                                           |
 
 Service completion runs in a later native task and can overtake queued node input.
 Services emit no tree batch, revision or node event. Fatal shutdown may discard pending
