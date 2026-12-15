@@ -20,9 +20,10 @@ inherited prototype setters cannot intercept their construction.
   `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `fetch`,
   `Headers`, `Request` and `Response`, which `crates/dekto-js/src/web.js` defines before
   the bundle runs ([Web globals](#web-globals-host-interface-7)).
-- Host interface 10 adds `ReadableStream`, `ReadableStreamDefaultReader` and
-  `ReadableStreamDefaultController`, which load on their first use
-  ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
+- Host interface 10 adds the stream globals: `ReadableStream`, `WritableStream`,
+  `TransformStream`, their reader, writer and controllers, `TextDecoderStream`,
+  `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. They load on
+  their first use ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
 - `process.env.NODE_ENV` and similar must be replaced at bundle time.
 - `Intl` is absent in the current engine. Do not rely on it.
 
@@ -1246,22 +1247,24 @@ nor the end of stdin.
 
 ## Environment
 
-| Global                                                                             | Contract                                                                                                                                                                                        |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `console.log/info/warn/error/debug`                                                | Forwarded to native with a level and one string. Strings pass through; other values are rendered with a simple inspector (primitives, arrays, plain objects, `Error` with stack). Never throws. |
-| `setTimeout(fn, ms?, ...args)` / `clearTimeout(id)`                                | Standard semantics. Delay is clamped to 0..=2^31−1 ms; NaN becomes zero. Ids are positive integers, unique per runtime.                                                                         |
-| `setInterval(fn, ms?, ...args)` / `clearInterval(id)`                              | Standard semantics; shares the id space with timeouts.                                                                                                                                          |
-| `setImmediate(fn, ...args)` / `clearImmediate(id)`                                 | Runs `fn` as a task, after the current task and its microtasks.                                                                                                                                 |
-| `queueMicrotask(fn)`                                                               | Standard semantics.                                                                                                                                                                             |
-| `performance.now()`                                                                | Monotonic milliseconds since the runtime started, with sub-millisecond resolution.                                                                                                              |
-| `atob(data)` / `btoa(data)`                                                        | From the engine. Standard semantics; invalid input throws a `DOMException` named `InvalidCharacterError`.                                                                                       |
-| `DOMException`                                                                     | From the engine. The standard constructor `(message?, name?)`, with `name`, `message` and the legacy `code`.                                                                                    |
-| `Event`, `EventTarget`                                                             | Installed by the web prelude. See [Web globals](#web-globals-host-interface-7).                                                                                                                 |
-| `AbortController`, `AbortSignal`                                                   | Installed by the web prelude, with `AbortSignal.abort`, `.timeout` and `.any`. See [Web globals](#web-globals-host-interface-7).                                                                |
-| `URL`, `URLSearchParams`                                                           | Installed by the web prelude; parsing and form-urlencoding are native. See [Web globals](#web-globals-host-interface-7).                                                                        |
-| `TextEncoder`, `TextDecoder`                                                       | Installed by the web prelude; UTF-8 only. See [Web globals](#web-globals-host-interface-7).                                                                                                     |
-| `fetch`, `Headers`, `Request`, `Response`                                          | Installed by the web prelude; bodies are buffered and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).      |
-| `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamDefaultController` | The Streams standard's, without byte streams. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                     |
+| Global                                                                                                                                                                                         | Contract                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `console.log/info/warn/error/debug`                                                                                                                                                            | Forwarded to native with a level and one string. Strings pass through; other values are rendered with a simple inspector (primitives, arrays, plain objects, `Error` with stack). Never throws. |
+| `setTimeout(fn, ms?, ...args)` / `clearTimeout(id)`                                                                                                                                            | Standard semantics. Delay is clamped to 0..=2^31−1 ms; NaN becomes zero. Ids are positive integers, unique per runtime.                                                                         |
+| `setInterval(fn, ms?, ...args)` / `clearInterval(id)`                                                                                                                                          | Standard semantics; shares the id space with timeouts.                                                                                                                                          |
+| `setImmediate(fn, ...args)` / `clearImmediate(id)`                                                                                                                                             | Runs `fn` as a task, after the current task and its microtasks.                                                                                                                                 |
+| `queueMicrotask(fn)`                                                                                                                                                                           | Standard semantics.                                                                                                                                                                             |
+| `performance.now()`                                                                                                                                                                            | Monotonic milliseconds since the runtime started, with sub-millisecond resolution.                                                                                                              |
+| `atob(data)` / `btoa(data)`                                                                                                                                                                    | From the engine. Standard semantics; invalid input throws a `DOMException` named `InvalidCharacterError`.                                                                                       |
+| `DOMException`                                                                                                                                                                                 | From the engine. The standard constructor `(message?, name?)`, with `name`, `message` and the legacy `code`.                                                                                    |
+| `Event`, `EventTarget`                                                                                                                                                                         | Installed by the web prelude. See [Web globals](#web-globals-host-interface-7).                                                                                                                 |
+| `AbortController`, `AbortSignal`                                                                                                                                                               | Installed by the web prelude, with `AbortSignal.abort`, `.timeout` and `.any`. See [Web globals](#web-globals-host-interface-7).                                                                |
+| `URL`, `URLSearchParams`                                                                                                                                                                       | Installed by the web prelude; parsing and form-urlencoding are native. See [Web globals](#web-globals-host-interface-7).                                                                        |
+| `TextEncoder`, `TextDecoder`                                                                                                                                                                   | Installed by the web prelude; UTF-8 only. See [Web globals](#web-globals-host-interface-7).                                                                                                     |
+| `fetch`, `Headers`, `Request`, `Response`                                                                                                                                                      | Installed by the web prelude; bodies are buffered and requests go to the runner's HTTP client. See [Web globals](#web-globals-host-interface-7) and [Networking](host-apis.md#networking).      |
+| `ReadableStream`, `ReadableStreamDefaultReader`, `ReadableStreamDefaultController`                                                                                                             | The Streams standard's, without byte streams. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                     |
+| `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | The Streams standard's. Loaded on first use.                                                                                                                                                    |
+| `TextDecoderStream`, `TextEncoderStream`                                                                                                                                                       | The Encoding standard's, UTF-8 only like `TextDecoder`. Loaded on first use.                                                                                                                    |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 
@@ -1510,12 +1513,22 @@ of these globals as a configurable, non-enumerable accessor;
   through its own `constructor`.
 - **A load that fails** (out of heap or stack) throws the engine's error out of the read and
   changes nothing. The next read tries again.
-- **Cost.** A session that uses none of them keeps about 4 KB of heap for them; the stream
-  file keeps about 69 KB.
-- **Streams.** `ReadableStream` with `start`, `pull`, `cancel`, a queuing strategy,
-  `getReader`, `cancel`, `tee`, `values`, async iteration and `ReadableStream.from`. A source
-  with a `type` (byte streams) and a reader with a `mode` (BYOB) throw a `TypeError`.
-  `pipeTo`, `pipeThrough` and the other stream classes do not exist yet.
+- **Two files.** `streams.js` holds the three `ReadableStream` globals and `transforms.js` the
+  other nine. Reading one of the nine runs both files, but turns only the nine into plain
+  properties.
+- **Cost.** A session that uses none of them keeps about 9 KB of heap for them. `streams.js`
+  keeps about 86 KB more, and `transforms.js` about 106 KB on top of that.
+- **Streams.** `ReadableStream` has `start`, `pull`, `cancel`, a queuing strategy, `getReader`,
+  `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
+  `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a
+  sink with a `type` and a transformer with a `readableType` or `writableType` are refused.
+  Streams cannot be transferred, and there is no `CompressionStream`.
+- **Piping and signals.** `pipeTo` and `pipeThrough` take `preventClose`, `preventAbort`,
+  `preventCancel` and `signal`. An app listener that stops the signal's event from going
+  further does not stop the pipe from ending.
+- **Text.** `TextDecoderStream` takes `fatal` and `ignoreBOM`. A character cut over chunks is
+  decoded whole, and one that is unfinished at the end becomes U+FFFD, or an error when `fatal`.
+  `TextEncoderStream` joins a surrogate pair cut over two chunks.
 
 ## Tasks and ordering
 

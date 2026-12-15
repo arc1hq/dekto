@@ -88,8 +88,7 @@ use watchdog::Watchdog;
 ///
 /// Version 10 is version 9 plus `__dekto.quitRequests` (QUIT-2), with which the app sets the
 /// one listener that decides whether it may quit when the person asks, through
-/// [`Handle::quit_requests`], and the globals `ReadableStream`,
-/// `ReadableStreamDefaultReader` and `ReadableStreamDefaultController`, which load when a
+/// [`Handle::quit_requests`], and the stream globals of `web/load.js`, which load when a
 /// bundle first reads one of them.
 pub const HOST_INTERFACE_VERSION: u32 = 10;
 
