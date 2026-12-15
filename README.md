@@ -17,6 +17,7 @@ Requires Node 24, pnpm 10 and rustup.
 ```sh
 pnpm install
 pnpm gallery      # also: pnpm counter, pnpm stall
+pnpm chat         # an AI chat app with a demo server (examples/chat/README.md)
 pnpm updates      # the over-the-air update demo (docs/ota.md, "Try it")
 pnpm dev:gallery  # the same with `dekto dev`: reloads on every save
 pnpm dev:native   # an app with its own Rust modules (docs/native-modules.md)
