@@ -886,7 +886,7 @@ fn system_quit_route(
 ) -> async_channel::Sender<()> {
     let (requests, received) = async_channel::bounded(1);
     let exit = exit.clone();
-    cx.update(|cx| crate::application::receive_system_quit(cx, received, exit, ()));
+    cx.update(|cx| crate::application::quit_routes::receive_system_quit(cx, received, exit, ()));
     requests
 }
 
@@ -931,7 +931,7 @@ fn a_system_quit_keeps_its_hook_after_quitting(cx: &mut TestAppContext) {
     let (requests, received) = async_channel::bounded(1);
     let hook = Rc::new(());
     let owned = hook.clone();
-    cx.update(|cx| crate::application::receive_system_quit(cx, received, exit, owned));
+    cx.update(|cx| crate::application::quit_routes::receive_system_quit(cx, received, exit, owned));
     assert!(requests.try_send(()).is_ok());
     cx.run_until_parked();
     assert_eq!(*log.borrow(), ["quit"]);
