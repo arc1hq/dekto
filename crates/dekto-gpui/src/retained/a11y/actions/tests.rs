@@ -8,7 +8,7 @@ fn published() -> (Tree, Renderer) {
         65_536,
         Kind::View(Props {
             press: true,
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         0,
@@ -16,7 +16,7 @@ fn published() -> (Tree, Renderer) {
     ops.extend(fixtures::create(
         65_537,
         Kind::View(Props {
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         0,

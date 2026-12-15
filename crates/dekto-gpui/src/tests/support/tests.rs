@@ -22,7 +22,7 @@ const SECOND_BUTTON: u64 = 65_537;
 fn button(width: f64, height: f64) -> Props {
     Props {
         press: true,
-        focusable: true,
+        focusable: true.into(),
         style: sized(width, height).into(),
         ..Props::default()
     }
@@ -359,7 +359,7 @@ fn commits_that_open_fill_patch_and_close_a_window_leave_the_main_window_alone()
         patch(
             SECOND_BUTTON,
             dekto_core::PropsPatch {
-                focusable: dekto_core::Patch::Set(false),
+                focusable: dekto_core::Patch::Set(false.into()),
                 ..dekto_core::PropsPatch::default()
             },
         ),

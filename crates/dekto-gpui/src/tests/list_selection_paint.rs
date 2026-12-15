@@ -133,7 +133,7 @@ impl Harness {
                 id: id(LIST),
                 kind: Kind::View(Props {
                     list: Some(Box::new(config)),
-                    focusable: true,
+                    focusable: true.into(),
                     style: Style {
                         width: Some(points(100.0)),
                         height: Some(points(100.0)),
@@ -150,7 +150,7 @@ impl Harness {
             Op::Create {
                 id: id(OTHER),
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 }),
             },
@@ -637,7 +637,7 @@ fn nearest_list_row_owns_overlays_and_nodes_outside_rows_remain_idle() -> TestRe
             kind: Kind::View(Props {
                 list: Some(Box::new(config(false, false))),
                 view: declaration(),
-                focusable: true,
+                focusable: true.into(),
                 style: Style {
                     width: Some(points(40.0)),
                     height: Some(points(40.0)),

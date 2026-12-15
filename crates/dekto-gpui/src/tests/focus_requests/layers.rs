@@ -197,7 +197,7 @@ fn a_requested_focus_in_a_layer_looks_as_the_layer_s_own_choice_would(app: &mut 
                 dekto_core::Multiline::new(dekto_core::InputEnter::Newline, 1, None).unwrap(),
             ),
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 ..styled(sized(80.0, 30.0))
             },
             ..TextInputProps::default()

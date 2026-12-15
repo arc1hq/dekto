@@ -96,6 +96,32 @@ fn a_pointer_focused_item_hands_focus_on_without_showing_it() -> TestResult {
     Ok(())
 }
 
+/// HUE-1: the items and the button of Dekto's own toolbar take no focus from a click. One
+/// the keyboard focused hands its focus on all the same.
+#[test]
+fn keyboard_only_items_and_button_take_no_click_focus_and_still_hand_focus_on() -> TestResult {
+    let keyboard = |child| Props {
+        focusable: dekto_core::Focusable::Keyboard,
+        ..child_props(child)
+    };
+    let mut children: Vec<Props> = (0..5).map(|_| keyboard(Child::Item(50.0))).collect();
+    children.push(keyboard(Child::Button(38.0)));
+    let ops = grouped(bar_of(bar_style(), children), FocusGroupActivation::Manual);
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, 300.0, ops)?;
+    window.click((257.0, 15.0));
+    assert_eq!(window.focus_target(), None);
+    window.key("tab");
+    window.key("end");
+    assert_eq!(window.focus_target(), Some(id(CHILD + 4)));
+    window.focus_and_closes();
+    window.resize(281.0);
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 4, CHILD + 5));
+    window.resize(282.0);
+    assert_eq!(window.focus_and_closes(), pair(CHILD + 5, CHILD + 4));
+    Ok(())
+}
+
 /// The focusable 20-point square inside the last item.
 const INNER: u64 = 70_100;
 
@@ -106,7 +132,7 @@ fn focus_inside_a_concealed_item_moves_to_the_button_and_returns_to_the_last_foc
     let mut children: Vec<Props> = (0..4).map(|_| child_props(Child::Item(50.0))).collect();
     // The last item takes no focus itself; the square inside it does.
     children.push(Props {
-        focusable: false,
+        focusable: false.into(),
         press: false,
         ..child_props(Child::Item(50.0))
     });
@@ -116,7 +142,7 @@ fn focus_inside_a_concealed_item_moves_to_the_button_and_returns_to_the_last_foc
         view(
             INNER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 style: sized(20.0, 20.0).into(),
                 ..Props::default()
             },
@@ -455,7 +481,7 @@ fn a_button_that_cannot_take_focus_leaves_the_concealed_focus_cleared() -> TestR
     let mut app = TestAppContext::single();
     let mut children: Vec<Props> = (0..5).map(|_| child_props(Child::Item(50.0))).collect();
     children.push(Props {
-        focusable: false,
+        focusable: false.into(),
         ..child_props(Child::Button(38.0))
     });
     let ops = grouped(bar_of(bar_style(), children), FocusGroupActivation::Manual);
@@ -486,7 +512,7 @@ fn menu() -> Vec<Op> {
             initial_focus: dekto_core::PopoverInitialFocus::First,
         })
         .into(),
-        focusable: true,
+        focusable: true.into(),
         style: sized(50.0, 20.0).into(),
         ..Props::default()
     };
@@ -495,7 +521,7 @@ fn menu() -> Vec<Op> {
         view(
             ROW,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 press: true,
                 style: sized(50.0, 20.0).into(),
                 ..Props::default()

@@ -640,7 +640,7 @@ fn grid_window(cells: u16, columns: u16) -> Result<(Headless, Vec<dekto_core::No
             Op::Create {
                 id,
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     style: Style {
                         position: Some(Position::Absolute),

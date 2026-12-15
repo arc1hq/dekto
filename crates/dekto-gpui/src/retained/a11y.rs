@@ -1325,7 +1325,7 @@ fn implicit_role(
     clips: bool,
 ) -> Option<Role> {
     let press = properties.is_some_and(|props| props.press);
-    let focusable = properties.is_some_and(|props| props.focusable);
+    let focusable = properties.is_some_and(|props| props.focusable.takes_focus());
     let labelled = declaration.is_some_and(|declaration| declaration.label.is_some());
     let described = declaration
         .is_some_and(|declaration| declaration.hint.is_some() || declaration.tooltip.is_some());

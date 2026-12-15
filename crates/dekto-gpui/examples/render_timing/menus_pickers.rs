@@ -39,7 +39,7 @@ fn menu_key_window(text_children: bool) -> Result<Headless> {
         Op::Create {
             id: menu,
             kind: Kind::View(Props {
-                focusable: true,
+                focusable: true.into(),
                 style: sized(200.0)?.into(),
                 view: Layer::Popover(PopoverLayer {
                     anchor: PopoverAnchor::Point([Finite::new(20.0)?; 2]),
@@ -78,7 +78,7 @@ fn menu_key_window(text_children: bool) -> Result<Headless> {
             Op::Create {
                 id: item,
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     accessibility: (!text_children).then(|| {
                         Box::new(dekto_core::Accessibility {
@@ -196,7 +196,7 @@ fn menu_open_ops(
         Op::Create {
             id: menu,
             kind: Kind::View(Props {
-                focusable: true,
+                focusable: true.into(),
                 hidden: true,
                 style: sized(200.0)?.into(),
                 view: Layer::Popover(PopoverLayer {
@@ -247,7 +247,7 @@ fn menu_open_ops(
             Op::Create {
                 id: item,
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     accessibility: Some(Box::new(declared)),
                     style: sized(20.0)?.into(),
@@ -543,7 +543,7 @@ fn picker_form(root: dekto_core::NodeId, shape: PickerShape) -> Result<dekto_cor
             Op::Create {
                 id: trigger,
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     style: Style {
                         height: Some(Length::Points(NonNegative::new(24.0)?)),

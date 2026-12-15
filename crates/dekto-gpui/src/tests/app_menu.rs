@@ -182,7 +182,7 @@ fn a_shortcut_that_fails_to_load_is_a_typed_error_and_installs_nothing() {
 fn focused_pressable(events: Rc<RefCell<Vec<Event>>>) -> Result<Headless, Box<dyn Error>> {
     let mut native = Headless::with_events(move |event| events.borrow_mut().push(event))?;
     let props = Props {
-        focusable: true,
+        focusable: true.into(),
         ..pressable(sized(100.0, 40.0))
     };
     native

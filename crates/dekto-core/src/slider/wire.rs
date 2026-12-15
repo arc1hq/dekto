@@ -48,7 +48,7 @@ pub(super) struct Wire {
     #[serde(default)]
     press: bool,
     #[serde(default = "focusable_default")]
-    focusable: bool,
+    focusable: crate::Focusable,
     #[serde(default)]
     hidden: bool,
     #[serde(
@@ -101,8 +101,8 @@ pub(super) struct Wire {
     thumb_color: Option<crate::Color>,
 }
 
-fn focusable_default() -> bool {
-    true
+fn focusable_default() -> crate::Focusable {
+    crate::Focusable::Yes
 }
 
 fn max_default() -> f64 {

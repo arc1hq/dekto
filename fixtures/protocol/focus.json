@@ -364,6 +364,350 @@
         "ops": [
           {
             "op": "patch",
+            "id": 65536,
+            "props": {
+              "focusable": {
+                "set": "keyboard"
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "focusable": {
+                "set": "keyboard"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [248, 249, 250, 255],
+                "cursor": "pointer"
+              },
+              "focus_style": {
+                "border_width": 2.0,
+                "border_color": [0, 0, 0, 255]
+              },
+              "press": true,
+              "focusable": "keyboard",
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "default"
+              },
+              "press": false,
+              "focusable": "keyboard",
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "text"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65537,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "raw": "link"
+          },
+          "parent": 65538,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focusable": {
+                "set": true
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "focusable": "reset"
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [248, 249, 250, 255],
+                "cursor": "pointer"
+              },
+              "focus_style": {
+                "border_width": 2.0,
+                "border_color": [0, 0, 0, 255]
+              },
+              "press": true,
+              "focusable": true,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "default"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "text"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65537,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "raw": "link"
+          },
+          "parent": 65538,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focusable": {
+                "set": "keyboard"
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [248, 249, 250, 255],
+                "cursor": "pointer"
+              },
+              "focus_style": {
+                "border_width": 2.0,
+                "border_color": [0, 0, 0, 255]
+              },
+              "press": true,
+              "focusable": "keyboard",
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "default"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "text"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65537,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "raw": "link"
+          },
+          "parent": 65538,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "focusable": {
+                "set": false
+              }
+            }
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {
+                "background": [248, 249, 250, 255],
+                "cursor": "pointer"
+              },
+              "focus_style": {
+                "border_width": 2.0,
+                "border_color": [0, 0, 0, 255]
+              },
+              "press": true,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": [65537]
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "default"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65536,
+          "children": [65538]
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text": {
+              "style": {
+                "cursor": "text"
+              },
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 65537,
+          "children": [65539]
+        },
+        {
+          "id": 65539,
+          "kind": {
+            "raw": "link"
+          },
+          "parent": 65538,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
             "id": 65539,
             "props": {
               "focus_style": {

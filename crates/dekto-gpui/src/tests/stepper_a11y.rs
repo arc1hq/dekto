@@ -71,7 +71,7 @@ fn one_named_numeric_leaf_has_only_step_actions_and_disabled_focus_policy() -> T
                     default_value: Some(3.0),
                     disabled,
                     props: Props {
-                        focusable: true,
+                        focusable: true.into(),
                         accessibility: Some(Box::new(Accessibility {
                             label: AccessibilityText::new("Copies".into())?,
                             value: AccessibilityText::new("Ignored".into())?
@@ -333,7 +333,7 @@ fn estimated_list_mounted_stepper_keeps_numeric_semantics_and_refreshes() -> Tes
     ops.extend(stepper(
         StepperProps {
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 accessibility: Some(Box::new(Accessibility {
                     label: AccessibilityText::new("Copies".into())?,
                     ..Default::default()

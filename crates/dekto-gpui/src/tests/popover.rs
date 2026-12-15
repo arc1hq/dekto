@@ -61,7 +61,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<gpui::Pixels> {
 fn pointer_background() -> Props {
     Props {
         press: true,
-        focusable: true,
+        focusable: true.into(),
         style: sized(640.0, 480.0).into(),
         hover_style: Style {
             cursor: Some(dekto_core::Cursor::Pointer),
@@ -86,14 +86,14 @@ fn navigation_ops(navigation: PopoverNavigation) -> Vec<Op> {
         config.initial_focus = dekto_core::PopoverInitialFocus::Checked;
     }
     let mut layer = menu(config);
-    layer.focusable = true;
+    layer.focusable = true.into();
     let mut ops = vec![view(70000, layer), append(0, 70000)];
     for index in 1..=4 {
         ops.extend([
             view(
                 70000 + index,
                 Props {
-                    focusable: index != 2,
+                    focusable: (index != 2).into(),
                     hidden: index == 3,
                     press: true,
                     focus_style: Style {
@@ -112,7 +112,7 @@ fn navigation_ops(navigation: PopoverNavigation) -> Vec<Op> {
         view(
             70005,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),

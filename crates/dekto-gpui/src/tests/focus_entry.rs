@@ -23,7 +23,7 @@ const AFTER: u64 = 70_000;
 
 fn member() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         ..Props::default()
     }
@@ -143,7 +143,7 @@ fn an_entry_cell_without_a_stop_falls_back_to_the_selection_rule() -> TestResult
         ..member()
     };
     let unfocusable = Props {
-        focusable: false,
+        focusable: false.into(),
         ..member()
     };
     for cell in [hidden, unfocusable, Props::default()] {

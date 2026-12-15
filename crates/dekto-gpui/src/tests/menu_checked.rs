@@ -42,7 +42,7 @@ fn layer(navigation: PopoverNavigation, initial_focus: PopoverInitialFocus) -> O
         LAYER,
         Props {
             view: Layer::Popover(declaration).into(),
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         },
     )
@@ -87,7 +87,7 @@ impl Item {
             ..Accessibility::default()
         };
         Props {
-            focusable: self.focusable,
+            focusable: self.focusable.into(),
             hidden: self.hidden,
             press: true,
             accessibility: Some(Box::new(declared)),

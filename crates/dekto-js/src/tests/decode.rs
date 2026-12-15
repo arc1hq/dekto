@@ -1,6 +1,7 @@
 use super::*;
 use dekto_core::{
-    Color, Cursor, Kind, NodeId, Op, Overflow, Overlay, Patch, Props, PropsPatch, Scroll, Style,
+    Color, Cursor, Focusable, Kind, NodeId, Op, Overflow, Overlay, Patch, Props, PropsPatch,
+    Scroll, Style,
 };
 
 #[test]
@@ -562,18 +563,76 @@ fn focus_overlay_decode_errors_name_their_path() -> TestResult {
 
 #[test]
 fn focusable_live_decode_and_patch_are_exact() -> TestResult {
-    for expression in [
-        "{version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{view:{focusable:null}}}]}",
-        "{version:__dekto.startup.version,ops:[{op:'create',id:65536,kind:{text:{focusable:1}}}]}",
-        "{version:__dekto.startup.version,ops:[{op:'patch',id:65536,props:{focusable:{set:'true'}}}]}",
+    const TYPE: &str = "expected boolean or \"keyboard\"";
+    for (value, message) in [
+        ("null", TYPE),
+        ("1", TYPE),
+        ("['keyboard']", TYPE),
+        ("{keyboard:true}", TYPE),
+        ("'true'", "unknown variant"),
+        ("'Keyboard'", "unknown variant"),
+        ("''", "unknown variant"),
+        ("'\\ud800'", "exception"),
+        ("'k'.repeat(33)", "string bytes budget exceeded"),
     ] {
-        let outputs = evaluate(&try_commit(expression, "error.message"))?;
-        assert!(outputs.iter().any(|output| matches!(output, Output::Console { text, .. } if text.contains("focusable") && text.contains("expected boolean"))));
+        for (operation, path) in [
+            (
+                format!("{{op:'create',id:65536,kind:{{view:{{focusable:{value}}}}}}}"),
+                "ops[0].kind.view.focusable",
+            ),
+            (
+                format!("{{op:'create',id:65536,kind:{{text_input:{{focusable:{value}}}}}}}"),
+                "ops[0].kind.text_input.focusable",
+            ),
+            (
+                format!("{{op:'patch',id:65536,props:{{focusable:{{set:{value}}}}}}}"),
+                "ops[0].props.focusable.set",
+            ),
+        ] {
+            let outputs = evaluate(&try_commit(&ops(&operation), "error.message"))?;
+            assert!(
+                outputs.iter().any(
+                    |output| matches!(output, Output::Console { text, .. } if text.starts_with(path) && text.contains(message))
+                ),
+                "{operation}: {outputs:?}"
+            );
+        }
     }
     let outputs = evaluate(&commit(&ops(
-        "{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}}",
+        "{op:'create',id:65536,kind:{view:{focusable:true}}},{op:'create',id:65537,kind:{text:{focusable:'keyboard'}}},{op:'create',id:65538,kind:{text_input:{focusable:'keyboard'}}},{op:'patch',id:65536,props:{focusable:'reset',focus_style:'keep'}},{op:'patch',id:65536,props:{focusable:{set:'keyboard'}}},{op:'patch',id:65536,props:{focusable:{set:false}}}",
     )))?;
-    assert!(outputs.iter().any(|output| matches!(output, Output::Batch(batch) if matches!(batch.ops.first(), Some(Op::Create {kind: Kind::View(props), ..}) if props.focusable) && matches!(batch.ops.get(1),Some(Op::Patch {props,..}) if props.focusable == Patch::Reset && props.focus_style == Patch::Keep))));
+    let batch = outputs
+        .iter()
+        .find_map(|output| match output {
+            Output::Batch(batch) => Some(batch),
+            _ => None,
+        })
+        .ok_or("no batch")?;
+    let mut created = Vec::new();
+    let mut patched = Vec::new();
+    for op in &batch.ops {
+        match op {
+            Op::Create { kind, .. } => created.push(match kind {
+                Kind::View(props) | Kind::Text(props) => props.focusable,
+                Kind::TextInput(input) => input.props.focusable,
+                _ => return Err("no such node was created".into()),
+            }),
+            Op::Patch { props, .. } => patched.push((&props.focusable, &props.focus_style)),
+            _ => return Err("no such op was sent".into()),
+        }
+    }
+    assert_eq!(
+        created,
+        [Focusable::Yes, Focusable::Keyboard, Focusable::Keyboard]
+    );
+    assert_eq!(
+        patched,
+        [
+            (&Patch::Reset, &Patch::Keep),
+            (&Patch::Set(Focusable::Keyboard), &Patch::Keep),
+            (&Patch::Set(Focusable::No), &Patch::Keep),
+        ]
+    );
     Ok(())
 }
 

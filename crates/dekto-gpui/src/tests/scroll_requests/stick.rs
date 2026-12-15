@@ -338,7 +338,7 @@ fn a_reveal_towards_the_start_stops_it_and_one_to_the_end_resumes_it(app: &mut T
     const GAP: u64 = MORE + 1;
     const LAST: u64 = MORE + 2;
     let focusable = || Props {
-        focusable: true,
+        focusable: true.into(),
         ..styled(fixed(100.0, 20.0))
     };
     let mut ops = sticky(0, VIEW, CONTENT);

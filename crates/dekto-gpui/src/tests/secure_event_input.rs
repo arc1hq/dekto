@@ -112,7 +112,7 @@ fn plain_input(node: u64) -> Op {
 
 fn field_props() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         ..styled(sized(80.0, 30.0))
     }
 }

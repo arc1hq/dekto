@@ -185,7 +185,7 @@ mod pinned_ranges {
                 view(
                     ROW,
                     Props {
-                        focusable: focus,
+                        focusable: focus.into(),
                         ..Default::default()
                     },
                 ),
@@ -227,7 +227,7 @@ mod pinned_ranges {
                 ops.push(view(
                     child,
                     Props {
-                        focusable: focus && *row == 0,
+                        focusable: (focus && *row == 0).into(),
                         ..Default::default()
                     },
                 ));

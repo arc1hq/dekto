@@ -177,7 +177,7 @@ impl Shape {
                 view(
                     button,
                     Props {
-                        focusable: true,
+                        focusable: true.into(),
                         style: self.size(10.0, 10.0).into(),
                         ..Props::default()
                     },
@@ -188,7 +188,7 @@ impl Shape {
             vec![view(
                 node,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: style.into(),
                     ..Props::default()
                 },
@@ -211,7 +211,7 @@ impl Shape {
             view(
                 AFTER,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(10.0, 10.0).into(),
                     ..Props::default()
                 },
@@ -1092,7 +1092,7 @@ fn nest(
         ops.push(view(
             node,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ));

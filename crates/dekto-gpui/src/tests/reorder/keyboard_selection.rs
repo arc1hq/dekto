@@ -20,7 +20,7 @@ fn open(
     ops.push(patch(
         LIST,
         PropsPatch {
-            focusable: Patch::Set(true),
+            focusable: Patch::Set(true.into()),
             ..PropsPatch::default()
         },
     ));
@@ -284,7 +284,7 @@ fn descendants_and_option_reorder_keep_their_keys() -> TestResult {
         view(
             INPUT,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),

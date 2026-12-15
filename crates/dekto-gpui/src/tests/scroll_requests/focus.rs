@@ -13,7 +13,7 @@ const BEFORE: u64 = VIEW - 1;
 
 fn focusable() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         ..styled(fixed(100.0, 20.0))
     }
 }
@@ -173,7 +173,7 @@ fn the_request_of_a_commit_wins_over_the_first_focus_of_a_modal_it_opens(app: &m
     ops.push(patch(
         NEAR,
         PropsPatch {
-            focusable: Patch::Set(false),
+            focusable: Patch::Set(false.into()),
             ..PropsPatch::default()
         },
     ));

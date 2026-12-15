@@ -112,7 +112,7 @@ fn menu_layer_arrows_and_empty_menu() -> TestResult {
         ops.push(Op::Patch {
             id: id(value),
             props: PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 ..PropsPatch::default()
             },
         });
@@ -200,7 +200,7 @@ fn menu_close_restores_trigger_and_dialog_scope_and_tab_popover_wraps() -> TestR
             view(
                 65537,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(80.0, 20.0).into(),
                     ..Props::default()
                 },
@@ -259,7 +259,7 @@ fn menu_end_reveals_last_item_in_scroll_ancestors() -> TestResult {
     let mut config = declaration(PopoverAnchor::Point([Finite::new(20.0)?; 2]));
     config.navigation = PopoverNavigation::Menu;
     let mut layer = menu(config);
-    layer.focusable = true;
+    layer.focusable = true.into();
     let mut ops = vec![
         view(70000, layer),
         append(0, 70000),
@@ -278,7 +278,7 @@ fn menu_end_reveals_last_item_in_scroll_ancestors() -> TestResult {
             view(
                 70002 + index,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: Style {
                         shrink: Some(NonNegative::ZERO),
                         ..sized(100.0, 20.0)
@@ -595,7 +595,7 @@ fn menu_navigation_without_items_preserves_layer_focus() -> TestResult {
         ));
         config.navigation = PopoverNavigation::Menu;
         let mut layer = menu(config);
-        layer.focusable = true;
+        layer.focusable = true.into();
         // One separator: not focusable.
         let ops = vec![
             view(70000, layer),

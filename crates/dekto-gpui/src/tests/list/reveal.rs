@@ -383,7 +383,7 @@ fn a_pending_reveal_without_a_cross_extent_stops_requesting_frames() -> TestResu
                 view(
                     INNER_ROW,
                     Props {
-                        focusable: true,
+                        focusable: true.into(),
                         style: (sized(10.0, 5.0)).into(),
                         ..Props::default()
                     },
@@ -560,7 +560,7 @@ fn nested_lists(depth: u64) -> Result<NestedLists, Box<dyn Error>> {
                     view(
                         LEAVES + leaf,
                         Props {
-                            focusable: true,
+                            focusable: true.into(),
                             style: (sized(10.0, 1.0)).into(),
                             ..Props::default()
                         },

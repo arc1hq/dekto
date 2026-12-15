@@ -44,7 +44,7 @@ impl Scene {
         let config = ListConfig { extent, ..list() };
         let props = Props {
             list: Some(Box::new(config)),
-            focusable: true,
+            focusable: true.into(),
             ..styled(sized(200.0, 60.0))
         };
         let node = self.add(parent, props);
@@ -55,7 +55,7 @@ impl Scene {
                 self.add(
                     node,
                     Props {
-                        focusable: true,
+                        focusable: true.into(),
                         ..styled(sized(200.0, height))
                     },
                 )

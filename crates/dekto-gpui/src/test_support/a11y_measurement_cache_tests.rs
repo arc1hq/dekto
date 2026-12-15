@@ -61,7 +61,7 @@ fn native_fixture() -> Result<Batch, Box<dyn std::error::Error>> {
         overlay.get(),
         Kind::View(Props {
             press: true,
-            focusable: true,
+            focusable: true.into(),
             pressed_style: Style {
                 width: Some(Length::Points(NonNegative::new(120.0)?)),
                 ..Style::default()
@@ -494,7 +494,7 @@ fn estimated_slider_kind(disabled: bool) -> Kind {
     Kind::Slider(Box::new(dekto_core::SliderProps {
         props: Props {
             press: true,
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         },
         max: 100.0,
@@ -1068,7 +1068,7 @@ fn combobox_rows_without_layout_publish_declared_values() -> TestResult {
             SLIDER_ROW + row,
             Kind::View(Props {
                 press: true,
-                focusable: true,
+                focusable: true.into(),
                 accessibility: Some(Box::new(dekto_core::Accessibility {
                     role: Some(dekto_core::AccessibilityRole::ComboBox),
                     label: dekto_core::AccessibilityText::new("Size".into())?,
@@ -1119,7 +1119,7 @@ fn progress_rows_without_layout_publish_numeric_values() -> TestResult {
             SLIDER_ROW + row,
             Kind::View(Props {
                 press: true,
-                focusable: true,
+                focusable: true.into(),
                 accessibility: Some(Box::new(dekto_core::Accessibility {
                     role: Some(dekto_core::AccessibilityRole::ProgressBar),
                     label: dekto_core::AccessibilityText::new("Size".into())?,
@@ -1169,7 +1169,7 @@ fn progress_rows_without_layout_publish_numeric_values() -> TestResult {
 
 fn tooltip_row(tooltip: &str, focusable: bool) -> Result<Kind, Box<dyn std::error::Error>> {
     Ok(Kind::View(Props {
-        focusable,
+        focusable: focusable.into(),
         accessibility: Some(Box::new(dekto_core::Accessibility {
             tooltip: dekto_core::AccessibilityText::new(tooltip.into())?,
             ..Default::default()

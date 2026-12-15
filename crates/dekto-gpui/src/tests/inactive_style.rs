@@ -335,7 +335,7 @@ fn focus_style_never_coexists_with_the_inactive_overlay_and_returns_on_activatio
         background: Some(BASE.into()),
         ..sized(100.0, 40.0)
     });
-    boxed.focusable = true;
+    boxed.focusable = true.into();
     boxed.focus_style = Overlay::new(background(HOVER));
     boxed.inactive_style = Overlay::new(background(DIMMED));
     commit(&mut cx, &view, vec![view_op(BOX, boxed), append(0, BOX)])?;

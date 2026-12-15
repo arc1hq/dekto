@@ -339,7 +339,7 @@ fn outline_ops(
         Op::Create {
             id: list,
             kind: Kind::View(Props {
-                focusable: true,
+                focusable: true.into(),
                 list: Some(Box::new(ListConfig {
                     outline: true,
                     axis: ListAxis::Vertical,

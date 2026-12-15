@@ -19,7 +19,7 @@ fn large_fixture() -> Result<(Tree, Renderer, NodeId), Box<dyn std::error::Error
         Op::Create {
             id: list,
             kind: Kind::View(Props {
-                focusable: true,
+                focusable: true.into(),
                 list: Some(Box::new(ListConfig {
                     outline: false,
                     axis: ListAxis::Vertical,

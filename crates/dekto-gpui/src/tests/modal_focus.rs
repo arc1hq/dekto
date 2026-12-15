@@ -90,7 +90,7 @@ fn initial_focus_and_both_tab_directions_wrap_inside_scope() -> TestResult {
 fn focusable_layer_precedes_its_content() -> TestResult {
     let mut native = page()?;
     let mut props = modal(true);
-    props.focusable = true;
+    props.focusable = true.into();
     apply(
         &mut native,
         vec![
@@ -217,7 +217,7 @@ fn invalid_return_target_falls_back_to_modal_then_none_on_page() -> TestResult {
             vec![patch(
                 FIRST,
                 PropsPatch {
-                    focusable: Patch::Set(false),
+                    focusable: Patch::Set(false.into()),
                     ..PropsPatch::default()
                 },
             )]
@@ -232,7 +232,7 @@ fn invalid_return_target_falls_back_to_modal_then_none_on_page() -> TestResult {
                 patch(
                     PAGE,
                     PropsPatch {
-                        focusable: Patch::Set(false),
+                        focusable: Patch::Set(false.into()),
                         ..PropsPatch::default()
                     },
                 ),

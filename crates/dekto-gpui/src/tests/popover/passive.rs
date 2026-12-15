@@ -21,7 +21,7 @@ fn passive_fixture(modal: bool) -> Result<Headless, Box<dyn std::error::Error>> 
             view(
                 node,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     style: sized(100.0, 25.0).into(),
                     ..Props::default()
@@ -51,7 +51,7 @@ fn passive_fixture(modal: bool) -> Result<Headless, Box<dyn std::error::Error>> 
     config.offset = NonNegative::new(100.0)?;
     let mut layer = menu(config);
     layer.focus_group = Some(dekto_core::FocusGroup::default());
-    layer.focusable = true;
+    layer.focusable = true.into();
     apply(
         &mut native,
         vec![
@@ -60,7 +60,7 @@ fn passive_fixture(modal: bool) -> Result<Headless, Box<dyn std::error::Error>> 
             view(
                 70001,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     style: sized(100.0, 30.0).into(),
                     ..Props::default()
@@ -234,7 +234,7 @@ fn passive_deactivation_dismisses_once_and_pointer_resolution_keeps_visible_focu
             view(
                 71000,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),
@@ -382,7 +382,7 @@ fn passive_box_below_a_new_modal_does_not_suppress_pointer_focus() -> TestResult
             view(
                 71001,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(100.0, 140.0).into(),
                     ..Props::default()
                 },
@@ -391,7 +391,7 @@ fn passive_box_below_a_new_modal_does_not_suppress_pointer_focus() -> TestResult
             view(
                 71002,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     style: sized(100.0, 30.0).into(),
                     ..Props::default()

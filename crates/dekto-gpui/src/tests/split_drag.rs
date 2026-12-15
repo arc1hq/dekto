@@ -68,7 +68,7 @@ fn pane(size: f64, min: f64, max: f64, collapsible: bool, collapsed: bool) -> Pr
         }
         .into(),
         press: true,
-        focusable: true,
+        focusable: true.into(),
         ..Props::default()
     }
 }
@@ -1506,7 +1506,7 @@ fn a_drag_that_collapses_the_focused_pane_clears_focus() -> TestResult {
 /// A focusable 20-point box.
 fn stop() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         ..styled(sized(20.0, 20.0))
     }
 }

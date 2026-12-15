@@ -384,7 +384,7 @@ fn focus_deactivation_alert_and_fatal_stop_owned_session() -> TestResult {
         // With only one focus target Tab wraps to it; explicitly remove eligibility.
         if stop == 0 {
             harness.patch(PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 ..Default::default()
             })?;
         }
@@ -733,7 +733,7 @@ fn successful_each_configuration_field_cancels() -> TestResult {
 fn duplicate_down_keeps_one_session_and_nonfocusable_pointer_still_adjusts() -> TestResult {
     let mut app = TestAppContext::single();
     let mut props = StepperProps::default();
-    props.props.focusable = false;
+    props.props.focusable = false.into();
     let mut harness = Harness::new(&mut app, props)?;
     harness.down(5.0);
     harness.down(5.0);

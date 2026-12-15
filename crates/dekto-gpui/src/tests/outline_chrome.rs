@@ -146,7 +146,7 @@ impl Window {
             Op::Create {
                 id: id(LIST),
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     list: Some(Box::new(config(list_outline)?)),
                     style: Style {
                         width: Some(points(200.0)?),

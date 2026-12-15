@@ -31,7 +31,7 @@ struct TextProps {
     #[serde(default)]
     ellipsize_mode: crate::protocol::EllipsizeMode,
     #[serde(default)]
-    focusable: bool,
+    focusable: crate::Focusable,
     #[serde(default)]
     hidden: bool,
     #[serde(default)]
@@ -69,7 +69,7 @@ struct TextPropsRef<'a> {
     number_of_lines: Option<std::num::NonZeroU16>,
     #[serde(skip_serializing_if = "is_tail")]
     ellipsize_mode: crate::protocol::EllipsizeMode,
-    focusable: bool,
+    focusable: crate::Focusable,
     hidden: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     layout_change: bool,

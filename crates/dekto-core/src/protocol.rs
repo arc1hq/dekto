@@ -6,6 +6,7 @@ pub(crate) mod wire;
 
 mod drop_files;
 mod focus_group;
+mod focusable;
 mod input_debug;
 mod layout_change;
 mod view;
@@ -17,6 +18,7 @@ pub use focus_group::{
     FocusGroup, FocusGroupActivation, FocusGroupError, FocusGroupOrientation,
     MAX_FOCUS_GROUP_COLUMNS,
 };
+pub use focusable::Focusable;
 pub use layout_change::LayoutChange;
 pub use view::{Drop, ViewDeclarations, ViewDeclarationsStorage, ViewPatch, ViewPatchStorage};
 
@@ -140,9 +142,10 @@ pub struct Props {
     // Props is the View wire shape; Text uses the explicit text_props adapter.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub selectable: bool,
-    /// Whether this node participates in native focus navigation.
+    /// Whether this node participates in native focus navigation, and whether a press
+    /// focuses it.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub focusable: bool,
+    pub focusable: Focusable,
     /// Hide this node and its subtree from layout, paint and input.
     #[cfg_attr(feature = "serde", serde(default))]
     pub hidden: bool,
@@ -289,7 +292,7 @@ pub struct PropsPatch {
     /// Text-only selection interest; non-Keep on any other kind is a kind error.
     pub selectable: Patch<bool>,
     /// Keep, reset or replace focus eligibility.
-    pub focusable: Patch<bool>,
+    pub focusable: Patch<Focusable>,
     /// Hide this node and its subtree from layout, paint and input.
     pub hidden: Patch<bool>,
     /// Keep, reset or replace scroll axes. Anything but `Keep` on a `Text` target is
@@ -352,7 +355,7 @@ impl Default for TextInputProps {
     fn default() -> Self {
         Self {
             props: Props {
-                focusable: true,
+                focusable: Focusable::Yes,
                 ..Props::default()
             },
             default_value: String::new(),

@@ -224,7 +224,7 @@ fn press_and_hold(window: &mut TestWindow) -> bool {
 #[gpui::test]
 fn only_a_secure_field_turns_the_accent_popup_off(app: &mut TestAppContext) {
     let props = || Props {
-        focusable: true,
+        focusable: true.into(),
         ..Props::default()
     };
     let secure = |secure| {

@@ -3,10 +3,6 @@ use crate::protocol::{ActivityIndicatorProps, Props};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent animation, visibility and interaction flags"
-)]
 pub(in crate::protocol) struct Wire {
     #[serde(default = "super::indicator_default_true")]
     animating: bool,
@@ -21,7 +17,7 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     press: bool,
     #[serde(default)]
-    focusable: bool,
+    focusable: crate::Focusable,
     #[serde(default)]
     hidden: bool,
     #[serde(

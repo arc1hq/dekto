@@ -15,7 +15,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn member() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         ..Props::default()
     }
@@ -128,7 +128,7 @@ fn skips_disabled_hidden_and_mixed_selection_and_hidden_subtrees() -> TestResult
         Op::Patch {
             id: id(65538),
             props: PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 ..PropsPatch::default()
             },
         },
@@ -164,7 +164,7 @@ fn empty_groups_skip_and_focusable_empty_groups_focus_themselves() -> TestResult
         view(
             65538,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..group()
             },
         ),
@@ -191,14 +191,14 @@ fn nested_groups_resolve_their_own_selection_and_leave_the_outermost_group() -> 
         Op::Patch {
             id: id(65538),
             props: PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 ..PropsPatch::default()
             },
         },
         Op::Patch {
             id: id(65539),
             props: PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 view: dekto_core::ViewPatch {
                     focus_group: Patch::Set(FocusGroup::default()),
                     ..dekto_core::ViewPatch::default()
@@ -228,7 +228,7 @@ fn outer_selection_wins_over_nested_selection() -> TestResult {
         Op::Patch {
             id: id(65538),
             props: PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 view: dekto_core::ViewPatch {
                     focus_group: Patch::Set(FocusGroup::default()),
                     ..dekto_core::ViewPatch::default()
@@ -716,11 +716,11 @@ fn editing_controls_keep_group_keys() -> TestResult {
     for slider in [false, true] {
         let kind = if slider {
             let mut props = dekto_core::SliderProps::default();
-            props.props.focusable = true;
+            props.props.focusable = true.into();
             Kind::Slider(Box::new(props))
         } else {
             let mut props = dekto_core::TextInputProps::default();
-            props.props.focusable = true;
+            props.props.focusable = true.into();
             Kind::TextInput(Box::new(props))
         };
         let (mut tree, mut renderer) = mounted(vec![
@@ -783,7 +783,7 @@ fn production_consumed_group_key_does_not_adjust_destination_slider() -> TestRes
         value_change: true,
         ..SliderProps::default()
     };
-    slider.props.focusable = true;
+    slider.props.focusable = true.into();
     native.handle().submit(batch(vec![
         view(
             65536,
@@ -876,7 +876,7 @@ fn group_itself_empty_groups_hidden_members_and_scope_boundaries() -> TestResult
         view(
             65537,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..group()
             },
         ),
@@ -971,7 +971,7 @@ fn grid_ops(cells: &[Cell], declaration: Props) -> Vec<Op> {
         let props = match cell {
             Cell::Stop => member(),
             Cell::Inert => Props {
-                focusable: false,
+                focusable: false.into(),
                 ..member()
             },
             Cell::Hidden => Props {

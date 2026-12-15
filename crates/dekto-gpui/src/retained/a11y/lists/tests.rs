@@ -90,7 +90,7 @@ fn summaries_join_paragraphs_keep_spans_and_skip_hidden_subtrees() {
 fn content_summaries_skip_controls_by_published_role_and_read_everything_else() {
     let role = |role: Option<AccessibilityRole>, press: bool, focusable: bool| Props {
         press,
-        focusable,
+        focusable: focusable.into(),
         accessibility: role.map(|role| {
             Box::new(Accessibility {
                 role: Some(role),

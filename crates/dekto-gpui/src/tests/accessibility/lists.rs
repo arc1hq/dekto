@@ -412,7 +412,7 @@ fn an_off_window_focused_row_is_published_and_is_the_consumer_focus() -> TestRes
         vec![patch(
             ROW + 100,
             PropsPatch {
-                focusable: Patch::Set(true),
+                focusable: Patch::Set(true.into()),
                 ..PropsPatch::default()
             },
         )],
@@ -953,7 +953,7 @@ fn an_unrealized_focused_secure_input_is_an_empty_secure_field() -> TestResult {
                 *kind = secure_input(
                     "hunter2",
                     Props {
-                        focusable: true,
+                        focusable: true.into(),
                         ..declaring(Accessibility {
                             role,
                             ..Accessibility::default()

@@ -62,7 +62,7 @@ fn fixture(start: u32, mounted: u32) -> Result<Vec<Op>, Box<dyn Error>> {
             view(
                 FIRST + u64::from(row),
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     ..Props::default()
                 },
@@ -496,7 +496,7 @@ fn measured(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>) ->
             view(
                 row,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(200.0, height).into(),
                     ..Props::default()
                 },

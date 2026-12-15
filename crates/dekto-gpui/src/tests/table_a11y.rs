@@ -85,7 +85,7 @@ fn fixture(
         view(
             BODY,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 list: Some(Box::new(ListConfig {
                     outline: false,
                     reorder: false,

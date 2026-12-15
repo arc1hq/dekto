@@ -551,6 +551,8 @@ export const splitPane = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
+/** A press focuses a `true` node; `"keyboard"` leaves the focus where it is (HUE-1). */
+const focusable = z.union([z.boolean(), z.literal("keyboard")]);
 export const props = z
   .strictObject({
     style: styleSchema,
@@ -559,7 +561,7 @@ export const props = z
     pressed_style: styleSchema,
     press: z.boolean(),
     context_menu: z.boolean(),
-    focusable: z.boolean(),
+    focusable,
     hidden: z.boolean(),
     scroll,
     list,
@@ -596,7 +598,7 @@ const leafProps = z
     focus_style: styleSchema,
     pressed_style: styleSchema,
     press: z.boolean(),
-    focusable: z.boolean(),
+    focusable,
     hidden: z.boolean(),
     accessibility,
   })
@@ -800,7 +802,7 @@ export const propsPatch = z
     selectable: patch(z.boolean()),
     number_of_lines: patch(z.number().int().min(1).max(MAX_NUMBER_OF_LINES)),
     ellipsize_mode: patch(z.enum(["tail", "middle", "head", "clip"])),
-    focusable: patch(z.boolean()),
+    focusable: patch(focusable),
     hidden: patch(z.boolean()),
     scroll: patch(scroll),
     list: patch(list),

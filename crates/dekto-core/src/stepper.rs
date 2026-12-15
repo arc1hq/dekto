@@ -204,7 +204,7 @@ impl Default for StepperProps {
     fn default() -> Self {
         Self {
             props: Props {
-                focusable: true,
+                focusable: crate::Focusable::Yes,
                 ..Props::default()
             },
             date: None,

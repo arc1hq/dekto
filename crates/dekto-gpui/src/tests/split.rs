@@ -270,7 +270,7 @@ fn command_pins_size_and_concealment_preserves_return_size_and_focus() -> TestRe
         65539,
         65537,
         Props {
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         },
     ));

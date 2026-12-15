@@ -829,7 +829,7 @@ pub fn lean_list(
             Op::Create {
                 id,
                 kind: Kind::View(Props {
-                    focusable: contents.focusable,
+                    focusable: contents.focusable.into(),
                     style: Style {
                         height: Some(dekto_core::Length::Points(height)),
                         background: Some(Color::from([240 - shade, 242, 246, 255]).into()),

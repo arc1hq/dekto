@@ -57,7 +57,7 @@ fn item(
     state: AccessibilityState,
 ) -> Result<Props, Box<dyn Error>> {
     Ok(Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: sized(100.0, 20.0).into(),
         accessibility: Some(Box::new(Accessibility {
@@ -72,7 +72,7 @@ fn item(
 fn control(margin: [f64; 4]) -> Result<Props, Box<dyn Error>> {
     let [top, right, bottom, left] = margin;
     Ok(Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: Style {
             margin: Some(super::support::margins([
@@ -541,7 +541,7 @@ fn show_context_menu_is_not_advertised_on_a_list_row_without_layout() -> TestRes
             view(
                 ROW,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     press: true,
                     context_menu: true,
                     ..Props::default()

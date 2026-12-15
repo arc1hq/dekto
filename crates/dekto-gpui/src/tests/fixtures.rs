@@ -119,7 +119,7 @@ pub(crate) fn background(value: dekto_core::Color) -> Style {
 /// A focusable, pressable 80x30 view: the controls the layer focus tests move between.
 pub(crate) fn control() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: sized(80.0, 30.0).into(),
         ..Props::default()

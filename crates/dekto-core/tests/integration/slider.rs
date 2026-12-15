@@ -49,7 +49,7 @@ fn defaults_clamping_snapping_and_continuous_values() {
         assert_eq!(state.value(), expected, "{props}");
         assert_eq!(state.revision(), 0);
         assert!(
-            matches!(tree.get(id(65536)).unwrap().kind(), NodeKind::Element(Kind::Slider(props)) if props.props.focusable)
+            matches!(tree.get(id(65536)).unwrap().kind(), NodeKind::Element(Kind::Slider(props)) if props.props.focusable == Focusable::Yes)
         );
     }
 }

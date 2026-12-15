@@ -53,7 +53,7 @@ fn date(value: i32) -> Result<StepperProps, Box<dyn Error>> {
         default_value: Some(f64::from(value)),
         value_change: true,
         props: Props {
-            focusable: true,
+            focusable: true.into(),
             accessibility: Some(Box::new(Accessibility {
                 label: AccessibilityText::new("Start date".into())?,
                 // A native control owns its value; a declared one is ignored.
@@ -138,7 +138,7 @@ impl Field {
             dekto_core::Op::Create {
                 id: id(BEFORE),
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(40.0, 20.0).into(),
                     ..Props::default()
                 }),

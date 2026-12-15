@@ -958,7 +958,7 @@ fn is_control(node: NodeRef<'_>) -> bool {
         .and_then(|declaration| declaration.role)
     {
         Some(role) => RoleControl::of(role).published(),
-        None => properties.is_some_and(|props| props.press || props.focusable),
+        None => properties.is_some_and(|props| props.press || props.focusable.takes_focus()),
     }
 }
 

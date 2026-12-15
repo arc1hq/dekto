@@ -34,7 +34,7 @@ pub(crate) fn report_group_navigation(tab: bool) -> Result<()> {
                 Op::Create {
                     id,
                     kind: Kind::View(Props {
-                        focusable: true,
+                        focusable: true.into(),
                         press: true,
                         ..Props::default()
                     }),

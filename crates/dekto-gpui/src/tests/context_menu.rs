@@ -76,7 +76,7 @@ fn interested(width: f64, height: f64, extra: Props) -> Props {
 fn control() -> Props {
     Props {
         press: true,
-        focusable: true,
+        focusable: true.into(),
         pressed_style: Style {
             background: Some(dekto_core::Color::from([255, 0, 0, 255]).into()),
             ..Style::default()

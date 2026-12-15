@@ -177,7 +177,7 @@ impl Interest {
                 // A drop target needs a region to resolve to, as a context-menu node and
                 // a window-drag region do.
                 | flag(
-                    props.focusable
+                    props.focusable.takes_focus()
                         || props.context_menu
                         || props.window_drag()
                         || props.drop.is_some()
@@ -847,7 +847,7 @@ mod tests {
         assert!(bare.stepper() && bare.native());
         assert!(!bare.any() && !bare.slider() && !bare.split() && !bare.outline());
         let focusable = dekto_core::Props {
-            focusable: true,
+            focusable: true.into(),
             ..dekto_core::Props::default()
         };
         let stepper = Interest::new(&focusable, false).with_stepper();

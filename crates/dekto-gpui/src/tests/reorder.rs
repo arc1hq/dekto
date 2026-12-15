@@ -80,7 +80,7 @@ fn fixed(extent: f64) -> Result<ListExtent, Box<dyn Error>> {
 fn row_props(press: bool, style: &Style) -> Props {
     Props {
         press,
-        focusable: true,
+        focusable: true.into(),
         style: Style {
             background: Some(FILL.into()),
             ..style.clone()
@@ -117,7 +117,7 @@ fn page(
         view(
             AFTER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 style: sized(20.0, 20.0).into(),
                 ..Props::default()
             },
@@ -437,7 +437,7 @@ fn an_input_in_a_row_keeps_its_own_drag() -> TestResult {
             id: id(INPUT),
             kind: Kind::TextInput(Box::new(dekto_core::TextInputProps {
                 props: Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..styled(sized(100.0, 20.0))
                 },
                 ..dekto_core::TextInputProps::default()
@@ -997,7 +997,7 @@ fn held_reorder_keeps_first_refusal_over_outline_disclosure() -> TestResult {
         view(
             outline,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 list: Some(Box::new(outline_config)),
                 ..Props::default()
             },

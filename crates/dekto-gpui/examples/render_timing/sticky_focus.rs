@@ -164,7 +164,7 @@ impl StickyFocusBench {
             ops.push(Op::Create {
                 id,
                 kind: Kind::View(Props {
-                    focusable: !header,
+                    focusable: (!header).into(),
                     style: self.size(20.0, 200.0)?.into(),
                     ..Props::default()
                 }),
@@ -175,7 +175,7 @@ impl StickyFocusBench {
                     Op::Create {
                         id: button,
                         kind: Kind::View(Props {
-                            focusable: true,
+                            focusable: true.into(),
                             style: self.size(10.0, 10.0)?.into(),
                             ..Props::default()
                         }),

@@ -98,7 +98,7 @@ impl Fixture {
                 id: id(BUTTON),
                 kind: Kind::View(Props {
                     press: true,
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(40.0, 30.0)?.into(),
                     accessibility: Some(Box::new(labelled("Show suggestions")?)),
                     ..Props::default()

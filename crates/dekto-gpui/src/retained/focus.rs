@@ -8,7 +8,7 @@
 use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
 use crate::secure_input::Claim;
-use dekto_core::{Event, EventKind, NodeId, NodeIdState, NodeMap, NodeRef, Props, Tree};
+use dekto_core::{Event, EventKind, Focusable, NodeId, NodeIdState, NodeMap, NodeRef, Props, Tree};
 use reorder::ReorderReveal;
 use std::collections::HashMap;
 
@@ -104,6 +104,19 @@ pub(super) struct LayerFocus {
     pub(super) target: Option<NodeId>,
     /// Whether the target shows keyboard focus.
     pub(super) visible: bool,
+}
+
+/// What a primary press does to the focus, resolved from the node it hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PointerFocus {
+    /// It focuses this node, the innermost ancestor of the hit that can take the focus.
+    Take(NodeId),
+    /// That ancestor is for the keyboard only ([`Focusable::Keyboard`]): the press leaves
+    /// the focus where it is, and no node around that one takes it instead (HUE-1).
+    Keep,
+    /// No ancestor of the hit can take the focus, so what the press does besides (it
+    /// selects a list row or text) decides.
+    Unclaimed,
 }
 
 /// Input modality used when a newly opened menu chooses its initial focus, and when a
@@ -561,32 +574,39 @@ impl Renderer {
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
         self.focus.traversal = None;
         self.focus.cancel_reveal();
-        if let Some(target) = self
-            .combobox_button_input(tree, hit)
-            .or_else(|| self.pointer_focus_target(tree, hit))
-        {
+        if let PointerFocus::Take(target) = self.press_focus(tree, hit) {
             self.change_focus(tree, Some(target), false);
         }
     }
 
+    /// `pointer_focus_target`, except that a combobox's button focuses its input.
+    pub(super) fn press_focus(&self, tree: &Tree, hit: Option<NodeId>) -> PointerFocus {
+        self.combobox_button_input(tree, hit)
+            .map_or_else(|| self.pointer_focus_target(tree, hit), PointerFocus::Take)
+    }
+
     /// Resolves the innermost eligible hit ancestor without changing focus or pending work.
-    pub(super) fn pointer_focus_target(&self, tree: &Tree, hit: Option<NodeId>) -> Option<NodeId> {
+    pub(super) fn pointer_focus_target(&self, tree: &Tree, hit: Option<NodeId>) -> PointerFocus {
         if hit.is_some_and(|id| self.passive_ancestor(id))
             || self
                 .interaction
                 .pointer
                 .is_some_and(|position| self.passive_at(tree, position))
         {
-            return None;
+            return PointerFocus::Unclaimed;
         }
         let mut cursor = hit.and_then(|id| tree.get(id));
         while let Some(node) = cursor {
             if self.eligible(tree, node.id()) {
-                return Some(node.id());
+                return if props(node).is_some_and(|props| props.focusable == Focusable::Keyboard) {
+                    PointerFocus::Keep
+                } else {
+                    PointerFocus::Take(node.id())
+                };
             }
             cursor = node.parent();
         }
-        None
+        PointerFocus::Unclaimed
     }
 
     pub(super) fn change_focus(&mut self, tree: &Tree, target: Option<NodeId>, visible: bool) {
@@ -759,7 +779,7 @@ pub(super) fn can_focus(node: NodeRef<'_>) -> bool {
     !matches!(node.kind(), dekto_core::NodeKind::Element(dekto_core::Kind::Stepper(props)) if props.disabled)
         && role(node).is_some()
         && props(node).is_some_and(|props| {
-            props.focusable
+            props.focusable.takes_focus()
                 && !props.hidden
                 && !super::layer_closed(props)
                 && !passive(props)

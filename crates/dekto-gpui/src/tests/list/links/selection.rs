@@ -31,7 +31,7 @@ fn selectable_list() -> Vec<Op> {
         view(
             OUTER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 list: Some(Box::new(config)),
                 ..styled(list_style())
             },

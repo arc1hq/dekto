@@ -772,7 +772,8 @@ other overlay. Its target rules and the `drop` declaration are in
   no-op. Click posts one ordered `press`
   for a `press` node. If that node can take focus (focusable, shown, in the active
   scope), Click first focuses it exactly as a pointer press does: one blur/focus
-  pair, no focus-visible, no reveal. A popover the press opens therefore returns
+  pair, no focus-visible, no reveal. It focuses a `"keyboard"` node too, which a pointer
+  press would not. A popover the press opens therefore returns
   focus to it. A `press` node that cannot take focus keeps focus where it is. On a
   TextInput, Click first focuses the field as keyboard focus would. Focus moves focus exactly as Tab does (blur and
   focus events, focus-visible, reveal in every scroll ancestor and by index arithmetic
@@ -2535,9 +2536,13 @@ children and Item outside Picker throw TypeError.
 
 ## Focus and keyboard
 
-`focusable` (v7; boolean, default false) and `focus_style` (v7; partial Style, default
-empty) are retained on View and Text. Both are patchable and resettable; empty focus
-overlays equal none. A real change sets `NodeChange::focusable` or
+`focusable` (v7; `true`, `false` or, since v69, `"keyboard"`; default false) and
+`focus_style` (v7; partial Style, default empty) are retained on View and Text. Both are
+patchable and resettable; empty focus overlays equal none. Any other value of `focusable`
+fails decode. `"keyboard"` ([HUE-1](decisions/HUE-1.md)) makes a node focusable to
+everything but a pointer: Tab, group arrows, focus requests and assistive technology
+treat it as `true`, and only the Pointer rule below differs. It means the same on every
+kind that has `focusable`; the TypeScript props offer it on View, Text and Pressable. A real change sets `NodeChange::focusable` or
 `NodeChange::focus_style`; equal values set neither. Inline Text stores `focusable`
 without effect. JS completes focus overlay padding, margin and flex from `style`, just
 as for hover. `focus_style` applies to the focus target of an active window while it is
@@ -2553,12 +2558,15 @@ Native focus and keyboard behavior follows these rules.
   non-hidden node with `focusable` that is a View, a non-inline Text or a leaf kind
   (TextInput, Slider and Stepper among them; a disabled Stepper is never a target).
 - **Pointer:** primary press-down without Control focuses the innermost focusable node
-  containing the hit target, including its nearest focusable ancestor. With no eligible
-  destination, it preserves the current focus and focus-visible state, without
-  Blur/Focus events. A valid selectable-Text gesture with no eligible hit ancestor
+  containing the hit target, including its nearest focusable ancestor. If that node is
+  `"keyboard"` there is no destination: the search ends there, so a button in a focusable
+  row does not focus the row. With no eligible
+  destination, the press preserves the current focus and focus-visible state, without
+  Blur/Focus events. A valid selectable-Text gesture with no eligible hit ancestor, or
+  inside a `"keyboard"` node,
   explicitly clears focus to take the responder. A selectable-list row or background
   resolved only by geometry focuses its eligible list when no hit ancestor accepts
-  focus; an ineligible list keeps the prior focus. Presses still cancel pending Tab
+  focus and none is `"keyboard"`; an ineligible list keeps the prior focus. Presses still cancel pending Tab
   traversal and focus reveal.
 - **Tab order:** Tab and Shift+Tab traverse tree pre-order across the window's
   roots, skip hidden subtrees and wrap. There is no tab-index prop. Traversal

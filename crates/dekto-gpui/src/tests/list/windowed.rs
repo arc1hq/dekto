@@ -552,7 +552,7 @@ fn windowed_requests_pin_focused_subtrees_and_trim_after_jump() -> TestResult {
         view(
             90_000,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),

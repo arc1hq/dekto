@@ -13,13 +13,13 @@ fn menu_props(anchor: PopoverAnchor) -> Props {
         navigation: PopoverNavigation::Menu,
         ..declaration(anchor)
     });
-    props.focusable = true;
+    props.focusable = true.into();
     props
 }
 
 fn item(width: f64) -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: sized(width, 30.0).into(),
         ..Props::default()
@@ -206,7 +206,7 @@ fn closing_dialog_above_menu() -> TestResult {
                 65539,
                 Props {
                     view: dialog(true).into(),
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),

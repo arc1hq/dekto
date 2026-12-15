@@ -53,7 +53,7 @@ pub(super) fn declaring(toolbar: Option<Toolbar>, style: Style) -> Props {
     let interactive = matches!(toolbar, Some(Toolbar::Item { .. } | Toolbar::Overflow));
     Props {
         press: interactive,
-        focusable: interactive,
+        focusable: interactive.into(),
         style: style.into(),
         view: ViewDeclarations {
             toolbar,

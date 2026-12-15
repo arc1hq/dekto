@@ -330,7 +330,7 @@ fn a_focus_request_for_any_element_leaves_both_windows_drawing(app: &mut TestApp
         kind: Kind::TextInput(Box::new(TextInputProps {
             props: Props {
                 style: sized(60.0, 20.0).into(),
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
             ..TextInputProps::default()

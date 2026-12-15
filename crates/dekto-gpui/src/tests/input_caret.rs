@@ -410,7 +410,7 @@ fn nothing_wakes_without_a_blinking_caret() -> TestResult {
             view(
                 65610,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(100.0, 40.0).into(),
                     ..Props::default()
                 },

@@ -1053,21 +1053,22 @@ impl Renderer {
         if state.scroll.is_some() {
             self.scrollers.insert(slot);
         }
-        state.interest =
-            if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_))) && !props.focusable {
-                // Hit eligibility is independent of Tab eligibility. The slider flag also
-                // dispatches slider paint, so use the common hover interest for this leaf.
-                let hit_props = Props {
-                    focusable: true,
-                    ..props.clone()
-                };
-                nodes::Interest::new(&hit_props, false)
-            } else {
-                nodes::Interest::new(
-                    props,
-                    matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
-                )
+        state.interest = if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_)))
+            && !props.focusable.takes_focus()
+        {
+            // Hit eligibility is independent of Tab eligibility. The slider flag also
+            // dispatches slider paint, so use the common hover interest for this leaf.
+            let hit_props = Props {
+                focusable: dekto_core::Focusable::Yes,
+                ..props.clone()
             };
+            nodes::Interest::new(&hit_props, false)
+        } else {
+            nodes::Interest::new(
+                props,
+                matches!(node.kind(), NodeKind::Element(Kind::Slider(_))),
+            )
+        };
         if matches!(node.kind(), NodeKind::Element(Kind::Stepper(_))) {
             state.interest = state.interest.with_stepper();
         }

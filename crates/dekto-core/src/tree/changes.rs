@@ -122,7 +122,7 @@ pub struct NodeChange {
     /// decide hit regions and inline-span targets. `layout_change` (CTL-1) shares the flag
     /// because the record has no spare bit.
     pub press: bool,
-    /// Whether focus eligibility changed.
+    /// Which input focuses the node changed ([`crate::Focusable`]).
     pub focusable: bool,
     /// Hidden state changed.
     pub hidden: bool,

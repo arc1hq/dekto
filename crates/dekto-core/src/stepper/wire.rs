@@ -44,8 +44,8 @@ pub(super) struct Wire {
     pressed_style: Overlay,
     #[serde(default)]
     focus_style: Overlay,
-    #[serde(default = "true_default")]
-    focusable: bool,
+    #[serde(default = "focusable_default")]
+    focusable: crate::Focusable,
     #[serde(default)]
     hidden: bool,
     #[serde(
@@ -80,6 +80,10 @@ pub(super) struct Wire {
     disabled: bool,
     #[serde(default)]
     value_change: bool,
+}
+
+fn focusable_default() -> crate::Focusable {
+    crate::Focusable::Yes
 }
 
 fn true_default() -> bool {

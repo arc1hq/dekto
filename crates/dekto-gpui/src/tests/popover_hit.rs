@@ -47,7 +47,7 @@ fn input(node: u64, width: f64, combobox: Option<Combobox>) -> Op {
             combobox: combobox.map(Box::new),
             value: Some(String::new()),
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 style: sized(Some(width), 24.0).into(),
                 ..Props::default()
             },
@@ -92,7 +92,7 @@ fn page() -> Vec<Op> {
         view(
             BELOW_BUTTON,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 press: true,
                 context_menu: true,
                 style: sized(Some(300.0), 24.0).into(),
@@ -126,7 +126,7 @@ fn fixture() -> Result<Vec<Op>, Box<dyn std::error::Error>> {
         view(
             CHEVRON,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 press: true,
                 style: Style {
                     position: Some(Position::Absolute),

@@ -16,7 +16,7 @@ fn update(animating: Patch<bool>) -> Op {
 fn defaults_and_explicit_color_do_not_inherit_text_color() {
     let mut indicator = ActivityIndicatorProps::default();
     assert!(indicator.animating);
-    assert!(!indicator.props.focusable);
+    assert_eq!(indicator.props.focusable, Focusable::No);
     assert_eq!(indicator.props.style.color, None);
     assert_eq!(indicator.color(), Color::from([153, 153, 153, 255]).into());
     indicator.props.style.color = Some(Color::from([1, 2, 3, 4]).into());

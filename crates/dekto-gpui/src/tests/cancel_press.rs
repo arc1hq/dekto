@@ -184,7 +184,7 @@ fn button() -> Vec<Op> {
                 hover_style: Overlay::new(background(HOVER)),
                 pressed_style: Overlay::new(background(PRESSED)),
                 press: true,
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),
@@ -276,7 +276,7 @@ fn a_later_focus_change_does_not_restore_a_cancelled_press() -> TestResult {
         ops.push(Op::Patch {
             id: id(OTHER),
             props: dekto_core::PropsPatch {
-                focusable: dekto_core::Patch::Set(true),
+                focusable: dekto_core::Patch::Set(true.into()),
                 ..dekto_core::PropsPatch::default()
             },
         });

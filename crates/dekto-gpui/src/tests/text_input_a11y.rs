@@ -43,7 +43,7 @@ fn open(
             view(
                 OTHER,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(100.0, 40.0).into(),
                     ..Props::default()
                 },

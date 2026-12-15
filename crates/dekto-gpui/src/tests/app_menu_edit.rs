@@ -396,7 +396,7 @@ fn window(
 fn no_item_is_available_with_nothing_or_a_pressable_focused() -> TestResult {
     let mut app = TestAppContext::single();
     let pressable = Props {
-        focusable: true,
+        focusable: true.into(),
         ..pressable(sized(100.0, 40.0))
     };
     let (entity, mut cx) = window(&mut app, vec![view(INPUT, pressable), append(0, INPUT)], "")?;

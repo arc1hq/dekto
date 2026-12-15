@@ -69,7 +69,7 @@ impl Tree {
             NodeKind::Element(Kind::TextInput(_) | Kind::Slider(_) | Kind::Stepper(_))
         ) && props.focusable == Patch::Reset
         {
-            props.focusable = Patch::Set(true);
+            props.focusable = Patch::Set(crate::Focusable::Yes);
         }
         Ok(())
     }

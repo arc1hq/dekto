@@ -1051,7 +1051,7 @@ fn a_reveal_past_the_row_lays_out_the_new_window_in_the_same_frame() -> TestResu
             if *node == id(LIST) {
                 props.list = Some(config(ListAxis::Vertical, 50.0, Some(0.0))?);
             } else {
-                props.focusable = false;
+                props.focusable = false.into();
             }
         }
     }
@@ -1060,7 +1060,7 @@ fn a_reveal_past_the_row_lays_out_the_new_window_in_the_same_frame() -> TestResu
         view(
             900_000,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..styled(Style {
                     width: Some(points(10.0)),
                     height: Some(points(40.0)),

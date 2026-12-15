@@ -47,7 +47,7 @@ fn ops(windowed: bool) -> Vec<Op> {
         view(
             65537,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 press: true,
                 ..Props::default()
             },
@@ -309,6 +309,61 @@ fn releasing_outside_the_popup_closes_it_without_a_commit() -> TestResult {
     Ok(())
 }
 
+/// HUE-1: a press on a keyboard-only button outside the popup closes it, as any press
+/// outside does, and the input keeps the focus.
+#[test]
+fn pressing_a_keyboard_only_button_outside_closes_the_popup_and_keeps_the_inputs_focus()
+-> TestResult {
+    const OUTSIDE: u64 = 65_561;
+    let mut native = native(false)?;
+    native.handle().submit(batch(vec![
+        view(
+            OUTSIDE,
+            Props {
+                focusable: Focusable::Keyboard,
+                press: true,
+                style: Style {
+                    width: Some(Length::Points(NonNegative::new(50.0)?)),
+                    height: Some(Length::Points(NonNegative::new(20.0)?)),
+                    position: Some(Position::Absolute),
+                    inset: Some(Edges {
+                        top: SignedLength::Points(Finite::new(300.0)?),
+                        left: SignedLength::Points(Finite::new(400.0)?),
+                        right: SignedLength::Auto,
+                        bottom: SignedLength::Auto,
+                    }),
+                    ..Style::default()
+                }
+                .into(),
+                ..Props::default()
+            },
+        ),
+        append(0, OUTSIDE),
+    ]))?;
+    native.apply_next()?;
+    native.render_pass();
+    native.take_events();
+    let position = native
+        .painted_bounds(id(OUTSIDE))
+        .ok_or("button not painted")?
+        .center();
+    native.press_down(position);
+    native.release(position);
+    let events = native.take_events();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| (event.node, event.kind.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (id(65538), EventKind::RequestClose),
+            (id(OUTSIDE), EventKind::Press),
+        ]
+    );
+    assert_eq!(native.blocking_test_focus(), Some(id(65536)));
+    Ok(())
+}
+
 #[test]
 fn placeholder_press_and_release_never_commit() -> TestResult {
     let mut native = native(true)?;
@@ -521,7 +576,7 @@ fn combo_box_input(node: u64) -> Result<Op, Box<dyn std::error::Error>> {
         id: id(node),
         kind: Kind::TextInput(Box::new(TextInputProps {
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 style: Style {
                     grow: Some(NonNegative::new(1.0)?),
                     height: Some(Length::Points(NonNegative::new(20.0)?)),

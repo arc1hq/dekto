@@ -223,7 +223,7 @@ fn create_defaults_and_clamps_without_snapping() {
         (declared.min, declared.max, declared.step),
         (0.0, 59.0, 1.0)
     );
-    assert!(declared.wraps && declared.autorepeat && declared.props.focusable);
+    assert!(declared.wraps && declared.autorepeat && declared.props.focusable == Focusable::Yes);
     assert!(!declared.disabled && !declared.value_change);
     assert_eq!(declared.value, None);
 }
@@ -495,7 +495,7 @@ fn reset_restores_every_default() {
         (declared.min, declared.max, declared.step),
         (0.0, 59.0, 1.0)
     );
-    assert!(declared.wraps && declared.autorepeat && declared.props.focusable);
+    assert!(declared.wraps && declared.autorepeat && declared.props.focusable == Focusable::Yes);
     assert!(!declared.disabled && !declared.value_change);
     // The reset minimum clamps -4 to 0; the now-unsubscribed stepper posts nothing.
     assert_eq!(state(&tree, STEPPER), (0.0, 1));
@@ -574,7 +574,7 @@ fn target_specific_patch_restrictions() {
     .unwrap();
     tree.apply(batch(vec![patch(STEPPER, &json!({"focusable":"reset"}))]))
         .unwrap();
-    assert!(declaration(&tree, STEPPER).props.focusable);
+    assert_eq!(declaration(&tree, STEPPER).props.focusable, Focusable::Yes);
     assert!(declaration(&tree, STEPPER).props.hidden);
     // Stepper-only flags stay refused on every other numeric target.
     let mut slider = Tree::new();

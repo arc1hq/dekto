@@ -38,7 +38,7 @@ fn fixture_with_outline(
         Op::Create {
             id: list,
             kind: Kind::View(Props {
-                focusable: true,
+                focusable: true.into(),
                 list: Some(Box::new(ListConfig {
                     outline,
                     axis: ListAxis::Vertical,
@@ -405,12 +405,12 @@ fn headless_fixture() -> Result<crate::headless::Headless, Box<dyn std::error::E
         Kind::TextInput(Box::default()),
         Kind::Slider(Box::default()),
         Kind::Text(Props {
-            focusable: true,
+            focusable: true.into(),
             selectable: true,
             ..Props::default()
         }),
         Kind::View(Props {
-            focusable: true,
+            focusable: true.into(),
             press: true,
             ..Props::default()
         }),

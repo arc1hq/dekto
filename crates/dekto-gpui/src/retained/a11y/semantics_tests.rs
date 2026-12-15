@@ -121,7 +121,7 @@ fn every_declared_role_publishes_its_catalogue_role() {
         // Pressable and focusable, so an ignored declaration would publish a Button.
         let mut props = with(declared(Some(role), Some("name")));
         props.press = true;
-        props.focusable = true;
+        props.focusable = true.into();
         ops.extend(create(65_536 + offset, view(props), 0));
     }
     let tree = tree(ops);
@@ -176,7 +176,7 @@ fn a_calendar_grid_publishes_grid_with_button_cells_through_the_consumer() -> Te
             Some("Tuesday, November 17, 2026"),
         ));
         cell.press = true;
-        cell.focusable = true;
+        cell.focusable = true.into();
         cell.accessibility
             .as_mut()
             .expect("cell has a declaration")
@@ -219,7 +219,7 @@ fn none_is_transparent_and_nested_none_reparents_to_the_nearest_published_ancest
     let none = || declared(Some(AccessibilityRole::None), Some("dropped"));
     let pressable = |declaration: Option<Accessibility>| Props {
         press: true,
-        focusable: true,
+        focusable: true.into(),
         accessibility: declaration.map(Box::new),
         ..Props::default()
     };
@@ -293,7 +293,7 @@ fn accessibility_hidden_subtrees_and_their_focused_nodes_are_not_published() {
     ops.extend(create(
         65_537,
         view(Props {
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         65_536,
@@ -531,7 +531,7 @@ fn an_unlabelled_switch_is_named_by_its_subtree_text_and_a_labelled_one_keeps_it
             ..declared(Some(AccessibilityRole::Switch), label)
         });
         props.press = true;
-        props.focusable = true;
+        props.focusable = true.into();
         props
     };
     let hidden = with(Accessibility {
@@ -806,7 +806,7 @@ mod random {
     fn random_props(bits: u16, other: u16) -> Props {
         Props {
             press: other & 1 != 0,
-            focusable: other & 2 != 0,
+            focusable: (other & 2 != 0).into(),
             hidden: other & 0x1C == 0x1C,
             style: Style {
                 overflow: (other & 0x20 != 0).then_some(Overflow::Hidden),
@@ -894,7 +894,7 @@ mod random {
                         props: PropsPatch {
                             hidden: Patch::Set(step.bits & 1 != 0),
                             press: Patch::Set(step.bits & 2 != 0),
-                            focusable: Patch::Set(step.bits & 4 != 0),
+                            focusable: Patch::Set((step.bits & 4 != 0).into()),
                             ..PropsPatch::default()
                         },
                     })
@@ -1242,7 +1242,7 @@ fn an_unlabelled_header_view_is_named_by_its_content_and_a_button_by_the_consume
     ));
     ops.extend(paragraph(65_550, 65_551, hidden, "Muted", 65_545));
     let focusable = Props {
-        focusable: true,
+        focusable: true.into(),
         ..Props::default()
     };
     ops.extend(create(65_552, view(focusable), 65_545));
@@ -1393,7 +1393,7 @@ fn focus_groups_publish_radio_checked_and_tab_selected_through_the_consumer() {
             for (offset, value) in [(1, Some(false)), (2, Some(true)), (3, None)] {
                 let mut item = with(declared(Some(item_role), Some("Option")));
                 item.press = true;
-                item.focusable = true;
+                item.focusable = true.into();
                 let declaration = item.accessibility.as_mut().expect("item has a declaration");
                 if item_role == AccessibilityRole::Radio {
                     declaration.state.checked = value.map(|checked| {

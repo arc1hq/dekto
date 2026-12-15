@@ -45,7 +45,7 @@ fn rows_from(base: u64, focusable: bool) -> Vec<Op> {
         ops.push(view(
             base + 2 + index,
             Props {
-                focusable,
+                focusable: focusable.into(),
                 ..styled(Style {
                     height: Some(points(20.0)),
                     ..Style::default()

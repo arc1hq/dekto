@@ -80,7 +80,7 @@ fn input(node: u64, style: Style, combobox: Option<Combobox>) -> Op {
         id: id(node),
         kind: Kind::TextInput(Box::new(TextInputProps {
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 style: style.into(),
                 ..Props::default()
             },
@@ -148,7 +148,7 @@ fn scene(plain: Style) -> Vec<Op> {
         view(
             BUTTON,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 press: true,
                 style: sized(80.0, 22.0).into(),
                 ..Props::default()
@@ -554,7 +554,7 @@ fn a_modal_opened_after_a_click_in_a_field_keeps_its_button_unringed() -> TestRe
         view(
             ACTION,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 press: true,
                 focus_style: Overlay::new(Style {
                     border_color: Some(RED.into()),

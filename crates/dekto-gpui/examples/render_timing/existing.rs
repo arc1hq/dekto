@@ -183,7 +183,7 @@ fn measure_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
             operations.push(Op::Create {
                 id,
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: Style {
                         height: Some(dekto_core::Length::Points(dekto_core::NonNegative::new(
                             1.0,
@@ -244,7 +244,7 @@ fn measure_scroll_focus(rows: usize) -> Result<(Vec<Duration>, Vec<Duration>)> {
                 } = operation
                     && row_ids.contains(id)
                 {
-                    props.focusable = true;
+                    props.focusable = true.into();
                     props.focus_style = Overlay::new(Style {
                         background: Some(Color::from([255, 0, 0, 255]).into()),
                         ..Style::default()

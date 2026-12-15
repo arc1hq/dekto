@@ -6,8 +6,8 @@ use super::{
     boolean, common, fail, id, integer, starts_with, text, true_only, variant, view,
 };
 use dekto_core::{
-    AccessibilityRole, FocusGroup, FocusGroupActivation, FocusGroupOrientation, Kind, Overlay,
-    Props, Scroll,
+    AccessibilityRole, FocusGroup, FocusGroupActivation, FocusGroupOrientation, Focusable, Kind,
+    Overlay, Props, Scroll,
 };
 use rquickjs::Value;
 
@@ -127,7 +127,7 @@ impl Decoder<'_> {
     /// Decodes Text props.
     fn text_props(&mut self, value: Value<'_>) -> Result<Props, DecodeError> {
         let object = self.scanned(value, &text::keys(self.keys))?;
-        let mut props = self.common_props(&object, false)?;
+        let mut props = self.common_props(&object, Focusable::No)?;
         props.accessibility = self.declaration(&object, text::field::accessibility)?;
         if let Some(selectable) = object.optional(text::field::selectable, boolean)? {
             props.selectable = selectable;
@@ -194,7 +194,7 @@ impl Decoder<'_> {
     fn common_props(
         &mut self,
         object: &Scanned<'_, '_>,
-        focusable: bool,
+        focusable: Focusable,
     ) -> Result<Props, DecodeError> {
         let mut props = Props {
             focusable,
@@ -246,7 +246,7 @@ impl Decoder<'_> {
         {
             props.focus_style = style;
         }
-        if let Some(focusable) = object.optional(common::field::focusable, boolean)? {
+        if let Some(focusable) = object.optional(common::field::focusable, focusable)? {
             props.focusable = focusable;
         }
         Ok(())
@@ -338,7 +338,7 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &slider::keys(self.keys))?;
         let mut result = dekto_core::SliderProps {
-            props: self.common_props(&object, true)?,
+            props: self.common_props(&object, Focusable::Yes)?,
             ..Default::default()
         };
         if let Some(number) = object.optional(slider::field::value, slider_number)? {
@@ -413,7 +413,7 @@ impl Decoder<'_> {
             return Err(fail(Reason::UnknownField)).field(stepper::field::press.name);
         }
         let mut result = dekto_core::StepperProps {
-            props: self.common_props(&object, true)?,
+            props: self.common_props(&object, Focusable::Yes)?,
             ..Default::default()
         };
         if let Some(date) = object.optional(stepper::field::date, |value| self.date_mode(value))? {
@@ -491,7 +491,7 @@ impl Decoder<'_> {
         }
 
         let object = self.scanned(value, &indicator::keys(self.keys))?;
-        let mut props = self.common_props(&object, false)?;
+        let mut props = self.common_props(&object, Focusable::No)?;
         props.accessibility = self.declaration(&object, indicator::field::accessibility)?;
         Ok(dekto_core::ActivityIndicatorProps {
             props,
@@ -524,7 +524,7 @@ impl Decoder<'_> {
 
         let object = self.scanned(value, &image::keys(self.keys))?;
         object.require(image::field::source)?;
-        let mut props = self.common_props(&object, false)?;
+        let mut props = self.common_props(&object, Focusable::No)?;
         props.accessibility = self.declaration(&object, image::field::accessibility)?;
         self.inactive_style(&object, image::field::inactive_style, &mut props)?;
         layout_change(&object, image::field::layout_change, &mut props)?;
@@ -578,7 +578,7 @@ impl Decoder<'_> {
         }
 
         let object = self.scanned(value, &input::keys(self.keys))?;
-        let mut props = self.common_props(&object, true)?;
+        let mut props = self.common_props(&object, Focusable::Yes)?;
         props.accessibility = self.declaration(&object, input::field::accessibility)?;
         self.inactive_style(&object, input::field::inactive_style, &mut props)?;
         layout_change(&object, input::field::layout_change, &mut props)?;
@@ -690,6 +690,20 @@ pub(super) fn layout_change(
         props.layout_change = layout_change;
     }
     Ok(())
+}
+
+/// A `focusable` value (HUE-1): a boolean, or `"keyboard"` for a node a press does not focus.
+pub(super) fn focusable(value: Value<'_>) -> Result<Focusable, DecodeError> {
+    if let Some(value) = value.as_bool() {
+        return Ok(value.into());
+    }
+    if !value.is_string() {
+        return Err(fail(Reason::Type("boolean or \"keyboard\"")));
+    }
+    match text(value, 32)?.as_str() {
+        "keyboard" => Ok(Focusable::Keyboard),
+        _ => Err(fail(Reason::UnknownVariant)),
+    }
 }
 
 fn focus_group_columns(group: FocusGroup, value: Value<'_>) -> Result<FocusGroup, DecodeError> {

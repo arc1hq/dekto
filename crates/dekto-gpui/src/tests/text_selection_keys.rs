@@ -58,7 +58,7 @@ impl Harness {
             view(
                 PRESSABLE,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..pressable(sized(100.0, 30.0))
                 },
             ),
@@ -336,7 +336,7 @@ fn open_menu(harness: &mut Harness) -> Result<(), Box<dyn Error>> {
         view(
             ITEM,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..pressable(sized(100.0, 20.0))
             },
         ),
@@ -507,7 +507,7 @@ fn selectable_text_keeps_its_eligible_ancestor_as_responder() -> TestResult {
         view(
             WRAPPER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),

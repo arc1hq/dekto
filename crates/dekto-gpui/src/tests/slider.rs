@@ -386,7 +386,7 @@ fn a_disabled_slider_is_hit_but_never_moves_or_posts() -> TestResult {
     let mut props = declaration(padded()?, 50.0);
     props.disabled = true;
     // JS also clears `focusable` on a disabled slider; it still takes a region.
-    props.props.focusable = false;
+    props.props.focusable = false.into();
     let mut window = Window::new(&mut app, vec![create(SLIDER, props), append(0, SLIDER)])?;
     window
         .cx
@@ -547,10 +547,10 @@ fn an_unsubscribed_slider_moves_and_posts_nothing() -> TestResult {
     let mut quiet = declaration(padded()?, 0.0);
     quiet.value_change = false;
     quiet.slide = false;
-    quiet.props.focusable = false;
+    quiet.props.focusable = false.into();
     let mut slides = declaration(padded()?, 0.0);
     slides.value_change = false;
-    slides.props.focusable = false;
+    slides.props.focusable = false.into();
     let mut window = Window::new(
         &mut app,
         vec![
@@ -774,7 +774,7 @@ fn shortcuts_disabled_and_unsubscribed_sliders_and_other_targets_post_no_value()
             view(
                 OTHER,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: (sized(10.0, 10.0)).into(),
                     ..Props::default()
                 },
@@ -877,7 +877,7 @@ fn slider_then_view(props: SliderProps) -> Vec<Op> {
         view(
             OTHER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 style: (sized(10.0, 10.0)).into(),
                 ..Props::default()
             },
@@ -995,7 +995,7 @@ fn disabled_hidden_and_empty_sliders_never_show_the_ring() -> TestResult {
     // As JS declares it: not focusable, so Tab skips it to the view.
     let mut disabled = declaration(padded()?, 50.0);
     disabled.disabled = true;
-    disabled.props.focusable = false;
+    disabled.props.focusable = false.into();
     let mut window = Window::new(&mut app, slider_then_view(disabled))?;
     window.key("tab");
     assert_eq!(window.posted(), ["focus:65537"]);

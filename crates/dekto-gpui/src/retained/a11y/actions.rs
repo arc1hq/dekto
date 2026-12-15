@@ -8,7 +8,7 @@
 //! the surface lease ends, through the same callback as keyboard and pointer events.
 use super::super::{
     Renderer,
-    focus::can_focus,
+    focus::{PointerFocus, can_focus},
     list_logical::LogicalRow,
     nodes::{NativeLeaf, native_leaf},
     props, role,
@@ -560,7 +560,8 @@ impl Renderer {
 
     /// Click on an actionable `target`: a focusable `TextInput` takes keyboard-visible
     /// focus first; any other focusable pressable node takes focus exactly as a
-    /// pointer press on it would (one blur/focus pair, no focus-visible, no reveal).
+    /// pointer press on a fully focusable one would (one blur/focus pair, no
+    /// focus-visible, no reveal), also when it is focusable for the keyboard only.
     /// A pressable node then gets exactly one press, behind every event already
     /// queued, so JS sees the focus move before the press. A non-focusable pressable
     /// node leaves focus where it is.
@@ -583,8 +584,14 @@ impl Renderer {
             self.focus_and_reveal(tree, target);
         } else if press && focusable {
             // A popover this press opens records the focus target as the node its
-            // close returns to, so focus must already be here, as after press-down.
+            // close returns to, so focus must already be here, as after press-down. A
+            // press-down on a node for the keyboard only leaves the focus behind, but an
+            // assistive reader would then come back somewhere else (MENU-S10, HUE-1).
+            let keyboard_only = self.press_focus(tree, Some(target)) == PointerFocus::Keep;
             self.pointer_focus(tree, Some(target));
+            if keyboard_only {
+                self.change_focus(tree, Some(target), false);
+            }
         }
         if press {
             self.focus.post(Event {

@@ -115,7 +115,7 @@ impl Default for SliderProps {
     fn default() -> Self {
         Self {
             props: Props {
-                focusable: true,
+                focusable: crate::Focusable::Yes,
                 ..Props::default()
             },
             min: 0.0,

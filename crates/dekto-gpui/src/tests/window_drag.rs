@@ -365,7 +365,7 @@ fn every_press_step_trigger_on_the_path_ends_the_walk_with_no_claim() -> TestRes
         (
             "focusable",
             item(Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             }),
             (10.0, 10.0),

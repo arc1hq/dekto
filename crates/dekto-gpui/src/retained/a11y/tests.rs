@@ -113,7 +113,7 @@ fn builder_flattens_containers_omits_hidden_and_uses_cached_paragraph_text() {
         65_537,
         Kind::View(Props {
             press: true,
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         65_536,
@@ -123,7 +123,7 @@ fn builder_flattens_containers_omits_hidden_and_uses_cached_paragraph_text() {
     ops.extend(create(
         65_540,
         Kind::Text(Props {
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         65_538,
@@ -140,7 +140,7 @@ fn builder_flattens_containers_omits_hidden_and_uses_cached_paragraph_text() {
     ops.extend(create(
         65_543,
         Kind::View(Props {
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         65_542,
@@ -148,7 +148,7 @@ fn builder_flattens_containers_omits_hidden_and_uses_cached_paragraph_text() {
     ops.extend(create(
         65_544,
         Kind::View(Props {
-            focusable: true,
+            focusable: true.into(),
             ..Props::default()
         }),
         0,

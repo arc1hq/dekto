@@ -86,7 +86,7 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     ellipsize_mode: Patch<crate::protocol::EllipsizeMode>,
     #[serde(default)]
-    focusable: Patch<bool>,
+    focusable: Patch<crate::Focusable>,
     #[serde(default)]
     hidden: Patch<bool>,
     #[serde(default)]

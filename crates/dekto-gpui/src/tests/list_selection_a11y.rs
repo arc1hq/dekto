@@ -88,7 +88,7 @@ impl Fixture {
             Op::Create {
                 id: id(LIST),
                 kind: Kind::View(Props {
-                    focusable: self.focusable,
+                    focusable: self.focusable.into(),
                     style: Style {
                         width: Some(points(100.0)),
                         height: Some(points(100.0)),
@@ -112,7 +112,7 @@ impl Fixture {
             Op::Create {
                 id: id(OTHER),
                 kind: Kind::View(Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 }),
             },

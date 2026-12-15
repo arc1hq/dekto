@@ -1,6 +1,6 @@
 use super::*;
 use crate::watchdog::{self, STARVED_CALLS_LIMIT, STARVED_ENTRIES_LIMIT};
-use dekto_core::{EventKind, HostApiError, Kind, NodeId, Op};
+use dekto_core::{EventKind, Focusable, HostApiError, Kind, NodeId, Op};
 
 /// Small heaps keep exhaustion fast; React and the renderer need a few MiB.
 const SMALL_HEAP: usize = 16 * 1024 * 1024;
@@ -1286,7 +1286,7 @@ fn check_gallery_menus(
     use dekto_core::{Checked, Finite, Layer, WindowPoint};
     let opened = gallery_press(handle, receiver, gallery_label(first, "File")?)?;
     assert!(opened.ops.iter().any(|operation| matches!(operation,
-        Op::Create { kind: Kind::View(props), .. } if !props.focusable && props.accessibility.as_ref().is_some_and(|value| value.state.disabled)
+        Op::Create { kind: Kind::View(props), .. } if props.focusable == Focusable::No && props.accessibility.as_ref().is_some_and(|value| value.state.disabled)
     )));
     let selected = gallery_press(handle, receiver, gallery_menu_item(&opened, "Save")?)?;
     gallery_action(&selected, "Save");
@@ -1444,7 +1444,7 @@ fn check_gallery_pickers(
     use dekto_core::{AccessibilityRole, Layer, PopoverInitialFocus};
     let disabled = gallery_label(first, "Disabled size")?;
     assert!(first.ops.iter().any(|operation| matches!(operation,
-        Op::Create { id, kind: Kind::View(props) } if *id == disabled && !props.press && !props.focusable && props.accessibility.as_ref().is_some_and(|value| value.state.disabled)
+        Op::Create { id, kind: Kind::View(props) } if *id == disabled && !props.press && props.focusable == Focusable::No && props.accessibility.as_ref().is_some_and(|value| value.state.disabled)
     )));
     for (label, expected) in [("Size", "Medium"), ("Optional size", "Choose a size")] {
         let target = gallery_label(first, label)?;

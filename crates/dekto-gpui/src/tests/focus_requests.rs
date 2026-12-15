@@ -31,7 +31,7 @@ fn field(node: u64) -> Op {
         id: id(node),
         kind: Kind::TextInput(Box::new(TextInputProps {
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 ..styled(sized(80.0, 30.0))
             },
             ..TextInputProps::default()
@@ -45,7 +45,7 @@ fn stepper(disabled: bool) -> Op {
         id: id(X),
         kind: Kind::Stepper(Box::new(StepperProps {
             props: Props {
-                focusable: true,
+                focusable: true.into(),
                 ..styled(sized(80.0, 30.0))
             },
             disabled,
@@ -165,7 +165,7 @@ fn a_target_that_cannot_take_focus_is_ignored_without_a_word(app: &mut TestAppCo
                 view(
                     X,
                     Props {
-                        focusable: true,
+                        focusable: true.into(),
                         ..passive()
                     },
                 ),
@@ -246,11 +246,11 @@ fn eligibility_is_judged_after_the_whole_batch(app: &mut TestAppContext) {
     assert_eq!(window.focus_target(), Some(id(B)));
     assert_eq!(window.focus_and_closes(), ["blur:65600", "focus:65601"]);
 
-    let focusable = |focusable| {
+    let focusable = |focusable: bool| {
         patch(
             C,
             PropsPatch {
-                focusable: Patch::Set(focusable),
+                focusable: Patch::Set(focusable.into()),
                 ..PropsPatch::default()
             },
         )
@@ -461,7 +461,7 @@ fn a_focused_target_scrolls_into_view_in_every_scroll_ancestor(app: &mut TestApp
         })
     };
     let target = Props {
-        focusable: true,
+        focusable: true.into(),
         ..rigid(30.0)
     };
     let mut ops = controls();

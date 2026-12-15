@@ -50,7 +50,7 @@ fn pointer_dismissal_consumes_all_buttons_before_focus_and_press() -> TestResult
         }
         cx.simulate_mouse_move(outside, None, gpui::Modifiers::default());
         let mut menu_props = menu(declaration(PopoverAnchor::Node(id(65536))));
-        menu_props.focusable = true;
+        menu_props.focusable = true.into();
         cx.update(|_, cx| {
             entity.update(cx, |surface, cx| {
                 surface.apply(

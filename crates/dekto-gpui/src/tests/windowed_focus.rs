@@ -57,7 +57,7 @@ fn fixture(count: u32, start: u32, windowed: bool) -> Result<Vec<Op>, Box<dyn Er
         view(
             ROW,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Default::default()
             },
         ),
@@ -65,7 +65,7 @@ fn fixture(count: u32, start: u32, windowed: bool) -> Result<Vec<Op>, Box<dyn Er
         view(
             AFTER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Default::default()
             },
         ),
@@ -127,7 +127,7 @@ fn mount_destination(
         view(
             destination,
             Props {
-                focusable,
+                focusable: focusable.into(),
                 ..Default::default()
             },
         ),
@@ -305,7 +305,7 @@ fn windowed_focus_selects_first_descendant_in_preorder() -> TestResult {
             view(
                 child,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Default::default()
                 },
             ),

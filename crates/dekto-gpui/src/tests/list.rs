@@ -47,7 +47,7 @@ fn rows(count: u64, axis: ListAxis, overscan: Option<f64>) -> Result<Vec<Op>, Bo
                 FIRST + index,
                 Props {
                     press: true,
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),

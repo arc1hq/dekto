@@ -20,8 +20,8 @@ pub(in crate::protocol) struct Wire {
     inactive_style: Overlay,
     #[serde(default)]
     press: bool,
-    #[serde(default = "enabled")]
-    focusable: bool,
+    #[serde(default = "focusable")]
+    focusable: crate::Focusable,
     #[serde(default)]
     hidden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -68,6 +68,10 @@ pub(in crate::protocol) struct Wire {
         deserialize_with = "crate::accessibility::wire::decode_declaration"
     )]
     accessibility: Option<Box<crate::Accessibility>>,
+}
+
+fn focusable() -> crate::Focusable {
+    crate::Focusable::Yes
 }
 
 fn enabled() -> bool {

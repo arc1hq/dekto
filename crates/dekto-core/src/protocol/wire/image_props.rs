@@ -31,7 +31,7 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     press: bool,
     #[serde(default)]
-    focusable: bool,
+    focusable: crate::Focusable,
     #[serde(default)]
     hidden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

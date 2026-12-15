@@ -360,7 +360,7 @@ fn image_list_rows_keep_focus_press_hover_and_culling() -> TestResult {
         } = &mut operation
         {
             props.props.press = true;
-            props.props.focusable = true;
+            props.props.focusable = true.into();
             props.props.hover_style = Overlay::new(Style {
                 background: Some(red.into()),
                 ..Style::default()

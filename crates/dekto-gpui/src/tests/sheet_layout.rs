@@ -208,7 +208,7 @@ fn declared_margin_inset_and_position_are_ignored() -> TestResult {
 fn outside_pointer_takes_hover_and_press_without_events_or_focus_change() -> TestResult {
     let mut native = Headless::new()?;
     let control = Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: sized(80.0, 30.0).into(),
         ..Props::default()
@@ -217,7 +217,7 @@ fn outside_pointer_takes_hover_and_press_without_events_or_focus_change() -> Tes
         cursor: Some(Cursor::Pointer),
         ..sized(200.0, 100.0)
     });
-    panel.focusable = true;
+    panel.focusable = true.into();
     panel.press = true;
     panel.hover_style = Overlay::new(Style {
         background: Some(Color::from(BLUE).into()),

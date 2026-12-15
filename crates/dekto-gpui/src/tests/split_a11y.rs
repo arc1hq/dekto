@@ -83,7 +83,7 @@ fn pane(size: f64, min: f64, max: f64, collapsible: bool) -> Props {
             ..ViewDeclarations::default()
         }
         .into(),
-        focusable: true,
+        focusable: true.into(),
         ..Props::default()
     }
 }

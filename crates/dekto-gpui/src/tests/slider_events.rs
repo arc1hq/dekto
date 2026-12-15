@@ -81,7 +81,7 @@ fn range_re_snaps_post_one_native_value_change_per_commit_before_focus_events() 
             view(
                 FOCUSED,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: (sized(100.0, 40.0)).into(),
                     ..Props::default()
                 },

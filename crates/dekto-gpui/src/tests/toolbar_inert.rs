@@ -19,7 +19,7 @@ const BUTTON: u64 = 65_538;
 fn declaring(toolbar: Toolbar, chevron: Option<Chevron>, style: Style) -> Props {
     Props {
         press: !matches!(toolbar, Toolbar::Bar),
-        focusable: !matches!(toolbar, Toolbar::Bar),
+        focusable: (!matches!(toolbar, Toolbar::Bar)).into(),
         style: style.into(),
         view: ViewDeclarations {
             toolbar: Some(toolbar),

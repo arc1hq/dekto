@@ -66,7 +66,7 @@ fn bounded(value: i32, min: i32, max: i32) -> StepperProps {
 
 fn focusable() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: sized(40.0, 20.0).into(),
         ..Props::default()

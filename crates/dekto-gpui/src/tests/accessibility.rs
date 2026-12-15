@@ -5,8 +5,8 @@
 use super::{fixtures::*, *};
 use crate::retained::a11y::AccessibilityAction::{self, Blur, Click, Focus, ScrollIntoView};
 use dekto_core::{
-    Accessibility, ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch, Scroll,
-    TextInputProps,
+    Accessibility, Focusable, ItemExtent, ListAxis, ListConfig, Overscan, Patch, PropsPatch,
+    Scroll, TextInputProps,
 };
 use gpui::accesskit::{Action, Role};
 
@@ -77,7 +77,7 @@ fn offset_y(cx: &mut gpui::VisualTestContext, entity: &gpui::Entity<Surface>, no
 fn focusable_pressable() -> Props {
     Props {
         press: true,
-        focusable: true,
+        focusable: true.into(),
         style: (sized(100.0, 40.0)).into(),
         ..Props::default()
     }
@@ -86,7 +86,7 @@ fn focusable_pressable() -> Props {
 fn input_node(node: u64, press: bool, focusable: bool) -> Op {
     let mut props = TextInputProps::default();
     props.props.press = press;
-    props.props.focusable = focusable;
+    props.props.focusable = focusable.into();
     *props.props.style = sized(100.0, 30.0);
     Op::Create {
         id: id(node),
@@ -243,13 +243,27 @@ fn click_posts_exactly_one_ordered_press_and_keeps_focus_on_a_non_focusable_targ
 
 #[test]
 fn click_focuses_a_focusable_target_as_a_pointer_press_would_before_its_press() -> TestResult {
+    click_focuses_its_target(Focusable::Yes)
+}
+
+/// HUE-1: a pointer press leaves the focus alone here, and an assistive one does not.
+#[test]
+fn click_focuses_a_keyboard_only_target_before_its_press() -> TestResult {
+    click_focuses_its_target(Focusable::Keyboard)
+}
+
+fn click_focuses_its_target(focusable: Focusable) -> TestResult {
+    let pressable = || Props {
+        focusable,
+        ..focusable_pressable()
+    };
     let mut app = TestAppContext::single();
     let (entity, cx, events) = mounted(
         &mut app,
         vec![
-            view(100_000, focusable_pressable()),
+            view(100_000, pressable()),
             append(0, 100_000),
-            view(100_001, focusable_pressable()),
+            view(100_001, pressable()),
             append(0, 100_001),
         ],
     )?;
@@ -285,6 +299,17 @@ fn click_focuses_a_focusable_target_as_a_pointer_press_would_before_its_press() 
 /// opens B's menu, and choosing an item and closing must return focus to B, not A.
 #[test]
 fn click_opening_a_menu_makes_its_trigger_the_return_focus_target() -> TestResult {
+    click_returns_focus_to_its_trigger(Focusable::Yes)
+}
+
+/// Picker's trigger is keyboard-only (HUE-1), and `VoiceOver`'s press on it must still
+/// return there.
+#[test]
+fn click_opening_a_menu_returns_focus_to_a_keyboard_only_trigger() -> TestResult {
+    click_returns_focus_to_its_trigger(Focusable::Keyboard)
+}
+
+fn click_returns_focus_to_its_trigger(focusable: Focusable) -> TestResult {
     use dekto_core::{
         Layer, PopoverAlign, PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation,
         PopoverSide,
@@ -300,7 +325,13 @@ fn click_opening_a_menu_makes_its_trigger_the_return_focus_target() -> TestResul
         vec![
             view(A, focusable_pressable()),
             append(0, A),
-            view(B, focusable_pressable()),
+            view(
+                B,
+                Props {
+                    focusable,
+                    ..focusable_pressable()
+                },
+            ),
             append(0, B),
         ],
     )?;
@@ -806,7 +837,7 @@ fn advertising() -> Result<Vec<Op>, Box<dyn Error>> {
         view(
             100_001,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),

@@ -45,7 +45,7 @@ fn ops(windowed: bool) -> Vec<Op> {
         view(
             65537,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),
@@ -411,7 +411,7 @@ fn focus_requests_enter_and_leave_a_combobox_as_tab_does() -> TestResult {
     let focusable = (65540..65543).map(|row| Op::Patch {
         id: id(row),
         props: PropsPatch {
-            focusable: Patch::Set(true),
+            focusable: Patch::Set(true.into()),
             ..PropsPatch::default()
         },
     });

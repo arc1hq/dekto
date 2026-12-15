@@ -68,7 +68,7 @@ fn accessibility(selected: bool) -> Accessibility {
 /// A 10 × 10 grey cell whose overlay is an accent fill, as the calendar declares it.
 fn cell(selected: bool) -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         accessibility: Some(Box::new(accessibility(selected))),
         style: Style {
@@ -123,7 +123,7 @@ impl Harness {
             create(
                 OUTSIDE,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),
@@ -358,7 +358,7 @@ fn a_group_cell_inside_a_list_row_is_owned_by_the_nearer_group() -> TestResult {
             LIST,
             Props {
                 list: Some(Box::new(list)),
-                focusable: true,
+                focusable: true.into(),
                 style: Style {
                     width: Some(points(100.0)),
                     height: Some(points(100.0)),
@@ -461,7 +461,7 @@ const INK: Color = Color {
 /// grey fill and ink, whose overlay sets both the fill and the text colour.
 fn text_cell(selected: bool) -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         accessibility: Some(Box::new(accessibility(selected))),
         style: Style {
@@ -511,7 +511,7 @@ fn a_text_cell_flips_its_text_colour_and_fill_with_emphasis() -> TestResult {
         create(
             OUTSIDE,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 ..Props::default()
             },
         ),
@@ -572,7 +572,7 @@ fn a_group_cell_change_keeps_an_unrelated_lists_stamp() -> TestResult {
             LIST,
             Props {
                 list: Some(Box::new(list)),
-                focusable: true,
+                focusable: true.into(),
                 style: Style {
                     width: Some(points(100.0)),
                     height: Some(points(100.0)),

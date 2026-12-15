@@ -62,7 +62,7 @@ fn setup(
 
 fn member() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         ..Props::default()
     }
 }

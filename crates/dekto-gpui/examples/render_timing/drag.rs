@@ -48,7 +48,7 @@ pub(crate) fn native_selection_list(
         dekto_core::Op::Create {
             id: list,
             kind: dekto_core::Kind::View(dekto_core::Props {
-                focusable: selectable,
+                focusable: selectable.into(),
                 list: Some(Box::new(dekto_core::ListConfig {
                     outline: false,
                     reorder: !selectable,

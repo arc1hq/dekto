@@ -802,7 +802,7 @@ fn focus_change_flags_are_independent() {
     for (props, expected) in [
         (
             PropsPatch {
-                focusable: Patch::Set(true),
+                focusable: Patch::Set(true.into()),
                 ..PropsPatch::default()
             },
             [true, false],

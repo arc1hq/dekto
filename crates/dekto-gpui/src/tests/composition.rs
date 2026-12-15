@@ -10,7 +10,7 @@ use super::{
     *,
 };
 use dekto_core::{
-    Color, Cursor, InputEnter, Multiline, Overlay, Patch, PropsPatch, TextInputProps,
+    Color, Cursor, Focusable, InputEnter, Multiline, Overlay, Patch, PropsPatch, TextInputProps,
 };
 use gpui::{EntityInputHandler, Keystroke, PlatformInput};
 use std::cell::Cell;
@@ -93,7 +93,7 @@ fn pair_with(
         view(
             OTHER,
             Props {
-                focusable: true,
+                focusable: true.into(),
                 style: (sized(100.0, 40.0)).into(),
                 ..Props::default()
             },
@@ -252,6 +252,41 @@ fn tab_mid_composition_commits_in_the_old_input_and_gates_the_new_one() -> TestR
     Ok(())
 }
 
+/// HUE-1: a press on a keyboard-only button settles the composition, as every press
+/// outside the mark does, though the input keeps the focus; so `onPress` reads the text.
+#[test]
+fn a_press_on_a_keyboard_only_button_commits_the_mark_and_keeps_the_focus() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut pair = pair(&mut app)?;
+    pair.commit(vec![patch(
+        OTHER,
+        PropsPatch {
+            focusable: Patch::Set(Focusable::Keyboard),
+            press: Patch::Set(true),
+            ..PropsPatch::default()
+        },
+    )])?;
+    pair.mark(COMPOSED);
+    pair.take_events();
+    let button = pair.inside(OTHER, 50.0)?;
+    pair.cx.simulate_click(button, Modifiers::default());
+    assert_eq!(pair.focused(), Some(id(A)));
+    assert_eq!(pair.state(A), Some((COMPOSED.into(), (7, 7), None)));
+    let events = pair.take_events();
+    assert!(
+        matches!(
+            &events[..],
+            [
+                Event { kind: EventKind::ChangeText(change), .. },
+                Event { kind: EventKind::Press, .. },
+            ] if change.composing().is_none()
+        ),
+        "{events:?}"
+    );
+    assert_eq!((pair.prepared.get(), pair.discarded.get()), (1, 1));
+    Ok(())
+}
+
 /// A commit that ends A's composition, applied mid-composition, then Tab to B.
 fn commit_ends_composition(ops: Vec<Op>, survives: bool) -> TestResult {
     let mut app = TestAppContext::single();
@@ -324,7 +359,7 @@ fn programmatic_focus_loss_commits_and_ends_the_session() -> TestResult {
     // JS takes focus away with `focusable`; a `focus` op is tested below.
     commit_ends_composition(
         patch_a(PropsPatch {
-            focusable: Patch::Set(false),
+            focusable: Patch::Set(false.into()),
             ..PropsPatch::default()
         }),
         true,

@@ -162,7 +162,7 @@ fn input_defaults_and_reset_keep_focus_and_constraints_consistent() -> TestResul
                 submit: Patch::Set(true),
                 ..TextInputPatch::default()
             })),
-            focusable: Patch::Set(false),
+            focusable: Patch::Set(false.into()),
             ..PropsPatch::default()
         },
     }]))?;
@@ -199,7 +199,7 @@ fn input_defaults_and_reset_keep_focus_and_constraints_consistent() -> TestResul
     else {
         return Err("wrong kind".into());
     };
-    assert!(input.props.focusable);
+    assert_eq!(input.props.focusable, Focusable::Yes);
     assert!(input.editable);
     assert!(!input.change_text && !input.submit);
     assert!(input.max_length_utf16.is_none());

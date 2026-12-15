@@ -106,7 +106,7 @@ impl Shape {
                 row_metadata: ListMetadata::default(),
                 stick_to_end: false,
             })),
-            focusable: true,
+            focusable: true.into(),
             style: Style {
                 gap: self.gaps[0].map(number),
                 row_gap: self.gaps[1].map(number),
@@ -188,7 +188,7 @@ impl Shape {
             view(
                 OTHER,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),

@@ -1,6 +1,7 @@
 //! A props patch: each key `"keep"`, `"reset"` or `{set}`, read only when present,
 //! with the slider, stepper, image, input and layer groups allocated only when one
 //! changes.
+use super::kind_props::focusable;
 use super::values::{number_of_lines, slider_number, slider_step};
 use super::{
     At, Atom, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned, boolean,
@@ -219,7 +220,7 @@ impl Decoder<'_> {
         }
         if let Some(patch) =
             self.patch_field(object, props_patch::field::focusable, |_, value| {
-                boolean(value)
+                focusable(value)
             })?
         {
             result.focusable = patch;

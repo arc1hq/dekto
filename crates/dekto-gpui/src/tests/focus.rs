@@ -5,7 +5,7 @@ use dekto_core::{Color, Modifiers, Overlay, Patch, PropsPatch};
 
 fn focusable() -> Props {
     Props {
-        focusable: true,
+        focusable: true.into(),
         press: true,
         style: (sized(100.0, 40.0)).into(),
         ..Props::default()
@@ -741,7 +741,7 @@ fn focus_host_preserves_window_filling_geometry_without_key_layout() -> TestResu
             view(
                 65536,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: Style {
                         width: Some(Length::Percent(NonNegative::new(100.0)?)),
                         height: Some(Length::Percent(NonNegative::new(100.0)?)),

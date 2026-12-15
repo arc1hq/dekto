@@ -295,14 +295,14 @@ fn control_roles_and_editing_controls_keep_their_presses() -> TestResult {
         let kind = match kind {
             Kind::TextInput(mut input) => {
                 input.props = Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..styled(sized(100.0, 20.0))
                 };
                 Kind::TextInput(input)
             }
             Kind::Slider(mut slider) => {
                 slider.props = Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..styled(sized(100.0, 20.0))
                 };
                 Kind::Slider(slider)
@@ -497,7 +497,7 @@ fn geometry_only_row_press_focuses_the_selectable_list() -> TestResult {
     let mut ops = vec![patch(
         LIST,
         PropsPatch {
-            focusable: Patch::Set(true),
+            focusable: Patch::Set(true.into()),
             ..PropsPatch::default()
         },
     )];
@@ -505,7 +505,7 @@ fn geometry_only_row_press_focuses_the_selectable_list() -> TestResult {
         ops.push(patch(
             row(index),
             PropsPatch {
-                focusable: Patch::Set(false),
+                focusable: Patch::Set(false.into()),
                 ..PropsPatch::default()
             },
         ));
@@ -574,7 +574,7 @@ fn geometry_only_row_press_focuses_the_selectable_list() -> TestResult {
     window.commit(vec![patch(
         LIST,
         PropsPatch {
-            focusable: Patch::Set(false),
+            focusable: Patch::Set(false.into()),
             ..PropsPatch::default()
         },
     )])?;

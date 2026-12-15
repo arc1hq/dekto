@@ -1,7 +1,7 @@
 //! Native sheet focus uses the production surface and event ordering.
 use crate::headless::Headless;
 use crate::tests::{fixtures::*, *};
-use dekto_core::{Layer, Patch, PropsPatch, SheetLayer};
+use dekto_core::{Focusable, Layer, Patch, PropsPatch, SheetLayer, TextInputProps};
 
 const PAGE: u64 = 65_536;
 const MODAL: u64 = 65_537;
@@ -85,7 +85,7 @@ fn initial_focus_and_both_tab_directions_wrap_inside_scope() -> TestResult {
 fn focusable_layer_precedes_its_content() -> TestResult {
     let mut native = page()?;
     let mut props = sheet(true);
-    props.focusable = true;
+    props.focusable = true.into();
     apply(
         &mut native,
         vec![
@@ -259,6 +259,64 @@ fn escape_modifier_and_focus_matrix() -> TestResult {
     );
     Ok(())
 }
+/// HUE-1: a click on a keyboard-only button keeps the field's focus, so the sheet that
+/// the press opens returns the focus to the field when it closes.
+#[test]
+fn a_sheet_opened_by_a_click_on_a_keyboard_only_button_returns_focus_to_the_field() -> TestResult {
+    const FIELD: u64 = 65_536;
+    const BUTTON: u64 = 65_537;
+    const SHEET: u64 = 65_538;
+    const INSIDE: u64 = 65_539;
+    let mut input = TextInputProps::default();
+    *input.props.style = sized(80.0, 30.0);
+    let mut native = Headless::new()?;
+    apply(
+        &mut native,
+        vec![
+            Op::Create {
+                id: id(FIELD),
+                kind: Kind::TextInput(Box::new(input)),
+            },
+            append(0, FIELD),
+            view(
+                BUTTON,
+                Props {
+                    focusable: Focusable::Keyboard,
+                    ..control()
+                },
+            ),
+            append(0, BUTTON),
+        ],
+    )?;
+    key(&mut native, "tab", false);
+    native.take_events();
+    let button = native
+        .painted_bounds(id(BUTTON))
+        .ok_or("button not painted")?
+        .center();
+    native.press_down(button);
+    native.release(button);
+    assert_eq!(
+        native.take_events(),
+        [Event {
+            node: id(BUTTON),
+            kind: EventKind::Press
+        }]
+    );
+    apply(
+        &mut native,
+        vec![
+            view(SHEET, sheet(true)),
+            append(0, SHEET),
+            view(INSIDE, control()),
+            append(SHEET, INSIDE),
+        ],
+    )?;
+    assert_eq!(focused(&mut native), [id(INSIDE)]);
+    apply(&mut native, vec![close(SHEET)])?;
+    assert_eq!(focused(&mut native), [id(FIELD)]);
+    Ok(())
+}
 #[test]
 fn nonfocusable_press_inside_sheet_keeps_focus_until_target_is_hidden() -> TestResult {
     let mut native = page()?;
@@ -394,7 +452,7 @@ fn deactivation_keeps_sheet_and_closed_sheet_skips_tab_descendants() -> TestResu
 fn closed_focusable_sheet_group_and_its_children_are_not_tab_stops() -> TestResult {
     let mut native = page()?;
     let mut closed = sheet(false);
-    closed.focusable = true;
+    closed.focusable = true.into();
     closed.focus_group = Some(dekto_core::FocusGroup::default());
     apply(
         &mut native,

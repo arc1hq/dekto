@@ -2,6 +2,7 @@
 use super::list_logical::{LogicalRow, LogicalRows, Mapped, Origin, Splice, SpliceMap};
 use super::{
     Renderer,
+    focus::PointerFocus,
     list::row_u32,
     nodes::{RoleControl, RowOwner},
     props,
@@ -438,7 +439,9 @@ impl Renderer {
             return;
         };
         let hit = self.hits.hover_target(position);
-        if self.pointer_focus_target(tree, hit).is_none() && self.eligible(tree, list) {
+        if self.pointer_focus_target(tree, hit) == PointerFocus::Unclaimed
+            && self.eligible(tree, list)
+        {
             self.pointer_focus(tree, Some(list));
         }
         let Some(row) = row else {

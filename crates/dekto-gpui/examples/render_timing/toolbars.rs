@@ -155,7 +155,7 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
                 ..Style::default()
             }
             .into(),
-            focusable: true,
+            focusable: true.into(),
             press: true,
             ..props
         }

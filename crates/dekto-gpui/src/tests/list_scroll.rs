@@ -117,7 +117,7 @@ impl Shape {
             view(
                 OUTSIDE,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     style: sized(10.0, 10.0).into(),
                     ..Props::default()
                 },
@@ -138,7 +138,7 @@ impl Shape {
                 view(
                     FIRST + row,
                     Props {
-                        focusable: self.focusable,
+                        focusable: self.focusable.into(),
                         style: sized(200.0, self.height).into(),
                         ..Props::default()
                     },
@@ -600,7 +600,7 @@ fn a_request_cancels_a_tab_waiting_on_its_list() -> TestResult {
             view(
                 FIRST + 5,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),
@@ -643,7 +643,7 @@ fn a_focus_request_replaces_a_waiting_tab() -> TestResult {
             view(
                 FIRST + 5,
                 Props {
-                    focusable: true,
+                    focusable: true.into(),
                     ..Props::default()
                 },
             ),

@@ -217,7 +217,7 @@ fn image_accepts_native_common_props_but_only_view_parents_and_no_io() {
             id: id(65537),
             props: PropsPatch {
                 press: Patch::Set(true),
-                focusable: Patch::Set(true),
+                focusable: Patch::Set(true.into()),
                 hidden: Patch::Set(true),
                 ..PropsPatch::default()
             },

@@ -341,7 +341,8 @@ export interface Props {
   press?: boolean;
   /** View and Text only: native posts `context_menu` events to this node. */
   context_menu?: boolean;
-  focusable?: boolean;
+  /** `"keyboard"`: focusable, but not by a press (HUE-1). */
+  focusable?: boolean | "keyboard";
   hidden?: boolean;
   scroll?: Scroll;
   list?: ListConfig;
@@ -499,7 +500,7 @@ export interface PropsPatch {
   selectable?: Patch<boolean>;
   number_of_lines?: Patch<number>;
   ellipsize_mode?: Patch<"tail" | "middle" | "head" | "clip">;
-  focusable?: Patch<boolean>;
+  focusable?: Patch<boolean | "keyboard">;
   hidden?: Patch<boolean>;
   /** Anything but "keep" on a Text target is an apply `kind` error. */
   scroll?: Patch<Scroll>;

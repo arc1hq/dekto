@@ -191,7 +191,7 @@ fn nested_scrollers_at_large_prefixes_subtract_each_offset_once() -> TestResult 
         for row in 0..20 {
             let mut props = styled(sized(200.0, 20.0));
             props.press = true;
-            props.focusable = true;
+            props.focusable = true.into();
             props.style.shrink = Some(NonNegative::new(0.0)?);
             ops.extend([view(300_001 + row, props), append(300_000, 300_001 + row)]);
         }
