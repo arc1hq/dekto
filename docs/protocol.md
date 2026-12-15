@@ -12,7 +12,7 @@ added. The embedded host functions are in [host.md](host.md), the app-facing hos
 - GPUI owns the main thread; JS executes on a dedicated thread.
 - Render, layout and paint never call JS or wait for its thread.
 - Channels carry owned data; no engine handles, closures or borrowed values.
-- A React commit that mutates host nodes or window-level declarations or requests a native effect (`scroll_list`, `set_split_pane`) sends exactly one batch. A commit with neither sends nothing.
+- A React commit that mutates host nodes or window-level declarations or requests a native effect (`scroll_list`, `focus`, `set_split_pane`) sends exactly one batch. A commit with neither sends nothing.
 - An empty batch is still legal on the wire and advances the revision; senders have no reason to produce one.
 - The engine adapter decodes live values directly; JSON here is a fixture/debug representation, not a JSON bridge.
 - Apply errors are fatal to the mounted app: stop commits until runtime restart so host state cannot diverge.
@@ -312,10 +312,13 @@ Leaf-specific props are in [Leaf kinds](#leaf-kinds).
 | `hidden`          | yes  | yes  | yes       | yes   | yes               | yes    | yes     | this section                                                                 |
 | `accessibility`   | yes  | yes  | yes       | yes   | yes               | yes    | yes     | [Accessibility](#accessibility)                                              |
 | `context_menu`    | yes  | yes  |           |       |                   |        |         | this section                                                                 |
+| `layout_change`   | yes  | yes  | yes       | yes   |                   |        |         | this section                                                                 |
 | `selectable`      |      | yes  |           |       |                   |        |         | [Text props](#text-props)                                                    |
 | `number_of_lines` |      | yes  |           |       |                   |        |         | [Text props](#text-props)                                                    |
 | `ellipsize_mode`  |      | yes  |           |       |                   |        |         | [Text props](#text-props)                                                    |
 | `scroll`          | yes  |      |           |       |                   |        |         | this section                                                                 |
+| `stick_to_end`    | yes  |      |           |       |                   |        |         | this section                                                                 |
+| `at_end_change`   | yes  |      |           |       |                   |        |         | this section                                                                 |
 | `list`            | yes  |      |           |       |                   |        |         | [Lists](#lists)                                                              |
 | `layer`           | yes  |      |           |       |                   |        |         | [Layers](#layers)                                                            |
 | `focus_group`     | yes  |      |           |       |                   |        |         | [Focus groups](#focus-groups)                                                |
@@ -335,8 +338,11 @@ Leaf-specific props are in [Leaf kinds](#leaf-kinds).
 - Setting style replaces the whole object. JS merges declarative style fields before sending it.
 - `scroll` is `"none"`, `"vertical"`, `"horizontal"` or `"both"`, default none, valid on View only. It is retained, patchable and resettable like `press` and `hidden`; a real change sets `NodeChange::scroll`. A patch naming `scroll` (anything but `"keep"`) on a Text target is an apply error `{"code":"kind","id":ID}`: decode cannot know the target's kind. Rust callers that build a Text with a scroll value get the same error from `Tree::apply`.
 - A View with a scroll axis is a scroll container: it clips like `overflow: "hidden"` and lays out as a CSS scroll container, Taffy `Overflow::Scroll` on each scroll axis (with no scrollbar gutter) and `Overflow::Hidden` on the other. As in CSS, its automatic minimum size is zero and its children are still flex items of its padding box: a child with nonzero `shrink` shrinks along the main axis to fit. JS `ScrollView` therefore wraps its children in a content View with `shrink: 0`, as React Native does, and lays it along the scroll axis (column for vertical, row for horizontal).
-- The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. There is no `onScroll` event and no `scrollTo`.
+- The scroll offset is native state, never a prop: it is kept across commits while the node lives, clamped to `[0, content − viewport]` (Taffy's scroll width and height, which include the container's end padding) after every layout, zeroed on an axis that stops scrolling, and dropped when `scroll` is reset to none or the node is destroyed. There is no scroll anchoring: a size change above the viewport moves the content below it. There is no `onScroll` event. `scroll_list` moves a View that scrolls one axis ([Scroll requests](#scroll-requests)); no `ScrollView` method sends it yet.
 - `context_menu` (v24) is a boolean, default false, on View and Text only, inline spans included. It is retained and patchable like `press`: `"keep"`, `"reset"` (false) or `{"set":BOOL}`. TextInput, Image, ActivityIndicator, Slider and Stepper props have no such field, so naming it in their create props fails decode. A patch naming it (anything but `"keep"`) on one of those kinds, on Raw or on a root is an apply `{"code":"kind","id":ID}` error, and a Rust-built leaf with `context_menu: true` fails create the same way. Serde output omits it when false. A real change sets `NodeChange::press`, the press-interest flag, because both decide hit regions and inline-span targets; there is no separate flag. It declares interest in the `context_menu` event (see [Events](#events)), which native posts from pointer input (see [Hover, pressed and cursor](#hover-pressed-and-cursor)) and from the ShowContextMenu action (see [Accessibility](#accessibility)). A span takes part as it does for `press`: the target is the innermost interested span of a paragraph, else the paragraph or View. A node with `context_menu` gets a hit region even without press, hover or cursor interest, so like a pressable node it hides regions painted below it from hover and the cursor.
+- `stick_to_end` and `at_end_change` (v69, [CTL-1](decisions/CTL-1.md)) are View-only booleans, default false, each retained and patchable like `press`. `stick_to_end` asks native to keep the View at its end while its content or its viewport changes. `at_end_change` declares interest in the `at_end_change` event ([Events](#events)) and does not need `stick_to_end`. Both belong to the View's own scrolling: on a View whose `scroll` is none or `"both"`, or which has a `list`, they are stored without effect. A real change of either sets `NodeChange::scroll`.
+- `layout_change` (v69) is a boolean, default false, on View, Text, TextInput and Image. It declares interest in the `layout_change` event ([Events](#events)). An inline Text stores it without effect. A real change sets `NodeChange::press`, the interest flag.
+- Each of these three takes only a boolean: `null`, numbers and strings fail decode. A Rust-built node of a kind that lacks one fails create with `kind` when it is true. Serde output omits each when false. Native does not act on any of them yet: it posts neither event and follows no end.
 - No handler IDs or functions cross the wire; press and context-menu are native event interest.
 
 ### Text props
@@ -955,6 +961,11 @@ optional fields, each described in its own section:
 | `reorder`      | exactly `true`                   | [Reordering](#reordering)         |
 | `selection`    | `{mode,allow_empty?,highlight?}` | [Selection](#selection)           |
 | `outline`      | exactly `true`                   | [Outlines](#outlines)             |
+| `stick_to_end` | boolean, default false           | below                             |
+
+`stick_to_end` (v69) is a plain boolean, so an explicit false is legal and equals
+absence; null and undefined fail decode. It is the list's counterpart of the View prop of
+that name, which a list ignores. It is stored without effect: native does not read it yet.
 
 A list View is itself the scroll container along `axis`. Combining it with
 `scroll` other than `"none"` is an apply `conflict` error with payload `{id}`.
@@ -1223,28 +1234,33 @@ gallery's card 17 is a windowed 200-section example.
 
 ### Scroll requests
 
-`scroll_list` (v29) requests one native main-axis movement without retaining state:
+`scroll_list` (v29) requests one native movement of a list along its axis, or (v69) of a
+View that scrolls exactly one axis, without retaining state:
 `{"op":"scroll_list","id":65536,"index":120,"view_position":0.5,"view_offset":-8}`,
 `{"op":"scroll_list","id":65536,"offset":4400}`, or
-`{"op":"scroll_list","id":65536,"end":true}`.
-Exactly one target is required. Index is an integer in `0..2^24` (exclusive upper
+`{"op":"scroll_list","id":65536,"end":true,"animated":true}`.
+Exactly one target, `index`, `offset` or `end`, is required. Index is an integer in `0..2^24` (exclusive upper
 bound). Only index accepts optional finite `view_position` in `0..=1` (default 0)
 and finite signed `view_offset` with magnitude at most 2^24 (default 0).
 Absolute offset is finite in `0..=2^50` (`MAX_SCROLL_OFFSET`); end must be exactly
-true. Negative zero equals zero. Unknown keys (including animated), null and undefined
-fail decode. The list axis selects the direction; native clamps to the real content end.
-Requests carry no text/image bytes and count toward the op cap. There is no
-animation.
+true. `animated` (v69) is an optional boolean beside any target, default false; it is no
+target itself. Negative zero equals zero. Unknown keys, null and undefined fail decode.
+The list's axis, or the View's `scroll`, selects the direction; native clamps to the real
+content end. Requests carry no text/image bytes and count toward the op cap.
 
 At op time the target must exist and may receive only one request in the batch.
 After row and metadata totals are checked, every requested target must still be
-live, a View with a list, and any index must be below the final count (logical
+live and be a View with a list, or a View without one whose `scroll` is `"vertical"` or
+`"horizontal"`. An `index` needs a list and must be below its final count (logical
 count in windowed mode, direct child count including hidden rows otherwise).
+`animated: true` needs a View without a list: a list moves at once.
 Failures report `scroll_request` for the smallest failing ID at batch end.
-A list config may be patched later in the batch, and `list_rows` may precede or
-follow the request. Resetting the list or destroying the target later fails.
+A list config or a `scroll` may be patched later in the batch, and `list_rows` may precede
+or follow the request. Destroying the target later fails, and so does leaving it with
+neither a list nor exactly one scroll axis.
 Accepted requests appear once in `ChangeSet::list_scrolls`, in op order; rejected
-batches publish none. Core does not retain or journal them. A requested scroll is a
+batches publish none. Core does not retain or journal them. Native moves lists only for
+now: a request for a View without a list is accepted and has no effect. A requested scroll is a
 native effect, so a commit whose only content is a `scroll_list` still sends a
 batch. The op's place among the others is under
 [Ordered operations](#ordered-operations).
@@ -1328,11 +1344,14 @@ event seals the preceding request. The fixed-size payload costs zero variable by
 
 A windowed list View owns the latest `range` channel, a selectable list owns the
 latest `selection` channel, and a windowed selectable list owns both. The event log
-is keyed by (node, channel); tail key accounting allows two keys per list. Destroying
+is keyed by (node, channel); tail key accounting allows four keys per node: these two,
+`layout` and `at_end`. Destroying
 the list, a reset of its logical rows declaration and a reset of its selection
 (removing `selection` or changing `mode`) include the list in
-`ChangeSet::retired_channels`; `Handle::retire` drops its pending events on both
-channels.
+`ChangeSet::retired_channels`; `Handle::retire` drops its pending events on all its
+channels. Views and Texts that declared `layout_change` or `at_end_change` are included
+too, when they are destroyed and when they give up their last interest and own no other
+channel (see [Event delivery](#event-delivery)).
 A selectable list that only stops or starts being windowed keeps its logical rows and its
 selection, so it is not included: retiring it would also drop its pending
 `selection_change`. JS ignores a pending `list_range` of a list that is no longer windowed.
@@ -2573,7 +2592,10 @@ Native focus and keyboard behavior follows these rules.
   `third_party/blink/renderer/core/css/selector_checker.cc`.
 - **Off the JS thread:** all focus, navigation, activation and style resolution
   runs on the main thread and keeps working while JS is blocked.
-- **Out of scope:** imperative focus()/blur(), autoFocus, tab order props, focus
+- **Requests from JS:** the `focus` op (v69, see [Ordered operations](#ordered-operations))
+  asks native to focus an element, or to blur it if it has focus. Native does not act on it
+  yet, and no component or ref sends it.
+- **Out of scope:** focus()/blur() methods, autoFocus, tab order props, focus
   scopes beyond blocking layers and declared focus groups, and window-level shortcuts.
   Arrow navigation exists in menus and in declared `focus_group`s (below).
 
@@ -3870,7 +3892,8 @@ A Batch is `{"version":69,"ops":[]}`. Both fields are required.
 | window             | `{"op":"window","root":0,"title":"Notes","edited":false}`                                                  | Replace a root's window declaration (see [Menu bars](#menu-bars-and-window-declarations))                              |
 | open_window        | `{"op":"open_window","root":1,"window":{"width":480,"height":360}}`                                        | Open a window root beside the startup window (see [Windows](#windows))                                                 |
 | close_window       | `{"op":"close_window","root":1}`                                                                           | Close an empty window root `open_window` opened (see [Windows](#windows))                                              |
-| scroll_list        | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native list movement (see [Lists](#lists))                                                                 |
+| scroll_list        | `{"op":"scroll_list","id":65536,"end":true}`                                                               | Request one native movement of a list or scrolling View (see [Scroll requests](#scroll-requests))                      |
+| focus              | `{"op":"focus","id":65536,"focused":true}`                                                                 | Request focus for an element, or drop it if that element has it                                                        |
 | list_rows          | `{"op":"list_rows","id":65536,"revision":0,"count":0,"mounted":[]}`                                        | Declare logical rows and mounted indices of a windowed or selectable list (see [Windowed lists](#windowed-lists))      |
 | set_list_selection | `{"op":"set_list_selection","id":65536,"expected_revision":0,"ranges":[]}`                                 | Conditionally replace selection in the final logical row space (see [Selection](#selection))                           |
 | set_split_pane     | `{"op":"set_split_pane","id":65540,"size":320}`                                                            | Command a pane's live size, collapsed state or both (see [Split views](#split-views))                                  |
@@ -3881,7 +3904,8 @@ A Batch is `{"version":69,"ops":[]}`. Both fields are required.
 - Execute in array order; referenced nodes must already exist at that point.
 - Moves require remove then append/insert. Already-attached children are errors, even with the same parent.
 - Later references to destroyed descendants fail.
-- `scroll_list` is a one-shot request, at most one per list per batch. It is validated against the final tree of the batch and reported through `ChangeSet::list_scrolls`, never retained.
+- `scroll_list` is a one-shot request, at most one per target per batch. It is validated against the final tree of the batch and reported through `ChangeSet::list_scrolls`, never retained.
+- `focus` (v69) is a one-shot request to focus the element `id` (`focused` true) or to blur it if it has focus (false). Both fields are required and `focused` is a boolean; anything else fails decode. The target must exist at the op (`missing`) and be an element with props, not a root or raw text (`kind`). A batch may hold any number, also for one target: accepted requests are reported through `ChangeSet::focuses` in op order, repeats included, for native to fold in that order into at most one focus change per window. A request whose target a later op of the batch destroys is dropped without an error. An element that cannot take focus (not focusable, hidden or detached) is no error either. The request is never retained, and a commit whose only content is one still sends a batch.
 
 Initial mount example:
 
@@ -3913,6 +3937,8 @@ Initial mount example:
 | Key down    | `{"node":65536,"kind":"key_down","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"repeat":false,"priority":"discrete"}` |
 | Key up      | `{"node":65536,"kind":"key_up","key":"enter","modifiers":{"control":false,"alt":false,"shift":false,"platform":false,"function":false},"priority":"discrete"}`                  |
 | List range  | `{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"drag":null,"priority":"continuous"}`                                                          |
+| Layout      | `{"node":65536,"kind":"layout_change","x":0,"y":0,"width":320,"height":48.5,"priority":"continuous"}`                                                                           |
+| At end      | `{"node":65536,"kind":"at_end_change","at_end":false,"priority":"continuous"}`                                                                                                  |
 | Change text | `{"node":65536,"kind":"change_text","text":"a😀","revision":9,"selection":{"anchor":3,"head":1},"composing":{"start":1,"end":3},"sync":false,"priority":"discrete"}`            |
 | Reorder     | `{"node":65536,"kind":"reorder","row":65601,"from":3,"to":7,"input":"pointer","priority":"discrete"}`                                                                           |
 
@@ -3937,6 +3963,8 @@ specifies each one:
 | `reorder`                          | `row`, `from`, `to`, `input`                                      | [Events](#events), [Reordering](#reordering)                            |
 | `disclosure`                       | `rows_revision`, `index`, `action`, `recursive`, `input`          | [Outlines](#outlines)                                                   |
 | `split_change`                     | `panes`, `active`                                                 | [Split views](#split-views)                                             |
+| `layout_change`                    | `x`, `y`, `width`, `height`                                       | [Events](#events)                                                       |
+| `at_end_change`                    | `at_end`                                                          | [Events](#events)                                                       |
 | `value_change`                     | `value`, `revision`, `sync`                                       | [Slider](#slider), [Stepper](#stepper)                                  |
 | `slide_start`, `slide_end`         | none                                                              | [Slider](#slider)                                                       |
 | `image_load_start`                 | `request`                                                         | [Image](#image)                                                         |
@@ -3972,6 +4000,8 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 
 `reorder` (v33) is an ordered, discrete event on the list View; its fields are specified under [Reordering](#reordering). `drop_files` (v33, see [File drops](#file-drops)) and `reorder` reject missing/extra fields, wrong types, unsafe/fractional numbers and contradictory priority. Neither event coalesces; a full ordered queue rejects it with `QueueFull` like press.
 
+`layout_change` (v69) is a latest, continuous event whose node is a View, Text, TextInput or Image with `layout_change: true`. Its payload is exactly the element's border box relative to its parent's, in logical points: `x`, `y`, `width` and `height`, all required, finite and of magnitude at most 2^24, with `width` and `height` at least zero. `at_end_change` (v69) is a latest, continuous event whose node is a View with `at_end_change: true`. Its payload is exactly `at_end`, a required boolean: whether the View is at the end of its one scroll axis. Decoders in both languages reject a missing or extra field, `null`, a wrong type, an out-of-range number and a contradictory or missing priority. Neither has a `sync` flag: a newer value replaces an undelivered older one. Native posts neither yet, and JS runs no handler for either.
+
 ### Event delivery
 
 `EventKind::delivery()` in `dekto-core` is the sole delivery table, next to `priority()`. Each kind has exactly one delivery class; no event chooses its own.
@@ -3992,6 +4022,8 @@ Submit is an ordered, discrete, payload-free event. Decoders reject additional p
 | toolbar_overflow                             | ordered              | discrete   |
 | selection_change                             | latest (`selection`) | discrete   |
 | split_change                                 | latest (`split`)     | continuous |
+| layout_change                                | latest (`layout`)    | continuous |
+| at_end_change                                | latest (`at_end`)    | continuous |
 
 - **Ordered** events form one FIFO in post order, bounded by the transport's queue capacity. An ordered event refused at post is never delivered.
 - **Latest** events are keyed by (node, channel). Only the newest value per key must reach JS; older values of the same key may be coalesced away. The newest value of a live key is never refused for capacity.
@@ -4107,7 +4139,7 @@ Native root registration returns a Reason directly.
 | status_items     | op              | root:ID, reason                                                                                                                                                                                                                                                    | Status item declaration violates a rule; reason codes under [Status items](#status-items)                                                                                                                                        |
 | window_title     | op              | root:ID                                                                                                                                                                                                                                                            | Invalid window title (see [Menu bars](#menu-bars-and-window-declarations))                                                                                                                                                       |
 | window           | op              | root:ID, reason                                                                                                                                                                                                                                                    | `close_window` on a native root (reason native) or on a window with children (not_empty); `open_window` with a minimum above its size (size). See [Windows](#windows)                                                            |
-| scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                                              | Duplicate request (op); final target destroyed, not a list View, or index outside final count (batch, smallest ID)                                                                                                               |
+| scroll_request   | op/batch        | id:ID                                                                                                                                                                                                                                                              | Duplicate request (op); final target destroyed, neither a list nor a View with exactly one scroll axis, index outside the final count, or an index or `animated: true` the target does not take (batch, smallest ID)             |
 | list_metadata    | batch           | id:ID                                                                                                                                                                                                                                                              | Metadata index is outside final mounted/logical count; smallest offending list ID                                                                                                                                                |
 | list_rows        | op/batch        | id:ID                                                                                                                                                                                                                                                              | Invalid rows revision/splices/runs, duplicate rows op, or final run/child mismatch                                                                                                                                               |
 | list_selection   | op/batch        | id:ID                                                                                                                                                                                                                                                              | Duplicate or ahead selection request, invalid final selection binding, or a replacement past the retained selection range budget                                                                                                 |
@@ -4147,7 +4179,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 ### Check order
 
 - Batch: version → op count → aggregate image-source bytes, list-metadata entries and text bytes, charged op by op in that order → revision → ordered ops → split pane counts (`limit`, `split_panes`) → toolbar bar child counts (`limit`, `toolbar_children`) and overflow buttons (`toolbar`), smallest failing bar → touched windowed-list run/child totals (`list_rows`) → selection requests against the final row space (`list_selection`) → metadata totals → scroll requests → outline row ownership (`outline_row`) → table shape (`table`) → apply selection requests (`list_selection`).
-- Create: ID/range/high-water → non-View carrying a layer, `split`, `split_pane`, `outline_row`, `table`, `table_cell` or `toolbar` (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or an outline list that is horizontal, unselectable, reorderable or has row metadata (`conflict`) → `split_pane` with `max < min` (`split_range`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
+- Create: ID/range/high-water → non-View carrying a layer, `split`, `split_pane`, `outline_row`, `table`, `table_cell`, `toolbar`, `stick_to_end` or `at_end_change` (`kind`) → Slider, Stepper or ActivityIndicator carrying `layout_change` (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or an outline list that is horizontal, unselectable, reorderable or has row metadata (`conflict`) → `split_pane` with `max < min` (`split_range`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value`, or more than one of `multiline`, `combobox` and `secure` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/line-separator checks → `max_length_utf16` at most 1,048,576 (`input_text`; initial text over the limit is accepted) → retained text budget.
 - TextInput patch: target existence → value and multiline mode (`input_mode`) → more than one of `multiline`, `combobox` and `secure` after the patch (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
 - Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
@@ -4156,12 +4188,13 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - Stepper create: ID → node cap → numeric bounds, step > 0 and min ≤ max (`stepper_range`) → date mode's integrality and date range (`stepper_range`) → explicit value/default conflict (`stepper_mode`) → press/scroll/list (`kind`) → initialize clamped state.
 - Stepper patch: target existence → non-keep press or Slider-only field (`kind`) → string default_value set (`kind`; a default reset is ignored) → string value set or value reset (`stepper_mode`) → any non-keep numeric value (`stepper_mode`) → a `date` reset, or a `date` set on a numeric Stepper (`stepper_mode`) → next numeric bounds, step > 0 and range (`stepper_range`) → date mode's integrality and date range (`stepper_range`) → ignored default validation, date range included (`stepper_range`) → min/max clamp and revision advance (`revision` when exhausted).
 - set_stepper_value: target existence → Stepper kind → controlled (`stepper_mode`) → one request per stepper (`stepper_revision`) → ahead (`stepper_revision`) → stale (resync, done) → date mode's integrality and date range (`stepper_range`) → clamp → exact echo (done) → revision exhaustion (`stepper_revision`) → replace (ack).
-- scroll_list: target existence → second request for the target in the batch (`scroll_request`) → record. Batch end, after touched list row and metadata totals: live target → View with list → index below the final count (`scroll_request`, smallest ID).
+- scroll_list: target existence → second request for the target in the batch (`scroll_request`) → record. Batch end, after touched list row and metadata totals: live target → list: not animated → index below the final count; other View: exactly one scroll axis → not an index (`scroll_request`, smallest ID).
+- focus: target existence (`missing`) → an element with props (`kind`: a root or raw text is not one) → record. No batch-end check.
 - set_split_pane: target existence (`missing`) → a View carrying `split_pane` at this op (`kind`) → second request for that pane in the batch (`split_request`) → record. No batch-end check.
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode and byte size (text over `max_length_utf16` is accepted) → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
 - list_rows and set_list_selection: see [Windowed lists](#windowed-lists) and [Selection](#selection). menu_bar and window: see [Menu bars and window declarations](#menu-bars-and-window-declarations).
 - status_items: target existence (`missing`) → native root, not a window root (`kind`) → item count (`count`) → each item in order: its icon (`symbol` or `path`), `title`, `tooltip` and `label` (`text`), neither icon nor title (`content`), then that item's menu depth-first in document order: entering a list checks its depth (`depth`) and adds its length to the running entry count (`count`) before any entry; a command's label (`label`, then `label_budget`) before its token (`duplicate_item`); a submenu's label before its entries.
-- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group/split/split_pane/outline_row/table/table_cell/toolbar patch on a non-View (values already valid) → apply all fields → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or a conflicting outline list (`conflict`) → `split_pane` with `max < min` (`split_range`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
+- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group/split/split_pane/outline_row/table/table_cell/toolbar/stick_to_end/at_end_change patch on a non-View or a non-keep layout_change patch on a Slider, Stepper or ActivityIndicator (values already valid) → apply all fields → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or a conflicting outline list (`conflict`) → `split_pane` with `max < min` (`split_range`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix, including a layer View under a non-root → cycle → insertion anchor → depth.
 - Remove: child existence → child's parent matches supplied parent.
@@ -4258,4 +4291,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                              | Yes: startup requires `fonts`                                                                 |
 | 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                          | No                                                                                            |
 | 68      | The `status_items` op and the `status_items` apply error ([Status items](#status-items))                                                                                                                                                 | No                                                                                            |
-| 69      | The `secure` TextInput field ([TextInput](#textinput))                                                                                                                                                                                   | No                                                                                            |
+| 69      | `secure` on [TextInput](#textinput); the `focus` op, `scroll_list` on Views and its `animated`, three props, a list field and the `layout_change` and `at_end_change` events ([CTL-1](decisions/CTL-1.md))                               | No                                                                                            |

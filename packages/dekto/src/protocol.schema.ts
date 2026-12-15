@@ -214,6 +214,7 @@ export const list = z.union([
       selection: selectionConfig.optional(),
       outline: z.literal(true).optional(),
       row_metadata: rowMetadata.optional(),
+      stick_to_end: z.boolean().optional(),
     })
     .refine(
       (value) =>
@@ -222,7 +223,8 @@ export const list = z.union([
         (!("reorder" in value) || value.reorder !== undefined) &&
         (!("outline" in value) || value.outline !== undefined) &&
         (!("selection" in value) || value.selection !== undefined) &&
-        (!("row_metadata" in value) || value.row_metadata !== undefined),
+        (!("row_metadata" in value) || value.row_metadata !== undefined) &&
+        (!("stick_to_end" in value) || value.stick_to_end !== undefined),
     ),
   z
     .strictObject({
@@ -234,6 +236,7 @@ export const list = z.union([
       selection: selectionConfig.optional(),
       outline: z.literal(true).optional(),
       row_metadata: rowMetadata.optional(),
+      stick_to_end: z.boolean().optional(),
     })
     .refine(
       (value) =>
@@ -242,7 +245,8 @@ export const list = z.union([
         (!("reorder" in value) || value.reorder !== undefined) &&
         (!("outline" in value) || value.outline !== undefined) &&
         (!("selection" in value) || value.selection !== undefined) &&
-        (!("row_metadata" in value) || value.row_metadata !== undefined),
+        (!("row_metadata" in value) || value.row_metadata !== undefined) &&
+        (!("stick_to_end" in value) || value.stick_to_end !== undefined),
     ),
 ]);
 export const cursor = z.enum(["default", "pointer", "text"]);
@@ -546,6 +550,9 @@ export const props = z
     chevron,
     focus_entry: focusEntry,
     toolbar,
+    stick_to_end: z.boolean(),
+    at_end_change: z.boolean(),
+    layout_change: z.boolean(),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -580,6 +587,7 @@ export const textProps = leafProps
     ellipsize_mode: z.enum(["tail", "middle", "head", "clip"]).optional(),
     selected_style: styleSchema.optional(),
     inactive_style: styleSchema.optional(),
+    layout_change: z.boolean().optional(),
   })
   .refine((value) => Object.values(value).every((v) => v !== undefined));
 const patch = <T extends z.ZodType>(value: T) =>
@@ -633,6 +641,7 @@ export const textInputProps = leafProps
     multiline: multiline.optional(),
     combobox: combobox.optional(),
     inactive_style: styleSchema.optional(),
+    layout_change: z.boolean().optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -662,6 +671,7 @@ export const imageProps = leafProps
     load: z.boolean().optional(),
     error: z.boolean().optional(),
     inactive_style: styleSchema.optional(),
+    layout_change: z.boolean().optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -781,6 +791,9 @@ export const propsPatch = z
     chevron: patch(chevron),
     focus_entry: patch(focusEntry),
     toolbar: patch(toolbar),
+    stick_to_end: patch(z.boolean()),
+    at_end_change: patch(z.boolean()),
+    layout_change: patch(z.boolean()),
   })
   .partial()
   .refine((value) => Object.values(value).every((v) => v !== undefined));
@@ -862,12 +875,19 @@ const setSplitPane = z
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
   );
-// Separate exact shapes reject alignment fields on offset and end requests.
+const scrollListFields = {
+  op: z.literal("scroll_list"),
+  id,
+  animated: z.boolean().optional(),
+};
+/**
+ * Separate exact shapes reject alignment fields on offset and end requests. Which target
+ * takes an `index` or `animated: true` is an apply check: only Rust knows its kind.
+ */
 const scrollList = z
   .union([
     z.strictObject({
-      op: z.literal("scroll_list"),
-      id,
+      ...scrollListFields,
       index: z
         .int()
         .min(0)
@@ -880,11 +900,10 @@ const scrollList = z
         .optional(),
     }),
     z.strictObject({
-      op: z.literal("scroll_list"),
-      id,
+      ...scrollListFields,
       offset: z.number().min(0).max(MAX_SCROLL_OFFSET),
     }),
-    z.strictObject({ op: z.literal("scroll_list"), id, end: z.literal(true) }),
+    z.strictObject({ ...scrollListFields, end: z.literal(true) }),
   ])
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -1285,6 +1304,7 @@ export const op = z.union([
       window: windowSpec,
     }),
     z.strictObject({ op: z.literal("close_window"), root: id }),
+    z.strictObject({ op: z.literal("focus"), id, focused: z.boolean() }),
     z
       .strictObject({
         op: z.literal("window"),
@@ -1599,6 +1619,21 @@ export const eventSchema = z.union([
       .min(1)
       .max(MAX_SPLIT_PANES),
     active: z.boolean(),
+  }),
+  z.strictObject({
+    node: id,
+    priority: z.literal("continuous"),
+    kind: z.literal("layout_change"),
+    x: finite,
+    y: finite,
+    width: nonnegative,
+    height: nonnegative,
+  }),
+  z.strictObject({
+    node: id,
+    priority: z.literal("continuous"),
+    kind: z.literal("at_end_change"),
+    at_end: z.boolean(),
   }),
   z.strictObject({
     ...eventBase,

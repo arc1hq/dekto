@@ -66,6 +66,12 @@ fn shared_fixture_outcomes() {
                     changes.list_scrolls, submitted_scrolls,
                     "{path:?}: scroll delivery"
                 );
+                // A step that names no requests has none, so one that asks must say so.
+                assert_eq!(
+                    json!(changes.focuses),
+                    *value.get("focuses").unwrap_or(&json!([])),
+                    "{path:?}: focus delivery"
+                );
                 mirror.update(&tree, &changes);
                 assert_eq!(snapshot(&tree), value["tree"], "{path:?}");
                 if let Some(expected) = value.get("slider_events") {

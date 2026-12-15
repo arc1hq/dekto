@@ -5,6 +5,9 @@ Each JSON file is an independent runtime session:
 Register roots in order, then process steps in order on the same Tree.
 Batches state no `version`: see [Versions](#versions).
 A successful step is `{ "batch": Batch, "tree": [snapshotNode, ...] }`.
+A successful step may state `"focuses": [{id, focused}, ...]`, the batch's
+`ChangeSet::focuses` in order. The Rust walker checks it on every successful step and reads
+a missing one as `[]`, so a step whose `focus` ops are reported must state them.
 An apply rejection is `{ "batch": Batch, "error": ApplyError }` (version 17 stable codes);
 assert the complete Tree is unchanged and continue with the next step.
 
@@ -263,3 +266,40 @@ depth 4. The rules core's serde decoder leaves to `StatusItems::validate` (text 
 label bytes and controls, the symbol grammar, the content rule, the label budget, entries
 over several lists and duplicate tokens) are refused at decode by the live decoder and the
 schema, so they are tested in each language's unit tests instead.
+
+`focus-request.json` covers the v69 `focus` op. Accepted steps focus and blur every kind
+with props, a hidden and a detached View among them, keep op order and repeats, stand beside
+a text op and beside a patch that hides the target, target a node the same batch created, and
+drop a request whose target the batch destroys later, alone or with its parent. Decode
+errors: a missing, `null`, numeric (0 and 1), string, object or array `focused`; a missing,
+`null`, string, fractional, negative, unsafe or array `id`; unknown and miscased keys; an
+array in place of the op; and a miscased op or a `blur` op, also beside a valid request.
+Apply errors, for true and for false: `missing`, and `kind` for the root and raw text, each
+after an accepted op; `kind` for a window root; and `missing` for a target created after the
+request or destroyed before it. The last step shows that no refused request reaches a later
+batch.
+
+`scroll-request.json` covers v69 `scroll_list` on Views and `animated`. Accepted steps move a
+vertical and a horizontal View by offset and to the end, with `animated` absent, false and
+true; state `animated: false` beside each target of a list; order four targets; and give a
+View its axis, or turn a list into a scrolling View, later in the batch. Decode errors:
+`null`, 0, 1, a string, an object and an array as `animated` beside each target, `animated`
+without a target, and unknown or miscased keys. `scroll_request` at batch end: a View that
+scrolls no axis or both, an `index` on a scrolling View, `animated: true` beside each target
+of a list, a Text, raw text and the root, a View whose axis is reset or doubled or which is
+destroyed later, and the smallest of three failing IDs. At the op: a second request for a
+View, equal or not, and `missing`. `list-scroll.json` holds the v29 rules of lists.
+
+`layout-interests.json` covers the v69 `stick_to_end`, `at_end_change` and `layout_change`
+props, the `stick_to_end` list field and the two events. Steps create and patch each prop on
+each kind that takes it (an inline span too), with explicit false equal to absence and
+`"keep"` accepted on every kind with props; store the View-only props on Views that scroll
+nothing or both axes, and on a list; and set, clear and leave out the list field in all four
+list shapes. Decode errors: values that are no boolean, at create and in a patch; malformed
+patches; other spellings; and each prop in the create props of a kind that lacks it, false
+included. `kind`, with rollback of an earlier op, for set true, set false and reset on every
+such kind, on raw text and on the root. `events` covers both events: missing, `null`,
+mistyped, extra and out-of-range fields, negative sizes, and missing or contradictory
+priorities. Accepted numbers are fractional, as in `context-menu.json`; the exact bounds, NaN
+and `undefined` are in `focus-scroll-layout-wire.test.ts`, while in Rust the field types
+(`Finite`, `NonNegative`) admit nothing else.

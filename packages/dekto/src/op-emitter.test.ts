@@ -116,7 +116,7 @@ describe("the wire prop cases", () => {
 
   test("every patchable key is a key some kind creates", () => {
     expect({ ...PATCHED_NEVER_CREATED, ...CREATED_NEVER_PATCHED }).toEqual({});
-    const created = new Set(PAIRS.map(({ key }) => key));
+    const created = new Set(schemaPairs().flatMap(({ keys }) => keys));
     expect(
       Object.keys(propsPatch.shape).filter((key) => !created.has(key)),
     ).toEqual([]);
@@ -125,7 +125,7 @@ describe("the wire prop cases", () => {
     );
   });
 
-  test("no case names a key its kind's schema lacks", () => {
+  test("no case names a key its kind's schema lacks or the unsent list holds", () => {
     const declared = new Set(PAIRS.map(({ name }) => name));
     const stale = Object.entries(CASES).flatMap(([tag, cases]) =>
       Object.keys(cases)

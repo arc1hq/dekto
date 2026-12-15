@@ -1074,3 +1074,93 @@ export type StepperWireTypeChecks = [
       : false
   >,
 ];
+
+/** `Key` is a create key of exactly these kinds, as Rust's decoder has it (CTL-1). */
+type KindsWith<Key extends string> = {
+  [Tag in Exclude<keyof Kind, "raw">]-?: Key extends keyof NonNullable<
+    Kind[Tag]
+  >
+    ? Tag
+    : never;
+}[Exclude<keyof Kind, "raw">];
+type Same<Left, Right> = [Left] extends [Right]
+  ? [Right] extends [Left]
+    ? true
+    : false
+  : false;
+
+/** The focus op, `animated`, the v69 interests and their events (CTL-1). */
+export type FocusScrollLayoutTypeChecks = [
+  Assert<{ op: "focus"; id: number; focused: false } extends Op ? true : false>,
+  Reject<{ op: "focus"; id: number } extends Op ? true : false>,
+  Reject<{ op: "focus"; focused: true } extends Op ? true : false>,
+  Reject<{ op: "focus"; id: number; focused: 1 } extends Op ? true : false>,
+  Reject<{ op: "focus"; id: number; focused: null } extends Op ? true : false>,
+  Assert<
+      | { op: "scroll_list"; id: number; index: number; animated: false }
+      | { op: "scroll_list"; id: number; offset: number; animated: true }
+      | {
+          op: "scroll_list";
+          id: number;
+          end: true;
+          animated: boolean;
+        } extends Op
+      ? true
+      : false
+  >,
+  // `animated` is no target, and is absent rather than null or undefined.
+  Reject<
+    { op: "scroll_list"; id: number; animated: true } extends Op ? true : false
+  >,
+  Reject<
+    { op: "scroll_list"; id: number; end: true; animated: null } extends Op
+      ? true
+      : false
+  >,
+  Reject<
+    { op: "scroll_list"; id: number; end: true; animated: undefined } extends Op
+      ? true
+      : false
+  >,
+  Assert<Same<KindsWith<"stick_to_end">, "view">>,
+  Assert<Same<KindsWith<"at_end_change">, "view">>,
+  Assert<
+    Same<KindsWith<"layout_change">, "view" | "text" | "text_input" | "image">
+  >,
+  Reject<{ stick_to_end: 1 } extends Props ? true : false>,
+  Reject<{ at_end_change: null } extends Props ? true : false>,
+  Reject<{ layout_change: undefined } extends Props ? true : false>,
+  Reject<{ stick_to_end: { set: 1 } } extends PropsPatch ? true : false>,
+  Reject<{ at_end_change: { set: null } } extends PropsPatch ? true : false>,
+  Reject<{ layout_change: true } extends PropsPatch ? true : false>,
+  // Unlike `windowed`, the list's field is a plain boolean in both shapes.
+  Assert<
+      | { axis: "vertical"; item_extent: number; stick_to_end: false }
+      | {
+          axis: "vertical";
+          estimated_item_extent: number;
+          windowed: true;
+          stick_to_end: true;
+        } extends Wire.ListConfig
+      ? true
+      : false
+  >,
+  Assert<
+    Same<
+      Extract<Exact<Wire.Event>, { kind: "layout_change" | "at_end_change" }>,
+      Extract<SchemaEvent, { kind: "layout_change" | "at_end_change" }>
+    >
+  >,
+  Assert<
+    Same<
+      Extract<Wire.Event, { kind: "layout_change" }>["priority"],
+      "continuous"
+    >
+  >,
+  Assert<
+    Same<
+      Extract<Wire.Event, { kind: "at_end_change" }>["priority"],
+      "continuous"
+    >
+  >,
+];

@@ -147,6 +147,8 @@ export type ListConfig = {
   selection?: SelectionConfig;
   row_metadata?: ListRowMetadata[];
   overscan?: number;
+  /** As `Props.stick_to_end`, for the list's own axis (v69); default false. */
+  stick_to_end?: boolean;
 } & (
   | { item_extent: number; estimated_item_extent?: never }
   | { estimated_item_extent: number; item_extent?: never }
@@ -337,6 +339,21 @@ export interface Props {
   focus_entry?: number;
   /** View-only toolbar overflow role (v58); a role but `bar` is inert outside a bar. */
   toolbar?: Toolbar;
+  /**
+   * View-only: native keeps the View at its end while its content or viewport changes
+   * (v69). Inert unless `scroll` names exactly one axis.
+   */
+  stick_to_end?: boolean;
+  /**
+   * View-only: native posts `at_end_change` events to this node (v69), with or without
+   * `stick_to_end`. Inert unless `scroll` names exactly one axis.
+   */
+  at_end_change?: boolean;
+  /**
+   * Native posts `layout_change` events to this node (v69). View, Text, TextInput and
+   * Image only; inert on an inline Text.
+   */
+  layout_change?: boolean;
 }
 /** Text props: common fields plus selection; no View-only `scroll`, `list`, `layer`, `focus_group` or split declarations. */
 export type TextNodeProps = Omit<
@@ -356,19 +373,25 @@ export type TextNodeProps = Omit<
   | "chevron"
   | "focus_entry"
   | "toolbar"
+  | "stick_to_end"
+  | "at_end_change"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
   number_of_lines?: number;
   ellipsize_mode?: "tail" | "middle" | "head" | "clip";
 };
-/** Leaf props exclude View-and-Text `context_menu` and Text-only `selectable`. */
+/**
+ * Leaf props exclude View-and-Text `context_menu` and Text-only `selectable`. TextInput
+ * and Image add `inactive_style` and `layout_change` back; the other leaves have neither.
+ */
 export type LeafNodeProps = Omit<
   TextNodeProps,
   | "context_menu"
   | "selectable"
   | "selected_style"
   | "inactive_style"
+  | "layout_change"
   | "number_of_lines"
   | "ellipsize_mode"
 >;
@@ -393,6 +416,8 @@ export interface Combobox {
 export interface TextInputNodeProps extends LeafNodeProps {
   /** As `Props.inactive_style` (v53). */
   inactive_style?: Style;
+  /** As `Props.layout_change` (v69). */
+  layout_change?: boolean;
   default_value?: string;
   placeholder?: string;
   editable?: boolean;
@@ -470,6 +495,12 @@ export interface PropsPatch {
   chevron?: Patch<Chevron>;
   focus_entry?: Patch<number>;
   toolbar?: Patch<Toolbar>;
+  /** Anything but "keep" on a non-View target is an apply `kind` error (v69). */
+  stick_to_end?: Patch<boolean>;
+  /** Anything but "keep" on a non-View target is an apply `kind` error (v69). */
+  at_end_change?: Patch<boolean>;
+  /** Anything but "keep" on a Slider, Stepper or ActivityIndicator is an apply `kind` error (v69). */
+  layout_change?: Patch<boolean>;
 }
 /**
  * Where an image's bytes come from. `dropped` takes any `FileHandle`, not only a dropped
@@ -489,6 +520,8 @@ export interface ImageRequest {
 export interface ImageNodeProps extends LeafNodeProps {
   /** As `Props.inactive_style` (v53). */
   inactive_style?: Style;
+  /** As `Props.layout_change` (v69). */
+  layout_change?: boolean;
   source: ImageRequest;
   resize_mode?: ResizeMode;
   load_start?: boolean;
@@ -632,8 +665,16 @@ export type Kind =
       image?: never;
       text_input?: never;
     };
-/** One-shot list movement; the three targets are exclusive. */
-export type ScrollListOp = { op: "scroll_list"; id: NodeId } & (
+/**
+ * One-shot movement of a list, or of a View that scrolls exactly one axis (v69); the three
+ * targets are exclusive. `animated` (v69, default false) is legal beside each of them, but
+ * apply refuses a true one on a list, and an `index` on anything else.
+ */
+export type ScrollListOp = {
+  op: "scroll_list";
+  id: NodeId;
+  animated?: boolean;
+} & (
   | {
       index: number;
       view_position?: number;
@@ -656,6 +697,15 @@ export type ScrollListOp = { op: "scroll_list"; id: NodeId } & (
       offset?: never;
     }
 );
+/**
+ * One-shot request to focus an element, or to blur it if it has focus when the request's
+ * turn comes (v69). A target that cannot take focus is ignored, not refused.
+ */
+export interface FocusOp {
+  op: "focus";
+  id: NodeId;
+  focused: boolean;
+}
 /** Native commands keep their fixed labels, bindings and availability. */
 export type MenuRole =
   | "about"
@@ -807,6 +857,7 @@ export type Op =
       | { title: null; edited: boolean }
     ))
   | ScrollListOp
+  | FocusOp
   | {
       op: "list_rows";
       id: NodeId;
@@ -1010,6 +1061,17 @@ export type Event =
       kind: "split_change";
       priority: "continuous";
     } & SplitChange)
+  | ({
+      node: NodeId;
+      kind: "layout_change";
+      priority: "continuous";
+    } & LayoutChange)
+  | {
+      node: NodeId;
+      kind: "at_end_change";
+      at_end: boolean;
+      priority: "continuous";
+    }
   | ({
       node: NodeId;
       kind: "selection_change";
@@ -1246,6 +1308,17 @@ export interface SplitPaneSnapshot {
 export interface SplitChange {
   panes: SplitPaneSnapshot[];
   active: boolean;
+}
+
+/**
+ * An element's border box relative to its parent's, in logical points (v69). Each number
+ * is finite with magnitude at most 2^24, and neither size is negative.
+ */
+export interface LayoutChange {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /** Native titlebar metrics; each dimension is in logical points. */

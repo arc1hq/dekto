@@ -338,6 +338,7 @@ fn shared_event_payload_validation_precedes_live_encoding() -> TestResult {
         include_str!("../../../../fixtures/protocol/context-menu.json"),
         include_str!("../../../../fixtures/protocol/outline.json"),
         include_str!("../../../../fixtures/protocol/windows.json"),
+        include_str!("../../../../fixtures/protocol/layout-interests.json"),
     ] {
         let fixture: serde_json::Value = serde_json::from_str(source)?;
         context.with(|ctx| -> TestResult {

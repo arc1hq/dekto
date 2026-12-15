@@ -107,12 +107,16 @@ type FieldChanges<Declaration> = {
 
 /**
  * One variant per field of a compound declaration: `prop` goes from `wrap(base)` to
- * `wrap(change)`. tsc demands a change for every field the declaration type has.
+ * `wrap(change)`. tsc demands a change for every field the declaration type has, but the
+ * `Unsent` ones, which no host prop declares yet.
  */
-function eachField<Declaration>(
+function eachField<
+  Declaration,
+  Unsent extends KeysOfUnion<Declaration> = never,
+>(
   prop: string,
   base: Declaration,
-  changes: FieldChanges<Declaration>,
+  changes: Omit<FieldChanges<Declaration>, Unsent>,
   wrap: (declaration: Declaration) => unknown = (declaration) => declaration,
 ): Variant[] {
   return Object.values<Declaration>(changes).map((change) => ({
@@ -445,12 +449,34 @@ const SOURCE_VARIANTS: {
 export type KindProps<Tag extends keyof Kind> = NonNullable<Kind[Tag]>;
 
 /**
- * One case per key of every kind's create declaration. tsc rejects this table when
- * `Kind` gains a kind or a kind's props gain a key without a case here.
+ * Keys the wire takes and no host prop declares yet (CTL-1): the emitter sends none of
+ * them, so they have no case and are not in `PAIRS`. The unit that emits one takes it out
+ * of here, and tsc then demands its case.
+ */
+export const UNSENT = {
+  view: ["stick_to_end", "at_end_change", "layout_change"],
+  text: ["layout_change"],
+  text_input: ["layout_change"],
+  image: ["layout_change"],
+} as const satisfies {
+  readonly [Tag in Exclude<
+    keyof Kind,
+    "raw"
+  >]?: readonly (keyof KindProps<Tag>)[];
+};
+
+/** The keys of kind `Tag` in `UNSENT`. */
+type UnsentKey<Tag> = Tag extends keyof typeof UNSENT
+  ? (typeof UNSENT)[Tag][number]
+  : never;
+
+/**
+ * One case per key of every kind's create declaration but the `UNSENT` ones. tsc rejects
+ * this table when `Kind` gains a kind or a kind's props gain a key without a case here.
  */
 export const CASES: {
   readonly [Tag in Exclude<keyof Kind, "raw">]: {
-    readonly [Key in keyof KindProps<Tag>]-?: WireCase;
+    readonly [Key in Exclude<keyof KindProps<Tag>, UnsentKey<Tag>>]-?: WireCase;
   };
 } = {
   view: {
@@ -489,7 +515,8 @@ export const CASES: {
       declared: { list: LIST },
       sends: "patch",
       variants: [
-        ...eachField<ListConfig>("list", LIST, {
+        // No host prop declares a list's `stick_to_end` yet (CTL-1).
+        ...eachField<ListConfig, "stick_to_end">("list", LIST, {
           axis: { ...LIST, axis: "horizontal" },
           item_extent: { ...LIST, item_extent: 30 },
           estimated_item_extent: ESTIMATED,
@@ -774,9 +801,13 @@ export function schemaPairs(): { tag: string; keys: string[] }[] {
   );
 }
 
-export const PAIRS = schemaPairs().flatMap(({ tag, keys }) =>
-  keys.map((key) => ({ tag, key, name: `${tag}.${key}` })),
-);
+/** Every pair with a case: those of the schema without the `UNSENT` ones. */
+export const PAIRS = schemaPairs().flatMap(({ tag, keys }) => {
+  const unsent = new Set(lookup<readonly string[]>(UNSENT, tag));
+  return keys
+    .filter((key) => !unsent.has(key))
+    .map((key) => ({ tag, key, name: `${tag}.${key}` }));
+});
 
 /** `table[key]`, for a key read from the schema rather than known to tsc. */
 export function lookup<Value>(
