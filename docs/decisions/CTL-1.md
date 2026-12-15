@@ -63,7 +63,9 @@ and the op goes at the end of that commit's one batch.
   1,024 are posted per frame, and an app that declares none pays one comparison per frame.
   Reports wait while a layout-changing transition runs.
 - **Budget.** `minimalApp` goes to 63,950 bytes once, for the whole batch of features this
-  belongs to. The last JS unit lowers it to what they need plus at most 100 bytes.
+  belongs to. The last JS unit (ctl-6) lowered it to 63,850, for a need of 63,750.
+- **Hidden elements.** JS delivers `layout_change` and `at_end_change` while the element is
+  hidden too, because native does not repeat a value it posted.
 
 ## Why
 

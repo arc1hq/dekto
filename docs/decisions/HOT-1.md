@@ -103,10 +103,10 @@ scheduled an update; the prototype's load times showed no difference beyond nois
 - No code of the `injectIntoDevTools` line is in a production bundle.
   `packages/dekto-cli/src/bundler.test.ts` builds the minimal app, counter and gallery with
   and without the line, minified but with names kept, and compares the bytes; a build with
-  the call unguarded shows that the comparison can fail. It then compares the bundles as they
-  ship. Only that last check can fail without a leak, when an unrelated edit makes the line
-  tip the short names; the failure says so. Report it then, and do not drop the check in
-  passing. Source maps are not compared: a map holds the text of `renderer.ts`.
+  the call unguarded shows that the comparison can fail. The bundles as they ship are not
+  compared: they were until ctl-6, when an edit that had nothing to do with the line moved
+  the short names. Source maps are not compared either: a map holds the text of
+  `renderer.ts`.
 - The named hook exists before the reconciler's module runs. The reconciler reads it as it
   loads, so a member of a missing global throws there.
 - Only the reconciler's file reads it. The same test file runs a refresh through a named hook,

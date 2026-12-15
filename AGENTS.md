@@ -59,7 +59,7 @@ docs/ota.md           update package format, limits and verification order
 docs/packaging.md     packaged macOS apps, launch.json, signing and notarizing
 docs/storage.md       app key-value storage: where it lives, limits, file format, repair and crashes
 docs/fonts.md         app fonts: the assets/fonts folder rule, face matching, formats, limits, warnings
-docs/refs-and-layout.md  refs, focus(), blur(), isFocused() and autoFocus, and what to avoid
+docs/refs-and-layout.md  refs, focus and autoFocus, scrolling a ScrollView, staying at the end, onLayout, and what to avoid
 docs/native-modules.md  native modules: calls, events, errors, updates, build times
 docs/gpui/            GPUI pin, API inventory, test layout, workarounds, component specs
 docs/decisions/       decision records, named after the stage ID code comments cite

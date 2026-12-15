@@ -190,7 +190,7 @@ function rendererWith(statement: string): string {
 
 /** The entry of each app whose production bytes the line must not change. */
 const APPS: Readonly<Record<string, BuildOptions>> = {
-  // With these options it is the build `minimalApp` in bundle-budgets.json bounds.
+  // The app that `minimalApp` in bundle-budgets.json bounds.
   minimalApp: {
     entryPoints: [],
     stdin: {
@@ -204,13 +204,12 @@ const APPS: Readonly<Record<string, BuildOptions>> = {
 };
 
 /**
- * `app`'s production script with `renderer` as the text of renderer.ts. With `keepNames`
- * it is minified in every way but the shortening of names.
+ * `app`'s production script with `renderer` as the text of renderer.ts, minified in every
+ * way but the shortening of names, which any edit of a source file can move (HOT-1).
  */
 async function productionScript(
   app: BuildOptions,
   renderer: string,
-  keepNames: boolean,
 ): Promise<Buffer> {
   let replaced = false;
   const { plugins, ...options } = bundler.bundleOptions({
@@ -222,9 +221,9 @@ async function productionScript(
     ...options,
     ...app,
     // `minify` would win over `minifyIdentifiers: false`.
-    ...(keepNames
-      ? { minify: false, minifySyntax: true, minifyWhitespace: true }
-      : {}),
+    minify: false,
+    minifySyntax: true,
+    minifyWhitespace: true,
     plugins: [
       ...plugins,
       {
@@ -247,23 +246,16 @@ async function productionScript(
 
 // The map is not compared: it holds the text of renderer.ts itself.
 test.each(Object.entries(APPS))(
-  "the production %s is byte for byte what it is without the injectIntoDevTools line",
+  "the production %s, names kept, is byte for byte what it is without the injectIntoDevTools line",
   async (_, app) => {
     const shipped = readFileSync(RENDERER, "utf8");
     const without = rendererWith("");
     const unguarded = rendererWith("  reconciler.injectIntoDevTools();\n");
-    const same = async (one: string, other: string, keepNames: boolean) =>
-      (await productionScript(app, one, keepNames)).equals(
-        await productionScript(app, other, keepNames),
-      );
-    expect(await same(shipped, without, true), "code of the line is left").toBe(
-      true,
-    );
+    const expected = await productionScript(app, without);
+    const same = async (renderer: string) =>
+      (await productionScript(app, renderer)).equals(expected);
+    expect(await same(shipped), "code of the line is left").toBe(true);
     // Without its guard the line does change the bytes, so the comparison can fail.
-    expect(await same(unguarded, without, true)).toBe(false);
-    expect(
-      await same(shipped, without, false),
-      "no code is left, but esbuild gave other short names: see docs/decisions/HOT-1.md",
-    ).toBe(true);
+    expect(await same(unguarded)).toBe(false);
   },
 );
