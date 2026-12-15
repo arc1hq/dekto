@@ -2,7 +2,8 @@
 
 Import these APIs from `dekto`. They describe the main window, the native startup
 window, except where [Windows](#windows) says otherwise, and require a protocol-v31
-binary (`Window` and `useIsKeyWindow` need protocol v65, `StatusItem` protocol v68). Their familiar names do not imply full React Native
+binary (`Window` and `useIsKeyWindow` need protocol v65, `StatusItem` protocol v68, the
+`secureTextEntry` prop protocol v69). Their familiar names do not imply full React Native
 compatibility. There is no browser `window` or `navigator`. `fetch` and the web globals
 around it are globals, not imports ([Networking](#networking)).
 
@@ -80,7 +81,8 @@ boolean`, `selected must be a boolean`); an unknown
 `accessibilityRole`, menu item `role`, standard menu name, Modal `animationType` or
 ToolbarItem `visibilityPriority` throws naming the value too (`Unknown
 accessibilityRole "heading"`, `visibilityPriority must be "low", "standard" or "high":
-medium`). `null` in an
+medium`). A truthy `secureTextEntry` that is not `true` hides the text
+([Password and key fields](#password-and-key-fields)). `null` in an
 `accessibilityState` field declares nothing, as `undefined` does, and a `null`
 `edited`, menu item `checked` or `disabled`, Modal or Sheet `visible`, Modal
 `animationType` or ToolbarItem `selected` takes its default (for `selected`, a plain
@@ -801,6 +803,102 @@ so a call the types allow but the module refuses rejects as described above.
 `src/native-modules.d.ts`; [dev.md](dev.md#module-types-on-start)), and the app's
 tsconfig.json must include it. How a module declares its types, and how they map to
 TypeScript, is in [native-modules.md](native-modules.md#typed-modules).
+
+## Password and key fields
+
+`secureTextEntry` on a single-line `TextInput` hides what the person types: a password, an
+API key or any other secret. It is React Native's name for the browser's
+`<input type="password">`. The value is a boolean state like any other, so a Show button
+only changes it:
+
+```tsx
+import { useRef, useState } from "react";
+import { Button, TextInput, View, type ViewHandle } from "dekto";
+
+function ApiKeyField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+}) {
+  const [shown, setShown] = useState(false);
+  const field = useRef<ViewHandle>(null);
+  return (
+    <View style={{ flexDirection: "row", gap: 8 }}>
+      <TextInput
+        ref={field}
+        accessibilityLabel="API key"
+        value={value}
+        onChangeText={onChange}
+        secureTextEntry={!shown}
+        style={{ flex: 1 }}
+      />
+      <Button
+        title={shown ? "Hide" : "Show"}
+        onPress={() => {
+          setShown(!shown);
+          field.current?.focus();
+        }}
+      />
+    </View>
+  );
+}
+```
+
+A click on the button takes focus from the field, so the example gives it back
+([`focus()`](refs-and-layout.md#focus-blur-and-isfocused)). The text, the caret and the undo
+history survive the change. The gallery's card 51, Password field
+(`examples/gallery/src/cards/password.tsx`), is this field.
+
+**What native does while the text is hidden.**
+
+| Where                                     | What happens                                                                                                                                                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On screen                                 | One `•` per character, so the length shows. The `placeholder` is shown as written                                                                                    |
+| Copy and Cut                              | Do nothing, from the keys and the Edit menu. Paste, Select All, Undo and Redo work                                                                                   |
+| Option with an arrow, Backspace or Delete | Acts on one character, not a word, so no key shows where the words are                                                                                               |
+| VoiceOver                                 | A secure text field with an empty value, so give it an `accessibilityLabel`                                                                                          |
+| Other programs                            | While the field has focus in the front window, they cannot read the keys. Text expanders and some global shortcuts pause meanwhile, as for any native password field |
+| Input sources                             | While it has focus only Roman ones are offered, as in AppKit's field                                                                                                 |
+
+With `editable={false}` the last two do not apply, since nobody can type. While the text is
+shown the field is a plain one in every way.
+
+**Where it applies.** `secureTextEntry` beside `multiline` is a type error, and untyped code
+that passes both gets a `TypeError` at render, never a field that shows the text.
+`SearchField` and `ComboBox` do not have the prop: their types leave it out, and they ignore
+it from untyped code, so their text shows.
+
+**What the app must still do.** The prop hides the text on screen and on its way out of the
+field. `onChangeText` gives the app the real text, and from there it is the app's:
+
+- **Keep it somewhere safe.** This prop stores nothing, and Dekto has no Keychain API.
+  [`Storage`](#storage) is a plain file in the person's Library folder, not encrypted: every
+  program that runs as that person can read it, and an old value can stay in the file for a
+  while after `removeItem`. Either keep the key in React state and ask again at the next
+  launch, or keep it in the Keychain through a [native module](native-modules.md) of the
+  app's own. Every bundle the app runs can call that module, its later updates and their npm
+  packages too.
+- **Send it carefully.** Put a key in a header such as `authorization`, not in a URL, which
+  servers log.
+- **Do not print it.** Dekto's own errors and warnings name the prop and never the text. Text
+  the app puts in `console.log` or in an `Error` it throws shows in the terminal, and
+  `dekto dev` shows a thrown error on its error screen too. `onKeyDown` on the field names
+  each key as it is typed.
+- **Clear it when it is done.** Set the state to `""` after a sign-in. That empties the field
+  and its undo history; it does not erase the text from memory.
+
+**What it does not do.**
+
+| Not there                                                      | Instead                                                           |
+| -------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Password AutoFill, a Keychain link, `textContentType`          | The person pastes from a password manager                         |
+| Another mask character, or the last typed character left shown | Native offers neither                                             |
+| A Caps Lock sign                                               | None                                                              |
+| Erasing the text from memory                                   | JavaScript holds the text as well, so native could not promise it |
+
+[PWD-1](decisions/PWD-1.md) has the reasons.
 
 ## Storage
 

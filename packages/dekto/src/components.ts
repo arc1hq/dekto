@@ -181,6 +181,14 @@ export interface SingleLineTextInputProps extends TextInputCommonProps {
   maxNumberOfLines?: never;
   /** Enter always submits on a single-line input; `"submit"` is accepted for parity. */
   submitBehavior?: "submit";
+  /**
+   * Hides the text, as a password or key field does: each character shows as a bullet,
+   * Copy and Cut do nothing, and VoiceOver announces a secure field without its value.
+   * Defaults to false. It may change at any time; the text, caret and undo history stay.
+   * `onChangeText` still receives the real text. Any truthy value hides it, and beside
+   * `multiline` it throws a TypeError at render.
+   */
+  secureTextEntry?: boolean;
 }
 /** A wrapping input whose text may hold LF line breaks. */
 export interface MultilineTextInputProps extends TextInputCommonProps {
@@ -207,10 +215,12 @@ export interface MultilineTextInputProps extends TextInputCommonProps {
    * line break. Both key conventions are native.
    */
   submitBehavior?: "newline" | "submit";
+  secureTextEntry?: never;
 }
 /**
  * TextInput props. The `multiline` discriminant keeps line counts and
- * `submitBehavior="newline"` off a single-line input.
+ * `submitBehavior="newline"` off a single-line input, and `secureTextEntry` off a
+ * multiline one.
  */
 export type TextInputProps = SingleLineTextInputProps | MultilineTextInputProps;
 function visibleLines(
@@ -263,8 +273,12 @@ export function TextInput(props: TextInputProps): ReactNode {
     numberOfLines: _numberOfLines,
     maxNumberOfLines: _maxNumberOfLines,
     submitBehavior: _submitBehavior,
+    secureTextEntry,
     ...common
   } = props;
+  // Never a field that shows the text it was asked to hide.
+  if (secureTextEntry && props.multiline)
+    throw new TypeError("TextInput secureTextEntry cannot be multiline");
   const limit = props.maxLength;
   if (
     limit !== undefined &&
@@ -282,6 +296,8 @@ export function TextInput(props: TextInputProps): ReactNode {
     key: props.multiline ? "multiline" : "single-line",
     focusable: props.focusable ?? true,
     reconcileInput,
+    // Always declared, so a stray `secure` in untyped props never reaches native.
+    secure: secureTextEntry,
     ...(props.multiline ? { multiline: multilineConfig(props) } : {}),
   });
 }

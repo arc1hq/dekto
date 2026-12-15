@@ -15,7 +15,12 @@ import type { StyleInput, ViewStyle } from "./style.js";
 export interface SearchFieldProps
   extends Omit<
     SingleLineTextInputProps,
-    "onChangeText" | "onSubmit" | "onLayout" | "accessibilityRole" | "style"
+    | "onChangeText"
+    | "onSubmit"
+    | "onLayout"
+    | "accessibilityRole"
+    | "secureTextEntry"
+    | "style"
   > {
   /** Called for edits and non-empty clears; accept controlled edits by updating value. */
   onChangeText?: (text: string) => void;
@@ -122,6 +127,8 @@ export function SearchField(props: SearchFieldProps): ReactNode {
       ),
       createElement(TextInput, {
         ...inputProps,
+        // Untyped props may set it, and a search field never hides its text.
+        secureTextEntry: false,
         value: text,
         placeholder,
         accessibilityRole: "searchbox",

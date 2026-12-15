@@ -28,6 +28,7 @@ import { NotificationsSection } from "./cards/notifications.js";
 import { OpacitySection } from "./cards/opacity.js";
 import { OutlineSection } from "./cards/outline.js";
 import { PaintSection } from "./cards/paint.js";
+import { PasswordSection } from "./cards/password.js";
 import { PickersSection } from "./cards/pickers.js";
 import { PopoverSection } from "./cards/popover.js";
 import { PressSection } from "./cards/press.js";
@@ -117,6 +118,7 @@ function GalleryPage(): ReactNode {
             <WindowsSection />
             <FontsSection />
             <StatusItemSection />
+            <PasswordSection />
           </>
         }
         middle={

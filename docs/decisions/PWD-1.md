@@ -72,8 +72,9 @@ JS learns of it. A derived `Debug` on any type that holds that text also prints 
   text matters.
 - An editing command added for words gets its one-grapheme form in
   `EditCommand::masked`.
-- The public prop stays out of the package until native paints the bullets, so no build
-  offers a password field that shows its text.
+- The public prop came last, after native painted the bullets, masked the accessibility
+  tree and held secure event input, so no build offered a password field that shows its
+  text. [host-apis.md](../host-apis.md#password-and-key-fields) is its guide.
 - What Dekto cannot hide: text the app logs, shows or puts in an error message, and the
   key names in `onKeyDown`, which the app receives on purpose. The text is in the JS heap
   as well, so native does not claim to erase it from memory.

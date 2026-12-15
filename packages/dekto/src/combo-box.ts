@@ -315,6 +315,8 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
   const input: SingleLineTextInputProps &
     Pick<HostProps, "combobox" | "inputSelection"> = {
     ...field,
+    // Untyped props may set it, and native refuses `secure` beside `combobox`.
+    secureTextEntry: false,
     value: text,
     combobox: {
       list: tokens.list,

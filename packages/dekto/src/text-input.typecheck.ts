@@ -1,5 +1,7 @@
 import { createElement } from "react";
+import { ComboBox } from "./combo-box.js";
 import { TextInput, type TextInputProps } from "./components.js";
+import { SearchField } from "./search-field.js";
 
 // `pnpm -r typecheck` fails if any rejected shape below starts to type-check.
 declare const flag: boolean;
@@ -23,6 +25,32 @@ const element = createElement(TextInput, {
   multiline: true,
   numberOfLines: 2,
   submitBehavior: "newline",
+});
+
+// "Show password" is a boolean state.
+const password: TextInputProps = { secureTextEntry: flag, value: "" };
+const singlePassword: TextInputProps = {
+  multiline: false,
+  secureTextEntry: true,
+};
+
+// @ts-expect-error: a multiline input cannot hide its text.
+const secretNotes: TextInputProps = { multiline: true, secureTextEntry: true };
+// @ts-expect-error: a boolean flag may be true, so it cannot hide the text.
+const dynamicSecret: TextInputProps = {
+  multiline: flag,
+  secureTextEntry: true,
+};
+// @ts-expect-error: secureTextEntry is a boolean.
+const textSecret: TextInputProps = { secureTextEntry: "yes" };
+// @ts-expect-error: `secure` is the wire's name, not a prop.
+const wireName: TextInputProps = { secure: true };
+// @ts-expect-error: a search field never hides its text.
+const secretSearch = createElement(SearchField, { secureTextEntry: true });
+const secretCombo = createElement(ComboBox, {
+  items: [],
+  // @ts-expect-error: a combo box never hides its text.
+  secureTextEntry: true,
 });
 
 // @ts-expect-error: numberOfLines needs multiline.
@@ -70,4 +98,12 @@ export const textInputTypeChecks = [
   blurOnSubmit,
   textRows,
   misuseElement,
+  password,
+  singlePassword,
+  secretNotes,
+  dynamicSecret,
+  textSecret,
+  wireName,
+  secretSearch,
+  secretCombo,
 ];
