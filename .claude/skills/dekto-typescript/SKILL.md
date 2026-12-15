@@ -10,8 +10,9 @@ description: How to write TypeScript in Dekto's packages and examples. Load befo
 - `packages/dekto` ends up in every app's JS bundle. The bundle downloads over the air,
   and QuickJS-NG parses it at cold start, so every byte and every per-commit allocation
   costs real time. Its runtime dependencies are React and the reconciler only.
-- `packages/dekto-cli` runs in Node 24 on a developer's machine. Its only dependency is
-  esbuild, plus its platform's runner package as an optional one. Its tsconfig sets
+- `packages/dekto-cli` runs in Node 24 on a developer's machine. It depends on
+  esbuild and oxc-transform (`dekto dev` only, for Fast Refresh), plus its platform's runner
+  package as an optional one. Its tsconfig sets
   `erasableSyntaxOnly`, which rules out `enum`, `namespace` and parameter properties.
 - Validation libraries, test helpers and tooling are dev-only. Nothing the package
   entry reaches may import them.

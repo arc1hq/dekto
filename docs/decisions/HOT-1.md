@@ -41,9 +41,13 @@ below are the prototype's, on one Mac, unless they say otherwise.
 - **oxc-transform 0.161.0 adds React's two refresh calls**, and only that: esbuild still
   compiles TypeScript and JSX. It is a dependency of `dekto-cli` alone and is loaded only by
   `dekto dev`. The prototype ran 0.163.0, then one day old; a build tool is pinned to a
-  release at least two weeks old, so golden tests have to prove 0.161.0 again.
+  release at least two weeks old, and `refresh-compile.test.ts` holds what 0.161.0 does.
   `react-refresh` 0.19.0 is a devDependency, embedded into `dekto-cli`'s
   `dist/` with its licence.
+- **An ES module compiles in two esbuild steps** with oxc between them, a package's too. In one
+  step, esbuild gives a file of a `"type": "module"` package Node's default import, which is
+  all of `module.exports`. In a registry every module is required, so `import App from
+  "./app"` would get the module and not the component.
 - **A full reload is the answer whenever a refresh is not safe**, and the terminal says why:
   a module that begins to export something else than components, a change in `dekto`,
   `node_modules`, `assets`, package.json or tsconfig.json, a `// @refresh reload` comment,
