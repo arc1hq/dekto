@@ -15,7 +15,7 @@ use crate::prompt::{Controller, Spec};
 use crate::quit_gate::{AlertOutcome, AlertReason, Effect, QUIT_REPEAT, QuitGate, Withdrawal};
 use dekto_core::files::{DialogRequest, DialogResult};
 use dekto_core::{AlertRequestId, AlertResult, AlertServiceError, HostApiError, QuitRequestId};
-use gpui::{App, AppContext as _, PromptButton, PromptLevel};
+use gpui::{App, PromptButton, PromptLevel};
 use std::time::Instant;
 
 type Reports = Rc<RefCell<Vec<(QuitRequestId, AlertOutcome)>>>;
@@ -82,6 +82,8 @@ struct Scene {
     panels: Results,
     gate: QuitGate,
     now: Instant,
+    /// The latest alert the gate asked for.
+    asked: Option<QuitRequestId>,
     reports: Reports,
     /// Prompts presented before Dekto's alert was asked for.
     prompts: usize,
@@ -126,6 +128,7 @@ impl Scene {
             panels,
             gate: QuitGate::new(),
             now: Instant::now(),
+            asked: None,
             reports: Reports::default(),
             prompts,
         };
@@ -152,6 +155,7 @@ impl Scene {
         let Effect::Alert { alert, reason } = self.press() else {
             panic!("asking again opens Dekto's alert")
         };
+        self.asked = Some(alert);
         let report = recording(&self.reports);
         self.stage.cx.cx.update(|cx| {
             self.controller
@@ -310,10 +314,26 @@ const ANSWERS: [End; 4] = [
     },
 ];
 
+/// Another of Dekto's alerts takes the place of the one that is shown.
+const REPLACED: End = End {
+    how: "another of Dekto's alerts took its place",
+    act: |scene| {
+        let alert = scene.asked.expect("an alert that is up");
+        let next = alert.next().expect("an identity left");
+        scene.stage.cx.cx.update(|cx| {
+            let reason = AlertReason::AskedToStayOpen;
+            scene
+                .controller
+                .show_quit_alert(next, reason, "Notes", |_, _, _| {}, cx);
+        });
+    },
+    outcome: AlertOutcome::Ended,
+};
+
 #[test]
 fn every_end_of_the_shown_alert_is_reported_once_over_every_sheet() -> TestResult {
     for before in Before::ALL {
-        for End { how, act, outcome } in ANSWERS.iter().chain(&FROM_OUTSIDE) {
+        for End { how, act, outcome } in ANSWERS.iter().chain(&FROM_OUTSIDE).chain([&REPLACED]) {
             let mut scene = Scene::with(before)?;
             scene.show();
             assert!(scene.reports.borrow().is_empty(), "{how} over {before:?}");
@@ -369,8 +389,8 @@ fn an_alert_asked_of_a_closed_controller_is_reported_not_shown() -> TestResult {
     Ok(())
 }
 
-#[gpui::test]
-fn a_window_that_cannot_show_the_alert_is_reported_not_shown(cx: &mut TestAppContext) {
+#[test]
+fn a_window_that_cannot_show_the_alert_is_reported_not_shown() -> TestResult {
     struct Other;
     impl gpui::Render for Other {
         fn render(
@@ -381,21 +401,19 @@ fn a_window_that_cannot_show_the_alert_is_reported_not_shown(cx: &mut TestAppCon
             gpui::Empty
         }
     }
-    let (presenter, specs, _) = seam();
-    let (window, controller, _) = controlled(cx, presenter);
-    let reports = Reports::default();
-    show(cx, &controller, &reports);
-    // The window is open, but the surface the alert belongs to is not in it any more.
-    cx.update_window(window.into(), |_, window, cx| {
-        window.replace_root(cx, |_, _| Other);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert!(specs.borrow().is_empty());
-    assert_eq!(
-        *reports.borrow(),
-        [(QuitRequestId::FIRST, AlertOutcome::NotShown)]
-    );
+    for before in Before::ALL {
+        let mut scene = Scene::with(before)?;
+        scene.ask();
+        // The window is open, but the surface the alert belongs to is not in it any more.
+        scene.stage.cx.update(|window, cx| {
+            window.replace_root(cx, |_, _| Other);
+        });
+        scene.stage.park();
+        assert!(!scene.shown(), "{before:?}");
+        assert_eq!(scene.app_results(), scene.app_closed(), "{before:?}");
+        scene.assert_reported_once(AlertOutcome::NotShown, "the window cannot show it");
+    }
+    Ok(())
 }
 
 #[gpui::test]
