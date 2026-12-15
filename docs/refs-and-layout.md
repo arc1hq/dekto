@@ -3,7 +3,8 @@
 A `ref` on a component gives your code a handle on the element native drew for it. This
 file says which components take one and what its methods do, how a `ScrollView` stays at its
 end, and how to learn an element's size. The design and its reasons are in
-[CTL-1](decisions/CTL-1.md).
+[CTL-1](decisions/CTL-1.md). The gallery (`pnpm gallery`) has a card to try most of it on, "Refs,
+scrolling and layout" ([`refs.tsx`](../examples/gallery/src/cards/refs.tsx)).
 
 ## Focus
 
@@ -75,7 +76,10 @@ development, `focus()` on an element that is disabled or not `focusable` logs a 
 `focus()` never raises a window or makes it key. In another window it changes which element
 has focus there.
 
-`blur()` drops focus if this element has it, and otherwise does nothing.
+`blur()` drops focus if this element has it, and otherwise does nothing. A click on a `Button`
+moves focus to the button before `onPress` runs, so there is nothing left for a `blur()` in that
+handler to do. Use a `Pressable` with `focusable={false}` if the click must leave focus where it
+is. Tab then passes over it.
 
 `isFocused()` repeats the last focus or blur event native sent for the element. Native has not
 answered yet on the line after `focus()`, so it is still `false` there.

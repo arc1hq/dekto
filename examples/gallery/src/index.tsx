@@ -33,6 +33,7 @@ import { PickersSection } from "./cards/pickers.js";
 import { PopoverSection } from "./cards/popover.js";
 import { PressSection } from "./cards/press.js";
 import { ProgressSection } from "./cards/progress.js";
+import { RefsSection } from "./cards/refs.js";
 import { ReorderSection } from "./cards/reorder.js";
 import { ScrollSection } from "./cards/scroll.js";
 import { SearchSection } from "./cards/search.js";
@@ -160,6 +161,7 @@ function GalleryPage(): ReactNode {
             <SearchSection />
             <SplitViewSection />
             <OutlineSection />
+            <RefsSection />
             <TableSection />
           </>
         }
