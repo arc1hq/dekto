@@ -1,12 +1,12 @@
 //! The `AppKit` panels' plain rules: the settings a request gives, the response and URL
-//! mapping, the double-extension workaround and the extension → content type mapping.
-//! Showing a panel needs a window server and a person, so it is checked on screen.
+//! mapping and the extension → content type mapping. Showing a panel needs a window server
+//! and a person, so it is checked on screen.
 
 use crate::file_dialog::{
     Outcome,
     macos::{
         OpenSetting, ReturnedUrl, SaveSetting, Settings, SharedSetting, answered, content_types,
-        open_settings, opened, returned, save_settings, saved, undoubled,
+        open_settings, opened, returned, save_settings, saved,
     },
 };
 use dekto_core::files::{Choose, EntryKind, MAX_PICKED_FILES, OpenDialog, PickedEntry, SaveDialog};
@@ -284,7 +284,7 @@ fn a_path_that_is_not_utf8_keeps_its_bytes() {
         }])
     );
     assert_eq!(
-        saved(Some(url), &[], true),
+        saved(Some(url)),
         Outcome::Chosen(vec![PickedEntry {
             path: raw,
             kind: EntryKind::File
@@ -295,81 +295,36 @@ fn a_path_that_is_not_utf8_keeps_its_bytes() {
 #[test]
 fn a_save_url_gives_one_file_target_or_none_at_all() {
     assert_eq!(
-        saved(Some(file("/notes/a.txt.txt")), &strings(&["txt"]), true),
+        saved(Some(file("/notes/a.txt"))),
         Outcome::Chosen(vec![entry("/notes/a.txt", EntryKind::File)])
     );
     assert_eq!(
-        saved(Some(file("/notes/a.txt.txt")), &strings(&["txt"]), false),
-        Outcome::Chosen(vec![entry("/notes/a.txt.txt", EntryKind::File)])
-    );
-    assert_eq!(
-        saved(
-            Some(ReturnedUrl {
-                file: false,
-                ..file("/a.txt")
-            }),
-            &[],
-            true
-        ),
+        saved(Some(ReturnedUrl {
+            file: false,
+            ..file("/a.txt")
+        })),
         Outcome::Unavailable
     );
     assert_eq!(
-        saved(
-            Some(ReturnedUrl {
-                path: None,
-                ..file("/")
-            }),
-            &[],
-            true
-        ),
+        saved(Some(ReturnedUrl {
+            path: None,
+            ..file("/")
+        })),
         Outcome::Unavailable
     );
-    assert_eq!(saved(None, &[], true), Outcome::Unavailable);
+    assert_eq!(saved(None), Outcome::Unavailable);
 }
 
 #[test]
-fn a_doubled_extension_loses_its_last_part_on_macos_15_within_the_types() {
-    let undouble = |path: &str, types: &[&str], macos_15: bool| {
-        undoubled(PathBuf::from(path), &strings(types), macos_15)
-    };
-    // GPUI's cases (Zed issue 16969).
-    assert_eq!(undouble("/d/a.sql.s", &[], true), PathBuf::from("/d/a.sql"));
-    assert_eq!(
-        undouble("/d/a.txt.txt", &[], true),
-        PathBuf::from("/d/a.txt")
-    );
-    assert_eq!(
-        undouble("/d/a.txtx.txt", &[], true),
-        PathBuf::from("/d/a.txtx")
-    );
-    // Before macOS 15 the workaround never applies.
-    assert_eq!(
-        undouble("/d/a.txt.txt", &[], false),
-        PathBuf::from("/d/a.txt.txt")
-    );
-    // With types, the kept extension must be one of them, ignoring ASCII case.
-    assert_eq!(
-        undouble("/d/a.txt.txt", &["md", "TXT"], true),
-        PathBuf::from("/d/a.txt")
-    );
-    assert_eq!(
-        undouble("/d/a.txtx.txt", &["txt"], true),
-        PathBuf::from("/d/a.txtx.txt")
-    );
-    // Only a name of exactly three parts whose last starts the middle one.
-    assert_eq!(undouble("/d/a.txt", &[], true), PathBuf::from("/d/a.txt"));
-    assert_eq!(
-        undouble("/d/a.tar.gz", &[], true),
-        PathBuf::from("/d/a.tar.gz")
-    );
-    assert_eq!(
-        undouble("/d/a.b.txt.txt", &[], true),
-        PathBuf::from("/d/a.b.txt.txt")
-    );
-    assert_eq!(
-        undouble("/x.y.y/a.md", &[], true),
-        PathBuf::from("/x.y.y/a.md")
-    );
+fn a_save_keeps_the_name_the_panel_asked_about() {
+    // GPUI strips a doubled extension on macOS 15 and later (Zed issue 16969), which turned
+    // `notes.txt.txt` into an existing `notes.txt` that nobody was asked about.
+    for name in ["/notes/a.txt.txt", "/notes/a.sql.s", "/notes/a.txtx.txt"] {
+        assert_eq!(
+            saved(Some(file(name))),
+            Outcome::Chosen(vec![entry(name, EntryKind::File)])
+        );
+    }
 }
 
 #[test]

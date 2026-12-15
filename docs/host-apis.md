@@ -898,17 +898,6 @@ well (not yet checked on screen).
   content.
 - There is no rate limit: each panel waits for the person to dismiss it.
 
-### Save names on macOS 15 and later
-
-macOS 15's Save panel sometimes doubles a name's extension, so `notes.txt` comes back as
-`notes.txt.txt` (Zed issue 16969). On macOS 15 and later Dekto applies GPUI's workaround: a
-name of exactly three dot-separated parts whose last part starts the middle one
-(`notes.txt.txt`, `query.sql.s`) loses its last part. With `types`, it does so only when
-the middle part is one of them, so the name keeps an allowed extension. The cost is
-real: a person who means `notes.txt.txt` gets `notes.txt`, and if `notes.txt` exists, the
-app's write replaces it although the panel asked "Replace?" about `notes.txt.txt`, if it
-asked at all. Whether current macOS versions still double names has not been checked.
-
 ### Dialog errors
 
 Every refusal is a rejection, never a synchronous throw, with an `Error` whose own
@@ -928,14 +917,6 @@ enumerable `code` is ([Concurrency, rates and errors](#concurrency-rates-and-err
   (any but macOS), or macOS gave no panel or a choice the session cannot hold;
 - `stopped`, `not_ready`, `reentrant`, `token_exhausted` and `submission`: host states a
   running app does not meet.
-
-**Not verified.** Nobody has yet watched a panel on screen. Dekto's side is tested: the
-requests and their checks, the order against commits, the one-sheet rule, a window
-closing, a reload and a quit with a panel up, and the panel settings as plain functions.
-What macOS does is expected, not checked: the sheet on the right window, the filter
-greying files (an unknown extension's included), the extension added to a bare save name,
-whether names are still doubled, and the sheet ending when its window closes, the app
-reloads or it quits.
 
 ## Files
 

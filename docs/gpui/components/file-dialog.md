@@ -136,16 +136,11 @@ callback:
   `hasDirectoryPath`. Nothing touches the file system. URLs of which none gives an entry
   answer `Unavailable`;
 - a save panel's `URL` gives the one target, `Unavailable` when it is not a `file:` URL
-  with a path. On macOS 15 or later GPUI's double-extension workaround applies
-  (`gpui_macos/src/platform.rs:972-983`, Zed issue 16969): a name of exactly three
-  dot-separated parts whose last part starts the middle one (`a.txt.txt`, `a.sql.s`)
-  loses its last part. Dekto adds one condition: with `types`, the middle part must be
-  one of them (ASCII case-insensitive), so `a.txtx.txt` under `["txt"]`, which the panel
-  produced on purpose, stays. The rule has a cost: the stripped name is not the one the
-  panel asked "Replace?" about. A person who means `a.txt.txt` gets `a.txt`, and if
-  `a.txt` exists, the app's write replaces it without that question (GPUI has the same
-  risk). Whether macOS still doubles names with `allowedContentTypes` set has not been
-  checked; if it no longer does, the rule can go.
+  with a path. Its name is kept as it is, because the panel asked "Replace?" about exactly
+  that path. GPUI shortens names such as `a.txt.txt` and `a.sql.s` on macOS 15 and later,
+  where a panel once doubled extensions (`gpui_macos/src/platform.rs:972-983`, Zed issue
+  16969). Dekto did too, until a check on macOS 27.2 showed the panel never doubling a name
+  while the rule overwrote an existing `notes.txt` unasked.
 
 The admission rules of [Answers](#answers) then apply to every path, which stays
 untrusted.
@@ -185,25 +180,18 @@ only a panel's side effects there, such as the tooltip of its window dismissed;
 `headless::Sessions` shows no panel through a seam, so replacement uses `Stage`. The pure admission, `file_dialog::resolve`, is tested without a window.
 
 The AppKit panel's rules are plain functions in `file_dialog/macos.rs` (`open_settings`,
-`save_settings`, `answered`, `opened`, `saved`, `undoubled`, `content_types`), tested in
+`save_settings`, `answered`, `opened`, `saved`, `content_types`), tested in
 `file_dialog/macos/tests.rs`, a macOS-only module of the crate's tests. Creating a panel
 needs a window server and showing one a person, so neither runs in `pnpm check`; the
 on-screen checklist covers the sheet, the filter, the save name and quitting with a panel
 up.
 
-## Not verified on screen
+## Checked on screen
 
-Nobody has yet run a panel on screen; the checklists are from the units that built the
-AppKit panel and the panels beside the main window. Not seen:
+The panels were checked on screen on macOS 27.2: both as sheets, on the main window and on
+one beside it, the filter, the extension added to a bare save name, and quitting, reloading
+and unmounting the window with a panel up. Not seen:
 
-- the sheet on the main window and on a window beside it, and the main window staying
-  usable while a panel is on another;
-- the filter greying files, an unknown extension's dynamic type included;
-- the extension AppKit adds to a bare save name, and whether names are still doubled;
-- `endSheet:returnCode:` ending a panel at quit, at a `dekto dev` reload with the panel on
-  a window beside the main one, and when a commit closes the panel's window, and the
-  completion handler firing for that teardown code;
-- AppKit disabling the close button of the panel's window;
 - a document package chosen when the request offers files and folders, which reads as a
   folder if its URL ends in a slash.
 

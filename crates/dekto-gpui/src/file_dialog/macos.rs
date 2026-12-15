@@ -15,9 +15,9 @@
 //! so the handler's post finds no receiver.
 //!
 //! Everything a panel is told and everything it answers passes through the plain
-//! functions below ([`open_settings`], [`save_settings`], [`answered`], [`opened`], [`saved`],
-//! [`undoubled`]), which hold every rule and are tested without a panel. Paths stay
-//! untrusted: [`dekto_core::files::Grants`] checks each one again on admission.
+//! functions below ([`open_settings`], [`save_settings`], [`answered`], [`opened`],
+//! [`saved`]), which hold every rule and are tested without a panel. Paths stay untrusted:
+//! [`dekto_core::files::Grants`] checks each one again on admission.
 
 #![expect(
     unsafe_code,
@@ -33,9 +33,9 @@ use dekto_core::files::{
 use gpui::Window;
 use objc2::{MainThreadMarker, class, msg_send, rc::Retained};
 use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWindow};
-use objc2_foundation::{NSArray, NSOperatingSystemVersion, NSProcessInfo, NSString, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
-use std::{os::unix::ffi::OsStrExt, path::PathBuf};
+use std::path::PathBuf;
 
 /// Shows open and save panels as `AppKit` sheets. A window without an `AppKit` view,
 /// such as GPUI's test window, answers `unavailable`.
@@ -205,43 +205,17 @@ pub(crate) fn opened(urls: impl IntoIterator<Item = ReturnedUrl>, choose: Choose
     }
 }
 
-/// The save target a save panel's URL gives, with [`undoubled`] applied: `Unavailable`
-/// when the panel confirmed without a `file:` URL that has a path.
-pub(crate) fn saved(url: Option<ReturnedUrl>, types: &[String], macos_15: bool) -> Outcome {
+/// The save target a save panel's URL gives, unchanged: the panel asked "Replace?" about
+/// exactly this path, so any other could overwrite a file without that question.
+/// `Unavailable` when the panel confirmed without a `file:` URL that has a path.
+pub(crate) fn saved(url: Option<ReturnedUrl>) -> Outcome {
     match url.and_then(|url| url.path.filter(|_| url.file)) {
         Some(path) => Outcome::Chosen(vec![PickedEntry {
-            path: undoubled(path, types, macos_15),
+            path,
             kind: EntryKind::File,
         }]),
         None => Outcome::Unavailable,
     }
-}
-
-/// GPUI's workaround for a macOS 15 save panel that sometimes doubles a name's extension
-/// (`a.sql` → `a.sql.s`, `a.txt` → `a.txt.txt`; `gpui_macos/src/platform.rs:972-983`, Zed
-/// issue 16969): a name of exactly three dot-separated parts whose last part starts the
-/// middle one loses its last part, on macOS 15 or later only. Dekto adds one condition:
-/// with `types`, the middle part must be one of them (ASCII case-insensitive), so the
-/// saved name keeps an allowed type; `a.txtx.txt` under `["txt"]` is what the panel
-/// asked for and stays.
-pub(crate) fn undoubled(mut path: PathBuf, types: &[String], macos_15: bool) -> PathBuf {
-    if !macos_15 {
-        return path;
-    }
-    let Some(name) = path.file_name() else {
-        return path;
-    };
-    let parts: Vec<&[u8]> = name.as_bytes().split(|byte| *byte == b'.').collect();
-    if let &[_, middle, last] = parts.as_slice()
-        && middle.starts_with(last)
-        && (types.is_empty()
-            || types
-                .iter()
-                .any(|extension| extension.as_bytes().eq_ignore_ascii_case(middle)))
-    {
-        path.set_extension("");
-    }
-    path
 }
 
 /// Creates, configures and begins the panel `kind` asks for as a sheet on `window`, and
@@ -294,13 +268,7 @@ fn show(kind: DialogKind, window: &NSWindow) -> Answer {
             panel.beginSheetModalForWindow_completionHandler(window, &handler);
             Box::pin(async move {
                 let response = responses.recv().await.ok();
-                answered(response, || {
-                    saved(
-                        panel.URL().map(|url| returned(&url)),
-                        &request.types,
-                        at_least_macos_15(),
-                    )
-                })
+                answered(response, || saved(panel.URL().map(|url| returned(&url))))
             })
         }
     }
@@ -373,13 +341,4 @@ pub(crate) fn returned(url: &NSURL) -> ReturnedUrl {
         path: if file { url.to_file_path() } else { None },
         directory: url.hasDirectoryPath(),
     }
-}
-
-/// Whether this is macOS 15 or later, where the double-extension workaround applies.
-fn at_least_macos_15() -> bool {
-    NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion {
-        majorVersion: 15,
-        minorVersion: 0,
-        patchVersion: 0,
-    })
 }
