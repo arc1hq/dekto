@@ -233,7 +233,9 @@ describe.each(
       expect(target.kind).toBe(kind);
       expect(target.props.focusable ?? false).toBe(false);
       expect(runtime.errors).toEqual([]);
-      expect(runtime.warnings).toHaveLength(1);
+      expect(runtime.warnings).toEqual([
+        [expect.stringContaining("focus() and autoFocus do nothing on an")],
+      ]);
     });
 
   if (hides)

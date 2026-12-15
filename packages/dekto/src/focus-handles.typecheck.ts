@@ -55,23 +55,29 @@ const namedFocus: ViewProps = { autoFocus: "autofocus" };
 const focusedImage: ImageProps = { source, autoFocus: true };
 void [listRef, namedFocus, focusedImage];
 
-// Every control with one focusable element takes the same ref.
-createElement(Button, { ref, title: "Save" });
-createElement(Checkbox, { ref, value: true });
-createElement(Switch, { ref, value: true });
-createElement(Picker, { ref });
-createElement(SegmentedControl, { ref, values: ["One"] });
-createElement(SearchField, { ref, autoFocus: true });
-createElement(ComboBox<string>, { ref, autoFocus: true, items: ["One"] });
-createElement(Slider, { ref });
-createElement(Stepper, { ref });
-createElement(DatePicker, { ref, calendarOverlay: true });
-// The callback forms are the same type everywhere, so one control stands for the others.
-createElement(SegmentedControl, {
-  ref: (handle) => handle?.focus(),
-  values: ["One"],
-});
-createElement(SegmentedControl, { ref: () => () => {}, values: ["One"] });
+// Every control that takes focus takes each form of ref: an object, a callback, and a
+// callback that returns a cleanup.
+const forms = [
+  ref,
+  (handle: ViewHandle | null) => handle?.focus(),
+  (_handle: ViewHandle | null) => () => {},
+];
+for (const form of forms) {
+  createElement(Button, { ref: form, title: "Save" });
+  createElement(Checkbox, { ref: form, value: true });
+  createElement(Switch, { ref: form, value: true });
+  createElement(Picker, { ref: form });
+  createElement(SegmentedControl, { ref: form, values: ["One"] });
+  createElement(SearchField, { ref: form, autoFocus: true });
+  createElement(ComboBox<string>, {
+    ref: form,
+    autoFocus: true,
+    items: ["One"],
+  });
+  createElement(Slider, { ref: form });
+  createElement(Stepper, { ref: form });
+  createElement(DatePicker, { ref: form, calendarOverlay: true });
+}
 
 const list = createRef<ListHandle>();
 // @ts-expect-error: a Button's ref holds no list handle.
