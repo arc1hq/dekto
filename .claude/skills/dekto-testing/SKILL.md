@@ -81,3 +81,10 @@ The TypeScript and Rust suites both check these, so a change to one moves both.
   just `is_err()`, which also passes on the wrong error.
 - A timing benchmark never asserts on time. It gates on counts: frames, restyles,
   requests, work budgets.
+
+## Repeating tests to find a race
+
+- Put a time limit on every process, so that a hang is a result and not a stuck terminal.
+- One run of dekto-net's socket tests leaves about 150 loopback ports in TIME_WAIT for 30 s, of
+  the 16,384 macOS has. Some 18 rounds of six processes without a pause use them all, and tests
+  then fail with `AddrNotAvailable`. Pause 30 s between bursts.

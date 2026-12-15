@@ -32,8 +32,9 @@ pub const MAX_UNTAKEN_MESSAGES: usize = 256;
 /// connection is read no further (1 MiB).
 pub const MAX_UNTAKEN_MESSAGE_BYTES: usize = 1_048_576;
 
-/// Maximum bytes one socket has queued to send (16 MiB); a message that does not fit fails
-/// the socket, as the standard asks for a full buffer.
+/// Maximum bytes of messages one socket has queued to send and its connection has not taken
+/// (16 MiB), which is what `bufferedAmount` counts; a message that does not fit fails the
+/// socket `too_large`, as the standard asks for a full buffer.
 pub const MAX_SEND_QUEUE_BYTES: usize = 16_777_216;
 
 /// Maximum subprotocols one socket offers.
