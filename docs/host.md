@@ -1416,8 +1416,10 @@ request reject `unavailable`.
 
 - The client runs at most `MAX_WORKERS` (6) requests at once, over all sessions and
   hosts, on threads named `dekto-net-1` to `dekto-net-6`. They start on demand: a process
-  whose bundle never calls `fetch` starts none. The other requests wait in one queue and
-  start in submission order, whichever session submitted them.
+  whose bundle never calls `fetch` starts none. With the first response body one more
+  thread starts, `dekto-net-clock`, which ends a body that is past its limits
+  ([NET-STREAM](decisions/NET-STREAM.md#the-clock)). The other requests wait in one queue
+  and start in submission order, whichever session submitted them.
 - Each session holds at most `MAX_UNTAKEN_BYTES` (32 MiB) of response bodies that have
   arrived but that JS has not taken. At that mark its next request is refused `busy` and
   its queued requests wait; other sessions' requests are not held up.
