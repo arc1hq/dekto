@@ -51,6 +51,21 @@ waiting for JS, and a bundle is untrusted: it may hang, never answer, or always 
 | `QUIT_REFUSAL_WINDOW` | 30 s  | the time `QUIT_REFUSALS` are counted in       |
 | `QUIT_REFUSALS_TOTAL` | 5     | refusals at any distance before Dekto's alert |
 
+### The reply to the quit Apple Event
+
+A log out, a restart and a shutdown ask through the quit Apple Event ([QUIT-1](QUIT-1.md)),
+whose sender reads the reply. When the app may be asked, the handler suspends the event, and:
+
+- if the app quits, by whatever route, the sender hears success before the platform is asked
+  to quit;
+- if the question ends and the app stays open, it hears `userCanceledErr` (-128), the code
+  AppKit's own handler gives. That includes a session that ends with its question, and an
+  event that only repeats a press the app has just refused;
+- an event that joins an open question hears how that question ends;
+- with nothing to ask, the event is not suspended: success at once, then the quit, to the
+  letter as before. So is the 33rd sender while 32 wait (`MAX_WAITING`): other processes
+  decide how many events there are.
+
 ## Why
 
 **An alert at 2 s, not a quit.** A two-second pause does not prove a hang, and quitting
@@ -72,6 +87,12 @@ is the button Escape and Space answer, and after it the app is asked again.
 keyboard focus starts on Cancel and no key is bound to Quit Anyway. GPUI's prompt puts the
 focus on Quit Anyway, where one space would throw the person's work away, so on macOS Dekto
 shows this alert itself ([alert](../gpui/components/alert.md#dektos-own-alert)).
+
+**A reply that follows the decision.** Success at once would tell a log out that the app is
+going while the person reads "Save changes?". With a handler, a hung app therefore holds a log out
+on Dekto's alert until someone clicks, which it did not before; that was accepted on
+2026-12-15, because the other choice is to lose the work. What loginwindow does with -128 is
+not measured: it needs a real log out.
 
 **Alert identities.** Resetting the gate while an alert is up, and opening another for
 the next session, would otherwise let the first alert's late outcome idle the gate. The
@@ -103,4 +124,5 @@ click on the second alert would then do nothing.
   [host.md](../host.md#quit-requests-host-interface-10)) are in, so a bundle can be asked
   through `__dekto.quitRequests`. ask-5 adds the package's hook, `useQuitRequest`
   ([host-apis.md](../host-apis.md#asking-before-the-app-quits)), which sets one listener for
-  every mounted handler. ask-6 adds the delayed reply to the quit Apple Event.
+  every mounted handler. ask-6 (the reply to the quit Apple Event that follows the
+  decision) is in.

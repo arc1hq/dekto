@@ -89,3 +89,15 @@ required-features = ["test-support"]
 [[test]]
 name = "platform_status_menu"
 required-features = ["test-support"]
+
+# AppKit hands other processes' Apple Events over on the main thread, which no libtest test
+# runs on, so the quit event checks run as this process's `main`, once per case, and a second
+# process of it is the sender (tests/platform_quit_event.rs starts it).
+[[bin]]
+name = "dekto-gpui-platform-quit-event"
+path = "src/bin/platform_quit_event.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "platform_quit_event"
+required-features = ["test-support"]

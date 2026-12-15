@@ -11,7 +11,13 @@
 //! ([`crate::quit_lane`]), which the driver drops when the session is replaced, stops or
 //! fails. A question, an answer, a timer or an alert of that session then finds no session,
 //! or a gate that knows its identity no more.
+//!
+//! The platform's own requests have a sender that waits for the decision
+//! ([`crate::quit_replies`]). It hears "quits" from [`Exit`], and "stays open" from the
+//! driver as soon as the gate has no open question left, however that came about.
 
+#[cfg(any(target_os = "macos", test))]
+use crate::quit_replies::Waiting;
 use crate::{
     application::Exit,
     prompt::Controller,
@@ -145,8 +151,9 @@ impl QuitDriver {
         }
     }
 
-    /// Resets the gate and takes the running session and its timer, which are dropped
-    /// outside the lease of the state: both hold callbacks.
+    /// Resets the gate, which tells the senders that waited for its question that the app
+    /// stays open, and takes the running session and its timer, which are dropped outside
+    /// the lease of the state: both hold callbacks.
     fn take_session(&self) -> Option<Rc<RunningSession>> {
         let (session, delivery) = {
             let mut state = self.0.state.borrow_mut();
@@ -154,6 +161,7 @@ impl QuitDriver {
             (state.session.take(), state.delivery.take())
         };
         drop(delivery);
+        self.0.exit.replies().stay_open();
         session
     }
 
@@ -165,6 +173,29 @@ impl QuitDriver {
             AtOnce::Nothing => {}
             AtOnce::Undecided => self.decide_later(cx),
         }
+    }
+
+    /// The platform asked the app to quit: has its sender wait for the decision, through
+    /// `suspend`, unless nothing but quitting can come of it. The request itself follows
+    /// ([`Self::system_request`]). It touches nothing of GPUI's.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn hold_sender(&self, suspend: impl FnOnce() -> Option<Waiting>) {
+        let may_ask = {
+            let state = self.0.state.borrow();
+            let session = state.session.as_ref();
+            session.is_some_and(|session| session.lane.has_handler() || !state.gate.nothing_open())
+        };
+        if may_ask {
+            self.0.exit.replies().hold(suspend);
+        }
+    }
+
+    /// Decides the platform's request, for every sender that waits. Call it in a main-thread
+    /// task, with no window being updated.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn system_request(&self, cx: &mut App) {
+        self.0.exit.replies().join_open();
+        self.pressed(cx.background_executor().now(), cx);
     }
 
     /// The person asked to close the main window, which quits. Returns whether it closes
@@ -266,14 +297,21 @@ impl QuitDriver {
         }
     }
 
-    /// Puts `call` to the gate for the running session, if there is one.
+    /// Puts `call` to the gate for the running session, if there is one. If that leaves no
+    /// question open and the app does not quit, the senders that waited hear that it stays.
     fn decide(
         &self,
         call: impl FnOnce(&mut QuitGate, &RunningSession) -> Effect,
     ) -> Option<(Effect, Rc<RunningSession>)> {
-        let mut state = self.0.state.borrow_mut();
-        let session = state.session.clone()?;
-        let effect = call(&mut state.gate, &session);
+        let (effect, session, nothing_open) = {
+            let mut state = self.0.state.borrow_mut();
+            let session = state.session.clone()?;
+            let effect = call(&mut state.gate, &session);
+            (effect, session, state.gate.nothing_open())
+        };
+        if nothing_open && effect != Effect::Quit {
+            self.0.exit.replies().stay_open();
+        }
         Some((effect, session))
     }
 

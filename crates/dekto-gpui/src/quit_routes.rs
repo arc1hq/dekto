@@ -1,6 +1,7 @@
 //! The way out of the app and what leads to it: [`Exit`], and the routes by which the main
 //! window's end, the runner and the platform reach it.
 
+use crate::quit_replies::QuitReplies;
 use crate::session::{RunResult, Submissions};
 use std::rc::Rc;
 
@@ -13,6 +14,8 @@ pub(crate) struct Exit {
     /// The platform quit: `App::quit` in production, a recorder in tests, because the
     /// test platform's quit does nothing.
     platform: Rc<dyn Fn(&mut gpui::App)>,
+    /// Who waits to hear whether the app quits.
+    replies: QuitReplies,
 }
 
 impl Exit {
@@ -21,7 +24,13 @@ impl Exit {
         Self {
             alerts: Rc::default(),
             platform,
+            replies: QuitReplies::default(),
         }
+    }
+
+    /// The platform's senders that wait to hear whether the app quits.
+    pub(crate) fn replies(&self) -> &QuitReplies {
+        &self.replies
     }
 
     /// Makes every later quit tear down `alerts` first, in place of the controller of
@@ -34,9 +43,11 @@ impl Exit {
         );
     }
 
-    /// Resolves a pending alert and ends its native sheet, then asks the platform to
-    /// quit. Never waits on JS.
+    /// Tells whoever waits that the app quits, resolves a pending alert and ends its native
+    /// sheet, then asks the platform to quit. Never waits on JS.
     pub(crate) fn quit(&self, cx: &mut gpui::App) {
+        // First: ending Dekto's alert leaves no question open, which says "stays open".
+        self.replies.quit();
         let alerts = self.alerts.borrow().clone();
         let platform = self.platform.clone();
         match alerts {
@@ -77,21 +88,78 @@ pub(crate) fn receive_quit(
     })
 }
 
-/// Puts `AppKit`'s quit Apple Event through `quits`. Runs inside
-/// `applicationDidFinishLaunching:`, after `AppKit` registered its own handler for the
-/// event, so this one replaces it.
+/// Puts `AppKit`'s quit Apple Event through `quits`, and has a quit that goes round
+/// `exit` answer the events that wait. Runs inside `applicationDidFinishLaunching:`, after
+/// `AppKit` registered its own handler for the event, so this one replaces it. Call it
+/// before [`install_shutdown`] ([`answer_at_app_quit`]).
 #[cfg(target_os = "macos")]
-pub(crate) fn install_system_quit(cx: &gpui::App, quits: crate::quit_driver::QuitDriver) {
-    let (quit_events, quit_requests) = async_channel::bounded(1);
-    let hook = crate::quit_event::install(quit_events);
-    receive_system_quit(cx, quit_requests, quits, hook);
+pub(crate) fn install_system_quit(
+    cx: &gpui::App,
+    exit: &Exit,
+    quits: crate::quit_driver::QuitDriver,
+) {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        unreachable!("GPUI runs the app's callbacks on the main thread")
+    };
+    answer_at_app_quit(cx, exit);
+    let (requests, arrived) = SystemQuits::new(quits.clone());
+    let hook = crate::quit_event::install(requests, mtm);
+    receive_system_quit(cx, arrived, quits, hook);
+}
+
+/// Answers whoever waits when the platform ends the app without [`Exit`], which answers
+/// them otherwise. GPUI runs quit observers in the order they were added, so this goes
+/// before [`install_shutdown`], whose hook may end the process.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn answer_at_app_quit(cx: &gpui::App, exit: &Exit) {
+    let replies = exit.replies().clone();
+    cx.on_app_quit(move |_| {
+        replies.quit();
+        async {}
+    })
+    .detach();
+}
+
+/// Where the platform's quit event handler puts each event.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) struct SystemQuits {
+    requests: async_channel::Sender<()>,
+    quits: crate::quit_driver::QuitDriver,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl SystemQuits {
+    /// A destination, and the requests it makes of `quits`, for [`receive_system_quit`].
+    pub(crate) fn new(
+        quits: crate::quit_driver::QuitDriver,
+    ) -> (Self, async_channel::Receiver<()>) {
+        let (requests, arrived) = async_channel::bounded(1);
+        (Self { requests, quits }, arrived)
+    }
+
+    /// One event arrived. Call it inside the event's handler, on the main thread; it only
+    /// posts a request and touches no app state of GPUI's. When the app may be asked first,
+    /// it has the sender wait through `suspend`. Otherwise it leaves the event alone, and
+    /// the sender gets the handler's empty reply, which means success, as it returns.
+    pub(crate) fn request(&self, suspend: impl FnOnce() -> Option<crate::quit_replies::Waiting>) {
+        self.quits.hold_sender(suspend);
+        self.post();
+    }
+
+    /// The request alone, for an event whose sender cannot wait. It touches nothing but the
+    /// channel, so it may be called on any thread.
+    pub(crate) fn post(&self) {
+        // A request already on its way takes the senders that arrived since along. The route
+        // keeps the channel open for as long as the handler is registered.
+        let _ = self.requests.try_send(());
+    }
 }
 
 /// Routes quits the platform starts on its own (`AppKit`'s quit Apple Event: a
 /// scripted quit and logout's reason-tagged quit, and Dock Quit as expected but not
-/// measured) into `quits`, as the person's own requests. Once one of them quit, later
-/// ones change nothing while the platform quits. `hook` is what posts the requests; the
-/// route owns it for as long as the app runs, so a later request still finds a live
+/// measured) into `quits`, as the person's own requests. Once the person's request quit,
+/// later ones change nothing while the platform quits. `hook` is what posts the requests;
+/// the route owns it for as long as the app runs, so a later request still finds a live
 /// handler. Never waits on JS. Only macOS has a platform quit event; tests drive the
 /// route on every platform.
 #[cfg(any(target_os = "macos", test))]
@@ -103,14 +171,8 @@ pub(crate) fn receive_system_quit<Hook: 'static>(
 ) {
     cx.spawn(async move |cx| {
         let _hook = hook;
-        let mut quitting = false;
         while requests.recv().await.is_ok() {
-            if !quitting {
-                quitting = cx.update(|cx| {
-                    quits.request(cx);
-                    quits.quitting()
-                });
-            }
+            cx.update(|cx| quits.system_request(cx));
         }
     })
     .detach();

@@ -84,6 +84,7 @@ mod quit_driver;
 mod quit_event;
 mod quit_gate;
 mod quit_lane;
+mod quit_replies;
 mod retained;
 mod scroller;
 mod selection_colors;
@@ -116,6 +117,10 @@ pub mod shapes;
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 #[path = "test_support/alert_probe.rs"]
 pub mod alert_probe;
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+#[path = "test_support/quit_event_probe.rs"]
+pub mod quit_event_probe;
 
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 #[path = "test_support/status_probe.rs"]

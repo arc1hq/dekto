@@ -1263,13 +1263,14 @@ pub(crate) fn run_process(
     }
     application.run(move |cx| {
         let submissions = Submissions::of(transport.receiver);
+        let exit = Exit::new(Rc::new(|cx: &mut App| cx.quit()));
+        let quits = QuitDriver::new(exit.clone(), &options.app_name);
+        // Before the shutdown hook, which may end the process: a quit answers its events first.
+        #[cfg(target_os = "macos")]
+        crate::application::install_system_quit(cx, &exit, quits.clone());
         if let Some(shutdown) = hooks.shutdown {
             install_shutdown(cx, submissions.clone(), result.clone(), shutdown);
         }
-        let exit = Exit::new(Rc::new(|cx: &mut App| cx.quit()));
-        let quits = QuitDriver::new(exit.clone(), &options.app_name);
-        #[cfg(target_os = "macos")]
-        crate::application::install_system_quit(cx, quits.clone());
         let effects = Rc::new(crate::app_menu::Native {
             quits: quits.clone(),
         });

@@ -1,8 +1,11 @@
 //! Every quit the person asks for goes through the quit driver (QUIT-2), run through the
 //! production process wiring with the test as the app's JS: what each route does with and
 //! without a handler, how each effect of the gate is carried out, and that nothing of a
-//! session that ended reaches the next. The gate's own rules are in `quit_gate/tests.rs`,
-//! and what ends Dekto's alert in `prompt/quit_alert/tests.rs`.
+//! session that ended reaches the next. What the sender of a quit Apple Event hears is in
+//! `sender_tests.rs`, the gate's own rules are in `quit_gate/tests.rs`, and what ends Dekto's
+//! alert in `prompt/quit_alert/tests.rs`.
+
+mod sender_tests;
 
 use super::alert::WINDOW_CLOSED;
 use super::file_dialog::{Results, dialog, on_main, open_dialog, taken};
@@ -11,6 +14,7 @@ use super::session_support::{Stage, WaitingQuit, first_batch};
 use super::status_items::declare;
 use super::windows::{second_window, windows};
 use super::*;
+use crate::application::quit_routes::{SystemQuits, answer_at_app_quit, receive_system_quit};
 use crate::headless::{MainWindowCall, StatusRow};
 use crate::quit_gate::{
     QUIT_DELIVERY, QUIT_REFUSAL_WINDOW, QUIT_REFUSALS, QUIT_REFUSALS_TOTAL, QUIT_REPEAT,
@@ -18,6 +22,8 @@ use crate::quit_gate::{
 use crate::status_item::recorded::Recorded;
 use dekto_core::{HostApiError, QuitRequestId, StatusItem, StatusMenuItem, StatusRole};
 use std::time::Duration;
+
+use sender_tests::Senders;
 
 const NOT_RESPONDING: &str = "“Notes” is not responding.";
 const NOT_FINISHED: &str = "“Notes” has not finished closing.";
@@ -60,7 +66,9 @@ impl Route {
 struct Scene {
     stage: Stage,
     status: Rc<Recorded>,
-    system: async_channel::Sender<()>,
+    system: SystemQuits,
+    /// Who sent the quit Apple Events.
+    senders: Senders,
 }
 
 impl Scene {
@@ -84,11 +92,14 @@ impl Scene {
             .cx
             .cx
             .update(|cx| crate::status_item::install(|_| platform, main, cx));
-        let (system, requests) = async_channel::bounded(1);
         let quits = stage.process.quits.clone();
+        let (system, requests) = SystemQuits::new(quits.clone());
+        let exit = stage.process.exit.clone();
         stage.cx.cx.update(|cx| {
-            crate::application::quit_routes::receive_system_quit(cx, requests, quits, ());
+            answer_at_app_quit(cx, &exit);
+            receive_system_quit(cx, requests, quits, ());
         });
+        let senders = Senders::new(&stage.shared.log);
         let mut ops = first_batch().ops;
         ops.push(declare(vec![StatusItem {
             icon: None,
@@ -104,6 +115,7 @@ impl Scene {
             stage,
             status,
             system,
+            senders,
         };
         scene.forget();
         scene
@@ -126,9 +138,7 @@ impl Scene {
                     cx.global::<crate::status_item::StatusBar>().offer(tag.0);
                 });
             }
-            Route::System => {
-                let _ = self.system.try_send(());
-            }
+            Route::System => self.senders.send_to(&self.system),
             Route::CloseButton => {
                 if self.stage.cx.simulate_close() {
                     // As the platform does then.
@@ -361,12 +371,12 @@ fn with_a_handler_every_route_asks_and_the_answer_decides() -> TestResult {
     Ok(())
 }
 
-/// A quit that is not the person's: what it is called, and how it starts.
-type OtherQuit = (&'static str, fn(&mut Scene));
+/// Something that happens to a scene: what it is called, and how it starts.
+type Happening = (&'static str, fn(&mut Scene));
 
 #[test]
 fn a_quit_the_person_did_not_ask_for_asks_nobody() -> TestResult {
-    let ends: [OtherQuit; 4] = [
+    let ends: [Happening; 4] = [
         ("the runner's quit", |scene| scene.stage.handle().quit()),
         ("dekto dev's quit", |scene| scene.stage.replacer.quit()),
         ("the main window is gone", |scene| {
@@ -996,8 +1006,10 @@ fn whatever_the_app_does_a_person_who_keeps_asking_gets_out() -> TestResult {
                         scene.stage.handle().set_quit_requests(true);
                         scene.stage.shared.waiting_quit.set(None);
                         assert_eq!(scene.log(), [""; 0], "{case}");
+                        scene.senders.assert_nobody_waits(&case);
                     } else {
                         assert_eq!(misbehaviour, Misbehaviour::TogglesTheHandler, "{case}");
+                        scene.senders.assert_nobody_waits(&case);
                         scene = Scene::handled()?;
                     }
                 }

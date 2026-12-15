@@ -6,9 +6,9 @@ pub(crate) mod environment;
 pub(crate) mod quit_routes;
 
 pub(crate) use accessibility_request::{accessibility_action, accessibility_request};
-#[cfg(target_os = "macos")]
-pub(crate) use quit_routes::install_system_quit;
 pub(crate) use quit_routes::{Exit, close_on_window_exit, install_shutdown, receive_quit};
+#[cfg(target_os = "macos")]
+pub(crate) use quit_routes::{SystemQuits, install_system_quit};
 
 use crate::{
     Callbacks, Handle, Options, RunError,

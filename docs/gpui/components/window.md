@@ -10,7 +10,7 @@ declared in; native alerts are AppKit sheets on the main window ([alert](alert.m
 file panels AppKit sheets on the window that draws their request's root
 ([file dialog](file-dialog.md)), and neither opens a surface. Modules:
 `dekto_gpui::application` (`Surface`), `application::quit_routes` (`Exit`,
-`receive_system_quit`), `quit_driver`, `quit_gate` and `quit_lane`
+`receive_system_quit`), `quit_driver`, `quit_gate`, `quit_lane` and `quit_replies`
 ([asking before a quit](#asking-before-a-quit)), `main_window`, `session_core`
 (`SessionCore`: the tree and the session's services, one GPUI entity that every window of
 the session reads), `commit` (the commit path: `Surface::apply` and the window declaration and layer motion helpers),
@@ -250,37 +250,79 @@ AppKit's own handler checks the attached sheet before it calls `terminate:`: on 
 terminates at once. Dekto therefore replaces the handler; why a delegate method cannot
 help is in the [QUIT-1 decision](../../decisions/QUIT-1.md).
 
-`quit_event::install` registers a `DektoQuitEventHandler` (an `NSObject` subclass whose
-one ivar is an `async_channel::Sender<()>`). `quit_event.rs` is one of the five
+`quit_event::install` registers a `DektoQuitEventHandler`, a main-thread-only `NSObject`
+subclass whose one ivar is the route its events take (`quit_routes::SystemQuits`).
+`quit_event.rs` is one of the five
 `dekto-gpui` modules allowed `unsafe_code` (the others are `non_blinking.rs`, the caret
 blink setting lookup, `file_dialog/macos.rs`, which creates open and save panels,
 `notifications/center.rs`, the notification centre adapter, and `status_item/native.rs`,
 whose status menu target is a defined class set with `setTarget:` and `setAction:`), and
 each of its `unsafe` sites carries a `// SAFETY:` proof.
-`setEventHandler:…` and `removeEventHandlerForEventClass:…` are sent with `msg_send!`,
+`setEventHandler:…`, `removeEventHandlerForEventClass:…`, `descriptorType` and
+`setParamDescriptor:…` are sent with `msg_send!`,
 because objc2-foundation 0.3.2 gates their typed bindings behind
-`objc2-core-services`, which the workspace does not lock; objc2 checks their `UInt32`
+`objc2-core-services`, which the workspace does not lock; objc2 checks their
 encodings in debug builds. A `quit_event::Hook` owns the handler, and its `Drop`
 removes the registration before it releases the handler.
 
-The handler only posts `()` with `try_send` on a one-slot channel and returns, and the
-event gets an empty (success) reply, so a logout is never cancelled and waits for the
-process to exit. `quit_routes::receive_system_quit`, a foreground task, takes each
-request and puts it to the quit driver (`QuitDriver::request`) outside the AppKit callback
-with no app borrow held. With a handler mounted, a logout therefore waits for the app's
-answer or a click on Dekto's alert, though its event was already answered. Once such a
+The handler never waits: it posts `()` with `try_send` on a one-slot channel and returns.
+When the app may be asked first it also suspends the event, whose sender then
+[waits for the decision](#what-the-sender-hears). `quit_routes::receive_system_quit`, a
+foreground task, takes each
+request and puts it to the quit driver (`QuitDriver::system_request`) outside the AppKit
+callback with no app borrow held. Once such a
 request quit, later ones are ignored: `App::quit` sends `terminate:` directly
 (`crates/gpui_macos/src/platform.rs:578-595`) and posts no quit event, so the exit
 never re-enters the handler; a second event while a request is pending finds the slot
-full, and one after the app quit is received and ignored. The task owns the hook for
+full and goes along with that request, and one after the app quit is received and ignored.
+The task owns the hook for
 the app's life, so a later event still meets a live handler. It is installed in the run
 callback (`quit_routes::install_system_quit`), which GPUI calls from
 `applicationDidFinishLaunching:` after AppKit registered its own handler, so Dekto's
 replaces it (the upgrade risk is in the QUIT-1 decision). The route never waits on JS and
 never touches the command channel, and the `on_app_quit` teardown interrupts JS as for
 menu Quit, so a hung JS thread does not delay the exit.
-`quit_event::tests` sends real quit events to its own process: the Apple Event Manager
-dispatches those directly on the calling thread.
+
+#### What the sender hears
+
+A log out asks every app to quit and is expected to stop when one answers -128 (not
+measured), so the reply has to say what the person decided ([QUIT-2](../../decisions/QUIT-2.md)).
+
+| When the event arrives                                           | Its sender hears                                                      |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------- |
+| No handler and no open question, no running session, or quitting | Success, as the handler returns; the event is never suspended         |
+| Otherwise, and the app quits, by any route                       | Success, before the quit                                              |
+| Otherwise, and the app stays open                                | `userCanceledErr` (-128), AppKit's own code, once no question is open |
+| While `MAX_WAITING` (32) senders wait already                    | Success, as the handler returns                                       |
+
+"Stays open" covers the app's `false`, Cancel in Dekto's alert, a session that is replaced,
+stops or fails with the question open, and an event that only repeats a press the app has
+refused. An event that arrives while a question is open, also one the menu asked, hears how
+that question ends, and so does one whose question Dekto's alert took over.
+
+- `quit_event::Suspended` is one suspended event. Its `Drop` is the only code that resumes
+  one, so each is resumed exactly once, and one that is dropped undecided says -128.
+- `quit_replies::QuitReplies`, owned by `Exit`, holds them all. `Exit::quit` answers every one
+  first, so every quit of Dekto's does; `quit_routes::answer_at_app_quit` does it for a quit that AppKit
+  starts without `Exit`, before the shutdown hook, which may end the process.
+- `QuitDriver::decide`, through which every press, answer, timer and alert outcome reaches the
+  gate while a question is open, answers -128 as soon as none is and the app does not quit.
+  Resetting the gate answers it too.
+- A request not yet put to the gate is kept apart (`arrived`), so the end of the question
+  before it does not answer it.
+- Everything here belongs to the main thread. An event the app sends to itself from another
+  thread only posts its request, and its sender hears success at once.
+
+The reply leaves inside `resumeWithSuspensionID:`, also when the process exits right after it
+(measured with a second process as the sender). A handler that goes or comes between the event and its
+request, one main-thread task later, can make the two differ: a sender told success may see
+the app ask, as every sender did before.
+
+`tests/platform_quit_event.rs` sends real quit events between two processes; the receiver is
+`dekto-gpui-platform-quit-event`, an app with no window, because AppKit hands other processes'
+events over on the main thread only. An event a process sends to itself is dispatched
+directly, and suspending it ends that send at once with -1712, so no test inside one process
+can see a late reply. `quit_driver/sender_tests.rs` checks every ending with stand-in senders.
 
 ### Asking before a quit
 
@@ -301,7 +343,8 @@ question and the answer between the engine and the driver.
 | A replaced session                                                                                                          | No: nothing quits                                                                       |
 | A session that stopped or failed                                                                                            | No: there is no JS to ask                                                               |
 
-With no handler and nothing open, a request quits inside the call that made it, and the
+With no handler and nothing open, a request quits inside the call that made it (the Apple
+Event's: inside the task that takes it), and the
 close button's answer lets AppKit close the window. Otherwise the driver refuses the close
 and has the gate decide in a main-thread task of its own, with the time of the press: the
 close button and the menu ask from inside an update of the window, which the next steps

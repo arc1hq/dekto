@@ -171,10 +171,15 @@ impl QuitGate {
         self.handler_mounted = mounted;
     }
 
+    /// Whether no question is open, the app's or Dekto's.
+    pub(crate) fn nothing_open(&self) -> bool {
+        matches!(self.phase, Phase::Idle)
+    }
+
     /// Whether the next request has nobody to ask and finds nothing open, so that
     /// [`Self::request`] quits or is a repeat, and takes nothing back.
     pub(crate) fn asks_nobody(&self) -> bool {
-        matches!(self.phase, Phase::Idle) && !self.handler_mounted
+        self.nothing_open() && !self.handler_mounted
     }
 
     /// The person asked to quit. `withdraw` takes the named request back from JS; it is
