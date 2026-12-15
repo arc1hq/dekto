@@ -10,6 +10,7 @@
   // so that a name it lacks is not looked up on Object.prototype.
   const {
     define,
+    attempt,
     setPrototype,
     apply,
     microtask,
@@ -68,6 +69,25 @@
       value: PromiseType,
       configurable: true,
     });
+
+  // `upon` for a promise of this file's that the bundle may hold too: it keeps no
+  // `constructor` of its own, and one the bundle froze is awaited as it is.
+  const watch = (promise, fulfilled, rejected) => {
+    const added = attempt(promise, "constructor", {
+      __proto__: null,
+      value: PromiseType,
+      configurable: true,
+    });
+    void upon(promise, fulfilled, rejected);
+    if (added) delete promise.constructor;
+  };
+  // A deferred whose promise counts as handled: an app that never looks at it must not see
+  // an unhandled rejection.
+  const handledDeferred = () => {
+    const result = deferred();
+    watch(result.promise, nothing, nothing);
+    return result;
+  };
 
   // First in, first out, in constant time however long it is.
   class Queue {
@@ -138,13 +158,17 @@
     endReads(reader, (request) => request.error(reason));
   };
 
-  // Asks the source for more while a read waits or the queue is below its mark. One call
-  // at a time: what is wanted during one is asked for after it.
-  const pullIfNeeded = (controller) => {
-    if (!canEnqueue(controller) || !controller.started) return;
+  // Whether a read waits or the queue is below its mark.
+  const wantsChunk = (controller) => {
+    if (!canEnqueue(controller) || !controller.started) return false;
     const reader = controller.stream.reader;
     const waiting = reader !== undefined && reader.requests.length > 0;
-    if (!waiting && !(desiredSize(controller) > 0)) return;
+    return waiting || desiredSize(controller) > 0;
+  };
+  // Asks the source for more while it is wanted. One call at a time: what is wanted during
+  // one is asked for after it.
+  const pullIfNeeded = (controller) => {
+    if (!wantsChunk(controller)) return;
     if (controller.pulling) {
       controller.pullAgain = true;
       return;
@@ -225,14 +249,6 @@
     if (cancel !== undefined) await cancel(reason);
   };
 
-  // A reader's `closed`, marked as handled: an app that never looks at it must not see an
-  // unhandled rejection.
-  const closedPromise = () => {
-    const closed = deferred();
-    void upon(own(closed.promise), nothing, nothing);
-    delete closed.promise.constructor;
-    return closed;
-  };
   const acquire = (stream) => {
     if (stream.reader !== undefined)
       throw new TypeErrorType("The stream is locked to a reader");
@@ -240,7 +256,7 @@
       __proto__: null,
       stream,
       requests: new Queue(),
-      closed: closedPromise(),
+      closed: handledDeferred(),
     };
     stream.reader = reader;
     if (stream.state === "closed") reader.closed.resolve(undefined);
@@ -250,7 +266,7 @@
   const released = () => new TypeErrorType("The reader has been released");
   const release = (reader) => {
     const stream = reader.stream;
-    if (stream.state !== "readable") reader.closed = closedPromise();
+    if (stream.state !== "readable") reader.closed = handledDeferred();
     reader.closed.reject(released());
     stream.reader = undefined;
     reader.stream = undefined;
@@ -296,9 +312,9 @@
     );
   };
   let recordOf;
-  const create = (source, highWaterMark) => {
+  const create = (source, highWaterMark, size) => {
     const stream = new ReadableStream(internal);
-    setUp(recordOf(stream), source, highWaterMark, undefined);
+    setUp(recordOf(stream), source, highWaterMark, size);
     return stream;
   };
 
@@ -452,6 +468,36 @@
     if (value !== undefined && typeof value !== "function")
       throw new TypeErrorType(`${name} must be a function`);
     return value;
+  };
+
+  // A queuing strategy's members in the order Web IDL reads them; `highWaterMark` is
+  // undefined when it has none. What is wrong with the number is found later, by `markOf`.
+  const queuingOf = (strategy) => {
+    const given = dictionary(strategy, "The strategy"),
+      mark = given.highWaterMark;
+    const highWaterMark = mark === undefined ? undefined : +mark;
+    const size = callback(given.size, "size");
+    return {
+      __proto__: null,
+      highWaterMark,
+      // Called without the strategy as `this`.
+      size: size && ((chunk) => size(chunk)),
+    };
+  };
+  const markOf = (queuing, fallback) => {
+    const mark = queuing.highWaterMark ?? fallback;
+    if (!(mark >= 0))
+      throw new RangeErrorType("highWaterMark must be a number of at least 0");
+    return mark;
+  };
+
+  // `to` and `through`, once the file with WritableStream has loaded (transforms.js). Until
+  // then no WritableStream exists, so there is nothing that a stream could be piped to.
+  let piping;
+  const pipes = () => {
+    if (piping === undefined)
+      throw new TypeErrorType("The destination must be a WritableStream");
+    return piping;
   };
 
   class ReadableStreamDefaultController {
@@ -611,10 +657,7 @@
       if (underlyingSource === internal) return;
       if (underlyingSource !== undefined && !isObject(underlyingSource))
         throw new TypeErrorType("The underlying source must be an object");
-      const queuing = dictionary(strategy, "The strategy"),
-        mark = queuing.highWaterMark;
-      const highWaterMark = mark === undefined ? 1 : +mark;
-      const size = callback(queuing.size, "size");
+      const queuing = queuingOf(strategy);
       const source = dictionary(underlyingSource);
       const cancel = callback(source.cancel, "cancel"),
         pull = callback(source.pull, "pull"),
@@ -623,10 +666,6 @@
       if (type !== undefined)
         throw new TypeErrorType(
           `An underlying source of type "${type}" is not supported`,
-        );
-      if (!(highWaterMark >= 0))
-        throw new RangeErrorType(
-          "highWaterMark must be a number of at least 0",
         );
       setUp(
         this.#record,
@@ -638,9 +677,8 @@
             pull && ((controller) => apply(pull, source, [controller.face])),
           cancel: cancel && ((reason) => apply(cancel, source, [reason])),
         },
-        highWaterMark,
-        // Called without the strategy as `this`.
-        size && ((chunk) => size(chunk)),
+        markOf(queuing, 1),
+        queuing.size,
       );
     }
     static from(asyncIterable) {
@@ -662,6 +700,12 @@
         throw new TypeErrorType(`A reader of mode "${mode}" is not supported`);
       return new ReadableStreamDefaultReader(this);
     }
+    pipeThrough(transform, options = undefined) {
+      return pipes().through(this.#record, transform, options);
+    }
+    pipeTo(destination, options = undefined) {
+      return promised(() => pipes().to(this.#record, destination, options));
+    }
     tee() {
       return tee(this.#record);
     }
@@ -682,12 +726,45 @@
     configurable: true,
   });
 
-  const types = {
+  const globals = {
     __proto__: null,
     ReadableStream,
     ReadableStreamDefaultReader,
     ReadableStreamDefaultController,
   };
-  for (const name in types) tagged(types[name], name);
-  return types;
+  for (const name in globals) tagged(globals[name], name);
+  // What transforms.js builds on.
+  const internals = {
+    __proto__: null,
+    nothing,
+    isObject,
+    deferred,
+    promised,
+    upon,
+    own,
+    watch,
+    handledDeferred,
+    Queue,
+    dictionary,
+    callback,
+    queuingOf,
+    markOf,
+    tagged,
+    create,
+    recordOf,
+    desiredSize,
+    canEnqueue,
+    wantsChunk,
+    enqueue,
+    closeController,
+    errorStream,
+    cancelStream,
+    acquire,
+    release,
+    readInto,
+    pipeWith: (pipe) => {
+      piping = pipe;
+    },
+  };
+  return { __proto__: null, globals, internals };
 };

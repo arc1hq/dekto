@@ -3,7 +3,8 @@
 //!
 //! `load.js` defines the accessors that stand in for those globals and holds the built-ins
 //! the files may use. It runs before the bundle, as `web.js` does. Each file is one function
-//! that takes those built-ins and returns the globals it defines by name.
+//! that takes those built-ins, and what the file it builds on gives it, and returns the
+//! globals it defines by name.
 
 use rquickjs::{Ctx, Function, context::EvalOptions};
 
@@ -14,7 +15,8 @@ use rquickjs::{Ctx, Function, context::EvalOptions};
 /// own error out of the bundle's read and leaves every global as it was.
 pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     let streams = loader(ctx, "dekto:streams", include_str!("streams.js"))?;
-    evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((streams,))
+    let transforms = loader(ctx, "dekto:transforms", include_str!("transforms.js"))?;
+    evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((streams, transforms))
 }
 
 /// A JS function that compiles `source`, named `name` in stack traces, and returns the

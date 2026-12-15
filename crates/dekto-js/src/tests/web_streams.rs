@@ -6,17 +6,18 @@ use super::web_globals::{GET, global, logged, shapes, tag};
 use super::*;
 use serde_json::{Value as Json, json};
 
-/// `kinds()` lists how each of the three globals is defined now, reading none of them.
-const KINDS: &str = r"
+/// `kinds()` lists how each of the three globals is defined now, reading none of them, and
+/// `kinds(names)` does for others.
+pub(super) const KINDS: &str = r"
     const NAMES = ['ReadableStream', 'ReadableStreamDefaultReader', 'ReadableStreamDefaultController'];
-    const kinds = () => NAMES.map((name) => {
+    const kinds = (names = NAMES) => names.map((name) => {
         const property = Object.getOwnPropertyDescriptor(globalThis, name);
         return property === undefined ? 'absent' : 'value' in property ? 'data' : 'accessor';
     });
 ";
 
 /// What a controller's `enqueue` and `close` throw once the stream takes nothing more.
-const REFUSED: &str = "TypeError: The stream is closed, closing or errored";
+pub(super) const REFUSED: &str = "TypeError: The stream is closed, closing or errored";
 
 /// Runs the async function body `body` after [`KINDS`] and these helpers, and returns what
 /// it logged:
@@ -25,7 +26,7 @@ const REFUSED: &str = "TypeError: The stream is closed, closing or errored";
 /// - `collect(stream)` resolves to the chunks `for await` reads;
 /// - `outcome(promise)` resolves to what it settled with, an error as `"<name>: <message>"`;
 /// - `turns()` resolves once every queued microtask has run.
-fn streamed(body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
+pub(super) fn streamed(body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
     logged(&format!(
         r"{KINDS}
         const source = (hooks, strategy) => {{
@@ -62,7 +63,8 @@ fn the_stream_globals_have_the_standard_shape() -> TestResult {
                 "property": global, "name": "ReadableStream", "length": 0,
                 "tag": tag("ReadableStream"),
                 "members": {
-                    "locked": get, "cancel": 0, "getReader": 0, "tee": 0, "values": 0,
+                    "locked": get, "cancel": 0, "getReader": 0, "pipeThrough": 1, "pipeTo": 1,
+                    "tee": 0, "values": 0,
                 },
                 "statics": {"from": 1}, "enumerable": [],
             },
@@ -229,27 +231,37 @@ fn a_load_that_runs_out_of_stack_throws_and_the_next_read_tries_again() -> TestR
     Ok(())
 }
 
+/// The engine's own count of the heap a session keeps once the bundle `source` has nothing
+/// left to do.
+pub(super) fn heap_after(source: &str) -> i64 {
+    let running = Running::start(options(source));
+    let usage = running.handle.collected_heap().unwrap();
+    let used = usage.recv_timeout(DEADLINE).unwrap().memory_used_size;
+    running.stop();
+    used
+}
+
 #[test]
-fn a_session_that_uses_no_stream_pays_under_5_kb_for_them() {
-    let heap = |source: &str| {
-        let running = Running::start(options(source));
-        let usage = running.handle.collected_heap().unwrap();
-        let used = usage.recv_timeout(DEADLINE).unwrap().memory_used_size;
-        running.stop();
-        used
-    };
-    // Deleting the three accessors lets go of everything the loader keeps.
-    let without = heap(
-        "delete globalThis.ReadableStream; delete globalThis.ReadableStreamDefaultReader;
-         delete globalThis.ReadableStreamDefaultController;",
+fn a_session_that_uses_no_stream_pays_only_for_the_accessors() {
+    // Deleting the twelve accessors lets go of everything the loader keeps.
+    let without = heap_after(
+        "for (const name of ['ReadableStream', 'ReadableStreamDefaultReader',
+            'ReadableStreamDefaultController', 'WritableStream', 'WritableStreamDefaultWriter',
+            'WritableStreamDefaultController', 'TransformStream',
+            'TransformStreamDefaultController', 'TextEncoderStream', 'TextDecoderStream',
+            'CountQueuingStrategy', 'ByteLengthQueuingStrategy']) delete globalThis[name];",
     );
-    let unused = heap("");
-    let loaded = heap("ReadableStream;");
+    let unused = heap_after("");
+    let readable = heap_after("ReadableStream;");
+    let all = heap_after("TransformStream;");
+    // About 520 bytes for each accessor, and 4 KB for the loader with its built-ins.
     assert!(
-        (1..5_000).contains(&(unused - without)),
+        (1..10_000).contains(&(unused - without)),
         "{without} -> {unused}"
     );
-    assert!(loaded - unused > 20_000, "{unused} -> {loaded}");
+    assert!(readable - unused > 20_000, "{unused} -> {readable}");
+    // The readable side loads without the rest.
+    assert!(all - readable > 20_000, "{readable} -> {all}");
 }
 
 #[test]
@@ -840,43 +852,57 @@ fn a_long_queue_is_read_in_order() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn streams_loaded_after_a_bundle_patched_everything_still_work() -> TestResult {
-    let logged = logged(&format!(
-        r"{KINDS}
-        const stringify = JSON.stringify, write = console.log, later = setTimeout;
-        const {{ defineProperty, getOwnPropertyDescriptor }} = Object;
-        const {{ apply, ownKeys }} = Reflect, {{ then }} = Promise.prototype;
-        const PromisePrototype = Promise.prototype, SavedTypeError = TypeError;
-        const asyncIterator = Symbol.asyncIterator;
-        const poison = () => {{ throw 'poisoned'; }};
-        const unloaded = kinds();
-        const owners = [Object, Object.prototype, Function.prototype, Reflect, Array, Array.prototype,
+/// Keeps the built-ins a bundle needs after `poisonAll(owners, members, globals)`, which
+/// makes every configurable property of the language's own objects and of `owners` throw
+/// `'poisoned'` when it is read or called, does the same to `Object.prototype` for each of
+/// `members`, and takes the language's globals and `globals` away.
+///
+/// `Promise.prototype.constructor` is left, because `await` in the bundle needs it;
+/// `poisonConstructor()` poisons it too.
+pub(super) const POISON: &str = r"
+    const stringify = JSON.stringify, write = console.log, later = setTimeout;
+    const { defineProperty, getOwnPropertyDescriptor } = Object;
+    const { apply, ownKeys } = Reflect, { then } = Promise.prototype;
+    const PromisePrototype = Promise.prototype, SavedTypeError = TypeError;
+    const poison = () => { throw 'poisoned'; };
+    const poisonAll = (owners, members, globals) => {
+        owners = [Object, Object.prototype, Function.prototype, Reflect, Array, Array.prototype,
             Promise, Promise.prototype, Symbol, Number, Math, Error, TypeError, RangeError,
-            Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(async () => {{}}),
-            Object.getPrototypeOf(async function* () {{}}), Object.getPrototypeOf(async function* () {{}}).prototype,
-            Object.getPrototypeOf(Object.getPrototypeOf(async function* () {{}}).prototype)];
+            Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(async () => {}),
+            Object.getPrototypeOf(async function* () {}), Object.getPrototypeOf(async function* () {}).prototype,
+            Object.getPrototypeOf(Object.getPrototypeOf(async function* () {}).prototype), ...owners];
+        globals = ['Promise', 'TypeError', 'RangeError', 'Symbol', 'Reflect', 'queueMicrotask',
+            'Array', 'Error', 'Function', ...globals];
+        const { prototype } = Object;
         // Index loops from here: the array iterator is poisoned too.
-        for (let owner = 0; owner < owners.length; owner++) {{
+        for (let owner = 0; owner < owners.length; owner++) {
             const keys = ownKeys(owners[owner]);
-            for (let index = 0; index < keys.length; index++) {{
-                // `await` in this bundle needs it; the second part poisons it.
+            for (let index = 0; index < keys.length; index++) {
                 if (owners[owner] === PromisePrototype && keys[index] === 'constructor') continue;
                 const property = getOwnPropertyDescriptor(owners[owner], keys[index]);
                 if (property.configurable) defineProperty(owners[owner], keys[index], property.get
-                    ? {{ __proto__: null, get: poison, set: poison }} : {{ __proto__: null, value: poison }});
-            }}
-        }}
+                    ? { __proto__: null, get: poison, set: poison } : { __proto__: null, value: poison });
+            }
+        }
         // A name a record or a descriptor lacks must not be found here.
-        const members = ['value', 'get', 'set', 'writable', 'enumerable', 'configurable', 'promise',
-            'resolve', 'reject', 'next', 'reader', 'error', 'size', 'pull', 'cancel', 'start',
-            'mode', 'type', 'highWaterMark', 'preventCancel', 'controller', 'reason', '0', '1'];
         for (let index = 0; index < members.length; index++)
-            defineProperty(Object.prototype, members[index],
-                {{ __proto__: null, get: poison, set: poison, configurable: true }});
-        const globals = ['Promise', 'TypeError', 'RangeError', 'Symbol', 'Reflect',
-            'queueMicrotask', 'Array', 'Error', 'Function'];
+            defineProperty(prototype, members[index],
+                { __proto__: null, get: poison, set: poison, configurable: true });
         for (let index = 0; index < globals.length; index++) globalThis[globals[index]] = undefined;
+    };
+    const poisonConstructor = () =>
+        defineProperty(PromisePrototype, 'constructor', { __proto__: null, value: poison });
+";
+
+#[test]
+fn streams_loaded_after_a_bundle_patched_everything_still_work() -> TestResult {
+    let logged = logged(&format!(
+        r"{KINDS}{POISON}
+        const asyncIterator = Symbol.asyncIterator;
+        const unloaded = kinds();
+        poisonAll([], ['value', 'get', 'set', 'writable', 'enumerable', 'configurable', 'promise',
+            'resolve', 'reject', 'next', 'reader', 'error', 'size', 'pull', 'cancel', 'start',
+            'mode', 'type', 'highWaterMark', 'preventCancel', 'controller', 'reason', '0', '1'], []);
 
         const out = {{ __proto__: null, unloaded, text: '', cancelled: '' }};
         const open = () => {{
@@ -904,7 +930,7 @@ fn streams_loaded_after_a_bundle_patched_everything_still_work() -> TestResult {
             try {{ for await (const chunk of erring.stream); }} catch (error) {{ out.text += error; }}
 
             // An app that patches this breaks its own `await`, but no stream.
-            defineProperty(PromisePrototype, 'constructor', {{ __proto__: null, value: poison }});
+            poisonConstructor();
             const source = open(), branches = source.stream.tee();
             const left = branches[0].getReader(), right = branches[1].values();
             settle(left.read(), (read) => {{ out.text += `|${{read.done ? 'end' : read.value}}`; }});

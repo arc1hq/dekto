@@ -271,8 +271,9 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             for (const key of Reflect.ownKeys(value)) {
                 const name = String(key);
                 if (['parseUrl', 'setUrl', 'formParse', 'formSerialize', 'utf8Encode',
-                    'utf8Decode', 'web', 'streams', 'builtins', 'microtask', 'PromiseType',
-                    'requests'].includes(name)) found.push(`${path}.${name}`);
+                    'utf8Decode', 'web', 'streams', 'transforms', 'builtins', 'internals', 'microtask',
+                    'PromiseType', 'requests', 'writes', 'aborter', 'finished'].includes(name))
+                    found.push(`${path}.${name}`);
                 const property = Object.getOwnPropertyDescriptor(value, key);
                 if ('value' in property) visit(property.value, `${path}.${name}`, depth + 1);
                 visit(property.get, `${path}.${name}[get]`, depth + 1);
@@ -285,13 +286,19 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
         visit(globalThis, 'globalThis', 0);
         let given;
         const stream = new ReadableStream({ start(value) { given = value; } });
+        let writing, transforming;
+        const writable = new WritableStream({ start(value) { writing = value; } });
+        const transform = new TransformStream({ start(value) { transforming = value; } });
         seen.clear();
         visit(globalThis, 'globalThis', 0);
         const samples = { url, params: url.searchParams, iterator: url.searchParams.entries(),
             controller, signal: controller.signal, any: AbortSignal.any([controller.signal]),
             timeout: AbortSignal.timeout(1), event: new Event('x'), encoder: new TextEncoder(),
             decoder: new TextDecoder(), given, reader: stream.getReader(),
-            chunks: new ReadableStream().values(), branches: new ReadableStream().tee() };
+            chunks: new ReadableStream().values(), branches: new ReadableStream().tee(),
+            writable, writing, writer: writable.getWriter(), transform, transforming,
+            encoding: new TextEncoderStream(), decoding: new TextDecoderStream(),
+            counting: new CountQueuingStrategy({ highWaterMark: 1 }) };
         visit(samples, 'samples', 0);
         log(found);
         ",
