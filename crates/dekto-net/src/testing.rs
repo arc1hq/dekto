@@ -9,14 +9,19 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use dekto_core::http::{MAX_REQUEST_BODY_BYTES, MAX_REQUEST_HEADER_BYTES};
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
 
 mod script;
 pub mod socket;
+#[cfg(test)]
+mod tests;
 pub mod tls;
 
 use script::Scripts;
@@ -190,14 +195,17 @@ impl<Record> Records<Record> {
 }
 
 /// The part every loopback test server shares, [`Server`], [`tls::TlsServer`] and
-/// [`socket::SocketServer`]: a listener on `127.0.0.1:<free port>` whose thread hands each accepted connection, one at
-/// a time, to the server's handler, a count of the connections, the records the handler
-/// keeps, and a stop. On drop it shuts the connection being served down on both sides
-/// (ending a stalled reply or a read waiting on the client), wakes the accept loop and
-/// joins the thread.
+/// [`socket::SocketServer`]: a listener on `127.0.0.1:<free port>` whose thread hands each
+/// accepted connection, one at a time, to the server's handler, a count of the connections,
+/// the records the handler keeps, and a stop. On drop it shuts the connection being served
+/// down on both sides (ending a stalled reply or a read waiting on the client), ends the
+/// wait for the next one and joins the thread. The stop opens no connection, so it also
+/// works when the system has no port left for one.
 pub struct Loopback<Record> {
     address: SocketAddr,
     shared: Arc<Shared<Record>>,
+    /// Shutting it down ends the thread's wait for a connection.
+    stop: UnixStream,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -234,7 +242,10 @@ impl<Record: Clone + Send + 'static> Loopback<Record> {
         serve: impl Fn(TcpStream, &Records<Record>) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
+        // A connection can be gone between the poll and the accept, which must not wait then.
+        listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
+        let (stop, stopped) = UnixStream::pair()?;
         let shared = Arc::new(Shared {
             records: Records(Mutex::default()),
             connections: AtomicUsize::new(0),
@@ -243,14 +254,17 @@ impl<Record: Clone + Send + 'static> Loopback<Record> {
         let thread = std::thread::Builder::new().name(name.to_owned()).spawn({
             let shared = Arc::clone(&shared);
             move || {
-                for connection in listener.incoming() {
-                    let Ok(stream) = connection else { break };
+                while let Some(stream) = next_connection(&listener, &stopped) {
+                    // Without a second handle the drop could not end this connection.
+                    let Ok(handle) = stream.try_clone() else {
+                        break;
+                    };
                     {
                         let mut control = shared.control();
                         if control.stopping {
                             break;
                         }
-                        control.serving = stream.try_clone().ok();
+                        control.serving = Some(handle);
                     }
                     shared.connections.fetch_add(1, Ordering::SeqCst);
                     let _ = serve(stream, &shared.records);
@@ -261,6 +275,7 @@ impl<Record: Clone + Send + 'static> Loopback<Record> {
         Ok(Self {
             address,
             shared,
+            stop,
             thread: Some(thread),
         })
     }
@@ -294,11 +309,38 @@ impl<Record> Drop for Loopback<Record> {
                 let _ = serving.shutdown(Shutdown::Both);
             }
         }
-        // Wakes the accept loop so it sees the stop.
-        drop(TcpStream::connect(self.address));
+        // Not a close, which does nothing while a process a test started holds a copy.
+        let _ = self.stop.shutdown(Shutdown::Both);
         if let Some(thread) = self.thread.take() {
             // A server thread that panicked has nothing left to stop.
             let _ = thread.join();
+        }
+    }
+}
+
+/// Waits for the next connection. `None` once the other end of `stopped` is shut down, and
+/// when the listener fails.
+fn next_connection(listener: &TcpListener, stopped: &UnixStream) -> Option<TcpStream> {
+    loop {
+        let mut waits = [
+            PollFd::new(listener, PollFlags::IN),
+            PollFd::new(stopped, PollFlags::IN),
+        ];
+        if poll(&mut waits, None).is_err_and(|error| error != Errno::INTR) {
+            return None;
+        }
+        let [_, stop] = &waits;
+        if !stop.revents().is_empty() {
+            return None;
+        }
+        match listener.accept() {
+            // Some systems hand the listener's mode on to its connections.
+            Ok((stream, _)) if stream.set_nonblocking(false).is_ok() => return Some(stream),
+            Ok(_) => {}
+            Err(error) => match error.kind() {
+                io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionAborted => {}
+                _ => return None,
+            },
         }
     }
 }
