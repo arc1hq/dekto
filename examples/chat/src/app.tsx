@@ -1,6 +1,6 @@
 import {
   Alert,
-  type ScrollViewHandle,
+  type ListHandle,
   SplitView,
   Storage,
   Text,
@@ -54,7 +54,7 @@ export function App(): ReactNode {
   const [persistent] = useState(() => Storage.persistent);
   const replies = useReplies(dispatch);
   const composer = useRef<ViewHandle>(null);
-  const transcript = useRef<ScrollViewHandle>(null);
+  const transcript = useRef<ListHandle>(null);
 
   // What handlers that outlive a render read: an alert's answer, for one, comes after
   // more pieces have arrived.

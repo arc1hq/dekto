@@ -54,7 +54,7 @@ test("what native does by itself is declared: Enter, following the end, selectin
     kinds.get(app.labelled("Message"))?.text_input?.multiline,
   ).toMatchObject({ enter: "submit", max_lines: 8 });
   const transcript = app.labelled("Transcript");
-  expect(kinds.get(transcript)?.view?.stick_to_end).toBe(true);
+  expect(kinds.get(transcript)?.view?.list?.stick_to_end).toBe(true);
   const texts = under(transcript).flatMap((id) => kinds.get(id)?.text ?? []);
   expect(texts.map(({ selectable }) => selectable)).toEqual([true, true]);
   for (const [label, key] of [
@@ -209,7 +209,8 @@ test("a reply goes on in its conversation while another one is on screen", async
   const app = await launch();
   const first = await ask(app, "One");
   const ops = await app.during(() => app.choose("New Chat"));
-  expect(app.texts("Transcript")).toEqual(["Ask something to start."]);
+  expect(app.page().textsUnder(0)).toContain("Ask something to start.");
+  expect(app.has("Transcript")).toBe(false);
   expect(ops).toContainEqual({
     op: "focus",
     id: app.labelled("Message"),
@@ -246,15 +247,28 @@ test("away from the end, Jump to latest appears and goes there", async () => {
   await atEnd(false);
   await app.press("Jump to latest");
   expect(app.realm.batches.at(-1)?.ops).toEqual([
-    {
-      op: "scroll_list",
-      id: app.labelled("Transcript"),
-      end: true,
-      animated: true,
-    },
+    { op: "scroll_list", id: app.labelled("Transcript"), end: true },
   ]);
   await atEnd(true);
   expect(app.has("Jump to latest")).toBe(false);
+});
+
+test("a long conversation mounts its last messages and no other", async () => {
+  const messages = Array.from({ length: 400 }, (_, index) => ({
+    id: `message-${index}`,
+    role: index % 2 === 0 ? "user" : "assistant",
+    text: `Message ${index}`,
+    status: "done",
+    note: "",
+  }));
+  const chat = JSON.stringify({ title: "Long", asked: 1, messages });
+  const app = await launch({ store: new Map([["chat/long", chat]]) });
+  const ops = await app.during(() => app.click("Long"));
+  expect(app.texts("Transcript")).toEqual(
+    messages.slice(-10).map(({ text }) => text),
+  );
+  expect(ops.length).toBeLessThan(150);
+  expectQuiet(app.realm);
 });
 
 test("a new question shows the end of the transcript", async () => {
@@ -333,7 +347,7 @@ test("conversations and settings are there after a restart, and a reply that was
 
   const next = await launch({ store: app.store });
   expect(next.titles()).toEqual(["Two", "Hello"]);
-  expect(next.texts("Transcript")).toEqual(["Ask something to start."]);
+  expect(next.has("Transcript")).toBe(false);
   await next.click("Two");
   expect(next.texts("Transcript")).toEqual(["Two", "Stopped.", "Retry"]);
   await next.choose("New Chat");

@@ -34,7 +34,7 @@ const sheetOf = (colors: typeof light) =>
     sidebar: { flex: 1, backgroundColor: colors.sidebar, padding: 8, gap: 8 },
     chatRow: { height: 32, paddingHorizontal: 8, justifyContent: "center" },
     chatTitle: { fontSize: 13 },
-    transcript: { padding: 20, gap: 16 },
+    message: { paddingHorizontal: 20, paddingVertical: 8 },
     question: {
       alignSelf: "flex-end",
       maxWidth: "80%",
@@ -45,7 +45,12 @@ const sheetOf = (colors: typeof light) =>
     },
     reply: { gap: 6, alignItems: "flex-start" },
     text: { fontSize: 14, lineHeight: 21 },
-    empty: { fontSize: 14, color: colors.secondary, textAlign: "center" },
+    empty: {
+      margin: 20,
+      fontSize: 14,
+      color: colors.secondary,
+      textAlign: "center",
+    },
     note: { fontSize: 12, color: colors.secondary },
     failed: { fontSize: 12, color: colors.failed },
     jump: {

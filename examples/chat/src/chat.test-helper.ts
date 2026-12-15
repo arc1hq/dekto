@@ -374,11 +374,13 @@ export async function launch(options: LaunchOptions = {}) {
     /** Clicks a conversation in the sidebar. */
     async click(title: string) {
       const index = titles().indexOf(title);
+      const node = labelled("Conversations");
       const rows = realm.batches
         .flatMap((batch) => opsOf(batch, "list_rows"))
+        .filter(({ id }) => id === node)
         .at(-1);
       realm.event({
-        node: labelled("Conversations"),
+        node,
         kind: "selection_change",
         priority: "discrete",
         // Above every revision the app's own selections took.

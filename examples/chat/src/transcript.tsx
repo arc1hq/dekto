@@ -1,4 +1,4 @@
-import { Button, ScrollView, type ScrollViewHandle, Text, View } from "dekto";
+import { Button, List, type ListHandle, Text, View } from "dekto";
 import { type ReactNode, type RefObject, useState } from "react";
 import { MessageView } from "./message.js";
 import type { Message } from "./state.js";
@@ -8,7 +8,7 @@ interface TranscriptProps {
   readonly messages: readonly Message[];
   readonly onRetry: () => void;
   /** The app scrolls to a message it sends. */
-  readonly scroll: RefObject<ScrollViewHandle | null>;
+  readonly scroll: RefObject<ListHandle | null>;
 }
 
 /** One conversation. The app gives it a key, so each conversation opens at its end. */
@@ -21,30 +21,34 @@ export function Transcript(props: TranscriptProps): ReactNode {
     last?.status === "failed" || last?.status === "stopped" ? last : undefined;
   return (
     <View style={styles.fill}>
-      <ScrollView
-        ref={scroll}
-        stickToEnd
-        onAtEndChange={setAtEnd}
-        style={styles.fill}
-        contentContainerStyle={styles.transcript}
-        accessibilityLabel="Transcript"
-      >
-        {messages.length === 0 && (
-          <Text style={styles.empty}>Ask something to start.</Text>
-        )}
-        {messages.map((message) => (
-          <MessageView
-            key={message.id}
-            message={message}
-            onRetry={message === retried ? onRetry : undefined}
-          />
-        ))}
-      </ScrollView>
+      {messages.length === 0 ? (
+        <Text style={styles.empty}>Ask something to start.</Text>
+      ) : (
+        <List
+          ref={scroll}
+          windowed
+          stickToEnd
+          onAtEndChange={setAtEnd}
+          style={styles.fill}
+          accessibilityLabel="Transcript"
+          data={messages}
+          keyExtractor={(message) => message.id}
+          estimatedItemExtent={80}
+          renderItem={({ item }) => (
+            <View style={styles.message}>
+              <MessageView
+                message={item}
+                onRetry={item === retried ? onRetry : undefined}
+              />
+            </View>
+          )}
+        />
+      )}
       {!atEnd && (
         <View style={styles.jump}>
           <Button
             title="Jump to latest"
-            onPress={() => scroll.current?.scrollToEnd({ animated: true })}
+            onPress={() => scroll.current?.scrollToEnd()}
           />
         </View>
       )}
