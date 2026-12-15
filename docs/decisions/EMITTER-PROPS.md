@@ -43,6 +43,10 @@ workload. The repetition is cheap to keep correct because a test checks every pr
   that is not a plain patch states its outcome: a request op (controlled values),
   `creationFixed` with the reason, `unremovable` with the reason, or a removed value
   other than `"reset"`.
+- A key the wire takes before any host prop declares it goes in `UNSENT`
+  (`wire-prop-cases.test-helper.ts`) instead: the emitter sends none of them, so they have no
+  case. The unit that emits one takes it out of `UNSENT`, and `tsc` then demands its case. A
+  compound declaration's unsent field is the second type argument of `eachField`.
 - Two outcomes are pinned as they behave today, not as the protocol allows:
   - A Stepper's `date` config is never patched, though the wire accepts
     `{"set": DATE}` on a date Stepper ([protocol](../protocol.md#date-mode)).

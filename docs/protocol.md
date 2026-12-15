@@ -1351,7 +1351,7 @@ the list, a reset of its logical rows declaration and a reset of its selection
 `ChangeSet::retired_channels`; `Handle::retire` drops its pending events on all its
 channels. Views and Texts that declared `layout_change` or `at_end_change` are included
 too, when they are destroyed and when they give up their last interest and own no other
-channel (see [Event delivery](#event-delivery)).
+channel. The whole rule is in [host.md](host.md), under `Handle::retire`.
 A selectable list that only stops or starts being windowed keeps its logical rows and its
 selection, so it is not included: retiring it would also drop its pending
 `selection_change`. JS ignores a pending `list_range` of a list that is no longer windowed.
