@@ -59,9 +59,10 @@ Both crates build their ureq agent with `dekto_net::transport::agent` and classi
 errors with `dekto_net::transport::classify`, so the shared settings cannot drift. The
 roots, whether plain `http://` is refused and the `Accept-Encoding` are required fields of
 its `Settings`, with no default, and each crate has a test that pins what its production
-agent holds. Where the two report a failure differently (a body that breaks off is
-`protocol` for app fetch, `Connect` for updates), `transport::Failure` keeps both and its
-doc lists every difference.
+agent holds. Where the two report a failure differently (a request ureq refuses is
+`invalid_argument` for app fetch, `Protocol` for updates), `transport::Failure` keeps both and
+its doc lists every difference. A connection that ends before the whole body is `connect` in
+both since api-1; app fetch gives it a message of its own (`HttpError::Broken`).
 
 How dekto-net reads a body piece by piece, and which limits a streamed body keeps, is in
 [NET-STREAM](NET-STREAM.md). Every app request is opened at its head, where `fetch` resolves.

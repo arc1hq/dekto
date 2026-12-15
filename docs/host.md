@@ -1475,12 +1475,13 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   one of these three also has an own `cause`, which is not enumerable: an `Error` with the same
   reason as its message and Node's name as its `code`.
 
-  | `code`     | `cause.code`   |
-  | ---------- | -------------- |
-  | `connect`  | `ECONNREFUSED` |
-  | `protocol` | `ECONNRESET`   |
-  | `timeout`  | `ETIMEDOUT`    |
+  | `code`     | `cause.code`                                                                                |
+  | ---------- | ------------------------------------------------------------------------------------------- |
+  | `connect`  | `ECONNREFUSED`, or `ECONNRESET` when the connection broke before the whole body had arrived |
+  | `protocol` | `ECONNRESET`                                                                                |
+  | `timeout`  | `ETIMEDOUT`                                                                                 |
 
+  Native decides the name, so the two kinds of `connect` keep theirs.
   The names are approximate, because one of our codes covers what Node tells apart: `connect` is
   also a name that did not resolve and a server that closed the connection without answering, so
   it does not prove that the server never had the request. `protocol` is also an answer that is

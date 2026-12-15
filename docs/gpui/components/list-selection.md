@@ -47,7 +47,9 @@ or shrinks from the anchor, sharing the pointer's baseline; an unavailable ancho
 a new selection. Cmd+A in multiple mode selects one covering range. Headers, decorations
 and hidden rows are never selected. Home/End and PageUp/PageDown only scroll. Focus inside row
 content keeps these keys, and menu routing and Option-arrow reorder take precedence.
-KeyDown and KeyUp are still delivered, and the snapshot queues after KeyDown. Cursor
+KeyDown and KeyUp are still delivered, and the snapshot queues after KeyDown. Enter
+(numpad Enter too, which GPUI names the same) does nothing natively; the JS `List` handles that
+`key_down` when it has an `onRowAction` and calls it for the cursor's row (api-1). Cursor
 reveal uses the
 [sticky reveal rule](sticky.md#focus-reveal), including for an unmounted cursor; focus
 stays on the list and the next range request covers the placeholder.
