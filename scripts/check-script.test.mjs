@@ -114,7 +114,7 @@ test("vitest waits for the Rust test build, which links the runners its real-run
   expect(vitest?.after).toEqual(["rust:tests"]);
   expect(vitest?.env?.npm_lifecycle_event).toBe("check");
   for (const file of [
-    "../packages/dekto-cli/src/real-runner.test.ts",
+    "../packages/dekto-cli/src/real-runner.test-helper.ts",
     "../packages/dekto-cli/src/package-real.test.ts",
   ]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");

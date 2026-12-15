@@ -41,6 +41,7 @@ test("a development bundle differs from a production one by NODE_ENV and minific
     format: "iife",
     platform: "neutral",
     target: "es2023",
+    supported: { "for-await": false },
     sourcemap: "external",
     minify: true,
     jsx: "automatic",
@@ -257,5 +258,33 @@ test.each(Object.entries(APPS))(
     expect(await same(shipped), "code of the line is left").toBe(true);
     // Without its guard the line does change the bytes, so the comparison can fail.
     expect(await same(unguarded)).toBe(false);
+  },
+);
+
+test.each([
+  ["minimalApp", true],
+  ["counter", true],
+  ["gallery", false],
+] as const)(
+  "writing `for await` out leaves the bundle of %s byte for byte as it was: %s",
+  async (name, unchanged) => {
+    const script = async (options: BuildOptions) => {
+      const { outputFiles = [] } = await build({
+        ...options,
+        ...APPS[name],
+        outfile: "/out/app.js",
+      });
+      return outputFiles.find(({ path }) => path.endsWith(".js"))?.text;
+    };
+    const { supported, ...before } = bundler.bundleOptions({
+      entry: "",
+      outfile: "",
+      write: false,
+    });
+    const loops = await script(before);
+    expect(loops?.includes("for await")).toBe(!unchanged);
+    const shipped = await script({ ...before, supported });
+    expect(shipped === loops).toBe(unchanged);
+    expect(shipped).not.toContain("for await");
   },
 );

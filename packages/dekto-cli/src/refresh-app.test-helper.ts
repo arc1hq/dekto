@@ -100,6 +100,20 @@ export class RefreshApp {
    * logged and drew is dropped.
    */
   static async start(files: AppFiles): Promise<RefreshApp> {
+    const { app, script } = await RefreshApp.#load(files);
+    app.evaluate(script);
+    await app.settle();
+    app.takeLog();
+    app.#takeBatches();
+    return app;
+  }
+
+  /** The script that loads the app whole, for another engine to run. */
+  static async fullScript(files: AppFiles): Promise<string> {
+    return (await RefreshApp.#load(files)).script;
+  }
+
+  static async #load(files: AppFiles) {
     const app = new RefreshApp(realpathSync(temporaryDirectory()));
     // Like every example, a `"type": "module"` package.
     app.write({
@@ -114,13 +128,8 @@ export class RefreshApp {
       );
     const { graph, modules } = await app.#build();
     for (const [key, { hash }] of modules) app.#base.set(key, hash);
-    app.evaluate(
-      `${await refreshRuntime()}${linked(graph, modules, [...modules.keys()])}`,
-    );
-    await app.settle();
-    app.takeLog();
-    app.#takeBatches();
-    return app;
+    const script = `${await refreshRuntime()}${linked(graph, modules, [...modules.keys()])}`;
+    return { app, script };
   }
 
   write(files: AppFiles): void {
@@ -212,7 +221,11 @@ export class RefreshApp {
       graph[key] = {
         hash: module.hash,
         imports: Object.fromEntries(
-          imports.map(({ original, path }) => [original, path]),
+          // No code asks for what has no specifier: `<runtime>`, esbuild's own helpers, which
+          // the compiled module has inside it.
+          imports.flatMap(({ original, path }) =>
+            original === undefined ? [] : [[original, path] as const],
+          ),
         ),
         ...(module.app ? { app: true } : {}),
         ...(module.request === null ? {} : { request: module.request }),

@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
@@ -14,6 +14,7 @@ import type { ScreenSourceLine } from "./error-screen/data.js";
 import { fitExcerpt } from "./error-screen/excerpt-fit.js";
 import { ErrorScreen } from "./error-screen.js";
 import type { MappedError } from "./mapped-error.js";
+import { missing, RUNNER, runScripts } from "./real-runner.test-helper.js";
 import { startRunner } from "./runner-process.js";
 import { screenData } from "./screen-data.js";
 import type { SessionInput } from "./session.js";
@@ -23,18 +24,6 @@ import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 // window. Every wait is for printed text; the test asserts no time.
 
 const ENTRY = "src/index.tsx";
-
-/** What `cargo test` built: `dekto-runner --dev` without its window. */
-const RUNNER = resolve(
-  fileURLToPath(new URL("../../..", import.meta.url)),
-  process.env.CARGO_TARGET_DIR ?? "target",
-  "debug/dekto-runner-headless",
-);
-
-// `pnpm check` runs cargo first, so the runner must be there; a TypeScript run alone may
-// have no Rust build.
-const missing =
-  !existsSync(RUNNER) && process.env.npm_lifecycle_event !== "check";
 
 let cli: InstalledCli;
 
@@ -252,14 +241,13 @@ test("the real engine cuts a source line as Node does, without Intl", async ({
   const cases = [0, 320, 400, 640].flatMap((window) =>
     excerpts.map((lines) => ({ lines, window })),
   );
-  const bundle = join(temporaryDirectory(), "app.1.js");
   const screenSource = fileURLToPath(
     new URL("./error-screen/excerpt-fit.ts", import.meta.url),
   );
   const { outputFiles } = await build({
     ...bundleOptions({
       entry: screenSource,
-      outfile: bundle,
+      outfile: "app.js",
       production: false,
       write: false,
     }),
@@ -275,30 +263,13 @@ setTimeout(() => console.log("end"), 0);`,
     },
     sourcemap: false,
   });
-  writeFileSync(bundle, outputFiles?.[0]?.contents ?? "");
-
-  const texts: string[] = [];
-  const problems: unknown[] = [];
-  const ended = Promise.withResolvers<SessionInput>();
-  const runner = startRunner(RUNNER, ["--dev"], (input) => {
-    if (input.type !== "runner_line") return ended.resolve(input);
-    const line = JSON.parse(input.line);
-    if (line.type === "console") texts.push(line.text);
-    if (line.type === "exception" || line.type === "stopped")
-      problems.push(line);
-    if (line.text === "end" || problems.length > 0)
-      runner.send({ type: "quit" });
-  });
-  onTestFinished(() => runner.kill());
-  runner.send({ type: "load", session: 1, bundle });
-  await ended.promise;
+  const { texts, problems } = await runScripts([outputFiles?.[0]?.text ?? ""]);
   expect(problems).toEqual([]);
   expect(texts).toEqual([
     "undefined",
     ...cases.map(({ lines, window }) =>
       JSON.stringify(fitExcerpt(lines, window)),
     ),
-    "end",
   ]);
   // Some were cut and some were not, so both were compared.
   const whole = cases.map(

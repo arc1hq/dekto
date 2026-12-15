@@ -131,7 +131,7 @@ const FILE_OPTIONS = (() => {
 /** The host loads no second script: `import()` runs a module the build already has. */
 const COMMON_JS = {
   format: "cjs",
-  supported: { "dynamic-import": false },
+  supported: { ...FILE_OPTIONS.supported, "dynamic-import": false },
 } as const;
 
 /** Of a style sheet, which gives no script. The app's bundle has nothing of it either. */

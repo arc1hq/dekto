@@ -190,6 +190,10 @@ export function bundleOptions({
     format: "iife",
     platform: "neutral",
     target: "es2023",
+    // QuickJS-NG closes an iterator whose `next()` failed, which the standard forbids: it calls
+    // `return()`, and a stream's then rejects with nobody to hear it. When the loop's body
+    // throws, it does not wait for `return()`. esbuild writes the loop out, and correctly.
+    supported: { "for-await": false },
     sourcemap: "external",
     minify: production,
     jsx: "automatic",
