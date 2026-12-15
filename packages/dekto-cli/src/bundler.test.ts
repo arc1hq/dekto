@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, type Plugin } from "esbuild";
+import { type BuildOptions, build, type Plugin } from "esbuild";
 import { expect, test } from "vitest";
 import * as script from "../../../scripts/bundle.mjs";
-import { MINIMAL_APP, measure } from "../../dekto/src/bundle.test-helper.js";
+import { MINIMAL_APP } from "../../dekto/src/bundle.test-helper.js";
 import { createRealm } from "../../dekto/src/realm.test-helper.js";
 import * as bundler from "./bundler.js";
 
@@ -188,64 +188,82 @@ function rendererWith(statement: string): string {
   return parts.join(statement);
 }
 
-/** One app's production script; `renderer` replaces the text of renderer.ts. */
-type Script = (renderer?: string) => Promise<Buffer>;
-
-const exampleScript =
-  (name: string): Script =>
-  async (renderer) => {
-    let replaced = renderer === undefined;
-    const options = bundler.bundleOptions({
-      entry: example(name),
-      outfile: `/out/${name}.js`,
-      write: false,
-    });
-    const { outputFiles = [] } = await build({
-      ...options,
-      plugins: [
-        ...options.plugins,
-        {
-          name: "renderer",
-          setup(builder) {
-            if (renderer === undefined) return;
-            builder.onLoad({ filter: /[/\\]renderer\.ts$/ }, ({ path }) => {
-              if (path !== RENDERER) return undefined;
-              replaced = true;
-              return { contents: renderer, loader: "ts" };
-            });
-          },
-        },
-      ],
-    });
-    if (!replaced) throw new Error(`${name} does not load ${RENDERER}`);
-    const script = outputFiles.find(({ path }) => path.endsWith(".js"));
-    if (script === undefined) throw new Error("no bundle");
-    return Buffer.from(script.contents);
-  };
-
-/** The app whose bytes `minimalApp` in bundle-budgets.json bounds. */
-const minimalScript: Script = async (renderer) => {
-  const { code } = await measure(
-    MINIMAL_APP,
-    renderer === undefined ? {} : { stub: { "renderer.ts": renderer } },
-  );
-  return Buffer.from(code);
+/** The entry of each app whose production bytes the line must not change. */
+const APPS: Readonly<Record<string, BuildOptions>> = {
+  // With these options it is the build `minimalApp` in bundle-budgets.json bounds.
+  minimalApp: {
+    entryPoints: [],
+    stdin: {
+      contents: MINIMAL_APP,
+      resolveDir: fileURLToPath(new URL("../../dekto/src", import.meta.url)),
+    },
+    format: "esm",
+  },
+  counter: { entryPoints: [counter] },
+  gallery: { entryPoints: [example("gallery")] },
 };
 
+/**
+ * `app`'s production script with `renderer` as the text of renderer.ts. With `keepNames`
+ * it is minified in every way but the shortening of names.
+ */
+async function productionScript(
+  app: BuildOptions,
+  renderer: string,
+  keepNames: boolean,
+): Promise<Buffer> {
+  let replaced = false;
+  const { plugins, ...options } = bundler.bundleOptions({
+    entry: "",
+    outfile: "/out/app.js",
+    write: false,
+  });
+  const { outputFiles = [] } = await build({
+    ...options,
+    ...app,
+    // `minify` would win over `minifyIdentifiers: false`.
+    ...(keepNames
+      ? { minify: false, minifySyntax: true, minifyWhitespace: true }
+      : {}),
+    plugins: [
+      ...plugins,
+      {
+        name: "renderer",
+        setup(builder) {
+          builder.onLoad({ filter: /[/\\]renderer\.ts$/ }, ({ path }) => {
+            if (path !== RENDERER) return undefined;
+            replaced = true;
+            return { contents: renderer, loader: "ts" };
+          });
+        },
+      },
+    ],
+  });
+  if (!replaced) throw new Error(`the app does not load ${RENDERER}`);
+  const script = outputFiles.find(({ path }) => path.endsWith(".js"));
+  if (script === undefined) throw new Error("no bundle");
+  return Buffer.from(script.contents);
+}
+
 // The map is not compared: it holds the text of renderer.ts itself.
-test.each<[string, Script]>([
-  ["minimalApp", minimalScript],
-  ["counter", exampleScript("counter")],
-  ["gallery", exampleScript("gallery")],
-])(
+test.each(Object.entries(APPS))(
   "the production %s is byte for byte what it is without the injectIntoDevTools line",
-  async (_, script) => {
-    const without = await script(rendererWith(""));
-    expect((await script()).equals(without)).toBe(true);
-    // The same line without its guard does change the bytes, so the comparison can fail.
-    const unguarded = await script(
-      rendererWith("  reconciler.injectIntoDevTools();\n"),
+  async (_, app) => {
+    const shipped = readFileSync(RENDERER, "utf8");
+    const without = rendererWith("");
+    const unguarded = rendererWith("  reconciler.injectIntoDevTools();\n");
+    const same = async (one: string, other: string, keepNames: boolean) =>
+      (await productionScript(app, one, keepNames)).equals(
+        await productionScript(app, other, keepNames),
+      );
+    expect(await same(shipped, without, true), "code of the line is left").toBe(
+      true,
     );
-    expect(unguarded.equals(without)).toBe(false);
+    // Without its guard the line does change the bytes, so the comparison can fail.
+    expect(await same(unguarded, without, true)).toBe(false);
+    expect(
+      await same(shipped, without, false),
+      "no code is left, but esbuild gave other short names: see docs/decisions/HOT-1.md",
+    ).toBe(true);
   },
 );

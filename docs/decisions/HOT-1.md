@@ -71,10 +71,19 @@ module must be forced to CommonJS and import errors are lost, and each save send
 components that are not exported would lose their state, which is all of a one-file app.
 
 **Why a guarded line and not a development-only module.** esbuild folds
-`process.env.NODE_ENV` and drops the statement, so a production bundle is byte for byte what
-it would be without it. Production is what ships over the air, and `minimalApp` prices every
-byte of it. The same care rules out a line in each listener facade: in the prototype that
-changed production bytes, by 3 to 4 bytes of gzip.
+`process.env.NODE_ENV` and drops the statement, so no production bundle holds any code of
+it. Production is what ships over the air, and `minimalApp` prices every byte of it.
+
+The statement can still move the short names of a production bundle. The minimal app and
+all five examples come out byte for byte the same with and without the line. An app that
+also uses `Storage` or `Toolbar` gets some other names: the length is the same, the bundle
+is identical when names are kept, and what the budget tests measure moved by at most 5
+bytes of gzip. The likely reason is that esbuild hands out short names by how often each
+letter occurs in the sources, dropped statements included; then any edit of a source file
+can do the same. That is inferred from the bundles, not read in esbuild. In the prototype a
+line in each listener facade changed production bytes by 3 to 4 bytes of gzip, which may be
+the same effect; nobody looked. The registry wraps the facades from outside either way, so
+`packages/dekto` has one line for all of this.
 
 **Why the hook's name is a parameter.** A bundle that assigned a real
 `__REACT_DEVTOOLS_GLOBAL_HOOK__` would show it to React, the scheduler and app code as well.
@@ -87,11 +96,13 @@ scheduled an update; the prototype's load times showed no difference beyond nois
 
 ## What the code must keep doing
 
-- The production bundles of the minimal app, counter and gallery are byte for byte what they
-  would be without the `injectIntoDevTools` line. `packages/dekto-cli/src/bundler.test.ts`
-  builds each with and without it, and once with the call unguarded to show that the
-  comparison can fail. It compares scripts, not source maps: a map holds the text of
-  `renderer.ts`.
+- No code of the `injectIntoDevTools` line is in a production bundle.
+  `packages/dekto-cli/src/bundler.test.ts` builds the minimal app, counter and gallery with
+  and without the line, minified but with names kept, and compares the bytes; a build with
+  the call unguarded shows that the comparison can fail. It then compares the bundles as they
+  ship. Only that last check can fail without a leak, when an unrelated edit makes the line
+  tip the short names; the failure says so. Report it then, and do not drop the check in
+  passing. Source maps are not compared: a map holds the text of `renderer.ts`.
 - The named hook exists before the reconciler's module runs. The reconciler reads it as it
   loads, so a member of a missing global throws there.
 - Only the reconciler's file reads it. The same test file runs a refresh through a named hook,
