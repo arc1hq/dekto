@@ -15,7 +15,9 @@ and the op goes at the end of that commit's one batch.
 - **Refs.** `ref` on a host component, and on each control that has one focusable element,
   gives a stable `ViewHandle`: `focus()`, `blur()`, `isFocused()`. The reconciler's
   `getPublicInstance` makes it on first use and keeps it in a `WeakMap`, so an element
-  without a ref costs nothing. A ScrollView's ref gives `scrollTo` and `scrollToEnd`. A
+  without a ref costs nothing. A SegmentedControl's ref gives one handle for all its
+  segments, made in JS: `focus()` goes to the focused segment, else to the one Tab enters
+  on. A ScrollView's ref gives `scrollTo` and `scrollToEnd`. A
   handle kept after unmount does nothing.
 - **Path to native.** A call queues an op and forces a React commit, which carries it in
   its one batch after everything else. `setState` then `focus()` in one handler is one
