@@ -1093,7 +1093,7 @@ A runtime spawned with `dekto_js::Options::refresh` evaluates further scripts in
 of its running bundle, so a development command can change the code of an app that keeps its
 state. The option is false in every production run and cannot change after the spawn. No
 `__dekto` member reaches it, so a bundle can neither ask for a refresh nor tell whether its
-runtime takes them. `dekto-runner` does not set it yet, with `--dev` or without.
+runtime takes them. `dekto-runner` sets it with `--dev` only.
 
 - **Posting.** `dekto_js::Handle::refreshes` gives the runtime's `Refreshes`. Any thread
   calls `post(Refresh { number, name, source })`, which never waits for JS. One script

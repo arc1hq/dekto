@@ -9,9 +9,9 @@ mod output;
 mod report;
 
 use crate::{
-    Config, DevArguments, Error, Host, Outcome, StorageLocation, app_name, host,
+    Config, DevArguments, Error, Host, Outcome, StorageLocation, app_name,
     modules::{ModuleVersions, Registered, STOP_WAIT},
-    sessions::exit_process,
+    sessions::{exit_process, refreshable_host},
     storage::{AppStorage, STORAGE_STOP_WAIT},
 };
 use input::{Request, Requests};
@@ -160,7 +160,7 @@ impl Process {
             line_protocol: LINE_PROTOCOL,
             versions: Versions::of(modules),
         });
-        let (loader, host) = host(Config {
+        let (loader, host) = refreshable_host(Config {
             window,
             development: true,
             observer: Arc::new(report::Reports::new(lines.clone())),
@@ -186,12 +186,16 @@ impl Process {
         let loading = lines.clone();
         let served = loads.clone();
         thread("dekto-load", move || {
-            served.serve(&loading, |load| {
-                let requested = loader.load(load);
-                asked();
-                // The superseded session, if any, is the CLI's to forget.
-                requested.map(|_| ())
-            });
+            served.serve(
+                &loading,
+                |load| {
+                    let requested = loader.load(load);
+                    asked();
+                    // The superseded session, if any, is the CLI's to forget.
+                    requested.map(|_| ())
+                },
+                |refresh| loader.serve_refresh(refresh),
+            );
         })?;
         let refusing = lines.clone();
         thread("dekto-input", move || {

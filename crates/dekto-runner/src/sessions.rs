@@ -10,6 +10,7 @@ use crate::{
     notifications::{self, AppNotifications},
     observer::{JoinError, Observation, Observer, Report, SessionNumber},
     read_bundle,
+    refresh::{Asked, Refresh, RefreshTarget},
     session::{Retired, Scope, Script, Session, Settings},
     storage::AppStorage,
     timings::Timings,
@@ -54,13 +55,20 @@ pub enum LoadError {
 /// Asks, from any thread, for sessions and for the end of the app. Clones share one
 /// request slot.
 #[derive(Clone)]
-pub struct Loader(Replacer<Bundle>);
+pub struct Loader {
+    sessions: Replacer<Bundle>,
+    refreshes: RefreshTarget,
+}
 
 impl Loader {
-    /// A loader and the main thread's end of it.
-    pub(crate) fn pair() -> (Self, Replacements<Bundle>) {
-        let (replacer, requests) = dekto_gpui::replacements();
-        (Self(replacer), requests)
+    /// A loader whose refreshes go to `refreshes`, and the main thread's end of it.
+    pub(crate) fn pair(refreshes: RefreshTarget) -> (Self, Replacements<Bundle>) {
+        let (sessions, requests) = dekto_gpui::replacements();
+        let loader = Self {
+            sessions,
+            refreshes,
+        };
+        (loader, requests)
     }
 
     /// Reads the bundle on this thread, at most [`crate::MAX_BUNDLE_BYTES`] of it, and
@@ -77,16 +85,33 @@ impl Loader {
 
     /// Asks for the session of a bundle already read, as [`Loader::load`] does.
     pub(crate) fn request(&self, bundle: Bundle) -> Result<Option<SessionNumber>, LoadError> {
-        match self.0.request(bundle) {
+        match self.sessions.request(bundle) {
             Ok(superseded) => Ok(superseded.map(|bundle| bundle.session)),
             Err(ReplaceClosed(_)) => Err(LoadError::Closed),
         }
     }
 
+    /// Evaluates a script in the running session, which keeps its state. Reads it on this
+    /// thread, at most [`crate::MAX_BUNDLE_BYTES`] of it, and gives it to the session's JS
+    /// without waiting for JS or the main thread. One script waits at most for the one
+    /// before it: a newer one takes its place.
+    ///
+    /// Ends in one [`Observation::Refresh`], whatever happens. Only a `--dev` process takes
+    /// refreshes; every other refuses each without reading its script, as does a session
+    /// that has failed or does not have the window.
+    pub fn refresh(&self, refresh: Refresh) {
+        self.serve_refresh(self.refreshes.ask(refresh));
+    }
+
+    /// [`Loader::refresh`] for one asked for earlier.
+    pub(crate) fn serve_refresh(&self, asked: Asked) {
+        self.refreshes.serve(asked);
+    }
+
     /// Closes the window and ends the app, whatever session runs or is requested.
     /// Never waits.
     pub fn quit(&self) {
-        self.0.quit();
+        self.sessions.quit();
     }
 }
 
@@ -196,7 +221,8 @@ fn scanned_fonts(roots: &dekto_assets::Roots) -> FontSet {
 }
 
 impl Script {
-    fn read(bundle: &Path) -> Result<Self, Error> {
+    /// Reads `bundle` by the rules of [`read_bundle`], named as its path is given.
+    pub(crate) fn read(bundle: &Path) -> Result<Self, Error> {
         Ok(Self {
             source: read_bundle(bundle)?,
             name: bundle.to_string_lossy().into_owned(),
@@ -218,13 +244,31 @@ pub struct Config {
 pub struct Host {
     config: Config,
     requests: Replacements<Bundle>,
+    refreshes: RefreshTarget,
 }
 
-/// A loader and the host that serves it.
+/// A loader and the host that serves it, whose sessions take no refresh scripts.
 #[must_use]
 pub fn host(config: Config) -> (Loader, Host) {
-    let (loader, requests) = Loader::pair();
-    (loader, Host { config, requests })
+    let refreshes = RefreshTarget::off(config.observer.clone());
+    hosting(config, refreshes)
+}
+
+/// [`host`] for `--dev`, whose sessions take refresh scripts. The one place outside tests
+/// that turns them on (HOT-1).
+pub(crate) fn refreshable_host(config: Config) -> (Loader, Host) {
+    let refreshes = RefreshTarget::on(config.observer.clone());
+    hosting(config, refreshes)
+}
+
+fn hosting(config: Config, refreshes: RefreshTarget) -> (Loader, Host) {
+    let (loader, requests) = Loader::pair(refreshes.clone());
+    let host = Host {
+        config,
+        requests,
+        refreshes,
+    };
+    (loader, host)
 }
 
 impl Host {
@@ -244,11 +288,14 @@ impl Host {
 
     /// What the app's sessions are started with.
     pub(crate) fn settings(&self) -> Settings {
-        Settings::of(
-            self.config.observer.clone(),
-            self.config.development,
-            Scope::Replaceable,
-        )
+        Settings {
+            refreshes: self.refreshes.clone(),
+            ..Settings::of(
+                self.config.observer.clone(),
+                self.config.development,
+                Scope::Replaceable,
+            )
+        }
     }
 
     /// The app, started with `settings`.
@@ -258,8 +305,10 @@ impl Host {
 }
 
 impl Settings {
+    /// Settings whose sessions take no refresh scripts.
     pub(crate) fn of(observer: Arc<dyn Observer>, development: bool, scope: Scope) -> Self {
         Self {
+            refreshes: RefreshTarget::off(observer.clone()),
             observer,
             spawn: Rc::new(dekto_js::spawn),
             limits: crate::args::limits(development),
@@ -462,21 +511,23 @@ impl Sessions {
         }
     }
 
-    /// Sends the native modules' events and the clicks on the app's notifications to the
-    /// session that has the window while its JS runs, and refuses them as no session
-    /// otherwise: before the first session, after its engine failed to start, and once the
-    /// app has quit. The one place either target changes, called once a session has taken
-    /// over the window and started, and once the running one has ended. A session the
-    /// window refused never took it over, so the session that kept the window keeps them;
-    /// a session that stopped keeps the targets until it is replaced, and its closed
-    /// queues refuse them as no session.
+    /// Sends the native modules' events, the clicks on the app's notifications and the
+    /// refreshes to the session that has the window while its JS runs, and refuses them as
+    /// no session otherwise: before the first session, after its engine failed to start, and
+    /// once the app has quit. The one place any of these targets changes, called once a
+    /// session has taken over the window and started, and once the running one has ended. A
+    /// session the window refused never took it over, so the session that kept the window
+    /// keeps them; a session that stopped keeps the targets until it is replaced: its closed
+    /// queues refuse events and clicks as no session, and its failure refuses refreshes.
     fn route_events(&self) {
-        let (events, responses) = self.current.as_ref().map_or((None, None), |session| {
-            let session = session.borrow();
-            (session.module_events(), session.notification_responses())
-        });
+        let session = self.current.as_ref().map(|session| session.borrow());
+        let session = session.as_deref();
+        let events = session.and_then(Session::module_events);
+        let responses = session.and_then(Session::notification_responses);
+        let refreshes = session.and_then(Session::refreshes);
         self.settings.modules.route(events);
         self.settings.notifications.route(responses);
+        self.settings.refreshes.route(refreshes);
     }
 
     /// Ends the running session, waiting for its JS thread and for no replaced one's:

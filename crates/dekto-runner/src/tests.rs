@@ -535,6 +535,9 @@ mod native_modules;
 #[cfg(unix)]
 mod packaged;
 
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod refresh;
+
 mod reports;
 
 mod sessions;

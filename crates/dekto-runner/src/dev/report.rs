@@ -98,6 +98,8 @@ impl Observer for Reports {
             #[cfg(any(target_vendor = "apple", target_os = "linux"))]
             Observation::Update(_) => {}
             Observation::Session { session, report } => self.session(session, report),
+            // No line asks for a refresh yet, so none has ended.
+            Observation::Refresh { .. } => {}
             Observation::Refused { session, error } => self
                 .lines
                 .keep(Message::load_failed(session.get(), error.to_string())),

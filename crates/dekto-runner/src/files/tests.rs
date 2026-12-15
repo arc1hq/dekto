@@ -70,7 +70,7 @@ fn save_target(grants: &SharedGrants, path: &Path) -> FileHandle {
 
 /// Makes a FIFO at `path`, which would block a plain open for reading while no writer
 /// has it open.
-fn make_fifo(path: &Path) {
+pub(crate) fn make_fifo(path: &Path) {
     let status = std::process::Command::new("mkfifo")
         .arg(path)
         .status()

@@ -33,6 +33,7 @@ use crate::{
     args::{HomeError, StoreLocation, UpdateSettings, UpdateSource},
     modules::ModuleVersions,
     notice::HeldNotice,
+    refresh::RefreshTarget,
     sessions::{Bundle, Replaceable},
 };
 use dekto_assets::fonts::FontSet;
@@ -815,7 +816,7 @@ fn judged(
     let (signals, received) = mpsc::channel();
     let judging = observer.clone();
     let judge_clock = clock.clone();
-    let (loader, requests) = Loader::pair();
+    let (loader, requests) = Loader::pair(RefreshTarget::off(observer.clone()));
     let notice = HeldNotice::new();
     let fallback = Fallback {
         loader,
@@ -1155,6 +1156,7 @@ impl Watching {
             }
             Observation::Refused { .. }
             | Observation::Window
+            | Observation::Refresh { .. }
             | Observation::Failed(_)
             | Observation::Update(_) => return None,
         };

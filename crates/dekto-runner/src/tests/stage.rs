@@ -2,12 +2,14 @@
 //! the headless renderer. The test is the main thread; JS threads run beside it.
 use super::ImageTestDirectory;
 use crate::{
-    Load, LoadError, Loader, Observation, Observer, Outcome, Report, SessionNumber,
+    Config, Load, LoadError, Loader, Observation, Observer, Outcome, RefreshEnd, Report,
+    SessionNumber,
     modules::Running,
     net::AppNet,
     observer::console_level,
+    refresh::RefreshTarget,
     session::{Scope, Settings, Spawn},
-    sessions::{Bundle, Sessions, Wiring},
+    sessions::{Bundle, Sessions, Wiring, refreshable_host},
     storage::AppStorage,
     updates::{Ending, Launched},
 };
@@ -71,6 +73,14 @@ impl Observer for Recorder {
                 session: Some(session.get()),
                 what: format!("refused: {error}"),
             },
+            Observation::Refresh {
+                session,
+                number,
+                end,
+            } => Seen {
+                session: Some(session.get()),
+                what: format!("refresh {}: {}", number.get(), ended(&end)),
+            },
             Observation::Failed(error) => Seen {
                 session: None,
                 what: format!("failed: {error}"),
@@ -102,6 +112,18 @@ fn describe(report: &Report) -> String {
         Report::Stopped(stop) => format!("stopped: {stop}"),
         Report::Warning(text) => format!("warning: {text}"),
         Report::JoinFailed(error) => format!("join failed: {error}"),
+    }
+}
+
+fn ended(end: &RefreshEnd) -> String {
+    match end {
+        RefreshEnd::Done { result: None } => "done".into(),
+        RefreshEnd::Done { result: Some(text) } => format!("done {text}"),
+        RefreshEnd::Superseded => "superseded".into(),
+        RefreshEnd::Refused(refusal) => format!("refused: {refusal}"),
+        RefreshEnd::Failed => "failed".into(),
+        RefreshEnd::Replaced => "replaced".into(),
+        RefreshEnd::Stopped => "stopped".into(),
     }
 }
 
@@ -328,7 +350,12 @@ impl Stage {
             },
             ..dekto_gpui::Options::default()
         };
-        let mut settings = Settings::of(recorder.clone(), true, Scope::Replaceable);
+        let (loader, host) = refreshable_host(Config {
+            window,
+            development: true,
+            observer: recorder.clone(),
+        });
+        let mut settings = host.settings();
         settings.spawn =
             Rc::new(move |options, output| spawning.spawn(options, output, nudge.clone()));
         settings.limits = limits;
@@ -341,13 +368,10 @@ impl Stage {
         if let Some(storage) = storage {
             settings.storage = storage;
         }
-        let (loader, requests) = Loader::pair();
         let exits = Rc::new(RefCell::new(Vec::new()));
         let exited = exits.clone();
-        let wiring = Wiring::empty(
+        let wiring = host.wiring(
             settings,
-            window,
-            requests,
             Box::new(move |outcome| exited.borrow_mut().push(outcome)),
         );
         let Wiring {
@@ -665,6 +689,23 @@ impl Single {
     ) -> Result<Self, Box<dyn Error>> {
         let mut settings = Settings::of(launched.observer, false, Scope::Single);
         settings.modules = modules;
+        Self::wired(
+            settings,
+            launched.bundle,
+            None,
+            Some(launched.ending),
+            launched.replaceable,
+        )
+    }
+
+    /// [`Self::launched`] with its refreshes going to `refreshes`, as no launch with update
+    /// settings has them: every one of those refuses them.
+    pub(super) fn launched_refreshing(
+        launched: Launched,
+        refreshes: RefreshTarget,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut settings = Settings::of(launched.observer, false, Scope::Single);
+        settings.refreshes = refreshes;
         Self::wired(
             settings,
             launched.bundle,

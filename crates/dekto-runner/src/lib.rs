@@ -11,6 +11,7 @@ mod observer;
 // Reading launch settings without following a symlink uses dekto-fs, which is unix only.
 #[cfg(unix)]
 mod packaged;
+mod refresh;
 mod session;
 mod sessions;
 mod stack;
@@ -36,6 +37,7 @@ pub use packaged::{
     AppNameError, JsonType, LAUNCH_SETTINGS_FORMAT, LaunchError, LaunchField, LaunchObject,
     LaunchSettings, MAX_APP_NAME_BYTES, MAX_LAUNCH_SETTINGS_BYTES, Packaged, app_name_rule,
 };
+pub use refresh::{Refresh, RefreshEnd, RefreshNumber, RefreshRefusal};
 use session::{Scope, Settings};
 use sessions::{Bundle, Wiring, exit_process};
 pub use sessions::{Config, Host, Load, LoadError, Loader, host};

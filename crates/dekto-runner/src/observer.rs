@@ -1,4 +1,5 @@
 //! What a process's app sessions report, and the observer that prints it as text.
+use crate::{RefreshEnd, RefreshNumber};
 use dekto_core::ApplyError;
 use dekto_gpui::RunError;
 use dekto_js::{ConsoleLevel, StopReason};
@@ -27,8 +28,9 @@ impl SessionNumber {
 
 /// Receives what a process and its app sessions report.
 ///
-/// It is called on the main thread and on JS threads. Every call must return promptly
-/// and wait for neither: starting another session waits for a call in progress on the
+/// It is called on the main thread, on JS threads and, for how a refresh ended, on the
+/// threads that ask for refreshes and loads. Every call must return promptly and wait for
+/// none of them: starting another session waits for a call in progress on the
 /// thread of the session it replaces. A session's reports are complete before the
 /// [`Report::Started`] of the session that replaces it, except for
 /// [`Report::JoinFailed`].
@@ -55,6 +57,17 @@ pub enum Observation {
         session: SessionNumber,
         /// Why.
         error: RunError,
+    },
+    /// How a refresh that was asked for ended: reported once for each, unless the process
+    /// exits first. A refresh that was refused or superseded can be reported after another
+    /// session has started; the other ends come before that.
+    Refresh {
+        /// The session the refresh was for.
+        session: SessionNumber,
+        /// The refresh.
+        number: RefreshNumber,
+        /// How it ended.
+        end: RefreshEnd,
     },
     /// The process's own run failed, or the last session's window ended with an error.
     Failed(RunError),
@@ -181,7 +194,8 @@ impl Line {
     /// The line for `observation`; `None` for what only a load's requester asks about.
     pub(crate) fn of(observation: &Observation) -> Option<Self> {
         let report = match observation {
-            Observation::Window => return None,
+            // Only `--dev` takes refreshes, and it reports lines instead.
+            Observation::Window | Observation::Refresh { .. } => return None,
             Observation::Session { report, .. } => report,
             Observation::Refused { error, .. } | Observation::Failed(error) => {
                 return Some(Self::Error(format!("[fatal] {error}")));

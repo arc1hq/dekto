@@ -194,6 +194,19 @@ fn engines_get_the_development_heap() -> TestResult {
 }
 
 #[test]
+fn engines_take_refresh_scripts() -> TestResult {
+    let process = Process::start(
+        std::io::empty(),
+        std::io::sink(),
+        dekto_gpui::Options::default(),
+        ModuleVersions::default(),
+        || {},
+    )?;
+    assert!(process.host.settings().refreshes.is_on());
+    Ok(())
+}
+
+#[test]
 fn every_orderly_end_says_bye_once_and_last() -> TestResult {
     let ends: [fn(&mut Dev); 3] = [
         |dev| dev.send(r#"{"type":"quit"}"#),

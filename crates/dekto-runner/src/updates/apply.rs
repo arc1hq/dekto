@@ -13,9 +13,9 @@
 //! the apply thread.
 use super::{
     Arc, Bundle, Check, Clock, Ending, Fallback, Floor, HeldNotice, Judge, Judged, Launched,
-    Loader, NonZeroU64, Observation, Observer, Outcome, RejectReason, Replaceable, Running,
-    SessionNumber, Signal, Status, Store, Unapplied, Update, UpdateCheck, UpdateSource, Verdict,
-    Watched, Watching, checked, judge, mpsc, read, record,
+    Loader, NonZeroU64, Observation, Observer, Outcome, RefreshTarget, RejectReason, Replaceable,
+    Running, SessionNumber, Signal, Status, Store, Unapplied, Update, UpdateCheck, UpdateSource,
+    Verdict, Watched, Watching, checked, judge, mpsc, read, record,
 };
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
@@ -59,7 +59,7 @@ impl Appliable {
             clock,
         } = self;
         let watching = Watching::new(observer.clone());
-        let (loader, requests) = Loader::pair();
+        let (loader, requests) = Loader::pair(RefreshTarget::off(observer.clone()));
         let applier = Arc::new(Applier {
             phase: Mutex::new(Phase::Starting),
             requested: AtomicBool::new(false),

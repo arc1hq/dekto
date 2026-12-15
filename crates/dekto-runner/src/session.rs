@@ -8,6 +8,7 @@ use crate::{
     notice::HeldNotice,
     notifications::AppNotifications,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
+    refresh::{RefreshEnd, RefreshTarget, SessionRefreshes, Unanswered},
     storage::AppStorage,
     timings::Timings,
 };
@@ -59,6 +60,8 @@ pub(crate) struct Settings {
     /// Where clicks on the app's notifications go, whichever session posted them, and
     /// whether the process said notifications are unavailable here.
     pub(crate) notifications: Arc<AppNotifications>,
+    /// Where refresh scripts go, and whether the engines take any.
+    pub(crate) refreshes: RefreshTarget,
     /// The window's `reveal_picked_paths` grant, which a session's listings follow as its
     /// picks do. The wiring copies it from the window's options.
     pub(crate) reveal_picked_paths: bool,
@@ -95,6 +98,8 @@ pub(crate) struct Session {
     limits: dekto_js::Limits,
     modules: dekto_js::NativeModules,
     storage: dekto_storage::Storage,
+    /// Whether the engine takes refresh scripts.
+    refresh: bool,
     /// Closed in the turn that ends or replaces the session, whether or not its JS thread
     /// ever ends.
     http: SessionHttp,
@@ -128,6 +133,7 @@ impl Session {
                 development: settings.development,
                 announces: settings.scope == Scope::Single,
                 held: None,
+                refreshes: Arc::default(),
                 notifications: settings.notifications.clone(),
             },
             overflow: Overflow::default(),
@@ -135,6 +141,7 @@ impl Session {
             limits: settings.limits.clone(),
             modules: settings.modules.native(),
             storage: settings.storage.handle(),
+            refresh: settings.refreshes.is_on(),
             http: settings.net.session(),
             files: files.clone(),
             file_calls: settings.files.session(files, settings.reveal_picked_paths),
@@ -186,7 +193,7 @@ impl Session {
             http: self.http.native(),
             files: self.file_calls.native(),
             storage: self.storage.clone(),
-            refresh: false,
+            refresh: self.refresh,
         };
         self.start(options, renderer);
     }
@@ -310,6 +317,7 @@ impl Session {
     pub(crate) fn apply_error(&mut self, error: dekto_core::ApplyError) {
         self.outputs.failed.store(true, Ordering::Release);
         self.stopped(Stop::Rejected(error.clone()));
+        self.outputs.refreshes.end_all(|| RefreshEnd::Stopped);
         self.refresh_failure();
         if let Phase::Failed(live) = &self.phase {
             // Here, not when JS takes the stop in: its JS may never return to do so.
@@ -347,6 +355,24 @@ impl Session {
         }
     }
 
+    /// Where refresh scripts reach this session while it has the window; `None` once it has
+    /// ended, or when its engine never started. A failed session is named too, so that it
+    /// refuses a refresh for the failure.
+    pub(crate) fn refreshes(&self) -> Option<SessionRefreshes> {
+        match &self.phase {
+            Phase::Running(live) | Phase::Failed(live) => Some(SessionRefreshes {
+                number: self.outputs.reporter.session,
+                engine: live.runtime.refreshes(),
+                unanswered: self.outputs.refreshes.clone(),
+                failed: self.outputs.failed.clone(),
+                stopping: self.outputs.stopping.clone(),
+            }),
+            Phase::Starting | Phase::NotStarted(_) | Phase::ShuttingDown | Phase::Finished(_) => {
+                None
+            }
+        }
+    }
+
     /// Makes the JS thread's reports wait while another session is tried in the window:
     /// the replacement closes this one's transport before it retires it, and what that
     /// makes JS report is noise. `resume` ends it if the other session was refused.
@@ -366,6 +392,8 @@ impl Session {
     pub(crate) fn retire(&mut self) -> Option<Retired> {
         self.outputs.stopping.store(true, Ordering::Release);
         self.outputs.reporter.silence();
+        // After the silence, so no answer of its JS thread is reported once this returns.
+        self.outputs.refreshes.end_all(|| RefreshEnd::Replaced);
         match std::mem::replace(&mut self.phase, Phase::ShuttingDown) {
             Phase::Running(live) | Phase::Failed(live) => {
                 // The window closed its transport first, so an engine that waited for
@@ -425,6 +453,7 @@ impl Session {
             Phase::NotStarted(renderer) => renderer.close_submissions(),
             Phase::Starting | Phase::ShuttingDown | Phase::Finished(_) => {}
         }
+        outputs.refreshes.end_all(|| RefreshEnd::Stopped);
         let outcome = if outputs.failed.load(Ordering::Acquire) {
             Outcome::Failed
         } else {
@@ -471,6 +500,8 @@ pub(crate) struct Outputs {
     announces: bool,
     /// Where the notice waits while another session may still replace this one.
     held: Option<Arc<HeldNotice>>,
+    /// The refreshes the session has not answered.
+    pub(crate) refreshes: Arc<Unanswered>,
     /// The process's notifications, which note each call's answer.
     notifications: Arc<AppNotifications>,
 }
@@ -512,6 +543,7 @@ impl Outputs {
                     rejection,
                 });
                 if !rejection {
+                    self.end_refreshes(|| RefreshEnd::Failed);
                     self.announce(handle);
                 }
             }
@@ -521,6 +553,7 @@ impl Outputs {
                     reason,
                     development: self.development,
                 }));
+                self.end_refreshes(|| RefreshEnd::Stopped);
                 self.announce(handle);
             }
             Output::Ready => {
@@ -584,9 +617,18 @@ impl Outputs {
                     handle.set_color_scheme(scheme);
                 }
             }
-            // No session of the runner sets `Options::refresh`, so none evaluates one.
-            Output::Refreshed { .. } | Output::Acknowledged(_) | Output::Stopped(_) => {}
+            Output::Refreshed { number, result } => {
+                self.reporter
+                    .admit(|| self.refreshes.answered(number, result));
+            }
+            Output::Acknowledged(_) | Output::Stopped(_) => {}
         }
+    }
+
+    /// Ends the unanswered refreshes as `end`, on the JS thread, behind the report that says
+    /// why. A session silenced by then is being replaced, which ends them instead.
+    fn end_refreshes(&self, end: fn() -> RefreshEnd) {
+        self.reporter.admit(|| self.refreshes.end_all(end));
     }
 
     /// Fails the session. Its engine may go on: its commits and alerts are discarded and
@@ -710,6 +752,12 @@ impl Reporter {
 
     /// Reports from the JS thread.
     pub(crate) fn report(&self, report: Report) {
+        self.admit(|| self.deliver(report));
+    }
+
+    /// Runs `deliver`, which calls the observer, on the JS thread as one report of the
+    /// session: it waits while the session is paused and is dropped once it is silenced.
+    fn admit(&self, deliver: impl FnOnce()) {
         let gate = lock(&self.gate);
         let gate = self
             .opened
@@ -718,7 +766,7 @@ impl Reporter {
         if *gate == Gate::Open {
             let _delivering = lock(&self.delivering);
             drop(gate);
-            self.deliver(report);
+            deliver();
         }
     }
 
