@@ -42,6 +42,7 @@ records explain why it is that way.
 | [PWD-1](PWD-1.md)                       | A password field is a TextInput that native masks, and no `Debug` shows text  |
 | [HOT-1](HOT-1.md)                       | Fast Refresh runs changed modules again in the running engine, in dev only    |
 | [CTL-1](CTL-1.md)                       | Focus and scroll requests ride the commit's batch; native does the rest       |
+| [HUE-1](HUE-1.md)                       | Controls, colours and alerts look and act as a Mac's do by default            |
 | [WEB-SOCKET](WEB-SOCKET.md)             | Dekto has its own WebSocket client: pure codec and handshake, no new package  |
 
 ## Stage IDs cited in code
@@ -122,6 +123,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | FONTS-1       | [ADR FONTS-1](FONTS-1.md)                                                                                                                                                                                       |
 | GALLERY-HEAP  | [host](../host.md)                                                                                                                                                                                              |
 | HOT-1         | [ADR HOT-1](HOT-1.md)                                                                                                                                                                                           |
+| HUE-1         | [ADR HUE-1](HUE-1.md), [alert](../gpui/components/alert.md)                                                                                                                                                     |
 | JSP-1         | [disclosure-group](../gpui/components/disclosure-group.md), [search-field](../gpui/components/search-field.md)                                                                                                  |
 | LAYER-ORDER   | [window](../gpui/components/window.md)                                                                                                                                                                          |
 | LC-12         | [ADR LIST-WINDOW](LIST-WINDOW.md), [list](../gpui/components/list.md)                                                                                                                                           |

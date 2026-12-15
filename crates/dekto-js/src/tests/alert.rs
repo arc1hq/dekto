@@ -35,9 +35,25 @@ fn decoder_matrix_is_recoverable_and_never_submits_partially() -> TestResult {
           {{...request(),buttons:[{{text:"\udfff"}}]}},
           {{...request(),buttons:[{{text:"a\0"}}]}},
           {{...request(),buttons:[{{text:"x".repeat(257)}}]}},
-          {{...request(),buttons:[{{text:"OK",style:"destructive"}}]}},
+          {{...request(),buttons:[{{text:"OK",style:"unknown"}}]}},
+          {{...request(),buttons:[{{text:"OK",style:undefined}}]}},
           {{...request(),buttons:[{{text:"A",style:"cancel"}},{{text:"B",style:"cancel"}}]}},
           {{...request(),buttons:[{{text:"A",isPreferred:true}}]}},
+          {{...request(),preferred:undefined}},
+          {{...request(),preferred:null}},
+          {{...request(),preferred:"0"}},
+          {{...request(),preferred:[0]}},
+          {{...request(),preferred:true}},
+          {{...request(),preferred:-1}},
+          {{...request(),preferred:0.5}},
+          {{...request(),preferred:NaN}},
+          {{...request(),preferred:1}},
+          {{...request(),preferred:2**53-1}},
+          {{...request(),preferred:2**64}},
+          {{...request(),preferred:Infinity}},
+          {{...request(),buttons:[{{text:"A",style:"cancel"}}],preferred:0}},
+          {{...request(),buttons:[{{text:"A"}},{{text:"B",style:"destructive"}}],preferred:1}},
+          {{...request(),get preferred(){{throw new Error("getter");}}}},
           {{...request(),level:"fatal"}},
           Object.defineProperty(request(),"unknown",{{value:0}}),
           {{...request(),[Symbol("unknown")]:0}},
@@ -63,7 +79,7 @@ fn decoder_matrix_is_recoverable_and_never_submits_partially() -> TestResult {
     let logs = console_text(&outputs);
     assert_eq!(
         logs.iter().filter(|text| **text == "invalid").count(),
-        26,
+        42,
         "{logs:?}"
     );
     assert!(logs.contains(&"proxy 1 0"), "{logs:?}");
@@ -399,30 +415,57 @@ fn submission_failure_rejects_with_stable_code() -> TestResult {
 }
 
 #[test]
-fn destructive_style_explains_native_limit_and_host_member_is_immutable() -> TestResult {
-    let outputs = evaluate_options(alert_options(&format!(
+fn the_alert_host_member_is_immutable() -> TestResult {
+    let outputs = evaluate_options(alert_options(
         r#"
-      __dekto.acknowledge({{version:__dekto.startup.version}});
+      __dekto.acknowledge({version:__dekto.startup.version});
       const property = Object.getOwnPropertyDescriptor(__dekto,"alert");
       console.log(property.writable,property.configurable);
-      try {{__dekto.alert({{...{REQUEST},buttons:[{{text:"Delete",style:"destructive"}}]}});}}
-      catch(error) {{console.log(error.message);}}
-      __dekto.alert({REQUEST});
-    "#
-    ))?)?;
-    let logs = console_text(&outputs);
-    assert!(logs.contains(&"false false"));
-    assert!(
-        logs.iter()
-            .any(|text| text.contains("destructive") && text.contains("unavailable"))
-    );
-    assert_eq!(
-        outputs
+    "#,
+    )?)?;
+    assert_eq!(console_text(&outputs), ["false false"]);
+    Ok(())
+}
+
+#[test]
+fn a_request_carries_its_destructive_and_its_preferred_button() -> TestResult {
+    use dekto_core::AlertButtonStyle::{Cancel, Default, Destructive, Preferred};
+    for (declared, expected) in [
+        (
+            r#"buttons:[{text:"A",style:"cancel"},{text:"B",style:"destructive"}]"#,
+            vec![Cancel, Destructive],
+        ),
+        // Any number of buttons may destroy something.
+        (
+            r#"buttons:[{text:"A",style:"destructive"},{text:"B",style:"destructive"},{text:"C"}],preferred:2"#,
+            vec![Destructive, Destructive, Preferred],
+        ),
+        (
+            r#"buttons:[{text:"A"},{text:"B",style:"default"},{text:"C",style:"cancel"}],preferred:0"#,
+            vec![Preferred, Default, Cancel],
+        ),
+        (
+            r#"buttons:[{text:"A"},{text:"B",style:"default"},{text:"C",style:"cancel"}],preferred:1"#,
+            vec![Default, Preferred, Cancel],
+        ),
+    ] {
+        let outputs = evaluate_options(alert_options(&format!(
+            r#"
+            __dekto.acknowledge({{version:__dekto.startup.version}});
+            __dekto.alert({{root:0,title:"Title",level:"info",{declared}}});
+            "#
+        ))?)?;
+        let styles: Vec<_> = outputs
             .iter()
-            .filter(|output| matches!(output, Output::AlertRequest(_)))
-            .count(),
-        1
-    );
+            .filter_map(|output| match output {
+                Output::AlertRequest(request) => Some(&request.buttons),
+                _ => None,
+            })
+            .flatten()
+            .map(|button| button.style)
+            .collect();
+        assert_eq!(styles, expected, "{declared}: {:?}", console_text(&outputs));
+    }
     Ok(())
 }
 
@@ -499,19 +542,23 @@ fn public_facade_completes_through_real_quickjs_and_discrete_react_commit() -> T
       }
       render(React.createElement(App));
       function runAlert() {
-        for (const attempt of [
-          () => Alert.show(''),
-          () => Alert.alert('Invalid', undefined, [{text:'Delete',style:'destructive'}]),
-          () => Alert.show('Invalid', undefined, [{text:'A',style:'cancel'},{text:'B',style:'cancel'}]),
-          () => Alert.show('Invalid', undefined, [{text:'line\nfeed'}]),
+        for (const refused of [
+          [''],
+          ['Invalid', undefined, [{text:'Delete',style:'unknown'}]],
+          ['Invalid', undefined, [{text:'A',style:'cancel'},{text:'B',style:'cancel'}]],
+          ['Invalid', undefined, [{text:'line\nfeed'}]],
         ]) {
-          let rejected = false;
-          try { attempt(); } catch (error) { rejected = error instanceof TypeError; }
-          if (!rejected) throw new Error('facade failed synchronous native validation');
+          let thrown = false;
+          try { Alert.alert(...refused); } catch (error) { thrown = error instanceof TypeError; }
+          if (!thrown) throw new Error('alert must throw what native refuses');
+          Alert.show(...refused).then(
+            () => console.log('BAD resolved'),
+            error => console.log('rejected', error instanceof TypeError));
         }
         Alert.show('Facade', undefined, [{text:'Next', onPress() {
           update('after');
           Alert.alert('Next alert');
+          Alert.show('Busy').catch(error => console.log(error.message));
           console.log('callback');
         }}]).then(result => console.log('resolved',result.kind,result.index));
         console.log('submitted');
@@ -551,7 +598,16 @@ fn public_facade_completes_through_real_quickjs_and_discrete_react_commit() -> T
     assert_eq!(requests, 2);
     assert_eq!(
         console_text(&outputs),
-        ["submitted", "callback", "resolved button 0"]
+        [
+            "submitted",
+            "rejected true",
+            "rejected true",
+            "rejected true",
+            "rejected true",
+            "callback",
+            "alert is Busy until JS consumes its completion",
+            "resolved button 0"
+        ]
     );
     let batches = batches(&outputs);
     assert_eq!(

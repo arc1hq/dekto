@@ -6,7 +6,8 @@
 //! `AppKit` objects live on the main thread, and libtest runs every test on another, so
 //! `dekto-gpui-platform-status-menu` does the checks as its own `main` and this test reads
 //! its lines. Nothing is put in the menu bar. The same process checks the buttons, keys
-//! and first focus of Dekto's "Quit Anyway" alert, built but never shown (QUIT-2).
+//! and first focus of Dekto's "Quit Anyway" alert (QUIT-2) and of an app's alerts with a
+//! destructive or a preferred button (HUE-1), built but never shown.
 // Marks every item as test code for clippy; integration tests always build with cfg(test).
 #![cfg(test)]
 #![cfg(target_os = "macos")]
@@ -14,7 +15,7 @@
 use std::process::Command;
 
 /// Every check the process makes; a process that skipped one fails here.
-const CHECKS: [&str; 17] = [
+const CHECKS: [&str; 26] = [
     "the menu has the model's rows",
     "every menu leaves enabling to the declaration",
     "choosing each enabled row offers its tag once",
@@ -32,6 +33,15 @@ const CHECKS: [&str; 17] = [
     "an unknown symbol is reported and a known one is not",
     "the keyboard focus of the quit alert starts on Cancel",
     "Escape is the quit alert's only key and belongs to Cancel",
+    "Delete, Cancel: Return deletes, Escape and Space cancel",
+    "destructive Delete, Cancel: no Return, Escape and Space cancel",
+    "Cancel, Delete: no Return, Escape cancels, Space deletes",
+    "Cancel, destructive Delete: no Return, Escape and Space cancel",
+    "Cancel, preferred Delete: Return and Space delete, Escape cancels",
+    "Keep, preferred Save: Return moves from the first button",
+    "Save, destructive Don't Save, Cancel: the title keeps Command-D",
+    "Save, preferred Don't Save: Return alone, not Command-Return",
+    "destructive Delete alone: no key answers it",
 ];
 
 #[test]

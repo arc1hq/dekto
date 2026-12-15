@@ -67,10 +67,12 @@ or token exhaustion. Ordinary alert decode errors restore availability and keep 
 session running; OOM and uncatchable interrupts retain the heap-exhaustion policy.
 Alert calls emit no batch and never change the tree revision.
 
-The exact request is `{ root, title, message?, buttons, level }`.
+The exact request is `{ root, title, message?, buttons, level, preferred? }`.
 `level` is `"info" | "warning" | "critical"`; `buttons` has 1–3 exact
-`{ text, style? }` objects, with style defaulting to `"default"` or explicitly
-`"cancel"` (at most one). Destructive styling is rejected with an explanation.
+`{ text, style? }` objects, with style `"default"` (what an absent one is), `"cancel"`
+(at most one) or `"destructive"`. `preferred`, when present, is the zero-based index of
+the button Return answers; one past the last button, or of a cancel or destructive
+button, is refused ([HUE-1](decisions/HUE-1.md)).
 Unknown keys, symbols, nonenumerable unknown keys, arrays as objects, and present
 undefined optional values are rejected. Title is at most 4096 UTF-8 bytes, message
 16384, each nonempty label 256; combined strings are at most 21248 bytes, bounded
@@ -102,11 +104,13 @@ intercept, swallow or replace them. One `[[Set]]` remains: rquickjs 0.14 assigns
 while creating the Error, so an inherited `message` setter still runs once. `message` is
 redefined afterwards, and if that setter throws, the Promise rejects with the thrown
 value instead of staying pending.
-The runner presents each accepted request as a native window-modal sheet through
-GPUI's `Window::prompt`; commits and alerts share one ordered command queue, so an
-alert never overtakes an earlier commit (`docs/gpui/components/alert.md`, "Ordering"). A JS alert submitted during the native About sheet waits for About to close; closing the window or quitting instead dismisses that waiting alert as `window_closed`.
+The runner presents each accepted request as a native window-modal sheet, through
+GPUI's `Window::prompt` or, with a destructive or preferred button on macOS, as Dekto's own
+`NSAlert` (`docs/gpui/components/alert.md`, "Keys and the first focus"); commits and alerts
+share one ordered command queue, so an alert never overtakes an earlier commit (`docs/gpui/components/alert.md`, "Ordering"). A JS alert submitted during the native About sheet waits for About to close; closing the window or quitting instead dismisses that waiting alert as `window_closed`.
 The public facade is
-`Alert.alert` / `Alert.show` (`docs/gpui/components/alert.md`, "JS API").
+`Alert.alert`, which throws what the member throws, and `Alert.show`, which rejects with it
+(`docs/gpui/components/alert.md`, "JS API").
 
 ### Clipboard, Linking and environment (protocol v31)
 

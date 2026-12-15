@@ -45,13 +45,20 @@ wire_enum! {
     }
 }
 
-/// Supported native button styles.
+/// What a button is for, and so which key answers it (HUE-1). A preferred button is a
+/// style of its own here, though the wire gives its index beside the buttons: a cancel or
+/// destructive button that is also preferred then cannot be written down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlertButtonStyle {
-    /// Ordinary button.
+    /// Ordinary button. Return answers it when it comes first and none is preferred.
     Default,
+    /// Ordinary button that Return answers, wherever it stands.
+    Preferred,
     /// Escape action.
     Cancel,
+    /// An action that cannot be undone. Return never answers it, and the keyboard focus
+    /// starts elsewhere when there is another button.
+    Destructive,
 }
 
 /// One validated button, in supplied order.
@@ -59,7 +66,7 @@ pub enum AlertButtonStyle {
 pub struct AlertButton {
     /// Nonempty single-line label, at most 256 UTF-8 bytes.
     pub text: String,
-    /// Native mapping; at most one cancel per request.
+    /// Native mapping; at most one cancel and one preferred button per request.
     pub style: AlertButtonStyle,
 }
 
@@ -169,9 +176,13 @@ pub enum AlertValidationError {
     /// Escape has a single native target.
     #[error("at most one cancel button")]
     CancelCount,
-    /// The pinned presentation API cannot express this style.
-    #[error("destructive button style is unavailable in the pinned native API")]
-    Destructive,
+    /// The preferred index is past the last button.
+    #[error("the preferred button does not exist")]
+    PreferredIndex,
+    /// A button has one key, so a cancel button would lose Escape, and macOS takes Return
+    /// from a destructive one.
+    #[error("a cancel or destructive button cannot be the preferred one")]
+    PreferredStyle,
 }
 
 #[cfg(test)]

@@ -1,0 +1,107 @@
+# HUE-1: Controls, colours and alerts look and act as a Mac's do by default
+
+## Context
+
+A new Dekto app looked like a web page until its author styled it. `Button` was white on a
+fixed blue, a bare `TextInput` was invisible, and a colour that followed Dark Mode needed a
+hook and a render. A click on a button took the keyboard focus from the field being typed
+in, and no button answered Return. `Alert` refused a destructive button, so an app had to
+write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
+code, one Space deleted.
+
+The stream is nine units, hue-1 to hue-9. hue-1 is in; the rest of this record
+is what was settled before they were built. A unit that learns otherwise changes it here.
+
+## Decision
+
+**Alerts (hue-1).**
+
+- An alert button can be `style: "destructive"`, and one default-style button can be
+  `isPreferred`. Both names are React Native's.
+- Return answers the preferred button. Without one it answers the first button when that is
+  default-style, as AppKit has it, and nothing when it is a cancel or destructive one. Only
+  `isPreferred` adds to AppKit's rule, so no alert written before this changed.
+- `isPreferred` on a cancel button, a destructive one or a second button is refused. A
+  button has one key, so a preferred cancel button would lose Escape, and AppKit takes
+  Return from a destructive button.
+- The keyboard focus starts where GPUI's prompt puts it, on the last button that is neither
+  first nor cancel-style. When that button is destructive it starts on Cancel instead, or
+  else on the first button that is not destructive. An alert with only destructive buttons is
+  left to AppKit, which starts on none.
+- Only an alert that uses a new field goes through Dekto's own `NSAlert`, which the "Quit
+  Anyway" question already had ([QUIT-2](QUIT-2.md)). Every other alert stays on
+  `Window::prompt`.
+- `Alert.show` rejects what `Alert.alert` throws for, as every other promise of the host
+  APIs does.
+- There is no alert with a text field. With the units below, a `Sheet` with a field is
+  short, and a prompt would need a second native text path.
+
+**Colours (hue-2, hue-3, hue-8a, hue-8b).**
+
+- A colour can be a name macOS defines (`"secondaryLabel"`), a plain string that TypeScript
+  checks, or a pair `{ light, dark }` of two plain colours. No names inside a pair.
+- Rust resolves them per window when a style is applied, never in paint. A change of
+  appearance, accent or contrast is one pass over the live nodes. It runs no JS, lays
+  nothing out, and snaps: a colour transition in flight is dropped.
+- dekto-core keeps `Color` and adds `ColorValue` for the four style fields that take one.
+  Slider, split, chevron and spinner colours, which paint reads itself, follow in hue-8b.
+  Until then a name there is refused, never ignored.
+- Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
+
+**Buttons and focus (hue-4, hue-5, hue-6).**
+
+- `Button` is the Mac's grey push button by default. `variant="accent"`, `"borderless"`,
+  `destructive` and `isDefault` ask for the others. There is no hover look.
+- A destructive `Button` has a red title, or a red face when it is filled. AppKit draws no
+  difference outside an alert; a prop that shows nothing would be useless. The red is the
+  system's, and an app that wants more contrast uses a pair.
+- A click on one of Dekto's eight button-like controls no longer takes the focus. They use
+  `focusable: "keyboard"`, a third value of the prop there is. `onBlur` therefore no longer
+  fires when the next click is on a button, which the docs must say.
+- `isDefault` answers Return after everything with a better claim to the key. A field's own
+  `onSubmit` wins, so that a form never fires twice. The docs do not call this the Mac's
+  behaviour before it has been compared on a screen.
+- No button has a cancel prop. Escape keeps its one route, `onRequestClose`.
+
+**The text field's frame (hue-7).**
+
+- A `TextInput` whose own style sets no background, border or corner radius draws the Mac's
+  frame. One of those keys takes the whole frame off, and `borderWidth: 0` is the plain way.
+- JS decides it and sends `frame: true`, so that a raw wire input and an old batch keep their
+  meaning.
+- A multiline field has the frame and no default ring, as AppKit rings no text view.
+
+**For all.** The wire stays 69 and the host interface 10, which no release carried before
+these fields. `minimalApp` may rise to 64,170 bytes in three steps, each unit only as far as it
+needs.
+
+## Why
+
+- **Space is the dangerous key.** It presses the focused button, and an alert can come up
+  while the person types. So the focus rule, and not only the Return rule, has to know which
+  button destroys something.
+- **No guess at a default button.** Giving Return to the first button that is not Cancel
+  would have put it on Delete in an alert of Cancel and Delete.
+- **Names instead of `PlatformColor()`.** A name freezes in `StyleSheet.create`, completes in
+  an editor and costs few bytes, as `fontFamily` showed.
+- **Grey by default now.** Nothing is released, and a Mac window has at most one accent
+  button. Later it would be a real break.
+
+## Consequences
+
+- AppKit's own first focus, measured on macOS 27.2 on alerts that were never shown, is Cancel in
+  every alert of one other button and Cancel. Dekto keeps GPUI's rule for buttons that are not
+  destructive, so in an alert of Cancel and an ordinary Delete, Space deletes. The answer is
+  to say `destructive`.
+- AppKit gives "Don't Save" Command-D for its title. Dekto's own alert keeps such a key on a
+  button that has no Return and no Escape of its own.
+- In dekto-core a preferred button is a style of its own (`AlertButtonStyle::Preferred`), not
+  an index, so that a preferred cancel or destructive button cannot reach the platform code.
+- Off macOS, and on GPUI's test window, a destructive or preferred button is an ordinary one of
+  GPUI's prompt.
+- Which button a key really presses has to be checked on a screen: no test presses one.
+
+Units: hue-1 (alerts, this record), hue-2 (colour pairs), hue-3 (colour names), hue-4 (a click
+keeps the focus), hue-5 (Button looks), hue-6 (the default button), hue-7 (the field's frame),
+hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
+chat and the gallery).

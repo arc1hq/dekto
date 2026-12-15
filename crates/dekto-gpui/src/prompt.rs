@@ -24,6 +24,8 @@
 //! ([`quit_alert`]). It and a question the app is about to ask take the place of a sheet
 //! that is up, which [`Controller::end_sheet_up`] ends without closing the controller.
 
+#[cfg(target_os = "macos")]
+pub(crate) mod alert;
 pub(crate) mod quit_alert;
 
 use crate::application::Surface;
@@ -33,7 +35,7 @@ use dekto_core::{
     AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId, AlertResult,
     AlertServiceError, HostApiError, NodeId, QuitRequestId, files::DialogKind,
 };
-use gpui::{App, PromptButton, PromptLevel, Window, WindowHandle, WindowId};
+use gpui::{App, PromptLevel, SharedString, Window, WindowHandle, WindowId};
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
 /// Receives one completion; called with no controller borrow or entity lease held.
@@ -62,7 +64,46 @@ pub(crate) struct Presented {
 /// can cancel or answer out of range, which GPUI's test platform cannot.
 pub(crate) type Presenter = Rc<dyn Fn(Spec, &mut Window, &mut App) -> Presented>;
 
-/// The GPUI form of one request's display data.
+/// One button of a prompt: GPUI's two kinds that Dekto uses, and the two its prompt cannot
+/// show.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PromptButton {
+    /// An ordinary button.
+    Other(SharedString),
+    /// An ordinary button that Return answers, wherever it stands.
+    Preferred(SharedString),
+    /// The button Escape answers.
+    Cancel(SharedString),
+    /// A button whose action cannot be undone.
+    Destructive(SharedString),
+}
+
+impl PromptButton {
+    pub(crate) fn label(&self) -> &SharedString {
+        match self {
+            Self::Other(label)
+            | Self::Preferred(label)
+            | Self::Cancel(label)
+            | Self::Destructive(label) => label,
+        }
+    }
+
+    pub(crate) fn is_cancel(&self) -> bool {
+        matches!(self, Self::Cancel(_))
+    }
+
+    /// The nearest button GPUI's prompt has.
+    fn gpui(&self) -> gpui::PromptButton {
+        let label = self.label().clone();
+        if self.is_cancel() {
+            gpui::PromptButton::Cancel(label)
+        } else {
+            gpui::PromptButton::Other(label)
+        }
+    }
+}
+
+/// One request's display data.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Spec {
     pub(crate) level: PromptLevel,
@@ -76,14 +117,15 @@ pub(crate) struct Spec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Focus {
     /// Where GPUI's prompt puts it: on macOS the last button that is neither first nor
-    /// cancel-style.
+    /// cancel-style. An alert of Dekto's own keeps to that, but never starts on a
+    /// destructive button while there is another (HUE-1).
     Gpui,
     /// On the cancel-style button, for a prompt nobody asked for at the moment it shows.
     Cancel,
 }
 
 /// Splits an owned request into its routing data and its display data, in button order.
-fn split(request: AlertRequest) -> (AlertRequestId, NodeId, Spec) {
+pub(crate) fn split(request: AlertRequest) -> (AlertRequestId, NodeId, Spec) {
     let level = match request.level {
         AlertLevel::Info => PromptLevel::Info,
         AlertLevel::Warning => PromptLevel::Warning,
@@ -94,7 +136,9 @@ fn split(request: AlertRequest) -> (AlertRequestId, NodeId, Spec) {
         .into_iter()
         .map(|button| match button.style {
             AlertButtonStyle::Default => PromptButton::Other(button.text.into()),
+            AlertButtonStyle::Preferred => PromptButton::Preferred(button.text.into()),
             AlertButtonStyle::Cancel => PromptButton::Cancel(button.text.into()),
+            AlertButtonStyle::Destructive => PromptButton::Destructive(button.text.into()),
         })
         .collect();
     (
@@ -110,22 +154,22 @@ fn split(request: AlertRequest) -> (AlertRequestId, NodeId, Spec) {
     )
 }
 
-/// Presents through GPUI's default prompt builder (an `NSAlert` sheet on macOS). That one
-/// cannot start the focus on the cancel-style button, so on macOS a prompt that asks for
-/// it is Dekto's own `NSAlert`.
+/// Presents through GPUI's default prompt builder (an `NSAlert` sheet on macOS), and on
+/// macOS what that one cannot show through Dekto's own `NSAlert` (`prompt::alert`).
 pub(crate) fn native() -> Presenter {
     Rc::new(|spec, window, cx| {
         #[cfg(target_os = "macos")]
-        if spec.focus == Focus::Cancel
-            && let Some(presented) = quit_alert::macos::present(&spec, window)
+        if alert::is_needed(&spec)
+            && let Some(presented) = alert::macos::present(&spec, window)
         {
             return presented;
         }
+        let buttons: Vec<_> = spec.buttons.iter().map(PromptButton::gpui).collect();
         let receiver = window.prompt(
             spec.level,
             &spec.title,
             spec.detail.as_deref(),
-            &spec.buttons,
+            &buttons,
             cx,
         );
         Presented {

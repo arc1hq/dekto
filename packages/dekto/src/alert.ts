@@ -3,10 +3,23 @@ import { dispatchServiceCallback } from "./renderer.js";
 
 export type { AlertResult, AlertServiceErrorCode } from "./host.js";
 
-/** A native button; order determines the Return default (first button). */
+/**
+ * A native button. Return presses the preferred button; without one it presses the first
+ * button, unless that is a cancel or destructive one, and then Return does nothing.
+ */
 export interface AlertButton {
   text: string;
-  style?: "default" | "cancel";
+  /**
+   * Escape presses `"cancel"`, which at most one button can be. `"destructive"` is for what
+   * cannot be undone: macOS marks the button, and no Return and no Space presses it unless
+   * the person first moves the keyboard focus to it.
+   */
+  style?: "default" | "cancel" | "destructive";
+  /**
+   * Return presses this button, wherever it stands. For one default-style button: a second
+   * one, or one on a cancel or destructive button, is refused with a `TypeError`.
+   */
+  isPreferred?: boolean;
   onPress?: () => void;
 }
 
@@ -54,12 +67,27 @@ function submit(
   const nativeButtons: AlertRequest["buttons"][number][] = [];
   const callbacks: ((() => void) | undefined)[] = [];
   let dismissCallback = onDismiss;
+  let preferred: number | undefined;
   for (let index = 0; index < count; index++) {
     const button = buttons?.[index];
-    exactObject(button, ["text", "style", "onPress"], `Alert button ${index}`);
+    exactObject(
+      button,
+      ["text", "style", "isPreferred", "onPress"],
+      `Alert button ${index}`,
+    );
     if (!button) throw new TypeError("Missing Alert button");
-    const { text, style, onPress } = button;
+    const { text, style, isPreferred = false, onPress } = button;
     callback(onPress, "onPress");
+    if (typeof isPreferred !== "boolean")
+      throw new TypeError("isPreferred must be a boolean");
+    if (isPreferred) {
+      // Native refuses this style too, but names the host request's field, not this one.
+      if (preferred !== undefined || (style ?? "default") !== "default")
+        throw new TypeError(
+          `Alert button ${index}: isPreferred is for one default-style button`,
+        );
+      preferred = index;
+    }
     nativeButtons.push({ text, ...(style === undefined ? {} : { style }) });
     callbacks.push(onPress);
   }
@@ -68,14 +96,14 @@ function submit(
   const root = host.startup.roots[0];
   if (host.startup.roots.length !== 1 || root === undefined)
     throw new Error("Alert requires exactly one native startup root");
-  // Admission and native validation intentionally happen before constructing a
-  // public Promise: both facades must throw synchronous admission failures.
+  // Throws what native refuses at once: `alert` lets that through, `show` rejects with it.
   const completion = host.alert({
     root,
     title,
     ...(message === undefined ? {} : { message }),
     buttons: nativeButtons,
     level,
+    ...(preferred === undefined ? {} : { preferred }),
   });
   const result = completion.then((result) => {
     const selected =
@@ -99,7 +127,7 @@ function submit(
 
 /** Imperative native alerts for the sole startup window; calls during render are unsupported. */
 export const Alert = {
-  /** Throws on admission failure; invokes callbacks on native completion. */
+  /** Throws on invalid input or while another alert is up; callbacks run when it ends. */
   alert(
     title: string,
     message?: string,
@@ -125,8 +153,12 @@ export const Alert = {
       } else console.error("Dekto Alert failed", error);
     });
   },
-  /** Throws on admission failure; callbacks run before the returned Promise settles. */
-  show(
+  /**
+   * Resolves how the alert ended, after the callback ran. Never throws: what `alert` throws
+   * for, invalid input or another alert that is up, rejects the Promise.
+   */
+  // async turns every synchronous throw, the host's admission included, into a rejection.
+  async show(
     title: string,
     message?: string,
     buttons?: readonly AlertButton[],

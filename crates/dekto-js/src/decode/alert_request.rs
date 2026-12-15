@@ -2,7 +2,7 @@
 //! bounded before any is copied out of the engine.
 use super::{
     At, Atom, Budget, DecodeError, Decoder, Field, Keys, Persistent, Presence, Reason, Scanned,
-    engine, fail, id, text, variant,
+    engine, fail, id, integer, text, variant,
 };
 use rquickjs::Value;
 
@@ -40,7 +40,7 @@ fn alert_button_style(
     value: Value<'_>,
     cancel: &mut bool,
 ) -> Result<dekto_core::AlertButtonStyle, DecodeError> {
-    use dekto_core::AlertValidationError::{CancelCount, Destructive};
+    use dekto_core::AlertValidationError::CancelCount;
     match text(value, 32)?.as_str() {
         "default" => Ok(dekto_core::AlertButtonStyle::Default),
         "cancel" if *cancel => Err(fail(Reason::Alert(CancelCount))),
@@ -48,7 +48,7 @@ fn alert_button_style(
             *cancel = true;
             Ok(dekto_core::AlertButtonStyle::Cancel)
         }
-        "destructive" => Err(fail(Reason::Alert(Destructive))),
+        "destructive" => Ok(dekto_core::AlertButtonStyle::Destructive),
         _ => Err(fail(Reason::UnknownVariant)),
     }
 }
@@ -58,13 +58,32 @@ struct AlertButtonInput<'js> {
     style: dekto_core::AlertButtonStyle,
 }
 
+/// Makes the button at the index `value` the one Return answers; it must be a default-style
+/// button.
+fn prefer(value: Value<'_>, buttons: &mut [AlertButtonInput<'_>]) -> Result<(), DecodeError> {
+    use dekto_core::{
+        AlertButtonStyle::{Cancel, Default, Destructive, Preferred},
+        AlertValidationError::{PreferredIndex, PreferredStyle},
+    };
+    // An index past `usize` is past every button too.
+    let button = usize::try_from(integer(value)?)
+        .ok()
+        .and_then(|index| buttons.get_mut(index))
+        .ok_or_else(|| fail(Reason::Alert(PreferredIndex)))?;
+    match button.style {
+        Default | Preferred => button.style = Preferred,
+        Cancel | Destructive => return Err(fail(Reason::Alert(PreferredStyle))),
+    }
+    Ok(())
+}
+
 /// Decodes only bounded owned data; never emits a request or mutates the tree.
 pub(crate) fn alert(
     value: Value<'_>,
     keys: &Keys,
     request_id: dekto_core::AlertRequestId,
 ) -> Result<dekto_core::AlertRequest, DecodeError> {
-    scan_list! { alert { root, title, buttons, level, message } }
+    scan_list! { alert { root, title, buttons, level, message, preferred } }
 
     let decoder = Decoder {
         keys,
@@ -91,9 +110,10 @@ pub(crate) fn alert(
     let message = object.optional(alert::field::message, |value| {
         alert_string(value, dekto_core::MAX_ALERT_MESSAGE_BYTES, &mut total)
     })?;
-    let inputs = object.required(alert::field::buttons, |value| {
+    let mut inputs = object.required(alert::field::buttons, |value| {
         decoder.alert_buttons(value, &mut total)
     })?;
+    object.optional(alert::field::preferred, |value| prefer(value, &mut inputs))?;
     // All input reads and aggregate bounds precede native display-string copying.
     let title = alert_copy(&title, false).field(alert::field::title.name)?;
     let message = message

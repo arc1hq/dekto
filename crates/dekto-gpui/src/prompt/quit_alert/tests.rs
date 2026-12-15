@@ -11,11 +11,11 @@ use super::session_support::{Stage, first_batch};
 use super::windows::{SECOND, second_window};
 use super::*;
 use crate::file_dialog::Outcome;
-use crate::prompt::{Answer, Controller, Focus, Presented, Presenter, Spec};
+use crate::prompt::{Answer, Controller, Focus, Presented, Presenter, PromptButton, Spec};
 use crate::quit_gate::{AlertOutcome, AlertReason, Effect, QUIT_REPEAT, QuitGate, Withdrawal};
 use dekto_core::files::{DialogRequest, DialogResult};
 use dekto_core::{AlertRequestId, AlertResult, AlertServiceError, HostApiError, QuitRequestId};
-use gpui::{App, PromptButton, PromptLevel};
+use gpui::{App, PromptLevel};
 use std::time::Instant;
 
 type Reports = Rc<RefCell<Vec<(QuitRequestId, AlertOutcome)>>>;
@@ -549,7 +549,7 @@ fn a_sheet_never_begins_on_a_window_that_closed_after_it_was_presented(cx: &mut 
 #[cfg(target_os = "macos")]
 #[test]
 fn a_response_code_names_a_button_or_means_ended() {
-    use crate::prompt::quit_alert::{macos::answered, outcome};
+    use crate::prompt::{alert::macos::answered, quit_alert::outcome};
     use objc2_app_kit::{
         NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
         NSModalResponse, NSModalResponseAbort, NSModalResponseCancel, NSModalResponseContinue,

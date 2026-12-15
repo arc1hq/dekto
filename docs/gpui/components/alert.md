@@ -2,8 +2,10 @@
 
 `Alert` shows a native AppKit alert as a window-modal sheet on the app's main window
 (a window the bundle opens beside it never carries one; [window](window.md#several-windows)),
-through GPUI's `Window::prompt`. (Only [Dekto's own alert](#dektos-own-alert) is shown
-another way.) The JS facade is `packages/dekto/src/alert.ts`
+through GPUI's `Window::prompt`, or as an `NSAlert` of Dekto's own when it has a
+destructive or a preferred button ([Keys and the first focus](#keys-and-the-first-focus)).
+[Dekto's own question](#dektos-own-alert) over an app that does not close is shown the second
+way too. The JS facade is `packages/dekto/src/alert.ts`
 (`Alert`), the command queue `dekto_gpui::transport` (`Handle::alert_blocking`,
 `Command`), the per-window controller `dekto_gpui::prompt::Controller`, and quit and
 close teardown `quit_routes::Exit`. The host-side token and reply slot are in
@@ -17,14 +19,15 @@ returns a Promise of `{kind: "button", index}` or
 `{kind: "dismissed", reason: "window_closed" | "native_cancelled"}`.
 
 Omitted or empty `buttons` become one `OK` button; one to three are accepted. Each has
-a non-empty `text`, an optional `style: "default" | "cancel"` (at most one `cancel`)
-and an optional `onPress`. Order is kept: put a safe Return default first and Cancel
-last. Destructive styling and React Native–only fields such as `isPreferred` and
-`cancelable` are rejected. `options.level` is `info` (the default), `warning` or
+a non-empty `text`, an optional `style: "default" | "cancel" | "destructive"` (at most
+one `cancel`), an optional `isPreferred` (on at most one button, of default style) and an
+optional `onPress`. Order is kept: put a safe Return default first and Cancel last, and say
+`destructive` for what cannot be undone. Any other field, such as React Native's
+`cancelable`, is rejected. `options.level` is `info` (the default), `warning` or
 `critical`; critical is a severity, not destructive styling. Call it from event
 handlers or effects, with an acknowledged running session and exactly one startup
-window. Invalid input and Busy throw synchronously from both APIs; no request queues
-behind an active alert.
+window. `alert` throws for invalid input and Busy, and `show` rejects with the same error;
+no request queues behind an active alert.
 
 A native close or cancellation calls only `options.onDismiss`; a chosen Cancel button
 calls its own `onPress` instead. Callbacks stay in JS, are snapshotted at call time
@@ -54,20 +57,60 @@ lack of ordering against node events (no text sealing) are in [host.md](../../ho
 ## Presentation
 
 `prompt::Controller` holds at most one pending alert per window and presents a
-dequeued alert from an ordinary `WindowHandle::update`. Levels map one to one to GPUI's `PromptLevel`. Buttons keep their order:
-`default` becomes `PromptButton::Other`, `cancel` becomes `PromptButton::Cancel`. A
+dequeued alert from an ordinary `WindowHandle::update`. Levels map one to one to GPUI's
+`PromptLevel`. Buttons keep their order, as `prompt::PromptButton`s: GPUI's two kinds that
+Dekto uses, `Other` and `Cancel`, and the two GPUI has not, `Preferred` and `Destructive`. A
 second alert while one is pending, or one for a root other than the window's,
 completes with `submission` and never reaches `Window::prompt`, which also avoids
 GPUI's reentrant-prompt `unreachable!`.
 
 Before presenting, the controller hides the tooltip as window deactivation does, ends a
 held press without completing it ([Cancelled presses](#cancelled-presses)) and cancels
-a reorder drag. Escape answers only a `cancel`-style button, because the pinned backend
-binds Escape to that button alone (`crates/gpui_macos/src/window.rs:1772`); an alert
-with no `cancel` button stays open on Escape. Return answers the first button, unless
-that is the `cancel` one: AppKit gives a button one key, Escape replaces Return, and then
-no key is bound to Return. The backend also puts the keyboard focus on the last
-non-`cancel` button that is not the first (`crates/gpui_macos/src/window.rs:1744`).
+a reorder drag.
+
+### Keys and the first focus
+
+Escape answers only a `cancel`-style button, because the pinned backend binds Escape to that
+button alone (`crates/gpui_macos/src/window.rs:1772`); an alert with no `cancel` button stays
+open on Escape. Return answers the first button, unless that is the `cancel` one: AppKit
+gives a button one key, Escape replaces Return, and then no key is bound to Return. The
+backend also puts the keyboard focus, and so Space, on the last non-`cancel` button that is
+not the first (`crates/gpui_macos/src/window.rs:1744`). When only the first button is not
+`cancel`, AppKit puts it on Cancel.
+
+GPUI's prompt can show neither a destructive nor a preferred button. On macOS an alert with
+one of them is an `NSAlert` of Dekto's own ([HUE-1](../../decisions/HUE-1.md)):
+`prompt::native` asks `prompt::alert::is_needed`, and every other alert stays on
+`Window::prompt`. `prompt/alert.rs` holds the rules, apart from AppKit, and
+`prompt/alert/macos.rs` builds the alert by them:
+
+- **Return** answers the `Preferred` button, and without one the first button if it is an
+  ordinary one. Never a destructive button: AppKit would take the key from it at layout
+  anyway.
+- **Escape** answers Cancel.
+- **The focus** starts where GPUI's prompt puts it, unless that is a destructive button.
+  Then it starts on Cancel, or else on the first button that is not destructive. An alert with
+  only destructive buttons is left to AppKit, which starts on none of them, so only a click
+  answers it.
+- Any other button keeps the key AppKit gives its title, Command-D for "Don't Save".
+
+| Buttons                                | Return  | Escape  | The focus starts on |
+| -------------------------------------- | ------- | ------- | ------------------- |
+| Delete, Cancel                         | Delete  | Cancel  | Cancel              |
+| Delete (destructive), Cancel           | nothing | Cancel  | Cancel              |
+| Cancel, Delete                         | nothing | Cancel  | Delete              |
+| Cancel, Delete (destructive)           | nothing | Cancel  | Cancel              |
+| Cancel, Delete (preferred)             | Delete  | Cancel  | Delete              |
+| Save, Don't Save (destructive), Cancel | Save    | Cancel  | Cancel              |
+| Delete (destructive)                   | nothing | nothing | nothing             |
+
+The focus is the alert window's `initialFirstResponder`, set before the sheet begins and never
+moved after that. The controller's wait for the answer begins the sheet, outside every GPUI
+update; a window that closes first drops that wait, so no sheet begins on it. Off macOS, and
+on GPUI's test window, these alerts go through `Window::prompt` too, where a destructive or
+preferred button is an ordinary one.
+
+### While it is up
 
 While an alert, the About sheet or a file panel ([file dialog](file-dialog.md)) is up,
 the shared `sheet_open` flag withdraws menu items
@@ -125,14 +168,10 @@ and Escape and Space answer Cancel. Return answers nothing. No key is bound to Q
 the keyboard reaches it only after the person moves the focus there.
 
 GPUI's prompt cannot do this: it puts the focus on Quit Anyway
-([Presentation](#presentation)), and with Quit Anyway first, Return would answer it. So on
-macOS the alert is an `NSAlert` of Dekto's own (`prompt/quit_alert/macos.rs`). `Spec::focus`
-asks for it: `prompt::native` shows a spec with `Focus::Cancel` through that file and every
-other one, the app's alerts and About, through `Window::prompt`. It sets the alert window's
-`initialFirstResponder` before the sheet begins and never moves the focus after that. The
-controller's wait for the answer begins the sheet, outside every GPUI update; a window that
-closes first drops that wait, so no sheet begins on it. Off macOS, and on GPUI's test
-window, the alert goes through `Window::prompt` too.
+([above](#keys-and-the-first-focus)), and with Quit Anyway first, Return would answer it. So
+on macOS the alert is an `NSAlert` of Dekto's own, as an app's alert with a destructive button
+is. `Spec::focus` asks for it: a spec with `Focus::Cancel` goes that way whatever its buttons
+are, and starts on Cancel.
 
 **What was up ends first.** The app's alert or panel resolves `window_closed`, the result
 a quit gives, and so does an alert waiting behind About. `Controller::end_sheet_up` does
@@ -212,18 +251,20 @@ GPUI's test platform keeps only button labels, so the level, cancel mapping,
 cancellation and out-of-range indices are tested through the crate's presenter seam
 (`prompt::Presenter`); title, detail, single invocation and label answers run against
 the real `Window::prompt`. `packages/dekto/src/alert.test.ts` uses a native test double.
-The `dekto-gpui-platform-status-menu` process builds Dekto's own alert on the main thread,
-never shown, and checks its keys and the button the focus starts on. Which button a key
-really presses is checked on screen.
+`prompt/alert/tests.rs` runs the key and focus rules over every kind of alert. The
+`dekto-gpui-platform-status-menu` process builds Dekto's own alerts on the main thread, "Quit
+Anyway" and an app's, never shown, and reads their keys and the button the focus starts on
+from AppKit. Which button a key really presses is checked on screen.
 
 ## Invariants
 
 - At most one alert is pending per window; GPUI's prompt is never invoked reentrantly.
 - Every request completes exactly once, or is handed back by `close_submissions`.
 - Dekto's own alert reports exactly one outcome, however it ends.
-- On macOS no key answers Quit Anyway unless the person first moves the focus to it.
+- On macOS no key answers Quit Anyway, and neither Return nor Space answers a destructive
+  button, unless the person first moves the focus to it.
 - No render, layout or paint path touches the controller; nothing waits on JS.
 - No native answer can panic the pinned backend: teardown uses a non-negative return
   code and resolves the request first.
 
-Stage IDs: AL-2, AL-2b, AL-3, AL-4, AL-4b, AL-5, MB-M0c, QUIT-1, QUIT-2
+Stage IDs: AL-2, AL-2b, AL-3, AL-4, AL-4b, AL-5, MB-M0c, QUIT-1, QUIT-2, HUE-1

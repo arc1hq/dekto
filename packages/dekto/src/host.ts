@@ -14,8 +14,13 @@ export interface AlertRequest {
   root: number;
   title: string;
   message?: string;
-  buttons: readonly { text: string; style?: "default" | "cancel" }[];
+  buttons: readonly {
+    text: string;
+    style?: "default" | "cancel" | "destructive";
+  }[];
   level: "info" | "warning" | "critical";
+  /** The index of the default-style button Return presses; absent, macOS's own rule. */
+  preferred?: number;
 }
 
 /** Successful service completion; cancellation is an ordinary result. */

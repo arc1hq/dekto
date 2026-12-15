@@ -1,13 +1,15 @@
 use super::*;
 use crate::headless::PendingAlert;
-use crate::prompt::{Answer, Controller, EndSheet, Focus, Presented, Presenter, Spec};
+use crate::prompt::{
+    Answer, Controller, EndSheet, Focus, Presented, Presenter, PromptButton, Spec,
+};
 use crate::quit_driver::QuitDriver;
 use crate::session::Submissions;
 use dekto_core::{
     AlertButton, AlertButtonStyle, AlertDismissReason, AlertLevel, AlertRequest, AlertRequestId,
     AlertResult, AlertServiceError,
 };
-use gpui::{PromptButton, PromptLevel, WindowHandle};
+use gpui::{PromptLevel, WindowHandle};
 
 pub(super) type Completions = Rc<RefCell<Vec<crate::headless::AlertCompletion>>>;
 
@@ -295,6 +297,77 @@ fn requests_map_to_gpui_prompts_in_button_order(cx: &mut TestAppContext) {
             (AlertRequestId::FIRST, Ok(AlertResult::Button { index: 0 })),
             (second(), Ok(AlertResult::Button { index: 2 })),
         ]
+    );
+}
+
+#[gpui::test]
+fn a_destructive_and_a_preferred_button_reach_the_presenter_and_answer_by_index(
+    cx: &mut TestAppContext,
+) {
+    let (presenter, specs, answers) = seam();
+    let (_, controller, completions) = controlled(cx, presenter);
+    let mut asked = request(AlertRequestId::FIRST);
+    asked.buttons = vec![
+        AlertButton {
+            text: "Keep".into(),
+            style: AlertButtonStyle::Default,
+        },
+        AlertButton {
+            text: "Archive".into(),
+            style: AlertButtonStyle::Preferred,
+        },
+        AlertButton {
+            text: "Delete".into(),
+            style: AlertButtonStyle::Destructive,
+        },
+    ];
+    open(cx, &controller, asked);
+    assert_eq!(
+        *specs.borrow(),
+        [Spec {
+            level: PromptLevel::Warning,
+            title: "Delete item?".into(),
+            detail: Some("This cannot be undone.".into()),
+            buttons: vec![
+                PromptButton::Other("Keep".into()),
+                PromptButton::Preferred("Archive".into()),
+                PromptButton::Destructive("Delete".into()),
+            ],
+            focus: Focus::Gpui,
+        }]
+    );
+    assert!(answer(&answers, 0, 2));
+    cx.run_until_parked();
+    assert_eq!(
+        *completions.borrow(),
+        [(AlertRequestId::FIRST, Ok(AlertResult::Button { index: 2 }))]
+    );
+}
+
+/// GPUI's test window has no `AppKit` view, so the alert goes through GPUI's prompt here,
+/// as it does off macOS.
+#[gpui::test]
+fn where_dekto_has_no_alert_of_its_own_gpuis_prompt_shows_a_destructive_one(
+    cx: &mut TestAppContext,
+) {
+    let (_, controller, completions) = controlled(cx, crate::prompt::native());
+    let mut asked = request(AlertRequestId::FIRST);
+    asked.buttons = vec![
+        AlertButton {
+            text: "Cancel".into(),
+            style: AlertButtonStyle::Cancel,
+        },
+        AlertButton {
+            text: "Delete".into(),
+            style: AlertButtonStyle::Destructive,
+        },
+    ];
+    open(cx, &controller, asked);
+    cx.simulate_prompt_answer("Delete");
+    cx.run_until_parked();
+    assert_eq!(
+        *completions.borrow(),
+        [(AlertRequestId::FIRST, Ok(AlertResult::Button { index: 1 }))]
     );
 }
 

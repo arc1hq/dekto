@@ -307,6 +307,58 @@ Activating another app changes nothing. The hook rerenders only the components w
 answer changed. To make a menu command act on the front document, register its handler
 in a component inside that document's `<Window>` while `useIsKeyWindow()` returns true.
 
+## Alerts
+
+```tsx
+import { Alert } from "dekto";
+
+async function askDelete(note: Note) {
+  const answer = await Alert.show(
+    `Delete “${note.title}”?`,
+    "You cannot undo this.",
+    [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive" },
+    ],
+    { level: "warning" },
+  );
+  if (answer.kind === "button" && answer.index === 1) remove(note);
+}
+```
+
+`Alert` shows a native alert as a sheet on the main window, with one to three buttons in
+the order given, or one OK button when none are. Call it from an event handler or an
+effect.
+
+| Function                                           | What it does                                                                                                                                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Alert.show(title, message?, buttons?, options?)`  | Resolves `{ kind: "button", index }`, or `{ kind: "dismissed", reason }` with `"window_closed"` or `"native_cancelled"`. Rejects everything that goes wrong, invalid input and an alert already up too |
+| `Alert.alert(title, message?, buttons?, options?)` | Returns nothing; each button's `onPress` and `options.onDismiss` hear the answer. Throws invalid input and an alert already up; `options.onError` hears a failure after that                           |
+
+**Which key presses which button.**
+
+| Button                                                         | Return                                 | Escape |
+| -------------------------------------------------------------- | -------------------------------------- | ------ |
+| ordinary (`style: "default"`, or none)                         | when it is first and none is preferred | no     |
+| `isPreferred: true`, on one ordinary button                    | yes, wherever it stands                | no     |
+| `style: "cancel"`, on at most one                              | no                                     | yes    |
+| `style: "destructive"`, on any that does what cannot be undone | no                                     | no     |
+
+Space presses the button that has the keyboard focus. The focus starts on the last button
+that is neither first nor Cancel; when Cancel stands behind the only other one, it starts on
+Cancel. Where it would start on a destructive button, it starts on Cancel instead, or on the
+first button that is not destructive when there is no Cancel. macOS also gives a button
+titled "Don't Save" Command-D.
+
+So say `destructive` whenever a button throws something away. An alert of Cancel and an
+ordinary Delete starts with the focus on Delete, and Space deletes. With `destructive` Escape
+and Space both cancel, Return does nothing, and macOS marks the button. An alert whose only
+button is destructive is answered by a click alone, so give it a Cancel.
+
+`isPreferred` on a cancel or destructive button, or on two buttons, is refused with a
+`TypeError`. `options.level` (`"info"`, `"warning"`, `"critical"`) is how severe the alert is
+and changes no button. [alert.md](gpui/components/alert.md) has the rest.
+
 ## Asking before the app quits
 
 `useQuitRequest(handler)` asks the app before it quits because the person asked it to, so
@@ -1926,8 +1978,7 @@ An uncaught rejection of Clipboard, Linking, `Alert.show`, a native module's `ca
 callback (`.then`, an `async` function): it rejects that callback's promise. An exception that escapes a task
 stops the app: one thrown from a timer, an immediate, `queueMicrotask` or the script
 itself, for example by `Alert.alert` with invalid input or while another alert is open
-(`busy`) in a `setTimeout`. `Alert.show` throws in the same cases, before there is a promise, so
-a `.catch` on it does not hear them and an `await` inside a `try` does. So does an error a component throws while it renders that no
+(`busy`) in a `setTimeout`; `Alert.show` rejects in the same cases. So does an error a component throws while it renders that no
 error boundary catches, in production as in development: React has unmounted the app's
 tree, so the window is empty. Its window then keeps its last frame and says that the app
 stopped because of an error; under `dekto dev` the error screen shows it instead. Every

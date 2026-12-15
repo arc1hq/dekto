@@ -1,11 +1,8 @@
-//! Dekto's own alert as an `NSAlert` of Dekto's (QUIT-2), shown in place of
-//! `Window::prompt` for one reason: where the keyboard focus starts.
+//! An alert of Dekto's own as an `NSAlert`, shown in place of `Window::prompt` (HUE-1,
+//! QUIT-2).
 //!
-//! The alert can come up seconds after a Quit, while the person is typing. GPUI's prompt
-//! puts the focus on the last button that is neither first nor cancel-style
-//! (`gpui_macos/src/window.rs:1744`), which is Quit Anyway, and Space presses the focused
-//! button. Here the focus starts on the cancel-style button, set before the sheet begins
-//! so that no moment is left in which Space quits, and no key is bound to another button.
+//! The focus is set before the sheet begins, so that no moment is left in which Space
+//! presses a button it should not.
 //!
 //! [`present`] runs inside the window's update and only finds its `NSWindow`. The alert is
 //! built and begun when its answer is first polled, which the controller does in a
@@ -15,19 +12,25 @@
 //! sheet never begins on a closed window. The completion handler only posts the response
 //! code on a bounded channel.
 
+use super::{Key, first_focus, keys};
 use crate::appkit::native_window;
-use crate::prompt::{Presented, Spec, end_sheet};
+use crate::prompt::{Presented, PromptButton, Spec, end_sheet};
 use block2::RcBlock;
 use gpui::{PromptLevel, Window};
 use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSModalResponse, NSWindow};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSEventModifierFlags, NSModalResponse,
+    NSWindow,
+};
 use objc2_foundation::NSString;
 
-/// The key equivalent of the cancel-style button.
+/// The key equivalent of Return.
+const RETURN: &str = "\r";
+
+/// The key equivalent of Escape.
 const ESCAPE: &str = "\u{1b}";
 
-/// Shows `spec` as a sheet on `window` once its answer is polled, with the keyboard focus
-/// on the cancel-style button. `None` for a window without an `AppKit` view, such as
+/// Shows `spec` as a sheet on `window` once its answer is polled. `None` for a window without an `AppKit` view, such as
 /// GPUI's test window.
 pub(in crate::prompt) fn present(spec: &Spec, window: &Window) -> Option<Presented> {
     let native = native_window(window)?.window;
@@ -57,9 +60,9 @@ fn begin(spec: &Spec, window: &NSWindow) -> Option<async_channel::Receiver<NSMod
     Some(responses)
 }
 
-/// The alert `spec` describes, not yet shown. Escape is the cancel-style button's key and
-/// the keyboard focus starts on that button; no other button has a key, so nothing but a
-/// click, or Space after the person moved the focus, answers one.
+/// The alert `spec` describes, not yet shown: each button has the key [`keys`] gives it,
+/// and the keyboard focus starts where [`first_focus`] puts it. A destructive button is
+/// marked as one, which is all that makes it look like one.
 pub(crate) fn alert(spec: &Spec, main_thread: MainThreadMarker) -> Retained<NSAlert> {
     let alert = NSAlert::new(main_thread);
     alert.setAlertStyle(match spec.level {
@@ -71,12 +74,22 @@ pub(crate) fn alert(spec: &Spec, main_thread: MainThreadMarker) -> Retained<NSAl
     if let Some(detail) = &spec.detail {
         alert.setInformativeText(&NSString::from_str(detail));
     }
-    for answer in &spec.buttons {
+    let focused = first_focus(spec);
+    for (index, (answer, key)) in spec.buttons.iter().zip(keys(&spec.buttons)).enumerate() {
         let button = alert.addButtonWithTitle(&NSString::from_str(answer.label()));
-        // Set for every button: `AppKit` gives the first one Return by itself.
-        let key = if answer.is_cancel() { ESCAPE } else { "" };
-        button.setKeyEquivalent(&NSString::from_str(key));
-        if answer.is_cancel() {
+        button.setHasDestructiveAction(matches!(answer, PromptButton::Destructive(_)));
+        let equivalent = match key {
+            Key::Return => Some(RETURN),
+            Key::Escape => Some(ESCAPE),
+            // `AppKit` gives the first button Return by itself, whatever its title.
+            Key::OfTitle => (button.keyEquivalent().to_string() == RETURN).then_some(""),
+        };
+        if let Some(equivalent) = equivalent {
+            button.setKeyEquivalent(&NSString::from_str(equivalent));
+            // A title's own key has modifiers, which would stay: Command-Return.
+            button.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
+        }
+        if focused == Some(index) {
             alert.window().setInitialFirstResponder(Some(&button));
         }
     }

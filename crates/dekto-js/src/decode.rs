@@ -488,6 +488,7 @@ keys! {
     title,
     message,
     buttons,
+    preferred,
     level,
     accessibility,
     role,

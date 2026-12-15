@@ -101,6 +101,9 @@ function realm(code = compiled.outputFiles[0]?.text ?? "") {
   };
 }
 
+/** The realm has a `TypeError` of its own, so only the name tells it. */
+const TYPE_ERROR = { name: "TypeError" };
+
 test.each([{ buttons: undefined }, { buttons: [] }])(
   "default buttons normalize %j without emitting batches",
   async ({ buttons }) => {
@@ -168,29 +171,116 @@ test.each(["window_closed", "native_cancelled"] as const)(
   },
 );
 
-test("Busy and invalid input throw synchronously before host side effects", () => {
+test("alert throws and show rejects for Busy and invalid input, before host side effects", async () => {
   const runtime = realm();
   for (const [buttons, options] of [
-    [[{ text: "OK", isPreferred: true }], {}],
+    [[{ text: "OK", isDefault: true }], {}],
     [[{ text: "OK", onPress: 3 }], {}],
     [[], { cancelable: true }],
     [[], { onDismiss: 3 }],
     [new Array(1000), {}],
     [[{ text: "" }], {}],
   ]) {
-    expect(() =>
-      runtime.api.Alert.show(
-        "Title",
-        undefined,
-        buttons as AlertButton[],
-        options as AlertOptions,
-      ),
-    ).toThrow();
+    const refused = [
+      "Title",
+      undefined,
+      buttons as AlertButton[],
+      options as AlertOptions,
+    ] as const;
+    expect(() => runtime.api.Alert.alert(...refused)).toThrow();
+    await expect(runtime.api.Alert.show(...refused)).rejects.toMatchObject(
+      TYPE_ERROR,
+    );
     expect(runtime.requests).toHaveLength(0);
   }
   runtime.api.Alert.alert("Title");
-  expect(() => runtime.api.Alert.show("Next")).toThrow("Busy");
+  expect(() => runtime.api.Alert.alert("Next")).toThrow("Busy");
+  await expect(runtime.api.Alert.show("Next")).rejects.toThrow("Busy");
   expect(runtime.requests).toHaveLength(1);
+});
+
+test("a destructive style and the place of the preferred button reach the host, and no default does", async () => {
+  const runtime = realm();
+  for (const [buttons, expected] of [
+    [
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive" },
+      ],
+      {
+        buttons: [
+          { text: "Cancel", style: "cancel" },
+          { text: "Delete", style: "destructive" },
+        ],
+      },
+    ],
+    [
+      [{ text: "Keep" }, { text: "Save", style: "default", isPreferred: true }],
+      {
+        buttons: [{ text: "Keep" }, { text: "Save", style: "default" }],
+        preferred: 1,
+      },
+    ],
+    [
+      [{ text: "Save", isPreferred: true }, { text: "Keep" }],
+      { buttons: [{ text: "Save" }, { text: "Keep" }], preferred: 0 },
+    ],
+    [[{ text: "OK", isPreferred: false }], { buttons: [{ text: "OK" }] }],
+  ] as const) {
+    const promise = runtime.api.Alert.show("Title", undefined, buttons);
+    const request = runtime.requests.at(-1);
+    expect(request).toEqual({
+      root: 0,
+      title: "Title",
+      level: "info",
+      ...expected,
+    });
+    // Native refuses a `preferred` that is there and undefined.
+    expect("preferred" in (request ?? {})).toBe("preferred" in expected);
+    runtime.complete({ kind: "button", index: 0 });
+    await promise;
+  }
+});
+
+test("isPreferred is refused on a cancel, a destructive, an unknown or a second button, and unless it is a boolean", async () => {
+  const runtime = realm();
+  for (const [buttons, message] of [
+    [
+      [{ text: "Cancel", style: "cancel", isPreferred: true }],
+      "Alert button 0: isPreferred",
+    ],
+    [
+      [
+        { text: "Keep" },
+        { text: "A", style: "destructive", isPreferred: true },
+      ],
+      "Alert button 1: isPreferred",
+    ],
+    [
+      [{ text: "A", style: "unknown", isPreferred: true }],
+      "Alert button 0: isPreferred",
+    ],
+    [
+      [
+        { text: "A", isPreferred: true },
+        { text: "B", isPreferred: true },
+      ],
+      "Alert button 1: isPreferred",
+    ],
+    [[{ text: "A", isPreferred: 1 }], "isPreferred must be a boolean"],
+    [[{ text: "A", isPreferred: null }], "isPreferred must be a boolean"],
+  ] as const) {
+    const refused = [
+      "Title",
+      undefined,
+      buttons as readonly unknown[] as AlertButton[],
+    ] as const;
+    expect(() => runtime.api.Alert.alert(...refused)).toThrow(message);
+    await expect(runtime.api.Alert.show(...refused)).rejects.toMatchObject(
+      TYPE_ERROR,
+    );
+    expect(runtime.requests).toHaveLength(0);
+  }
 });
 
 test.each(["submission", "invalid_button"])(
@@ -261,11 +351,14 @@ test("callback may open the next alert before public Promise settlement", async 
   ]);
 });
 
-test("sole startup root is required before submission", () => {
+test("sole startup root is required before submission", async () => {
   for (const roots of [[], [0, 1]]) {
     const runtime = realm();
     runtime.host.startup.roots = roots;
-    expect(() => runtime.api.Alert.show("Title")).toThrow("exactly one");
+    expect(() => runtime.api.Alert.alert("Title")).toThrow("exactly one");
+    await expect(runtime.api.Alert.show("Title")).rejects.toThrow(
+      "exactly one",
+    );
     expect(runtime.requests).toHaveLength(0);
   }
 });
@@ -355,7 +448,7 @@ test("callback facade snapshots onError once and reports throwing error handlers
   expect(runtime.requests).toHaveLength(2);
 });
 
-test("unknown hidden/symbol fields and malformed facade inputs fail before host submission", () => {
+test("unknown hidden/symbol fields and malformed facade inputs fail before host submission", async () => {
   const runtime = realm();
   const invalidOptions: unknown[] = [
     null,
@@ -382,13 +475,13 @@ test("unknown hidden/symbol fields and malformed facade inputs fail before host 
     [["OK"]],
     [{ text: "OK", [Symbol("extra")]: 1 }],
   ]) {
-    expect(() =>
+    await expect(
       runtime.api.Alert.show(
         "Title",
         undefined,
         buttons as unknown as AlertButton[],
       ),
-    ).toThrow();
+    ).rejects.toMatchObject(TYPE_ERROR);
     expect(runtime.requests).toHaveLength(0);
   }
 });

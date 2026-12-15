@@ -268,6 +268,9 @@ mod notifications;
 #[path = "notifications/center/tests.rs"]
 mod notifications_center;
 
+#[cfg(target_os = "macos")]
+#[path = "prompt/alert/tests.rs"]
+mod own_alert;
 #[path = "prompt/quit_alert/tests.rs"]
 mod quit_alert;
 

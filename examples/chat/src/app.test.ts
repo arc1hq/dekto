@@ -307,7 +307,10 @@ test("a conversation is deleted only once the alert is confirmed, and its reply 
   await app.choose("Delete…");
   expect(app.alerts.at(-1)?.request).toMatchObject({
     title: "Delete “Hello”?",
-    buttons: [{ text: "Cancel", style: "cancel" }, { text: "Delete" }],
+    buttons: [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive" },
+    ],
   });
   await app.answerAlert("Cancel");
   expect(app.titles()).toEqual(["Hello"]);

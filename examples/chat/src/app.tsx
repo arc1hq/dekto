@@ -39,7 +39,10 @@ import { Transcript } from "./transcript.js";
 const NOT_KEPT =
   "Conversations are not kept after you quit: another copy of this app may be open.";
 
-/** Where the two alerts have the button that goes ahead. Return presses the first one. */
+/**
+ * Where the two alerts have the button that goes ahead. Return presses Quit and never
+ * Delete, which is destructive; Escape cancels in both.
+ */
 const DELETE = 1;
 const QUIT = 0;
 
@@ -133,7 +136,10 @@ export function App(): ReactNode {
       const answer = await Alert.show(
         `Delete “${found.title}”?`,
         "You cannot undo this.",
-        [{ text: "Cancel", style: "cancel" }, { text: "Delete" }],
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Delete", style: "destructive" },
+        ],
         { level: "warning" },
       );
       if (answer.kind !== "button" || answer.index !== DELETE) return;

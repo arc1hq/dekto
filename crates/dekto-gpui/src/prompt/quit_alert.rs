@@ -5,13 +5,10 @@
 //! and dropping it reports [`AlertOutcome::Ended`]. However the alert goes away, the gate
 //! hears of it exactly once.
 
-#[cfg(target_os = "macos")]
-pub(crate) mod macos;
-
-use super::{Controller, Focus, Showing, Spec};
+use super::{Controller, Focus, PromptButton, Showing, Spec};
 use crate::quit_gate::{AlertOutcome, AlertReason};
 use dekto_core::QuitRequestId;
-use gpui::{App, PromptButton, PromptLevel, Task};
+use gpui::{App, PromptLevel, Task};
 
 /// One showing of Dekto's alert, from the moment it is asked for until its end is
 /// reported. Dropping it ends the wait for its answer and reports

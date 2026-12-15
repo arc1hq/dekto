@@ -305,6 +305,7 @@ fn an_alert_error_names_the_value_that_is_wrong() -> TestResult {
         "message": "Message",
         "level": "info",
         "buttons": [{"text": "Cancel", "style": "cancel"}, {"text": "OK", "style": "default"}],
+        "preferred": 1,
     });
     with_keys(|ctx, keys| {
         let places = places("alert", &alert, &mut BTreeSet::new());
@@ -415,8 +416,8 @@ fn a_broken_rule_of_an_alert_names_the_button_that_breaks_it() -> TestResult {
                 "buttons[1].style: ",
             ),
             (
-                "{text:'A'},{text:'B',style:'destructive'}",
-                "buttons[1].style: ",
+                "{text:'A'},{text:'B',style:'unknown'}",
+                "buttons[1].style: unknown variant",
             ),
             ("{text:'A'},{text:''}", "buttons[1].text: "),
             ("{text:'A'},{text:'x'.repeat(5000)}", "buttons[1].text: "),
@@ -426,6 +427,28 @@ fn a_broken_rule_of_an_alert_names_the_button_that_breaks_it() -> TestResult {
                 decode::alert(value, keys, AlertRequestId::FIRST).map(drop)
             })?;
             assert!(actual.starts_with(expected), "{actual}");
+        }
+        let missing = "preferred: the preferred button does not exist";
+        let refused = "preferred: a cancel or destructive button cannot be the preferred one";
+        let integer = "preferred: expected nonnegative safe integer";
+        for (preferred, expected) in [
+            ("0", refused),
+            ("1", refused),
+            ("3", missing),
+            ("2**53-1", missing),
+            ("2**53", integer),
+            ("-1", integer),
+            ("1.5", integer),
+            ("'2'", "preferred: expected number"),
+            ("[2]", "preferred: expected number"),
+        ] {
+            let source = format!(
+                "{{root:0,title:'Title',level:'info',preferred:{preferred},buttons:[{{text:'A',style:'cancel'}},{{text:'B',style:'destructive'}},{{text:'C'}}]}}"
+            );
+            let actual = message(ctx, &source, |value| {
+                decode::alert(value, keys, AlertRequestId::FIRST).map(drop)
+            })?;
+            assert_eq!(actual, expected, "{preferred}");
         }
         // Only alerts take an array behind a Proxy, whose length can be anything.
         for (length, reason) in [

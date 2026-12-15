@@ -11,9 +11,10 @@
 //! dekto-assets' fixture icons with `load_icon` and reads back the size, template flag and
 //! pixels of the image a button builds from them, and which symbols it finds unknown.
 //!
-//! It also builds Dekto's "Quit Anyway" alert (`dekto_gpui::alert_probe`), lays it out
-//! without ever beginning it, and reads back its buttons, their keys and the button the
-//! keyboard focus starts on (QUIT-2): Space presses that one.
+//! It also builds Dekto's "Quit Anyway" alert and the app's alerts with a destructive or a
+//! preferred button (`dekto_gpui::alert_probe`), lays them out without ever beginning one,
+//! and reads back the buttons, their keys and the button the keyboard focus starts on
+//! (QUIT-2, HUE-1): Space presses that one.
 //!
 //! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each
 //! that does not, and exits with failure if any failed.
@@ -35,19 +36,98 @@ fn main() {}
 #[cfg(target_os = "macos")]
 mod checks {
     use dekto_core::{
-        MenuItemToken, MenuSeparator, StatusIcon, StatusItem, StatusItems, StatusMenuItem,
-        StatusRole,
+        AlertButton, AlertButtonStyle, AlertLevel, AlertRequest, AlertRequestId, MenuItemToken,
+        MenuSeparator, NodeId, StatusIcon, StatusItem, StatusItems, StatusMenuItem, StatusRole,
     };
     use dekto_gpui::alert_probe;
     use dekto_gpui::headless::{StatusRow, StatusTag};
     use dekto_gpui::status_probe::{SELECTION_QUEUE, StatusItemProbe};
     use objc2::{MainThreadMarker, rc::Retained};
     use objc2_app_kit::{
-        NSAccessibility as _, NSApplication, NSBitmapImageRep, NSButton, NSCellImagePosition,
-        NSControlStateValueOn, NSImage, NSMenu,
+        NSAccessibility as _, NSAlert, NSApplication, NSBitmapImageRep, NSButton,
+        NSCellImagePosition, NSControlStateValueOn, NSEventModifierFlags, NSImage, NSMenu,
     };
 
     const APP: &str = "Probe";
+
+    /// An app's alert and what `AppKit` has of it once it is laid out.
+    struct AppAlert {
+        check: &'static str,
+        buttons: &'static [(&'static str, AlertButtonStyle)],
+        /// The key of each button that has one, as [`key`] spells it.
+        keys: &'static [(&'static str, &'static str)],
+        focus: Option<&'static str>,
+    }
+
+    /// The rules of HUE-1, one alert each. The first and the third have nothing new in them, so
+    /// an app's go through GPUI's prompt; what they expect is what GPUI's source does.
+    const APP_ALERTS: [AppAlert; 9] = {
+        use AlertButtonStyle::{Cancel, Default, Destructive, Preferred};
+        [
+            AppAlert {
+                check: "Delete, Cancel: Return deletes, Escape and Space cancel",
+                buttons: &[("Delete", Default), ("Cancel", Cancel)],
+                keys: &[("Delete", "return"), ("Cancel", "escape")],
+                focus: Some("Cancel"),
+            },
+            AppAlert {
+                check: "destructive Delete, Cancel: no Return, Escape and Space cancel",
+                buttons: &[("Delete", Destructive), ("Cancel", Cancel)],
+                keys: &[("Cancel", "escape")],
+                focus: Some("Cancel"),
+            },
+            AppAlert {
+                check: "Cancel, Delete: no Return, Escape cancels, Space deletes",
+                buttons: &[("Cancel", Cancel), ("Delete", Default)],
+                keys: &[("Cancel", "escape")],
+                focus: Some("Delete"),
+            },
+            AppAlert {
+                check: "Cancel, destructive Delete: no Return, Escape and Space cancel",
+                buttons: &[("Cancel", Cancel), ("Delete", Destructive)],
+                keys: &[("Cancel", "escape")],
+                focus: Some("Cancel"),
+            },
+            AppAlert {
+                check: "Cancel, preferred Delete: Return and Space delete, Escape cancels",
+                buttons: &[("Cancel", Cancel), ("Delete", Preferred)],
+                keys: &[("Cancel", "escape"), ("Delete", "return")],
+                focus: Some("Delete"),
+            },
+            AppAlert {
+                check: "Keep, preferred Save: Return moves from the first button",
+                buttons: &[("Keep", Default), ("Save", Preferred)],
+                keys: &[("Save", "return")],
+                focus: Some("Save"),
+            },
+            AppAlert {
+                check: "Save, destructive Don't Save, Cancel: the title keeps Command-D",
+                buttons: &[
+                    ("Save", Default),
+                    ("Don't Save", Destructive),
+                    ("Cancel", Cancel),
+                ],
+                keys: &[
+                    ("Save", "return"),
+                    ("Don't Save", "command-d"),
+                    ("Cancel", "escape"),
+                ],
+                focus: Some("Cancel"),
+            },
+            AppAlert {
+                check: "Save, preferred Don't Save: Return alone, not Command-Return",
+                buttons: &[("Save", Default), ("Don't Save", Preferred)],
+                keys: &[("Don't Save", "return")],
+                focus: Some("Don't Save"),
+            },
+            AppAlert {
+                check: "destructive Delete alone: no key answers it",
+                buttons: &[("Delete", Destructive)],
+                keys: &[],
+                focus: None,
+            },
+        ]
+    };
 
     /// The rows a menu shows, read back from `AppKit` in the model's flat order.
     #[derive(Debug, PartialEq, Eq)]
@@ -598,24 +678,97 @@ mod checks {
         );
     }
 
+    /// The title of the button the keyboard focus of `alert` starts on.
+    fn focused(alert: &NSAlert) -> Option<String> {
+        alert
+            .window()
+            .initialFirstResponder()
+            .and_then(|view| view.downcast::<NSButton>().ok())
+            .map(|button| button.title().to_string())
+    }
+
+    /// The key of `button`, spelled with its modifiers.
+    fn key(button: &NSButton) -> String {
+        let key = match button.keyEquivalent().to_string().as_str() {
+            "\r" => "return".to_owned(),
+            "\u{1b}" => "escape".to_owned(),
+            other => other.to_owned(),
+        };
+        let modifiers = button.keyEquivalentModifierMask();
+        if key.is_empty() || modifiers.is_empty() {
+            key
+        } else if modifiers == NSEventModifierFlags::Command {
+            format!("command-{key}")
+        } else {
+            format!("{modifiers:?}-{key}")
+        }
+    }
+
+    /// Each alert of [`APP_ALERTS`] once `AppKit` has laid it out: that is when it takes
+    /// Return from a destructive button and picks a focus nobody set.
+    fn check_app_alerts(report: &mut Report, mtm: MainThreadMarker) {
+        for expected in APP_ALERTS {
+            let request = NodeId::new(0).map(|root| AlertRequest {
+                id: AlertRequestId::FIRST,
+                root,
+                title: "Title".to_owned(),
+                message: None,
+                buttons: expected
+                    .buttons
+                    .iter()
+                    .map(|&(text, style)| AlertButton {
+                        text: text.to_owned(),
+                        style,
+                    })
+                    .collect(),
+                level: AlertLevel::Warning,
+            });
+            let outcome = request
+                .map_err(|error| error.to_string())
+                .and_then(|request| {
+                    let alert = alert_probe::app_alert(request, mtm);
+                    alert.layout();
+                    let buttons = alert.buttons();
+                    let titles: Vec<(String, bool)> = buttons
+                        .iter()
+                        .map(|button| (button.title().to_string(), button.hasDestructiveAction()))
+                        .collect();
+                    let declared: Vec<(String, bool)> = expected
+                        .buttons
+                        .iter()
+                        .map(|&(text, style)| {
+                            (text.to_owned(), style == AlertButtonStyle::Destructive)
+                        })
+                        .collect();
+                    equal(&titles, &declared)?;
+                    let keys: Vec<(String, String)> = buttons
+                        .iter()
+                        .map(|button| (button.title().to_string(), key(&button)))
+                        .filter(|(_, key)| !key.is_empty())
+                        .collect();
+                    let answers: Vec<(String, String)> = expected
+                        .keys
+                        .iter()
+                        .map(|&(title, key)| (title.to_owned(), key.to_owned()))
+                        .collect();
+                    equal(&keys, &answers)?;
+                    equal(&focused(&alert).as_deref(), &expected.focus)
+                });
+            report.expect(expected.check, outcome);
+        }
+    }
+
     /// The alert as it is built, and as `AppKit` lays it out, which is when it would move
     /// the first focus or give a button a key of its own. Without a focus of our own it
     /// picks one only then, so the one read before shows that the alert sets it.
     fn check_quit_alert(report: &mut Report, mtm: MainThreadMarker) {
         let alert = alert_probe::quit_alert(APP, mtm);
-        let focused = || {
-            alert
-                .window()
-                .initialFirstResponder()
-                .and_then(|view| view.downcast::<NSButton>().ok())
-                .map(|button| button.title().to_string())
-        };
-        let built = focused();
+        let built = focused(&alert);
         alert.layout();
         report.expect(
             "the keyboard focus of the quit alert starts on Cancel",
             equal(
-                &[built.as_deref(), focused().as_deref()],
+                &[built.as_deref(), focused(&alert).as_deref()],
                 &[Some("Cancel"), Some("Cancel")],
             ),
         );
@@ -659,6 +812,7 @@ mod checks {
             Err(error) => report.expect("the declaration validates", Err(error)),
         }
         check_quit_alert(&mut report, mtm);
+        check_app_alerts(&mut report, mtm);
         report.failures
     }
 }
