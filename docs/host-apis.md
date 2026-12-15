@@ -415,9 +415,9 @@ instead of starting another.
 
 ### Logging out
 
-Logging out, restarting and shutting down ask as Quit does. Dekto tells macOS at once that
-it got the request, and then waits for the answer; with `true` the app quits and macOS goes
-on. Without it the app stays open, and macOS is not told that the person cancelled. While a
+Logging out, restarting and shutting down ask as Quit does, and macOS waits while the app
+decides. With `true` the app quits and macOS goes on; any other answer tells macOS that the
+person cancelled and the app stays open. An app with nothing to ask quits at once. While a
 handler is mounted an app that hangs holds the log out until the person clicks Quit Anyway,
 so pass `null` whenever nothing would be lost.
 

@@ -122,6 +122,7 @@ windows, and how a commit reaches each window, lives in these modules:
 | `quit_driver.rs`       | `QuitDriver`, one per process ([QUIT-2](../decisions/QUIT-2.md)): the only caller of the quit gate. Takes every quit the person asks for, quits at once with no handler mounted, and otherwise carries out the gate's effects for the running session                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `quit_gate.rs`         | `QuitGate`, what a request to quit does while the app may want to ask first: a pure state machine, no GPUI type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `quit_lane.rs`         | What passes between the quit driver and one session's app beside the command queue: the handler flag, the open question, its answer; `QuitQuestions`, how the runner reaches JS. No GPUI type                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `quit_replies.rs`      | `QuitReplies`, the senders of quit Apple Events that wait to hear whether the app quits; `Exit` owns it and answers them. No GPUI type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `session_core.rs`      | `SessionCore`, one GPUI entity per session that each `Surface` reads by handle: the tree, host services (clipboard, linking, images, dropped files, alerts, menu bar), flags, callbacks, the router and the window list                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `commit.rs`            | A window's commit path: `Surface::apply` takes one batch into the session's tree and the window's renderer under one session lease, then arms the window's wakes and posts the commit's events; the window declaration and layer motion helpers                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `window_router.rs`     | Splits each commit's `ChangeSet` by window ([MW-1](../decisions/MW-1.md)); pure, no GPUI type (`check:repo` `GPUI_FREE_MODULES`); its tests are `src/tests/window_router.rs`, through the module's crate API, so the module carries no `#[cfg(test)]`                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -335,8 +336,10 @@ finds a window's GPUI view), `input_method`, `motion`, `scroller`, `non_blinking
 `notifications::center`, `status_item::native`
 ([status item](components/status-item.md#appkit)), `status_item::install_native` (its
 main-thread marker) and `app_menu`'s `PlatformEffects::hide_main` (`orderOut:`), and in
-macOS-only tests, test support and the `dekto-gpui-platform-status-menu` check bin. The
-rows below are the window and input-method lookups; the later AppKit reads are listed
+macOS-only tests, test support and the `dekto-gpui-platform-status-menu` check bin.
+`quit_routes::install_system_quit` reads its main-thread marker the same way, and
+`dekto-gpui-platform-quit-event`, an app with no window that receives quit Apple Events from a
+second process, reaches them only through test support. The rows below are the window and input-method lookups; the later AppKit reads are listed
 in the component docs that rely on them:
 
 | Item and pinned definition                                                                                                                                                                                                 | Representative Dekto use            | Reliance                                                                                                                           |
@@ -407,6 +410,8 @@ crates/dekto-gpui/
                                  through the production code, unattached, for the bin below
     alert_probe.rs               crate::alert_probe (macOS): builds the "Quit Anyway" alert
                                  the same way, never shown, for the same bin
+    quit_event_probe.rs          crate::quit_event_probe (macOS): installs the quit route and
+                                 sends quit Apple Events, for dekto-gpui-platform-quit-event
   tests/*.rs                     integration test binaries (test-support feature); each
                                  root's inner attributes include #![cfg(test)]
   src/bin/platform_fonts.rs      dekto-gpui-platform-fonts (test-support): app fonts on the
@@ -419,6 +424,9 @@ crates/dekto-gpui/
                                  on the main thread without a status bar, and the keys and
                                  first focus of the "Quit Anyway" alert;
                                  tests/platform_status_menu.rs starts it the same way
+  src/bin/platform_quit_event.rs   dekto-gpui-platform-quit-event (test-support): quit Apple
+                                 Events between two processes, and what their sender hears;
+                                 tests/platform_quit_event.rs starts it the same way
   examples/render_timing/        the timing benchmark, a directory example with test = true
     main.rs                      flag dispatch; lists every mode
     <family>.rs                  one mode family each; its //! header names its gates
