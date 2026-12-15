@@ -232,7 +232,7 @@ describe("a script that is dropped", () => {
       "src/part.ts": loud("new"),
       "src/app.tsx": `${app()}\n${dropping}`,
     });
-    const script = await running.script();
+    const { script } = await running.script();
     if (dropping.startsWith("throw"))
       expect(() => running.evaluate(script)).toThrow("boom");
     else
@@ -260,9 +260,9 @@ test("old and new listeners are there together only while the new modules run, w
   // The old module runs once more, so that its timer is due and nothing has run it yet.
   await running.save({ "src/part.ts": part("") });
   running.write({ "src/part.ts": module("old") });
-  running.evaluate(await running.script());
+  running.evaluate((await running.script()).script);
   running.write({ "src/part.ts": module("new") });
-  const script = await running.script();
+  const { script } = await running.script();
   running.takeLog();
 
   running.evaluate(script);
@@ -587,7 +587,7 @@ test.skipIf(missing)(
       { "src/part.cjs": fresh },
     );
     const { texts, problems } = await runScripts([
-      `globalThis.next = ${JSON.stringify(next)};\n${full}`,
+      `globalThis.next = ${JSON.stringify(next?.script)};\n${full.script}`,
     ]);
     expect(problems).toEqual([]);
     expect(texts).toEqual(["old tick", "old tick", "new runs"]);

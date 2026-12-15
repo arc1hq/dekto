@@ -18,9 +18,9 @@ export async function engine(globals: Readonly<Record<string, unknown>> = {}) {
   });
   runInContext(await refreshRuntime(), context);
   return {
-    /** The value of a script, and what it logged until then. */
-    evaluate(script: string): unknown {
-      return runInContext(script, context);
+    /** The value of a script, which is called `name` in stacks. */
+    evaluate(script: string, name = "script"): unknown {
+      return runInContext(script, context, { filename: name });
     },
     takeLog: () => logged.splice(0),
   };

@@ -13,6 +13,7 @@ import type {
   GraphModule,
   Outcome,
   Registry,
+  Reload,
 } from "./contract.js";
 import { type Effects, trackEffects } from "./effects.js";
 
@@ -62,8 +63,6 @@ interface Draft extends Build {
   /** Every module run for it, in the order they finished. One can be there twice. */
   readonly ran: Ran[];
 }
-
-type Reload = Extract<Outcome, { readonly reload: string }>;
 
 /** Which modules a change replaces, and which of them start the others. */
 interface Plan {
@@ -130,7 +129,9 @@ export function createRegistry(): Registry {
           const exports = load(running, target);
           // Nothing can have a facade of Dekto before it required one.
           if (specifier === "dekto") followDekto(exports);
-          return exports;
+          return source.nodeImports?.includes(specifier)
+            ? asNodeImport(exports)
+            : exports;
         },
       );
     } catch (error) {
@@ -343,11 +344,34 @@ function importersOf({ modules }: Build): ReadonlyMap<string, string[]> {
   return importers;
 }
 
+/**
+ * What a `require` gives instead of `exports` so that the code around it, which takes the
+ * `default` of exports that say `__esModule`, gets all of them. It is what esbuild's bundle
+ * makes there: the prototype, getters for the rest, and `exports` as `default`.
+ */
+function asNodeImport(exports: unknown): unknown {
+  // Of any others, the code takes all by itself.
+  if (!Object(exports).__esModule) return exports;
+  const from = exports as Readonly<Record<string, unknown>>;
+  const copy = Object.create(Object.getPrototypeOf(from), {
+    default: { value: from, enumerable: true },
+  });
+  for (const name of Object.getOwnPropertyNames(from))
+    if (name !== "default")
+      Object.defineProperty(copy, name, {
+        get: () => from[name],
+        enumerable: Object.prototype.propertyIsEnumerable.call(from, name),
+      });
+  return copy;
+}
+
 /** Whether a module can stay as it is: its code, and the modules its imports mean. */
 function isSame(before: GraphModule, after: GraphModule): boolean {
   const imports = Object.entries(after.imports);
   return (
     before.hash === after.hash &&
+    // One whose import turned from CommonJS into an ES module, or back, got the other kind.
+    String(before.nodeImports) === String(after.nodeImports) &&
     imports.length === Object.keys(before.imports).length &&
     imports.every(([specifier, target]) => before.imports[specifier] === target)
   );

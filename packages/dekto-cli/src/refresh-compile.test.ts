@@ -17,6 +17,7 @@ import {
   RefreshCompiler,
   type RefreshTransform,
 } from "./refresh-compile.js";
+import { placeOf } from "./source-place.test-helper.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 import { isBuildFailure } from "./watch.js";
@@ -899,15 +900,6 @@ test("a file oxc cannot read rejects with its name and oxc's reason", async () =
 });
 
 // Source maps, by real positions.
-
-/** Where `token` is in `text`, which has it exactly once. Counts from 1, in UTF-16 units. */
-function placeOf(token: string, text: string) {
-  const start = text.indexOf(token);
-  if (start === -1 || text.includes(token, start + 1))
-    throw new Error(`not exactly one ${token}`);
-  const before = text.slice(0, start).split("\n");
-  return { line: before.length, column: (before.at(-1)?.length ?? 0) + 1 };
-}
 
 /** The module as `dekto dev` looks positions up in it. esbuild writes ASCII only. */
 function mapOf({ code, map }: CompiledModule): BundleMap {

@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { buildCli } from "../build.js";
 import { RefreshApp, refreshRuntime } from "./refresh-app.test-helper.js";
-import { engine, PLAIN, scriptOf } from "./refresh-engine.test-helper.js";
+import {
+  engine,
+  type Modules,
+  PLAIN,
+  scriptOf,
+} from "./refresh-engine.test-helper.js";
 import type { Outcome } from "./refresh-runtime/contract.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 
@@ -114,7 +119,7 @@ describe("a refresh", () => {
   test("commits before its script returns", async () => {
     const app = await counted();
     app.write({ "src/app.tsx": APP.replace("count ", "total ") });
-    const script = await app.script();
+    const { script } = await app.script();
     const before = app.realm.batches.length;
     app.evaluate(script);
     expect(app.realm.batches.length - before).toBe(1);
@@ -682,6 +687,33 @@ describe("a save that needs a reload", () => {
         batches: [[text("sum 2 2")]],
       });
       expect(app.takeLog()).toEqual([]);
+    },
+  );
+
+  // The linker says both of these before a script is written. The registry is also asked about
+  // modules that came with a later script, of which the linker does not know what ran.
+  test.each<[string, Modules[string], Outcome]>([
+    [
+      "asks for it",
+      { request: "reload" },
+      { reload: "asks for a reload", module: "part" },
+    ],
+    [
+      "is of a package",
+      { app: false },
+      { reload: "is not part of the app", module: "part" },
+    ],
+  ])(
+    "because a module %s is one to the registry, too",
+    async (_why, part, outcome) => {
+      const { evaluate, takeLog } = await engine();
+      const modules = (value: number) => ({
+        ...PLAIN,
+        part: { ...part, code: `exports.value = ${value};` },
+      });
+      evaluate(scriptOf(modules(1)));
+      expect(evaluate(scriptOf(modules(2)))).toBe(JSON.stringify(outcome));
+      expect(takeLog()).toEqual(["entry 1"]);
     },
   );
 

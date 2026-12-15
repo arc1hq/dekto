@@ -13,6 +13,12 @@ export interface GraphModule {
   readonly hash: string;
   /** The key of the module each specifier of the code means. */
   readonly imports: Readonly<Record<string, string>>;
+  /**
+   * The specifiers of CommonJS modules this one imports as an ES module of Node does: the
+   * default import is all of `module.exports`, also if those say `__esModule`. The app's
+   * bundle has it so, and the code of the module alone cannot: it only requires.
+   */
+  readonly nodeImports?: readonly string[];
   /** The app's own file. No other module ever runs twice. */
   readonly app?: boolean;
   /** What a `// @refresh` comment of the file asks for. */
@@ -36,6 +42,14 @@ export type Factory = (
   require: (specifier: string) => unknown,
 ) => void;
 
+/** Why a build cannot refresh the app and has to be loaded whole. */
+export interface Reload {
+  /** Words that follow the name in `module`. */
+  readonly reload: string;
+  /** The module, or the other thing, that it is about. */
+  readonly module: string;
+}
+
 /** What became of a script that did not throw. */
 export type Outcome =
   /** The app started, with this many modules. */
@@ -47,11 +61,8 @@ export type Outcome =
    * list too, and runs once something does.
    */
   | { readonly refreshed: readonly string[]; readonly changed: number }
-  /**
-   * Nothing was taken over, and the build needs a full load. `reload` is why, as words that
-   * follow the name of `module`.
-   */
-  | { readonly reload: string; readonly module: string };
+  /** Nothing was taken over, and the build needs a full load. */
+  | Reload;
 
 /** The global `__dektoHot`. No member uses `this`. */
 export interface Registry {

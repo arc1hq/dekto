@@ -122,7 +122,7 @@ test.skipIf(missing).each([
   ["a development bundle", () => bundled(APP, false)],
   [
     "the modules of Fast Refresh",
-    async () => (await RefreshApp.scripts(APP))[0],
+    async () => (await RefreshApp.scripts(APP))[0].script,
   ],
 ])(
   "the real engine runs the loops of %s as the standard asks",

@@ -1,6 +1,14 @@
 import { hash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename, extname, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  extname,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { type BuildOptions, build, type Plugin, transform } from "esbuild";
 import type { transformSync } from "oxc-transform";
 import { bundleOptions, hostPlugins } from "./bundler.js";
@@ -76,6 +84,12 @@ export interface CompiledModule {
   readonly hash: string;
   /** Whether the file is the app's own, and not of a package or of Dekto. */
   readonly app: boolean;
+  /**
+   * Whether Node would take it for an ES module, by its name or the nearest package.json and
+   * not by its text. In a bundle, the default import such a file has of a CommonJS module is
+   * all of `module.exports`, as in Node. `code` does not have it so: see {@link code}.
+   */
+  readonly node: boolean;
   /** What a `// @refresh` comment in a file of the app asks for. `reload` beats `reset`. */
   readonly request: "reset" | "reload" | null;
 }
@@ -266,6 +280,7 @@ export class RefreshCompiler {
       ...output,
       hash: hash("sha256", `${file.text}\0${output.code}`).slice(0, 16),
       app,
+      node: isNodeModule(file.path),
       request: script ? requestIn(file.text) : null,
     };
   }
@@ -355,6 +370,29 @@ function withAbsoluteSources(text: string, outdir: string): PlainSourceMap {
         : encodeURI(resolve(outdir, decodeURIComponent(source))),
     ),
   };
+}
+
+/** The rule of esbuild's resolver, whose metafile does not say what came of it. */
+function isNodeModule(path: string): boolean {
+  if (/\.m[jt]s$/.test(path)) return true;
+  if (!/\.[jt]sx?$/.test(path)) return false;
+  for (let directory = dirname(path); ; directory = dirname(directory)) {
+    const type = packageType(directory);
+    if (type !== null) return type === "module";
+    if (directory === dirname(directory)) return false;
+  }
+}
+
+/** The `"type"` in `directory`'s package.json; `null` without a package.json. */
+function packageType(directory: string): string | null {
+  try {
+    const { type }: { type?: unknown } = JSON.parse(
+      readFileSync(join(directory, "package.json"), "utf8"),
+    );
+    return String(type);
+  } catch {
+    return null;
+  }
 }
 
 function requestIn(text: string): "reset" | "reload" | null {

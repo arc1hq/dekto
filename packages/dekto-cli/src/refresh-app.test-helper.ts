@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInContext } from "node:vm";
 import { build } from "esbuild";
@@ -10,16 +10,31 @@ import { createRealm, type Realm } from "../../dekto/src/realm.test-helper.js";
 import type { UpdateStatus } from "../../dekto/src/updates.js";
 import { buildRefreshRuntime } from "../build.js";
 import { bundleOptions } from "./bundler.js";
-import { type CompiledModule, RefreshCompiler } from "./refresh-compile.js";
-import type {
-  Graph,
-  GraphModule,
-  Outcome,
-} from "./refresh-runtime/contract.js";
+import { RefreshCompiler } from "./refresh-compile.js";
+import {
+  type BuiltApp,
+  fullScript,
+  moduleFiles,
+  patchScript,
+  type RefreshBuild,
+  type RefreshScript,
+  refreshBuild,
+} from "./refresh-link.js";
+import type { Outcome, Reload } from "./refresh-runtime/contract.js";
 import { temporaryDirectory } from "./temporary-directory.test-helper.js";
 import { writeFiles } from "./update.test-helper.js";
 
 const ENTRY = "src/index.tsx";
+
+/** The number of every build: the app is loaded whole once. */
+const BUILD = 1;
+
+/** What native says of updates while there is none. */
+export const NO_UPDATE: UpdateStatus = {
+  running: { kind: "embedded", sequence: 0, trial: false },
+  pending: null,
+  check: "none",
+};
 
 /** Where this repository's `dekto` and its `react` are. */
 const PACKAGES = {
@@ -44,17 +59,48 @@ export function refreshRuntime(): Promise<string> {
 /** The text of files of an app, by path from its directory. */
 export type AppFiles = Readonly<Record<string, string>>;
 
+/** How {@link buildApp} differs from build to build. */
+export interface BuildSettings {
+  readonly build: number;
+  /** The entry point, from the app's directory. */
+  readonly entry?: string;
+  readonly surroundings?: BuiltApp["surroundings"];
+}
+
+/** Builds the app in `directory` as `dekto dev` does: its bundle, then each file by itself. */
+export async function buildApp(
+  directory: string,
+  compiler: RefreshCompiler,
+  { build: number, entry = ENTRY, surroundings = {} }: BuildSettings,
+): Promise<BuiltApp> {
+  const { metafile, outputFiles = [] } = await build({
+    ...bundleOptions({
+      entry: `./${entry}`,
+      outfile: join(directory, "dist/app.js"),
+      production: false,
+      write: false,
+    }),
+    absWorkingDir: directory,
+    logLevel: "silent",
+    metafile: true,
+  });
+  const bundle = outputFiles.find(({ path }) => path.endsWith(".js"));
+  if (bundle === undefined) throw new Error("no bundle");
+  return {
+    build: number,
+    app: directory,
+    metafile,
+    bundle: bundle.contents,
+    modules: await compiler.compile(moduleFiles(directory, metafile)),
+    surroundings,
+  };
+}
+
 /** What one save did to the running app. */
 export interface Saved {
   readonly outcome: Outcome;
   /** The op batches sent until the app was idle again. */
   readonly batches: readonly Batch["ops"][];
-}
-
-/** A build of the app: what the registry is told, and the code it can be given. */
-interface AppBuild {
-  readonly graph: Graph;
-  readonly modules: ReadonlyMap<string, CompiledModule>;
 }
 
 /** How the realm of an app differs. */
@@ -65,7 +111,7 @@ export interface AppOptions {
 
 /**
  * A small app on Dekto's real renderer, React and React's refresh runtime, in one realm that
- * runs on from save to save. Its modules are compiled as `dekto dev` compiles them.
+ * runs on from save to save. Its modules are compiled and linked as `dekto dev` does it.
  *
  * The app's code has two globals: `log(value)`, whose values {@link takeLog} returns, and
  * `handlers`, an object for what a test wants to call.
@@ -80,8 +126,8 @@ export class RefreshApp {
   #logged: unknown[] = [];
   #taken = 0;
   readonly #compiler: RefreshCompiler;
-  /** The hash each module had in the full script. */
-  readonly #base = new Map<string, string>();
+  /** The build the app was loaded with. */
+  #full: RefreshBuild | null = null;
 
   private constructor(
     directory: string,
@@ -119,7 +165,7 @@ export class RefreshApp {
     options: AppOptions = {},
   ): Promise<RefreshApp> {
     const { app, script } = await RefreshApp.#load(files, options);
-    app.evaluate(script);
+    app.evaluate(script.script);
     await app.settle();
     app.takeLog();
     app.#takeBatches();
@@ -133,9 +179,9 @@ export class RefreshApp {
   static async scripts(
     files: AppFiles,
     ...edits: readonly AppFiles[]
-  ): Promise<readonly [string, ...string[]]> {
+  ): Promise<readonly [RefreshScript, ...RefreshScript[]]> {
     const { app, script } = await RefreshApp.#load(files);
-    const later: string[] = [];
+    const later: RefreshScript[] = [];
     for (const edit of edits) {
       app.write(edit);
       later.push(await app.script());
@@ -156,31 +202,41 @@ export class RefreshApp {
         realpathSync(directory),
         join(app.directory, "node_modules", name),
       );
-    const { graph, modules } = await app.#build();
-    for (const [key, { hash }] of modules) app.#base.set(key, hash);
-    const script = `${await refreshRuntime()}${linked(graph, modules, [...modules.keys()])}`;
-    return { app, script };
+    return { app, script: await app.#loadScript() };
   }
 
   write(files: AppFiles): void {
     writeFiles(this.directory, files);
   }
 
-  /** Writes `files` and gives the running app what changed since it was loaded. */
+  /**
+   * Writes `files` and gives the running app what changed since it was loaded. If that needs a
+   * reload the app runs on as it is, whether the linker says so or the registry.
+   */
   async save(files: AppFiles): Promise<Saved> {
     this.write(files);
-    const outcome = this.evaluate(await this.script());
+    const patch = await this.#patch();
+    const outcome = "reload" in patch ? patch : this.evaluate(patch.script);
     await this.settle();
     return { outcome, batches: this.#takeBatches() };
   }
 
-  /** The script of a save: the modules whose hash the full script did not have. */
-  async script(): Promise<string> {
-    const { graph, modules } = await this.#build();
-    const defined = [...modules].flatMap(([key, { hash }]) =>
-      hash === this.#base.get(key) ? [] : [key],
-    );
-    return linked(graph, modules, defined);
+  /** The script of a save, which must not need a reload. */
+  async script(): Promise<RefreshScript> {
+    const patch = await this.#patch();
+    if ("reload" in patch)
+      throw new Error(`no script: ${patch.module} ${patch.reload}`);
+    return patch;
+  }
+
+  async #loadScript(): Promise<RefreshScript> {
+    this.#full = await this.#build();
+    return fullScript(this.#full, await refreshRuntime());
+  }
+
+  async #patch(): Promise<RefreshScript | Reload> {
+    if (this.#full === null) throw new Error("the app was not loaded");
+    return patchScript(await this.#build(), this.#full);
   }
 
   /** Runs a script in the app's realm, as the engine runs a refresh script. */
@@ -213,11 +269,7 @@ export class RefreshApp {
   }
 
   #services(): Partial<ServiceHost> {
-    const status: UpdateStatus = {
-      running: { kind: "embedded", sequence: 0, trial: false },
-      pending: null,
-      check: "none",
-    };
+    const status = NO_UPDATE;
     return {
       getUpdates: () => status,
       listenUpdates: (listener) => {
@@ -264,57 +316,9 @@ export class RefreshApp {
     return batches.map(({ ops }) => ops);
   }
 
-  async #build(): Promise<AppBuild> {
-    const { metafile } = await build({
-      ...bundleOptions({
-        entry: `./${ENTRY}`,
-        outfile: join(this.directory, "dist/app.js"),
-        production: false,
-        write: false,
-      }),
-      absWorkingDir: this.directory,
-      logLevel: "silent",
-      metafile: true,
-    });
-    const inputs = Object.entries(metafile.inputs);
-    const compiled = await this.#compiler.compile(
-      inputs.map(([key, { format }]) => ({
-        path: resolve(this.directory, key),
-        format,
-      })),
+  async #build(): Promise<RefreshBuild> {
+    return refreshBuild(
+      await buildApp(this.directory, this.#compiler, { build: BUILD }),
     );
-    const modules = new Map<string, CompiledModule>();
-    const graph: Record<string, GraphModule> = {};
-    for (const [key, { imports }] of inputs) {
-      const module = compiled.get(resolve(this.directory, key));
-      if (module === undefined) throw new Error(`no module ${key}`);
-      modules.set(key, module);
-      graph[key] = {
-        hash: module.hash,
-        imports: Object.fromEntries(
-          // No code asks for what has no specifier: `<runtime>`, esbuild's own helpers, which
-          // the compiled module has inside it.
-          imports.flatMap(({ original, path }) =>
-            original === undefined ? [] : [[original, path] as const],
-          ),
-        ),
-        ...(module.app ? { app: true } : {}),
-        ...(module.request === null ? {} : { request: module.request }),
-      };
-    }
-    return { graph: { entry: ENTRY, base: 1, modules: graph }, modules };
   }
-}
-
-/** The script that gives a registry `graph` and the code of `defined`. */
-function linked(
-  graph: Graph,
-  modules: ReadonlyMap<string, CompiledModule>,
-  defined: readonly string[],
-): string {
-  const definitions = defined.map(
-    (key) =>
-      `__dektoHot.define(${JSON.stringify(key)}, function (exports, module, require) {\n${modules.get(key)?.code}\n});\n`,
-  );
-  return `\n__dektoHot.begin(${JSON.stringify(graph)});\n${definitions.join("")}__dektoHot.run();\n`;
 }

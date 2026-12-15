@@ -26,26 +26,42 @@ export interface ScriptRun {
   readonly texts: readonly string[];
   /** Each exception, unhandled rejection, refused load and stop of a session, in order. */
   readonly problems: readonly string[];
+  /** The value of each refresh script that ran to its end. */
+  readonly refreshed: readonly string[];
+}
+
+/** A script that runs in the session of the one before. Its stacks call it `app.<n>.js`, too. */
+export interface RefreshOf {
+  readonly refresh: string;
 }
 
 /**
- * Runs scripts in the real engine, each in a session of its own that replaces the one before.
- * The next one loads, and after the last the runner quits, once the running one logs `end` or
- * cannot go on. Rejects if the runner does not end as a quit ends it.
+ * Runs scripts in the real engine, each in a session of its own that replaces the one before,
+ * unless it is a {@link RefreshOf}. The next one starts, and after the last the runner quits,
+ * once the running one logs `end` or cannot go on, or once a refresh has run. Rejects if the
+ * runner does not end as a quit ends it.
  */
 export async function runScripts(
-  scripts: readonly string[],
+  scripts: readonly (string | RefreshOf)[],
 ): Promise<ScriptRun> {
   const directory = temporaryDirectory();
   const texts: string[] = [];
   const problems: string[] = [];
+  const refreshed: string[] = [];
   const ended = Promise.withResolvers<SessionInput>();
+  let started = 0;
   let session = 0;
   const next = () => {
-    const script = scripts[session];
+    const script = scripts[started];
     if (script === undefined) return runner.send({ type: "quit" });
-    session += 1;
-    const bundle = join(directory, `app.${session}.js`);
+    started += 1;
+    const bundle = join(directory, `app.${started}.js`);
+    if (typeof script !== "string") {
+      writeFileSync(bundle, script.refresh);
+      runner.send({ type: "refresh", session, refresh: started, bundle });
+      return;
+    }
+    session = started;
     writeFileSync(bundle, script);
     runner.send({ type: "load", session, bundle });
   };
@@ -55,17 +71,24 @@ export async function runScripts(
     // A session that was replaced may still have said something.
     if (line.session !== session) return;
     if (line.type === "console" && line.text !== "end") texts.push(line.text);
-    const isProblem = ["exception", "load_failed", "stopped"].includes(
-      line.type,
-    );
+    if (line.type === "refreshed") refreshed.push(line.result);
+    const isProblem =
+      ["exception", "load_failed", "stopped"].includes(line.type) ||
+      // One that failed the session had its exception before.
+      (line.type === "refresh_failed" && line.reason !== "failed");
     if (isProblem) problems.push(line.message ?? line.detail);
     // After an unhandled rejection a session goes on.
-    if (line.text === "end" || (isProblem && line.rejection !== true)) next();
+    if (
+      line.text === "end" ||
+      line.type === "refreshed" ||
+      (isProblem && line.rejection !== true)
+    )
+      next();
   });
   onTestFinished(() => runner.kill());
   next();
   const exit = await ended.promise;
   if (exit.type !== "runner_exited" || exit.code !== 0)
     throw new Error(`the runner did not quit: ${JSON.stringify(exit)}`);
-  return { texts, problems };
+  return { texts, problems, refreshed };
 }
