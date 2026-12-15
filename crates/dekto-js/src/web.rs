@@ -12,6 +12,7 @@
 
 pub(crate) mod bytes;
 mod form;
+pub(crate) mod load;
 pub(crate) mod text;
 mod url;
 

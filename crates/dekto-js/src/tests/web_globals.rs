@@ -16,7 +16,7 @@ const HELPERS: &str = r"
 
 /// Runs `body` as a bundle on the virtual clock until it idles, and returns each value it
 /// logged. An uncaught exception fails the test.
-fn logged(body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
+pub(super) fn logged(body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
     let outputs = manual(&format!("{HELPERS}\n{body}"), vec![])?;
     if let Some(exception) = outputs
         .iter()
@@ -33,7 +33,7 @@ fn logged(body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
 /// Logs, for each global named in the JS array `names`, its property attributes, `name`,
 /// `length`, prototype members (a method's length, or its accessor kind), statics,
 /// enumerable members and `Symbol.toStringTag` descriptor, and returns that object.
-fn shapes(names: &str) -> Result<Json, Box<dyn StdError>> {
+pub(super) fn shapes(names: &str) -> Result<Json, Box<dyn StdError>> {
     let mut logged = logged(&format!("const names = {names};\n{SHAPES}"))?;
     Ok(logged.pop().ok_or("nothing was logged")?)
 }
@@ -66,16 +66,16 @@ const SHAPES: &str = r"
         log(shapes);
 ";
 
-const GET: &str = "get";
+pub(super) const GET: &str = "get";
 const BOTH: &str = "get/set";
 
 /// A global's `Symbol.toStringTag` descriptor, as Web IDL defines it.
-fn tag(name: &str) -> Json {
+pub(super) fn tag(name: &str) -> Json {
     json!({"value": name, "writable": false, "enumerable": false, "configurable": true})
 }
 
 /// Writable, not enumerable, configurable: how the globals are defined.
-fn global() -> Json {
+pub(super) fn global() -> Json {
     json!([true, false, true])
 }
 
@@ -271,7 +271,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             for (const key of Reflect.ownKeys(value)) {
                 const name = String(key);
                 if (['parseUrl', 'setUrl', 'formParse', 'formSerialize', 'utf8Encode',
-                    'utf8Decode', 'web'].includes(name)) found.push(`${path}.${name}`);
+                    'utf8Decode', 'web', 'streams', 'builtins', 'microtask', 'PromiseType',
+                    'requests'].includes(name)) found.push(`${path}.${name}`);
                 const property = Object.getOwnPropertyDescriptor(value, key);
                 if ('value' in property) visit(property.value, `${path}.${name}`, depth + 1);
                 visit(property.get, `${path}.${name}[get]`, depth + 1);
@@ -280,11 +281,17 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             visit(Object.getPrototypeOf(value), `${path}.__proto__`, depth + 1);
         };
         const controller = new AbortController();
+        // Before the first read of a stream global, through its accessor, and after it.
+        visit(globalThis, 'globalThis', 0);
+        let given;
+        const stream = new ReadableStream({ start(value) { given = value; } });
+        seen.clear();
         visit(globalThis, 'globalThis', 0);
         const samples = { url, params: url.searchParams, iterator: url.searchParams.entries(),
             controller, signal: controller.signal, any: AbortSignal.any([controller.signal]),
             timeout: AbortSignal.timeout(1), event: new Event('x'), encoder: new TextEncoder(),
-            decoder: new TextDecoder() };
+            decoder: new TextDecoder(), given, reader: stream.getReader(),
+            chunks: new ReadableStream().values(), branches: new ReadableStream().tee() };
         visit(samples, 'samples', 0);
         log(found);
         ",

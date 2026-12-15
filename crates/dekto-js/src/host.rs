@@ -146,9 +146,15 @@ struct WebKeys {
     http_keys: Rc<crate::session::http_calls::HttpKeys>,
 }
 
+/// The first host interface version that has the globals which load on first use
+/// (`web/load.rs`). A bundle learns what it may use from that number, so an engine that
+/// still reports an older one leaves them undefined, except in this crate's own tests.
+const LAZY_GLOBALS_SINCE: u32 = 10;
+
 /// Evaluates `web.js` with the native web helpers and fetch's request primitive, after
 /// `host.js` (its timers and `performance.now`) and before the bundle. The helpers, `send`
 /// and `cancel` stay in the prelude's closure: they are never on `globalThis` or `__dekto`.
+/// The globals that load on first use follow it.
 fn web_globals(
     ctx: &Ctx<'_>,
     state: &Rc<Session>,
@@ -158,10 +164,11 @@ fn web_globals(
     let request = crate::session::http_calls::functions(ctx, state, http)?;
     #[cfg(test)]
     expose_http(ctx, http, &request)?;
-    let mut eval = rquickjs::context::EvalOptions::default();
-    eval.filename = Some("dekto:web".into());
-    let prelude: Function = ctx.eval_with_options(include_str!("web.js"), eval)?;
+    let prelude = crate::web::load::evaluate(ctx, "dekto:web", include_str!("web.js"))?;
     prelude.call::<_, ()>((helpers.object, request.send, request.cancel))?;
+    if cfg!(test) || crate::HOST_INTERFACE_VERSION >= LAZY_GLOBALS_SINCE {
+        crate::web::load::install(ctx)?;
+    }
     Ok(WebKeys {
         keys: helpers.keys,
         http_keys: request.keys,

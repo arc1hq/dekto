@@ -439,6 +439,7 @@ mod updates;
 mod watchdog;
 mod web_fetch;
 mod web_globals;
+mod web_streams;
 mod web_text;
 mod web_url;
 mod windowed_heap;
