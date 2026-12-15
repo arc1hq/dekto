@@ -4,9 +4,13 @@
 //! reached through the test-only `__dektoSocketTest`. The lane alone is in `socket/tests.rs`.
 use std::sync::atomic::AtomicUsize;
 
+use rquickjs::{Context, Function, Persistent, Runtime};
+
+use super::headroom::with_headroom;
 use super::http::ACK;
 use super::*;
 use crate::http::tests::Lease;
+use crate::session::{Session, http_calls, socket_calls};
 use crate::socket::tests::{ByHand, Opened, binary, closed, text};
 use crate::{
     HttpBusy, HttpHost, HttpReply, HttpTicket, NativeHttp, NativeSockets, SocketBusy, SocketEvents,
@@ -97,8 +101,6 @@ fn stopped(running: Running) -> (Vec<String>, StopReason) {
 }
 
 const GOING_AWAY: &[Option<(u16, String)>] = &[Some((1001, String::new()))];
-
-const NOTHING: &[&str] = &[];
 
 #[test]
 fn the_functions_are_neither_on_dekto_nor_global_unless_a_test_exposes_them() {
@@ -711,30 +713,81 @@ fn a_message_the_heap_cannot_hold_stops_the_session_and_gives_its_lease_back() {
     }
 }
 
+/// 4 Mi wide units are within the limit, so they are converted, and their 12 MiB copy is the
+/// call's first large request. They are built before the heap is measured, so the session
+/// always reaches the call: a bundle that fills a heap of fixed size can run out of it first.
 #[test]
-fn a_string_the_heap_cannot_convert_stops_the_session_and_sends_nothing() {
-    const HEAP: usize = 32 * 1024 * 1024;
-    // Within the limit, so it is converted; with 14 MiB more held, the 12 MiB copy does not
-    // fit.
-    let (running, host) = {
-        let host = Arc::new(ByHand::default());
-        let mut options = exposed(
-            r"const token = connect('a');
-              const filler = 'ࠀ'.repeat(7 * 1024 * 1024);
-              const wide = 'ࠀ'.repeat(4 * 1024 * 1024);
-              attempt(() => send(token, wide));
-              console.log('after');",
-            Some(host.clone()),
-        );
-        options.limits.memory_bytes = HEAP;
-        (Running::start(options), host)
-    };
+fn a_string_the_heap_cannot_convert_stops_the_session_and_sends_nothing() -> TestResult {
+    /// Room for small allocations and the engine's errors, none for the copy.
+    const HEADROOM: usize = 4 * 1024 * 1024;
+    let runtime = Runtime::new()?;
+    let context = Context::full(&runtime)?;
+    let limit_bytes = Limits::default().memory_bytes;
+    let reserve = Rc::new(Reserve::arm(&context, limit_bytes)?);
+    let _guard = ReserveGuard(&reserve);
+    let state = Rc::new(Session::new(
+        limit_bytes,
+        Arc::default(),
+        reserve.clone(),
+        Arc::default(),
+    ));
+    let host = Arc::new(ByHand::default());
+    let (keys, out_of_memory) = with_headroom(
+        &runtime,
+        &context,
+        |ctx| {
+            let keys = http_calls::functions(ctx, &state, &NativeHttp::default())?.keys;
+            let sockets = NativeSockets::new(host.clone());
+            let functions = socket_calls::functions(ctx, &state, &sockets, &keys)?;
+            let setup: Function = ctx.eval(
+                r"(open, send) => {
+                    const token = open('wss://example.test/', [], [], () => {});
+                    const wide = 'ࠀ'.repeat(4 * 1024 * 1024);
+                    return () => send(token, wide);
+                }",
+            )?;
+            let attempt: Function = setup.call((functions.open, functions.send))?;
+            Ok((keys, Persistent::save(ctx, attempt)))
+        },
+        HEADROOM,
+        |ctx, (keys, attempt)| {
+            let sent = attempt
+                .restore(ctx)
+                .and_then(|attempt| attempt.call::<_, bool>(()));
+            assert!(sent.is_err());
+            (keys, crate::diagnostics::out_of_memory(ctx, &ctx.catch()))
+        },
+    )?;
+    // The engine's failure is not a refusal.
+    assert!(out_of_memory);
+    assert_eq!(state.reason(), StopReason::OutOfMemory { limit_bytes });
     let told = host.only().told;
-    let (lines, reason) = stopped(running);
-    assert_eq!(lines, NOTHING);
-    assert_eq!(reason, StopReason::OutOfMemory { limit_bytes: HEAP });
     assert_eq!(told.sent(), []);
+    // What the session holds goes before the engine.
+    state.clear_services();
+    drop(keys);
     assert_eq!(told.closes(), GOING_AWAY);
+    Ok(())
+}
+
+/// An ordinary exception of a getter becomes `invalid_argument`; this one must not.
+#[test]
+fn a_getter_that_fills_the_heap_while_open_decodes_stops_the_session() {
+    const HEAP: usize = 8 * 1024 * 1024;
+    let host = Arc::new(ByHand::default());
+    let mut options = exposed(
+        "const names = Object.defineProperty(['a'], 0, {get() {
+             for (const hog = [];;) hog.push(new ArrayBuffer(65536));
+         }});
+         attempt(() => open(url, names, [], () => {}));
+         console.log('after');",
+        Some(host.clone()),
+    );
+    options.limits.memory_bytes = HEAP;
+    let (lines, reason) = stopped(Running::start(options));
+    assert_eq!(lines, Vec::<String>::new());
+    assert_eq!(reason, StopReason::OutOfMemory { limit_bytes: HEAP });
+    assert_eq!(host.opened().len(), 0);
 }
 
 #[test]
