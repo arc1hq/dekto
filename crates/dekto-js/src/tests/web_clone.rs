@@ -362,6 +362,7 @@ fn functions_symbols_and_host_objects_are_refused_with_a_data_clone_error() -> T
         const byPrototype = {{
             promise: Promise.resolve(), generator: (function* () {{}})(), asyncGenerator: (async function* () {{}})(),
             arrayIterator: [].values(), mapIterator: new Map().keys(), paramsIterator: new URLSearchParams().keys(),
+            formIterator: new FormData().keys(),
         }};
         const refused = {{
             function: () => {{}}, class: class {{}}, symbol: Symbol(), boxedSymbol: Object(Symbol()),
@@ -376,7 +377,7 @@ fn functions_symbols_and_host_objects_are_refused_with_a_data_clone_error() -> T
             chunks: new ReadableStream().values(), writable: new WritableStream(),
             writer: new WritableStream().getWriter(), transform: new TransformStream(),
             encoding: new TextEncoderStream(), decoding: new TextDecoderStream(),
-            counting: new CountQueuingStrategy({{ highWaterMark: 1 }}),
+            counting: new CountQueuingStrategy({{ highWaterMark: 1 }}), form: new FormData(),
             measuring: new ByteLengthQueuingStrategy({{ highWaterMark: 1 }}), crypto,
             controlled: (() => {{ let given; new ReadableStream({{ start(value) {{ given = value; }} }}); return given; }})(),
             sinking: (() => {{ let given; new WritableStream({{ start(value) {{ given = value; }} }}); return given; }})(),
@@ -399,7 +400,7 @@ fn functions_symbols_and_host_objects_are_refused_with_a_data_clone_error() -> T
         check('nested', {{ list: [new Map([[1, {{ deep: () => {{}} }}]])] }});
         log([Object.keys(refused).length, unexpected]);"
     ))?;
-    assert_eq!(logged, [json!([38, []])]);
+    assert_eq!(logged, [json!([39, []])]);
     Ok(())
 }
 
@@ -412,6 +413,37 @@ fn a_host_object_made_after_the_first_clone_is_refused_too() -> TestResult {
             refusal(Object.setPrototypeOf(crypto, null))]);"
     ))?;
     assert_eq!(logged, [json!([REFUSED, REFUSED])]);
+    Ok(())
+}
+
+#[test]
+fn a_blob_and_a_file_are_cloned_with_their_bytes_type_and_name() -> TestResult {
+    let logged = logged(
+        r"
+        const blob = new Blob(['ab'], { type: 'a/b' });
+        const file = new File(['cde'], 'n', { type: 'c/d', lastModified: 5 });
+        class Mine extends File {}
+        const mine = Object.assign(new Mine(['f'], 'm'), { extra: 1 });
+        const [first, second, third] = structuredClone([blob, file, mine]);
+        const shared = structuredClone({ one: blob, map: new Map([[1, blob]]) });
+        // The wrong prototype, or the right one over nothing.
+        const bare = structuredClone(Object.setPrototypeOf(new Blob(['xyz']), null));
+        const fake = structuredClone(Object.assign(Object.create(Blob.prototype), { own: 1 }));
+        log([first !== blob, first.constructor === Blob, first.type, second.constructor === File, second.name,
+            second.lastModified, second.type, third.constructor === File, third.extra === undefined,
+            shared.one === shared.map.get(1), shared.one === blob, bare instanceof Blob && bare.size, fake]);
+        Promise.all([first, second, third].map((copy) => copy.text())).then(log);
+        ",
+    )?;
+    assert_eq!(
+        logged,
+        [
+            json!([
+                true, true, "a/b", true, "n", 5, "c/d", true, true, true, false, 3, {"own": 1}
+            ]),
+            json!(["ab", "cde", "f"]),
+        ]
+    );
     Ok(())
 }
 

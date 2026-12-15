@@ -282,7 +282,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
                 const name = String(key);
                 if (['parseUrl', 'setUrl', 'formParse', 'formSerialize', 'utf8Encode',
                     'utf8Decode', 'web', 'streams', 'transforms', 'isHost', 'tellBy', 'randomBytes', 'builtins', 'internals', 'microtask',
-                    'PromiseType', 'requests', 'writes', 'aborter', 'finished'].includes(name))
+                    'PromiseType', 'requests', 'writes', 'aborter', 'finished', 'loaders', 'blobs', 'storageOf',
+                    'newUuid', 'encodeForm', 'cloneBlob'].includes(name))
                     found.push(`${path}.${name}`);
                 const property = Object.getOwnPropertyDescriptor(value, key);
                 if ('value' in property) visit(property.value, `${path}.${name}`, depth + 1);
@@ -297,6 +298,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
         let given;
         const stream = new ReadableStream({ start(value) { given = value; } });
         let writing, transforming;
+        const form = new FormData();
+        form.append('f', new Blob(['x']));
         const writable = new WritableStream({ start(value) { writing = value; } });
         const transform = new TransformStream({ start(value) { transforming = value; } });
         seen.clear();
@@ -309,7 +312,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             writable, writing, writer: writable.getWriter(), transform, transforming,
             encoding: new TextEncoderStream(), decoding: new TextDecoderStream(),
             counting: new CountQueuingStrategy({ highWaterMark: 1 }), crypto,
-            copy: structuredClone({ error: new Error('x'), map: new Map([[1, new Date(0)]]) }) };
+            copy: structuredClone({ error: new Error('x'), map: new Map([[1, new Date(0)]]) }),
+            blob: new Blob(['x']), file: new File(['x'], 'n'), form, fields: form.entries(), sent: new Response(form) };
         visit(samples, 'samples', 0);
         log(found);
         ",

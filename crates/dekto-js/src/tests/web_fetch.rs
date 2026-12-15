@@ -29,7 +29,7 @@ type Answer = dyn Fn(&HttpRequest) -> Result<HttpResponse, HttpError> + Send + S
 
 /// A host that answers every request at once with `answer`'s result for it, and keeps a
 /// copy of each request.
-struct Answering {
+pub(super) struct Answering {
     answer: Box<Answer>,
     requests: Mutex<Vec<HttpRequest>>,
     cancels: Arc<AtomicUsize>,
@@ -47,7 +47,7 @@ impl Answering {
     }
 
     /// Each request's method, URL, headers (values as lossy text), body and redirect mode.
-    fn seen(&self) -> Vec<Json> {
+    pub(super) fn seen(&self) -> Vec<Json> {
         self.requests
             .lock()
             .unwrap()
@@ -92,13 +92,16 @@ impl HttpHost for Answering {
 }
 
 /// A host that answers every request 200 with the body `"{}"`.
-fn ok() -> Arc<Answering> {
+pub(super) fn ok() -> Arc<Answering> {
     Answering::new(|_| Ok(response(200, b"{}")))
 }
 
 /// Runs `body` as a bundle with `fetch` going to `host`, on the virtual clock until it
 /// idles, and returns each value it logged. An uncaught exception fails the test.
-fn fetched(body: &str, host: Option<Arc<dyn HttpHost>>) -> Result<Vec<Json>, Box<dyn StdError>> {
+pub(super) fn fetched(
+    body: &str,
+    host: Option<Arc<dyn HttpHost>>,
+) -> Result<Vec<Json>, Box<dyn StdError>> {
     let (outputs, _) = manual_options(fetching(&format!("{HELPERS}\n{body}"), host), vec![])?;
     if let Some(exception) = outputs
         .iter()
@@ -437,7 +440,7 @@ fn bodies_of_other_kinds_and_bodies_on_get_or_head_are_refused() -> TestResult {
         ",
         Some(ok()),
     )?;
-    let unsupported = "TypeError: The body must be a string, an ArrayBuffer, an ArrayBufferView or URLSearchParams";
+    let unsupported = "TypeError: The body must be a string, an ArrayBuffer, an ArrayBufferView, a Blob, a FormData or URLSearchParams";
     let shared = "TypeError: A SharedArrayBuffer cannot be a body";
     let get = "TypeError: A GET or HEAD request cannot have a body";
     assert_eq!(logged[0], json!([get, json!(unsupported)]));
@@ -478,8 +481,7 @@ fn a_body_is_read_once_and_json_rejects_what_does_not_parse() -> TestResult {
             log([await empty.text(), await empty.text(), empty.bodyUsed, empty.body,
                 (await empty.arrayBuffer()).byteLength]);
             const unsupported = new Response('x');
-            log([await outcome(unsupported.blob()), await outcome(unsupported.formData()),
-                unsupported.bodyUsed, await unsupported.text()]);
+            log([await outcome(unsupported.formData()), unsupported.bodyUsed, await unsupported.text()]);
             log([await outcome(Response.prototype.text.call({})),
                 await outcome(Request.prototype.json.call(new Response('1')))]);
         })();
@@ -504,8 +506,7 @@ fn a_body_is_read_once_and_json_rejects_what_does_not_parse() -> TestResult {
     assert_eq!(
         logged[4],
         json!([
-            "TypeError: Blob bodies are not supported [unsupported]",
-            "TypeError: FormData bodies are not supported [unsupported]",
+            "TypeError: Reading a body as FormData is not supported [unsupported]",
             false,
             "x"
         ])

@@ -5,14 +5,16 @@
 //! the files may use. It runs before the bundle, as `web.js` does. Each file is one function
 //! that takes those built-ins, what else it needs (what the file it builds on gives it, or a
 //! native helper) and a way to tell the objects it makes, and returns the globals it defines
-//! by name. `body-streams.js` defines none: it loads when a response needs a stream object.
+//! by name. Two define none: `body-streams.js` loads when a response needs a stream object, and
+//! `multipart.js` when a form becomes a body.
 
 use super::random;
-use rquickjs::{Ctx, Function, context::EvalOptions};
+use crate::properties::define_own;
+use rquickjs::{Ctx, Function, Object, context::EvalOptions};
 
 /// Defines the globals that load on first use, and gives `connect`, which `web.js` returned,
-/// the way to what a response's body needs of them. Call it before any bundle code runs.
-/// `source` gives `crypto` its random bytes.
+/// the way to what a body needs of them. Call it before any bundle code runs. `source` gives
+/// `crypto` and the boundaries of forms their random bytes.
 ///
 /// The loaders are closure arguments of `load.js`, so no bundle can name them, and they
 /// take no input. A load that fails, for example out of heap or stack, throws the engine's
@@ -22,21 +24,28 @@ pub(crate) fn install<'js>(
     connect: Function<'js>,
     source: random::Source,
 ) -> rquickjs::Result<()> {
-    let streams = loader(ctx, "dekto:streams", include_str!("streams.js"))?;
-    let transforms = loader(ctx, "dekto:transforms", include_str!("transforms.js"))?;
-    let bodies = loader(ctx, "dekto:body-streams", include_str!("body-streams.js"))?;
-    let random = loader(ctx, "dekto:random", include_str!("random.js"))?;
-    let clone = loader(ctx, "dekto:clone", include_str!("clone.js"))?;
+    let loaders = Object::new(ctx.clone())?;
+    for (key, name, source) in [
+        ("streams", "dekto:streams", include_str!("streams.js")),
+        (
+            "transforms",
+            "dekto:transforms",
+            include_str!("transforms.js"),
+        ),
+        (
+            "bodies",
+            "dekto:body-streams",
+            include_str!("body-streams.js"),
+        ),
+        ("random", "dekto:random", include_str!("random.js")),
+        ("clone", "dekto:clone", include_str!("clone.js")),
+        ("blob", "dekto:blob", include_str!("blob.js")),
+        ("multipart", "dekto:multipart", include_str!("multipart.js")),
+    ] {
+        define_own(&loaders, key, loader(ctx, name, source)?)?;
+    }
     let random_bytes = random::function(ctx, source)?;
-    evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((
-        streams,
-        transforms,
-        bodies,
-        connect,
-        random,
-        clone,
-        random_bytes,
-    ))
+    evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((loaders, connect, random_bytes))
 }
 
 /// A JS function that compiles `source`, named `name` in stack traces, and returns the

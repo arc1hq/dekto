@@ -1241,7 +1241,6 @@
     coded,
     failure,
     isParams,
-    joined,
     limited,
     onAbort,
     pairsOf,
@@ -1718,13 +1717,16 @@
       return body.arrayBuffer(() => this.#body);
     }
     blob() {
-      return body.unsupported(() => this.#body, "Blob");
+      return body.blob(
+        () => this.#body,
+        () => headerList(this.#headers),
+      );
     }
     bytes() {
       return body.bytes(() => this.#body);
     }
     formData() {
-      return body.unsupported(() => this.#body, "FormData");
+      return body.formData(() => this.#body);
     }
     json() {
       return body.json(() => this.#body);
@@ -1857,13 +1859,16 @@
       return body.arrayBuffer(() => this.#body);
     }
     blob() {
-      return body.unsupported(() => this.#body, "Blob");
+      return body.blob(
+        () => this.#body,
+        () => headerList(this.#headers),
+      );
     }
     bytes() {
       return body.bytes(() => this.#body);
     }
     formData() {
-      return body.unsupported(() => this.#body, "FormData");
+      return body.formData(() => this.#body);
     }
     json() {
       return body.json(() => this.#body);

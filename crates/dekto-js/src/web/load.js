@@ -1,14 +1,17 @@
-(streams, transforms, bodies, connect, random, clone, randomBytes) => {
-  // Globals whose file loads when a bundle first reads one of them. `streams`, `transforms`,
-  // `bodies`, `random` and `clone` are native's loaders of one file each (load.rs), which
-  // compile it and return its function; `connect` is body.js's and takes the way to what a
-  // response needs of the streams; `randomBytes` is the native helper of random.js
-  // (random.rs). They all stay in this closure. A file loads after the bundle has run, so it
-  // may use nothing but syntax and these built-ins, captured here before the bundle runs: a
-  // bundle that patches a prototype or replaces a global cannot change how it works.
+(loaders, connect, randomBytes) => {
+  // Globals whose file loads when a bundle first reads one of them. `loaders` are native's, of
+  // one file each (load.rs), which compile it and return its function; `connect` is body.js's
+  // and takes the way to what a body needs of the streams, blobs and forms; `randomBytes` is
+  // the native helper of random.js (random.rs). They all stay in this closure. A file loads
+  // after the bundle has run, so it may use nothing but syntax and these built-ins, captured
+  // here before the bundle runs: a bundle that patches a prototype or replaces a global cannot
+  // change how it works.
+  const { streams, transforms, bodies, random, clone, blob, multipart } =
+    loaders;
   const define = Object.defineProperty,
     attempt = Reflect.defineProperty,
     descriptor = Object.getOwnPropertyDescriptor,
+    { hasOwn } = Object,
     global = globalThis;
   const getter = (type, key) => descriptor(type.prototype, key).get;
   const TypedArray = Object.getPrototypeOf(Uint8Array);
@@ -48,6 +51,12 @@
     ),
     concatString: String.prototype.concat,
     sliceString: String.prototype.slice,
+    findText: String.prototype.indexOf,
+    lowerCase: String.prototype.toLowerCase,
+    wellFormed: String.prototype.toWellFormed,
+    now: Date.now,
+    min: Math.min,
+    max: Math.max,
     AbortControllerType: AbortController,
     abort: AbortController.prototype.abort,
     signalOf: getter(AbortController, "signal"),
@@ -67,10 +76,11 @@
     offsetOf: getter(TypedArray, "byteOffset"),
     bytesOf: getter(TypedArray, "byteLength"),
     setBytes: TypedArray.prototype.set,
-    // The rest are for clone.js, which tells the type of an object by its own built-ins.
+    // The rest are for clone.js, which tells the type of an object by its own built-ins, and
+    // some of them for blob.js too.
     prototypeOf: Object.getPrototypeOf,
     descriptor,
-    hasOwn: Object.hasOwn,
+    hasOwn,
     ownNames: Object.keys,
     isPrototype: Object.prototype.isPrototypeOf,
     ObjectType: Object,
@@ -203,9 +213,12 @@
       if (!replaced) {
         replaced = true;
         for (let index = 0; index < names.length; index++) {
-          const key = names[index];
-          // `attempt`, because a frozen global object keeps its accessors.
-          if (descriptor(global, key)?.get === getters[key])
+          const key = names[index],
+            found = descriptor(global, key);
+          if (found === undefined) continue;
+          // Its own `get`, because a bundle can put another on Object.prototype. `attempt`,
+          // because a frozen global object keeps its accessors.
+          if (hasOwn(found, "get") && found.get === getters[key])
             attempt(global, key, {
               __proto__: null,
               value: types[key],
@@ -263,16 +276,39 @@
     "ByteLengthQueuingStrategy",
   ]);
   const bodyStreams = once(bodies, readableInternals);
-  connect(
-    () => bodyStreams().internals,
-    () => streamsLoaded,
+  const secure = once(random, () => randomBytes);
+  lazily(secure, ["crypto", "Crypto"]);
+  let blobsLoaded = false;
+  const blobs = once(
+    () => {
+      const run = blob();
+      blobsLoaded = true;
+      return run;
+    },
+    // The way to them, so that a Blob that is never streamed loads no streams.
+    () => readableInternals,
   );
+  lazily(blobs, ["Blob", "File", "FormData"]);
+  const forms = once(multipart, () => ({
+    __proto__: null,
+    blobs: blobs().internals,
+    newUuid: () => secure().internals.newUuid(),
+  }));
+  connect({
+    __proto__: null,
+    streams: () => bodyStreams().internals,
+    anyStream: () => streamsLoaded,
+    blobs: () => blobs().internals,
+    anyBlob: () => blobsLoaded,
+    forms: () => forms().internals,
+  });
   lazily(
-    once(random, () => randomBytes),
-    ["crypto", "Crypto"],
-  );
-  lazily(
-    once(clone, () => (value) => isHost(value)),
+    once(clone, () => ({
+      __proto__: null,
+      isHost: (value) => isHost(value),
+      cloneBlob: (value) =>
+        blobsLoaded ? blobs().internals.cloneOf(value) : undefined,
+    })),
     ["structuredClone"],
   );
 };

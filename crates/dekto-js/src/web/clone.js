@@ -1,11 +1,13 @@
-(builtins, isHost) => {
+(builtins, { isHost, cloneBlob }) => {
   // `structuredClone`, as the HTML standard's StructuredSerializeInternal and
   // StructuredDeserialize define it. Both run in one pass: nothing of the result can be
   // reached before the call returns, so an app cannot tell.
   //
   // Like streams.js, this file loads after the bundle has run, so it uses only syntax, the
-  // built-ins and `isHost`, which tells the objects the files of load.js made. A list has no
-  // prototype either, so that a setter on Array.prototype never sees what is added to it.
+  // built-ins, `isHost`, which tells the objects the files of load.js made, and `cloneBlob`,
+  // which makes a new Blob or File over the same bytes, as these never change, and gives
+  // undefined for anything else. A list has no prototype either, so that a setter on
+  // Array.prototype never sees what is added to it.
   //
   // Where this leaves the standard:
   // - Steps 22 and 23 (other internal slots, exotic objects): nothing a file of JS can call
@@ -402,6 +404,8 @@
     if (isArray(value)) return arrayFrom(work, value);
     if (isError(value)) return errorFrom(work, value);
     if (isView(value)) return viewFrom(work, value);
+    const blob = cloneBlob(value);
+    if (blob !== undefined) return blob;
     switch (quietly(typeOf, value)) {
       case PLAIN:
         break;

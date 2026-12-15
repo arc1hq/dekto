@@ -5,14 +5,14 @@
   //
   // What needs a stream object is in body-streams.js, which loads when a bundle first looks
   // at `body`, clones a response that is still arriving or makes one from a stream. An app
-  // that only calls `text()` and the like never loads it.
+  // that only calls `text()` and the like never loads it. blob.js and multipart.js, which know
+  // what a Blob and a FormData hold, are never loaded to find out that a body is neither.
   const { formSerialize, maxBodyBytes, utf8Decode, utf8Encode } = web;
   const {
     cancel,
     coded,
     failure,
     isParams,
-    joined,
     limited,
     onAbort,
     pairsOf,
@@ -78,6 +78,11 @@
     }
   };
   const encoded = (text) => limited(() => utf8Encode(text));
+  const tooLarge = () =>
+    coded(
+      "Network request failed: the request or response is too large",
+      "too_large",
+    );
 
   // Where the bytes of a body come from. Its `state` is
   // - "here": `bytes` has all of them, over a whole ArrayBuffer this closure owns;
@@ -164,10 +169,11 @@
   const bodyWith = (bytes) => bodyOf(sourceOf("here", bytes), null);
   const isNull = (body) => body.source === null && body.stream === null;
 
-  // `open` loads body-streams.js, and `loaded` says whether any stream can exist.
-  let open, loaded, functions;
+  // What load.js gives: `streams`, `blobs` and `forms` load a file and return its inside, and
+  // `anyStream` and `anyBlob` say whether an object of that file can exist.
+  let later, functions;
   const streams = () => {
-    functions ??= open()({
+    functions ??= later.streams()({
       __proto__: null,
       abandon,
       ask,
@@ -182,11 +188,7 @@
       maxBodyBytes,
       setBytes: (target, bytes, offset) =>
         apply(typedSet, target, [bytes, offset]),
-      tooLarge: () =>
-        coded(
-          "Network request failed: the request or response is too large",
-          "too_large",
-        ),
+      tooLarge,
       Uint8ArrayType,
     });
     return functions;
@@ -210,9 +212,25 @@
     return body.stream;
   };
 
+  // The bytes and the type of a Blob or a FormData, or null for another object. A Blob's are
+  // copied, because it never changes and what reads a body may keep the array. Neither is
+  // put together if it is too large for a request.
+  const extractBlob = (value) => {
+    const { isBlob, isForm, storageOf, typeOf } = later.blobs();
+    if (isForm(value)) {
+      const { encodeForm } = later.forms();
+      const { bytes, type } = limited(() => encodeForm(value, maxBodyBytes));
+      return { __proto__: null, body: bodyWith(bytes), type };
+    }
+    if (!isBlob(value)) return null;
+    const bytes = storageOf(value);
+    if (lengthOf(bytes) > maxBodyBytes) throw tooLarge();
+    const type = typeOf(value) || null;
+    return { __proto__: null, body: bodyWith(copyOf(bytes)), type };
+  };
   // The Fetch standard's "extract" for what has its bytes: those and the default
-  // Content-Type. An object that is not a string, URLSearchParams or buffer is refused, not
-  // stringified.
+  // Content-Type. An object that is not a string, URLSearchParams, Blob, FormData or buffer is
+  // refused, not stringified.
   const extract = (value) => {
     if (typeof value === "function")
       throw new TypeErrorType("The body must not be a function");
@@ -229,9 +247,11 @@
           throw new TypeErrorType("A SharedArrayBuffer cannot be a body");
         return { __proto__: null, body: bodyWith(bytes), type: null };
       }
+      const extracted = later.anyBlob() ? extractBlob(value) : null;
+      if (extracted !== null) return extracted;
       if (!isStringObject(value))
         throw new TypeErrorType(
-          "The body must be a string, an ArrayBuffer, an ArrayBufferView or URLSearchParams",
+          "The body must be a string, an ArrayBuffer, an ArrayBufferView, a Blob, a FormData or URLSearchParams",
         );
       value = apply(stringValue, value, []);
     }
@@ -243,7 +263,7 @@
   };
   // The same for a response, whose body may also be a stream.
   const extractForResponse = (value) => {
-    if (!loaded() || !streams().isStream(value)) return extract(value);
+    if (!later.anyStream() || !streams().isStream(value)) return extract(value);
     const body = bodyOf(null, value);
     refuseUnusable(body);
     return { __proto__: null, body, type: null };
@@ -312,10 +332,24 @@
     bytes: (read) => consume(read, (bytes) => bytes),
     arrayBuffer: (read) =>
       consume(read, (bytes) => apply(typedBuffer, bytes, [])),
-    unsupported: (read, name) =>
+    // A Blob of the body, whose type is the last Content-Type of `headers`.
+    blob: (read, headers) =>
+      consume(read, (bytes) => {
+        const { newBlob, typeFrom } = later.blobs();
+        const list = headers();
+        let type = "";
+        for (let index = 0; index < list.length; index++)
+          if (list[index][0] === "content-type")
+            type = typeFrom(list[index][1]);
+        return newBlob(bytes, type);
+      }),
+    formData: (read) =>
       new PromiseType(() => {
         read();
-        throw coded(joined(name, " bodies are not supported"), "unsupported");
+        throw coded(
+          "Reading a body as FormData is not supported",
+          "unsupported",
+        );
       }),
 
     // The body that follows `head`, the native head of request `token`. `signal` is the
@@ -363,9 +397,8 @@
       const keep = () => void read;
       react(whole, keep, keep);
     },
-    connect: (opener, peek) => {
-      open = opener;
-      loaded = peek;
+    connect: (given) => {
+      later = given;
     },
   };
 };

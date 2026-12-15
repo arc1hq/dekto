@@ -1430,10 +1430,10 @@ const items: unknown = await response.json();
 `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `Event`,
 `EventTarget`, `URL`, `URLSearchParams`, `TextEncoder` and `TextDecoder` are globals
 (needs host interface 7), as in a browser, and `atob`, `btoa` and `DOMException` come
-with the engine. `ReadableStream`, `WritableStream`, `TransformStream`, `TextDecoderStream`
-and `TextEncoderStream` are globals too (needs host interface 10). Nothing is imported and
-an app's bundle pays nothing for them, so a library that calls the global `fetch` works
-unchanged. Each class's exact behaviour is in
+with the engine. `ReadableStream`, `WritableStream`, `TransformStream`, `TextDecoderStream`,
+`TextEncoderStream`, `Blob`, `File` and `FormData` are globals too (needs host interface 10).
+Nothing is imported and an app's bundle pays nothing for them, so a library that calls the
+global `fetch` works unchanged. Each class's exact behaviour is in
 [host.md](host.md#web-globals-host-interface-7). `fetch` needs no window and no first
 render: a bundle may start requests at module top level. A status outside 200–299
 resolves, as in a browser; only a failure rejects.
@@ -1577,6 +1577,53 @@ to name both, as in `"lib": ["ES2022", "DOM", "DOM.AsyncIterable"]`; without the
 compiler says that `ReadableStream` "must have a '[Symbol.asyncIterator]()' method"
 (TypeScript 5.9).
 
+### Uploading a file
+
+```ts
+import { Dialogs, Files } from "dekto";
+
+async function upload(): Promise<void> {
+  const [picked] = (await Dialogs.open({ types: ["pdf"] })) ?? [];
+  if (picked === undefined) return;
+  const bytes = await Files.readBytes(picked.handle);
+  const form = new FormData();
+  form.append("purpose", "assistants");
+  const type = "application/pdf";
+  form.append("file", new File([new Uint8Array(bytes)], picked.name, { type }));
+  const response = await fetch("https://api.example.com/v1/files", {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+}
+```
+
+`Blob`, `File` and `FormData` are globals (needs host interface 10), as in a browser.
+
+- **A form is sent as `multipart/form-data`.** Do not set `Content-Type` yourself: the header
+  that `fetch` sets names the boundary between the parts, and a server cannot read the form
+  without it.
+- **A Blob is sent as its bytes**, with its `type` as the `Content-Type` if it has one.
+- **A file from disk** is what `Files.readBytes` gives, for a handle from a dialog, a file drop
+  or `Files.list` ([Files](#files)). Give `File` the name, because the handle has no bytes or
+  name of its own, and the `type`, because Dekto does not guess it: without one, a form says
+  `application/octet-stream`.
+- **All of it is in memory.** A Blob holds its bytes in the JavaScript heap, not on disk, and
+  a body is copied when the request is made. A body is at most 16 MiB
+  ([Limits](#limits)), the parts' headers included. A larger one is a `too_large` error before
+  anything is copied or sent. There is no upload progress.
+- **A slice costs nothing.** `blob.slice()`, `new File([blob], name)` and `structuredClone(blob)`
+  share the bytes of `blob`. A `new Blob` of several parts copies them all, so collect the parts
+  in an array and make one Blob at the end, not one for each part.
+- **A Blob in other places.** `response.blob()` gives one. `Files.writeBytes(target.handle, await
+  blob.bytes())` writes one to disk. `Image` does not show one, and there is no
+  `URL.createObjectURL` and no `FileReader`: use `blob.text()`, `blob.bytes()`,
+  `blob.arrayBuffer()` or `blob.stream()`.
+
+The `new Uint8Array(bytes)` is for TypeScript 5.9, whose `File` takes no array that could be over
+a `SharedArrayBuffer`, and the type of `readBytes` does not say that it never is. In JavaScript
+`[bytes]` is enough.
+
 ### Where requests may go
 
 - `https://` to any host.
@@ -1629,10 +1676,12 @@ whether a redirect was followed. The fragment is never sent.
 - **No byte streams.** `getReader({ mode: "byob" })` and a source with `type: "bytes"` are a
   `TypeError`. A stream cannot be transferred, and there is no `textStream()` and no
   `CompressionStream` or `DecompressionStream`.
-- **No `Blob` or `FormData`.** `blob()` and `formData()` reject with `code:
-  "unsupported"`, and such a body is a `TypeError`. Build a multipart body yourself as
-  bytes. An object that is not a string, `URLSearchParams`, `ArrayBuffer` or view is a
-  `TypeError`, never sent as `"[object Object]"`.
+- **No reading of a form.** `formData()` of a request or a response rejects with `code:
+  "unsupported"`. `new FormData()` takes no arguments, since there are no HTML forms.
+- **Blobs stay in memory.** There is no `URL.createObjectURL`, `FileReader` or `FileList`, and a
+  Blob has no `textStream()`. `text()` takes at most 16 MiB.
+- **An unknown object is no body.** One that is not a string, `URLSearchParams`, `Blob`,
+  `FormData`, `ArrayBuffer` or view is a `TypeError`, never sent as `"[object Object]"`.
 - **No cookie jar.** `Set-Cookie` headers are visible through
   `response.headers.getSetCookie()`; send a `Cookie` header yourself. `credentials`,
   `mode`, `cache` and the other browser options are accepted and ignored.
@@ -1657,7 +1706,9 @@ whether a redirect was followed. The fragment is never sent.
   ([Streaming a reply](#streaming-a-reply)).
 
 If your TypeScript configuration includes the DOM library, it types members Dekto does
-not have (a request's `body` as a stream, `blob()`, `FormData`); they fail at run time as above.
+not have: a request's `body` as a stream, `formData()`, the arguments of `new FormData()`,
+`URL.createObjectURL`, `FileReader`. They fail at run time as above. It types `Blob`, `File` and
+`FormData` as Dekto has them.
 
 ### Limits
 
@@ -1753,7 +1804,8 @@ is there.
 ### Libraries
 
 Libraries that call the global `fetch`, read bodies with `text()` or `json()` and cancel
-with `AbortController` (a REST client, a GraphQL client's plain queries) need nothing more.
+with `AbortController` (a REST client, a GraphQL client's plain queries) need nothing more,
+nor do those that upload a `FormData`, such as the file uploads of the `openai` package.
 Features that read `response.body` as a stream (`@defer`, multipart subscriptions, download
 progress) can read it; upload progress does not work. There is no `window`, so a library
 that tells a browser from a server with `typeof window` takes its server path. TanStack
@@ -1782,10 +1834,10 @@ const moved = structuredClone(buffer, { transfer: [buffer] });
 
 `structuredClone` is a global (needs host interface 10), as in a browser. It copies plain data
 of any depth, cycles included: primitives, arrays, plain objects, `Date`, `RegExp`, `Map`,
-`Set`, `Error`, `ArrayBuffer` and its views. An instance of a class becomes a plain object. An
-`ArrayBuffer` in `transfer` is moved without a copy and is detached here. A function, a symbol,
-a Promise and a host object (a `Response`, a stream, an `AbortSignal`) throw a `DOMException`
-named `DataCloneError`.
+`Set`, `Error`, `ArrayBuffer` and its views, `Blob` and `File`. An instance of a class becomes a
+plain object. An `ArrayBuffer` in `transfer` is moved without a copy and is detached here. A
+function, a symbol, a Promise and any other host object (a `Response`, a `FormData`, a stream)
+throw a `DOMException` named `DataCloneError`.
 
 ## Concurrency, rates and errors
 

@@ -12,7 +12,7 @@ use serde_json::{Value as Json, json};
 const CRYPTO: &str = "const CRYPTO = ['crypto', 'Crypto'];";
 
 /// [`logged`] with `source` in the operating system's place.
-fn logged_from(source: Source, body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
+pub(super) fn logged_from(source: Source, body: &str) -> Result<Vec<Json>, Box<dyn StdError>> {
     read(Options {
         random: source,
         ..options(&bundle(body))
@@ -24,7 +24,7 @@ fn logged_from(source: Source, body: &str) -> Result<Vec<Json>, Box<dyn StdError
     clippy::unnecessary_wraps,
     reason = "a source can fail; this one does not"
 )]
-fn counting(bytes: &mut [u8]) -> Result<(), SourceFailed> {
+pub(super) fn counting(bytes: &mut [u8]) -> Result<(), SourceFailed> {
     for (byte, count) in bytes.iter_mut().zip((1..=255).cycle()) {
         *byte = count;
     }
@@ -32,7 +32,7 @@ fn counting(bytes: &mut [u8]) -> Result<(), SourceFailed> {
 }
 
 /// Fails after it has written, as a source that stops half way does.
-fn failing(bytes: &mut [u8]) -> Result<(), SourceFailed> {
+pub(super) fn failing(bytes: &mut [u8]) -> Result<(), SourceFailed> {
     bytes.fill(7);
     Err(SourceFailed)
 }

@@ -50,6 +50,20 @@
     return bytes;
   };
 
+  const newUuid = () => {
+    const bytes = fresh(16);
+    // RFC 9562: version 4 and the variant 10 in binary.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let text = "";
+    for (let index = 0; index < 16; index++) {
+      if (index === 4 || index === 6 || index === 8 || index === 10)
+        text += "-";
+      text += DIGITS[bytes[index] >> 4] + DIGITS[bytes[index] & 0x0f];
+    }
+    return text;
+  };
+
   class Crypto {
     #genuine;
     constructor(key = undefined) {
@@ -93,17 +107,7 @@
     }
     randomUUID() {
       Crypto.#check(this);
-      const bytes = fresh(16);
-      // RFC 9562: version 4 and the variant 10 in binary.
-      bytes[6] = (bytes[6] & 0x0f) | 0x40;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
-      let text = "";
-      for (let index = 0; index < 16; index++) {
-        if (index === 4 || index === 6 || index === 8 || index === 10)
-          text += "-";
-        text += DIGITS[bytes[index] >> 4] + DIGITS[bytes[index] & 0x0f];
-      }
-      return text;
+      return newUuid();
     }
   }
   define(Crypto.prototype, tag, {
@@ -113,5 +117,7 @@
   });
 
   const globals = { __proto__: null, crypto: new Crypto(internal), Crypto };
-  return { __proto__: null, globals };
+  // multipart.js makes a form's boundary with it.
+  const internals = { __proto__: null, newUuid };
+  return { __proto__: null, globals, internals };
 };

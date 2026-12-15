@@ -667,7 +667,7 @@ fn a_response_reads_the_stream_it_was_made_from() {
             "TypeError Body has already been consumed",
             "true",
             "TypeError A response with status 204 cannot have a body",
-            "TypeError The body must be a string, an ArrayBuffer, an ArrayBufferView or URLSearchParams",
+            "TypeError The body must be a string, an ArrayBuffer, an ArrayBufferView, a Blob, a FormData or URLSearchParams",
         ]
     );
     running.stop();

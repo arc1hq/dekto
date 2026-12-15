@@ -23,7 +23,8 @@ inherited prototype setters cannot intercept their construction.
 - Host interface 10 adds the stream globals: `ReadableStream`, `WritableStream`,
   `TransformStream`, their reader, writer and controllers, `TextDecoderStream`,
   `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. It also adds
-  `crypto`, `Crypto` and `structuredClone`. All of them load on their first use
+  `crypto`, `Crypto`, `structuredClone`, `Blob`, `File` and `FormData`. All of them load on
+  their first use
   ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
   From it on, `fetch` resolves at a response's head, `response.body` streams, some network
   errors have a `cause` and `TextEncoder` has `encodeInto`.
@@ -1269,6 +1270,7 @@ nor the end of stdin.
 | `WritableStream`, `WritableStreamDefaultWriter`, `WritableStreamDefaultController`, `TransformStream`, `TransformStreamDefaultController`, `CountQueuingStrategy`, `ByteLengthQueuingStrategy` | The Streams standard's. Loaded on first use.                                                                                                                                                    |
 | `TextDecoderStream`, `TextEncoderStream`                                                                                                                                                       | The Encoding standard's, UTF-8 only like `TextDecoder`. Loaded on first use.                                                                                                                    |
 | `crypto`, `Crypto`                                                                                                                                                                             | `getRandomValues` and `randomUUID` only, from the operating system's random source; there is no `subtle`. Loaded on first use.                                                                  |
+| `Blob`, `File`, `FormData`                                                                                                                                                                     | The File API's and the XMLHttpRequest standard's, without `new FormData(form)`. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).   |
 | `structuredClone(value, { transfer? })`                                                                                                                                                        | The HTML standard's, for plain data. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                              |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
@@ -1380,22 +1382,27 @@ TLS) is in [host-apis.md](host-apis.md#networking).
   surrogates as U+FFFD; default `Content-Type: text/plain;charset=UTF-8`), a `String`
   object (as its string), a `URLSearchParams` (its form serialisation;
   `application/x-www-form-urlencoded;charset=UTF-8`), an `ArrayBuffer` or any
-  `ArrayBufferView` (its bytes; no default type; a detached buffer is an empty body),
+  `ArrayBufferView` (its bytes; no default type; a detached buffer is an empty body), a
+  `Blob` (its bytes; its `type`, if it has one), a `FormData` (the HTML standard's
+  `multipart/form-data` encoding, whose type names the boundary),
   `null` or `undefined` (none). A number, boolean or bigint is sent as its string, as
   WebIDL converts it. Anything else, a `SharedArrayBuffer` and views of one included, is a
   `TypeError`: Dekto refuses an unknown object rather than send `"[object Object]"`.
-  `FormData` and `Blob` bodies are therefore refused, and so is a `ReadableStream` as a
-  request's body. A response can be made from one that is neither locked nor read (else a
-  `TypeError`); it has no default type and its chunks must be `Uint8Array`s. A `Content-Type`
+  A `ReadableStream` as a request's body is refused too. A response can be made from one that is
+  neither locked nor read (else a `TypeError`); it has no default type and its chunks must be
+  `Uint8Array`s. A `Content-Type`
   the app sets is kept. The bytes are copied when the `Request` or `Response` is made,
-  so changing the source afterwards changes nothing. A string or form body over 16 MiB is
-  a `TypeError` with `code: "too_large"`.
+  so changing the source afterwards changes nothing. A string, `URLSearchParams`, `Blob` or
+  `FormData` body over 16 MiB is a `TypeError` with `code: "too_large"`; the bytes of the last
+  two are not joined first.
 - **Reading a body.** `text()` (UTF-8, malformed sequences as U+FFFD, one leading BOM
   stripped), `json()` (`JSON.parse` of `text()`: invalid JSON rejects with a
   `SyntaxError`), `arrayBuffer()` and `bytes()` (a `Uint8Array`) each return a promise and
   read the body once: a second read rejects with a `TypeError`, and `bodyUsed` is then
-  true. A null body reads as empty every time and is never used. `blob()` and `formData()`
-  reject with a `TypeError` whose `code` is `"unsupported"`.
+  true. A null body reads as empty every time and is never used. `blob()` gives a `Blob`
+  whose `type` is the last `Content-Type` header in lower case, or `""` if it holds a
+  character outside of printable ASCII; unlike the standard's, it is not parsed as a MIME type.
+  `formData()` rejects with a `TypeError` whose `code` is `"unsupported"` and reads nothing.
 - **`body`.** A request's is always `null`. A response's is a `ReadableStream`, the same one
   each time until the response is cloned, or `null` for a null body: that of a HEAD request or of status 204, 205 or 304.
   Its chunks are `Uint8Array`s, each over a buffer of its own. Making the stream asks native
@@ -1579,14 +1586,19 @@ of these globals as a configurable, non-enumerable accessor;
   through its own `constructor`.
 - **A load that fails** (out of heap or stack) throws the engine's error out of the read and
   changes nothing. The next read tries again.
-- **Five files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
-  other nine of the streams, `random.js` the two of `crypto` and `clone.js` `structuredClone`.
+- **Seven files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
+  other nine of the streams, `random.js` the two of `crypto`, `blob.js` `Blob`, `File` and
+  `FormData`, and `clone.js` `structuredClone`.
   Reading one of the nine runs `streams.js` too, but turns only the nine into plain properties. `body-streams.js` defines no
   global: it and `streams.js` run when the bundle first reads a response's `body`, or clones a
-  response that is still coming, and no global is replaced by that.
-- **Cost.** A session that uses none of them keeps about 20 KB of heap for them. `streams.js`
+  response that is still coming, and no global is replaced by that. `multipart.js` defines none
+  either: it and `random.js` run when a `FormData` first becomes a body. `x instanceof FormData`
+  runs `blob.js` alone, and `blob.stream()` runs `streams.js`.
+- **Cost.** A session that uses none of them keeps about 30 KB of heap for them. `streams.js`
   keeps about 86 KB more, and `transforms.js` about 106 KB or `body-streams.js` about 19 KB on
-  top of that; `random.js` keeps about 8 KB and `clone.js` about 47 KB.
+  top of that; `random.js` keeps about 8 KB, `clone.js` about 47 KB and `blob.js` about 56 KB,
+  with about 12 KB more for `multipart.js`. The first `x instanceof FormData` of a session
+  compiles `blob.js`, which takes about 0.4 ms in an unoptimised build.
 - **Streams.** `ReadableStream` has `start`, `pull`, `cancel`, a queuing strategy, `getReader`,
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a
@@ -1623,17 +1635,33 @@ of these globals as a configurable, non-enumerable accessor;
   source (`crates/dekto-js/src/web/random.rs`): when it fails, both throw a `DOMException`
   named `OperationError`. A call that throws leaves the array as it was. `new Crypto()` throws
   a `TypeError`.
+- **`Blob` and `File`.** A Blob keeps its bytes in one array in the engine's heap that no
+  bundle can reach: the constructor copies what it is given and every read gives a new copy.
+  `slice()`, a `File` or `Blob` made of one Blob, and a clone share that array. Parts are
+  strings, `ArrayBuffer`s, views and Blobs, and anything else becomes a string, but a
+  `SharedArrayBuffer` is a `TypeError`. The buffers are read after every part and option was
+  converted. `endings: "native"` writes LF. More than 2,147,483,647 bytes are a `RangeError`
+  before any are joined, and so is a string part or a `text()` of more than 16 MiB, which native
+  converts in one piece. `stream()` gives chunks of at most 65,536 bytes and copies each when it
+  is read. A `File`'s `lastModified` defaults to the time of the call.
+- **`FormData`.** The constructor takes no arguments (else a `TypeError`). A Blob that is
+  appended becomes a `File`, named `blob` unless a file name is given, and only a Blob may come
+  with one. Every argument is converted before the entries are looked at, and iteration is live.
+  As a body, line ends in names and string values become CRLF, and CR, LF and `"` in names and
+  file names are sent as `%0D`, `%0A` and `%22`, so that no name can end its line. The boundary
+  is `----dekto-` and a random UUID; when the operating system gives no random bytes, making the
+  body throws the `OperationError` of `crypto`.
 - **`structuredClone`.** Copies primitives, boxed primitives, arrays (holes and extra
   properties included), plain objects, `Date`, `RegExp`, `Map`, `Set`, the standard `Error`
-  types, `DOMException`, `ArrayBuffer` and its views, however deep, and keeps cycles and shared
-  references. An error keeps `message`, `cause` and `stack`, and loses other properties. A type
-  is told by the object itself, not by its prototype or tag. A buffer in `transfer` is moved
-  without a copy and is detached; a call that throws has moved none. Functions, symbols,
-  promises, iterators, weak collections, `SharedArrayBuffer` and the objects of the web globals
-  throw a `DOMException` named `DataCloneError`. Differences from the standard: a `Proxy` is
-  read through its traps instead of refused, and a view that ends where its resizable buffer
-  ends follows the copy's length. Many small objects take about 15 times as long as a JSON round
-  trip, because each is asked for its type.
+  types, `DOMException`, `ArrayBuffer` and its views, `Blob` and `File`, however deep, and
+  keeps cycles and shared references. An error keeps `message`, `cause` and `stack`, and loses
+  other properties. A type is told by the object itself, not by its prototype or tag. A buffer
+  in `transfer` is moved without a copy and is detached; a call that throws has moved none.
+  Functions, symbols, promises, iterators, weak collections, `SharedArrayBuffer` and the other
+  objects of the web globals throw a `DOMException` named `DataCloneError`. Differences from
+  the standard: a `Proxy` is read through its traps instead of refused, and a view that ends
+  where its resizable buffer ends follows the copy's length. Many small objects take about 15
+  times as long as a JSON round trip, because each is asked for its type.
 
 ## Tasks and ordering
 
