@@ -125,6 +125,7 @@ impl Surface {
                 self.stepper_timer.cancel();
                 self.date_timer.cancel();
                 self.environment = None;
+                self.end_secure_input(cx);
                 self.core.update(cx, |core, _| core.images.stop());
                 return Err(error);
             }

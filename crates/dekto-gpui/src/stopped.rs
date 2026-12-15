@@ -115,6 +115,7 @@ impl Surface {
             (std::mem::replace(&mut core.stopped, true), beside)
         });
         if !shown {
+            self.end_secure_input(cx);
             cx.notify();
             for surface in beside {
                 App::notify(cx, surface);

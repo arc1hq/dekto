@@ -975,6 +975,7 @@ impl Surface {
             event,
         });
         crate::status_item::end(session, cx);
+        self.renderer.end_secure_input();
         self.environment = None;
         self.selection_colors = None;
         drop(std::mem::replace(
@@ -1268,6 +1269,10 @@ pub(crate) fn run_process(
         // Before the shutdown hook, which may end the process: a quit answers its events first.
         #[cfg(target_os = "macos")]
         crate::application::install_system_quit(cx, &exit, quits.clone());
+        // Before it too, and before any window opens, whose surface claims it (PWD-1).
+        if let Some(native) = crate::secure_input::NATIVE {
+            crate::secure_input::install(native(), cx);
+        }
         if let Some(shutdown) = hooks.shutdown {
             install_shutdown(cx, submissions.clone(), result.clone(), shutdown);
         }

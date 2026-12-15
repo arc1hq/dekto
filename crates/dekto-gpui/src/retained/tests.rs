@@ -7,6 +7,8 @@ use proptest::prelude::*;
 
 use crate::tests::id;
 
+mod text_handler;
+
 /// Half-point coordinates, so regions and probes land on and between cell edges.
 fn half(value: i16) -> gpui::Pixels {
     px(f32::from(value) / 2.0)

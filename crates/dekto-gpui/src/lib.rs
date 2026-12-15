@@ -87,6 +87,7 @@ mod quit_lane;
 mod quit_replies;
 mod retained;
 mod scroller;
+mod secure_input;
 mod selection_colors;
 mod session;
 mod session_core;

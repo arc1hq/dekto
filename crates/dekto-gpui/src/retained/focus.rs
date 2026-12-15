@@ -7,6 +7,7 @@
 //! keyboard reorder.
 use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
+use crate::secure_input::Claim;
 use dekto_core::{Event, EventKind, NodeId, NodeIdState, NodeMap, NodeRef, Props, Tree};
 use reorder::ReorderReveal;
 use std::collections::HashMap;
@@ -132,6 +133,9 @@ pub(super) struct Focus {
     /// and ring without `visible`. Cached on focus and declaration changes.
     pub(super) text_field: bool,
     pub(super) inactive: bool,
+    /// The window's way to the system's password protection (PWD-1), while its session
+    /// runs and the process has an owner for it; see `Renderer::settle_secure_input`.
+    secure_input: Option<Claim>,
     /// The node the next layout scrolls into view: the Tab or assistive-technology
     /// focus target, or a `ScrollIntoView` target that focus does not follow. It stays
     /// pending across frames while an estimated list cannot make its row ready.
@@ -264,10 +268,12 @@ impl Focus {
 
 impl Renderer {
     pub(crate) fn window_active(&mut self, tree: &Tree, active: bool) {
-        if self.focus.inactive != active {
+        let changed = self.focus.inactive == active;
+        self.focus.inactive = !active;
+        self.settle_secure_input(tree);
+        if !changed {
             return;
         }
-        self.focus.inactive = !active;
         if !active {
             self.dismiss_drawn_passives();
             self.stop_stepper(tree);
@@ -465,6 +471,7 @@ impl Renderer {
             self.change_focus(tree, None, false);
         }
         self.refresh_text_field(tree);
+        self.settle_secure_input(tree);
         // A reveal target that is not the focus target is checked here, because layout
         // needs a live, shown node with derived state.
         if self
@@ -509,6 +516,46 @@ impl Renderer {
         self.update_cursor();
         self.restyle_state(tree, target, State::Focused, &mut pending, &mut effect);
         self.settle(tree, &pending, &mut effect);
+    }
+
+    /// Has `claim` follow this window from now on. The window's first
+    /// [`Renderer::window_active`] settles it.
+    pub(crate) fn follow_secure_input(&mut self, claim: Option<Claim>) {
+        self.focus.secure_input = claim;
+    }
+
+    /// Gives up the system's password protection for good: the window closed, or its
+    /// session failed, stopped or was replaced. Its frame may still take focus changes.
+    pub(crate) fn end_secure_input(&mut self) {
+        self.focus.secure_input = None;
+    }
+
+    /// Whether the person may be typing a secret in this window now: the window is key and
+    /// its focus target is an editable `secure` input. A read-only one takes no keys.
+    fn takes_secret(&self, tree: &Tree) -> bool {
+        !self.focus.inactive
+            && self
+                .focus
+                .target
+                .and_then(|id| tree.get(id))
+                .is_some_and(|node| {
+                    matches!(
+                        node.kind(),
+                        dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(input))
+                            if input.secure && input.editable
+                    )
+                })
+    }
+
+    /// Holds or releases secure event input and the Roman input sources (PWD-1), in this
+    /// call and without asking JS: the one decision behind both. It runs after every focus
+    /// change (`move_focus` is the only one that sets the target), after every commit, which
+    /// may have patched the focused input, and at every activation change. The session's
+    /// end is the claim's.
+    fn settle_secure_input(&self, tree: &Tree) {
+        if let Some(claim) = &self.focus.secure_input {
+            claim.set(self.takes_secret(tree));
+        }
     }
 
     pub(super) fn pointer_focus(&mut self, tree: &Tree, hit: Option<NodeId>) {
@@ -575,6 +622,7 @@ impl Renderer {
         }
         self.focus.target = target;
         self.focus.visible = visible;
+        self.settle_secure_input(tree);
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         if previous != target {

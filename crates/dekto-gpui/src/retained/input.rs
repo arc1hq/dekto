@@ -46,6 +46,7 @@ pub(crate) use commands::{
     EditAvailability, KeyAction, Motion, is_secure, key_action, multiline_key_action,
 };
 use drawn::{Bullets, Drawn, LineOffset};
+pub(super) use ime::PlatformText;
 use multiline::MultilineState;
 
 /// Logical width of the caret bar.

@@ -252,11 +252,13 @@ help is in the [QUIT-1 decision](../../decisions/QUIT-1.md).
 
 `quit_event::install` registers a `DektoQuitEventHandler`, a main-thread-only `NSObject`
 subclass whose one ivar is the route its events take (`quit_routes::SystemQuits`).
-`quit_event.rs` is one of the five
+`quit_event.rs` is one of the six
 `dekto-gpui` modules allowed `unsafe_code` (the others are `non_blinking.rs`, the caret
 blink setting lookup, `file_dialog/macos.rs`, which creates open and save panels,
-`notifications/center.rs`, the notification centre adapter, and `status_item/native.rs`,
-whose status menu target is a defined class set with `setTarget:` and `setAction:`), and
+`notifications/center.rs`, the notification centre adapter, `status_item/native.rs`,
+whose status menu target is a defined class set with `setTarget:` and `setAction:`, and
+`secure_input/macos.rs`, which calls Carbon's two
+[secure event input](text-input.md#system-protection) functions), and
 each of its `unsafe` sites carries a `// SAFETY:` proof.
 `setEventHandler:…`, `removeEventHandlerForEventClass:…`, `descriptorType` and
 `setParamDescriptor:…` are sent with `msg_send!`,

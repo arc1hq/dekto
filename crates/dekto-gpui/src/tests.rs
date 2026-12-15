@@ -328,6 +328,8 @@ mod typing;
 
 mod secure_input;
 
+mod secure_event_input;
+
 mod controlled;
 
 mod composition;

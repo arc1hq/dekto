@@ -225,6 +225,11 @@ impl Surface {
         cx: &mut Context<Self>,
     ) -> Self {
         renderer.tooltip_clock(cx.background_executor().clone());
+        let session = core.read(cx);
+        if !session.failed && !session.stopped {
+            let window = window.window_handle();
+            renderer.follow_secure_input(crate::secure_input::Claim::new(window, cx));
+        }
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let activation_subscription =
@@ -233,7 +238,10 @@ impl Surface {
         let stepper_window = window.window_handle().window_id();
         let closed_subscription = cx.on_window_closed(move |cx, closed| {
             if closed == stepper_window {
-                let _ = stepper_owner.update(cx, |surface, cx| surface.stop_stepper_timer(cx));
+                let _ = stepper_owner.update(cx, |surface, cx| {
+                    surface.renderer.end_secure_input();
+                    surface.stop_stepper_timer(cx);
+                });
             }
         });
         let quit_subscription = cx.on_app_quit(|surface, cx| {
@@ -315,6 +323,22 @@ impl Surface {
         self.renderer.window_active(self.tree(cx), active);
         self.arm_date_timer(cx);
         cx.notify();
+    }
+
+    /// Gives up the system's password protection in every window of a session that runs no
+    /// more ([`Renderer::end_secure_input`]). `self` draws the session's main window.
+    pub(crate) fn end_secure_input(&mut self, cx: &mut Context<Self>) {
+        self.renderer.end_secure_input();
+        let beside: Vec<_> = self
+            .core
+            .read(cx)
+            .windows
+            .iter()
+            .filter_map(|window| window.surface.upgrade())
+            .collect();
+        for surface in beside {
+            surface.update(cx, |surface, _| surface.renderer.end_secure_input());
+        }
     }
 
     pub(crate) fn follow_motion(

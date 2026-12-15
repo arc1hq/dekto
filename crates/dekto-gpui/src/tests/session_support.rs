@@ -338,6 +338,11 @@ impl Stage {
         Self::open_on(TestAppContext::single(), Rc::default(), None)
     }
 
+    /// [`Stage::open`] in `app`, whose globals the test may have installed first.
+    pub(crate) fn open_in(app: TestAppContext) -> Result<Self, Box<dyn Error>> {
+        Self::open_on(app, Rc::default(), None)
+    }
+
     /// [`Stage::open`] for a menu-bar-only app, whose main window shows here as a windowed
     /// app's does.
     pub(crate) fn menu_bar_app() -> Result<Self, Box<dyn Error>> {

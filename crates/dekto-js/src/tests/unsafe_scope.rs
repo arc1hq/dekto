@@ -8,9 +8,11 @@ use std::{fs, path::Path};
 /// the dialogs design (dlg-d §6, 2026-12-09) `dekto-gpui`'s open and save panel creation,
 /// whose nil return objc2-app-kit 0.3.2 types non-null, by NTF-1 `dekto-gpui`'s
 /// notification centre adapter, whose delegate is a defined class and whose completions
-/// take raw pointers, and by the status items decision (TRAY-1) `dekto-gpui`'s status
-/// menu target, a defined class set with the unsafe `setTarget:` and `setAction:`.
-const ALLOWED: [&str; 7] = [
+/// take raw pointers, by the status items decision (TRAY-1) `dekto-gpui`'s status
+/// menu target, a defined class set with the unsafe `setTarget:` and `setAction:`, and by
+/// the password field decision (PWD-1) `dekto-gpui`'s two Carbon calls that turn secure
+/// event input on and off, which no safe binding reaches.
+const ALLOWED: [&str; 8] = [
     "crates/dekto-js/src/heap_probe.rs",
     "crates/dekto-js/src/web/bytes.rs",
     "crates/dekto-gpui/src/quit_event.rs",
@@ -18,6 +20,7 @@ const ALLOWED: [&str; 7] = [
     "crates/dekto-gpui/src/file_dialog/macos.rs",
     "crates/dekto-gpui/src/notifications/center.rs",
     "crates/dekto-gpui/src/status_item/native.rs",
+    "crates/dekto-gpui/src/secure_input/macos.rs",
 ];
 
 /// Workspace-relative `path:line` of every Rust line that leaves safe Rust or names

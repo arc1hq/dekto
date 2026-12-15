@@ -37,8 +37,8 @@ JS learns of it. A derived `Debug` on any type that holds that text also prints 
   reads get no text. The accessibility node is always a secure text field with an empty
   value, whatever role the app declares, and a secure input adds nothing to the name of a
   row or Switch. Paste and an assistive text set work as in any input.
-- **System protection while it has focus.** While a secure input is the focus of the key
-  window of a running session, only Roman input sources are offered and secure event
+- **System protection while it has focus.** While an editable secure input is the focus of
+  the key window of a running session, only Roman input sources are offered and secure event
   input is on, so other processes cannot read the keys. One process-wide owner holds both
   and releases them on blur, on unmount, when the window stops being key and when the
   session ends, without asking JS. The two Carbon calls are the only reason

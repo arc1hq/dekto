@@ -105,6 +105,44 @@ container named from its content, and menu type-ahead cannot match it. Nothing i
 depends on the text or its length: without text runs, macOS reads a character count and a
 selection of 0. An [assistive value set](#assistive-value-set) works and reads back empty.
 
+### System protection
+
+While a password may be typed, the system keeps other processes from reading the keys and
+offers Roman input sources only, as for `NSSecureTextField` (pwd-5). The condition is one
+function, `Renderer::takes_secret`: the window is key and its focus target is an editable
+`secure` input. A read-only one takes no keys, so it holds nothing.
+
+- **One owner.** `secure_input.rs` holds both settings for at most one window of the
+  process. The system counts the calls that turn secure event input on and off, so the
+  owner keeps that count at 0 or 1. Each window's surface has a claim, and only the claim
+  that holds the protection can release it.
+- **When it is settled.** After every focus change, after every commit and at every
+  activation change of the window, inside that call and without asking JS. So blur,
+  unmounting, `hidden`, `editable: false` and "Show password" release it, and so does
+  everything that takes key status: another app or window, Cmd-H, minimising, a native
+  sheet. A field focused in a background window takes it when the window becomes key.
+- **When it ends for good.** The window closes, a commit fails, the stop notice shows, or
+  a reload or update replaces the session. The last frame of such a session still takes
+  focus, but no longer the protection. A quit releases it before the runner's own
+  shutdown work. After a crash the system turns it off.
+- **Two windows.** GPUI tells the old key window before the new one, so moving between
+  two password fields turns secure event input off and at once on again.
+- **A refused call.** If `EnableSecureEventInput` returns an error, the field works as
+  before without that protection, and nothing reports it. The owner does not ask again
+  until a password field takes the protection anew, and does not turn off what it never
+  turned on.
+- **Input sources** follow one task later (`NSTextInputContext.allowedInputSourceLocales`),
+  because AppKit may call the input handler back from inside the change, when the surface
+  is leased. The task sets the latest state, so changes made together cost one call.
+- **Tests** install a recorder. The real calls (`secure_input/macos.rs`) are compiled out
+  of unit tests and installed only by `run_process`, so a test cannot turn on secure event
+  input for the Mac it runs on. `ioreg -l -w 0 | grep SecureInput` names the process that
+  holds it.
+
+A letter held in a secure input repeats instead of opening the accent popup, which would
+show the letter: `TextHandler` answers GPUI's press-and-hold question with no for it and
+passes everything else to GPUI's own handler.
+
 ## Horizontal scroll
 
 A single-line input wider than its content box scrolls horizontally only while it is the
@@ -327,4 +365,4 @@ edit, and so does Dekto (`application::accessibility_request::set_text`):
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5

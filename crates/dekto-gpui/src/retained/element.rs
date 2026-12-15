@@ -11,14 +11,14 @@
 //! cursor; while a divider drag is held its cursor is requested window-wide instead,
 //! so it stays over other content.
 use super::paint::replay::Still;
+use super::text_handler::TextHandler;
 use crate::application::Surface;
 use dekto_core::Cursor;
 use gpui::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
-    Entity, FileDropEvent, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, Style, Styled, Window, canvas, relative,
-    size,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Element, ElementId, Entity, FileDropEvent,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    Render, ScrollEvent, Style, Styled, Window, canvas, relative, size,
 };
 
 pub(crate) struct SurfaceElement {
@@ -143,14 +143,9 @@ impl Element for SurfaceElement {
                 renderer.layers.painted_blocking = renderer.layers.topmost_blocking;
                 renderer.count_a11y_listeners(&targets);
                 // The platform text handler exists only while a TextInput is focused.
-                // Its element bounds are the field's content box; a field culled this
-                // frame keeps its last box, or the surface's before it was ever recorded.
-                let input = renderer.focused_input(tree).map(|id| {
-                    (
-                        focus_handle.clone(),
-                        renderer.input_content_bounds(id).unwrap_or(bounds),
-                    )
-                });
+                let input = renderer
+                    .platform_text(tree, bounds)
+                    .map(|text| (focus_handle.clone(), text));
                 (renderer.cursor(), renderer.divider_cursor(tree), input)
             });
             // Paint ends the frame and its rehover pass can lay out again, so this one
@@ -170,10 +165,10 @@ impl Element for SurfaceElement {
             Some(divider) => window.set_cursor_style(divider.style, hitbox),
             None => window.set_cursor_style(cursor_style(cursor), hitbox),
         }
-        if let Some((focus_handle, content)) = input {
+        if let Some((focus_handle, text)) = input {
             window.handle_input(
                 &focus_handle,
-                ElementInputHandler::new(content, self.surface.clone()),
+                TextHandler::of_surface(text, self.surface.clone()),
                 cx,
             );
         }

@@ -7,7 +7,31 @@ use dekto_core::{NodeId, Tree, editing::Utf16Offset};
 use gpui::{Bounds, Pixels, Point, Window, WindowTextSystem};
 use std::ops::Range;
 
+/// What the platform's text handler is told about the focused input when it registers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlatformText {
+    /// The input's content box.
+    pub(crate) content: Bounds<Pixels>,
+    /// Whether a held letter may open the system's accent popup, which shows the letter.
+    pub(crate) press_and_hold: bool,
+}
+
 impl Renderer {
+    /// The focused input as the platform's text handler takes it for this frame; `None`
+    /// without one. An input culled this frame keeps its last content box, or has
+    /// `surface`, the whole surface's, before it was ever recorded.
+    pub(crate) fn platform_text(
+        &self,
+        tree: &Tree,
+        surface: Bounds<Pixels>,
+    ) -> Option<PlatformText> {
+        let id = self.focused_input(tree)?;
+        Some(PlatformText {
+            content: self.input_content_bounds(id).unwrap_or(surface),
+            press_and_hold: !crate::retained::is_secure(tree, id),
+        })
+    }
+
     /// The content box input `id` was last recorded with, possibly from an older
     /// frame; `None` before its first recording.
     pub(crate) fn input_content_bounds(&self, id: NodeId) -> Option<Bounds<Pixels>> {

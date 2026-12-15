@@ -62,6 +62,7 @@ pub(crate) mod stepper;
 mod stick_to_end;
 mod table;
 mod text;
+mod text_handler;
 mod toolbar;
 mod tooltip;
 pub(crate) mod window_drag;
