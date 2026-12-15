@@ -734,3 +734,13 @@ Property tests prove each one equal to the code it replaced
 (`crates/dekto-core/src/editing/offset_tests.rs`).
 
 Stage IDs: TextInput 2b2, MTI-5, MTI-6, MTI-9, MTI-9a, MTI-11, MTI-WRAP, SEC-5b, SEC-11
+
+### 17. `TextHandler` forwards every `InputHandler` method by name
+
+GPUI's `ElementInputHandler` always allows the accent popup of a held letter, and the popup
+shows the letter. `retained/text_handler.rs` wraps it only to answer no for a `secure`
+input, and hands every other method on. At each pin change, compare its list with the
+trait: a method GPUI adds with a default body compiles without a forward, and then answers
+with the default and not with `ElementInputHandler`'s.
+
+Tests: `retained::tests::text_handler`. Stage ID: pwd-5
