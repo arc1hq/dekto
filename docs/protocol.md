@@ -2820,8 +2820,9 @@ All objects are exact. `app_items` and `menus` are required arrays. Commands req
 safe-integer `item` and string `label`; `shortcut`, `checked` and `disabled` are optional
 (absence means no binding/false). Roles accept only `about`, `hide`, `hideOthers`,
 `showAll`, `quit`, `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`, `minimize`,
-`zoom`, `close`, `services`, with no overrides. Quit always quits without a JS veto or
-notification. Standard names are `edit` or `window`.
+`zoom`, `close`, `services`, with no overrides. The `quit` role posts no event; like
+every quit the person asks for, it goes to the app's quit listener first, if it has one
+([host.md](host.md#quit-requests-host-interface-10)). Standard names are `edit` or `window`.
 If the declaration omits `edit`, native inserts standard Edit first after the App
 menu; if it omits `window`, native appends standard Window last. An empty `menus`
 array therefore preserves both standard menus. Explicit placements keep their order.

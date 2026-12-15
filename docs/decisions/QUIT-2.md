@@ -101,5 +101,6 @@ click on the second alert would then do nothing.
 - Units: ask-1 (this record, the gate and the identity), ask-2 (Dekto's alert), ask-3
   (quits go through the gate) and ask-4 (the host interface,
   [host.md](../host.md#quit-requests-host-interface-10)) are in, so a bundle can be asked
-  through `__dekto.quitRequests`. No component or hook of the `dekto` package uses it until
-  ask-5 adds `useQuitRequest`. ask-6 adds the delayed reply to the quit Apple Event.
+  through `__dekto.quitRequests`. ask-5 adds the package's hook, `useQuitRequest`
+  ([host-apis.md](../host-apis.md#asking-before-the-app-quits)), which sets one listener for
+  every mounted handler. ask-6 adds the delayed reply to the quit Apple Event.
