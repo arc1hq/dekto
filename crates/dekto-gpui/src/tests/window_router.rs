@@ -5,8 +5,8 @@ use crate::tests::fixtures::view;
 use crate::tests::{batch, id};
 use crate::window_router::{Counters, Routed, Slice, Split, WindowRouter};
 use dekto_core::{
-    ChangeSet, Event, EventKind, ListScroll, ListSplice, NodeId, Op, Props, PropsPatch,
-    ScrollTarget, SelectionEdge, Tree, WindowExtent, WindowSpec,
+    ChangeSet, Event, EventKind, FocusRequest, ListScroll, ListSplice, NodeId, Op, Props,
+    PropsPatch, ScrollTarget, SelectionEdge, Tree, WindowExtent, WindowSpec,
 };
 
 /// The secondary window root the tests open beside the main root `0`.
@@ -178,11 +178,23 @@ fn requests_events_and_channels_go_to_the_window_of_their_node() {
         ListScroll {
             id: n(10),
             target: ScrollTarget::End,
+            animated: false,
         },
         ListScroll {
             id: n(20),
             target: ScrollTarget::End,
+            animated: false,
         },
+    ];
+    let focus = |node, focused| FocusRequest {
+        id: n(node),
+        focused,
+    };
+    changes.focuses = vec![
+        focus(11, true),
+        focus(20, true),
+        focus(10, true),
+        focus(11, false),
     ];
     let splice = || {
         Box::from([ListSplice {
@@ -218,6 +230,12 @@ fn requests_events_and_channels_go_to_the_window_of_their_node() {
     assert_eq!(main.list_scrolls[0].id, n(20));
     assert_eq!(other.list_scrolls.len(), 1);
     assert_eq!(other.list_scrolls[0].id, n(10));
+    assert_eq!(main.focuses, [focus(20, true)]);
+    assert_eq!(
+        other.focuses,
+        [focus(11, true), focus(10, true), focus(11, false)],
+        "a window's requests keep their order"
+    );
     assert_eq!(main.list_splices.len(), 1);
     assert_eq!(main.list_splices[0].0, n(21));
     assert_eq!(other.list_splices[0].0, n(10));

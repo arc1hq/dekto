@@ -1,5 +1,5 @@
-//! The ops of a batch other than the window-level declarations: the node ops, list
-//! scrolling, rows and selection, split panes, slider and stepper values and text
+//! The ops of a batch other than the window-level declarations: the node ops, scroll and
+//! focus requests, list rows and selection, split panes, slider and stepper values and text
 //! input state.
 use super::values::slider_number;
 use super::{
@@ -22,6 +22,7 @@ impl Decoder<'_> {
         scan_list! { child_op { op, parent, child } }
         scan_list! { insert_op { op, parent, child, before } }
         scan_list! { destroy_op { op, id } }
+        scan_list! { focus_op { op, id, focused } }
 
         let object = object(value)?;
         let tag_value = self.get(&object, &self.keys.op)?;
@@ -89,6 +90,13 @@ impl Decoder<'_> {
             tag if tag == self.keys.open_window => self.open_window(object),
             tag if tag == self.keys.close_window => self.close_window(object),
             tag if tag == self.keys.scroll_list => self.scroll_list(object),
+            tag if tag == self.keys.focus => {
+                let object = self.exact_object(object, &focus_op::keys(self.keys))?;
+                Ok(Op::Focus(dekto_core::FocusRequest {
+                    id: object.required(focus_op::field::id, id)?,
+                    focused: object.required(focus_op::field::focused, boolean)?,
+                }))
+            }
             tag if tag == self.keys.list_rows => self.list_rows(object),
             tag if tag == self.keys.set_list_selection => self.list_selection(object),
             tag if tag == self.keys.set_split_pane => self.split_pane_request(object),
@@ -107,10 +115,13 @@ impl Decoder<'_> {
         }
     }
 
-    /// Decodes `scroll_list`: an identity and exactly one of `index` (with optional
-    /// alignment), `offset` or `end: true`, each bounded by the core constructors.
+    /// Decodes `scroll_list`: an identity, exactly one of `index` (with optional
+    /// alignment), `offset` or `end: true`, each bounded by the core constructors, and an
+    /// optional `animated` beside any of them.
     fn scroll_list(&self, object: Object<'_>) -> Result<Op, DecodeError> {
-        scan_list! { scroll_list { op, id, index, view_position, view_offset, offset, end } }
+        scan_list! {
+            scroll_list { op, id, index, view_position, view_offset, offset, end, animated }
+        }
 
         // Exactly one target key; the view keys refine only an index target.
         const TARGETS: Presence = scroll_list::index
@@ -164,9 +175,13 @@ impl Decoder<'_> {
             })?;
             dekto_core::ScrollTarget::End
         };
+        let animated = object
+            .optional(scroll_list::field::animated, boolean)?
+            .unwrap_or(false);
         Ok(Op::ScrollList(dekto_core::ListScroll {
             id: target_id,
             target,
+            animated,
         }))
     }
 

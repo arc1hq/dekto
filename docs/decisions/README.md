@@ -41,6 +41,7 @@ records explain why it is that way.
 | [NTF-1](NTF-1.md)                       | Notifications use Dekto's own adapter, only inside a `.app`, from first use   |
 | [PWD-1](PWD-1.md)                       | A password field is a TextInput that native masks, and no `Debug` shows text  |
 | [HOT-1](HOT-1.md)                       | Fast Refresh runs changed modules again in the running engine, in dev only    |
+| [CTL-1](CTL-1.md)                       | Focus and scroll requests ride the commit's batch; native does the rest       |
 
 ## Stage IDs cited in code
 
@@ -87,6 +88,7 @@ is listed here with the doc that now holds its behaviour. Component docs also en
 | CB-FIX-5      | [combobox](../gpui/components/combobox.md), [popover](../gpui/components/popover.md)                                                                                                                            |
 | CHEV-1        | [chevron](../gpui/components/chevron.md), [combobox](../gpui/components/combobox.md), [date-picker](../gpui/components/date-picker.md), [picker](../gpui/components/picker.md)                                  |
 | CHEV-ALIGN    | [chevron](../gpui/components/chevron.md), [date-picker](../gpui/components/date-picker.md)                                                                                                                      |
+| CTL-1         | [ADR CTL-1](CTL-1.md)                                                                                                                                                                                           |
 | CUA-1         | [scroll-indicator](../gpui/components/scroll-indicator.md), [toolbar](../gpui/components/toolbar.md), [window](../gpui/components/window.md)                                                                    |
 | CUA-2         | [combobox](../gpui/components/combobox.md), [date-picker](../gpui/components/date-picker.md)                                                                                                                    |
 | CUA-3         | [chevron](../gpui/components/chevron.md), [combobox](../gpui/components/combobox.md), [date-picker](../gpui/components/date-picker.md), [stepper](../gpui/components/stepper.md)                                |

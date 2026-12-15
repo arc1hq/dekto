@@ -13,14 +13,20 @@ pub(super) enum ScrollListWire {
         view_position: f64,
         #[serde(default)]
         view_offset: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        animated: bool,
     },
     Offset {
         id: NodeId,
         offset: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        animated: bool,
     },
     End {
         id: NodeId,
         end: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        animated: bool,
     },
 }
 
@@ -34,6 +40,7 @@ impl TryFrom<ScrollListWire> for ListScroll {
                 index,
                 view_position,
                 view_offset,
+                animated,
             } => {
                 if !index.is_finite()
                     || index.fract() != 0.0
@@ -50,15 +57,26 @@ impl TryFrom<ScrollListWire> for ListScroll {
                 Self {
                     id,
                     target: ScrollTarget::Index(IndexTarget::new(row, view_position, view_offset)?),
+                    animated,
                 }
             }
-            ScrollListWire::Offset { id, offset } => Self {
+            ScrollListWire::Offset {
+                id,
+                offset,
+                animated,
+            } => Self {
                 id,
                 target: ScrollTarget::Offset(ScrollOffset::new(offset)?),
+                animated,
             },
-            ScrollListWire::End { id, end: true } => Self {
+            ScrollListWire::End {
+                id,
+                end: true,
+                animated,
+            } => Self {
                 id,
                 target: ScrollTarget::End,
+                animated,
             },
             ScrollListWire::End { end: false, .. } => return Err(ScrollError::End),
         })
@@ -73,14 +91,17 @@ impl From<ListScroll> for ScrollListWire {
                 index: f64::from(target.row()),
                 view_position: target.view_position(),
                 view_offset: target.view_offset(),
+                animated: request.animated,
             },
             ScrollTarget::Offset(offset) => Self::Offset {
                 id: request.id,
                 offset: offset.get(),
+                animated: request.animated,
             },
             ScrollTarget::End => Self::End {
                 id: request.id,
                 end: true,
+                animated: request.animated,
             },
         }
     }

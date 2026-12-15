@@ -179,6 +179,7 @@ fn to_index(row: u32, view_position: f64, view_offset: f64) -> Result<Op, Box<dy
     Ok(Op::ScrollList(ListScroll {
         id: id(LIST),
         target: ScrollTarget::Index(IndexTarget::new(row, view_position, view_offset)?),
+        animated: false,
     }))
 }
 
@@ -186,6 +187,7 @@ fn to_offset(offset: f64) -> Result<Op, Box<dyn Error>> {
     Ok(Op::ScrollList(ListScroll {
         id: id(LIST),
         target: ScrollTarget::Offset(ScrollOffset::new(offset)?),
+        animated: false,
     }))
 }
 
@@ -193,6 +195,7 @@ fn to_end() -> Op {
     Op::ScrollList(ListScroll {
         id: id(LIST),
         target: ScrollTarget::End,
+        animated: false,
     })
 }
 

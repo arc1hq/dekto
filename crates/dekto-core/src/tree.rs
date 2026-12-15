@@ -733,6 +733,8 @@ impl Touched {
 struct Outputs {
     /// Admitted `Op::ScrollList` requests.
     scrolls: Vec<crate::ListScroll>,
+    /// Admitted `Op::Focus` requests, also those whose target a later op destroyed.
+    focuses: Vec<crate::FocusRequest>,
     /// Panes whose `Op::SetSplitPane` request was admitted.
     splits: Vec<NodeId>,
     /// Rows that joined, left or moved within a selectable list.
@@ -746,31 +748,44 @@ impl Outputs {
     fn is_empty(&self) -> bool {
         let Self {
             scrolls,
+            focuses,
             splits,
             selection_edges,
             windows,
         } = self;
-        scrolls.is_empty() && splits.is_empty() && selection_edges.is_empty() && windows.is_empty()
+        scrolls.is_empty()
+            && focuses.is_empty()
+            && splits.is_empty()
+            && selection_edges.is_empty()
+            && windows.is_empty()
     }
 
     fn clear(&mut self) {
         let Self {
             scrolls,
+            focuses,
             splits,
             selection_edges,
             windows,
         } = self;
         scrolls.clear();
+        focuses.clear();
         splits.clear();
         selection_edges.clear();
         windows.clear();
     }
 
-    /// Moves the accepted batch's queued scroll and split requests, its selection
+    /// Moves the accepted batch's queued scroll, focus and split requests, its selection
     /// edge records and its window changes into `changes`, leaving the per-batch
-    /// buffers empty.
-    fn hand_off(&mut self, changes: &mut ChangeSet) {
+    /// buffers empty. A focus request survives only if its target is in `live`, the
+    /// identities left after the batch.
+    fn hand_off(&mut self, live: &NodeMap<Slot>, changes: &mut ChangeSet) {
         changes.list_scrolls.append(&mut self.scrolls);
+        changes.focuses.extend(
+            self.focuses
+                .drain(..)
+                .filter(|request| live.contains_key(&request.id)),
+        );
         changes.selection_edges = std::mem::take(&mut self.selection_edges);
         changes.split_requests.append(&mut self.splits);
         changes.windows.append(&mut self.windows);
@@ -1052,7 +1067,7 @@ impl Tree {
         self.batch.touched.clear();
         self.revision = revision;
         let mut changes = self.changes(&journal, previous_high_water);
-        self.batch.outputs.hand_off(&mut changes);
+        self.batch.outputs.hand_off(&self.ids, &mut changes);
         changes.created_images = created_images;
         journal.clear();
         self.journal = journal;
@@ -1161,6 +1176,13 @@ impl Tree {
                     return Err(Reason::ScrollRequest { id: request.id });
                 }
                 self.batch.outputs.scrolls.push(request);
+            }
+            Op::Focus(request) => {
+                let slot = self.slot(request.id)?;
+                if common_props(&self.node(slot).kind).is_none() {
+                    return Err(Reason::Kind { id: request.id });
+                }
+                self.batch.outputs.focuses.push(request);
             }
             Op::ListRows(request) => self.apply_rows(&request, journal)?,
             Op::SetListSelection(request) => self.request_list_selection(*request)?,

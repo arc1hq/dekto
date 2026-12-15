@@ -1243,7 +1243,7 @@
             "op": "scroll_list",
             "id": 65536,
             "index": 0,
-            "animated": false
+            "animated": 1
           }
         ]
       },
@@ -1385,7 +1385,7 @@
             "id": 65540,
             "kind": {
               "view": {
-                "scroll": "vertical"
+                "scroll": "both"
               }
             }
           },

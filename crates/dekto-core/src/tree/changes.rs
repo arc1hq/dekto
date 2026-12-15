@@ -35,9 +35,16 @@ pub struct ChangeSet {
     /// State has already been applied. Consumers keep surviving panes rigid during
     /// the next resolution; destroyed targets may be ignored.
     pub split_requests: Vec<NodeId>,
-    /// Accepted one-shot scroll requests in op order, at most one per list.
+    /// Accepted one-shot scroll requests in op order, at most one per target. After this
+    /// commit each target is a list, or a View without one that has exactly one scroll
+    /// axis (CTL-1), which takes no index; only the View's request may be animated.
     /// Consumers act on each once and never treat it as retained state.
     pub list_scrolls: Vec<crate::ListScroll>,
+    /// Accepted focus requests in op order, any number per target (CTL-1). Each names an
+    /// element with props that is live after this commit; whether it can take focus is the
+    /// consumer's question. Consumers fold them in order, act on the result once and never
+    /// treat them as retained state.
+    pub focuses: Vec<crate::FocusRequest>,
     /// Accepted logical edits after the last mode reset, in op order, at most one per list.
     pub list_splices: Vec<(NodeId, Box<[crate::ListSplice]>)>,
     /// Structural edge invalidations recorded only for selectable-list children.
@@ -328,6 +335,7 @@ impl Tree {
                 list_splices: Vec::new(),
                 selection_edges: Vec::new(),
                 list_scrolls: Vec::new(),
+                focuses: Vec::new(),
                 split_requests: Vec::new(),
                 windows: Vec::new(),
             });

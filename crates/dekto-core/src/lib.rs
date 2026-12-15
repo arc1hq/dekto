@@ -27,6 +27,8 @@ mod environment;
 
 mod error;
 
+mod focus_request;
+
 mod font_family;
 
 mod host_api;
@@ -80,6 +82,8 @@ pub use civil::*;
 pub use environment::*;
 
 pub use error::*;
+
+pub use focus_request::*;
 
 pub use font_family::*;
 

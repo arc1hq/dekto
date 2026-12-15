@@ -157,9 +157,11 @@ fn every_per_batch_field_counts_until_its_part_is_cleared() -> Result<(), Box<dy
     let scroll = crate::ListScroll {
         id,
         target: crate::ScrollTarget::End,
+        animated: false,
     };
+    let focus = crate::FocusRequest { id, focused: true };
     let edge = SelectionEdge { list: id, row: id };
-    let marks: [&dyn Fn(&mut BatchState); 16] = [
+    let marks: [&dyn Fn(&mut BatchState); 17] = [
         &|batch| _ = batch.requests.values.insert(id),
         &|batch| _ = batch.requests.scrolls.insert(id),
         &|batch| _ = batch.requests.selections.insert(id),
@@ -174,6 +176,7 @@ fn every_per_batch_field_counts_until_its_part_is_cleared() -> Result<(), Box<dy
         &|batch| _ = batch.touched.metadata.insert(id),
         &|batch| _ = batch.touched.rows.insert(id),
         &|batch| batch.outputs.scrolls.push(scroll),
+        &|batch| batch.outputs.focuses.push(focus),
         &|batch| batch.outputs.splits.push(id),
         &|batch| batch.outputs.selection_edges.push(edge),
     ];

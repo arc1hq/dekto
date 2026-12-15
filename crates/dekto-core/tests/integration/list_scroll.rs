@@ -1,4 +1,5 @@
-//! One-shot requests validate atomically against the final tree.
+//! One-shot scroll requests, for lists and for Views that scroll one axis (CTL-1),
+//! validate atomically against the final tree.
 use crate::support::{id, wire::batch};
 use dekto_core::{
     ApplyError, Batch, IndexTarget, ListScroll, MAX_SCROLL_OFFSET, NodeChange, Op,
@@ -38,7 +39,7 @@ fn rejected(tree: &mut Tree, ops: Value, expected: ApplyError) {
 
 #[test]
 fn sizes_and_constructors_preserve_bounds() {
-    assert!(size_of::<ListScroll>() <= 32);
+    assert!(size_of::<ListScroll>() <= 40);
     assert_eq!(size_of::<Op>(), 128);
     assert_eq!(size_of::<NodeChange>(), 32);
     assert_eq!(IndexTarget::new(1 << 24, 0.0, 0.0), Err(ScrollError::Row));
@@ -86,7 +87,8 @@ fn scroll_only_revision_and_text_fast_path_deliver_once() {
         changes.list_scrolls,
         vec![ListScroll {
             id: id(65536),
-            target: ScrollTarget::End
+            target: ScrollTarget::End,
+            animated: false
         }]
     );
     let changes = tree
@@ -162,9 +164,10 @@ fn op_errors_and_final_target_errors_rollback_and_clear_scratch() {
 }
 
 #[test]
-fn every_non_list_kind_fails_at_batch_end() {
+fn every_target_without_one_main_axis_fails_at_batch_end() {
     for kind in [
-        json!({"view":{"scroll":"vertical"}}),
+        json!({"view":{}}),
+        json!({"view":{"scroll":"both"}}),
         json!({"text":{}}),
         json!({"text_input":{}}),
         json!({"slider":{}}),
@@ -272,6 +275,7 @@ fn hostile_duplicate_stream_stops_at_second_op() {
     let request = Op::ScrollList(ListScroll {
         id: id(65536),
         target: ScrollTarget::End,
+        animated: false,
     });
     assert_eq!(
         tree.apply(Batch {
@@ -328,4 +332,143 @@ fn scroll_offset_accepts_the_named_limit_and_rejects_the_next_value() {
         ScrollOffset::new(MAX_SCROLL_OFFSET.next_up()),
         Err(ScrollError::Offset)
     );
+}
+
+/// A View that scrolls `scroll`, created as 65536 with `request` beside it.
+fn scrolling_view(scroll: &str, request: &Value) -> Value {
+    json!([{"op":"create","id":65536,"kind":{"view":{"scroll":scroll}}}, request])
+}
+
+#[test]
+fn a_view_with_one_scroll_axis_takes_offset_and_end_requests() {
+    let offset = ScrollTarget::Offset(ScrollOffset::new(120.5).unwrap());
+    for scroll in ["vertical", "horizontal"] {
+        for (request, target, animated) in [
+            (
+                json!({"op":"scroll_list","id":65536,"end":true}),
+                ScrollTarget::End,
+                false,
+            ),
+            (
+                json!({"op":"scroll_list","id":65536,"offset":120.5}),
+                offset,
+                false,
+            ),
+            (
+                json!({"op":"scroll_list","id":65536,"offset":120.5,"animated":false}),
+                offset,
+                false,
+            ),
+            (
+                json!({"op":"scroll_list","id":65536,"end":true,"animated":true}),
+                ScrollTarget::End,
+                true,
+            ),
+        ] {
+            let mut tree = Tree::new();
+            let changes = tree.apply(batch(scrolling_view(scroll, &request))).unwrap();
+            assert_eq!(
+                changes.list_scrolls,
+                [ListScroll {
+                    id: id(65536),
+                    target,
+                    animated
+                }],
+                "{scroll}: {request}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_view_request_is_judged_by_its_final_axes() {
+    let patch = |scroll: &str| json!({"op":"patch","id":65536,"props":{"scroll":{"set":scroll}}});
+    for (first, last, accepted) in [
+        ("none", "vertical", true),
+        ("both", "horizontal", true),
+        ("vertical", "both", false),
+        ("horizontal", "none", false),
+    ] {
+        let mut tree = Tree::new();
+        let mut ops = scrolling_view(first, &scroll(65536));
+        ops.as_array_mut().unwrap().push(patch(last));
+        let result = tree.apply(batch(ops));
+        if accepted {
+            assert_eq!(result.unwrap().list_scrolls.len(), 1, "{first} to {last}");
+        } else {
+            assert_eq!(
+                result,
+                Err(ApplyError::Batch {
+                    reason: Reason::ScrollRequest { id: id(65536) }
+                }),
+                "{first} to {last}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_view_without_rows_refuses_an_index_and_a_list_refuses_animation() {
+    let mut tree = Tree::new();
+    for ops in [
+        scrolling_view(
+            "vertical",
+            &json!({"op":"scroll_list","id":65536,"index":0}),
+        ),
+        json!([list(65536, false), {"op":"scroll_list","id":65536,"end":true,"animated":true}]),
+        json!([list(65536, false), {"op":"scroll_list","id":65536,"offset":4,"animated":true}]),
+        json!([list(65536, true), {"op":"scroll_list","id":65536,"end":true,"animated":true}]),
+    ] {
+        rejected(
+            &mut tree,
+            ops,
+            ApplyError::Batch {
+                reason: Reason::ScrollRequest { id: id(65536) },
+            },
+        );
+    }
+    // A View is bound by the one-request rule as a list is.
+    rejected(
+        &mut tree,
+        json!([
+            {"op":"create","id":65536,"kind":{"view":{"scroll":"vertical"}}},
+            scroll(65536),
+            scroll(65536)
+        ]),
+        ApplyError::Op {
+            op: 2,
+            reason: Reason::ScrollRequest { id: id(65536) },
+        },
+    );
+}
+
+#[test]
+fn animated_is_an_optional_boolean_beside_every_target_and_false_is_omitted() {
+    for target in [json!({"index":3}), json!({"offset":4}), json!({"end":true})] {
+        let wire = |animated: Option<Value>| {
+            let mut op = json!({"op":"scroll_list","id":65536});
+            let fields = op.as_object_mut().unwrap();
+            fields.extend(target.as_object().unwrap().clone());
+            fields.extend(animated.map(|value| ("animated".to_owned(), value)));
+            op
+        };
+        for (animated, expected) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let op: Op = serde_json::from_value(wire(animated.map(Value::from))).unwrap();
+            let Op::ScrollList(request) = &op else {
+                unreachable!()
+            };
+            assert_eq!(request.animated, expected);
+            assert_eq!(
+                json!(op).get("animated").cloned(),
+                expected.then(|| json!(true))
+            );
+            assert_eq!(serde_json::from_value::<Op>(json!(op)).unwrap(), op);
+        }
+        for hostile in [json!(null), json!(1), json!("true")] {
+            assert!(
+                serde_json::from_value::<Op>(wire(Some(hostile.clone()))).is_err(),
+                "{target}: {hostile}"
+            );
+        }
+    }
 }

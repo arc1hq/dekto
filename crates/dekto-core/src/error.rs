@@ -90,7 +90,9 @@ pub enum Reason {
         /// Stable refusal reason.
         reason: crate::WindowReason,
     },
-    /// Duplicate request or invalid final list target or row.
+    /// A second scroll request for one target, or a final target that cannot serve its
+    /// request: neither a list nor a View with exactly one scroll axis, an index past the
+    /// rows or on a View without a list, or an animated request to a list (CTL-1).
     #[error("invalid scroll request at {id:?}")]
     ScrollRequest {
         /// Rejected target identity.

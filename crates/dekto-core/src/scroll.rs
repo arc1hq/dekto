@@ -77,7 +77,7 @@ impl IndexTarget {
     }
 }
 
-/// Largest absolute main-axis offset a list scroll may request, in logical points
+/// Largest absolute main-axis offset a scroll request may name, in logical points
 /// (2^50); [`ScrollOffset::new`] rejects anything larger.
 pub const MAX_SCROLL_OFFSET: f64 = 1_125_899_906_842_624.0;
 
@@ -108,10 +108,10 @@ impl ScrollOffset {
     }
 }
 
-/// Where a one-shot list request moves its list; constructors uphold wire bounds.
+/// Where a one-shot request moves its list or View; constructors uphold wire bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollTarget {
-    /// Align a logical row.
+    /// Align a logical row; valid on a list only.
     Index(IndexTarget),
     /// Set the absolute main-axis offset.
     Offset(ScrollOffset),
@@ -119,7 +119,8 @@ pub enum ScrollTarget {
     End,
 }
 
-/// One accepted request to move a list's main-axis offset once. Never retained.
+/// One accepted request to move the main-axis offset of a list, or of a View with exactly
+/// one scroll axis (CTL-1), once. Never retained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -131,6 +132,9 @@ pub struct ListScroll {
     pub id: NodeId,
     /// Validated one-shot destination.
     pub target: ScrollTarget,
+    /// Whether native travels to the destination over time; always false for a list.
+    pub animated: bool,
 }
 
-const _: () = assert!(size_of::<ListScroll>() <= 32);
+// An ID and a 24-byte target fill 32 bytes, so `animated` costs a word.
+const _: () = assert!(size_of::<ListScroll>() <= 40);

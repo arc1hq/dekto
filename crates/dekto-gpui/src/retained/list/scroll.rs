@@ -48,7 +48,7 @@ impl Renderer {
     /// drops waiting requests and settling holds the commit made stale. A request
     /// supersedes older native intents in its own list only: a pending or settling
     /// focus reveal of one of its rows, a Tab waiting on one of its rows and its hold.
-    /// Keyboard focus itself never moves.
+    /// Keyboard focus itself never moves. A request for a View without a list does nothing.
     pub(in crate::retained) fn prepare_list_scrolls(
         &mut self,
         tree: &Tree,
@@ -74,14 +74,16 @@ impl Renderer {
                 self.focus.scroll_holds.remove(id);
             }
         }
-        if changes.list_scrolls.is_empty() {
-            return;
-        }
-        // A scroll-only change set names no live node, so nothing else republishes.
-        self.a11y_dirty = true;
         for request in &changes.list_scrolls {
             let list = request.id;
-            debug_assert!(self.lists.contains(list), "core accepts list targets only");
+            // Core accepts scrolling Views too (CTL-1). Their requests must not reach the
+            // list state below, and no layout pass reads them yet.
+            if props(live(tree, list)).is_none_or(|props| props.list.is_none()) {
+                continue;
+            }
+            debug_assert!(self.lists.contains(list), "every live list is declared");
+            // A scroll-only change set names no live node, so nothing else republishes.
+            self.a11y_dirty = true;
             self.lists.scrolls.insert(list, request.target);
             self.focus.scroll_holds.remove(&list);
             if list_row_of(tree, list, self.focus.reveal).is_some() {

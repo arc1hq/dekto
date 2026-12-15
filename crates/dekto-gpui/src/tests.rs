@@ -306,6 +306,9 @@ mod accessibility;
 mod list;
 
 mod list_scroll;
+
+mod commit_requests;
+
 mod sticky_focus;
 mod windowed_focus;
 mod windowed_measured;

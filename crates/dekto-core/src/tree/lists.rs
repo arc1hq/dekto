@@ -116,6 +116,9 @@ impl Tree {
                     || request.ranges.first().is_some_and(|range| range.count != 1)))
     }
 
+    /// The smallest scroll target that cannot serve its request in the final tree. A list
+    /// takes any target but no animation; a View without a list takes an offset or the end
+    /// if exactly one of its axes scrolls, so that the main axis is never a guess (CTL-1).
     fn scroll_mismatch(&self) -> Option<NodeId> {
         self.batch
             .outputs
@@ -129,8 +132,12 @@ impl Tree {
                     return true;
                 };
                 let Some(config) = props.list.as_deref() else {
-                    return true;
+                    return props.scroll.horizontal() == props.scroll.vertical()
+                        || matches!(request.target, crate::ScrollTarget::Index(_));
                 };
+                if request.animated {
+                    return true;
+                }
                 let crate::ScrollTarget::Index(target) = request.target else {
                     return false;
                 };

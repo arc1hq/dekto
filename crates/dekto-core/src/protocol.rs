@@ -449,8 +449,12 @@ pub enum Op {
         /// Open window root with no children.
         root: NodeId,
     },
-    /// Request one main-axis list movement, validated against the final tree.
+    /// Request one main-axis movement of a list or of a View that scrolls one axis,
+    /// validated against the final tree.
     ScrollList(crate::ListScroll),
+    /// Request or drop focus on one element with props (CTL-1). Requests keep their op
+    /// order; one whose target the batch destroys later is dropped.
+    Focus(crate::FocusRequest),
     /// Declare logical rows and the mounted child binding of a windowed list.
     ListRows(Box<crate::ListRowsRequest>),
     /// Conditional replacement in the batch’s final logical row space.

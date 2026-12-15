@@ -85,6 +85,7 @@ fn scroll_batch(
     ops.push(dekto_core::Op::ScrollList(dekto_core::ListScroll {
         id: list,
         target,
+        animated: false,
     }));
     dekto_core::Batch {
         version: dekto_core::PROTOCOL_VERSION,

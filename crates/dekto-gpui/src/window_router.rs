@@ -168,8 +168,8 @@ impl WindowRouter {
         pass.finish(changes, retired)
     }
 
-    /// Routes the pane and list requests, the selection edges and the posted value and
-    /// selection events to the window of the node or list each names.
+    /// Routes the pane, list, scroll and focus requests, the selection edges and the posted
+    /// value and selection events to the window of the node or list each names.
     fn route_requests(&mut self, tree: &Tree, pass: &mut Pass, changes: &mut ChangeSet) {
         for id in std::mem::take(&mut changes.split_requests) {
             let target = self.target(tree, pass, id);
@@ -178,6 +178,10 @@ impl WindowRouter {
         for request in std::mem::take(&mut changes.list_scrolls) {
             let target = self.target(tree, pass, request.id);
             pass.slice(target).changes.list_scrolls.push(request);
+        }
+        for request in std::mem::take(&mut changes.focuses) {
+            let target = self.target(tree, pass, request.id);
+            pass.slice(target).changes.focuses.push(request);
         }
         for splice in std::mem::take(&mut changes.list_splices) {
             let target = self.target(tree, pass, splice.0);
