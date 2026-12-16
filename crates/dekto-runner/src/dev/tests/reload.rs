@@ -109,11 +109,10 @@ fn the_app_s_own_cmd_r_goes_to_the_app_and_waits_there_while_its_js_is_blocked()
     dev.asks_both_ways();
     dev.send(r#"{"type":"quit"}"#);
     assert_eq!(dev.quits(), [Outcome::Success]);
-    let mails = dev
-        .output()
-        .iter()
-        .filter(|line| line.contains("mail 7"))
-        .count();
-    assert_eq!(mails, 1);
+    let output = dev.output();
+    let count = |text: &str| output.iter().filter(|line| line.contains(text)).count();
+    assert_eq!(count("mail 7"), 1);
+    // Four times `Reload`: neither press that went to the app's item wrote a line.
+    assert_eq!(count(RELOAD), 4);
     Ok(())
 }

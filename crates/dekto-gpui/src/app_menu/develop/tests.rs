@@ -258,8 +258,7 @@ fn reload_asks_with_no_window_open() -> TestResult {
     assert_eq!(asked.count(), 1);
     assert!(app.update(|cx| menu_keys::choose("Reload", cx)));
     assert_eq!(asked.count(), 2);
-    // With the app in front and no active window, as a menu-bar-only app is once its main
-    // window is hidden.
+    // With a window that is not the active one.
     let mut stage = stage(&asked)?;
     stage.cx.deactivate_window();
     assert!(stage.cx.cx.update(|cx| cx.active_window()).is_none());

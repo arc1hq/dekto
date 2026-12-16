@@ -111,14 +111,14 @@ it [keeps the state](#fast-refresh) where it can, and a refresh that is still on
 way to the reload. The menu is there only under `dekto dev`; a packaged app, or one run from a
 bundle, never has it.
 
-| What is going on                             | Cmd-R                                                  | `Develop`, `Reload` |
-| -------------------------------------------- | ------------------------------------------------------ | ------------------- |
-| The app runs, or the error screen is up      | Reloads                                                | Reloads             |
-| The app hangs, in `while (true) {}` for one  | Reloads                                                | Reloads             |
-| The app's own menu has Cmd-R                 | Does what the app's item says                          | Reloads             |
-| The same, and the app hangs                  | Shows nothing: the app's item waits for its JavaScript | Reloads             |
-| An alert, a sheet or a file dialog is up     | Reloads; an answer it would have given goes nowhere    | Reloads             |
-| No window is open, as in a menu-bar-only app | Reloads while the app is the active one                | Reloads             |
+| What is going on                            | Cmd-R                                                  | `Develop`, `Reload` |
+| ------------------------------------------- | ------------------------------------------------------ | ------------------- |
+| The app runs, or the error screen is up     | Reloads                                                | Reloads             |
+| The app hangs, in `while (true) {}` for one | Reloads                                                | Reloads             |
+| The app's own menu has Cmd-R                | Does what the app's item says                          | Reloads             |
+| The same, and the app hangs                 | Shows nothing: the app's item waits for its JavaScript | Reloads             |
+| An alert or a sheet is up                   | Reloads; an answer it would have given goes nowhere    | Reloads             |
+| A file dialog is up                         | Reloads, unless the dialog takes the key itself        | Reloads             |
 
 - The app comes first. If its [menu](gpui/components/menu-bar.md#the-develop-menu) declares
   exactly Cmd-R, a disabled item too, `Reload` has no shortcut until a later menu leaves
@@ -128,6 +128,10 @@ bundle, never has it.
 - However often it is asked for, by a key that is held down for one, at most one more load waits
   behind the one that runs.
 - Before the first build has succeeded the terminal says "Nothing to reload yet."
+- macOS shows no menu bar for a [menu-bar-only app](host-apis.md#menu-bar-apps), so there is no
+  `Develop` to open. Press `r` in the terminal; Cmd-R can work only while a window of the app has
+  the keyboard.
+- Not verified on screen: whether a file dialog takes Cmd-R, and Cmd-R in a menu-bar-only app.
 
 ### How it ends
 

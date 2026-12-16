@@ -45,6 +45,8 @@ packaged app. The runner's callback writes the `reload` line
   enabled or disabled and at any depth, `Reload` is installed without a binding, since two items
   with one key equivalent would leave the choice to AppKit. Each rebuild decides it anew, so a
   later declaration without ⌘R gives it back. ⇧⌘R and the like take nothing.
+- A menu-bar-only app is an accessory, for which macOS shows no menu bar. The menu is installed
+  there too, but a person cannot open it.
 - It counts as one action in the rebuild budget, at the start and at every rebuild.
 
 ## Label-only shortcuts
