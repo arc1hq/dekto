@@ -69,10 +69,10 @@ declarations, replacement callbacks included, emit no batch.
   33/255 and 77/255 held. A disabled title is white at 74/255, by the shared disabled opacity, and
   AppKit's at 89/255.
 - **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
-  rest and 43/255 while held, and the height. hue-5c's drew a push, a default and a borderless
-  button with the pointer over them and away: they do not change, and have no tracking area
-  that could tell them. The bezels of a bar with `showsBorderOnlyWhileMouseInside` did change in
-  the same run. The default button turns grey in a window that is not key.
+  rest and 43/255 while held, and the height. hue-5c's probe drew a push, a default and a
+  borderless button with the pointer over them and away: they do not change, and have no
+  tracking area that could tell them. The bezels of a bar with
+  `showsBorderOnlyWhileMouseInside` did change in the same run. The default button turns grey in a window that is not key.
 - **The red title is Dekto's choice.** NSButton draws `hasDestructiveAction` as any other
   button outside an alert.
 - **Translucent faces.** `fill` and the held grey take on what is behind them. A button that

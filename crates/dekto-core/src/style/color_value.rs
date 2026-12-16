@@ -33,7 +33,7 @@ wire_enum! {
         Fill = "fill",
         /// `NSColor.controlAccentColor`, which the person chooses in System Settings.
         Accent = "accent",
-        /// The accent with `NSColorSystemEffectPressed`.
+        /// The accent under 10% of black in Light and of white in Dark: a held accent button.
         AccentPressed = "accent_pressed",
         /// `NSColor.selectedContentBackgroundColor`: behind a selected row in the list that
         /// takes keys.
@@ -42,7 +42,7 @@ wire_enum! {
         SelectedLabel = "selected_label",
         /// `NSColor.systemRedColor`: an action that destroys something.
         Destructive = "destructive",
-        /// The system red with `NSColorSystemEffectPressed`.
+        /// The system red under the same: a held red button.
         DestructivePressed = "destructive_pressed",
         /// `NSColor.keyboardFocusIndicatorColor`: the ring of the control that takes keys.
         FocusRing = "focus_ring",

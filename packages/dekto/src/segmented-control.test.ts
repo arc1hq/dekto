@@ -10,6 +10,7 @@ import { over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Event } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
+import { StyleSheet } from "./style.js";
 
 const source = `import React from 'react';
 import {createRoot, SegmentedControl, RadioGroup, Text} from './src/index.ts';
@@ -845,6 +846,11 @@ test("an app's unselected ink is the selected label's too in a window that is no
     activeFontStyle: { color: "#000000", fontWeight: "bold" },
   });
   expect(labels[0]).toEqual({ color: [255, 255, 0, 255] });
+  // As apps write it: an entry of a sheet, and one that a condition leaves out.
+  const sheet = StyleSheet.create({ label: { color: "secondaryLabel" } });
+  expect(
+    inactiveLook({ ...three, fontStyle: [sheet.label, false, null] }).labels[0],
+  ).toEqual({ color: "secondary_label" });
 });
 
 test("a disabled selected segment draws an app tint at AppKit's dimmed alpha", () => {

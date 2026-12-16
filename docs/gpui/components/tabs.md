@@ -139,19 +139,19 @@ the bound, and the control overflows a narrower parent at its labels again (229 
 `tintColor` (default `"accent"`, `controlAccentColor`) fills the selected segment and
 draws the focus ring in both.
 
-| Part                                        | Light           | Dark             |
-| ------------------------------------------- | --------------- | ---------------- |
-| Track                                       | black at 20/255 | white at 20/255  |
-| Separator, 1 pt, hidden beside the selected | black at 25/255 | white at 25/255  |
-| Unselected label                            | `#222222`       | white at 216/255 |
-| Selected fill                               | `tintColor`     | same             |
-| Selected label                              | white           | same             |
-| Disabled selected fill, whatever the accent | `#91b8f1`       | `#2b538b`        |
-| Disabled label                              | opacity 0.2917  | same             |
-| Disabled selected label                     | opacity 128/255 | same             |
-| Selected fill, window not key               | black at 33/255 | white at 33/255  |
-| The same, disabled                          | black at 16/255 | white at 16/255  |
-| Selected label, window not key              | the unselected label's colour | same |
+| Part                                        | Light                         | Dark             |
+| ------------------------------------------- | ----------------------------- | ---------------- |
+| Track                                       | black at 20/255               | white at 20/255  |
+| Separator, 1 pt, hidden beside the selected | black at 25/255               | white at 25/255  |
+| Unselected label                            | `#222222`                     | white at 216/255 |
+| Selected fill                               | `tintColor`                   | same             |
+| Selected label                              | white                         | same             |
+| Disabled selected fill, whatever the accent | `#91b8f1`                     | `#2b538b`        |
+| Disabled label                              | opacity 0.2917                | same             |
+| Disabled selected label                     | opacity 128/255               | same             |
+| Selected fill, window not key               | black at 33/255               | white at 33/255  |
+| The same, disabled                          | black at 16/255               | white at 16/255  |
+| Selected label, window not key              | the unselected label's colour | same             |
 
 The Dark column comes from an offscreen probe (DARK-2): an `NSSegmentedControl`
 (`.selectOne`, `.automatic` style, `fillEqually`, three segments, the first selected)
