@@ -471,3 +471,90 @@ fn a_list_in_a_measured_row_takes_the_width_its_row_gets() {
         assert_eq!(widths, [px(120.0); 2], "windowed {windowed_rows}");
     }
 }
+
+#[test]
+fn a_measured_row_takes_the_height_of_what_a_view_in_it_becomes() {
+    const LEAF: u64 = INSIDE + 10;
+    let kinds = || {
+        [
+            ("a View", Kept::Plain),
+            ("a list", Kept::List(list())),
+            ("a windowed list", Kept::List(windowed(true))),
+            ("a split", Kept::Split),
+            ("a scroller", Kept::Scroller(Scroll::Vertical)),
+        ]
+    };
+    let become_kind = |kind: Kept| {
+        let counts = matches!(&kind, Kept::List(config) if config.windowed);
+        let mut ops = vec![keep(CONTROL, kind)];
+        if counts {
+            ops.push(rows(CONTROL, 1, 2, 0, 2));
+        }
+        ops
+    };
+    // A row of 90 points of content, or 60 side by side, or the 10 of a list without a height.
+    let mounted = |outer: bool, kind: Kept| {
+        let tall = |node, height| {
+            let style = Style {
+                shrink: Some(number(0.0)),
+                ..sized(30.0, height)
+            };
+            view(
+                node,
+                Props {
+                    view: pane().into(),
+                    ..styled(style)
+                },
+            )
+        };
+        let at_least = Style {
+            min_height: Some(points(10.0)),
+            ..Style::default()
+        };
+        let mut config = windowed(true);
+        config.windowed = outer;
+        let mut ops = vec![
+            view(
+                OUTER,
+                Props {
+                    list: Some(Box::new(config)),
+                    ..styled(sized(200.0, 300.0))
+                },
+            ),
+            append(0, OUTER),
+            view(CONTENT, Props::default()),
+            append(OUTER, CONTENT),
+            view(CONTROL, styled(at_least)),
+            append(CONTENT, CONTROL),
+            tall(LEAF, 30.0),
+            append(CONTROL, LEAF),
+            tall(LEAF + 1, 60.0),
+            append(CONTROL, LEAF + 1),
+        ];
+        ops.extend(become_kind(kind));
+        if outer {
+            ops.push(rows(OUTER, 1, 1, 0, 1));
+        }
+        TestWindow::committed(ops).expect("accepted")
+    };
+    let row = |window: &mut TestWindow| {
+        settle(&mut window.cx);
+        window.painted(CONTENT).expect("a painted row").size.height
+    };
+    for outer in [false, true] {
+        for (was, from) in kinds() {
+            let mut window = mounted(outer, from);
+            let mut before = was;
+            row(&mut window);
+            // Each kind after each other one, and back.
+            for (becomes, to) in kinds() {
+                let (_, fresh) = kinds().into_iter().find(|kind| kind.0 == becomes).unwrap();
+                window.commit(become_kind(to)).expect("accepted");
+                let expected = row(&mut mounted(outer, fresh));
+                let context = format!("windowed {outer}: {before} becomes {becomes}");
+                assert_eq!(row(&mut window), expected, "{context}");
+                before = becomes;
+            }
+        }
+    }
+}

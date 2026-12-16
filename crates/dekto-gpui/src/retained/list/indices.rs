@@ -132,6 +132,11 @@ impl Renderer {
                 || change.input
                 || change.image
                 || change.layout_style
+                // A View lays its children out another way, or gets its size without them,
+                // once it is a list, a scroller, a split or a table and once it is none.
+                || change.list
+                || change.scroll
+                || change.split()
             {
                 self.invalidate_row_ancestry(node, &mut visited);
             }
