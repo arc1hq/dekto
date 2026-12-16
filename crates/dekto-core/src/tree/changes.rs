@@ -255,12 +255,23 @@ impl NodeChange {
         self.declaration_changes & Self::LAYER_CHANGED != 0
     }
 
-    /// Whether the native focus-group declaration or its `focus_entry` position (v52)
-    /// changed, net over the commit, without layout or paint invalidation. The two
-    /// share one bit to keep the 32-byte record.
+    /// Whether the native focus-group declaration, its `focus_entry` position (v52) or
+    /// the `default_action` declaration (HUE-1) changed, net over the commit, without
+    /// layout or paint invalidation. The three, which only keys read, share one bit to
+    /// keep the 32-byte record. A created node reports it when it declares
+    /// `default_action` (see [`NodeChange::default_action`]).
     #[must_use]
     pub const fn focus_group(self) -> bool {
         self.declaration_changes & Self::FOCUS_GROUP_CHANGED != 0
+    }
+
+    /// Same shared bit as [`NodeChange::focus_group`], named for default-button consumers:
+    /// the `default_action` declaration may have changed, net over the commit. Created
+    /// nodes that declare it also report this bit, so consumers can index declarations
+    /// without reading props.
+    #[must_use]
+    pub const fn default_action(self) -> bool {
+        self.focus_group()
     }
 
     fn new(id: NodeId) -> Self {
@@ -643,14 +654,16 @@ impl Tree {
             let id = node.id;
             // Reuse the creation's existing slot read so consumers can discover
             // outline rows by flag without looking up every ordinary creation.
-            // Inactive-window overlays (v53) are discovered the same way.
-            let outline_change = common_props(&node.kind).map_or(0, |props| {
+            // Inactive-window overlays (v53) and default buttons (HUE-1) are discovered
+            // the same way.
+            let declared = common_props(&node.kind).map_or(0, |props| {
                 (u8::from(
                     props.outline_row.is_some()
                         || props.table.is_some()
                         || props.table_cell.is_some(),
                 ) * NodeChange::SPLIT_OR_OUTLINE_CHANGED)
                     | (u8::from(!props.inactive_style.is_empty()) * NodeChange::DROP_STYLE_CHANGED)
+                    | (u8::from(props.default_action) * NodeChange::FOCUS_GROUP_CHANGED)
             });
             // Only the reply methods index a created node, for its reply.
             if let Some(index) = mark.change {
@@ -661,11 +674,11 @@ impl Tree {
                 let change = &mut changes.live[index];
                 debug_assert_eq!(change.id, id);
                 change.created = true;
-                change.declaration_changes |= outline_change;
+                change.declaration_changes |= declared;
             } else {
                 let mut change = NodeChange::new(id);
                 change.created = true;
-                change.declaration_changes |= outline_change;
+                change.declaration_changes |= declared;
                 changes.live.push(change);
             }
         }
@@ -984,7 +997,9 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
     change.declaration_changes = (u8::from(props.layer != current.layer)
         * NodeChange::LAYER_CHANGED)
         | (u8::from(
-            props.focus_group != current.focus_group || props.focus_entry != current.focus_entry,
+            props.focus_group != current.focus_group
+                || props.focus_entry != current.focus_entry
+                || props.default_action != current.default_action,
         ) * NodeChange::FOCUS_GROUP_CHANGED)
         | (u8::from(
             props.drop_style != current.drop_style

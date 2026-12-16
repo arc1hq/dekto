@@ -332,6 +332,7 @@ Leaf-specific props are in [Leaf kinds](#leaf-kinds).
 | `layer`           | yes  |      |           |       |                   |        |         | [Layers](#layers)                                                            |
 | `focus_group`     | yes  |      |           |       |                   |        |         | [Focus groups](#focus-groups)                                                |
 | `focus_entry`     | yes  |      |           |       |                   |        |         | [Focus groups](#focus-groups)                                                |
+| `default_action`  | yes  |      |           |       |                   |        |         | [Default button](#default-button)                                            |
 | `drop`            | yes  |      |           |       |                   |        |         | [File drops](#file-drops)                                                    |
 | `window_drag`     | yes  |      |           |       |                   |        |         | [Window drag regions](#window-drag-regions)                                  |
 | `split`           | yes  |      |           |       |                   |        |         | [Split views](#split-views)                                                  |
@@ -2628,6 +2629,7 @@ Native focus and keyboard behavior follows these rules.
   focus has not moved. A focused TextInput is never activated by keys: Enter
   submits and Space types a space, with no press and no pressed state. A pointer
   press on a TextInput with `press` is delivered as for any node.
+  Enter that no focused node takes goes to the [default button](#default-button).
 - **Focus-visible:** keyboard focus applies `focus_style`; any key press on a node
   with pointer focus also makes it focus-visible. Pointer focus alone does not, except
   that an editable, single-line, not disabled TextInput shows its `focus_style` (or,
@@ -2679,6 +2681,35 @@ boolean `repeat`; key-up has no repeat field. All focus and key events are discr
 The JS API exposes `onFocus`, `onBlur`, `onKeyDown(KeyEvent)` and
 `onKeyUp(KeyUpEvent)` on View, Text and Pressable. Dispatch uses the latest
 committed handler and discards absent handlers and unmounted targets.
+
+### Default button
+
+`default_action` (v69, [HUE-1](decisions/HUE-1.md)) is a View-only boolean, default false,
+retained and patchable like `press`. JS declares it from an enabled Button's `isDefault`. It
+makes the View a candidate for an Enter that nothing with a better claim takes. Native decides,
+in this order, for each Enter key-down:
+
+1. With any modifier, Shift included, or on a repeat, no default button is pressed.
+2. What is focused comes first:
+   - an input that is composing, is multiline or declares `submit`;
+   - an open combobox popup with a cursor row;
+   - a node with `press`, which [activation](#focus-and-keyboard) presses;
+   - a selectable list with a cursor row, and a date field. Native takes no Enter for these
+     two. `List` and `DatePicker` act on the `key_down` in JS, and whether the app asked them to
+     is not on the wire, so the key stays theirs in any case.
+3. Otherwise native posts one ordinary `press` for the first View in tree order that declares
+   both `default_action` and `press`, has no hidden ancestor and is not hidden itself. Only the
+   topmost blocking layer is searched, or, with none open, the window outside its layers. A
+   layer without such a View presses nothing, and never one behind it.
+
+The focused node has its `key_down` before that press, and the focus does not move. An app's own
+`onKeyDown` cannot hold the key back, because native never waits for JS. The View needs no
+focus and no `focusable`.
+
+A View that has `default_action` without `press` is never pressed. On every other kind the
+prop fails decode in a create, and anything but `"keep"` in a patch is an apply `kind` error. A
+real change sets `NodeChange::focus_group`, which no layout or paint reads. A created View that
+declares it reports that flag too.
 
 ### Focus groups
 
@@ -2789,9 +2820,9 @@ focused).
   fails decode, and a Rust-built non-View carrying one fails with `kind`. A non-keep
   patch on any kind but View, on a root or on Raw is an apply `kind` error.
 - **Changes.** A real change sets `NodeChange::focus_group`, which reports both
-  declarations; equal values, keep and net-zero changes set nothing. It is no layout,
-  paint or accessibility change: nothing is published. Atomic rollback restores the
-  previous value.
+  declarations and `default_action`; equal values, keep and net-zero changes set
+  nothing. It is no layout, paint or accessibility change: nothing is published. Atomic
+  rollback restores the previous value.
 - **Native rule.** On entry into a group, the cell at the declared position is tried
   first, for both directions alike. Its stop is a grid cell's: the cell itself, a nested
   group's entry, or the first stop inside it in forward pre-order. A nested group's own
@@ -4256,7 +4287,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 ### Check order
 
 - Batch: version → op count → aggregate image-source bytes, list-metadata entries and text bytes, charged op by op in that order → revision → ordered ops → split pane counts (`limit`, `split_panes`) → toolbar bar child counts (`limit`, `toolbar_children`) and overflow buttons (`toolbar`), smallest failing bar → touched windowed-list run/child totals (`list_rows`) → selection requests against the final row space (`list_selection`) → metadata totals → scroll requests → outline row ownership (`outline_row`) → table shape (`table`) → apply selection requests (`list_selection`).
-- Create: ID/range/high-water → non-View carrying a layer, `split`, `split_pane`, `outline_row`, `table`, `table_cell`, `toolbar`, `stick_to_end` or `at_end_change` (`kind`) → Slider, Stepper or ActivityIndicator carrying `layout_change` (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or an outline list that is horizontal, unselectable, reorderable or has row metadata (`conflict`) → `split_pane` with `max < min` (`split_range`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
+- Create: ID/range/high-water → non-View carrying a layer, `split`, `split_pane`, `outline_row`, `table`, `table_cell`, `toolbar`, `stick_to_end`, `at_end_change` or `default_action` (`kind`) → Slider, Stepper or ActivityIndicator carrying `layout_change` (`kind`) → Text carrying scroll/list (`kind`) → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or an outline list that is horizontal, unselectable, reorderable or has row metadata (`conflict`) → `split_pane` with `max < min` (`split_range`) → node cap → raw string size → retained text cap → accessibility label and hint retained text cap.
 - TextInput create: ID → node cap → `value` with non-empty `default_value`, or more than one of `multiline`, `combobox` and `secure` (`input_mode`) → scroll/list (`kind`) → initial text (`value`, else `default_value`) then placeholder byte/line-separator checks → `max_length_utf16` at most 1,048,576 (`input_text`; initial text over the limit is accepted) → retained text budget.
 - TextInput patch: target existence → value and multiline mode (`input_mode`) → more than one of `multiline`, `combobox` and `secure` after the patch (`input_mode`) → validate ignored default_value (`input_mode` when non-empty on a controlled input) → validate next placeholder and live UTF-16 limit → retained budget → common props kind validation; any failure rolls back every field.
 - Slider create: ID → node cap → numeric/range bounds (`slider_range`) → explicit value/default conflict (`slider_mode`) → scroll/list (`kind`) → initialize clamped/snapped state.
@@ -4272,7 +4303,7 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 - set_input_state: target existence → TextInput kind → controlled (`input_mode`) → text line-separators per mode and byte size (text over `max_length_utf16` is accepted) → one request per input per batch (`input_revision`) → revision ahead (`input_revision`) → stale (resync, done) → selection against the resulting text (`input_text`) → exact echo (done) → composition (resync, done) → retained text budget → revision exhaustion (`input_revision`) → replace (ack).
 - list_rows and set_list_selection: see [Windowed lists](#windowed-lists) and [Selection](#selection). menu_bar and window: see [Menu bars and window declarations](#menu-bars-and-window-declarations).
 - status_items: target existence (`missing`) → native root, not a window root (`kind`) → item count (`count`) → each item in order: its icon (`symbol` or `path`), `title`, `tooltip` and `label` (`text`), neither icon nor title (`content`), then that item's menu depth-first in document order: entering a list checks its depth (`depth`) and adds its length to the running entry count (`count`) before any entry; a command's label (`label`, then `label_budget`) before its token (`duplicate_item`); a submenu's label before its entries.
-- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group/split/split_pane/outline_row/table/table_cell/toolbar/stick_to_end/at_end_change patch on a non-View or a non-keep layout_change patch on a Slider, Stepper or ActivityIndicator (values already valid) → apply all fields → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or a conflicting outline list (`conflict`) → `split_pane` with `max < min` (`split_range`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
+- Patch: target existence → target kind, including a non-keep scroll/list patch on Text or a non-keep layer/focus_group/split/split_pane/outline_row/table/table_cell/toolbar/stick_to_end/at_end_change/default_action patch on a non-View or a non-keep layout_change patch on a Slider, Stepper or ActivityIndicator (values already valid) → apply all fields → list with non-none scroll, `split` with list or non-none scroll, `table` with list, non-none scroll or `split`, a toolbar `bar` with list, non-none scroll, `split`, `table` or a layer, or a conflicting outline list (`conflict`) → `split_pane` with `max < min` (`split_range`) → layer View whose parent is not a root (`child_kind`) → accessibility retained text cap.
 - Text: target existence → raw kind → string size → retained text cap.
 - Append/insert: parent existence → child existence → root-child kind → attached child → matrix, including a layer View under a non-root → cycle → insertion anchor → depth.
 - Remove: child existence → child's parent matches supplied parent.
@@ -4369,4 +4400,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                                                                                                                                                                      | Yes: startup requires `fonts`                                                                 |
 | 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                                                                                                                                                                  | No                                                                                            |
 | 68      | The `status_items` op and the `status_items` apply error ([Status items](#status-items))                                                                                                                                                                                                                                                                                         | No                                                                                            |
-| 69      | `secure` on [TextInput](#textinput); the `focus` op, `scroll_list` on Views and its `animated`, three props, a list field and the `layout_change` and `at_end_change` events ([CTL-1](decisions/CTL-1.md)); the `append_text` op; colour pairs and [colour names](#colour-names) in the four style colours ([HUE-1](decisions/HUE-1.md)); `focusable` takes `"keyboard"` (HUE-1) | No                                                                                            |
+| 69      | `secure` on [TextInput](#textinput); the `focus` op, `scroll_list` on Views, its `animated`, three props, a list field and the `layout_change` and `at_end_change` events ([CTL-1](decisions/CTL-1.md)); `append_text`; colour pairs and [names](#colour-names) in the four style colours ([HUE-1](decisions/HUE-1.md)); `focusable`'s `"keyboard"` and `default_action` (HUE-1) | No                                                                                            |

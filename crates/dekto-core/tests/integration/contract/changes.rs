@@ -61,10 +61,11 @@ fn common(kind: &NodeKind) -> Option<&Props> {
 }
 
 fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
-    // One shared bit reports the group and its entry position (v52).
+    // One shared bit reports the group, its entry position (v52) and the default button.
     if change.focus_group() {
         old.focus_group = new.focus_group;
         old.focus_entry = new.focus_entry;
+        old.default_action = new.default_action;
     }
     // One shared bit reports the drop-target and inactive-window overlays (v53).
     if change.drop_style() {

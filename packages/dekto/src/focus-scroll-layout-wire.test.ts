@@ -30,6 +30,7 @@ test("an undefined field of a focus or scroll request is malformed, not absent",
 test.each([
   ["view", "stick_to_end", {}],
   ["view", "at_end_change", {}],
+  ["view", "default_action", {}],
   ["view", "layout_change", {}],
   ["text", "layout_change", {}],
   ["text_input", "layout_change", {}],

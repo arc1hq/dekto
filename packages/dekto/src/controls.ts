@@ -11,6 +11,7 @@ import {
   type ViewProps,
 } from "./components.js";
 import type { FocusProps, FocusTargetProps } from "./focus-props.js";
+import type { HostProps } from "./shadow-tree.js";
 import {
   parseColor,
   plainColor,
@@ -792,6 +793,13 @@ export interface ButtonProps
    * floats over other content needs `"accent"` or a `color`.
    */
   variant?: "standard" | "accent" | "borderless";
+  /**
+   * Return presses this button, wherever the focus is in its sheet or window: give it to
+   * the one main action. A focused control or field that acts on Return itself comes
+   * first, a field's `onSubmit` included. Without a `variant` the button is an `"accent"`
+   * one.
+   */
+  isDefault?: boolean;
   /** The action destroys something: a red title, or a red face when the button is filled. */
   destructive?: boolean;
   /**
@@ -870,8 +878,10 @@ export function Button(props: ButtonProps): ReactNode {
     throw new TypeError("Button disabled must be boolean");
   if (props.destructive !== undefined && typeof props.destructive !== "boolean")
     throw new TypeError("Button destructive must be boolean");
-  const { destructive } = props;
-  const variant = props.variant ?? "standard";
+  if (props.isDefault !== undefined && typeof props.isDefault !== "boolean")
+    throw new TypeError("Button isDefault must be boolean");
+  const { destructive, isDefault } = props;
+  const variant = props.variant ?? (isDefault ? "accent" : "standard");
   if (
     variant !== "standard" &&
     variant !== "accent" &&
@@ -885,7 +895,7 @@ export function Button(props: ButtonProps): ReactNode {
   // Checked even when disabled, so a bad colour fails whatever the state.
   if (color !== null) parseColor(color, "Button", "color");
   const bare = color === null && variant === "borderless";
-  const button: PressableProps = {
+  const button: PressableProps & Pick<HostProps, "defaultAction"> = {
     accessibilityRole: "button",
     accessibilityLabel: props.accessibilityLabel ?? props.title,
     accessibilityState: { disabled },
@@ -897,6 +907,7 @@ export function Button(props: ButtonProps): ReactNode {
     title.style = buttonStyles.disabledTitle;
   } else {
     if (props.onPress !== undefined) button.onPress = props.onPress;
+    if (isDefault) button.defaultAction = true;
     button.focusStyle = buttonStyles.focus;
     if (color !== null) {
       button.style = [buttonStyles.bare, { backgroundColor: color }];

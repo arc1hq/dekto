@@ -642,6 +642,7 @@ keys! {
     stick_to_end,
     at_end_change,
     layout_change,
+    default_action,
     bar,
     space,
     alternating,
@@ -792,6 +793,7 @@ scan_list! {
         stick_to_end,
         at_end_change,
         layout_change,
+        default_action,
     }
 }
 
@@ -817,7 +819,7 @@ scan_list! {
     }
 }
 
-// Every key a props patch may carry; 60 keys, so the mask is wider than 32 bits.
+// Every key a props patch may carry; 61 keys, so the mask is wider than 32 bits.
 scan_list! {
     props_patch {
         style,
@@ -880,6 +882,7 @@ scan_list! {
         stick_to_end,
         at_end_change,
         layout_change,
+        default_action,
     }
 }
 

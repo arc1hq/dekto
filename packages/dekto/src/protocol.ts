@@ -378,6 +378,11 @@ export interface Props {
    */
   at_end_change?: boolean;
   /**
+   * View-only: Enter that nothing with a better claim takes presses the first such View of
+   * the topmost layer or window (v69, HUE-1). Inert without `press`.
+   */
+  default_action?: boolean;
+  /**
    * Native posts `layout_change` events to this node (v69). View, Text, TextInput and
    * Image only; inert on an inline Text.
    */
@@ -403,6 +408,7 @@ export type TextNodeProps = Omit<
   | "toolbar"
   | "stick_to_end"
   | "at_end_change"
+  | "default_action"
 > & {
   /** Selection declaration of the outer paragraph; spans store it without effect. */
   selectable?: boolean;
@@ -527,6 +533,8 @@ export interface PropsPatch {
   stick_to_end?: Patch<boolean>;
   /** Anything but "keep" on a non-View target is an apply `kind` error (v69). */
   at_end_change?: Patch<boolean>;
+  /** Anything but "keep" on a non-View target is an apply `kind` error (v69). */
+  default_action?: Patch<boolean>;
   /** Anything but "keep" on a Slider, Stepper or ActivityIndicator is an apply `kind` error (v69). */
   layout_change?: Patch<boolean>;
 }

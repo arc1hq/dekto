@@ -578,8 +578,8 @@ impl Renderer {
         self.animation.set_overlay_scrollers(overlay)
     }
 
-    /// Retires destroyed nodes' resources, then brings the inactive-overlay index and
-    /// the indicator animations in step with the live changes.
+    /// Retires destroyed nodes' resources, then brings the indexes of inactive overlays
+    /// and default buttons and the indicator animations in step with the live changes.
     fn track_resources(
         &mut self,
         live_changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
@@ -587,6 +587,7 @@ impl Renderer {
     ) {
         self.retire_resources(destroyed);
         self.index_inactive_styles(live_changes);
+        self.index_default_actions(live_changes, destroyed);
         self.refresh_animations(live_changes);
     }
 
@@ -798,8 +799,8 @@ impl Renderer {
 
     /// Derives the core subtree at `id` (`adopt_subtrees`) as a list row is realised: first
     /// the bookkeeping a created change would have driven and realisation does not (each
-    /// list's index and selection, each `inactive_style`, `selected_style` and outline
-    /// declaration), then the derived state of every node an ordinary commit would give
+    /// list's index and selection, each `inactive_style`, `default_action`, `selected_style`
+    /// and outline declaration), then the derived state of every node an ordinary commit would give
     /// state. The commit's own change for `id` (its `parent` flag) then finds `id` derived
     /// and attaches it where it now is. A node this renderer gives no state of its own
     /// (inline text, or the row of a list that has not placed it) is left to its paragraph
@@ -812,6 +813,9 @@ impl Renderer {
             if let Some(props) = props(node) {
                 if !props.inactive_style.is_empty() {
                     self.inactive_styled.insert(node.id());
+                }
+                if props.default_action {
+                    self.focus.default_actions.insert(node.id());
                 }
                 if let Some(declaration) = props.outline_row {
                     self.declare_outline_row(node.id(), declaration);

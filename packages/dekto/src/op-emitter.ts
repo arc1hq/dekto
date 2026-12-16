@@ -672,6 +672,7 @@ export function createEmitter(
         if (current.props.onAtEndChange) props.at_end_change = true;
         if (current.type === "View") {
           if (current.props.windowDrag) props.window_drag = true;
+          if (current.props.defaultAction) props.default_action = true;
           if (current.props.onFileDrop) props.drop = { files: true };
           if (current.dropStyle) props.drop_style = current.dropStyle;
         }
@@ -1108,6 +1109,11 @@ export function createEmitter(
       inputPatch.stick_to_end = { set: Boolean(props.stickToEnd) };
     if (Boolean(props.onAtEndChange) !== Boolean(instance.props.onAtEndChange))
       inputPatch.at_end_change = { set: Boolean(props.onAtEndChange) };
+    if (
+      instance.type === "View" &&
+      Boolean(props.defaultAction) !== Boolean(instance.props.defaultAction)
+    )
+      inputPatch.default_action = { set: Boolean(props.defaultAction) };
     // A request is checked against the limit in force when it applies, so it goes
     // before a patch that lowers the limit and after one that raises or removes it.
     let requestFirst = false;

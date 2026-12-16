@@ -79,8 +79,8 @@ TypeError at render that names the prop, which an error boundary above catches: 
 truthy `accessibilityState` that is not an object (a falsy one declares nothing), a
 `selected` or `expanded` in it that is not a boolean, a `checked` that is neither a
 boolean nor `"mixed"`, a TextInput `editable`, `useWindowTitle`'s `edited`, a menu
-item's `checked` or `disabled`, a Modal or Sheet `visible`, a Button `disabled` or
-`destructive` and a ToolbarItem `selected` that is not a boolean (for example
+item's `checked` or `disabled`, a Modal or Sheet `visible`, a Button `disabled`,
+`destructive` or `isDefault` and a ToolbarItem `selected` that is not a boolean (for example
 `accessibilityState.selected must be a boolean`, `selected must be a boolean`); an unknown
 `accessibilityRole`, menu item `role`, standard menu name, Modal `animationType`,
 Button `variant` or ToolbarItem `visibilityPriority` throws naming the value too (`Unknown
@@ -239,27 +239,65 @@ A pair there works, with chevrons that follow at the next render; a name throws.
 
 ### Buttons
 
-A `Button` is the Mac's grey push button. Three props change what it says:
+A `Button` is the Mac's grey push button. These props change what it says:
 
 ```tsx
 <Button title="Cancel" onPress={close} />
-<Button title="Save" variant="accent" onPress={save} />
+<Button title="Save" isDefault onPress={save} />
 <Button title="Delete" destructive onPress={askDelete} />
 ```
 
-| Prop                   | Look                                                    | For                                                              |
-| ---------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
-| `variant="standard"`   | Grey, with the title in the label colour. The default   | Most buttons                                                     |
-| `variant="accent"`     | Filled with the accent colour chosen in System Settings | The one main action of a window or sheet                         |
-| `variant="borderless"` | A title with no face until it is held                   | Small actions beside content                                     |
-| `destructive`          | A red title, or a red face with `variant="accent"`      | What deletes or discards something                               |
-| `color`                | A face in your own plain colour, with a white title     | A brand's button. It wins over the other two and follows nothing |
+| Prop                   | Look                                                    | For                                                           |
+| ---------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
+| `variant="standard"`   | Grey, with the title in the label colour. The default   | Most buttons                                                  |
+| `variant="accent"`     | Filled with the accent colour chosen in System Settings | The one main action of a window or sheet                      |
+| `isDefault`            | `variant="accent"`, unless you give a `variant`         | The main action when Return should do it ([below](#return))   |
+| `variant="borderless"` | A title with no face until it is held                   | Small actions beside content                                  |
+| `destructive`          | A red title, or a red face with `variant="accent"`      | What deletes or discards something                            |
+| `color`                | A face in your own plain colour, with a white title     | A brand's button. It wins over the others and follows nothing |
 
 They all follow the appearance, the accent and Increase Contrast with no render, except
 `color`. An accent button turns grey while its window is not the key one. The
 grey face is translucent, so a button that floats over text should be `variant="accent"`, or
 take a `color` when it must stay opaque in every window. Numbers and states are in
 [button.md](gpui/components/button.md#props-and-look).
+
+#### Return
+
+`isDefault` makes Return press the button, wherever the focus is in its sheet or window. Give it
+to one button there. A disabled one does not answer, and of several the first in the tree that can
+be pressed does.
+
+```tsx
+<Sheet visible={open} onRequestClose={close}>
+  <TextInput value={name} onChangeText={setName} autoFocus />
+  <Button title="Cancel" onPress={close} />
+  <Button title="Rename" isDefault onPress={rename} />
+</Sheet>;
+```
+
+Only the topmost open sheet, modal, menu or popover counts, so the button of the window behind it
+is never pressed. These keep Return for themselves while they have the focus:
+
+| Focused                                        | What Return does                            |
+| ---------------------------------------------- | ------------------------------------------- |
+| A Button, Checkbox or anything with `onPress`  | Presses it                                  |
+| A field with `onSubmit`                        | Submits                                     |
+| A SearchField or ComboBox, `onSubmit` or not   | Submits, or takes the row of an open popup  |
+| A multiline field                              | Starts a new line, or submits               |
+| A field that is composing text (Japanese, say) | Ends the composition                        |
+| A list with a current row                      | Calls `onRowAction`, or nothing without one |
+| A DatePicker                                   | Opens or closes its calendar, if it has one |
+
+- A sheet starts with the focus on its first control. In one with only buttons that is the first
+  button, so Return presses that one, not the one with `isDefault`.
+- Use `onSubmit` or `isDefault` for a form, not both for the same action: the field's
+  `onSubmit` comes first and the button is not pressed. In a SearchField or ComboBox, `onSubmit`
+  is the only way.
+- Return with Shift, Command, Control or Option does not press it, and holding the key presses it
+  once.
+- A View's own `onKeyDown` hears the key but cannot keep it from the button. Give that View an
+  `onPress` instead.
 
 ## Windows
 

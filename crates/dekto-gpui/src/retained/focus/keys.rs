@@ -76,11 +76,14 @@ enum Handler {
     /// Tab and Shift-Tab traverse the focus scope; a menu keeps focus inside itself, so
     /// there Tab does nothing. Never consumes the key.
     Tab,
-    /// Enter, or Space on its release, presses the focused pressable control. Last
-    /// among the navigation handlers, because every handler above may give Enter or
-    /// Space another meaning (combobox Enter, menu type-ahead Space, a date field).
-    /// Never consumes the key.
+    /// Enter, or Space on its release, presses the focused pressable control. After
+    /// every handler that may give Enter or Space another meaning (combobox Enter, menu
+    /// type-ahead Space, a date field). Never consumes the key.
     Activation,
+    /// Enter that no focused node takes presses the scope's default button (HUE-1). Last,
+    /// because everything above has a better claim to the key. Consumes the key it
+    /// presses with.
+    DefaultButton,
     /// Arrows, page keys, Home and End adjust a focused Slider. In [`VALUE`]: it sees a
     /// key only when no navigation handler consumed it, so a key that moved focus onto a
     /// slider never also adjusts it, and JS sees `key_down` before the value it caused.
@@ -95,7 +98,7 @@ enum Handler {
 
 /// Handlers that may consume a key-down, in order; the first that consumes it ends the
 /// walk. Runs after the key's own `key_down` event is queued.
-const NAVIGATION: [Handler; 11] = [
+const NAVIGATION: [Handler; 12] = [
     Handler::Combobox,
     Handler::LayerCancel,
     Handler::MenuTypeAhead,
@@ -107,6 +110,7 @@ const NAVIGATION: [Handler; 11] = [
     Handler::Group,
     Handler::Tab,
     Handler::Activation,
+    Handler::DefaultButton,
 ];
 
 /// Value handlers, in order, for a key-down no navigation handler consumed. They run
@@ -316,6 +320,9 @@ impl Renderer {
             Handler::Activation => {
                 self.activation_key(tree, name, repeat, target);
                 false
+            }
+            Handler::DefaultButton => {
+                self.default_button_key(tree, name, modifiers, repeat, target)
             }
             Handler::Slider => {
                 self.slider_key(tree, name, modifiers);

@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 to hue-5 are in; the rest of this
+The stream is nine units, hue-1 to hue-9. hue-1 to hue-6 are in; the rest of this
 record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -76,6 +76,11 @@ record is what was settled before they were built. A unit that learns otherwise 
 - `isDefault` answers Return after everything with a better claim to the key. A field's own
   `onSubmit` wins, so that a form never fires twice. The docs do not call this the Mac's
   behaviour before it has been compared on a screen.
+- A focused list with a current row and a focused date field keep Return, whether or not the
+  app gave them something to do with it. Both act on the key in JS, so native cannot see the
+  difference; pressing the button as well would do two things for one key.
+- With several default buttons in one sheet or window, the first in the tree that can be pressed
+  answers.
 - No button has a cancel prop. Escape keeps its one route, `onRequestClose`.
 
 **The text field's frame (hue-7).**

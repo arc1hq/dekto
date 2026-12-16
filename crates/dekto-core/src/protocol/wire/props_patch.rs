@@ -131,6 +131,8 @@ pub(in crate::protocol) struct Wire {
     at_end_change: Patch<bool>,
     #[serde(default)]
     layout_change: Patch<bool>,
+    #[serde(default)]
+    default_action: Patch<bool>,
 }
 
 /// Splits a patch of `value` or `default_value`, which a `TextInput` takes as text and a
@@ -242,6 +244,7 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
                 stick_to_end: wire.stick_to_end,
                 at_end_change: wire.at_end_change,
                 layout_change: wire.layout_change,
+                default_action: wire.default_action,
             }
             .into(),
         }
@@ -331,6 +334,7 @@ impl From<PropsPatch> for Wire {
             stick_to_end: patch.view.stick_to_end.clone(),
             at_end_change: patch.view.at_end_change.clone(),
             layout_change: patch.view.layout_change.clone(),
+            default_action: patch.view.default_action.clone(),
         }
     }
 }

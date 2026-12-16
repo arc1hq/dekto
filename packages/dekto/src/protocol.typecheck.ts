@@ -1149,14 +1149,17 @@ export type FocusScrollLayoutTypeChecks = [
   >,
   Assert<Same<KindsWith<"stick_to_end">, "view">>,
   Assert<Same<KindsWith<"at_end_change">, "view">>,
+  Assert<Same<KindsWith<"default_action">, "view">>,
   Assert<
     Same<KindsWith<"layout_change">, "view" | "text" | "text_input" | "image">
   >,
   Reject<{ stick_to_end: 1 } extends Props ? true : false>,
   Reject<{ at_end_change: null } extends Props ? true : false>,
+  Reject<{ default_action: 1 } extends Props ? true : false>,
   Reject<{ layout_change: undefined } extends Props ? true : false>,
   Reject<{ stick_to_end: { set: 1 } } extends PropsPatch ? true : false>,
   Reject<{ at_end_change: { set: null } } extends PropsPatch ? true : false>,
+  Reject<{ default_action: true } extends PropsPatch ? true : false>,
   Reject<{ layout_change: true } extends PropsPatch ? true : false>,
   // Unlike `windowed`, the list's field is a plain boolean in both shapes.
   Assert<

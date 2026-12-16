@@ -509,6 +509,7 @@ export const CASES: {
     layout_change: flag("onLayout"),
     stick_to_end: flag("stickToEnd", true),
     at_end_change: flag("onAtEndChange"),
+    default_action: flag("defaultAction", true),
     scroll: {
       declared: { scroll: "vertical" },
       sends: "patch",

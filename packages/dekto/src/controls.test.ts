@@ -33,6 +33,7 @@ globalThis.api = {
   slider(props, mode) { root.render(mode === "unmount" ? null : h(View, {hidden: mode === "hidden"}, h(Activity, {mode: mode === "activity" ? "hidden" : "visible"}, h(Slider, props)))) },
   indicator(props) { root.render(h(ActivityIndicator, props)) },
   button(props) { root.render(h(Button, props)) },
+  host(props) { root.render(h('View', props)) },
   progress(props) { root.render(h(ProgressBar, props)) },
   checkbox(props, text) { root.render(h(Checkbox, props, label(text))) },
   switch(props, text) { root.render(h(Switch, props, label(text))) },
@@ -46,6 +47,7 @@ interface Api {
   controlledSliderState(props: Props): void;
   indicator(props: Props): void;
   button(props: Props): void;
+  host(props: Props): void;
   progress(props: Props): void;
   checkbox(props: Props, text?: string): void;
   switch(props: Props, text?: string): void;
@@ -1652,6 +1654,78 @@ test("Button changes its look in place, and an equal look sends nothing", () => 
   expect(runtime.errors).toEqual([]);
 });
 
+test("isDefault declares the default action and draws as accent, and a disabled Button declares none", () => {
+  const runtime = realm();
+  const render = (props: Record<string, unknown>) => {
+    const sent = runtime.batches.length;
+    runtime.render("button", { title: "Done", onPress() {}, ...props });
+    return runtime.batches.slice(sent).flatMap((batch) => batch?.ops ?? []);
+  };
+  render({ isDefault: true });
+  const button = findCreated(runtime.batches[0], hasRole("button"));
+  expect(createdProps(runtime.batches[0]).get(button)).toMatchObject({
+    press: true,
+    default_action: true,
+    style: { background: "accent" },
+  });
+  // The button's own patch of each change; its title only changes style.
+  const patched = (props: Record<string, unknown>) =>
+    render(props).flatMap((op) =>
+      op.op === "patch" && op.id === button ? [op.props] : [],
+    );
+  expect(render({ isDefault: true })).toEqual([]);
+  // The look is the accent one exactly, so only the declaration goes.
+  expect(render({ variant: "accent" })).toEqual([
+    { op: "patch", id: button, props: { default_action: { set: false } } },
+  ]);
+  expect(render({ variant: "accent", isDefault: false })).toEqual([]);
+  expect(render({ variant: "accent", isDefault: true })).toEqual([
+    { op: "patch", id: button, props: { default_action: { set: true } } },
+  ]);
+  // An explicit variant or a colour keeps its look and still declares the action.
+  for (const look of [{ variant: "standard" }, { color: "#ff0000" }]) {
+    const [props] = patched({ isDefault: true, ...look });
+    expect(props).not.toHaveProperty("default_action");
+    expect(props?.style).toEqual({
+      set: expect.objectContaining({
+        background: "color" in look ? [255, 0, 0, 255] : "fill",
+      }),
+    });
+  }
+  expect(patched({ isDefault: true, disabled: true })).toEqual([
+    expect.objectContaining({
+      press: { set: false },
+      default_action: { set: false },
+    }),
+  ]);
+  expect(patched({ isDefault: true })).toEqual([
+    expect.objectContaining({
+      press: { set: true },
+      default_action: { set: true },
+    }),
+  ]);
+  expect(runtime.errors).toEqual([]);
+  // Created disabled, it declares nothing either.
+  const disabled = realm();
+  disabled.render("button", { title: "Done", isDefault: true, disabled: true });
+  const [batch] = disabled.batches;
+  expect(
+    createdProps(batch).get(findCreated(batch, hasRole("button"))),
+  ).not.toHaveProperty("default_action");
+});
+
+test("a defaultAction of false is absence, so changing between the two sends nothing", () => {
+  const runtime = realm();
+  for (const props of [{}, { defaultAction: false }, {}])
+    runtime.render("host", props);
+  expect(runtime.batches).toHaveLength(1);
+  expect(JSON.stringify(runtime.batches)).not.toContain("default_action");
+  runtime.render("host", { defaultAction: true });
+  expect(runtime.batches[1]?.ops).toMatchObject([
+    { op: "patch", props: { default_action: { set: true } } },
+  ]);
+});
+
 test("Button rejects malformed titles, flags, variants and colors before emitting", () => {
   const title = "Button title must be a string";
   const color = "Button color: invalid value bad";
@@ -1667,6 +1741,7 @@ test("Button rejects malformed titles, flags, variants and colors before emittin
       { title: "Save", destructive: "yes" },
       "Button destructive must be boolean",
     ],
+    [{ title: "Save", isDefault: "yes" }, "Button isDefault must be boolean"],
     [{ title: "Save", variant: "filled" }, variant],
     [
       { title: "Save", variant: "filled", color: "#ff0000", disabled: true },

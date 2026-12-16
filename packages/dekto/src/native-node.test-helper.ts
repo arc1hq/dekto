@@ -79,6 +79,7 @@ const DEFAULTS: Declaration = {
     collapsible: false,
     default_collapsed: false,
   },
+  default_action: false,
   stick_to_end: false,
   submit: false,
   table: { alternating: false },

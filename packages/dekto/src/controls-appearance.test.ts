@@ -736,6 +736,21 @@ for (const [column, expected] of Object.entries(BUTTON_COLUMNS)) {
   });
 }
 
+// `isDefault` picks the variant and nothing else, so each column's look is the one above.
+test("a default Button draws as accent unless a variant or a colour says otherwise", () => {
+  for (const state of [{}, { destructive: true }, { disabled: true }]) {
+    for (const [look, drawn] of [
+      [{}, { variant: "accent" }],
+      [{ variant: "standard" }, { variant: "standard" }],
+      [{ variant: "borderless" }, { variant: "borderless" }],
+      [{ color: "#ff0000" }, { color: "#ff0000" }],
+    ])
+      expect(buttonLook({ ...state, ...look, isDefault: true })).toEqual(
+        buttonLook({ ...state, ...drawn }),
+      );
+  }
+});
+
 // A held NSButton's own values, over both window colours: 212 on white, 68 on 30.
 test.each([
   ["light", 0, 255, 212],

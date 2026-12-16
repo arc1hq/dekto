@@ -210,6 +210,8 @@ export interface HostProps
   scroll?: Scroll;
   /** View only: asks native to keep a View that scrolls one axis at its end. */
   stickToEnd?: boolean;
+  /** Set by Button on its View: the wire's `default_action`. Other kinds ignore it. */
+  defaultAction?: boolean;
   /** View only: called when a View that scrolls one axis leaves or reaches its end. */
   onAtEndChange?: (atEnd: boolean) => void;
   /** Set by ScrollView: makes what its ref holds, in place of a `ViewHandle`. */

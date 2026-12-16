@@ -183,6 +183,14 @@ pub struct ViewDeclarations {
         serde(default, skip_serializing_if = "std::ops::Not::not")
     )]
     pub layout_change: bool,
+    /// View-only: the scope's default button (HUE-1). Enter that nothing with a better
+    /// claim takes presses the first such View that has `press`, in the topmost blocking
+    /// layer or else in the window outside its layers. Inert without `press`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub default_action: bool,
 }
 
 /// Rare replacement patches, including the View/Text selected-row overlay.
@@ -231,6 +239,8 @@ pub struct ViewPatch {
     /// Keep, reset or replace the interest in `layout_change` (CTL-1). Valid on View,
     /// Text, `TextInput` and Image.
     pub layout_change: Patch<bool>,
+    /// Keep, reset or replace the View-only default-button declaration (HUE-1).
+    pub default_action: Patch<bool>,
 }
 
 /// Shared rare data with allocation-free defaults and copy-on-write mutation.

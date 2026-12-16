@@ -583,6 +583,7 @@ export const props = z
     toolbar,
     stick_to_end: z.boolean(),
     at_end_change: z.boolean(),
+    default_action: z.boolean(),
     layout_change: z.boolean(),
   })
   .partial()
@@ -824,6 +825,7 @@ export const propsPatch = z
     toolbar: patch(toolbar),
     stick_to_end: patch(z.boolean()),
     at_end_change: patch(z.boolean()),
+    default_action: patch(z.boolean()),
     layout_change: patch(z.boolean()),
   })
   .partial()

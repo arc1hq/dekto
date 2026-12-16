@@ -1,6 +1,6 @@
 //! The rare View declarations and their patches: `split` through `table_cell`,
 //! `chevron`, `focus_entry`, the toolbar overflow role (v58), and `stick_to_end` with the
-//! `at_end_change` and `layout_change` interests (CTL-1).
+//! `at_end_change` and `layout_change` interests (CTL-1), and `default_action` (HUE-1).
 use super::kind_props::layout_change;
 use super::split_values::{split_priority, split_thickness};
 use super::{
@@ -12,7 +12,8 @@ use rquickjs::Value;
 
 impl Decoder<'_> {
     /// Decodes the rare View declarations: `split` through `table_cell`, `chevron`,
-    /// `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change` and `layout_change`.
+    /// `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change`, `default_action` and
+    /// `layout_change`.
     pub(super) fn view_declarations(
         &self,
         object: &Scanned<'_, '_>,
@@ -53,6 +54,9 @@ impl Decoder<'_> {
         }
         if let Some(at_end_change) = object.optional(view::field::at_end_change, boolean)? {
             props.at_end_change = at_end_change;
+        }
+        if let Some(default_action) = object.optional(view::field::default_action, boolean)? {
+            props.default_action = default_action;
         }
         layout_change(object, view::field::layout_change, props)
     }
@@ -191,8 +195,8 @@ impl Decoder<'_> {
     }
 
     /// Decodes the rare View declaration patches: `split` through `outline_row`,
-    /// `table`, `table_cell`, `chevron`, `focus_entry`, `toolbar`, `stick_to_end` and
-    /// `at_end_change`.
+    /// `table`, `table_cell`, `chevron`, `focus_entry`, `toolbar`, `stick_to_end`,
+    /// `at_end_change` and `default_action`.
     pub(super) fn view_declarations_patch(
         &mut self,
         object: &Scanned<'_, '_>,
@@ -267,6 +271,13 @@ impl Decoder<'_> {
             })?
         {
             result.at_end_change = patch;
+        }
+        if let Some(patch) =
+            self.patch_field(object, props_patch::field::default_action, |_, value| {
+                boolean(value)
+            })?
+        {
+            result.default_action = patch;
         }
         Ok(())
     }

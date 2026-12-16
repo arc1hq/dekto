@@ -1,6 +1,6 @@
-//! `stick_to_end`, `at_end_change` and `layout_change` (CTL-1): which kinds take each prop,
-//! how a patch changes and reports it, the two events, and which pending values a commit
-//! makes void.
+//! `stick_to_end`, `at_end_change` and `layout_change` (CTL-1), and `default_action`
+//! (HUE-1), which the same rules check: which kinds take each prop, how a patch changes and
+//! reports it, the two events, and which pending values a commit makes void.
 use crate::support::{
     id,
     wire::{apply, batch, rejects},
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 const NODE: u64 = 65_536;
 
-/// One of the three props and where it belongs.
+/// One of the four props and where it belongs.
 struct Interest {
     name: &'static str,
     /// The kinds that take it.
@@ -24,7 +24,7 @@ struct Interest {
     reported: fn(&NodeChange) -> bool,
 }
 
-const INTERESTS: [Interest; 3] = [
+const INTERESTS: [Interest; 4] = [
     Interest {
         name: "stick_to_end",
         kinds: &["view"],
@@ -45,6 +45,13 @@ const INTERESTS: [Interest; 3] = [
         read: |props| props.layout_change,
         write: |props| props.layout_change = true,
         reported: |change| change.press,
+    },
+    Interest {
+        name: "default_action",
+        kinds: &["view"],
+        read: |props| props.default_action,
+        write: |props| props.default_action = true,
+        reported: |change| change.default_action(),
     },
 ];
 
@@ -148,6 +155,25 @@ fn each_prop_is_created_patched_and_reset_on_the_kinds_that_take_it() {
                 }
             }
         }
+    }
+}
+
+/// Only keys read `default_action`: it shares the focus group's bit, which refreshes no
+/// pixel, and a created node that declares it reports the bit too, so native can index the
+/// declarations without reading the props of every created node.
+#[test]
+fn default_action_reports_the_focus_bit_alone_and_at_creation() {
+    for declared in [false, true] {
+        let mut tree = Tree::new();
+        let ops = json!([create("view", json!({"default_action": declared}))]);
+        let change = only_change(&apply(&mut tree, ops).unwrap());
+        assert!(change.created);
+        assert_eq!(change.default_action(), declared);
+        let toggle = json!([patch(json!({"default_action": {"set": !declared}}))]);
+        let change = only_change(&apply(&mut tree, toggle).unwrap());
+        assert!(change.default_action() && !change.created);
+        let paints = [change.press, change.focusable, change.scroll, change.list];
+        assert!(!paints.contains(&true), "{change:?}");
     }
 }
 
@@ -280,6 +306,22 @@ fn rust_built_creates_are_checked_like_decoded_ones() {
                 );
             }
         }
+    }
+}
+
+/// A Text stores the View's props too, and its wire form has no field for these, so writing
+/// one must fail instead of dropping it.
+#[test]
+fn a_text_that_carries_a_prop_it_does_not_take_is_not_written() {
+    for interest in &INTERESTS {
+        let mut props = Props::default();
+        (interest.write)(&mut props);
+        assert_eq!(
+            serde_json::to_value(Kind::Text(props)).is_ok(),
+            interest.kinds.contains(&"text"),
+            "{}",
+            interest.name
+        );
     }
 }
 

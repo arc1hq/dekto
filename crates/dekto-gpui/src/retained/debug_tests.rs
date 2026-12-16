@@ -35,6 +35,11 @@ impl std::ops::Sub for Counters {
 }
 
 impl Renderer {
+    /// The nodes of this window that declare `default_action`, for tests of the index.
+    pub(crate) fn default_actions(&self) -> usize {
+        self.focus.default_actions.len()
+    }
+
     /// Whether no scroll request of a View waits or travels and the latest frame read no
     /// clock.
     pub(crate) fn scroll_requests_idle(&self) -> bool {

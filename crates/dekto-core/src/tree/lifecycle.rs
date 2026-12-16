@@ -436,6 +436,7 @@ fn declared_styles(props: &Props) -> impl Iterator<Item = &Style> {
         stick_to_end: _,
         at_end_change: _,
         layout_change: _,
+        default_action: _,
     } = &**view;
     let overlays = [
         hover_style,
@@ -490,6 +491,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
                 || props.toolbar.is_some()
                 || props.stick_to_end
                 || props.at_end_change
+                || props.default_action
         })
     {
         return Err(Reason::Kind { id });

@@ -403,6 +403,7 @@ fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     patch(&mut current.stick_to_end, update.stick_to_end);
     patch(&mut current.at_end_change, update.at_end_change);
     patch(&mut current.layout_change, update.layout_change);
+    patch(&mut current.default_action, update.default_action);
     apply_split_pane_patch(&mut current.split_pane, update.split_pane);
     patch_optional(
         &mut current.layer,
@@ -517,8 +518,8 @@ pub(super) fn patch_optional<Value, Stored: From<Value>>(
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
 /// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`,
-/// `chevron`, `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change`) unchanged, as a
-/// patch must on every other kind with props.
+/// `chevron`, `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change`, `default_action`)
+/// unchanged, as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.window_drag == Patch::Keep
         && props.chevron == Patch::Keep
@@ -526,6 +527,7 @@ fn keeps_view_only(props: &crate::PropsPatch) -> bool {
         && props.toolbar == Patch::Keep
         && props.stick_to_end == Patch::Keep
         && props.at_end_change == Patch::Keep
+        && props.default_action == Patch::Keep
         && props.drop == Patch::Keep
         && props.split == Patch::Keep
         && props.outline_row == Patch::Keep

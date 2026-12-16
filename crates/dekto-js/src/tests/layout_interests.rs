@@ -1,6 +1,6 @@
-//! `stick_to_end`, `at_end_change` and `layout_change` (CTL-1) through the live engine: the
-//! decoder's three props and the list field, both events' wire shapes, and the two latest
-//! channels they arrive on.
+//! `stick_to_end`, `at_end_change` and `layout_change` (CTL-1), and `default_action`
+//! (HUE-1), through the live engine: the decoder's four props and the list field, both
+//! events' wire shapes, and the two latest channels they arrive on.
 use super::*;
 use crate::log::{ENTRY_OVERHEAD_BYTES, EventLog};
 use dekto_core::{
@@ -15,7 +15,7 @@ type Interest = (
     fn(&PropsPatch) -> &Patch<bool>,
 );
 
-const INTERESTS: [Interest; 3] = [
+const INTERESTS: [Interest; 4] = [
     (
         "stick_to_end",
         |props| props.stick_to_end,
@@ -31,10 +31,15 @@ const INTERESTS: [Interest; 3] = [
         |props| props.layout_change,
         |patch| &patch.layout_change,
     ),
+    (
+        "default_action",
+        |props| props.default_action,
+        |patch| &patch.default_action,
+    ),
 ];
 
 /// A kind's name, its props as JS up to where one more field fits, and whether it takes
-/// `layout_change`. Only the View takes the other two props.
+/// `layout_change`. Only the View takes the other props.
 const KINDS: [(&str, &str, bool); 7] = [
     ("view", "view:{", true),
     ("text", "text:{", true),

@@ -119,6 +119,16 @@ of inheriting the opener's hidden focus visibility, as an AppKit `NSTextField` i
 sheet shows its ring without a keyboard event. Initial focus on buttons, modal layers
 and popovers is unchanged.
 
+## Default button
+
+Return presses the first Button with `isDefault` in the topmost open sheet, also while a field
+without an `onSubmit` has the focus
+([what comes before it](../../protocol.md#default-button)). A sheet without one answers no
+Return, and the page's default button stays out of reach behind it. From the commit that closes
+the sheet the page's own button answers again, during the fade as well, as focus does.
+No Return closes a sheet by itself: the button's `onPress` does. A sheet of buttons only starts the
+focus on the first of them, which then has the key before the default one.
+
 ## Accessibility
 
 The sheet layer publishes `Role::Dialog` with the modal flag, through the same code as
@@ -190,4 +200,4 @@ asks the app first ([window](window.md#asking-before-a-quit)).
 - Nothing outside the panel receives hover, cursor, press or context-menu input while
   a sheet is drawn.
 
-Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1

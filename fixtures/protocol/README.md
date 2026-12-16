@@ -314,3 +314,9 @@ mistyped, extra and out-of-range fields, negative sizes, and missing or contradi
 priorities. Accepted numbers are fractional, as in `context-menu.json`; the exact bounds, NaN
 and `undefined` are in `focus-scroll-layout-wire.test.ts`, while in Rust the field types
 (`Finite`, `NonNegative`) admit nothing else.
+
+`default-action.json` covers the v69 `default_action` View prop (HUE-1): true and an explicit
+false at create; set, reset and keep, the last on a Text too; `kind`, with rollback of an
+earlier op, for every other patch of a Text, and for the root; and as decode errors, values
+that are no boolean at create and in a patch, malformed patches, the camel-case spelling, and
+the prop in the create props of each other kind, false included.

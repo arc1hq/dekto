@@ -3,15 +3,18 @@
 //! This file holds the focus state, focus changes, modal scopes and the tree walks the
 //! parts share. Each child module is one part: `keys`, the one ordered key router every
 //! keystroke passes through; `menu`, menu navigation and type-ahead; `group`, group and
-//! grid navigation; `traversal`, Tab; `reveal`, reveal geometry; and `reorder`,
-//! keyboard reorder.
+//! grid navigation; `traversal`, Tab; `default_button`, what Enter presses when no focused
+//! node takes it; `reveal`, reveal geometry; and `reorder`, keyboard reorder.
 use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
 use crate::secure_input::Claim;
-use dekto_core::{Event, EventKind, Focusable, NodeId, NodeIdState, NodeMap, NodeRef, Props, Tree};
+use dekto_core::{
+    Event, EventKind, Focusable, NodeId, NodeIdState, NodeMap, NodeRef, NodeSet, Props, Tree,
+};
 use reorder::ReorderReveal;
 use std::collections::HashMap;
 
+mod default_button;
 mod group;
 mod keys;
 mod menu;
@@ -166,6 +169,9 @@ pub(super) struct Focus {
     /// ends only those of the lists around its target (CTL-1).
     pub(super) scroll_holds: NodeMap<ScrollHold>,
     pub(super) returns: NodeMap<ReturnTarget>,
+    /// The nodes that declare `default_action`, pressable or not, kept at commit from the
+    /// shared change bit: a window without one pays one emptiness test for an Enter.
+    pub(super) default_actions: NodeSet,
     reorder_reveal: Option<ReorderReveal>,
     transition: Option<ModalTransition>,
     keys: HashMap<String, NodeId>,

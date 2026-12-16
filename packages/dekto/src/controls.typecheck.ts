@@ -122,12 +122,15 @@ const numberButtonTitle: ButtonProps = { title: 42 };
 const styledButton: ButtonProps = { title: "Save", style: { width: 100 } };
 // @ts-expect-error: a variant is one of three.
 const unknownButtonVariant: ButtonProps = { title: "Save", variant: "filled" };
+// @ts-expect-error: isDefault is a boolean.
+const stringDefaultButton: ButtonProps = { title: "Save", isDefault: "yes" };
 export const buttonTypeChecks = [
   button,
   missingButtonTitle,
   numberButtonTitle,
   styledButton,
   unknownButtonVariant,
+  stringDefaultButton,
 ];
 
 const stepper: StepperProps = {

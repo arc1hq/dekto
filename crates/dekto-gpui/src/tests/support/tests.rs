@@ -537,6 +537,39 @@ fn an_inactive_style_moves_with_its_node_to_the_window_beside(app: &mut TestAppC
     assert_eq!(declared(&mut beside), beside_before + 1);
 }
 
+/// A default button moved, inside its parent, into the window beside answers Enter there
+/// and no longer in the main window (HUE-1).
+#[gpui::test]
+fn a_default_button_moves_with_its_parent_to_the_window_beside(app: &mut TestAppContext) {
+    let (mut main, mut beside) = opened(app);
+    let (parent, default) = (65_560, 65_561);
+    let mut props = button(40.0, 20.0);
+    props.default_action = true;
+    main.commit(vec![
+        view(parent, Props::default()),
+        append(0, parent),
+        view(default, props),
+        append(parent, default),
+    ])
+    .unwrap();
+    let mut answers = |from: u64, to: u64| {
+        if from != to {
+            main.commit(moved(parent, from, to)).unwrap();
+        }
+        [&mut main, &mut beside].map(|window| {
+            let declared = window.read(|surface| surface.renderer.default_actions());
+            window.take_events();
+            window.key("enter");
+            (declared, presses(window.take_events()))
+        })
+    };
+    let here = || (1, vec![id(default)]);
+    let gone = || (0, vec![]);
+    assert_eq!(answers(0, 0), [here(), gone()]);
+    assert_eq!(answers(0, SECOND), [gone(), here()]);
+    assert_eq!(answers(SECOND, 0), [here(), gone()]);
+}
+
 /// A commit that detaches the focused node of the window beside reports its blur to JS
 /// as the commit ends, as the main window reports its own, not at the window's next
 /// input.
