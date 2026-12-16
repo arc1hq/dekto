@@ -630,3 +630,40 @@ fn a_list_goes_where_it_is_asked_to_in_the_commit_that_resizes_its_measured_row(
         }
     }
 }
+
+#[test]
+fn a_fixed_list_beside_a_measured_one_does_not_wait_for_the_row_it_went_to() {
+    let last = ScrollTarget::Index(IndexTarget::new(99, 0.0, 0.0).expect("a row"));
+    let sized_list = |node, config| {
+        view(
+            node,
+            Props {
+                list: Some(Box::new(config)),
+                ..styled(sized(200.0, 100.0))
+            },
+        )
+    };
+    let mut window = TestWindow::committed(vec![
+        sized_list(OUTER, windowed(true)),
+        append(0, OUTER),
+        sized_list(CONTROL, windowed(false)),
+        append(0, CONTROL),
+        rows(CONTROL, 1, 0, 0, 100),
+    ])
+    .expect("accepted");
+    settle(&mut window.cx);
+    window
+        .commit(vec![scroll(CONTROL, last, false)])
+        .expect("accepted");
+    settle(&mut window.cx);
+    let state = window.read(|surface| {
+        let renderer = &surface.renderer;
+        let offset = renderer.logical_scroll_offset(id(CONTROL));
+        (
+            offset.map(|at| at.y),
+            renderer.list_scroll_state(id(CONTROL)).holding,
+        )
+    });
+    // JS has mounted no row yet, but every one is as long as it is going to be.
+    assert_eq!(state, (Some(1900.0), false));
+}
