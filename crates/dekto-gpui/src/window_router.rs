@@ -79,9 +79,20 @@ pub(crate) struct Slice {
     /// another window: for this window both are gone, and both end as on destroy.
     /// `created_images` is the commit's.
     pub(crate) changes: ChangeSet,
-    /// Roots of the subtrees moved into this window, each also in `changes.live` with
-    /// `parent` set. The renderer adopts each before it applies `changes`.
-    pub(crate) adopted: Vec<NodeId>,
+    /// What the commit moves into this window. The renderer takes it in before it applies
+    /// `changes`.
+    pub(crate) adopted: Adopted,
+}
+
+/// What one commit moves into a window from the others.
+#[derive(Debug, Default)]
+pub(crate) struct Adopted {
+    /// The topmost node of each subtree moved here, also in `changes.live` with `parent`
+    /// set. The subtree may hold nodes this window held before.
+    pub(crate) roots: Vec<NodeId>,
+    /// Every node another window held and this one now does: the ones that window finds in
+    /// its `changes.destroyed`. Never a node the commit created, nor one this window held.
+    pub(crate) nodes: Vec<NodeId>,
 }
 
 impl Slice {
@@ -92,7 +103,7 @@ impl Slice {
                 created_images,
                 ..ChangeSet::default()
             },
-            adopted: Vec::new(),
+            adopted: Adopted::default(),
         }
     }
 }
@@ -244,7 +255,7 @@ impl WindowRouter {
             {
                 continue;
             }
-            pass.slice(owner).adopted.push(change.id);
+            pass.slice(owner).adopted.roots.push(change.id);
             let mut stack = vec![node];
             while let Some(node) = stack.pop() {
                 self.counters.moved += 1;
@@ -253,6 +264,7 @@ impl WindowRouter {
                 // A node created by this commit was never derived by any window.
                 if holder != owner && !created.contains(&id) {
                     pass.slice(holder).changes.destroyed.push(id);
+                    pass.slice(owner).adopted.nodes.push(id);
                 }
                 if owner == self.main {
                     self.held.remove(&id);

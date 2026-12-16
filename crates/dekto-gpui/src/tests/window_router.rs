@@ -145,7 +145,7 @@ fn a_window_s_content_and_root_go_to_its_slice_and_never_to_the_main_window() {
     assert_eq!(split.windows.len(), 1);
     let slice = window(&split, WINDOW);
     assert_eq!(live(slice), ids(&[WINDOW, 10, 11]));
-    assert!(slice.adopted.is_empty());
+    assert!(slice.adopted.roots.is_empty());
     assert!(slice.changes.windows.is_empty());
     assert_eq!(split.main.changes.windows.len(), 1);
     assert_eq!(router.counters().splits, 1);
@@ -325,9 +325,9 @@ fn a_subtree_moved_to_a_window_is_released_by_the_main_window_and_adopted_there(
         vec![remove(0, 20), append(WINDOW, 20)],
     ));
     assert_eq!(sorted(split.main.changes.destroyed.clone()), ids(&[20, 21]));
-    assert!(split.main.adopted.is_empty());
+    assert!(split.main.adopted.roots.is_empty());
     let slice = window(&split, WINDOW);
-    assert_eq!(slice.adopted, [n(20)]);
+    assert_eq!(slice.adopted.roots, [n(20)]);
     assert!(slice.changes.destroyed.is_empty());
     assert!(live(slice).contains(&n(20)));
     assert!(!live(&split.main).contains(&n(20)));
@@ -343,7 +343,7 @@ fn a_subtree_moved_to_a_window_is_released_by_the_main_window_and_adopted_there(
         sorted(window(&split, WINDOW).changes.destroyed.clone()),
         ids(&[20, 21])
     );
-    assert_eq!(split.main.adopted, [n(20)]);
+    assert_eq!(split.main.adopted.roots, [n(20)]);
     assert!(split.main.changes.destroyed.is_empty());
     assert_eq!(router.counters().moved, 4);
     // A later destroy under the main root goes to the main window.
@@ -353,6 +353,28 @@ fn a_subtree_moved_to_a_window_is_released_by_the_main_window_and_adopted_there(
         vec![remove(0, 20), destroy(20)],
     ));
     assert_eq!(sorted(split.main.changes.destroyed.clone()), ids(&[20, 21]));
+}
+
+#[test]
+fn a_node_the_window_held_is_none_of_those_that_arrive_though_it_moves_below_them() {
+    let (mut tree, mut router, _) = two_windows();
+
+    // `20` moves into the window and takes in `10 -> 11`, which the window held.
+    let split = split_of(route(
+        &mut tree,
+        &mut router,
+        vec![
+            remove(WINDOW, 10),
+            append(20, 10),
+            remove(0, 20),
+            append(WINDOW, 20),
+        ],
+    ));
+    let slice = window(&split, WINDOW);
+    assert_eq!(slice.adopted.roots, [n(20)]);
+    assert_eq!(slice.adopted.nodes, [n(20)]);
+    assert!(slice.changes.destroyed.is_empty());
+    assert_eq!(split.main.changes.destroyed, [n(20)]);
 }
 
 #[test]
@@ -378,11 +400,12 @@ fn nested_moves_walk_the_moved_nodes_once_and_never_release_created_ones() {
         ],
     ));
     let slice = window(&split, WINDOW);
-    assert_eq!(slice.adopted, [n(20)]);
+    assert_eq!(slice.adopted.roots, [n(20)]);
     assert_eq!(
         sorted(split.main.changes.destroyed.clone()),
         ids(&[20, 21, 22])
     );
+    assert_eq!(sorted(slice.adopted.nodes.clone()), ids(&[20, 21, 22]));
     assert_eq!(router.counters().moved, 4);
     assert!(live(slice).contains(&n(23)));
 
@@ -444,7 +467,7 @@ fn a_closed_window_s_detached_content_leaves_it_on_attach_or_destroy() {
 
     // Attached under the main root: released by the closed window, adopted by main.
     let split = split_of(route(&mut tree, &mut router, vec![append(0, 10)]));
-    assert_eq!(split.main.adopted, [n(10)]);
+    assert_eq!(split.main.adopted.roots, [n(10)]);
     assert_eq!(
         sorted(window(&split, WINDOW).changes.destroyed.clone()),
         ids(&[10, 11])

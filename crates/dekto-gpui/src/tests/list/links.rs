@@ -11,6 +11,7 @@ use dekto_core::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod arrivals;
 mod changes;
 mod random;
 mod selection;

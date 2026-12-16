@@ -19,6 +19,7 @@
 //! A pointer move costs one grid query, plus the nodes entering and leaving hover and a
 //! frame only when hover changes.
 pub(crate) mod a11y;
+mod adoption;
 mod animation;
 mod at_end_change;
 mod autoscroll;
@@ -435,6 +436,9 @@ pub(crate) struct Renderer {
     // the shared change bit: the only nodes an activation change restyles, so a window
     // that declares none does no per-node work when it gains or loses key status.
     inactive_styled: NodeSet,
+    /// The topmost nodes of the subtrees that arrive from other windows with the commit
+    /// about to be applied (`adopt_subtrees`), until it gives them derived state.
+    adopted: Vec<NodeId>,
     /// The session's font families that paragraph runs and input looks were built with.
     fonts: crate::fonts::SessionFonts,
     /// Counts the times `fonts` changed. Measured lists take it as a constraint, so every
@@ -527,6 +531,7 @@ impl Renderer {
             date_fields: date_field::DateFields::default(),
             ready_images: dekto_core::NodeMap::default(),
             inactive_styled: NodeSet::default(),
+            adopted: Vec::new(),
             fonts: crate::fonts::SessionFonts::default(),
             font_revision: 0,
         };
@@ -676,8 +681,7 @@ impl Renderer {
         self.invalidate_measurements(&live_changes);
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
-        self.derive(&live_changes, &mut pending);
-        self.refresh_fresh(tree, &mut pending);
+        self.derive(tree, &live_changes, &mut pending);
         for &(change, node) in &live_changes {
             if change.accessibility && !change.created {
                 self.refresh_disabled(node);
@@ -797,69 +801,6 @@ impl Renderer {
         self.record_scroll_requests(tree, changes);
     }
 
-    /// Adopts the subtrees at `roots`, which other windows' renderers held until the commit
-    /// about to be applied moved them here (mw-5); `changes` is this window's share of it.
-    /// A node the commit moves below one of them leaves the parent it has here first, or
-    /// both would hold it.
-    pub(crate) fn adopt_subtrees(&mut self, tree: &Tree, roots: &[NodeId], changes: &ChangeSet) {
-        if roots.is_empty() {
-            return;
-        }
-        let live_changes = live_changes(tree, changes);
-        self.unlink_departed(tree, &live_changes, &changes.destroyed);
-        for &root in roots {
-            self.adopt_subtree(tree, root);
-        }
-    }
-
-    /// Derives the core subtree at `id` (`adopt_subtrees`) as a list row is realised: first
-    /// the bookkeeping a created change would have driven and realisation does not (each
-    /// list's index and selection, each `inactive_style`, `default_action`, `selected_style`
-    /// and outline declaration), then the derived state of every node an ordinary commit would give
-    /// state. The commit's own change for `id` (its `parent` flag) then finds `id` derived
-    /// and attaches it where it now is. A node this renderer gives no state of its own
-    /// (inline text, or the row of a list that has not placed it) is left to its paragraph
-    /// or list. O(subtree), once per move.
-    fn adopt_subtree(&mut self, tree: &Tree, id: NodeId) {
-        let root = live(tree, id);
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
-            self.adopt_list(tree, node);
-            if let Some(props) = props(node) {
-                if !props.inactive_style.is_empty() {
-                    self.inactive_styled.insert(node.id());
-                }
-                if props.default_action {
-                    self.focus.default_actions.insert(node.id());
-                }
-                if let Some(declaration) = props.outline_row {
-                    self.declare_outline_row(node.id(), declaration);
-                }
-                if !props.selected_style.is_empty() {
-                    self.adopt_selected_style(node);
-                }
-            }
-            self.declare_end(node, true);
-            stack.extend(node.children());
-        }
-        if self.nodes.slot(id).is_some() || self.active_role(root).is_none() {
-            return;
-        }
-        // The commit may create the parent. The window root stands in for it while the
-        // subtree is derived.
-        let parent = root
-            .parent()
-            .and_then(|parent| self.nodes.slot(parent.id()))
-            .unwrap_or(self.root);
-        let mut pending = Pending::default();
-        let slot = self.queue_realize_row(tree, id, parent, &mut pending);
-        self.finish(tree, pending, &[]);
-        // Unlinked until its parent attaches it, like a node that moves within this window
-        // (`unlink_departed`): a list that releases that parent then finds it among the
-        // arrivals, and no link to a freed slot stays.
-        self.nodes.get_mut(slot).parent = None;
-    }
-
     /// Reads the props of every node this commit gave derived state and queues its
     /// growth and its paragraph or child list.
     fn refresh_fresh(&mut self, tree: &Tree, pending: &mut Pending) {
@@ -880,13 +821,16 @@ impl Renderer {
         pending.fresh = fresh;
     }
 
-    /// Creates and retires derived state for this commit's live nodes, after sizing
-    /// storage once for everything it creates.
+    /// Derives what the commit moved here from other windows, then creates and retires
+    /// derived state for its live nodes, after sizing storage once for everything it
+    /// creates, and reads the props of what it created.
     fn derive(
         &mut self,
+        tree: &Tree,
         live_changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
         pending: &mut Pending,
     ) {
+        let adopted = self.realize_adopted(tree, pending);
         let derivations = self.derivations(live_changes);
         self.reserve_created(&derivations);
         for (&(_, node), derivation) in live_changes.iter().zip(derivations) {
@@ -902,6 +846,8 @@ impl Renderer {
                 Derivation::Keep => {}
             }
         }
+        self.refresh_fresh(tree, pending);
+        pending.fresh.extend(adopted);
     }
 
     /// Decides every live node's derived-state change before any is made. Creating one
@@ -1135,7 +1081,7 @@ impl Renderer {
             self.queue_restyle(slot);
         }
         // What gives a node state also attaches it, after this reads whether it is concealed.
-        // Its parent may be attaching it now, or have no state yet (`adopt_subtree`).
+        // Its parent may be attaching it now, or have no state yet (`realize_adopted`).
         if hidden_changed
             && !self.nodes.get(slot).marks.fresh
             && let Some(parent) = node.parent()

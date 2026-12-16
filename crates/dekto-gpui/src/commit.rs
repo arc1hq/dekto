@@ -10,7 +10,7 @@
 use crate::application::{Leased, Surface, Wake, settle_history};
 use crate::retained::{Renderer, stepper::Generation};
 use crate::session_core::SessionCore;
-use crate::window_router::{Routed, Slice, Split};
+use crate::window_router::{Adopted, Routed, Slice, Split};
 use crate::windows::{app_name, declaration};
 use dekto_core::{ApplyError, Batch, ChangeSet, Kind, NodeId, NodeKind, Tree, WindowChange};
 use gpui::{App, Context, Entity, EntityId, WeakEntity};
@@ -171,7 +171,7 @@ impl Surface {
         if stop_stepper {
             renderer.stop_stepper(&core.tree);
         }
-        renderer.adopt_subtrees(&core.tree, &slice.adopted, &changes);
+        renderer.adopt_subtrees(&core.tree, slice.adopted);
         let (jobs, events, repaint) = core.admit_images(renderer, *window, &changes, cx);
         renderer.post_input_replies(&core.tree, &changes);
         renderer.post_slider_events(&changes);
@@ -313,7 +313,7 @@ fn apply_split(
         .map(|&root| Slice {
             root,
             changes: ChangeSet::default(),
-            adopted: Vec::new(),
+            adopted: Adopted::default(),
         })
         .collect();
     let mut opened = Vec::new();
@@ -346,7 +346,7 @@ fn apply_split(
             unrendered(renderer, core, &slice.changes);
         }
     }
-    renderer.adopt_subtrees(&core.tree, &split.main.adopted, &split.main.changes);
+    renderer.adopt_subtrees(&core.tree, split.main.adopted);
     (split.main.changes, opened)
 }
 
