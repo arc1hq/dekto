@@ -102,3 +102,32 @@ fn an_empty_row_above_the_viewport_grows_without_moving_what_is_read(app: &mut T
         assert_eq!(feed.painted(16), Some((above - 40.0, above)), "{reading:?}");
     }
 }
+
+#[gpui::test]
+fn the_rows_at_the_edge_a_list_keeps_come_back_first(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        for sticks in [false, true] {
+            let heights = [20.0; 40];
+            let mut feed = opened(app, reading, &heights, sticks);
+            let resize = |feed: &mut Feed, height: f64| {
+                let rows = 0..feed.rows.len();
+                let mounted: Vec<_> = rows.filter(|&row| feed.rows[row].node.is_some()).collect();
+                let ops = mounted.into_iter().map(|row| feed.resize_row(row, height));
+                let ops = ops.collect();
+                feed.window.commit(ops).unwrap();
+            };
+            resize(&mut feed, 0.0);
+            feed.settle();
+            // More of them than one frame measures, so it shows what that began with.
+            resize(&mut feed, 60.0);
+            let context = format!("{reading:?}, sticks {sticks}");
+            let first = if sticks {
+                feed.painted(39).map(|(_, bottom)| bottom)
+            } else {
+                feed.painted(0).map(|(top, _)| top)
+            };
+            let edge = if sticks { 250.0 } else { 0.0 };
+            assert_eq!(first, Some(edge), "{context}: {:?}", feed.read_row());
+        }
+    }
+}

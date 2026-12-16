@@ -796,7 +796,12 @@ fn owed_empty_rows(
     let lower = (offset - geometry.overscan).max(0.0);
     let upper = offset + viewport + geometry.overscan;
     let edge = if keeps_end { offset + viewport } else { offset };
-    let from = index.seek(edge, geometry.gap, padding);
+    // Without a row that has an extent there, a list that keeps its start begins after the
+    // last that has one, or with its first row if all are empty.
+    let from = index.seek(edge, geometry.gap, padding).or_else(|| {
+        let last = || index.last_positive().or_else(|| index.select(0));
+        (!keeps_end).then(last).flatten()
+    });
     // Such a row is in the window while it is at either edge of it: there it has no less of
     // a place in the list than one between two others.
     let start = |row: NodeId| {

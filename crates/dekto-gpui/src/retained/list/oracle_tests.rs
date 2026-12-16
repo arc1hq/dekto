@@ -41,7 +41,15 @@ fn owed_empty_rows_reference(
         return Vec::new();
     }
     let edge = if keeps_end { offset + viewport } else { offset };
-    let from = index.seek(edge, geometry.gap, f64::from(geometry.start));
+    let shown = |row: &NodeId| index.row_info(*row).is_some_and(|(visible, _)| visible);
+    let positive = |row: &NodeId| index.row_info(*row).is_some_and(|(_, extent)| extent > 0.0);
+    let from = index
+        .seek(edge, geometry.gap, f64::from(geometry.start))
+        .or_else(|| {
+            let shown = || index.identities().filter(shown);
+            let last = shown().filter(positive).last().or_else(|| shown().next());
+            last.filter(|_| !keeps_end)
+        });
     let mut sides = [Vec::new(), Vec::new()];
     let mut after = false;
     for row in index.identities() {
