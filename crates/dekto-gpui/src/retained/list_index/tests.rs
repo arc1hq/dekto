@@ -551,3 +551,30 @@ fn rebuilds_keep_reported_signatures_only_for_surviving_rows() {
         Some(&ExtentDiagnostic::InvalidExtent { row: id(1) })
     );
 }
+
+#[test]
+fn a_rebuild_finds_the_empty_row_that_was_hidden_and_then_forgets_it() {
+    let mode = ExtentMode::Estimated(20.0);
+    let rows = |shown: bool| (0..8).map(move |row| (id(row), shown || row != 3));
+    let mut index = RowIndex::rebuild(rows(true), mode, None);
+    assert!(!index.zero_extents);
+    assert!(index.accept_measurement(id(3), 0.0));
+    index.invalidate(id(3));
+    for (shown, owed) in [(false, vec![]), (false, vec![]), (true, vec![id(3)])] {
+        index = RowIndex::rebuild(rows(shown), mode, Some(&index));
+        assert!(index.zero_extents, "shown {shown}");
+        let found: Vec<_> = index.owed_empty_rows(None, false).collect();
+        assert_eq!(found, owed, "shown {shown}");
+    }
+    assert!(index.accept_measurement(id(3), 30.0));
+    index = RowIndex::rebuild(rows(true), mode, Some(&index));
+    assert!(!index.zero_extents && !index.owes_empty_rows());
+    // Back to the estimate, every row has room again.
+    assert!(index.accept_measurement(id(3), 0.0));
+    index.estimate(25.0);
+    assert!(index.empty.is_none() && !index.zero_extents && !index.measured(id(3)));
+    close(index.total(0.0, 0.0, 0.0), 200.0);
+    // A list whose own extent is zero has nothing but empty rows.
+    let empty = RowIndex::rebuild(rows(false), ExtentMode::Estimated(0.0), None);
+    assert_eq!(empty.owed_empty_rows(None, false).count(), 7);
+}

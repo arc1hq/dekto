@@ -73,6 +73,23 @@ struct EmptyRows {
     owed: BTreeSet<RowPosition>,
 }
 
+impl EmptyRows {
+    /// Those of a new index, all owed a measurement. Never inlined: few lists have any,
+    /// and beside the loops of a rebuild this code takes their registers.
+    #[cold]
+    #[inline(never)]
+    fn of(rows: &[Row]) -> Option<Box<Self>> {
+        let empty = rows.iter().enumerate().filter(|(_, row)| row.is_empty());
+        let owed: BTreeSet<_> = empty.map(|(position, _)| RowPosition(position)).collect();
+        (!owed.is_empty()).then(|| {
+            Box::new(Self {
+                settled: BTreeSet::new(),
+                owed,
+            })
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct VisibleRank(usize);
 
@@ -228,6 +245,9 @@ pub(super) struct RowIndex {
     window: Option<Box<CachedWindow>>,
     // Present while a shown row takes no room. `track_empty` keeps it.
     empty: Option<Box<EmptyRows>>,
+    // Whether a row, hidden ones included, may have an extent of zero: false means that
+    // none has, so that a rebuild of most lists looks at no row for it.
+    zero_extents: bool,
     pub(super) sticky: Option<Box<super::list_sticky::StickyState>>,
     // Bumped by every change to what a window placement reads from the index: row
     // visibility, extents and measurement validity. Never reset, so equal revisions
@@ -258,6 +278,7 @@ impl Clone for RowIndex {
             diagnostics: self.diagnostics.clone(),
             window: self.window.clone(),
             empty: self.empty.clone(),
+            zero_extents: self.zero_extents,
             sticky: None,
             revision: self.revision,
             constraints: self.constraints.clone(),
@@ -293,7 +314,8 @@ impl RowIndex {
 
     /// Builds counts and validated finite, nonnegative extents in O(n).
     pub(super) fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
-        Self::build_rows(rows.map(|(id, visible, extent)| Row::unknown(id, visible, extent)))
+        let rows = rows.map(|(id, visible, extent)| Row::unknown(id, visible, extent));
+        Self::build_rows(rows, true)
     }
 
     /// Rebuilds core order with one old-key probe per row, preserving compatible
@@ -307,12 +329,13 @@ impl RowIndex {
             ExtentMode::Fixed(value) | ExtentMode::Estimated(value) => value,
         };
         let Some(previous) = previous else {
-            let mut index = Self::build_extents(rows.map(|(id, visible)| (id, visible, fallback)));
+            let rows = rows.map(|(id, visible)| Row::unknown(id, visible, fallback));
+            let mut index = Self::build_rows(rows, fallback <= 0.0);
             index.mode = mode;
             return index;
         };
         let mut next_previous = 0;
-        let mut index = Self::build_rows(rows.map(|(id, visible)| {
+        let rows = rows.map(|(id, visible)| {
             let mut row = Row::unknown(id, visible, fallback);
             if let Some(old) = previous.retained_row(id, &mut next_previous) {
                 if !matches!(old.measurement, Measurement::Unknown) {
@@ -323,7 +346,8 @@ impl RowIndex {
                 row.attempted_frame = old.attempted_frame;
             }
             row
-        }));
+        });
+        let mut index = Self::build_rows(rows, fallback <= 0.0 || previous.zero_extents);
         index.mode = mode;
         index.retain_shared_state(previous);
         index
@@ -349,15 +373,12 @@ impl RowIndex {
         clippy::indexing_slicing,
         reason = "core bounds the row count, so capacity and all child slots fit usize; leaves are initialized before the reverse pass and every internal child is in storage"
     )]
-    fn build_rows(rows: impl Iterator<Item = Row>) -> Self {
+    fn build_rows(rows: impl Iterator<Item = Row>, zero_extents: bool) -> Self {
         let rows: Vec<_> = rows.collect();
         let capacity = rows.len().max(1).next_power_of_two();
         let mut nodes = vec![TreeNode::default(); capacity * 2];
         let mut positions = NodeMap::with_capacity_and_hasher(rows.len(), NodeIdState::default());
-        // Noted on the way: a walk of its own would cost a rebuild a thirtieth of its time.
-        let mut any_empty = false;
         for (position, row) in rows.iter().enumerate() {
-            any_empty |= row.is_empty();
             let previous = positions.insert(row.id, RowPosition(position));
             debug_assert!(previous.is_none(), "core child identities are unique");
             nodes[capacity + position] = TreeNode {
@@ -369,18 +390,17 @@ impl RowIndex {
             nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
         }
         let mode = ExtentMode::Fixed(rows.first().map_or(0.0, |row| row.extent));
-        let empty = any_empty.then(|| {
-            let rows = rows.iter().enumerate().filter(|(_, row)| row.is_empty());
-            Box::new(EmptyRows {
-                settled: BTreeSet::new(),
-                owed: rows.map(|(position, _)| RowPosition(position)).collect(),
-            })
-        });
+        debug_assert!(
+            zero_extents || rows.iter().all(|row| row.extent > 0.0),
+            "a row without an extent comes from the mode, the last index or a measurement"
+        );
+        let zero_extents = zero_extents && rows.iter().any(|row| row.extent <= 0.0);
         Self {
             mode,
             diagnostics: None,
             window: None,
-            empty,
+            empty: zero_extents.then(|| EmptyRows::of(&rows)).flatten(),
+            zero_extents,
             sticky: None,
             revision: 0,
             intrinsic_layouts: 0,
@@ -464,11 +484,17 @@ impl RowIndex {
         self.nodes[cursor].summary
     }
 
+    /// Follows a change of the extent or the visibility of the row at `position`.
+    fn update(&mut self, position: RowPosition) {
+        self.update_tree(position);
+        self.track_empty(position);
+    }
+
     #[expect(
         clippy::indexing_slicing,
         reason = "a valid leaf's ancestors have both children in the complete tree allocation"
     )]
-    fn update(&mut self, position: RowPosition) {
+    fn update_tree(&mut self, position: RowPosition) {
         self.window = None;
         self.touch();
         let mut cursor = self.capacity + position.0;
@@ -491,7 +517,6 @@ impl RowIndex {
                 Self::parent(cursor, self.nodes[cursor * 2], self.nodes[cursor * 2 + 1]);
             test_count!(self.recomputations);
         }
-        self.track_empty(position);
     }
 
     /// Files the row at `position` after a change of its extent, its visibility or the
@@ -761,6 +786,7 @@ impl RowIndex {
         }
         let position = self.position(id);
         self.row_mut(position).extent = extent;
+        self.zero_extents |= extent <= 0.0;
         self.update(position);
         true
     }
@@ -788,12 +814,17 @@ impl RowIndex {
             .diagnostics
             .as_ref()
             .and_then(|diagnostics| diagnostics.surviving(&self.positions));
-        // Whether a measurement holds could not be told before the generation was known.
-        for position in self
-            .empty
-            .take()
-            .map_or_else(BTreeSet::new, |rows| rows.owed)
-        {
+        if let Some(empty) = self.empty.take() {
+            self.track_all_empty(empty.owed);
+        }
+    }
+
+    /// Files the empty rows of a rebuilt index again, now that it has the generation that
+    /// tells whether a measurement holds. Not inlined, as [`EmptyRows::of`].
+    #[cold]
+    #[inline(never)]
+    fn track_all_empty(&mut self, rows: BTreeSet<RowPosition>) {
+        for position in rows {
             self.track_empty(position);
         }
     }
@@ -896,11 +927,15 @@ impl RowIndex {
         debug_assert!(estimate.is_finite() && estimate > 0.0 && estimate <= MAX_MAGNITUDE);
         self.touch();
         self.mode = ExtentMode::Estimated(estimate);
-        for row in self.identities().collect::<Vec<_>>() {
-            self.set_extent(row, estimate);
-            let record = self.row_mut(self.position(row));
-            record.measurement = Measurement::Unknown;
-            record.attempted_frame = None;
+        // Every row has room now, so none is filed apart.
+        self.empty = None;
+        self.zero_extents = false;
+        for position in (0..self.rows.len()).map(RowPosition) {
+            let row = self.row_mut(position);
+            row.extent = estimate;
+            row.measurement = Measurement::Unknown;
+            row.attempted_frame = None;
+            self.update_tree(position);
         }
     }
 
