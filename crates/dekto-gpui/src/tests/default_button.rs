@@ -825,7 +825,7 @@ fn of_two_sheets_only_the_topmost_answers() -> TestResult {
 /// answers; a default button inside it does not, even when it is the only one.
 #[test]
 fn a_button_in_a_passive_layer_is_not_the_windows() -> TestResult {
-    let mut window = window(Some(Kind::View(styled(sized(80.0, 24.0)))))?;
+    let mut window = window(Some(Kind::View(button())))?;
     window.commit(vec![
         view(LAYER, popover(PopoverNavigation::None)),
         append(0, LAYER),
@@ -835,7 +835,11 @@ fn a_button_in_a_passive_layer_is_not_the_windows() -> TestResult {
     assert_eq!(enter(&mut window), press_of(DEFAULT));
     window.commit(destroy(DEFAULT))?;
     assert_eq!(indexed(&mut window), 1);
-    assert_eq!(enter(&mut window), []);
+    // Nor does it keep the key from the window's focused control while it is disabled.
+    for answers in [true, false] {
+        window.commit(vec![can_press(INSIDE, answers)])?;
+        assert_eq!(enter(&mut window), press_of(FOCUSED), "{answers}");
+    }
     Ok(())
 }
 

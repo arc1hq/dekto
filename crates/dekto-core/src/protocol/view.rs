@@ -185,7 +185,8 @@ pub struct ViewDeclarations {
     pub layout_change: bool,
     /// View-only: the scope's default button (HUE-1). Enter that nothing with a better
     /// claim takes presses the first such View that has `press`, in the topmost blocking
-    /// layer or else in the window outside its layers. Inert without `press`.
+    /// layer or else in the window outside its layers. When only such Views without `press`
+    /// are shown there, as a disabled button is, Enter does not press the focused node.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "std::ops::Not::not")

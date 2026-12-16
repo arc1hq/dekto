@@ -379,7 +379,8 @@ export interface Props {
   at_end_change?: boolean;
   /**
    * View-only: Enter that nothing with a better claim takes presses the first such View of
-   * the topmost layer or window (v69, HUE-1). Inert without `press`.
+   * the topmost layer or window (v69, HUE-1). With only Views without `press` there, as a
+   * disabled Button is, it does not press the focused node.
    */
   default_action?: boolean;
   /**
