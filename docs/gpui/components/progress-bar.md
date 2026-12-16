@@ -35,8 +35,8 @@ ProgressBar reads `useColorScheme()`, so a live appearance change repaints the d
 track in one patch-only batch. The Dark track is NSProgressIndicator's bar (determinate)
 drawn offscreen under darkAqua, solved over black and white as for the
 [toggles](button.md#checkbox-switch-and-radiogroup-colours) (DARK-3). Its interior is white
-at 20/255 (`AppKitColor.CONTROL_FILL_DARK`, the Dark face Picker and SegmentedControl also
-draw), and its fill is the nominal accent (0,122,255) in both appearances. AppKit also
+at 20/255 (`AppKitColor.CONTROL_FILL_DARK`, the Dark face SegmentedControl also draws, and
+Picker's `"fill"`), and its fill is the nominal accent (0,122,255) in both appearances. AppKit also
 strokes the track with a 0.5 pt edge (white at 29/255 in Dark, black at 32/255 in Light),
 which Dekto does not draw. Its Light interior is black at 15/255, 240 on white, where Dekto
 keeps #d9dce1. In a non-key window the fill turns grey 170, and Dekto keeps the accent.

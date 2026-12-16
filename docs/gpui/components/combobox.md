@@ -216,7 +216,8 @@ natively).
 
 ### Appearance
 
-ComboBox reads `useColorScheme()`; `null` counts as Light.
+Every colour is a pair (the field's fill is the name `"textBackground"`), which native turns.
+Only the chevron's ink is chosen by `useColorScheme()`, until hue-8b; `null` counts as Light.
 
 | Part                 | Light               | Dark  |
 | -------------------- | ------------------- | ----- |

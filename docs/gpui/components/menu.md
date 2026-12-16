@@ -196,11 +196,10 @@ advertises it and gets a no-op.
 
 ## Appearance
 
-`AnchoredMenu` reads `useColorScheme()` once and hands `dark` and the highlight style to
-its items and separators through `MenuContext`, so a 250-row list adds no subscription
-per row. `null` counts as Light. A live appearance change patches an open menu's panel,
-rows, titles, marks and separators in one batch of patches (no creates); a closed menu,
-or a flip to the same appearance, sends nothing.
+Every default colour is a pair, so a menu sends both appearances' colours when it opens, and
+native turns an open one, also while JS is blocked. A change of appearance runs no JS and
+sends nothing. `AnchoredMenu` makes the highlight style once and hands it to its items
+through `MenuContext`, so a 250-row list normalises it once.
 
 | Part                | Light                 | Dark                            |
 | ------------------- | --------------------- | ------------------------------- |
@@ -225,9 +224,7 @@ a 40 card and the Picker face. Text cannot change colour with native focus, so t
 highlight must be a fill the resting ink reads on; the Dark label ink composites to
 about 5.5:1 on (20,85,185) and about 13:1 on the panel (`menu.test.ts` holds both to at
 least 4.5:1), where AppKit draws opaque white text on its highlighted row (6.9:1). Titles and
-marks are explicit colours, not the native unset ink, so the panel and its text change
-in the same JS batch. A custom `children` row with no colour takes the native label ink,
-which reads on the default panel in both appearances.
+marks are explicit colours, since Light's is black and not the label ink.
 
 App styles win: Menu `style`, `Menu.Item` `style` and `titleStyle`, and `Menu.Separator`
 `style` merge after the defaults. `highlightColor` (hex or `rgb()`) replaces the
@@ -245,6 +242,6 @@ with a menu open.
 - Type-ahead per key is linear in the menu subtree under fixed caps, with reused
   storage; no per-key collection scales with the item count.
 - Same-position pointer replays do no hit testing.
-- The Light defaults are the reconciler goldens; Dark changes only Dark.
+- The default colours of both appearances are in the reconciler goldens.
 
 Stage IDs: MENU-S4, MENU-S4b, MENU-S5, MENU-S5R, MENU-S6, MENU-S6R, MENU-S7, MENU-S9, MENU-S10, MENU-FIX, MENU-FIX2, PICK-P3b, ENTER-REPEAT, PICKER-DARK, DARK-TEXT-1, DARK-POLISH

@@ -39,15 +39,17 @@ point for style transitions and ActivityIndicator ([appearance](appearance.md)).
 
 ## Layout and placement
 
-The sheet layer View is the panel. Its default fill (`packages/dekto/src/sheet.ts`) is
-white in Light and `#1e1e1e` (30) in Dark: desk-1 captured an AppKit sheet on screen in
-Dark over a 30 window (macOS 26.5, 2x) at 30, where Dekto's had been 43. Unset text draws
-in the label ink, 221 on it, about 12:1. In Dark the panel has a 1 pt border of
-`#4b4b4b` (75), AppKit's rim as desk-2 read it inside the sheet's edge (2 device pixels
-of 75 inside a 1 px line of 2, which Dekto does not draw), and padding 19 instead of 20,
-so content sits 20 pt in from the edge in both appearances. No Light capture of an AppKit
-sheet exists, so Light has no rim. An app `style` wins: its `padding` adds to the Dark
-border, and `borderWidth: 0` removes the rim. `layout::sheet_style` takes it out of the root's
+The sheet layer View is the panel. Its default fill (`packages/dekto/src/sheet.ts`) is the
+name `"windowBackground"`, white in Light and `#1e1e1e` (30) in Dark, so native turns it:
+desk-1 captured an AppKit sheet on screen in Dark over a 30 window (macOS 26.5, 2x) at 30,
+where Dekto's had been 43. Unset text draws in the label ink, 221 on it, about 12:1. The
+panel has a 1 pt border and padding 19 in both appearances, so content sits 20 pt in from
+the edge. The border is `#4b4b4b` (75) in Dark, AppKit's rim as desk-2 read it inside the
+sheet's edge (2 device pixels of 75 inside a 1 px line of 2, which Dekto does not draw), and
+clear in Light, where no capture of an AppKit sheet exists. The point is there in Light too,
+because native changes colours with the appearance and no layout. An app `style` wins: its
+`padding` adds to the border, `borderWidth: 0` removes the border, and a `borderColor` alone
+draws it in both appearances. `layout::sheet_style` takes it out of the root's
 flex flow like a popover (absolute, auto insets, zero margin, no grow or shrink, auto
 basis, no `align_self`) and caps the maximum size to the window minus `SHEET_MARGIN`
 (20 points) on every side. A declared width, height and minimum are honoured; a

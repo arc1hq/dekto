@@ -93,8 +93,9 @@ an editable text field, publishes `EditableComboBox` instead.
 
 ## Appearance
 
-The trigger reads `useColorScheme()` once (`null` counts as Light). A live flip patches
-the face, text and chevron in one batch; a flip to the same appearance sends nothing.
+Face, value, placeholder and focus border are names and pairs, which native turns. Only the
+chevrons need JS, until hue-8b: the trigger reads `useColorScheme()` for them (`null` counts as
+Light), and a live flip sends one patch with the chevron in it.
 The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in both
 appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
 wide. The content View fills the trigger (`flexGrow: 1`, `justifyContent:
@@ -102,15 +103,15 @@ wide. The content View fills the trigger (`flexGrow: 1`, `justifyContent:
 least 8 pt apart; the chevron View's 1 pt right margin ends its ink box 10 pt from the
 face's right edge.
 
-| Part         | Light                                     | Dark                                               |
-| ------------ | ----------------------------------------- | -------------------------------------------------- |
-| Face         | black at 20/255 (`#00000014`): 235 on 255 | white at 20/255 (`#ffffff14`): 47 on the 30 window |
-| Border       | clear                                     | clear                                              |
-| Focus border | `#007aff`                                 | `#007aff` (`controlAccentColor`)                   |
-| Value text   | black at 216/255 (`labelColor`)           | white at 216/255 (`labelColor`)                    |
-| Placeholder  | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron      | black at 216/255                          | white at 216/255                                   |
-| Disabled     | see below                                 | see below                                          |
+| Part                      | Light                                     | Dark                                               |
+| ------------------------- | ----------------------------------------- | -------------------------------------------------- |
+| Face (`"fill"`)           | black at 20/255 (`#00000014`): 235 on 255 | white at 20/255 (`#ffffff14`): 47 on the 30 window |
+| Border                    | clear                                     | clear                                              |
+| Focus border (`"accent"`) | the person's accent, `#007aff` at first   | the same (`controlAccentColor`)                    |
+| Value text (`"label"`)    | black at 216/255 (`labelColor`)           | white at 216/255 (`labelColor`)                    |
+| Placeholder               | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
+| Chevron                   | black at 216/255                          | white at 216/255                                   |
+| Disabled                  | see below                                 | see below                                          |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
 a child View. The face is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
@@ -119,9 +120,7 @@ white and 47.6 on the 30 window, where desk-5 read 236 and 47 on screen
 ([appearance](appearance.md#enabled-controls)). A translucent face keeps AppKit's relation to whatever is
 under it; an opaque 47 would nearly vanish on a 40 card (it reads 57 there). For text
 and chevron ink the coverage peak reads 219, but the on-screen inks (36 on 236, 223
-on 47) are exactly `labelColor` at 216/255, so Dekto uses that. The colours are explicit
-rather than the native unset ink, so face, text and chevron change in the same JS batch;
-the chevron colour must be explicit on the wire anyway.
+on 47) are exactly `labelColor` at 216/255, so Dekto uses that.
 
 AppKit draws no stroke, so the 1 pt border is clear (look-5; it was `#c6c6c8` in Light
 and white at 25/255 in Dark) and the face fills it; it keeps its width for the focus
@@ -163,12 +162,12 @@ Button's `AppKitColor.DISABLED_FACE` (grey 135 at 21/255: 245.1 on white, 38.65 
 30 window; desk-2 read 245 and 38 on screen, where the faded trigger read 255 with a 238
 border, and 35 with a 41 border) and a transparent border, which the face fills. The face
 replaces an app `style`'s colours while disabled, as Button ignores its `color`. Only the
-content View (value or placeholder, and the chevron) fades: by 67/255 in Light, over an opaque black value and chevrons (the enabled ones are
-`labelColor`), so the value lands on 181 over the face, the 181 desk-2 read on AppKit's disabled
-title and Dekto's faded one alike; by the shared 0.2917 in Dark, where `labelColor` at
-that opacity is `disabledControlTextColor`, 92 over the face (AppKit 92; the faded
-trigger read 89). The face is the same in both appearances, so a flip of a disabled
-Picker patches only the content's opacity and inks. No node or prop is added. `highlightColor` sets the open list's
+content View (value or placeholder, and the chevron) fades, by the shared 0.2917 in both
+appearances, since native turns colours and no opacity (hue-8a). Light's value and chevrons
+are black at 230/255 there, which lands on 181 over the face, the 181 desk-2 read on AppKit's
+disabled title. In Dark `labelColor` at that opacity is `disabledControlTextColor`, 92 over the
+face (AppKit 92; the faded trigger read 89). The face is the same in both appearances, so a flip
+of a disabled Picker patches only its chevrons. No node or prop is added. `highlightColor` sets the open list's
 highlight. `examples/gallery/src/text-ink.test.tsx` checks that every gallery chevron
 reads at least 3:1 on its face and that the Dark Picker face is 57 on the card. Not yet
 checked on screen: the Light `labelColor` value and chevrons and their new position

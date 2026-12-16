@@ -226,7 +226,8 @@ each component emits its own host type. A Popover inside an open Popover anchors
 the outer layer and is appended after it when it opens in a later commit, so it is
 valid.
 
-The default box has a 1 pt border, radius 8 and padding 12. Its fill is white (255) in
+The default box has a 1 pt border, radius 8 and padding 12. Fill and border are pairs, so
+native turns an open popover without JS. The fill is white (255) in
 Light and `#191919` (25) in Dark: a real NSPopover captured on screen in Dark over the 30
 window (desk-1, macOS 26.5, 2x) is 25, with a field's opaque 30 bezel fill inside it, so a
 text field differs from the panel (checked by `examples/gallery/src/text-ink.test.tsx`).

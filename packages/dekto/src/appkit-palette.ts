@@ -27,14 +27,14 @@ export enum AppKitColor {
 
   /**
    * Black at 20/255: a Light control face, as AppKit draws it offscreen under aqua (look-5):
-   * NSPopUpButton's face (Picker) and NSSegmentedControl's track, 235 on white, where
-   * desk-5 read both at 236 on screen. The mirror of `CONTROL_FILL_DARK`.
+   * NSPopUpButton's face (Picker names it "fill") and NSSegmentedControl's track, 235 on
+   * white, where desk-5 read both at 236 on screen. The mirror of `CONTROL_FILL_DARK`.
    */
   CONTROL_FILL_LIGHT = "#00000014",
 
   /**
    * White at 20/255: a Dark control face, as AppKit draws it offscreen under darkAqua.
-   * Measured as NSPopUpButton's face (Picker, PICKER-DARK), NSSegmentedControl's track
+   * Measured as NSPopUpButton's face (PICKER-DARK), NSSegmentedControl's track
    * (DARK-2), NSTableView's pressed header (Table, TB-0) and NSProgressIndicator's bar
    * track (ProgressBar, DARK-3). It is also `NSColor.secondarySystemFill` in Dark.
    */

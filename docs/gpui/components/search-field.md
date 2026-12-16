@@ -55,7 +55,8 @@ values: radius 6.375 (AppKit's text-field bezel corner, as ComboBox's), padding-
 | Magnifier, clear glyph | `#737378`                         | `#a0a0a5`                       |
 | Value, placeholder     | native label and placeholder inks | same                            |
 
-The bezel is an opaque `NSColor.textBackgroundColor` fill. Its Light line is black at
+The fill is the name `"textBackground"` and the line and the two glyphs are pairs, so native
+turns a mounted field without JS. The bezel is an opaque `NSColor.textBackgroundColor` fill. Its Light line is black at
 23/255, the same line as NSTextField's and NSComboBox's, so it takes ComboBox's
 on-screen 243; in Dark it is white at 22/255, 49 on the 30 fill (offscreen probe). The
 input declares no colour, so the value and placeholder follow the native inks in either
