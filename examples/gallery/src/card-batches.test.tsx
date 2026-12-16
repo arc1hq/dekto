@@ -675,7 +675,7 @@ test("gallery Host APIs toolbar responds locally and unchanged samples send no b
   expect(JSON.stringify(runtime.batches.at(-1))).toContain(
     "Color scheme: dark",
   );
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain("[33,37,41,255]");
+  expect(JSON.stringify(runtime.batches.at(-1))).toContain("[73,80,87,255]");
   runtime.environment(snapshot(5, 899));
   expect(JSON.stringify(runtime.batches.at(-1))).toContain(
     "Host toolbar: compact",

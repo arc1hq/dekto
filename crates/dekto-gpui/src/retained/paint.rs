@@ -64,6 +64,7 @@ use gpui::{
 use std::{num::NonZeroU32, ops::Range};
 
 use decoration::{background, image_radii, indicator, record_decoration};
+pub(super) use focus_ring::is_calendar_day;
 use focus_ring::{Ring, record_focus_ring, ring_box, ring_target};
 pub(super) use layers::RootLayer;
 use layers::{place_layer, queue_layers, restore_layers};
@@ -72,7 +73,7 @@ pub(super) use preview::PreviewBuffers;
 use preview::{
     dim_source, paint_preview_rows, queue_reorder_line, record_preview_input, undim_source,
 };
-use shadow::{paint_shadow, paint_thumb_shadow, record_shadow};
+use shadow::{paint_shadow, paint_thumb_shadows, record_shadow};
 use sticky::{queue_sticky, record_sticky, unqueue_row};
 
 /// Child lists this short are tested child by child; ordering checks cost more.
@@ -181,8 +182,8 @@ enum PaintOp {
         opacity: f32,
         clip: Option<ClipId>,
     },
-    /// The shadow of a slider's thumb at `bounds` (`shadow::paint_thumb_shadow`).
-    ThumbShadow {
+    /// The shadows of a slider's thumb at `bounds` (`shadow::paint_thumb_shadows`).
+    ThumbShadows {
         bounds: Bounds<Pixels>,
         opacity: f32,
         clip: Option<ClipId>,
@@ -251,7 +252,7 @@ impl Scratch {
                 PaintOp::Text { .. }
                 | PaintOp::Input { .. }
                 | PaintOp::Shadow { .. }
-                | PaintOp::ThumbShadow { .. }
+                | PaintOp::ThumbShadows { .. }
                 | PaintOp::PreviewInput { .. }
                 | PaintOp::Image { .. }
                 | PaintOp::Path { .. }
@@ -1772,12 +1773,12 @@ fn emit(
                     window,
                 );
             }
-            PaintOp::ThumbShadow {
+            PaintOp::ThumbShadows {
                 bounds,
                 opacity,
                 clip,
             } => {
-                paint_thumb_shadow(&scratch.clips, *bounds, *opacity, *clip, window);
+                paint_thumb_shadows(&scratch.clips, *bounds, *opacity, *clip, window);
             }
             PaintOp::Input { slot } => {
                 let Some(input) = nodes.get_mut(*slot).input_mut() else {

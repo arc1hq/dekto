@@ -1,5 +1,4 @@
 import { createElement, type ReactNode, useRef, useState } from "react";
-import { AppKitColor } from "./appkit-palette.js";
 import {
   Pressable,
   type SingleLineTextInputProps,
@@ -15,12 +14,18 @@ import type { StyleInput, ViewStyle } from "./style.js";
 
 /** The ink of the clear button. */
 const SECONDARY = { light: "#737378", dark: "#a0a0a5" };
-/** NSSearchField's magnifier, drawn natively in the same ink, as the wire has a pair. */
+/**
+ * NSSearchField's magnifier, drawn natively in the inks AppKit's has on the screen, #7f7f7f
+ * and #979797 (desk-23); the wire has them as a pair. Centred with the margin, the 12.5 pt
+ * mark starts 6 pt down the 24 pt frame as AppKit's does; alone it would start at 5.75,
+ * which a 2x screen rounds to 5.5.
+ */
 const MAGNIFIER: ViewProps & Pick<HostProps, "chevron"> = {
   chevron: {
     direction: "search",
-    color: [115, 115, 120, 255, 160, 160, 165, 255],
+    color: [127, 127, 127, 255, 151, 151, 151, 255],
   } satisfies Chevron,
+  style: { marginTop: 0.5 },
 };
 
 /** A single-line search input with native editing and a decorative magnifier. */
@@ -98,9 +103,8 @@ export function SearchField(props: SearchFieldProps): ReactNode {
   // From the drawn left edge its magnifier ink starts at 8.5 and its text pen at 25; its
   // cancel ink ends 6.5 pt inside the drawn right edge. Its bezel (DARK-POLISH
   // offscreen probe) is an opaque NSColor.textBackgroundColor fill, 255 or 30, and
-  // a line that is black at 23/255 in Light, the same line as NSTextField's and
-  // NSComboBox's, so it takes ComboBox's on-screen 243; in Dark it is white at
-  // 22/255, 49 on the 30 fill.
+  // a line that is black at 23/255 in Light, 235 on the screen (desk-23); in Dark it is
+  // white at 22/255, 49 on the 30 fill.
   return createElement(
     View,
     { style: frame, ...(hidden === undefined ? {} : { hidden }) },
@@ -118,7 +122,7 @@ export function SearchField(props: SearchFieldProps): ReactNode {
             borderRadius: 13,
             borderWidth: 1,
             borderColor: {
-              light: AppKitColor.BEZEL_LINE_LIGHT,
+              light: "#ebebeb",
               dark: "#313131",
             },
             backgroundColor: "textBackground",

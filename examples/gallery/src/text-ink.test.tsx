@@ -1,12 +1,19 @@
 import { expect, test } from "vitest";
-import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import {
+  opsOf,
+  textAfter,
+} from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import { drawnColor } from "../../../packages/dekto/src/batch-styles.test-helper.js";
 import type {
   Batch,
   ColorValue,
   Props,
 } from "../../../packages/dekto/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import {
+  cardSubtree,
+  compileGallery,
+  createGalleryRealm,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery();
 
@@ -554,9 +561,9 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
     }
   expect(bordered).toEqual(expect.arrayContaining(["Name", "Minutes field"]));
   // Card 35's SearchField bezel: NSSearchField's opaque 30 fill and 49 line in Dark,
-  // 255 and ComboBox's 243 line in Light.
+  // 255 and 235 in Light.
   for (const [scheme, fill, line] of [
-    ["light", [255, 255, 255, 255], [243, 243, 243, 255]],
+    ["light", [255, 255, 255, 255], [235, 235, 235, 255]],
     ["dark", [30, 30, 30, 255], [49, 49, 49, 255]],
   ] as const) {
     const batches = opened[scheme];
@@ -620,5 +627,24 @@ test("card 10's tile labels read at 4.5:1 on their own tiles in both appearances
         readable: true,
       })),
     ]);
+  }
+});
+
+test("card 27's square is seen on its card in both appearances", () => {
+  // desk-23: in Dark its fill was all but the card's.
+  for (const scheme of ["light", "dark"] as const) {
+    const [batch] = mounts[scheme];
+    const card = cardSubtree(batch, "27 · Host APIs");
+    const { parents, surface } = tree(mounts[scheme], scheme);
+    const squares = opsOf(batch, "create").filter(({ id, kind }) => {
+      const width = kind.view?.style?.width;
+      return card.has(id) && typeof width === "object" && width.points === 18;
+    });
+    expect(squares).toHaveLength(1);
+    for (const { id } of squares) {
+      const { window } = NATIVE[scheme];
+      const below = surface(parents.get(id) ?? id, window);
+      expect(contrast(surface(id, window), below)).toBeGreaterThan(1.25);
+    }
   }
 });

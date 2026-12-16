@@ -146,12 +146,12 @@ Checkbox and Switch (`packages/dekto/src/controls.ts`) and RadioGroup
 colours are pairs and the name `"accent"`, so native turns them when the appearance or the
 accent colour changes, and no batch is sent (HUE-1).
 
-| Default ink                                     | Light                           | Dark                                |
-| ----------------------------------------------- | ------------------------------- | ----------------------------------- |
-| Off Checkbox box, radio circle and Switch track | black at 25/255                 | white at 25/255 (`TOGGLE_OFF_DARK`) |
-| Checked or mixed box, selected circle, on track | `"accent"`                      | `"accent"`                          |
-| Check mark, dash, radio dot                     | white                           | white                               |
-| Switch thumb                                    | white, with [a shadow](#shapes) | the same                            |
+| Default ink                                     | Light                         | Dark                                |
+| ----------------------------------------------- | ----------------------------- | ----------------------------------- |
+| Off Checkbox box, radio circle and Switch track | black at 25/255               | white at 25/255 (`TOGGLE_OFF_DARK`) |
+| Checked or mixed box, selected circle, on track | `"accent"`                    | `"accent"`                          |
+| Check mark, dash, radio dot                     | white                         | white                               |
+| Switch thumb                                    | white, [two shadows](#shapes) | the same                            |
 
 No face has a line round it. An app's `color`, `trackColor` and `thumbColor` win in both
 appearances; `color` fills only a checked or mixed box or a selected circle, whose marks stay
@@ -166,21 +166,37 @@ and of NSSwitch:
 | Shape          | Size                                              | Corners |
 | -------------- | ------------------------------------------------- | ------- |
 | Checkbox       | 16 × 16                                           | 5.5     |
+| Check mark     | 10 × 9.5 at (3, 3.5) of the box, at 2x            |         |
+| Mixed dash     | 7 × 2 in the middle of the box                    | 1       |
 | Radio circle   | 16 × 16                                           | 8       |
 | Radio dot      | 5 × 5                                             | 2.5     |
 | Switch track   | 54 × 24, at every `controlSize` of AppKit's       | 12      |
 | Switch thumb   | 32 × 20, 2 pt inside the track; it travels 18     | 10      |
-| Thumb's shadow | 1 pt down, blur 3, black at 0.15 (`THUMB_SHADOW`) |         |
+| Thumb's shadow | black at 0.095, 2.5 pt down, blur 10; and over it |         |
+|                | black at 0.075, 1 pt down, blur 1.75              |         |
 
-- **The shadow is the thumb's only edge**, on and off, enabled and disabled and in a window that is
-  not key, as NSSwitch's is. Its numbers are starting values that no screen has confirmed.
-  AppKit's shadow differs between the two: off screen it adds black at up to 10/255 beside the thumb
-  and 14/255 under it, and reaches 2 pt below the track; on screen desk-22's captures fit a blur
-  of 3.75 to 4 at 0.17 in Light. In Dark it hardly shows, 47 to 51 on a track of 52. Until hue-11a
-  a 1 pt line stood for it.
+- **The two shadows are the thumb's only edge**, on and off, enabled and disabled and in a window
+  that is not key, as NSSwitch's are. desk-23 fitted them to NSSwitch and NSSlider on a screen
+  ([slider](slider.md)): within 20 pt of a Switch's thumb they differ from AppKit's picture by 0.73
+  grey levels of 255 (rms) in Light, where one shadow of 3 at 0.15 differed by 2.46, and in Dark by
+  one level at most. Until hue-11a a 1 pt line stood for them.
+- **The thumb is two Views** since hue-12: a View casts one shadow, so the box that moves casts the
+  wide one and the face that fills it casts the tight one and has the colour. Only the box has a
+  margin and a transition, so a toggle still patches one node of the two. The second costs a node
+  for each Switch. A mark that native draws would cost no node, but would need a wire field and a
+  second way to animate it.
 - **One more draw batch** for each Switch in view: a shadow is not a quad
-  ([shadow.rs](../../../crates/dekto-gpui/src/retained/paint/shadow.rs)).
-- **An app's light `trackColor`** leaves the white thumb with the shadow alone to stand off it.
+  ([shadow.rs](../../../crates/dekto-gpui/src/retained/paint/shadow.rs)), and GPUI draws the two
+  together.
+- **How far they reach:** the wide one fades out about 20 pt from the thumb. A clip cuts it, as it
+  cuts AppKit's. The label, 10 pt from an on thumb, gets at most 3 levels of 255.
+- **An app's light `trackColor`** leaves the white thumb with its shadows alone to stand off it.
+- **The check mark is a glyph**, "✓" in the bold system font at 13.5 pt. By CoreText its ink is 9.66
+  × 9.25 pt, from (3.2, 3.7) to (12.9, 13.0) of the box with the baseline on a device pixel, at 1x
+  and at 2x; NSButton's lies from (3.0, 3.6) to (12.75, 12.9) in hue-12's offscreen probe. Every
+  row of the two agrees to 0.4 pt. The stroke is 2.1 pt wide where AppKit's is 2.5, and there is no
+  heavier weight to ask for. Until hue-12 it was 12 pt and a point smaller, and the dash was 8 × 2
+  with square ends.
 - **The radio's dot** starts 5.5 pt into its circle: a whole pixel at 2x, half a pixel at 1x, where
   its edge is blurred.
 - Before hue-11a the track was 40 × 24 and the thumb 20 × 20, so a Switch's label stands 14 pt

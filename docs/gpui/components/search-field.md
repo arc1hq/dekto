@@ -45,7 +45,8 @@ a 24 pt bezel. From the drawn left edge, at regular size:
 The `⊗`'s numbers are CoreText's, which matched an on-screen capture. The magnifier's View
 declares no size, so it takes the mark's, and the text starts where it did with the emoji
 this replaced (hue-11c). In the 24 pt frame the mark starts 6 pt from the top, as AppKit's
-does: centred it would be 5.75, which is rounded to a whole device pixel.
+does, by a top margin of half a point: centred without it, it would start at 5.75, which a
+2x screen rounds to 5.5 (desk-23 saw that).
 
 Other bezel values: radius 13, half the drawn height, since `NSSearchField`'s ends are round
 (outer corner 13 pt, off screen on macOS 27.2; a text field's and ComboBox's is 6.375),
@@ -56,20 +57,23 @@ tall with a 0.5 pt `top` inset and 13 pt text. The clear button is 16 × 20 pt.
 
 ## Appearance
 
-| Part                   | Light                             | Dark                            |
-| ---------------------- | --------------------------------- | ------------------------------- |
-| Bezel fill             | `#ffffff` (255)                   | `#1e1e1e` (30)                  |
-| Bezel line             | `#f3f3f3` (243)                   | `#313131` (49: white at 22/255) |
-| Magnifier, clear glyph | `#737378`                         | `#a0a0a5`                       |
-| Value, placeholder     | native label and placeholder inks | same                            |
+| Part               | Light                             | Dark                            |
+| ------------------ | --------------------------------- | ------------------------------- |
+| Bezel fill         | `#ffffff` (255)                   | `#1e1e1e` (30)                  |
+| Bezel line         | `#ebebeb` (235)                   | `#313131` (49: white at 22/255) |
+| Magnifier          | `#7f7f7f`                         | `#979797`                       |
+| Clear glyph        | `#737378`                         | `#a0a0a5`                       |
+| Value, placeholder | native label and placeholder inks | same                            |
 
 The fill is the name `"textBackground"` and the line, the magnifier and the clear glyph are pairs, so native
 turns a mounted field without JS. The bezel is an opaque `NSColor.textBackgroundColor` fill. Its Light line is black at
-23/255, the same line as NSTextField's and NSComboBox's, so it takes ComboBox's
-on-screen 243; in Dark it is white at 22/255, 49 on the 30 fill (offscreen probe). The
+23/255 off screen and 235 on it (desk-23, macOS 27.2; ComboBox keeps the 243 of CUA-3); in
+Dark it is white at 22/255, 49 on the 30 fill (offscreen probe; desk-23 read AppKit's at
+41 on a darker fill of 23, which no field of Dekto has). The
 input declares no colour, so the value and placeholder follow the native inks in either
-appearance, as an NSSearchField's do. AppKit's magnifier reads 117 in Light and 159 in Dark, key
-or not. Not checked on screen yet: the bezel colours, the magnifier and the rendered layout.
+appearance, as an NSSearchField's do. The magnifier has the inks desk-23 read on the screen
+beside AppKit's, where off screen it reads 117 in Light and 159 in Dark, key or not. The
+clear glyph's ink is not measured.
 
 ## Bundle size
 

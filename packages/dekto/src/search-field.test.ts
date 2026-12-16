@@ -103,13 +103,13 @@ test("empty search has native role, default placeholder, and a magnifier nothing
     value: "",
   });
   expect(JSON.stringify(runtime.batches)).not.toContain("Clear search");
-  // The mark is drawn by a View that declares nothing else, so there is no text in the
-  // field but its own and nothing for assistive technology to read.
+  // The mark is drawn by a View that declares only its place besides, so there is no text in
+  // the field but its own and nothing for assistive technology to read.
   const ops = runtime.batches.flatMap((batch) => batch.ops);
   expect(ops.filter((op) => op.op === "create" && "text" in op.kind)).toEqual(
     [],
   );
-  expect(Object.keys(magnifier(runtime))).toEqual(["chevron"]);
+  expect(Object.keys(magnifier(runtime)).sort()).toEqual(["chevron", "style"]);
   pressEscape(runtime);
   expect(changes).toEqual([]);
   expect(clears).toBe(0);
@@ -261,9 +261,9 @@ test("public package gzip delta and unused SearchField leaves 0 B", async () => 
 });
 
 test.each([
-  ["light", [243, 243, 243, 255], [255, 255, 255, 255]],
+  ["light", [235, 235, 235, 255], [255, 255, 255, 255]],
   ["dark", [49, 49, 49, 255], [30, 30, 30, 255]],
-  [null, [243, 243, 243, 255], [255, 255, 255, 255]],
+  [null, [235, 235, 235, 255], [255, 255, 255, 255]],
 ] as const)(
   "the %s bezel is AppKit's and the text takes the native inks (DARK-POLISH)",
   (scheme, line, fill) => {
@@ -308,10 +308,13 @@ test("a mounted SearchField changes appearance with no batch from JS", () => {
   dark.page({ defaultValue: "query" });
   expect(dark.batches).toEqual(runtime.batches);
   const { textStyle, textWith } = tree(runtime);
-  for (const inked of [textStyle(textWith("⊗")), magnifier(runtime).chevron]) {
-    expect(drawnIn(inked, "light")?.color).toEqual([115, 115, 120, 255]);
-    expect(drawnIn(inked, "dark")?.color).toEqual([160, 160, 165, 255]);
-  }
+  const cancel = textStyle(textWith("⊗"));
+  expect(drawnIn(cancel, "light").color).toEqual([115, 115, 120, 255]);
+  expect(drawnIn(cancel, "dark").color).toEqual([160, 160, 165, 255]);
+  // NSSearchField's magnifier as desk-23 read it on the screen: #7f7f7f and #979797.
+  const mark = magnifier(runtime).chevron;
+  expect(drawnIn(mark, "light")?.color).toEqual([127, 127, 127, 255]);
+  expect(drawnIn(mark, "dark")?.color).toEqual([151, 151, 151, 255]);
   expect(runtime.errors).toEqual([]);
 });
 
@@ -443,9 +446,20 @@ test("magnifier, text and cancel sit at NSSearchField's insets (SF-1, hue-11c)",
   expect(magnifier(runtime)).toEqual({
     chevron: {
       direction: "search",
-      color: [115, 115, 120, 255, 160, 160, 165, 255],
+      color: [127, 127, 127, 255, 151, 151, 151, 255],
     },
+    style: { margin: [0.5, 0, 0, 0] },
   });
+  // It starts 6 pt down the 24 pt frame, as AppKit's does: the row inside the 1 pt line is
+  // as tall as the frame and centres the 12.5 pt mark with its margin. Without the margin
+  // that is 5.75, which a 2x screen rounds to 5.5.
+  expect(viewStyle(bezel)).toMatchObject({
+    height: { points: 26 },
+    border_width: 1,
+  });
+  const above = magnifier(runtime).style?.margin?.[0];
+  if (typeof above !== "number") throw new Error("The mark has no margin");
+  expect((26 - 2 - 12.5 - above) / 2 + above).toBe(6);
   // AppKit's cancel ink is 13 pt and ends 6.5 pt inside the drawn right edge: the
   // 16 pt glyph's 12.75 pt ink ends 1.5 pt inside the 16 pt button, which ends
   // 1 + 4 pt inside that edge.

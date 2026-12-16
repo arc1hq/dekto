@@ -355,7 +355,8 @@ Return for themselves while they have the focus:
 
 `focusRing` gives a View the Mac's focus ring, the one every Dekto control has. Native draws it
 round the View's edge, in its corner radius, after Tab or an arrow key reached the control, and not
-after a click. The ring takes no room, so reserve no border for it, and it follows the person's
+after a click. (Only a `focusGroup` with `accessibilityRole="grid"` that is ringed as a whole, a
+calendar, has it after a click too.) The ring takes no room, so reserve no border for it, and it follows the person's
 accent colour, the appearance and the window with no render.
 
 ```tsx

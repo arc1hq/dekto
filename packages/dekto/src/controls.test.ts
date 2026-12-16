@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { childrenOf } from "./batch-styles.test-helper.js";
 import {
   createdProps,
   findCreated,
@@ -115,8 +116,8 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
     style: { background: "accent" },
     focus_ring: true,
   });
-  // Mixed draws an 8x2 bar and no glyph; the label text is the only raw text.
-  findCreated(batch, width(8));
+  // Mixed draws a 7x2 bar and no glyph; the label text is the only raw text.
+  findCreated(batch, width(7));
   expect(
     batch?.ops.flatMap((op) =>
       op.op === "create" && "raw" in op.kind ? [op.kind.raw] : [],
@@ -135,7 +136,7 @@ test("Checkbox presses request the next state and each toggle is one patch batch
   const [mount] = runtime.batches;
   const row = findCreated(mount, hasRole("checkbox"));
   const box = findCreated(mount, width(16));
-  const dash = findCreated(mount, width(8));
+  const dash = findCreated(mount, width(7));
   runtime.press(row);
   expect(requests).toEqual([true]);
   // A press alone changes nothing: the app owns the value.
@@ -163,7 +164,7 @@ test("Checkbox presses request the next state and each toggle is one patch batch
         text: {
           style: {
             color: WHITE,
-            font_size: 12,
+            font_size: 13.5,
             font_weight: "bold",
             line_height: 14,
           },
@@ -280,13 +281,24 @@ test("equal Checkbox and Switch props in fresh objects send nothing", () => {
   expect(runtime.batches).toHaveLength(2);
 });
 
-/** The Switch thumb's, 0.15 of black: its only edge, in every state. */
-const THUMB_SHADOW = {
-  color: [0, 0, 0, 38],
-  offset_x: 0,
-  offset_y: 1,
-  blur: 3,
-};
+/**
+ * The two shadows of a thumb, the wide one first: its only edge, in every state. The Slider's
+ * native ones are held to the same file (`tests/slider.rs` in dekto-gpui), a line each of the
+ * alpha out of 255, the distance down and the blur.
+ */
+const [WIDE_SHADOW, TIGHT_SHADOW] = readFileSync(
+  new URL(
+    "../../../crates/dekto-gpui/src/tests/thumb-shadows.txt",
+    import.meta.url,
+  ),
+  "utf8",
+)
+  .trim()
+  .split("\n")
+  .map((line) => {
+    const [alpha, offset_y, blur] = line.split(" ").map(Number);
+    return { color: [0, 0, 0, alpha], offset_x: 0, offset_y, blur };
+  });
 
 test("Switch toggles by patching only the track fill and the thumb margin", () => {
   const runtime = realm();
@@ -344,11 +356,18 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
     width: { points: 32 },
     height: { points: 20 },
     border_radius: 10,
-    background: WHITE,
     margin: [0, 0, 0, 0],
-    shadow: THUMB_SHADOW,
+    shadow: WIDE_SHADOW,
     transition_duration: 150,
     transition_easing: "ease_out",
+  });
+  // The face fills the box that moves, so it needs no motion of its own.
+  const [face] = childrenOf([mount]).get(thumb) ?? [];
+  expect(nodes.get(face ?? -1)?.style).toEqual({
+    height: { percent: 100 },
+    border_radius: 10,
+    background: WHITE,
+    shadow: TIGHT_SHADOW,
   });
   runtime.press(row);
   expect(requests).toEqual([true]);
@@ -364,7 +383,7 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
         style: {
           set: expect.objectContaining({
             margin: [0, 0, 0, 18],
-            shadow: THUMB_SHADOW,
+            shadow: WIDE_SHADOW,
           }),
         },
       },
@@ -1193,73 +1212,114 @@ test("range changes compare with new snapping and reconcile through a native ran
 
 /** The fill in a window that is not key: grey 170 in both appearances. */
 const INACTIVE_BAR = [170, 170, 170, 255];
-const TRACK = [217, 220, 225, 255, 255, 255, 255, 20];
+// NSProgressIndicator's empty part, 240 on white and 48 on the 30 window, and what its edge
+// adds to it there, 32 and 29 of 255 in all (hue-12's offscreen probe, macOS 27.2).
+const TRACK = [0, 0, 0, 15, 255, 255, 255, 20];
+const EDGE = [0, 0, 0, 18, 255, 255, 255, 10];
 
-/** The track and fill of the one ProgressBar the first batch creates. */
+/**
+ * The Views of the one ProgressBar the first batch creates: the track, its edge if it has
+ * one, the part of the bar that shows the fill, and the fill in it.
+ */
 function progressNodes(runtime: ReturnType<typeof realm>) {
-  const nodes = createdProps(runtime.batches[0]);
-  const track = findCreated(runtime.batches[0], hasRole("progressbar"));
-  const fill = findCreated(
-    runtime.batches[0],
-    (props) =>
-      (props.accessibility as { hidden?: boolean } | undefined)?.hidden ===
-        true && props !== nodes.get(track),
-  );
+  const [batch] = runtime.batches;
+  const nodes = createdProps(batch);
+  const children = childrenOf([batch]);
+  const track = findCreated(batch, hasRole("progressbar"));
+  const inside = children.get(track) ?? [];
+  const shown = inside.at(-1) ?? -1;
+  const [fill] = children.get(shown) ?? [];
   return {
     track: nodes.get(track),
-    fill: nodes.get(fill),
-    ids: { track, fill },
+    edge: inside.length > 1 ? nodes.get(inside[0] ?? -1) : undefined,
+    shown: nodes.get(shown),
+    fill: nodes.get(fill ?? -1),
+    count: nodes.size,
+    ids: { track, shown },
   };
 }
 
-test("ProgressBar is a progressbar track with a numeric value over a hidden fill", () => {
+/** What shows of a fill that is `percent` of the bar: 4 pt at least, cut square. */
+const shownStyle = (percent: number) => ({
+  width: { percent },
+  min_width: { points: 4 },
+  height: { percent: 100 },
+  shrink: 0,
+  overflow: "hidden",
+});
+
+test("ProgressBar is a progressbar track with a numeric value, an edge and a hidden fill", () => {
   const runtime = realm();
   runtime.render("progress", { value: 0.4, accessibilityLabel: "Uploading" });
   expect(runtime.errors).toEqual([]);
   expect(runtime.batches).toHaveLength(1);
-  expect(runtime.batches[0]?.ops).toEqual([
-    {
-      op: "create",
-      id: 65536,
-      kind: {
-        view: {
-          style: {
-            width: { points: 160 },
-            height: { points: 8 },
-            border_radius: 4,
-            background: TRACK,
-          },
-          accessibility: {
-            role: "progressbar",
-            label: "Uploading",
-            value: { now: 0.4, min: 0, max: 1 },
-          },
-        },
-      },
+  const { track, edge, shown, fill, count } = progressNodes(runtime);
+  expect(count).toBe(4);
+  expect(track).toEqual({
+    style: {
+      width: { points: 160 },
+      height: { points: 8 },
+      border_radius: 4,
+      background: TRACK,
     },
-    {
-      op: "create",
-      id: 65537,
-      kind: {
-        view: {
-          style: {
-            width: { percent: 40 },
-            height: { percent: 100 },
-            shrink: 0,
-            border_radius: 4,
-            background: "accent",
-          },
-          inactive_style: { background: INACTIVE_BAR },
-          accessibility: { hidden: true },
-        },
-      },
+    accessibility: {
+      role: "progressbar",
+      label: "Uploading",
+      value: { now: 0.4, min: 0, max: 1 },
     },
-    { op: "append", parent: 65536, child: 65537 },
-    { op: "append", parent: 0, child: 65536 },
-  ]);
+  });
+  // Under the fill, as AppKit's is, so it is no border of the track's.
+  expect(edge).toEqual({
+    style: {
+      position: "absolute",
+      inset: [0, 0, 0, 0].map((points) => ({ points })),
+      border_width: 0.5,
+      border_radius: 4,
+      border_color: EDGE,
+    },
+    accessibility: { hidden: true },
+  });
+  expect(shown).toEqual({
+    style: shownStyle(40),
+    accessibility: { hidden: true },
+  });
+  // A circle of the bar's height at least, so a short fill begins with the bar's round end.
+  expect(fill).toEqual({
+    style: {
+      min_width: { points: 8 },
+      height: { percent: 100 },
+      border_radius: 4,
+      background: "accent",
+    },
+    inactive_style: { background: INACTIVE_BAR },
+  });
 });
 
-test("ProgressBar clamps finite values to 0..1 and its fill matches the value", () => {
+test("a ProgressBar with a track of the app's own has no edge", () => {
+  for (const props of [
+    { trackColor: "#0000ff" },
+    { style: { backgroundColor: "#00ff00" } },
+    { style: [{ width: 100 }, { borderWidth: 1, borderColor: "#00ff00" }] },
+    { style: { borderRadius: 2 } },
+    { style: { borderTopLeftRadius: 0 } },
+  ]) {
+    const runtime = realm();
+    runtime.render("progress", { value: 0.4, ...props });
+    expect(runtime.errors).toEqual([]);
+    expect(progressNodes(runtime)).toMatchObject({ edge: undefined, count: 3 });
+  }
+  const runtime = realm();
+  runtime.render("progress", {
+    value: 0.4,
+    color: "#ff0000",
+    style: { width: 240, margin: 4, opacity: 0.5, backgroundColor: undefined },
+  });
+  expect(progressNodes(runtime).edge?.style).toMatchObject({
+    border_color: EDGE,
+  });
+});
+
+test("ProgressBar clamps finite values to 0..1 and shows that much of the fill", () => {
   for (const [value, now, percent] of [
     [0, 0, 0],
     [0.4, 0.4, 40],
@@ -1277,12 +1337,12 @@ test("ProgressBar clamps finite values to 0..1 and its fill matches the value", 
     const runtime = realm();
     runtime.render("progress", { value });
     expect(runtime.errors).toEqual([]);
-    const { track, fill } = progressNodes(runtime);
+    const { track, shown } = progressNodes(runtime);
     expect(track?.accessibility).toEqual({
       role: "progressbar",
       value: { now, min: 0, max: 1 },
     });
-    expect(fill?.style).toMatchObject({ width: { percent } });
+    expect(shown?.style).toEqual(shownStyle(percent));
   }
 });
 
@@ -1313,7 +1373,7 @@ test("ProgressBar sizes, colours and their precedence over style", () => {
     color: "#ff0000",
     style: { width: 240, height: 6, backgroundColor: "#00ff00", margin: 2 },
   });
-  const { track, fill } = progressNodes(runtime);
+  const { track, shown, fill } = progressNodes(runtime);
   expect(track?.style).toEqual({
     width: { points: 240 },
     height: { points: 6 },
@@ -1321,10 +1381,8 @@ test("ProgressBar sizes, colours and their precedence over style", () => {
     margin: [2, 2, 2, 2],
     background: [0, 255, 0, 255],
   });
-  expect(fill?.style).toMatchObject({
-    width: { percent: 25 },
-    background: [255, 0, 0, 255],
-  });
+  expect(shown?.style).toMatchObject({ width: { percent: 25 } });
+  expect(fill?.style).toMatchObject({ background: [255, 0, 0, 255] });
   const explicit = realm();
   explicit.render("progress", {
     value: 0.25,
@@ -1360,7 +1418,7 @@ test("ProgressBar hidden, aliases and tooltip reach the track only", () => {
     accessibilityElementsHidden: false,
     "aria-hidden": true,
   });
-  const { track, fill } = progressNodes(runtime);
+  const { track, edge, shown, fill } = progressNodes(runtime);
   expect(track).toMatchObject({
     hidden: true,
     accessibility: {
@@ -1372,8 +1430,10 @@ test("ProgressBar hidden, aliases and tooltip reach the track only", () => {
       value: { now: 0.5, min: 0, max: 1 },
     },
   });
-  expect(fill).not.toHaveProperty("hidden");
-  expect(fill?.accessibility).toEqual({ hidden: true });
+  for (const part of [edge, shown, fill])
+    expect(part).not.toHaveProperty("hidden");
+  for (const part of [edge, shown])
+    expect(part?.accessibility).toEqual({ hidden: true });
 });
 
 test("ProgressBar ignores untyped press, focus, children, role and value overrides", () => {
@@ -1388,9 +1448,8 @@ test("ProgressBar ignores untyped press, focus, children, role and value overrid
     accessibilityState: { disabled: true },
   });
   expect(runtime.errors).toEqual([]);
-  const nodes = createdProps(runtime.batches[0]);
-  expect(nodes.size).toBe(2);
-  const { track } = progressNodes(runtime);
+  const { track, count } = progressNodes(runtime);
+  expect(count).toBe(4);
   expect(track).not.toHaveProperty("press");
   expect(track).not.toHaveProperty("focusable");
   expect(track?.accessibility).toEqual({
@@ -1416,18 +1475,8 @@ test("ProgressBar updates are one batch per commit and equal rerenders send noth
   expect(runtime.batches[1]?.ops).toEqual([
     {
       op: "patch",
-      id: ids.fill,
-      props: {
-        style: {
-          set: {
-            width: { percent: 60 },
-            height: { percent: 100 },
-            shrink: 0,
-            border_radius: 4,
-            background: [255, 0, 0, 255],
-          },
-        },
-      },
+      id: ids.shown,
+      props: { style: { set: shownStyle(60) } },
     },
     {
       op: "patch",

@@ -54,7 +54,8 @@ export interface ViewProps
    * shows: after a key reached it, never after a click. For a control of your own, declare
    * it on the focusable View itself, or, when the ring goes round only a part of it such
    * as a checkbox's box, on its first child. Give a View with `focusGroup` the ring and it
-   * goes round the whole group while one of its children has the focus. The ring is painted
+   * goes round the whole group while one of its children has the focus; when that group's
+   * `accessibilityRole` is `"grid"`, as a calendar's is, after a click too. The ring is painted
    * over the edge and takes no room, so no border has to be reserved, and the focus moves
    * with no JS and no layout. It is not drawn while the focused View has a `focusStyle`.
    */

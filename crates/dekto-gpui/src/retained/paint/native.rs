@@ -231,7 +231,7 @@ fn record_slider(
     for quad in [quads.track, quads.fill] {
         scratch.quad(ClippedQuad { quad, clip });
     }
-    scratch.ops.push(PaintOp::ThumbShadow {
+    scratch.ops.push(PaintOp::ThumbShadows {
         bounds: quads.thumb.bounds,
         opacity,
         clip,

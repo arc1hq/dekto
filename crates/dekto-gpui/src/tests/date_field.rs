@@ -294,20 +294,20 @@ fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestR
         ],
     )?;
     // "44/44/4444" at 13 pt: ten characters and the field-only insets, 2.5 pt left
-    // and 3 pt right (C3-2); with arrows the right inset gives way to the 6.25 pt gap, the
-    // 13 pt face and its 3.5 pt margin (103.25 → 103 on the 2x grid).
-    let field = 10.0 * EM + 5.5;
+    // and 2.75 pt right (83.25 → 83 on the 2x grid); with arrows the 20 pt column of the
+    // 7.5 pt gap and the 13 pt face, half a point of which stands out of the leaf, follows.
+    let field = 83.0;
     let with_arrows = 103.0;
-    assert!(near(px(10.0 * EM + 2.5 + 22.75), 103.25));
+    assert!(near(px(10.0 * EM + 2.5 + 2.75), 83.25));
     assert_eq!(
         window.painted(DATE),
         Some(bounds(10.0, 10.0, with_arrows, 26.0))
     );
     // Without arrows: the field alone, its line box rounded up plus 5.
     assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, field, 21.0)));
-    // 11 pt takes the small arrow column (C3-1): a 5.21 pt gap, a 13 pt face and a 2 pt
-    // margin (88.71 → 88.5 at 2x); it is 22 tall.
-    let small_width = 10.0 * 11.0 * 0.6 + 2.5 + 5.21 + 15.0;
+    // 11 pt takes the small arrow column: a 7 pt gap and an 11 pt face, 1 pt of which stands
+    // out of the leaf (88.25 → 88 at 2x); it is 22 tall.
+    let small_width = 10.0 * 11.0 * 0.6 + 2.5 + 2.75 + 17.0;
     let Some(small) = window.painted(NUMERIC) else {
         return Err("small leaf painted".into());
     };
@@ -383,12 +383,12 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     assert_eq!(work.styled, 2);
     // One font: ten digit probes and one widest line, then each field's own line.
     assert_eq!(work.shapes, 11 + 2);
-    // 165.65 and 145.9 round to the 0.5 pt device grid.
+    // 165.65 and 145.65 round to the 0.5 pt device grid.
     let text = 8.0 * 2.0 * EM + 2.0 * EM;
-    assert!(near(px(text + 5.5), 145.9));
-    assert!(near(px(text + 2.5 + 22.75), 165.65));
+    assert!(near(px(text + 5.25), 145.65));
+    assert!(near(px(text + 5.25 + 20.0), 165.65));
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 165.5, 26.0)));
-    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 146.0, 21.0)));
+    assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 145.5, 21.0)));
     assert_ne!(window.painted(DATE).map(|bounds| bounds.size.width), width);
     assert_eq!(
         window.painted(NUMERIC),
@@ -548,8 +548,9 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     let Some(leaf) = window.painted(DATE) else {
         return Err("painted".into());
     };
-    // N4: a 13 × 20 face centred in the 26 pt leaf, 3.5 pt in from its right edge.
-    let face = bounds(f32::from(leaf.right()) - 16.5, 13.0, 13.0, 20.0);
+    // A 13 × 20 face centred in the 26 pt leaf; half a point of it stands out on the right,
+    // as `NSDatePicker`'s does (hue-12's probe).
+    let face = bounds(f32::from(leaf.right()) - 12.5, 13.0, 13.0, 20.0);
     assert_eq!(window.fills(LIGHT.face), [face]);
     let paths = window.paths();
     let [
@@ -571,7 +572,7 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     );
     assert!(face.contains(&chevrons.center()), "{chevrons:?}");
     assert!(clip.contains(&face.origin));
-    // The pointer's arrows are N4's hit area: from 3.5 pt left of the face to the
+    // The pointer's arrows are the hit area: from 3.5 pt left of the face to the
     // leaf's right edge, full height, split at the face's middle.
     let geometry = window.read_with(|surface, cx| {
         surface
@@ -581,7 +582,7 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
     let hit = bounds(
         f32::from(face.origin.x) - 3.5,
         10.0,
-        20.0,
+        16.0,
         f32::from(leaf.size.height),
     );
     assert_eq!(geometry, Some((hit, face.center().y)));
@@ -612,7 +613,7 @@ fn arrows_draw_the_stepper_chrome_on_the_arrow_face_and_only_with_arrows() -> Te
 }
 
 #[test]
-fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestResult {
+fn the_small_size_draws_appkits_11_by_16_face_and_full_size_chevrons() -> TestResult {
     let mut app = TestAppContext::single();
     let small = Style {
         font_size: Some(NonNegative::new(11.0)?),
@@ -626,10 +627,10 @@ fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestRe
     let Some(leaf) = window.painted(DATE) else {
         return Err("painted".into());
     };
-    // C3-1: a 13 × 16 face centred in the 22 pt leaf, 2 pt in from its right edge, not
+    // An 11 × 16 face centred in the 22 pt leaf, 1 pt of it out of the leaf on the right, not
     // the regular face scaled by 11/13 (11 × 16.9).
     assert!(near(leaf.size.height, 22.0), "{leaf:?}");
-    let face = bounds(f32::from(leaf.right()) - 15.0, 13.0, 13.0, 16.0);
+    let face = bounds(f32::from(leaf.right()) - 10.0, 13.0, 11.0, 16.0);
     assert_eq!(window.fills(LIGHT.face), [face]);
     let paths = window.paths();
     let [
@@ -643,34 +644,31 @@ fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestRe
     // The chevrons stay 7.5 pt wide, as the regular size's.
     assert!(near(chevrons.size.width, 7.5), "{chevrons:?}");
     assert!(face.contains(&chevrons.center()), "{chevrons:?}");
-    // The hit area is the small `NSStepper`'s 17 pt frame: 2 pt left of the face.
+    // The hit area starts where the small `NSStepper`'s 17 pt frame does, 3 pt left of the
+    // face, and ends with the leaf.
     let geometry = window.read_with(|surface, cx| {
         surface
             .renderer
             .stepper_geometry(surface.tree(cx), id(DATE))
     });
-    let hit = bounds(f32::from(face.origin.x) - 2.0, 10.0, 17.0, 22.0);
+    let hit = bounds(f32::from(face.origin.x) - 3.0, 10.0, 13.0, 22.0);
     assert_eq!(geometry, Some((hit, face.center().y)));
     // C4-3: the bezel runs the leaf's full 22 pt, 3 pt above and below the face, with
-    // the regular size's 6.5 pt corner; it still stops at the 20.21 pt arrow column,
-    // snapped to the 2x grid.
+    // the regular size's 6.5 pt corner; it stops at the 17 pt arrow column.
     let quads = window.bezel_quads();
     let [(bezel, _, _, radius)] = quads.as_slice() else {
         return Err(format!("one bezel: {quads:?}").into());
     };
-    let column_left = f32::from(leaf.right()) - (5.21 + 13.0 + 2.0);
+    let column_left = f32::from(leaf.right()) - 17.0;
     assert_eq!(bezel.origin, leaf.origin);
     assert_eq!(bezel.size.height, px(22.0));
-    assert!(
-        (f32::from(bezel.right()) - column_left).abs() <= 0.25,
-        "{bezel:?}"
-    );
+    assert!(near(bezel.right(), column_left), "{bezel:?}");
     assert_eq!(*radius, px(6.5));
     Ok(())
 }
 
 #[test]
-fn the_field_only_text_sits_half_a_point_right_and_a_point_higher() -> TestResult {
+fn the_field_only_text_sits_a_quarter_point_under_the_centre() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(
         &mut app,
@@ -694,10 +692,10 @@ fn the_field_only_text_sits_half_a_point_right_and_a_point_higher() -> TestResul
     // With arrows: 2.5 pt in (hue-10), the 15.5 pt line box centred in the 26 pt leaf
     // (10 + 5.25 → 15.0 on the 2x grid).
     assert_eq!(arrowed.origin, point(px(12.5), px(15.0)));
-    // Without (C3-2): 2.5 pt in, and 1 pt above centre, so the digits' ink centres in
-    // the frame as `AppKit`'s does (36 + 2.75 - 1 → 37.5).
+    // Without: 2.5 pt in, and a quarter point under the centre, which puts the digits on
+    // `AppKit`'s baseline (36 + 2.75 + 0.25; desk-23 saw them 1.5 pt higher).
     assert_eq!(field.line_height, px(15.5));
-    assert_eq!(field.origin, point(px(12.5), px(37.5)));
+    assert_eq!(field.origin, point(px(12.5), px(39.0)));
     Ok(())
 }
 
@@ -935,16 +933,14 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
     let (Some(with_arrows), Some(field)) = (window.painted(DATE), window.painted(OTHER)) else {
         return Err("painted".into());
     };
-    // With arrows: the leaf less the 22.75 pt arrow column, 1 pt off top and bottom,
+    // With arrows: the leaf less the 20 pt arrow column, 1 pt off top and bottom,
     // so the face stays outside it, with a 6.5 pt corner (CUA-4 C4-2: `AppKit`'s fit
     // 6.25, which reads Dekto's corners 0.25 low). Without: the field grown by 1 pt on every side,
     // as `AppKit` draws an 81 × 23 bezel for a 79 × 21 frame (C3-2), with a 6 pt
     // corner; the leaf's own frame, which layout and hits use, is unchanged.
-    // The bezel's right edge snaps to the 0.5 pt grid as layout rounds: 103 − 22.75
-    // = 80.25 → 80.
     assert!(near(with_arrows.size.width, 103.0), "{with_arrows:?}");
-    assert_eq!(field, bounds(10.0, 36.0, 10.0 * EM + 5.5, 21.0));
-    let arrowed = bounds(10.0, 11.0, 80.0, 24.0);
+    assert_eq!(field, bounds(10.0, 36.0, 83.0, 21.0));
+    let arrowed = bounds(10.0, 11.0, 83.0, 24.0);
     let drawn = field.dilate(px(1.0));
     assert_eq!(
         window.bezel_quads(),
@@ -1146,7 +1142,8 @@ fn patching_arrows_on_a_mounted_field_resizes_and_repaints_it() -> TestResult {
         &Style::default(),
         vec![(DATE, date_props(day(2026, 11, 15), true, Style::default()))],
     )?;
-    let field = 10.0 * EM + 5.5;
+    // 78 + 5.25 on the 2x grid.
+    let field = 83.0;
     assert_eq!(window.fills(LIGHT.face).len(), 1);
     window.commit(vec![arrows_patch(false)])?;
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, field, 21.0)));

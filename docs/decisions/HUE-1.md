@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is hue-1 to hue-10, hue-5b to hue-5d, and hue-11a, hue-11c and hue-11e. All of them
+The stream is hue-1 to hue-10, hue-5b to hue-5d, hue-11a, hue-11c, hue-11e and hue-12. All of them
 are in.
 
 ## Decision
@@ -99,9 +99,12 @@ are in.
 20; a `ProgressBar` without one is 8 high and not 4. `Checkbox` and the radio circle keep their
 16 pt and lose their line: the off face is the ink of the off Switch track, the checked one a filled
 box and a filled disc with a white dot. The thumbs of `Switch` and `Slider` are capsules whose edge
-is a shadow. A disabled `Slider` has a grey fill. An app that set a size itself keeps it
+is two shadows, as AppKit's (hue-12). A disabled `Slider` has a grey fill. An app that set a size itself keeps it
 ([button.md](../gpui/components/button.md#shapes), [slider.md](../gpui/components/slider.md#paint),
-[progress-bar.md](../gpui/components/progress-bar.md)).
+[progress-bar.md](../gpui/components/progress-bar.md)). Since hue-12 a date field with arrows ends
+its line 2.75 pt after the last digit and has AppKit's widths in every field order, 98 pt in en-US as
+before; without arrows it is a quarter point narrower
+([date-picker.md](../gpui/components/date-picker.md#size)).
 
 **Focus ring (hue-11e).** Every control has the system's focus ring, in the system's colour, on the
 box AppKit rings. A View declares it with `focusRing`; native finds the one box per frame from the
@@ -113,7 +116,9 @@ beside that padding is gone. A `Picker` with a `paddingHorizontal` of its own is
 has 2 pt more for its value where its width is given. The Picker's corner radius is 6 and not 5. An
 app that set only `borderColor` on one of these controls has to set `borderWidth` too. At the edge of
 a `ScrollView` the ring moves inside rather than being cut
-([focus.md](../gpui/components/focus.md#the-focus-ring)).
+([focus.md](../gpui/components/focus.md#the-focus-ring)). A click shows no ring, but for a text field
+and, since hue-12, a `DateCalendar`, as `NSDatePicker`
+([after a click](../gpui/components/focus.md#after-a-click)).
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 
@@ -232,4 +237,7 @@ inactive window), hue-6 (the default button), hue-6b (Return
 is its key while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
 chat and the gallery), hue-10 (what a second look beside AppKit found wrong in the controls'
-colours), hue-11c (a drawn magnifier, and the window behind its sheet).
+colours), hue-11a (the controls' shapes and sizes), hue-11c (a drawn magnifier, and the window
+behind its sheet), hue-11e (the system's focus ring), hue-12 (what the look at hue-11 on a screen
+found: the thumbs' shadows, the ring after a click on a day, the Checkbox's marks, the ProgressBar's
+ends and edge, the date field's line).

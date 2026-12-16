@@ -314,7 +314,8 @@ no border for it. `paint::focus_ring::ring_target` finds that box once a frame, 
 node `F`, and stops at the first that answers:
 
 1. No ring while `Focus::shows_ring_on(F)` is false: nothing focused, a click moved the focus
-   there, or the window is not key. None either while `F` has a nonempty `focus_style`, which is
+   there, or the window is not key. A click does show it on a text field and on a
+   [day of a calendar](#after-a-click). None either while `F` has a nonempty `focus_style`, which is
    the app's own look. `F` is never behind an open sheet, which takes the focus from the page.
 2. `F` is a text field: its own box, with the field's numbers
    ([text-input.md](text-input.md#focus-ring)). A multiline one has none.
@@ -343,6 +344,20 @@ parts.
   costs no more with the ring than without.
 - **Order.** The ring is painted after the box's children and border, under the ancestors' clip
   and below later siblings.
+
+### After a click
+
+AppKit rings what a click made first responder only where that is a text field or an
+NSDatePicker's calendar; a click on an NSButton, NSSlider or NSStepper draws no ring (desk-23,
+macOS 27.2). `shows_focus_after_a_click` says the same of the focused node, and
+`Focus::shown_after_click` keeps the answer, which a focus change and every commit renew. Until
+hue-12 it knew text fields only, so a click on a DateCalendar's day drew nothing.
+
+A day of a calendar is a member of a focus group that has the role of a grid and is ringed as a
+whole, by the group's `focus_ring` or its parent's (`paint::is_calendar_day`). DateCalendar
+declares all of that already, so the rule needs no word on the wire. A grid whose cells have rings
+of their own, and any other group, show nothing after a click. The overlay calendar of a compact
+DatePicker never takes the focus, so it never has a ring.
 
 The tests are in `tests/field_ring.rs` and `tests/focus_ring.rs`.
 

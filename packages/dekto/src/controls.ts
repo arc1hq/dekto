@@ -14,6 +14,8 @@ import type { HostProps } from "./shadow-tree.js";
 import {
   type ColorPair,
   type ColorValue,
+  framed,
+  normalizeStyle,
   parseColor,
   plainColor,
   resolvedColor,
@@ -140,19 +142,6 @@ const DISABLED_OFF: ColorPair = {
   dark: "#ffffff0d",
 };
 
-/**
- * The shadow of the Switch's thumb, NSSwitch's only edge against its track, the same in every
- * state. Starting values, to be corrected beside AppKit on a screen: there NSSwitch's fits a
- * blur of 3.75 to 4 at 0.17 in Light, and NSSlider's, whose shadow `slider.rs` draws with the
- * same numbers, one of 3 at 0.14, 1.25 pt down (hue-11's probe).
- */
-const THUMB_SHADOW = {
-  shadowColor: "#000000",
-  shadowRadius: 3,
-  shadowOffset: { width: 0, height: 1 },
-  shadowOpacity: 0.15,
-} as const satisfies ViewStyle;
-
 const styles = StyleSheet.create({
   // The face has the focus ring, which takes no layout.
   control: {
@@ -179,8 +168,15 @@ const styles = StyleSheet.create({
   },
   disabledFace: { backgroundColor: DISABLED_OFF },
   box: { borderRadius: 5.5 },
-  check: { color: "#ffffff", fontSize: 12, fontWeight: "bold", lineHeight: 14 },
-  dash: { width: 8, height: 2, backgroundColor: "#ffffff" },
+  // NSButton's marks: this glyph's ink is 10 x 9.5 pt at (3, 3.5) of the box at 2x, as
+  // AppKit's check mark is, with a stroke a little thinner.
+  check: {
+    color: "#ffffff",
+    fontSize: 13.5,
+    fontWeight: "bold",
+    lineHeight: 14,
+  },
+  dash: { width: 7, height: 2, borderRadius: 1, backgroundColor: "#ffffff" },
   // NSSwitch's, 54 x 24 at every control size: a capsule of 32 x 20 that travels 18 (hue-11's
   // offscreen probe, macOS 27.2).
   track: {
@@ -192,16 +188,29 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
+  // Two shadows are the thumb's only edge, the same in every state and appearance, fitted to
+  // NSSwitch and NSSlider on a screen (desk-23): a wide one under a tight one. `slider.rs`
+  // draws the same two. A View casts one, so the box that moves casts the wide one and the
+  // face that fills it the tight one.
   thumb: {
     width: 32,
     height: 20,
     borderRadius: 10,
-    ...THUMB_SHADOW,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2.5 },
+    shadowOpacity: 0.095,
     marginLeft: 0,
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
   thumbOn: { marginLeft: 18 },
+  thumbFace: {
+    height: "100%",
+    borderRadius: 10,
+    shadowRadius: 1.75,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.075,
+  },
 });
 
 /**
@@ -348,18 +357,21 @@ export function Switch(props: SwitchProps): ReactNode {
       : disabled
         ? shade(own, 1, alpha, "Switch", "trackColor")
         : own;
-  const thumb = createElement(View, {
-    style: [
-      styles.thumb,
-      value && styles.thumbOn,
-      {
-        backgroundColor:
-          // NSSwitch's is opaque white on and off, enabled and disabled, in both
-          // appearances and in a window that is not key (hue-10's probe, macOS 27.2).
-          plainColor(props.thumbColor, "Switch", "thumbColor") ?? "#ffffff",
-      },
-    ],
-  });
+  const thumb = createElement(
+    View,
+    { style: [styles.thumb, value && styles.thumbOn] },
+    createElement(View, {
+      style: [
+        styles.thumbFace,
+        {
+          backgroundColor:
+            // NSSwitch's is opaque white on and off, enabled and disabled, in both
+            // appearances and in a window that is not key (hue-10's probe, macOS 27.2).
+            plainColor(props.thumbColor, "Switch", "thumbColor") ?? "#ffffff",
+        },
+      ],
+    }),
+  );
   const track = createElement(
     View,
     {
@@ -698,13 +710,14 @@ export interface ProgressBarProps
   /** Fill colour; defaults to the accent colour. In a window that is not key the fill is grey. */
   color?: string;
   /**
-   * Track colour; defaults to #d9dce1 in Light and white at 20/255 in Dark. When set it
-   * wins over a `style` background.
+   * Track colour; defaults to black at 15/255 in Light and white at 20/255 in Dark, with an
+   * edge of half a point. When set it wins over a `style` background and has no edge.
    */
   trackColor?: string;
   /**
    * Track style, after the defaults of width 160, height 8 and borderRadius 4. Its
    * background replaces the default track colour but not an explicit `trackColor`.
+   * A background, border or corner radius here takes the default track's edge off.
    * Padding and borders shrink the area the fill spans; the fill keeps radius 4.
    */
   style?: StyleInput<ViewStyle>;
@@ -712,27 +725,42 @@ export interface ProgressBarProps
   hidden?: boolean;
 }
 
-// Dark is NSProgressIndicator's bar drawn offscreen under darkAqua (DARK-3): a track of
-// white at 20/255 and a fill of the nominal accent, as in Light. In a window that is not key
-// the fill is grey 170 in both, under every accent (hue-5d's probe). NSProgressIndicator has no
-// colour of an app's own; NSSlider greys its `trackFillColor`, so `color` turns grey too. The
-// bar is 8 pt thick with round ends (hue-11's probe, and on screen).
+// NSProgressIndicator's bar, drawn offscreen (DARK-3, hue-12) and seen on a screen (desk-23):
+// 8 pt thick with round ends, its empty part a faint ink with an edge that the fill covers, and
+// a fill of the nominal accent. In a window that is not key the fill is grey 170 in both
+// appearances, under every accent (hue-5d's probe). NSProgressIndicator has no colour of an
+// app's own; NSSlider greys its `trackFillColor`, so `color` turns grey too.
 const progressStyles = StyleSheet.create({
   track: {
     width: 160,
     height: 8,
     borderRadius: 4,
-    backgroundColor: { light: "#d9dce1", dark: AppKitColor.CONTROL_FILL_DARK },
+    backgroundColor: {
+      light: "#0000000f",
+      dark: AppKitColor.CONTROL_FILL_DARK,
+    },
   },
-  fill: { height: "100%", flexShrink: 0, borderRadius: 4 },
+  // No border of the track's, which would be drawn over the fill. Over the track it comes to
+  // AppKit's black at 32/255 and white at 29/255.
+  edge: {
+    position: "absolute",
+    inset: 0,
+    borderRadius: 4,
+    borderWidth: 0.5,
+    borderColor: { light: "#00000012", dark: "#ffffff0a" },
+  },
+  // At least 4 pt of fill show, at 0 too. A clip cuts square, so the fill in it is never
+  // narrower than the bar's two round ends and begins as the bar does.
+  shown: { height: "100%", minWidth: 4, flexShrink: 0, overflow: "hidden" },
+  fill: { height: "100%", minWidth: 8, borderRadius: 4 },
   inactiveFill: { backgroundColor: "#aaaaaa" },
 });
 
 /**
- * Two Views: a track that declares one read-only `progressbar` semantic with the
- * numeric value `{now: value, min: 0, max: 1}`, and an accessibility-hidden fill
- * whose width is that fraction of the track's content box. Changes snap: width has
- * no native transition. The bar has no default name; give it a label.
+ * A bar of Views: a track that declares one read-only `progressbar` semantic with the
+ * numeric value `{now: value, min: 0, max: 1}`, its edge, and an accessibility-hidden fill
+ * whose width is that fraction of the track's content box, 4 points at least. Changes snap:
+ * width has no native transition. The bar has no default name; give it a label.
  */
 export function ProgressBar(props: ProgressBarProps): ReactNode {
   const { value, color, trackColor } = props;
@@ -742,17 +770,31 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     );
   // Math.max(-0, 0) is +0, so a clamped -0 is already canonical.
   const fraction = Math.min(Math.max(value, 0), 1);
-  const fill = createElement(View, {
-    accessibilityElementsHidden: true,
-    style: [
-      progressStyles.fill,
-      {
-        width: `${fraction * 100}%`,
-        backgroundColor: plainColor(color, "ProgressBar", "color") ?? "accent",
-      },
-    ],
-    inactiveStyle: progressStyles.inactiveFill,
-  });
+  const fill = createElement(
+    View,
+    {
+      accessibilityElementsHidden: true,
+      style: [progressStyles.shown, { width: `${fraction * 100}%` }],
+    },
+    createElement(View, {
+      style: [
+        progressStyles.fill,
+        {
+          backgroundColor:
+            plainColor(color, "ProgressBar", "color") ?? "accent",
+        },
+      ],
+      inactiveStyle: progressStyles.inactiveFill,
+    }),
+  );
+  // An app's own track has its own look, by the rule a TextInput's frame has.
+  const edge =
+    trackColor === undefined &&
+    framed(normalizeStyle(props.style, "View")) &&
+    createElement(View, {
+      accessibilityElementsHidden: true,
+      style: progressStyles.edge,
+    });
   // Named props only: an untyped caller's press, focus or children never reach it.
   const track: ViewProps = {
     accessibilityRole: "progressbar",
@@ -783,7 +825,7 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     track.accessibilityElementsHidden = props.accessibilityElementsHidden;
   if (props["aria-hidden"] !== undefined)
     track["aria-hidden"] = props["aria-hidden"];
-  return createElement(View, track, fill);
+  return createElement(View, track, edge, fill);
 }
 
 /** A labelled push button that looks as macOS draws one, in any appearance and accent (HUE-1). */

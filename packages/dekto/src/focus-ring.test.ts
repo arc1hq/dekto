@@ -80,6 +80,8 @@ describe.each(CONTROLS)("%s", (name, place, stops) => {
       const group = parentOf(batches, id);
       const grid = createdViews(batches).find((view) => view.id === group);
       expect(grid?.props.focus_group).toBeDefined();
+      // By this role native rings the whole after a click on a day too, as AppKit does.
+      expect(grid?.props.accessibility?.role).toBe("grid");
       return parentOf(batches, group);
     };
     const ringed = created(batches).filter((node) => node.props.focus_ring);

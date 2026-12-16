@@ -54,10 +54,10 @@ pub(super) fn paint_shadow(
     });
 }
 
-/// Paints the shadow of a slider's thumb at `bounds`, its colour times `opacity`, inside
+/// Paints the shadows of a slider's thumb at `bounds`, their colour times `opacity`, inside
 /// the recorded clip.
 #[inline(never)]
-pub(super) fn paint_thumb_shadow(
+pub(super) fn paint_thumb_shadows(
     clips: &Clips,
     bounds: Bounds<Pixels>,
     opacity: f32,
@@ -69,7 +69,7 @@ pub(super) fn paint_thumb_shadow(
         window.paint_drop_shadows(
             bounds,
             slider::capsule(bounds),
-            &[slider::thumb_shadow(opacity)],
+            &slider::thumb_shadows(opacity),
         );
     });
 }

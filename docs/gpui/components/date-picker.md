@@ -38,20 +38,19 @@ system is bound at the first `layout`, because `convert_styles` has no window. T
 default font is the 13 pt system font (`DEFAULT_FONT_SIZE`, `NSDatePicker`'s regular
 control font), not the protocol's 14.
 
-Without arrows the intrinsic width is the text plus 2.5 pt left and 3 pt right
-(`FIELD_INSET`; CUA-3 C3-2: AppKit's field-only digits ink 5.5 pt from the 79 pt
-frame's left edge and stop 3.5 pt short of its right one). The height is
-`ceil(1.2 × size) + 5` (`FIELD_PADDING`): 21 at 13 pt, 19 at 11 pt. With arrows the
-width is the text plus a 2.5 pt left inset (`TEXT_INSET`) and an arrow column of gap,
-face and margin, and the height is the larger of the field's and the column's. There is
-no control-size prop, so the font size picks one of two measured columns
-(`ArrowMetrics::of`), stepping at 12 pt as AppKit's control sizes do, and scales it by
-font size over the column's own size:
+The field is the text plus 2.5 pt left and 2.75 pt right (`TEXT_INSET`), and without
+arrows that is the intrinsic width. The height is `ceil(1.2 × size) + 5`
+(`FIELD_PADDING`): 21 at 13 pt, 19 at 11 pt. With arrows an arrow column follows the
+field: a gap and the face, whose last half point (1 pt at the small size) stands out of
+the leaf, as AppKit's does. The height is then the larger of the field's and the
+column's. There is no control-size prop, so the font size picks one of two measured
+columns (`ArrowMetrics::of`), stepping at 12 pt as AppKit's control sizes do, and scales
+it by font size over the column's own size:
 
-| Column (`ArrowMetrics`) | Font  | Gap     | Face    | Margin | Hit reach | Height | Bezel inset |
-| ----------------------- | ----- | ------- | ------- | ------ | --------- | ------ | ----------- |
-| `SMALL_ARROWS`, < 12 pt | 11 pt | 5.21 pt | 13 × 16 | 2 pt   | 2 pt      | 22 pt  | 0           |
-| `REGULAR_ARROWS`, ≥ 12  | 13 pt | 6.25 pt | 13 × 20 | 3.5 pt | 3.5 pt    | 26 pt  | 1 pt        |
+| Column (`ArrowMetrics`) | Font  | Gap    | Face    | Overhang | Hit reach | Height | Bezel inset |
+| ----------------------- | ----- | ------ | ------- | -------- | --------- | ------ | ----------- |
+| `SMALL_ARROWS`, < 12 pt | 11 pt | 7 pt   | 11 × 16 | 1 pt     | 3 pt      | 22 pt  | 0           |
+| `REGULAR_ARROWS`, ≥ 12  | 13 pt | 7.5 pt | 13 × 20 | 0.5 pt   | 3.5 pt    | 26 pt  | 1 pt        |
 
 Both columns draw 7.5 pt wide chevrons. The small reach is derived from the small
 `NSStepper`'s 17 pt frame, not clicked. A patch of `date.arrows` restyles the leaf.
@@ -61,13 +60,23 @@ on an auto axis the frame is also the minimum.
 
 The line is shaped with tabular digits (`tnum`), as the font `NSDatePicker` has unless
 an app sets one: 8.112 pt each at 13 pt and 6.993 pt at 11 pt, with `/` 3.885 and
-3.416 pt (CoreText, macOS 27.2). The formulas then give 97.9 × 26 regular with arrows,
-85.5 × 22 small (11 pt) with arrows and 78.2 × 21 field only: within a point of
-AppKit's 98, 86 and 78 pt widths (`sizeToFit`). On macOS 27.2 the regular picker with a
-stepper is 24 pt tall (26.5.1: 26); ours stays 26. GPUI's
-test shaper has fixed advances, so the `date_field` unit tests
-(`en_us_geometry_matches_nsdatepicker_within_a_point` and its neighbours) check these numbers
-and the slot geometry from the measured advances, and the windowed tests check the
+3.416 pt (CoreText, macOS 27.2). The regular size then has AppKit's own widths at 2x in
+every field order, and the bezel and the arrow face AppKit's places (hue-12's offscreen
+probe of `sizeToFit` and its pixels; points from the frame's left):
+
+| Order                | With arrows | Bezel ends | Face starts | Without arrows |
+| -------------------- | ----------- | ---------- | ----------- | -------------- |
+| d/M/y (en-AU), M/d/y | 98          | 78         | 85.5        | 78             |
+| dd.MM.y (de-DE)      | 97.5        | 77.5       | 85          | 77.5           |
+| y-MM-dd (sv-SE)      | 102.5       | 82.5       | 90          | 82.5           |
+| y. M. d. (ko-KR)     | 108.5       | 88.5       | 96          | 88.5           |
+
+The small size is 85 pt wide with arrows and 68 without where AppKit has 84 and 67: AppKit
+sets the small digits about a point closer together than their advances. Two heights are
+AppKit's before macOS 27: the picker with a stepper is now 24 pt tall and the small one 20,
+ours stay 26 and 22. GPUI's test shaper has fixed advances, so the `date_field` unit tests
+(`the_regular_field_has_nsdatepickers_places_in_every_order` and its neighbours) check these
+numbers and the slot geometry from the measured advances, and the windowed tests check the
 formulas under the test shaper.
 
 ## Segment slots and shaping
@@ -109,7 +118,7 @@ A rounded rectangle with a 1 pt border (`BEZEL_BORDER`) behind the text area, it
 snapped to device pixels, painted over the leaf's own declared background and border.
 With arrows it covers the leaf less the arrow column, inset by the column's (scaled)
 bezel inset at top and bottom: 1 pt at the regular size, 24 pt of the 26 pt frame; none
-at the small size, the whole 22 pt frame, 3 pt above and below the 13 × 16 face (CUA-4
+at the small size, the whole 22 pt frame, 3 pt above and below the 11 × 16 face (CUA-4
 C4-3: AppKit's small border rows span its 22 pt frame). The outer radius is 6.5 pt at
 both sizes (`BEZEL_RADIUS`; C4-2: one fit of the 2x corner read AppKit's 6.25 regular
 and 6.5 small, and Dekto's known corners 0.25 low).
@@ -130,8 +139,8 @@ match.
 ### Arrows and chevrons
 
 The arrow face is the Stepper chrome (`record_chrome`) on the column's face (13 × 20 at
-13 pt, 13 × 16 at 11 pt), centred vertically and the column's margin in from the right
-edge. There is never a ring: a date field has no whole-field focus ring. Inactive-window
+13 pt, 11 × 16 at 11 pt), centred vertically, its overhang out of the leaf's right edge: a
+parent that clips tightly cuts that half point off. There is never a ring: a date field has no whole-field focus ring. Inactive-window
 chevrons grey as a numeric Stepper's do ([stepper](stepper.md#inactive-window)).
 
 The chevrons are 7.5 pt wide at both sizes (about 4.5 tall), drawn with
@@ -158,7 +167,7 @@ pixel phase the reading jumps up to 15% for a 0.05 pt change of stroke or anchor
 the constants come from the middle of a plateau, not the exact-area optimum.
 
 `stepper_geometry` returns the arrows' hit area, `NSStepper`'s frame: from the reach
-left of the face (3.5 pt at 13 pt, 2 pt at 11 pt) to the leaf's right edge, the full
+left of the face (3.5 pt at 13 pt, 3 pt at 11 pt) to the leaf's right edge, the full
 height, split at the face's middle; `None` without arrows. A date field never dims an
 arrow at min or max, as `NSDatePicker` does not (`stepper::Unavailable::of`, CUA-2); a
 step at the bound changes nothing and posts nothing.
@@ -166,9 +175,9 @@ step at the bound changes nothing and posts nothing.
 ### Text
 
 The origin is the left inset (2.5 pt, with arrows and without), centred vertically,
-and without arrows raised 1 pt (`FIELD_RAISE`, scaled), because AppKit centres the
-digits' ink in the frame and a centred GPUI line box inked 1 pt low. It is snapped to
-device pixels. The ink is the declared `color`, otherwise the appearance's label ink
+and without arrows a quarter point lower (`FIELD_DROP`, scaled), which puts the digits on
+AppKit's baseline at 2x: 15.5 pt down the 21 pt frame at 13 pt and 13.5 pt down the 19 pt
+one at 11 pt. It is snapped to device pixels. The ink is the declared `color`, otherwise the appearance's label ink
 (`StepperColors::ink`, or `disabled_ink` when disabled).
 
 ### Selected segment
@@ -306,7 +315,7 @@ Any primary press first commits pending digits.
   its release delivers their `press`, so a `calendarOverlay` anchor View opens on a
   click on the text, as `NSDatePicker` does. It starts no input caret, text selection,
   slider, list-selection or reorder gesture, and claims no window drag.
-- In the gap between the bezel's right edge and the arrows' hit area (2.75 pt at 13 pt,
+- In the gap between the bezel's right edge and the arrows' hit area (4 pt at both sizes,
   `DateFields::in_arrow_gap`): pointer focus, consumed, with no segment change, no step
   and no ancestor press, so no overlay opens (C3-5: AppKit did nothing there on a
   focused picker).
@@ -478,7 +487,7 @@ enters, always shows the grey form. Only the selected cell declares the overlay.
 Today's number is at the regular weight, as AppKit draws it. AppKit draws out-of-range
 days fainter than grey days (about 62 in Dark); Dekto uses the grey-day ink for both.
 The focus ring goes round the whole calendar, as AppKit draws it, while one of the days has the
-focus. It is declared on a View that is AppKit's 138.5 × 148 frame in both appearances: the
+focus, after a click on a day as well as after a key ([focus](focus.md#after-a-click)). It is declared on a View that is AppKit's 138.5 × 148 frame in both appearances: the
 calendar's own box differs from that frame, by more in Dark than in Light. That View's margins
 reach from the content to the frame's edges and its padding puts the grid back, so nothing else
 moves, and it takes no press from the header under it. Native finds it as the parent of the

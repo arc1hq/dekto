@@ -9,69 +9,153 @@ fn look(font_size: f32, arrows: bool) -> Look {
     }
 }
 
-/// hue-10's offscreen `NSDatePicker` on macOS 27.2: 98 pt wide with its stepper and 78 × 21
-/// without. A8's small size is 86 × 22. The widths are the widest en-US text with tabular
-/// digits, 8.112 pt at 13 pt and 6.993 at 11 pt, and `/` at 3.885 and 3.416.
-/// GPUI's test shaper has fixed advances, so the real advances are injected.
-#[test]
-fn en_us_geometry_matches_nsdatepicker_within_a_point() {
-    let regular = px(8.0 * 8.112 + 2.0 * 3.885);
-    let small = px(8.0 * 6.993 + 2.0 * 3.416);
-    let within = |actual: Pixels, target: f32| (f32::from(actual) - target).abs() <= 1.0;
-    let with_arrows = intrinsic(regular, &look(13.0, true));
-    assert!(within(with_arrows.width, 98.0), "{with_arrows:?}");
-    assert!(within(with_arrows.height, 26.0), "{with_arrows:?}");
-    let field = intrinsic(regular, &look(13.0, false));
-    assert!(within(field.width, 78.0), "{field:?}");
-    assert!(within(field.height, 21.0), "{field:?}");
-    let small_arrows = intrinsic(small, &look(11.0, true));
-    assert!(within(small_arrows.width, 86.0), "{small_arrows:?}");
-    assert!(within(small_arrows.height, 22.0), "{small_arrows:?}");
+/// `value` on the pixel grid of a screen of `scale`, as the layout and the scene place it.
+fn on_grid(value: Pixels, scale: f32) -> Pixels {
+    px(super::super::layout::device(f32::from(value), scale) / scale)
 }
 
 fn at_origin(frame: gpui::Size<Pixels>) -> Bounds<Pixels> {
     Bounds::new(point(px(0.0), px(0.0)), frame)
 }
 
-/// C3-2 against the CUA-3 Trip capture. Its 77.5 pt frame with the old 2 pt insets
-/// puts GPUI's shaped widest text at 73.5 pt; its 70 pt of ink started 3 pt into
-/// the slots and ended 0.5 pt before their end. `AppKit`: frame 79 × 21, bezel
-/// drawn 81 × 23, ink 6.5 pt from the drawn left edge and 4.5 pt from the right.
-#[test]
-fn the_field_only_frame_and_drawn_bezel_match_the_cua3_capture() {
-    let field = look(13.0, false);
-    let text = 73.5;
-    let frame = intrinsic(px(text), &field);
-    assert_eq!(frame, size(px(79.0), px(21.0)));
-    let drawn = bezel(at_origin(frame), &field);
-    assert_eq!(
-        drawn,
-        Bounds::new(point(px(-1.0), px(-1.0)), size(px(81.0), px(23.0)))
-    );
-    let ink_start = f32::from(field.left_inset()) + 3.0;
-    let ink_end = f32::from(field.left_inset()) + text - 0.5;
-    assert!((ink_start - f32::from(drawn.left()) - 6.5).abs() < 1e-3);
-    assert!((f32::from(drawn.right()) - ink_end - 4.5).abs() < 1e-3);
+/// What an offscreen `NSDatePicker` measures on macOS 27.2 for one date pattern, at 2x: the
+/// frame's width and the right end of the bezel with its stepper, then the frame's width
+/// without (hue-12's probe).
+struct Measured {
+    pattern: &'static str,
+    frame: f32,
+    bezel_right: f32,
+    field: f32,
 }
 
-/// The with-arrows geometry CUA-3 passed stays: in a 99 pt frame the face is 13 × 20 at
-/// 82.5–95.5, the hit area 20 pt from 79, and the bezel 24 pt tall, ending at the arrow
-/// column, which is 22.75 pt since hue-10 gave half a point of its gap to the text's inset.
+const REGULAR: [Measured; 4] = [
+    Measured {
+        pattern: "dd/MM/yyyy",
+        frame: 98.0,
+        bezel_right: 78.0,
+        field: 78.0,
+    },
+    Measured {
+        pattern: "dd.MM.yyyy",
+        frame: 97.5,
+        bezel_right: 77.5,
+        field: 77.5,
+    },
+    Measured {
+        pattern: "yyyy-MM-dd",
+        frame: 102.5,
+        bezel_right: 82.5,
+        field: 82.5,
+    },
+    Measured {
+        pattern: "yyyy. MM. dd.",
+        frame: 108.5,
+        bezel_right: 88.5,
+        field: 88.5,
+    },
+];
+
+/// The frame, the bezel and the arrow face have `NSDatePicker`'s places in every field order,
+/// to the pixel of a 2x screen: the bezel ends 2.75 pt after the last digit, and not on it as
+/// desk-23 saw. The widths are the advances of the 13 pt system font, because GPUI's test
+/// shaper has fixed ones.
 #[test]
-fn the_regular_arrow_column_keeps_the_cua3_pass_numbers() {
-    let regular = look(13.0, true);
-    let frame = at_origin(size(px(99.0), px(26.0)));
+fn the_regular_field_has_nsdatepickers_places_in_every_order() {
+    let arrowed = look(13.0, true);
+    let field = look(13.0, false);
+    for measured in REGULAR {
+        let Measured { pattern, .. } = measured;
+        let text: f32 = pattern
+            .chars()
+            .map(|part| advance_13(if part.is_alphabetic() { '0' } else { part }))
+            .sum();
+        let natural = intrinsic(px(text), &arrowed);
+        assert_eq!(natural.height, px(26.0), "{pattern}");
+        let width = on_grid(natural.width, 2.0);
+        assert_eq!(width, px(measured.frame), "{pattern}: the frame");
+        let frame = at_origin(size(width, natural.height));
+        let drawn = snapped(bezel(frame, &arrowed), |value| on_grid(value, 2.0));
+        assert_eq!(
+            drawn,
+            Bounds::new(
+                point(px(0.0), px(1.0)),
+                size(px(measured.bezel_right), px(24.0))
+            ),
+            "{pattern}: the bezel"
+        );
+        let last_digit = TEXT_INSET.left + text;
+        assert!(
+            f32::from(drawn.right()) - last_digit >= 2.0,
+            "{pattern}: the line at {drawn:?} touches the text's end at {last_digit}"
+        );
+        // `AppKit`'s face starts 7.5 pt after the bezel and stands half a point out of the frame.
+        assert_eq!(
+            arrow_face(frame, &arrowed),
+            Bounds::new(
+                point(px(measured.bezel_right + 7.5), px(3.0)),
+                size(px(13.0), px(20.0))
+            ),
+            "{pattern}: the arrow face"
+        );
+        let natural = intrinsic(px(text), &field);
+        assert_eq!(natural.height, px(21.0), "{pattern}");
+        assert_eq!(
+            on_grid(natural.width, 2.0),
+            px(measured.field),
+            "{pattern}: the frame without arrows"
+        );
+    }
+}
+
+/// Without arrows the bezel is drawn 1 pt outside the frame: for `NSDatePicker`'s frame of
+/// 79 × 21 it is 81 × 23 (CUA-3 C3-2; hue-12's probe sees the same outset on macOS 27.2).
+#[test]
+fn the_field_only_bezel_is_drawn_a_point_outside_the_frame() {
+    let frame = at_origin(size(px(79.0), px(21.0)));
     assert_eq!(
-        arrow_face(frame, &regular),
-        Bounds::new(point(px(82.5), px(3.0)), size(px(13.0), px(20.0)))
+        bezel(frame, &look(13.0, false)),
+        Bounds::new(point(px(-1.0), px(-1.0)), size(px(81.0), px(23.0)))
     );
+}
+
+/// Where the digits' feet stand in a field without arrows, on a screen of `scale`: the system
+/// font's line (`CoreText`'s ascent and descent) centred in the line's box, as
+/// `DateRow::paint` places it, and rounded to a pixel as GPUI rounds a glyph.
+fn field_baseline(font_size: f32, scale: f32) -> Pixels {
+    let field = look(font_size, false);
+    let snap = |value: Pixels| on_grid(value, scale);
+    let line_height = snap(field.line_height());
+    let frame = at_origin(size(px(70.0), intrinsic(px(60.0), &field).height));
+    let origin = field.text_origin(frame, line_height, snap);
+    let ascent = font_size * 0.966_796_9;
+    let descent = font_size * 0.211_425_78;
+    snap(origin.y + (line_height - px(ascent + descent)) / 2.0 + px(ascent))
+}
+
+/// The digits of a field without arrows stand where `NSDatePicker`'s do: their feet are 15.5 pt
+/// down its 21 pt at the regular size and 13.5 pt down its 19 pt at the small one. desk-23 saw
+/// ours 1.5 and 1 pt higher. On a 1x screen the line lies on the whole point nearest to it.
+#[test]
+fn the_field_only_digits_stand_on_nsdatepickers_baseline() {
+    assert_eq!(field_baseline(13.0, 2.0), px(15.5));
+    assert_eq!(field_baseline(11.0, 2.0), px(13.5));
+    assert_eq!(field_baseline(13.0, 1.0), px(16.0));
+    assert_eq!(field_baseline(11.0, 1.0), px(14.0));
+}
+
+/// The regular column in a 98 pt frame: the hit area runs from 3.5 pt left of the face to the
+/// frame's edge, over its whole height; the bezel is 24 pt tall and 20 pt short of the frame.
+#[test]
+fn the_regular_arrow_column_has_its_hit_area_corner_and_chevrons() {
+    let regular = look(13.0, true);
+    let frame = at_origin(size(px(98.0), px(26.0)));
     assert_eq!(
         arrow_hit(frame, &regular),
-        Bounds::new(point(px(79.0), px(0.0)), size(px(20.0), px(26.0)))
+        Bounds::new(point(px(82.0), px(0.0)), size(px(16.0), px(26.0)))
     );
     assert_eq!(
         bezel(frame, &regular),
-        Bounds::new(point(px(0.0), px(1.0)), size(px(76.25), px(24.0)))
+        Bounds::new(point(px(0.0), px(1.0)), size(px(78.0), px(24.0)))
     );
     // C4-2: `AppKit`'s regular corner fits 6.25, the small one 6.5, and the fit reads
     // Dekto's known corners 0.25 low; both sizes take 6.5, the field-only form 6.
@@ -79,39 +163,44 @@ fn the_regular_arrow_column_keeps_the_cua3_pass_numbers() {
     assert_eq!(look(13.0, false).bezel_radius(), px(6.0));
     let chevrons = REGULAR_ARROWS.chevron_width;
     assert!((regular.arrow_metrics().chevron_width - chevrons).abs() < 1e-6);
+    // N2: the fill is 16 pt tall at 13 pt.
+    assert!((FILL_HEIGHT * regular.ratio() - 16.0).abs() < 1e-3);
 }
 
-/// C3-1: at 11 pt the face is `AppKit`'s 13 × 16, 2 pt from the right of the 86 pt
-/// frame and 71 pt in, with 7.5 pt chevrons; other sizes scale the nearer anchor.
-/// The CUA-3 small capture's 85 pt frame with the old 19.67 pt column puts GPUI's
-/// shaped widest text at 63.33 pt (tabular digits give 62.78). C4-3: the
-/// bezel is the frame's full 22 pt (CUA-4: `AppKit`'s border rows 18 and 61 at 2x,
-/// Dekto's were 19 and 58), so the 22 pt frame and the face keep their place.
+/// The small size (11 pt) on macOS 27.2: `NSDatePicker`'s frame is 84 pt wide with its stepper
+/// and 67 without, its bezel ends 17 pt before the frame and its 11 × 16 face starts 7 pt after
+/// the bezel and stands 1 pt out of the frame. `AppKit` sets the small digits about a point
+/// closer together than their advances, so our widths are a point more. The bezel fills the
+/// 22 pt frame (CUA-4 C4-3), 3 pt above and below the face.
 #[test]
-fn the_small_arrow_column_matches_the_cua3_capture() {
+fn the_small_arrow_column_is_nsdatepickers_small_one() {
     let small = look(11.0, true);
-    let coretext = intrinsic(px(8.0 * 6.993 + 2.0 * 3.416), &small);
+    let text = 8.0 * 6.993 + 2.0 * 3.416;
+    let natural = intrinsic(px(text), &small);
     assert!(
-        (f32::from(coretext.width) - 86.0).abs() <= 1.0,
-        "{coretext:?}"
+        (f32::from(natural.width) - 84.0).abs() <= 1.1,
+        "{natural:?}"
     );
-    let text = 85.0 - 2.0 - 23.25 * 11.0 / 13.0;
-    let frame = intrinsic(px(text), &small);
-    assert!((f32::from(frame.width) - 86.0).abs() < 0.1, "{frame:?}");
-    assert_eq!(frame.height, px(22.0));
-    let face = arrow_face(at_origin(frame), &small);
-    assert!((f32::from(face.left()) - 71.0).abs() < 0.1, "{face:?}");
-    assert_eq!(face.size, size(px(13.0), px(16.0)));
-    assert_eq!(face.top(), px(3.0));
-    let drawn = bezel(at_origin(frame), &small);
-    assert_eq!((drawn.top(), drawn.size.height), (px(0.0), px(22.0)));
-    assert!(
-        (f32::from(drawn.right()) - 71.0 + 5.21).abs() < 0.1,
-        "{drawn:?}"
+    assert_eq!(natural.height, px(22.0));
+    let field = intrinsic(px(text), &look(11.0, false));
+    assert!((f32::from(field.width) - 67.0).abs() <= 1.1, "{field:?}");
+    assert_eq!(field.height, px(19.0));
+    let frame = at_origin(size(px(84.0), px(22.0)));
+    assert_eq!(
+        bezel(frame, &small),
+        Bounds::new(point(px(0.0), px(0.0)), size(px(67.0), px(22.0)))
+    );
+    assert_eq!(
+        arrow_face(frame, &small),
+        Bounds::new(point(px(74.0), px(3.0)), size(px(11.0), px(16.0)))
+    );
+    // The small `NSStepper` is 17 pt wide, 3 pt more than its face on each side.
+    assert_eq!(
+        arrow_hit(frame, &small),
+        Bounds::new(point(px(71.0), px(0.0)), size(px(13.0), px(22.0)))
     );
     assert_eq!(small.bezel_radius(), px(6.5));
     assert!((small.arrow_metrics().chevron_width - 7.5).abs() < 1e-6);
-    assert_eq!(arrow_hit(at_origin(frame), &small).size.width, px(17.0));
     // Below 12 pt the small anchor scales, from 12 pt the regular one.
     assert_eq!(ArrowMetrics::of(11.0), SMALL_ARROWS);
     assert_eq!(ArrowMetrics::of(13.0), REGULAR_ARROWS);
@@ -230,8 +319,8 @@ fn a_date_lays_out_as_nsdatepicker_does_in_every_field_order()
         assert_eq!(shown, text);
         for (segment, (left, right)) in format.order.into_iter().zip(fills) {
             let slot = slots.segments.get(segment);
-            let start = TEXT_INSET + f32::from(slot.start) - SEGMENT_PAD;
-            let end = TEXT_INSET + f32::from(slot.end) + SEGMENT_PAD;
+            let start = TEXT_INSET.left + f32::from(slot.start) - SEGMENT_PAD;
+            let end = TEXT_INSET.left + f32::from(slot.end) + SEGMENT_PAD;
             assert!((start - left).abs() < 0.3, "{pattern} {segment:?}: {start}");
             assert!((end - right).abs() < 0.3, "{pattern} {segment:?}: {end}");
         }
@@ -249,30 +338,6 @@ fn a_date_lays_out_as_nsdatepicker_does_in_every_field_order()
         );
     }
     Ok(())
-}
-
-/// The face, hit area and bezel of the intrinsic en-US frame at 13 pt (CUA-2 N3, N4).
-#[test]
-fn the_arrow_column_follows_the_widest_text() {
-    let widest = 8.0 * DIGIT_13 + 2.0 * advance_13('/');
-    let regular = look(13.0, true);
-    let frame = at_origin(intrinsic(px(widest), &regular));
-    let within = |actual: f32, target: f32| (actual - target).abs() <= 1e-3;
-    // N4: a 13 × 20 face centred in the 26 pt frame, 3.5 pt from its right edge;
-    // the hit area is 20 pt wide from 3.5 pt left of the face, full height.
-    let face = arrow_face(frame, &regular);
-    assert_eq!(face.size, size(px(13.0), px(20.0)));
-    assert_eq!(face.origin.y, px(3.0));
-    assert!(within(f32::from(frame.right() - face.right()), 3.5));
-    let hit = arrow_hit(frame, &regular);
-    assert!(within(f32::from(hit.size.width), 20.0), "{hit:?}");
-    assert_eq!(hit.size.height, frame.size.height);
-    // N3: the bezel stops where the arrow column starts, 1 pt off top and bottom.
-    let bezel = bezel(frame, &regular);
-    assert!(within(f32::from(bezel.right()), TEXT_INSET + widest));
-    assert_eq!((bezel.origin.y, bezel.size.height), (px(1.0), px(24.0)));
-    // N2: the fill is 16 pt tall at 13 pt.
-    assert!(within(FILL_HEIGHT * regular.ratio(), 16.0));
 }
 
 /// N2: a pending digit right-aligns in its segment's full slot, and a narrow

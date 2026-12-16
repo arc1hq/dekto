@@ -29,14 +29,18 @@ the thumb as wide as itself, and one lower than 6 pt the track as high as itself
 `style.height` JS gives 16 pt, NSSlider's regular size; `height: 20` gives its large size, a 24
 × 20 thumb. The 6 pt were measured at the regular size only.
 
-The thumb's edge is a shadow: black at 0.15, a blur of 3 and 1 pt down, the same in both
-appearances, when the window is not key and when the slider is disabled. The numbers are
-constants of `slider.rs` and the Switch's thumb declares the same. They are starting values:
-on a screen NSSlider's fits 0.14, 3 and 1.25 in Light. It is no node's style, so it has an op
-of its own, `PaintOp::ThumbShadow`, between the fill and the thumb
-(`shadow::paint_thumb_shadow`), which ends a quad run as every shadow does: each slider drawn
-costs one more draw batch. It is no part of `Nodes::shadow_reach`, so a slider that lies less
-than a point above a clip casts nothing into it.
+The thumb's edge is two shadows, black, the same in both appearances, when the window is not
+key and when the slider is disabled: a wide one at 0.095 with a blur of 10, 2.5 pt down, and
+over it a tight one at 0.075 with a blur of 1.75, 1 pt down. desk-23, a look at the controls
+beside AppKit's on a screen (macOS 27.2), fitted them to NSSlider and NSSwitch: within 20 pt of
+the thumb they differ from NSSlider's picture by 0.70 grey levels of 255 (rms), where the one
+shadow of before (0.15, 3 and 1) differed by 1.70. They are constants of `slider.rs`, and the
+Switch's thumb declares the same ([button](button.md#shapes)). They are no node's style, so they
+have an op of their own, `PaintOp::ThumbShadows`, between the fill and the thumb
+(`shadow::paint_thumb_shadows`), which ends a quad run as every shadow does: each slider drawn
+costs one more draw batch, as with one shadow, since GPUI draws neighbouring shadows together.
+They are no part of `Nodes::shadow_reach`, so a slider that lies less than 2.5 pt above a clip
+casts nothing into it.
 
 The track, fill and thumb colours each take one colour, a pair or a system colour's name,
 resolved for the window while the quads are recorded (HUE-1). An undeclared fill is

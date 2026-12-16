@@ -314,10 +314,16 @@ fn the_thumb_clamps_to_the_content_width_and_the_track_to_its_height() -> TestRe
     Ok(())
 }
 
-/// hue-11's probe of `NSSlider`: the thumb's shadow is its edge. One per slider, over the
-/// bar and under the thumb, cut by the clip in effect and faded with the slider.
+/// desk-23 fitted `NSSlider`'s and `NSSwitch`'s thumb on a screen: two shadows are its edge, a
+/// wide faint one and over it a tight one. A pair per slider, over the bar and under the
+/// thumb, cut by the clip in effect and faded with the slider. The Switch declares the same
+/// file's numbers (`controls.test.ts`).
 #[test]
-fn the_thumb_casts_one_shadow_over_the_bar_and_under_itself() -> TestResult {
+fn the_thumb_casts_two_shadows_over_the_bar_and_under_itself() -> TestResult {
+    let pair: Vec<Vec<f32>> = include_str!("thumb-shadows.txt")
+        .lines()
+        .map(|line| line.split(' ').map(str::parse).collect::<Result<_, _>>())
+        .collect::<Result<_, _>>()?;
     let mut app = TestAppContext::single();
     let mut faded = declaration(padded()?, 50.0);
     faded.props.style.opacity = Some(dekto_core::Opacity::new(0.5)?);
@@ -343,29 +349,32 @@ fn the_thumb_casts_one_shadow_over_the_bar_and_under_itself() -> TestResult {
         ],
     )?;
     let scale = window.cx.update(|window, _| window.scale_factor());
-    let [first, second] = window.shadows().try_into().expect("one shadow per slider");
-    assert_eq!(logical(first.bounds, scale), bounds(60.0, 11.0, 24.0, 20.0));
-    assert_eq!(
-        logical(second.bounds, scale),
-        bounds(60.0, 71.0, 24.0, 20.0)
-    );
-    for shadow in [&first, &second] {
-        assert!((shadow.blur_radius.0 - 3.0 * scale).abs() < f32::EPSILON);
+    let shadows = window.shadows();
+    assert_eq!(shadows.len(), 4, "a pair per slider");
+    for (index, shadow) in shadows.iter().enumerate() {
+        let (slider, layer) = (index / 2, &pair[index % 2]);
+        let [alpha, drop, blur] = layer[..] else {
+            panic!("three numbers a line");
+        };
+        // The second slider lies 60 down and is at half its opacity.
+        let (top, opacity) = [(10.0, 1.0), (70.0, 0.5)][slider];
+        assert_eq!(
+            logical(shadow.bounds, scale),
+            bounds(60.0, top + drop, 24.0, 20.0)
+        );
+        assert!((shadow.blur_radius.0 - blur * scale).abs() < f32::EPSILON);
         assert!((shadow.corner_radii.top_left.0 - 10.0 * scale).abs() < f32::EPSILON);
+        assert!((shadow.color.a * 255.0 - alpha * opacity).abs() < 0.5);
+        assert_eq!((shadow.color.l, shadow.inset), (0.0, 0));
     }
-    let black = |a| Color {
-        r: 0,
-        g: 0,
-        b: 0,
-        a,
-    };
-    assert_eq!(rgba8(first.color), black(38));
-    assert_eq!(rgba8(second.color), black(19));
-    assert_eq!(
-        logical(first.content_mask.bounds, scale),
-        bounds(0.0, 0.0, 80.0, 60.0),
-        "the parent's clip cuts it"
-    );
+    let [wide, tight] = [&shadows[0], &shadows[1]];
+    for shadow in [wide, tight] {
+        assert_eq!(
+            logical(shadow.content_mask.bounds, scale),
+            bounds(0.0, 0.0, 80.0, 60.0),
+            "the parent's clip cuts it"
+        );
+    }
     let order = |window: &mut Window, color: Color| {
         window.cx.update(|window, _| {
             let quads = window.painted_quads();
@@ -378,9 +387,10 @@ fn the_thumb_casts_one_shadow_over_the_bar_and_under_itself() -> TestResult {
         })
     };
     // GPUI draws a shadow before every quad of its own order.
-    assert!(first.order > order(&mut window, TRACK));
-    assert!(first.order > order(&mut window, FILL));
-    assert!(first.order <= order(&mut window, THUMB));
+    assert!(wide.order > order(&mut window, TRACK));
+    assert!(wide.order > order(&mut window, FILL));
+    assert!(tight.order > wide.order);
+    assert!(tight.order <= order(&mut window, THUMB));
     // A slider that draws no thumb casts none.
     let mut app = TestAppContext::single();
     let mut empty = Window::new(
@@ -1181,7 +1191,7 @@ fn the_fill_is_grey_in_a_window_that_is_not_key_with_no_batch_no_event_and_no_la
         // The ring goes with the key window.
         assert_eq!(window.rings(RING), []);
         assert_eq!((window.quads(TRACK), window.quads(THUMB)), others);
-        assert_eq!(window.shadows().len(), 1);
+        assert_eq!(window.shadows().len(), 2);
 
         window.activate();
         assert_eq!(window.quads(own), key);
@@ -1278,7 +1288,7 @@ fn a_disabled_sliders_fill_is_a_faint_grey_whatever_its_tint() -> TestResult {
                 (window.quads(track), window.quads(THUMB), shadows)
             };
             let enabled = others(&mut window);
-            assert_eq!(enabled.2.len(), 1);
+            assert_eq!(enabled.2.len(), 2);
             let disable = |disabled| {
                 patch(
                     SLIDER,

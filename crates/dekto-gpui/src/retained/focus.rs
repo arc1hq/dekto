@@ -44,6 +44,13 @@ pub(super) fn is_text_field(node: NodeRef<'_>) -> bool {
     )
 }
 
+/// Whether `node` shows where the focus is after a click as well as after a key: a text field,
+/// and a day of a calendar, as `AppKit` rings an `NSTextField` and an `NSDatePicker` that a
+/// click made first responder, and no other control (desk-23).
+fn shows_focus_after_a_click(node: NodeRef<'_>) -> bool {
+    is_text_field(node) || super::paint::is_calendar_day(node)
+}
+
 /// One Tab waiting for JS to mount a logical row; never a queue of keystrokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingTraversal {
@@ -151,9 +158,9 @@ pub(super) struct Focus {
     /// Keyboard modality of the focus target. Modal and menu initial focus inherit it,
     /// so a pointer focus never sets it, a text field's included.
     pub(super) visible: bool,
-    /// The focus target is a text field (`is_text_field`), which shows its focus style
-    /// and ring without `visible`. Cached on focus and declaration changes.
-    pub(super) text_field: bool,
+    /// The focus target shows its focus style and ring without `visible`
+    /// (`shows_focus_after_a_click`). Cached on focus and declaration changes.
+    shown_after_click: bool,
     pub(super) inactive: bool,
     /// Set while `Renderer::window_active` restyles what a change of key status touched, and
     /// `Renderer::restyle_covered` what a sheet did: those styles start no transition
@@ -289,9 +296,9 @@ impl Focus {
     }
 
     /// True only for the focus target of an active window, and only while it is
-    /// keyboard-visible or a text field.
+    /// keyboard-visible, a text field or a day of a calendar.
     pub(super) fn shows_ring_on(&self, id: NodeId) -> bool {
-        self.target == Some(id) && (self.visible || self.text_field) && !self.inactive
+        self.target == Some(id) && (self.visible || self.shown_after_click) && !self.inactive
     }
 }
 
@@ -327,7 +334,7 @@ impl Renderer {
         let focused = self
             .focus
             .target
-            .filter(|_| self.focus.visible || self.focus.text_field);
+            .filter(|_| self.focus.visible || self.focus.shown_after_click);
         if focused.is_none() && self.inactive_styled.is_empty() {
             return;
         }
@@ -504,7 +511,7 @@ impl Renderer {
         if self.focus.target.is_some_and(|id| !self.eligible(tree, id)) {
             self.change_focus(tree, None, false);
         }
-        self.refresh_text_field(tree);
+        self.refresh_shown_after_click(tree);
         self.settle_secure_input(tree);
         // A reveal target that is not the focus target is checked here, because layout
         // needs a live, shown node with derived state.
@@ -528,22 +535,22 @@ impl Renderer {
         self.finish_traversal(tree);
     }
 
-    /// Re-reads `Focus::text_field` after every commit, which may have patched the
-    /// focused input's `editable` or accessibility declaration or re-created it under
-    /// the same identity, and restyles the target when the answer changed. One tree
-    /// read per commit; no change list is scanned.
-    fn refresh_text_field(&mut self, tree: &Tree) {
+    /// Re-reads `Focus::shown_after_click` after every commit, which may have patched the
+    /// focused input's `editable` or accessibility declaration, a calendar's ring, or
+    /// re-created the target under the same identity, and restyles the target when the
+    /// answer changed. At most four nodes are read per commit; no change list is scanned.
+    fn refresh_shown_after_click(&mut self, tree: &Tree) {
         let Some(target) = self.focus.target else {
             return;
         };
         let Some(node) = tree.get(target) else {
             unreachable!("validation cleared a focus target that is not live");
         };
-        let text_field = is_text_field(node);
-        if text_field == self.focus.text_field {
+        let shown = shows_focus_after_a_click(node);
+        if shown == self.focus.shown_after_click {
             return;
         }
-        self.focus.text_field = text_field;
+        self.focus.shown_after_click = shown;
         let mut pending = Pending::default();
         let mut effect = Effect::default();
         self.recompute_cursors(tree);
@@ -668,9 +675,9 @@ impl Renderer {
         let mut effect = Effect::default();
         if previous != target {
             self.focus.selectable_list = target.is_some_and(|id| tree.list_selection(id).is_some());
-            self.focus.text_field = target
+            self.focus.shown_after_click = target
                 .and_then(|id| tree.get(id))
-                .is_some_and(is_text_field);
+                .is_some_and(shows_focus_after_a_click);
             self.focus.traversal = None;
             self.focus.supersede_reveal();
             self.focus.space = None;

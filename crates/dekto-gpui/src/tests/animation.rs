@@ -1542,6 +1542,15 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
                 append(0, 65536),
                 fixtures::view(65537, styled(thumb(off))),
                 append(65536, 65537),
+                // The face, which fills the box that moves and has no motion of its own.
+                fixtures::view(
+                    65538,
+                    styled(Style {
+                        height: Some(Length::Percent(NonNegative::new(100.0)?)),
+                        ..Style::default()
+                    }),
+                ),
+                append(65537, 65538),
             ],
         )?;
         let mut displayed = 2.0;
@@ -1568,6 +1577,7 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
             };
             // Final raster bounds are rounded to device pixels.
             assert!((origin(cx, &view, 65537).0 - displayed).abs() <= 0.51);
+            assert_eq!(origin(cx, &view, 65538), origin(cx, &view, 65537));
         }
         advance(cx, 150);
         next(cx);

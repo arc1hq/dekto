@@ -269,7 +269,7 @@ fields and dialogs, and 47 for field borders (`DARK_FIELD_BORDER`, NSTextField's
 the 40 card); `text-ink.test.tsx` checks these fills and a 3:1 contrast floor in Dark.
 
 Unprobed on screen: Dekto's new Dark Popover, Menu and Sheet beside the AppKit captures;
-the SearchField's lines (243 and 49 expected); NSAlert's glass panel against the 30
+the SearchField's lines (235 and 49 expected; desk-23 read AppKit's at 235 and 41); NSAlert's glass panel against the 30
 dialogs; the 47 border against an `NSTextField` on an `NSBox`; a System Settings flip
 repainting fill and text together.
 
@@ -289,7 +289,7 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
 | SegmentedControl track   | black / white at 20/255, 24 pt tall                    | the same; no track padding                   | 236 / 47                          |
 | Its separator            | 43/255 over the track, 14 pt, 5 pt from top and bottom | `separatorColor`, 25/255, over the track     | 213 / 67                          |
 | Off Switch track         | black / white at 25/255                                | the same                                     | 227–229 / 52                      |
-| Off Switch thumb (Light) | a soft shadow: 221 beside the thumb on a 230 track     | white, a shadow of black at 0.15 (hue-11a)   | 216–218 at the sides              |
+| Off Switch thumb (Light) | a soft shadow: 221 beside the thumb on a 230 track     | white, shadows of 0.095 and 0.075 (hue-12)   | 216–218 at the sides              |
 | On Switch thumb (Light)  | no grey ring; the blue darkens towards the thumb       | the same thumb and shadow                    | no ring                           |
 | Picker value, chevrons   | `labelColor`: black / white at 216/255                 | the same                                     | 36 / 223                          |
 | Picker chevron position  | ink ends 10 pt from the right edge at any width        | the same (desk-6: 23.5 pt before)            | 10 pt                             |
@@ -311,8 +311,8 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
   starts its value 12 to 13 pt in, Dekto 8 and 9) ([picker](picker.md#appearance)).
 - **Kept from Dekto's design:** 14 pt segment labels (AppKit 13 pt), the Picker's 100 pt
   minimum width, its 8 pt value-to-chevron gap and 9 pt value inset, and the accent
-  itself and not AppKit's shade of it for selected fills. The Switch's size and its thumb's
-  shadow are AppKit's since hue-11a ([button](button.md#shapes)).
+  itself and not AppKit's shade of it for selected fills. The Switch's size is AppKit's since
+  hue-11a and its thumb's shadows since hue-12 ([button](button.md#shapes)).
 - **Shared with the disabled looks.** The track and separators are the same enabled and
   disabled, as look-4's probe read them, so the disabled SegmentedControl draws the new
   track too; its segment styles are unchanged. A disabled Picker's face and a

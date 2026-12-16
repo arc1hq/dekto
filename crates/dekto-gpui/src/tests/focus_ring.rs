@@ -6,8 +6,8 @@ use super::support::{TestWindow, bounds, logical};
 use super::{fixtures::*, *};
 use crate::{retained::a11y::AccessibilityAction, selection_colors::SelectionColors};
 use dekto_core::{
-    Corners, Edges, FocusGroup, Layer, Overflow, Overlay, Patch, PropsPatch, SheetLayer,
-    SliderProps, StepperProps, TextInputProps, ViewPatch,
+    Accessibility, AccessibilityRole, Corners, Edges, FocusGroup, Layer, Overflow, Overlay, Patch,
+    PropsPatch, SheetLayer, SliderProps, StepperProps, TextInputProps, ViewPatch,
 };
 use gpui::{Hsla, Pixels};
 
@@ -292,6 +292,117 @@ fn the_ring_goes_round_the_control_its_mark_its_group_or_the_groups_parent() -> 
         assert_eq!(window.focus_target(), Some(id(CONTROL)));
         assert_eq!(ring(&mut window), expected, "{grouped} {declares:?}");
     }
+    Ok(())
+}
+
+/// `nested(true, declares)` whose group has the role of a grid, as `DateCalendar`'s has, or
+/// another.
+fn calendar(role: AccessibilityRole, declares: &[u64]) -> Vec<Op> {
+    let mut ops = nested(true, declares);
+    let group = ops
+        .iter_mut()
+        .find_map(|op| match op {
+            Op::Create {
+                id: node,
+                kind: Kind::View(props),
+            } if *node == id(GROUP) => Some(props),
+            _ => None,
+        })
+        .expect("the group is created");
+    group.accessibility = Some(Box::new(Accessibility {
+        role: Some(role),
+        ..Accessibility::default()
+    }));
+    ops
+}
+
+/// `NSDatePicker`'s calendar is ringed after a click on a day, as a text field is and no
+/// other control (desk-23). Dekto's is a focus group with the role of a grid that is ringed
+/// as a whole.
+#[test]
+fn a_click_on_a_day_rings_the_whole_calendar() -> TestResult {
+    let outer = around(20.0, 20.0, 200.0, 100.0, 2.0);
+    let group = around(20.0, 20.0, 180.0, 80.0, 4.0);
+    for (role, declares, expected) in [
+        (AccessibilityRole::Grid, &[OUTER][..], outer),
+        (AccessibilityRole::Grid, &[GROUP][..], group),
+        // A grid whose cells have the ring themselves, or none at all, is no calendar, nor
+        // is any other group that is ringed as a whole.
+        (AccessibilityRole::Grid, &[CONTROL][..], None),
+        (AccessibilityRole::Grid, &[OUTER, MARK][..], None),
+        (AccessibilityRole::Grid, &[][..], None),
+        (AccessibilityRole::RadioGroup, &[OUTER][..], None),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut window = open(&mut app, calendar(role, declares))?;
+        assert_eq!(ring(&mut window), None);
+        paints_only(&mut window, |window| window.click((100.0, 50.0)));
+        assert_eq!(window.focus_target(), Some(id(CONTROL)));
+        assert_eq!(ring(&mut window), expected, "{role:?} {declares:?}");
+    }
+    Ok(())
+}
+
+/// A grid that an app draws without a ring keeps the rule of every other control: the focus
+/// style of a cell shows after a key and not after a click.
+#[test]
+fn a_click_shows_no_focus_style_in_a_grid_that_is_not_ringed() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut ops = calendar(AccessibilityRole::Grid, &[]);
+    for op in &mut ops {
+        if let Op::Create {
+            id: node,
+            kind: Kind::View(props),
+        } = op
+            && *node == id(CONTROL)
+        {
+            props.focus_style = Overlay::new(Style {
+                background: Some(GREEN.into()),
+                ..Style::default()
+            });
+        }
+    }
+    let mut window = open(&mut app, ops)?;
+    window.click((100.0, 50.0));
+    assert_eq!(window.focus_target(), Some(id(CONTROL)));
+    assert_eq!(window.fill(CONTROL), None);
+    window.key("tab");
+    assert_eq!(window.focus_target(), Some(id(CONTROL)));
+    assert_eq!(window.fill(CONTROL), Some(super::support::hsla(GREEN)));
+    Ok(())
+}
+
+#[test]
+fn the_ring_of_a_clicked_calendar_goes_with_the_key_window_the_focus_and_its_declaration()
+-> TestResult {
+    let mut app = TestAppContext::single();
+    let mut ops = calendar(AccessibilityRole::Grid, &[OUTER]);
+    ops.extend([
+        view(OTHER, ringed(control_box(rounded(40.0, 24.0, 6.0)))),
+        append(PAGE, OTHER),
+    ]);
+    let mut window = open(&mut app, ops)?;
+    let outer = around(20.0, 20.0, 200.0, 100.0, 2.0);
+    window.click((100.0, 50.0));
+    assert_eq!(ring(&mut window), outer);
+    paints_only(&mut window, |window| window.cx.deactivate_window());
+    assert_eq!(ring(&mut window), None);
+    paints_only(&mut window, TestWindow::activate);
+    assert_eq!(ring(&mut window), outer);
+    // A commit that takes the declaration away, or gives it back, is followed at once.
+    for (declared, expected) in [(Patch::Reset, None), (Patch::Set(true), outer)] {
+        paints_only(&mut window, |window| {
+            window
+                .commit(vec![declare(OUTER, declared)])
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+        assert_eq!(ring(&mut window), expected);
+    }
+    // The button beside it takes the focus with a click, and shows nothing.
+    let other = window.bounds(OTHER)?.center();
+    paints_only(&mut window, |window| window.click(other));
+    assert_eq!(window.focus_target(), Some(id(OTHER)));
+    assert_eq!(ring(&mut window), None);
     Ok(())
 }
 

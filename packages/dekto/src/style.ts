@@ -987,8 +987,8 @@ export type StyleProp =
   | "inactiveStyle";
 /**
  * Whether a TextInput in `style`, a `normalizeStyle` result, draws the Mac's text-field
- * frame (HUE-1): it has no box of its own. One of these fields takes the whole frame off at
- * any value, so `borderWidth: 0` leaves a bare input.
+ * frame (HUE-1), and a ProgressBar its track's edge: it has no box of its own. One of these
+ * fields takes the whole frame off at any value, so `borderWidth: 0` leaves a bare input.
  */
 export function framed(style: Style): boolean {
   return !(

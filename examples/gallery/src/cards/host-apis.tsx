@@ -32,7 +32,7 @@ export function HostApisSection(): ReactNode {
             width: 18,
             height: 18,
             borderRadius: 3,
-            backgroundColor: scheme === "dark" ? "#212529" : "#dee2e6",
+            backgroundColor: scheme === "dark" ? "#495057" : "#dee2e6",
           }}
         />
         <Text style={styles.caption}>

@@ -11,8 +11,8 @@
 //! to the box's width; the track is 6 points thick (clamped to the box's height), centred
 //! vertically and as wide as the box. The thumb's centre travels the width less one thumb,
 //! so the thumb never leaves the box. The fill runs from the box's left edge to the thumb's
-//! centre: at the minimum it lies whole under the thumb. The thumb has no line; a shadow of
-//! its own (`thumb_shadow`) is its edge.
+//! centre: at the minimum it lies whole under the thumb. The thumb has no line; two shadows of
+//! its own (`thumb_shadows`) are its edge.
 //!
 //! Focus ring: while a slider that is not disabled is the keyboard-visible focus target of an
 //! active window (`paint::focus_ring::ring_target`: Tab, or a key on a pointer-focused node,
@@ -54,13 +54,29 @@ const TRACK_THICKNESS: f32 = 6.0;
 /// `NSSlider`'s four sizes.
 const THUMB_EXTRA_WIDTH: f32 = 4.0;
 
-/// The thumb's shadow, black, the same in both appearances and in every state: its blur,
-/// how far down it lies and its alpha. Starting values, to be corrected beside `AppKit` on a
-/// screen, where `NSSlider`'s fits 3, 1.25 and 0.14 in Light. The Switch's thumb declares
-/// the same numbers (`THUMB_SHADOW` in `controls.ts`).
-const THUMB_SHADOW_BLUR: f32 = 3.0;
-const THUMB_SHADOW_DROP: f32 = 1.0;
-const THUMB_SHADOW_ALPHA: f32 = 0.15;
+/// One of the thumb's shadows, black: its alpha, how far down it lies and its blur.
+struct ThumbShadow {
+    alpha: f32,
+    drop: f32,
+    blur: f32,
+}
+
+/// The thumb's shadows in draw order, the same in both appearances and in every state: a wide
+/// one under a tight one, fitted to `NSSlider` and `NSSwitch` on a screen (desk-23), which no
+/// single shadow met. The Switch's thumb declares the same (`thumb` and `thumbFace` in
+/// `controls.ts`); `thumb-shadows.txt` beside the tests holds the two together.
+const THUMB_SHADOWS: [ThumbShadow; 2] = [
+    ThumbShadow {
+        alpha: 0.095,
+        drop: 2.5,
+        blur: 10.0,
+    },
+    ThumbShadow {
+        alpha: 0.075,
+        drop: 1.0,
+        blur: 1.75,
+    },
+];
 
 /// `NSSlider`'s ink, black in Light and white in Dark, at `alpha`.
 const fn ink(alpha: u8) -> dekto_core::ColorValue {
@@ -320,15 +336,15 @@ pub(super) fn capsule(bounds: Bounds<Pixels>) -> Corners<Pixels> {
     Corners::all(bounds.size.width.min(bounds.size.height) / 2.0)
 }
 
-/// The shadow under a thumb drawn with the accumulated `opacity`.
-pub(super) fn thumb_shadow(opacity: f32) -> BoxShadow {
-    BoxShadow {
-        color: gpui::black().opacity(THUMB_SHADOW_ALPHA * opacity),
-        offset: gpui::point(Pixels::ZERO, px(THUMB_SHADOW_DROP)),
-        blur_radius: px(THUMB_SHADOW_BLUR),
+/// The shadows under a thumb drawn with the accumulated `opacity`, in draw order.
+pub(super) fn thumb_shadows(opacity: f32) -> [BoxShadow; 2] {
+    THUMB_SHADOWS.map(|shadow| BoxShadow {
+        color: gpui::black().opacity(shadow.alpha * opacity),
+        offset: gpui::point(Pixels::ZERO, px(shadow.drop)),
+        blur_radius: px(shadow.blur),
         spread_radius: Pixels::ZERO,
         inset: false,
-    }
+    })
 }
 
 /// A solid capsule; colours are premultiplied by the accumulated `opacity`.

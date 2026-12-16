@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { created, currentStyles, drawnIn } from "./batch-styles.test-helper.js";
+import {
+  childrenOf,
+  created,
+  currentStyles,
+  drawnIn,
+} from "./batch-styles.test-helper.js";
 import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import type { Batch } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
@@ -85,20 +90,6 @@ function realm(scheme: Scheme) {
   };
 }
 
-/** Each node's children after `batches`, in order. */
-function childrenOf(batches: (Batch | undefined)[]): Map<number, number[]> {
-  const children = new Map<number, number[]>();
-  for (const batch of batches)
-    for (const op of batch?.ops ?? []) {
-      if (op.op !== "append" && op.op !== "insert") continue;
-      const list = children.get(op.parent) ?? [];
-      const at = op.op === "insert" ? list.indexOf(op.before) : list.length;
-      list.splice(at, 0, op.child);
-      children.set(op.parent, list);
-    }
-  return children;
-}
-
 /**
  * The colours a window in `scheme` draws the panel's controls in after `sent`. One that is
  * not `key` lays each node's `inactive_style` over its style, as native does, and is for a
@@ -144,9 +135,11 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     return {
       ring: ring(track),
       track: style(track)?.background,
-      thumb: style(child(track))?.background,
-      edge: style(child(track))?.border_width,
-      shadow: style(child(track))?.shadow?.color,
+      thumb: style(child(child(track)))?.background,
+      edge: style(child(child(track)))?.border_width,
+      shadows: [child(track), child(child(track))].map(
+        (node) => style(node)?.shadow?.color,
+      ),
     };
   };
   const radio = (row: number) => {
@@ -165,7 +158,7 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     switches: [switch0, switch1].map(toggle),
     progress: {
       track: style(progress ?? -1)?.background,
-      fill: style(child(progress))?.background,
+      fill: style(child(tree.get(progress ?? -1)?.at(-1)))?.background,
     },
     radios: (tree.get(radios ?? -1) ?? []).map(radio),
   };
@@ -173,8 +166,11 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
 
 const ACCENT = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
-// The Switch thumb's soft shadow, the same in every state and appearance.
-const SHADOW = [0, 0, 0, 38];
+// The Switch thumb's two shadows, the same in every state and appearance.
+const SHADOWS = [
+  [0, 0, 0, 24],
+  [0, 0, 0, 19],
+];
 
 // No face or thumb has a line around it (hue-11's offscreen probe).
 const NO_LINE = { edge: undefined };
@@ -188,7 +184,7 @@ const toggled = (track: unknown, thumb: unknown = WHITE) => ({
   ring: true,
   track,
   thumb,
-  shadow: SHADOW,
+  shadows: SHADOWS,
   ...NO_LINE,
 });
 const disc = (face: unknown, dot: unknown, dotOpacity: number) => ({
@@ -211,7 +207,7 @@ const enabledLook = (off: number[], bar: number[]) => ({
   progress: { track: bar, fill: ACCENT },
   radios: [disc(ACCENT, WHITE, 1), disc(off, WHITE, 0)],
 });
-const LIGHT_LOOK = enabledLook([0, 0, 0, 25], [217, 220, 225, 255]);
+const LIGHT_LOOK = enabledLook([0, 0, 0, 25], [0, 0, 0, 15]);
 // The NSProgressIndicator track is white at 20/255.
 const DARK_LOOK = enabledLook([255, 255, 255, 25], [255, 255, 255, 20]);
 
@@ -510,6 +506,33 @@ test("the toggles have AppKit's sizes, with no line around any face", () => {
     [0, 0, 0, 0],
     [0, 0, 0, 18],
   ]);
+});
+
+// hue-12's offscreen probe of NSButton's checkbox, as desk-23 read it on a screen: the check
+// mark's ink is 10 x 9.5 from (3, 3.5) of the 16 pt box, which at 13.5 pt bold the glyph's is
+// at 2x, and a mixed one's dash is 7 x 2 with round ends.
+test("a Checkbox's marks have the sizes of AppKit's", () => {
+  const runtime = realm("light");
+  runtime.panel();
+  const styles = currentStyles(runtime.batches);
+  const tree = childrenOf(runtime.batches);
+  const child = (id: number | undefined) => tree.get(id ?? -1)?.[0];
+  const rows = tree.get(child(0) ?? -1) ?? [];
+  const [check, dash] = rows
+    .slice(1, 3)
+    .map((row) => styles.get(child(child(row)) ?? -1));
+  expect(check).toEqual({
+    color: WHITE,
+    font_size: 13.5,
+    font_weight: "bold",
+    line_height: 14,
+  });
+  expect(dash).toEqual({
+    width: { points: 7 },
+    height: { points: 2 },
+    border_radius: 1,
+    background: WHITE,
+  });
 });
 
 test("a toggle with no label has no label View", () => {
@@ -935,6 +958,9 @@ test("disabling and enabling a Switch sends nothing for its thumb", () => {
   for (const batch of runtime.batches.slice(1)) {
     const patched = batch.ops.map((op) => (op.op === "patch" ? op.id : op.op));
     expect(patched).toEqual(expect.arrayContaining(tracks));
-    for (const thumb of thumbs) expect(patched).not.toContain(thumb);
+    for (const thumb of thumbs) {
+      expect(patched).not.toContain(thumb);
+      expect(patched).not.toContain(tree.get(thumb)?.[0] ?? -1);
+    }
   }
 });

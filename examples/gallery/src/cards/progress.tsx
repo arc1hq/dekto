@@ -12,8 +12,8 @@ export function ProgressSection(): ReactNode {
   return (
     <Card number={20} title="ProgressBar" accent={accents.controls}>
       <Text style={styles.caption}>
-        Two Views: the track is one progressbar semantic with a numeric value
-        from 0 to 1; the hidden fill snaps to the new width.
+        The track is one progressbar semantic with a numeric value from 0 to 1;
+        the hidden fill snaps to the new width.
       </Text>
       <ProgressBar value={value} accessibilityLabel="Download progress" />
       <ProgressBar

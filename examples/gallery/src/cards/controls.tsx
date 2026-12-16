@@ -10,8 +10,8 @@ export function ControlsSection(): ReactNode {
   return (
     <Card number={14} title="Checkbox and Switch" accent={accents.controls}>
       <Text style={styles.caption}>
-        Built from Pressable and Views; the state is app state. Space or Enter
-        toggles a focused control.
+        The state is app state. Space or Enter toggles a focused Checkbox or
+        Switch; the arrow keys move a focused Slider.
       </Text>
       <Checkbox value={remember} onValueChange={setRemember}>
         <Text style={{ fontSize: 13 }}>Remember me (starts mixed)</Text>

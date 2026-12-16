@@ -14,7 +14,7 @@ use crate::retained::{
     nodes::{Decoration, Nodes, Slot, native_leaf},
     props,
 };
-use dekto_core::{Kind, NodeId, NodeKind, NodeRef, Tree};
+use dekto_core::{AccessibilityRole, Kind, NodeId, NodeKind, NodeRef, Tree};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, px, quad};
 
 /// Where a ring lies against the box it surrounds, in logical points.
@@ -148,20 +148,42 @@ pub(super) fn ring_box(nodes: &Nodes, tree: &Tree, target: NodeId) -> Option<(Sl
     if native_leaf(node).is_some() {
         return None;
     }
-    let group = || {
-        node.parent()
-            .filter(|parent| props(*parent).is_some_and(|props| props.focus_group.is_some()))
-    };
+    let ringed = own_place(node).or_else(|| whole_place(focus_group(node)?))?;
+    Some((nodes.slot(ringed.id())?, Ring::CONTROL))
+}
+
+/// Whether `node` is a day of a calendar: a member of a focus group with the role of a grid
+/// that is ringed as a whole. `DateCalendar` is one, which is ringed after a click too
+/// (`Focus::shown_after_click`). At most four nodes are read.
+pub(in crate::retained) fn is_calendar_day(node: NodeRef<'_>) -> bool {
+    focus_group(node).is_some_and(|group| {
+        props(group)
+            .and_then(|props| props.accessibility.as_deref())
+            .is_some_and(|declared| declared.role == Some(AccessibilityRole::Grid))
+            && whole_place(group).is_some()
+            && own_place(node).is_none()
+    })
+}
+
+/// The focus group that `node` is a member of.
+fn focus_group(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    node.parent()
+        .filter(|parent| props(*parent).is_some_and(|props| props.focus_group.is_some()))
+}
+
+/// Where `node` declares a ring of its own: on itself or on its mark.
+fn own_place(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
     let mark = || {
         node.children()
             .next()
             .filter(|child| props(*child).is_some_and(|props| !props.focusable.takes_focus()))
     };
-    let ringed = declaring(node)
-        .or_else(|| declaring(mark()?))
-        .or_else(|| declaring(group()?))
-        .or_else(|| declaring(group()?.parent()?))?;
-    Some((nodes.slot(ringed.id())?, Ring::CONTROL))
+    declaring(node).or_else(|| declaring(mark()?))
+}
+
+/// Where `group` declares one ring for all its members: on itself or on its parent.
+fn whole_place(group: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    declaring(group).or_else(|| declaring(group.parent()?))
 }
 
 /// `node`, if it declares `focus_ring`.

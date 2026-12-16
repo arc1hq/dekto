@@ -148,3 +148,19 @@ export function withRole(
     (node) => node.props.accessibility?.role === role,
   );
 }
+
+/** Each node's children after `batches`, in order. */
+export function childrenOf(
+  batches: (Batch | undefined)[],
+): Map<number, number[]> {
+  const children = new Map<number, number[]>();
+  for (const batch of batches)
+    for (const op of batch?.ops ?? []) {
+      if (op.op !== "append" && op.op !== "insert") continue;
+      const list = children.get(op.parent) ?? [];
+      const at = op.op === "insert" ? list.indexOf(op.before) : list.length;
+      list.splice(at, 0, op.child);
+      children.set(op.parent, list);
+    }
+  return children;
+}
