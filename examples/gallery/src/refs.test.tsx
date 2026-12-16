@@ -166,11 +166,10 @@ test("the transcript sticks to its end, and Jump to latest shows only away from 
   });
   expect(app.button("Jump to latest")).toBeUndefined();
   app.atEnd(false);
-  expect(app.button("Jump to latest")).toBeDefined();
+  const button = app.button("Jump to latest");
+  expect(button).toBeDefined();
   // It floats over the lines, so its face lets none through.
-  const jump = creates(app.realm).find(
-    ({ id }) => id === app.button("Jump to latest"),
-  );
+  const jump = creates(app.realm).find(({ id }) => id === button);
   expect(jump?.kind.view?.style?.background).toBe("accent");
   // Not even while the window is not key, when that face turns translucent.
   const placed = app.realm.batches
