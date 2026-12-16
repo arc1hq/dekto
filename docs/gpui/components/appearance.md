@@ -123,10 +123,11 @@ scrolling and hover read the result.
   `appearance::effective` and chooses a pair's member, and the seventeen named colours. It
   is kept apart from `SelectionColors`, which every paint copies.
 - **Names** are read by the palette's reader, in the same
-  `performAsCurrentDrawingAppearance`. Pressed is `NSColor.colorWithSystemEffect(.pressed)`.
-  A name with no finite value keeps a measured one (`system_colors::measured`): look-d's
-  offscreen probe on macOS 27.2, or this crate's older number where there was one, so that
-  it draws the same as Dekto's own use of that colour. `fill` is asked only from macOS 14.
+  `performAsCurrentDrawingAppearance`. The two pressed names are made from the accent and the
+  red the window reads (`system_colors::held`). A name with no finite value keeps a measured
+  one (`system_colors::measured`): look-d's offscreen probe on macOS 27.2, or this crate's
+  older number where there was one, so that it draws the same as Dekto's own use of that
+  colour. `fill` is asked only from macOS 14.
 - **A change** of any of them, so also of the accent or of Increase Contrast, runs
   `Renderer::recolor` (`retained/recolor.rs`) in place of the text pass above. It visits every live node once, hidden and detached ones too, decorates it again
   and re-reads its text. No list of nodes that hold a pair or a name is kept, so a commit pays

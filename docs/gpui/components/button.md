@@ -34,6 +34,14 @@ declarations, replacement callbacks included, emit no batch.
 - **Size.** 24 pt high, as NSButton is: a 16 pt line of 13 pt text, 2 pt of padding and a
   reserved transparent 2 pt border on each side of it. The border becomes the focus ring
   without moving content. The sides are 12 pt, border included, and the radius is 6.
+- **Held fills** (hue-5c's offscreen probe, macOS 27.2). A held `NSButton` filled with the accent
+  or with a red `bezelColor` is that colour under 10% of black in Light and of white in Dark:
+  blue (0,122,255) becomes (0,111,230) and (25,136,255), red (255,56,60) and (255,66,69) become
+  (230,51,54) and (255,85,87). The probe drew the default button of a window that says it is key,
+  once with each accent of System Settings (`-AppleAccentColor -1` to `6`, and graphite), into a
+  2x sRGB bitmap over black and over white, and solved the pixels. The rule gives every one of
+  them within two levels, and desk-21's four on-screen readings. `accentPressed` and
+  `destructivePressed` are therefore made natively from the accent and the red of the window.
 - **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
   rest and 43/255 while held, and the height. NSButton has no look for the pointer, and its
   default button turns grey in a window that is not key; both are from memory and not yet

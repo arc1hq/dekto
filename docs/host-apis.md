@@ -210,16 +210,17 @@ itself: no component renders, and it works while JS is busy. The change is immed
 | `"textBackground"`     | `textBackgroundColor`               | Behind text that can be edited              |
 | `"fill"`               | `secondarySystemFillColor`          | The translucent grey face of a push button  |
 | `"accent"`             | `controlAccentColor`                | The accent colour chosen in System Settings |
-| `"accentPressed"`      | `controlAccentColor`, pressed       | The accent under a held mouse button        |
+| `"accentPressed"`      | `controlAccentColor`, held          | An accent face under a held mouse button    |
 | `"selection"`          | `selectedContentBackgroundColor`    | Behind a selected row                       |
 | `"selectedLabel"`      | `alternateSelectedControlTextColor` | Text on `"accent"` or `"selection"`         |
 | `"destructive"`        | `systemRedColor`                    | What deletes something                      |
-| `"destructivePressed"` | `systemRedColor`, pressed           | The same under a held mouse button          |
+| `"destructivePressed"` | `systemRedColor`, held              | The same for a red face                     |
 | `"focusRing"`          | `keyboardFocusIndicatorColor`       | The ring around what takes keys             |
 
 They also follow the accent colour and Increase Contrast, which native reads again when the
-window becomes active. "Pressed" is the colour AppKit gives a control held down. Some names
-are translucent, such as `"secondaryLabel"`, `"separator"` and `"fill"`, so they take on what is
+window becomes active. "Held" is how a Mac button's face looks while it is held: the colour under
+10% of black in Light and of white in Dark, whatever the accent is. Some names are translucent,
+such as `"secondaryLabel"`, `"separator"` and `"fill"`, so they take on what is
 behind them. A name is spelled exactly so; any other word throws at commit:
 `Text style.color: invalid value secondarylabel`. `"fill"` is macOS's own from macOS 14 and a
 measured grey before it.

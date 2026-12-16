@@ -262,7 +262,7 @@ fn the_system_insertion_point_replaces_the_measured_one_and_a_failed_read_keeps_
 }
 
 /// What `AppKit` itself answers, with no window and so no display: a name is the very
-/// colour native draws itself where it has one, and the pressed effect changes a colour.
+/// colour native draws itself where it has one, and the pressed ones differ from those at rest.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_names_read_appkit() {
@@ -342,7 +342,10 @@ fn each_name_is_the_appkit_colour_it_stands_for() {
         (SystemColor::Destructive, "systemRedColor"),
         (SystemColor::FocusRing, "keyboardFocusIndicatorColor"),
     ];
-    // The two pressed colours are made, not listed, and `the_names_read_appkit` has them.
+    // `AppKit` has no name for the two pressed colours, which are made from those at rest.
+    for pressed in [SystemColor::AccentPressed, SystemColor::DestructivePressed] {
+        assert!(crate::system_colors::native::color(pressed).is_none());
+    }
     assert_eq!(catalogue.len() + 2, SystemColor::SPELLINGS.len());
     for (name, expected) in catalogue {
         let color = crate::system_colors::native::color(name).expect("macOS 14 or newer");

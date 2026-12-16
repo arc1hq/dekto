@@ -13,7 +13,9 @@ use gpui::WindowAppearance;
 use std::cell::Cell;
 
 /// Each name with what look-d's probe read for it in Light and in Dark, or what Dekto
-/// itself draws in that colour where it has an older number.
+/// itself draws in that colour where it has an older number. The two pressed ones are
+/// made from the colour at rest, and hue-5c's probe of a held `NSButton` is within two levels
+/// of them.
 const MEASURED: [(SystemColor, [u8; 4], [u8; 4]); 17] = [
     (SystemColor::Label, [0, 0, 0, 216], [255, 255, 255, 216]),
     (
@@ -52,8 +54,8 @@ const MEASURED: [(SystemColor, [u8; 4], [u8; 4]); 17] = [
     (SystemColor::Accent, [0, 122, 255, 255], [0, 122, 255, 255]),
     (
         SystemColor::AccentPressed,
-        [0, 92, 215, 255],
-        [46, 168, 255, 255],
+        [0, 110, 230, 255],
+        [26, 135, 255, 255],
     ),
     (
         SystemColor::Selection,
@@ -72,8 +74,8 @@ const MEASURED: [(SystemColor, [u8; 4], [u8; 4]); 17] = [
     ),
     (
         SystemColor::DestructivePressed,
-        [215, 32, 35, 255],
-        [255, 112, 115, 255],
+        [230, 50, 54, 255],
+        [255, 85, 88, 255],
     ),
     (
         SystemColor::FocusRing,
@@ -133,7 +135,7 @@ fn every_name_draws_its_own_colour_in_each_appearance() -> TestResult {
 }
 
 /// What the system reads reaches the name it was read for, and one that fails to convert
-/// keeps its measured value alone.
+/// keeps its measured value alone. The two pressed colours have no reading of their own.
 #[test]
 fn each_name_takes_its_own_reading_and_a_failed_one_its_measured_value() {
     let reading = |name: SystemColor| {
@@ -145,16 +147,69 @@ fn each_name_takes_its_own_reading_and_a_failed_one_its_measured_value() {
     };
     for scheme in [ColorScheme::Light, ColorScheme::Dark] {
         let measured = SystemColors::measured(scheme);
-        for (failed, ..) in MEASURED {
+        let readable = || {
+            MEASURED.into_iter().map(|(name, ..)| name).filter(|name| {
+                !matches!(
+                    name,
+                    SystemColor::AccentPressed | SystemColor::DestructivePressed
+                )
+            })
+        };
+        for failed in readable() {
             let colors = SystemColors::of(scheme, |name| (name != failed).then(|| reading(name)));
             assert_eq!(colors.scheme(), scheme);
-            for (name, ..) in MEASURED {
+            for name in readable() {
                 let expected = if name == failed {
                     measured.get(name)
                 } else {
                     reading(name)
                 };
                 assert_eq!(colors.get(name), expected, "{name:?} without {failed:?}");
+            }
+        }
+    }
+}
+
+/// A held button's face follows the accent and the red that the window reads: hue-5c's probe
+/// drew an `NSButton` at rest and held under each accent System Settings offers, and with a
+/// red bezel. Its bitmap reads up to one level high at rest too, so two are allowed.
+#[test]
+fn a_held_face_is_the_colour_at_rest_under_a_tenth_of_black_or_white() {
+    const LIGHT: [([u8; 3], [u8; 3]); 9] = [
+        ([0, 122, 255], [0, 111, 230]),
+        ([224, 56, 62], [202, 51, 57]),
+        ([247, 130, 27], [223, 118, 24]),
+        ([255, 199, 38], [230, 179, 34]),
+        ([98, 186, 70], [89, 169, 63]),
+        ([149, 61, 150], [134, 55, 136]),
+        ([247, 79, 158], [223, 71, 143]),
+        ([152, 152, 152], [137, 137, 137]),
+        ([255, 56, 60], [230, 51, 54]),
+    ];
+    const DARK: [([u8; 3], [u8; 3]); 9] = [
+        ([0, 122, 255], [25, 136, 255]),
+        ([255, 82, 87], [255, 100, 103]),
+        ([247, 130, 27], [248, 143, 49]),
+        ([255, 198, 0], [255, 204, 25]),
+        ([98, 186, 70], [114, 194, 88]),
+        ([165, 80, 167], [174, 97, 176]),
+        ([247, 79, 158], [248, 96, 168]),
+        ([140, 140, 140], [151, 151, 151]),
+        ([255, 66, 69], [255, 85, 87]),
+    ];
+    for (scheme, rows) in [(ColorScheme::Light, LIGHT), (ColorScheme::Dark, DARK)] {
+        for ([r, g, b], drawn) in rows {
+            let rest = hsla([r, g, b, 255].into());
+            let colors = SystemColors::of(scheme, |_| Some(rest));
+            for pressed in [SystemColor::AccentPressed, SystemColor::DestructivePressed] {
+                let held = super::support::rgba8(colors.get(pressed));
+                for (made, read) in [held.r, held.g, held.b].into_iter().zip(drawn) {
+                    assert!(
+                        made.abs_diff(read) <= 2,
+                        "{scheme:?} {rest:?}: {held:?}, not {drawn:?}"
+                    );
+                }
+                assert_eq!(held.a, 255);
             }
         }
     }

@@ -956,9 +956,10 @@ is `undefined`, as an update resets it.
 ### Colour names
 
 The names a ColorValue takes (v69, [HUE-1](decisions/HUE-1.md)), each with the `NSColor` it
-stands for. "Pressed" is that colour with `NSColorSystemEffectPressed`. JS spells them in
-camelCase. Native reads all of them with the window's selection colours, outside render,
-layout and paint, and again when the appearance changes and when the window becomes active.
+stands for. "Held" is that colour under 10% of black in Light and of white in Dark, the face of
+a held `NSButton`, which no `NSColor` names. JS spells them in camelCase. Native reads all of
+them with the window's selection colours, outside render, layout and paint, and again when the
+appearance changes and when the window becomes active.
 
 | System colour         | `NSColor`                           | For                                         |
 | --------------------- | ----------------------------------- | ------------------------------------------- |
@@ -973,11 +974,11 @@ layout and paint, and again when the appearance changes and when the window beco
 | `text_background`     | `textBackgroundColor`               | Behind text that can be edited              |
 | `fill`                | `secondarySystemFillColor`          | The translucent grey face of a push button  |
 | `accent`              | `controlAccentColor`                | The accent colour chosen in System Settings |
-| `accent_pressed`      | `controlAccentColor`, pressed       | The accent under a held mouse button        |
+| `accent_pressed`      | `controlAccentColor`, held          | The accent under a held mouse button        |
 | `selection`           | `selectedContentBackgroundColor`    | Behind a selected row                       |
 | `selected_label`      | `alternateSelectedControlTextColor` | Text on `accent` or `selection`             |
 | `destructive`         | `systemRedColor`                    | What deletes something                      |
-| `destructive_pressed` | `systemRedColor`, pressed           | The same under a held mouse button          |
+| `destructive_pressed` | `systemRedColor`, held              | The same under a held mouse button          |
 | `focus_ring`          | `keyboardFocusIndicatorColor`       | The ring around what takes keys             |
 
 `fill` needs macOS 14. On an older macOS, off macOS and where AppKit gives no finite value, a

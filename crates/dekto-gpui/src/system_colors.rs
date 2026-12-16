@@ -33,9 +33,11 @@ pub(crate) struct SystemColors {
 
 impl SystemColors {
     /// The colours of a window whose appearance is `scheme`, each as `system` reads it. A
-    /// colour it has none for keeps its measured value alone.
+    /// colour it has none for keeps its measured value alone. The two pressed ones are not
+    /// read: they are [`held`] over the accent and the red of the same window.
     pub(crate) fn of(scheme: ColorScheme, system: impl Fn(SystemColor) -> Option<Hsla>) -> Self {
         let color = |name| system(name).unwrap_or_else(|| measured(name, scheme));
+        let (accent, destructive) = (color(SystemColor::Accent), color(SystemColor::Destructive));
         Self {
             scheme,
             label: color(SystemColor::Label),
@@ -48,12 +50,12 @@ impl SystemColors {
             control_background: color(SystemColor::ControlBackground),
             text_background: color(SystemColor::TextBackground),
             fill: color(SystemColor::Fill),
-            accent: color(SystemColor::Accent),
-            accent_pressed: color(SystemColor::AccentPressed),
+            accent,
+            accent_pressed: held(accent, scheme),
             selection: color(SystemColor::Selection),
             selected_label: color(SystemColor::SelectedLabel),
-            destructive: color(SystemColor::Destructive),
-            destructive_pressed: color(SystemColor::DestructivePressed),
+            destructive,
+            destructive_pressed: held(destructive, scheme),
             focus_ring: color(SystemColor::FocusRing),
         }
     }
@@ -93,6 +95,18 @@ impl SystemColors {
     }
 }
 
+/// The face of a held button whose face at rest is `fill`: under 10% of black in Light and
+/// of white in Dark. hue-5c's offscreen probe of `NSButton` (macOS 27.2) reads that for each
+/// of the eight accents and for a red bezel, within two levels, and desk-21 read the same on
+/// screen. `AppKit` names no such colour: `colorWithSystemEffect(.pressed)` moves twice as
+/// far, and a held title with a tint of its own is what draws it.
+fn held(fill: Hsla, scheme: ColorScheme) -> Hsla {
+    fill.blend(match scheme {
+        ColorScheme::Light => gpui::black().opacity(0.1),
+        ColorScheme::Dark => gpui::white().opacity(0.1),
+    })
+}
+
 /// `name` as look-d's offscreen probe read it under `aqua` and `darkAqua` with the default
 /// accent, macOS 27.2. Where an older probe of this crate or of `appkit-palette.ts` had the
 /// number already, that one stands, so a name draws the same as what Dekto draws in that
@@ -114,12 +128,13 @@ fn measured(name: SystemColor, scheme: ColorScheme) -> Hsla {
         | SystemColor::TextBackground => background,
         SystemColor::Fill => probed(0x0000_0014, 0xffff_ff14),
         SystemColor::Accent => probed(0x007a_ffff, 0x007a_ffff),
-        SystemColor::AccentPressed => probed(0x005c_d7ff, 0x2ea8_ffff),
         SystemColor::Selection => probed(0x0064_e1ff, 0x0059_d1ff),
         SystemColor::SelectedLabel => probed(0xffff_ffff, 0xffff_ffff),
         SystemColor::Destructive => probed(0xff38_3cff, 0xff42_45ff),
-        SystemColor::DestructivePressed => probed(0xd720_23ff, 0xff70_73ff),
         SystemColor::FocusRing => (ring, ring),
+        SystemColor::AccentPressed | SystemColor::DestructivePressed => {
+            unreachable!("`of` makes the two pressed colours from those at rest")
+        }
     };
     match scheme {
         ColorScheme::Light => light,
@@ -131,10 +146,11 @@ fn measured(name: SystemColor, scheme: ColorScheme) -> Hsla {
 pub(crate) mod native {
     use dekto_core::SystemColor;
     use objc2::rc::Retained;
-    use objc2_app_kit::{NSColor, NSColorSystemEffect};
+    use objc2_app_kit::NSColor;
 
     /// The dynamic colour that `name` stands for, which resolves for the appearance that is
-    /// current when it is converted. `None` on a macOS that does not have it.
+    /// current when it is converted. `None` on a macOS that does not have it, and for the
+    /// two pressed colours, which `AppKit` draws and does not name.
     pub(crate) fn color(name: SystemColor) -> Option<Retained<NSColor>> {
         Some(match name {
             SystemColor::Label => NSColor::labelColor(),
@@ -151,16 +167,11 @@ pub(crate) mod native {
                 return objc2::available!(macos = 14.0).then(NSColor::secondarySystemFillColor);
             }
             SystemColor::Accent => NSColor::controlAccentColor(),
-            SystemColor::AccentPressed => {
-                NSColor::controlAccentColor().colorWithSystemEffect(NSColorSystemEffect::Pressed)
-            }
             SystemColor::Selection => NSColor::selectedContentBackgroundColor(),
             SystemColor::SelectedLabel => NSColor::alternateSelectedControlTextColor(),
             SystemColor::Destructive => NSColor::systemRedColor(),
-            SystemColor::DestructivePressed => {
-                NSColor::systemRedColor().colorWithSystemEffect(NSColorSystemEffect::Pressed)
-            }
             SystemColor::FocusRing => NSColor::keyboardFocusIndicatorColor(),
+            SystemColor::AccentPressed | SystemColor::DestructivePressed => return None,
         })
     }
 }

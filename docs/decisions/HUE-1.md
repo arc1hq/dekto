@@ -46,10 +46,14 @@ record is what was settled before they were built. A unit that learns otherwise 
   change of appearance, accent or contrast is one pass over the live nodes. It runs no JS, lays
   nothing out, and snaps: a colour transition in flight whose target moves is dropped, and
   opacity, margins and other colours run on.
-- There are seventeen names, each one `NSColor`. They are read with the window's selection
-  colours, at the same moments: before the first frame, at a change of appearance and when
-  the window becomes active, since the accent and Increase Contrast change in System Settings.
-  Pressed is `colorWithSystemEffect`, so no shade of the accent is computed.
+- There are seventeen names, each one `NSColor` or made from one. They are read with the
+  window's selection colours, at the same moments: before the first frame, at a change of
+  appearance and when the window becomes active, since the accent and Increase Contrast change
+  in System Settings.
+  Two of them are not read but made: `"accentPressed"` and `"destructivePressed"` are the accent
+  and the red under 10% of black in Light and of white in Dark, which is how AppKit draws the
+  face of a held button under each of its accents (hue-5c's probe, and desk-21 on a screen).
+  `colorWithSystemEffect(.pressed)`, which they were at first, moves twice as far.
 - dekto-core keeps `Color` and adds `ColorValue` for the four style fields that take one.
   Since hue-8b a slider's three colours, a split's divider and a chevron's two take one too, and
   with them `Slider`'s tints, `SplitView`'s `dividerColor`, `ActivityIndicator`'s `color` and a
