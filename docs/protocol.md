@@ -1454,7 +1454,11 @@ again. One with the same revision, focus pin and drag pin is posted only after b
 scroll offset and the reservoir's leading edge have moved at least one viewport
 since the last post, so a fling posts at most once per viewport of travel and a
 stalled JS thread receives only the newest. A request with a new rows revision,
-focus pin or drag pin skips this travel rule. Showing the list again, a viewport change of
+focus pin or drag pin skips this travel rule. So does one whose last range has shrunk by
+at least a viewport since it was posted, because its rows were measured shorter than
+estimated: they use up the reservoir without any travel. The range of a list that measures
+its rows begins with the rows of no extent right before it, as far as a request has room
+for them. Showing the list again, a viewport change of
 more than half, a config patch and the start of a pending Tab traversal clear
 this history. JS
 answers with `list_rows` or not at all, and native never waits for a reply: a

@@ -127,6 +127,12 @@ because it adds up rows that are only estimated or not mounted:
   end: rows estimated too short make every place look like it, and so does the old size of a
   list whose measured row the same commit resizes. The latter holds for lists of fixed rows
   as well. A settling `scrollToEnd` keeps the end without the prop.
+- A list that stopped short of its end, after a request or a movement towards the end, is
+  judged once more when its rows have settled (`Renderer::judge_landed`): nothing waits for a
+  measurement, and JS has mounted every row from the viewport to the far edge of the layout
+  window. If it shows its end then, it follows it. A movement towards the start in between
+  frees it for good. A list that gets the prop while its row is away is judged by the first
+  layout that places it, and again likewise.
 - JS mounts the last rows first (`initialWindow`), and while its window reaches the last row it
   takes in rows that are added there, in the commit that adds them (`mapFilledWindow`).
 
@@ -180,12 +186,11 @@ A commit tests each changed node once for the two props. While any View declares
   leaves the View where it is, unless it declares `stick_to_end` and the jump was to the end.
 - A layout never makes a View follow. If content shrinks until a View that does not follow is
   at its end, it still does not, and a wheel that pushes on at the end moves nothing and
-  changes nothing. Scrolling up and down again, or `scrollToEnd()`, makes it follow.
+  changes nothing. Scrolling up and down again, or `scrollToEnd()`, makes it follow. A list
+  whose rows are still being measured is the exception: where it landed is judged by its
+  measured rows.
 - A View that does not follow has no scroll anchoring: content added above what it shows moves
   that down. A list anchors its rows.
-- A focus reveal of a list row goes by the extent the list knows then. If the last row has not
-  been measured and its estimate is taller than the viewport, the reveal shows its start, so
-  the list does not follow, even if the row then turns out to be short and leaves it at its end.
 - A viewport with more than 512 rows in view (`MAX_ADMITTED_ROWS`) shows the last 512 of them
   while it keeps its end.
 - A waiting request costs a lookup and its ancestor walk in every frame that something else

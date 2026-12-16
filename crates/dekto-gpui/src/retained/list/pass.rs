@@ -228,7 +228,7 @@ impl Renderer {
         self.reveal_list_row(tree, slot, geometry);
         // Until the list has its size, its place is kept as it was, unless something else
         // has decided where it goes.
-        let keeps = (restore.is_some() || place.is_some())
+        let keeps = (anchored.is_some() || place.is_some())
             && main_axis(self.list_offset(id), axis).to_bits() == anchored_at.to_bits()
             && !self.focus.scroll_holds.contains_key(&id)
             && !self.list_size_settled(tree, id);
