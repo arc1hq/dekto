@@ -32,18 +32,24 @@ export interface GalleryBuildOptions {
    * warnings reach the realm's `warnings`.
    */
   readonly development?: boolean;
+  /** Source to bundle in place of `index.tsx`, as if it were a file beside it. */
+  readonly entry?: string;
 }
 
 /**
- * Bundles `index.tsx` as an IIFE, production unless `development` is set, with the
+ * Bundles `index.tsx`, or `entry`, as an IIFE, production unless `development` is set, with the
  * host defines and plugins every app bundle gets. Throws "Missing gallery bundle"
  * when esbuild emits nothing.
  */
 export async function compileGallery(
   options: GalleryBuildOptions = {},
 ): Promise<string> {
+  const { entry } = options;
+  const here = (path: string) => new URL(path, import.meta.url).pathname;
   const compiled = await build({
-    entryPoints: [new URL("./index.tsx", import.meta.url).pathname],
+    ...(entry === undefined
+      ? { entryPoints: [here("./index.tsx")] }
+      : { stdin: { contents: entry, loader: "tsx", resolveDir: here(".") } }),
     bundle: true,
     write: false,
     format: "iife",
