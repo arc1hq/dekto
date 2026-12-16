@@ -253,12 +253,36 @@ fn long_list(node: u64) -> Vec<Op> {
 }
 
 /// Every derived node names its core parent, and a list's rows are derived only while they
-/// are in its window.
+/// are in its window. The renderer knows every list of its window, and keeps nothing for a
+/// node that is gone or in another window.
 #[track_caller]
 fn assert_linked(window: &mut TestWindow, context: &str) {
     window.read_with(|surface, cx| {
         let tree = surface.tree(cx);
         let derived = surface.renderer.derived();
+        // Where a detached node is held the tree does not say.
+        let elsewhere = |node: NodeRef<'_>| {
+            let top = std::iter::successors(Some(node), |node| node.parent()).last();
+            top.is_some_and(|top| matches!(top.kind(), NodeKind::Root) && top.id() != surface.root)
+        };
+        let lists = surface.renderer.declared_lists();
+        for node in tree.nodes() {
+            let list = crate::retained::props(node).is_some_and(|props| props.list.is_some());
+            let top = std::iter::successors(Some(node), |node| node.parent()).last();
+            if list && top.is_some_and(|top| top.id() == surface.root) {
+                let known = lists.contains(&node.id());
+                assert!(known, "{context}: list {} is not known", node.id().get());
+            }
+        }
+        let lists = lists.into_iter().map(|id| ("lists", id));
+        for (store, id) in lists.chain(surface.renderer.kept()) {
+            let held = tree.get(id).is_some_and(|node| !elsewhere(node));
+            assert!(
+                held,
+                "{context}: {store} keeps {}, which is not here",
+                id.get()
+            );
+        }
         let windows: BTreeMap<_, _> = derived
             .iter()
             .map(|node| {

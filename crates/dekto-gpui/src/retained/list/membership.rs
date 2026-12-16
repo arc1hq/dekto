@@ -147,9 +147,13 @@ impl Renderer {
         for &id in destroyed {
             if let Some(slot) = self.nodes.slot(id)
                 && let Some(parent) = self.nodes.get_mut(slot).parent.take()
-                // An ordinary parent may list it until both are gone or that one attaches
-                // its children again; a list's window is rebuilt from what is in it.
-                && self.is_list(parent)
+                // An ordinary parent may list a node that is gone until both are, or until
+                // it attaches its children again: releasing the parent takes it along. One
+                // that lives on in another window must leave at once. Its core children are
+                // that window's, and some came from parents that stay here, so a release
+                // that reached it would go on to slots those parents still list. And a
+                // list's window is rebuilt from what is in it.
+                && (self.is_list(parent) || tree.get(id).is_some())
             {
                 departed.insert(slot);
                 parents.insert(parent);
@@ -449,6 +453,8 @@ impl Renderer {
             let state = self.nodes.get(slot);
             if let Some(scroll) = state.scroll.as_deref()
                 && scroll.logical_offset() != LogicalAxes::ZERO
+                // This commit destroyed it, and what was kept for it is dropped already.
+                && tree.get(state.id).is_some()
             {
                 self.dormant_scroll.insert(state.id, Box::new(*scroll));
             }

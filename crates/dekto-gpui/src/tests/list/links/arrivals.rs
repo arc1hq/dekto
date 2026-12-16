@@ -190,3 +190,96 @@ fn a_view_gets_a_child_below_a_view_from_another_window_that_changes_its_growth(
         assert_eq!(fresh, held / 2.0, "in {here}");
     }
 }
+
+/// `OUTER` becomes a list while the control in its first child leaves for another window
+/// and takes along `TAKEN`, which a node that stays has held, beside `STAYS`.
+#[test]
+fn a_view_becomes_a_list_as_what_leaves_it_for_another_window_takes_a_node_along() {
+    const SECOND: u64 = 65_700;
+    const TAKEN: u64 = 65_701;
+    const STAYS: u64 = 65_702;
+    for (here, there) in WAYS {
+        for second in [false, true] {
+            let context = format!("from {here}, out of the second row {second}");
+            // Either a View outside the new list, or one of its rows.
+            let holder = if second { SECOND } else { OTHER };
+            let mut ops = vec![open_window()];
+            ops.extend(nested(false));
+            ops.extend([
+                view(SECOND, percent(50.0)),
+                append(OUTER, SECOND),
+                view(TAKEN, styled(sized(30.0, 10.0))),
+                append(holder, TAKEN),
+                view(STAYS, styled(sized(30.0, 10.0))),
+                append(holder, STAYS),
+            ]);
+            if here != 0 {
+                ops.extend(move_to(0, here, OUTER));
+                ops.extend(move_to(0, here, OTHER));
+            }
+            let mut main = TestWindow::committed(ops).expect("accepted");
+            let mut ops = vec![turn(OUTER, Some(list()))];
+            ops.extend(move_to(holder, CONTROL, TAKEN));
+            ops.extend(move_to(CONTENT, there, CONTROL));
+            main.commit(ops).expect("accepted");
+            assert_both_linked(&mut main, &context);
+            let painted = |main: &mut TestWindow, root, node| {
+                at(main, root, |window| window.painted(node).is_some())
+            };
+            assert!(painted(&mut main, there, TAKEN), "{context}");
+            assert!(!painted(&mut main, here, TAKEN), "{context}");
+            assert!(painted(&mut main, here, STAYS), "{context}");
+        }
+    }
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
+fn a_scroller_that_left_the_window_starts_again_when_it_comes_back_as_a_list() {
+    for (here, there) in WAYS {
+        let mut ops = vec![open_window()];
+        ops.extend(nested(false));
+        let scroller = Props {
+            scroll: Scroll::Vertical,
+            ..Props::default()
+        };
+        ops.extend(held(CONTENT, scroller));
+        if here != 0 {
+            ops.extend(move_to(0, here, OUTER));
+        }
+        let mut main = TestWindow::committed(ops).expect("accepted");
+        main.commit(vec![scroll(HELD, to(50.0), false)])
+            .expect("accepted");
+        // The list releases the content that held the scroller in the same commit.
+        let mut ops = vec![turn(OUTER, Some(list()))];
+        ops.extend(move_to(CONTENT, there, HELD));
+        main.commit(ops).expect("accepted");
+        assert_both_linked(&mut main, &format!("away from {here}"));
+        let mut ops = move_to(there, here, HELD).to_vec();
+        ops.extend([turn(HELD, Some(windowed(false))), rows(HELD, 1, 1, 0, 20)]);
+        main.commit(ops).expect("accepted");
+        assert_both_linked(&mut main, &format!("back in {here}"));
+        assert_eq!(offset(&mut main, here), 0.0, "in {here}");
+    }
+}
+
+#[test]
+fn nothing_is_kept_of_a_scroller_that_goes_as_what_held_it_becomes_a_list() {
+    let mut ops = vec![open_window()];
+    ops.extend(nested(false));
+    let scroller = Props {
+        scroll: Scroll::Vertical,
+        ..Props::default()
+    };
+    ops.extend(held(CONTENT, scroller));
+    let mut main = TestWindow::committed(ops).expect("accepted");
+    main.commit(vec![scroll(HELD, to(50.0), false)])
+        .expect("accepted");
+    main.commit(vec![
+        turn(OUTER, Some(list())),
+        fixtures::remove(CONTENT, HELD),
+        Op::Destroy { id: id(HELD) },
+    ])
+    .expect("accepted");
+    assert_both_linked(&mut main, "destroyed");
+}

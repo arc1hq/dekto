@@ -227,6 +227,38 @@ impl Renderer {
         nodes
     }
 
+    /// The lists this renderer has declared and indexed, realized or not.
+    pub(crate) fn declared_lists(&self) -> Vec<NodeId> {
+        let declared = self.lists.declared.iter().copied();
+        declared
+            .filter(|&id| self.list_indices.contains_key(&id))
+            .collect()
+    }
+
+    /// What this renderer keeps by node ID for a node with or without derived state, with
+    /// the name of each store.
+    pub(crate) fn kept(&self) -> Vec<(&'static str, NodeId)> {
+        let lists = &self.lists;
+        let focus = &self.focus;
+        let mut kept = Vec::new();
+        let mut keep = |store: &'static str, ids: &mut dyn Iterator<Item = &NodeId>| {
+            kept.extend(ids.map(|&id| (store, id)));
+        };
+        keep("windowed", &mut lists.windowed.keys());
+        keep("windowed_configs", &mut lists.windowed_configs.iter());
+        keep("presented", &mut lists.presented.keys());
+        keep("restores", &mut lists.restores.keys());
+        keep("scrolls", &mut lists.scrolls.keys());
+        keep("estimated", &mut lists.estimated.iter());
+        keep("dormant_scroll", &mut self.dormant_scroll.keys());
+        keep("scroll_holds", &mut focus.scroll_holds.keys());
+        keep("default_actions", &mut focus.default_actions.iter());
+        keep("followers", &mut self.animation.followers.views.keys());
+        keep("inactive_styled", &mut self.inactive_styled.iter());
+        keep("adopted", &mut self.adopted.iter());
+        kept
+    }
+
     /// Whether the renderer draws the active window's look.
     pub(crate) fn shows_window_active(&self) -> bool {
         !self.focus.inactive
