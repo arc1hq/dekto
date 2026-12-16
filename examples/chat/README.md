@@ -31,5 +31,9 @@ no keychain API, and its storage is a plain file. Each message you send is bille
 | `app.tsx`                          | The window, its menus, the alerts and quitting    |
 | `sidebar.tsx`, `transcript.tsx`, … | One component each                                |
 
+There is no theme file. Each component has one `StyleSheet.create` with the names of macOS's own
+colours, so Light, Dark and the accent colour are native's work
+([appearance.md](../../docs/appearance.md)).
+
 A piece of a reply is one commit with one op, for the message that grows. `app.test.ts` counts
 them.

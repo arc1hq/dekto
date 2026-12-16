@@ -9,8 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9, and hue-5c. All but hue-9 are in; the rest of this
-record is what was settled before they were built. A unit that learns otherwise changes it here.
+The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. hue-5d is still to come.
 
 ## Decision
 
@@ -175,7 +174,12 @@ needs.
   GPUI's prompt.
 - A grey `Button` is translucent, as AppKit's is, so one that floats over text should be an accent
   one. That one is grey too in a window that is not key, and the text then shows through it.
-  Only a `color` is opaque in every window.
+  Only a `color` is opaque in every window. An app puts an opaque View right behind such a button,
+  as the chat and the gallery do ([appearance.md](../appearance.md#a-button-that-floats-over-text)).
+- The chat example has no theme file and reads no appearance (hue-9). What it has left of its own
+  are two pairs, for its sidebar and its notice, which macOS names no colour for.
+- A click keeps the focus, but a button that goes away when it is pressed still takes a focus that
+  Tab gave it with it. An app moves the focus itself there, as the chat does after Retry and Stop.
 - `Button` reads no appearance and is 24 pt high, 3.6 pt less than before.
 - Which button a key really presses has to be checked on a screen: no test presses one.
 

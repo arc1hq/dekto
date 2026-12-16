@@ -178,6 +178,9 @@ other display. One point is a macOS separator's width.
 
 ### Colours for Light and Dark
 
+How to build an app that looks right with these, and with the buttons and fields below, is in
+[appearance.md](appearance.md).
+
 `backgroundColor`, `borderColor`, `color` and `textDecorationColor` take, besides a plain
 colour, the name of a colour macOS defines or a pair of your own, in `style`, in every
 overlay (`hoverStyle`, `selectedStyle` and the rest) and in `StyleSheet.create`:
