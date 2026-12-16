@@ -3,8 +3,8 @@
 //! A list lays its rows out after the rest of the window, each as a layout of its own, so
 //! the passes of `layout_splits` run before such a split has its size. Its row's layout
 //! resolves it instead: `size_splits_in_row` gives the panes their sizes before the row is
-//! computed, and `promote_splits_in_row` says whether a limit a pane reached has the row
-//! computed again. The row is therefore right in the frame that draws it, and a measured row
+//! computed, and `promote_splits_in_row` says whether another tier takes the difference in the
+//! room that gave them, which has the row computed again. The row is therefore right in the frame that draws it, and a measured row
 //! is as long as its split came out. What the tree keeps and what JS hears follow at the end
 //! of the layout, in `settle_splits_in_rows`.
 //!
@@ -76,7 +76,7 @@ impl Renderer {
             if !cache.continuing {
                 self.rebase_split(tree, slot, cache);
             } else if let Some(next) = self.next_tier(slot, cache, scale) {
-                self.promote_split(cache, next, scale);
+                self.move_to_tier(cache, next);
             }
         }
         self.splits.split_layouts = layouts;
@@ -84,7 +84,7 @@ impl Renderer {
     }
 
     /// After a compute of the row that holds `splits`, with `passes` computes spent beyond
-    /// its first: moves each split whose tier reached its limits on to the next one. Returns
+    /// its first: moves each split on to the tier for the room it came out with. Returns
     /// whether the row is to be computed again; if one is needed and there is none left, for
     /// a `measured` row in the frame's row work, the splits go on in the next frame.
     pub(in crate::retained) fn promote_splits_in_row(
@@ -109,7 +109,7 @@ impl Renderer {
                 passes < MAX_SPLIT_PASSES && (!measured || self.lists.row_work.take())
             });
             if admitted {
-                self.promote_split(cache, next, scale);
+                self.move_to_tier(cache, next);
             } else {
                 cache.continuing = true;
             }

@@ -5,8 +5,8 @@ use crate::tests::fixtures::view;
 use crate::tests::{batch, id};
 use crate::window_router::{Counters, Routed, Slice, Split, WindowRouter};
 use dekto_core::{
-    ChangeSet, Event, EventKind, FocusRequest, ListScroll, ListSplice, NodeId, Op, Props,
-    PropsPatch, ScrollTarget, SelectionEdge, Tree, WindowExtent, WindowSpec,
+    ChangeSet, Event, EventKind, FocusRequest, ListScroll, ListSplice, NodeId, Op, PaneCommand,
+    Props, PropsPatch, ScrollTarget, SelectionEdge, Tree, WindowExtent, WindowSpec,
 };
 
 /// The secondary window root the tests open beside the main root `0`.
@@ -173,7 +173,11 @@ fn requests_events_and_channels_go_to_the_window_of_their_node() {
         node: n(node),
         kind: EventKind::Press,
     };
-    changes.split_requests = vec![n(11), n(20)];
+    let command = |node| PaneCommand {
+        id: n(node),
+        sized: true,
+    };
+    changes.split_requests = vec![command(11), command(20)];
     changes.list_scrolls = vec![
         ListScroll {
             id: n(10),
@@ -225,8 +229,8 @@ fn requests_events_and_channels_go_to_the_window_of_their_node() {
     let split = split_of(router.route(&tree, changes));
     let main = &split.main.changes;
     let other = &window(&split, WINDOW).changes;
-    assert_eq!(main.split_requests, [n(20)]);
-    assert_eq!(other.split_requests, [n(11)]);
+    assert_eq!(main.split_requests, [command(20)]);
+    assert_eq!(other.split_requests, [command(11)]);
     assert_eq!(main.list_scrolls.len(), 1);
     assert_eq!(main.list_scrolls[0].id, n(20));
     assert_eq!(other.list_scrolls.len(), 1);

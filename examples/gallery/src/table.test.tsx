@@ -92,9 +92,7 @@ function tree(runtime: Runtime) {
       for (const child of get(id).children) visit(child);
     };
     if (table) visit(table[0]);
-    const headerTitle = ["Name", "Size", "Kind", "Date Modified"].includes(
-      label,
-    );
+    const headerTitle = ["Name", "Size", "Kind", "Modified"].includes(label);
     const matches = [...nodes].filter(
       ([id, node]) =>
         node.props.accessibility?.label === label &&
@@ -141,7 +139,7 @@ function fileNames(runtime: Runtime) {
 function expectedNames(indices: number[]) {
   return indices.map(
     (index) =>
-      `File ${String(index).padStart(6, "0")}.${["txt", "png", "pdf", "csv"][index % 4]}`,
+      `File ${String(index).padStart(5, "0")}.${["txt", "png", "pdf", "csv"][index % 4]}`,
   );
 }
 
@@ -181,7 +179,7 @@ test("card 40 ends the right column with a four-column, inset, windowed file tab
     windowed: true,
   });
   expect(current.get(current.header).children).toHaveLength(4);
-  for (const label of ["Name", "Size", "Kind", "Date Modified"])
+  for (const label of ["Name", "Size", "Kind", "Modified"])
     expect(current.get(current.labelled(label)).props.press).toBe(true);
   expect(
     runtime.batches
@@ -205,7 +203,9 @@ test("card 40 ends the right column with a four-column, inset, windowed file tab
       "40 · Table",
       "0 selected",
       "Sorted by Name, ascending",
-      "1.0 KB",
+      "1 KB",
+      "9 KB",
+      "71 KB",
     ]),
   );
   const card = [...current.nodes].find(([, node]) =>
@@ -233,7 +233,7 @@ test("100k-file header sorts commit rows and the moving indicator together", () 
       direction: "descending",
     },
     {
-      label: "Date Modified",
+      label: "Modified",
       indices: [
         1677, 5327, 8977, 12627, 16277, 19927, 23577, 27227, 30877, 34527,
       ],
@@ -263,7 +263,7 @@ test("100k-file header sorts commit rows and the moving indicator together", () 
     expect(runtime.batches).toHaveLength(before + 1);
     expect(fileNames(runtime)).toEqual(expectedNames(indices));
     const current = tree(runtime);
-    for (const title of ["Name", "Size", "Kind", "Date Modified"]) {
+    for (const title of ["Name", "Size", "Kind", "Modified"]) {
       const props = current.get(current.labelled(title)).props;
       expect(props.accessibility?.hint).toBe(
         title === label ? `Sorted ${direction}` : undefined,
@@ -275,7 +275,7 @@ test("100k-file header sorts commit rows and the moving indicator together", () 
       );
     }
     expect(allText(runtime)).toContain(
-      `Sorted by ${label === "Date Modified" ? "Date" : label}, ${direction}`,
+      `Sorted by ${label === "Modified" ? "Date" : label}, ${direction}`,
     );
   }
   expect(runtime.errors).toEqual([]);
@@ -285,10 +285,10 @@ test("resize snapshots update live widths, save only on release, and reset reque
   const runtime = realm();
   const current = tree(runtime);
   const panes = current.get(current.header).children;
-  const initial = "Name: 130 / Size: 65 / Kind: 85 / Date Modified: 110";
+  const initial = "Name: 110 / Size: 68 / Kind: 94 / Modified: 95";
   for (const active of [true, false]) {
     const before = runtime.batches.length;
-    const sizes = active ? [140, 55, 85, 110] : [150, 45, 85, 110];
+    const sizes = active ? [120, 58, 94, 95] : [130, 48, 94, 95];
     runtime.event({
       node: current.header,
       kind: "split_change",
@@ -301,7 +301,7 @@ test("resize snapshots update live widths, save only on release, and reset reque
       })),
     });
     expect(runtime.batches).toHaveLength(before + 1);
-    const changed = `Name: ${sizes[0]} / Size: ${sizes[1]} / Kind: 85 / Date Modified: 110`;
+    const changed = `Name: ${sizes[0]} / Size: ${sizes[1]} / Kind: 94 / Modified: 95`;
     expect(allText(runtime)).toContain(`Widths · ${changed}`);
     expect(allText(runtime)).toContain(`Saved · ${active ? initial : changed}`);
     expect(runtime.batches.at(-1)?.ops.every((op) => op.op === "text")).toBe(
@@ -311,18 +311,16 @@ test("resize snapshots update live widths, save only on release, and reset reque
   const before = runtime.batches.length;
   press(runtime, "Reset widths");
   expect(runtime.batches).toHaveLength(before + 1);
-  // Only Name, Size and Kind are pinned. Requesting Date too pinned all four
-  // at one holding tier, and native scaled them together to fit (TB-8 saw
-  // 177.5/89/116/150.5 in a 556.5-point table: 533.5/390 of each request).
+  // Every column but the last, which takes what the others leave.
   expect(runtime.batches.at(-1)?.ops).toEqual(
     panes.slice(0, 3).map((id, index) => ({
       op: "set_split_pane",
       id,
-      size: [130, 65, 85][index],
+      size: [110, 68, 94][index],
     })),
   );
-  // Native's answer for that table: the requested columns exactly, the last
-  // column taking the remaining 533.5 - 280 points. The readouts follow it.
+  // Native's answer for a 556.5-point table: the requested columns exactly, the last
+  // one taking the remaining 533.5 - 272 points. The readouts follow it.
   runtime.event({
     node: current.header,
     kind: "split_change",
@@ -330,11 +328,11 @@ test("resize snapshots update live widths, save only on release, and reset reque
     active: false,
     panes: panes.map((node, index) => ({
       node,
-      size: [130, 65, 85, 253.5][index] ?? 0,
+      size: [110, 68, 94, 261.5][index] ?? 0,
       collapsed: false,
     })),
   });
-  const reset = "Name: 130 / Size: 65 / Kind: 85 / Date Modified: 254";
+  const reset = "Name: 110 / Size: 68 / Kind: 94 / Modified: 262";
   expect(allText(runtime)).toContain(`Widths · ${reset}`);
   expect(allText(runtime)).toContain(`Saved · ${reset}`);
   // A second Reset requests the same three widths again, never the last column.

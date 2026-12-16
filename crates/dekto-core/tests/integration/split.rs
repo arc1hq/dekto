@@ -224,7 +224,13 @@ fn request_check_order_is_missing_then_kind_then_duplicate() {
     )
     .unwrap();
     assert!(changes.live.is_empty());
-    assert_eq!(changes.split_requests, [id(65537)]);
+    assert_eq!(
+        changes.split_requests,
+        [dekto_core::PaneCommand {
+            id: id(65537),
+            sized: true
+        }]
+    );
     assert_eq!(snapshot(&tree), snapshot(&before));
 }
 

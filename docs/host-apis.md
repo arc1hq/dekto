@@ -428,6 +428,22 @@ follow the appearance, 13-point text, and 24 points of height for one line.
 
 The numbers are in [text-input.md](gpui/components/text-input.md#the-frame).
 
+## Pane sizes and column widths
+
+A `SplitView` pane and a `Table` column each have a size of their own: the one a person
+dragged it to, your app asked for (`defaultSize`, `width`, `defaultColumnWidths`,
+`setPaneSize`, `setColumnWidth`) or the first layout gave it. A window too narrow for
+these sizes draws some panes smaller, lowest `holdingPriority` first, and a wider one
+gives every pane its own size back before the lowest priority takes what is left over.
+
+`onPanesChange` and `onColumnWidthsChange` report those own sizes, so what you save is
+never a squeeze, and neither is called when a window resize is all that happened. Save
+when `active` is false and pass the sizes back as `defaultSize` or
+`defaultColumnWidths`. A divider moved, or a pane sized or collapsed by your app, while
+the window is narrow keeps the other panes as they are on the screen at that moment. To
+act on the size a pane is drawn at, put `onLayout` on a View that fills it
+([Layout events](refs-and-layout.md#layout-events)).
+
 ## Windows
 
 `<Window>` opens a native window beside the main window while it is mounted and renders

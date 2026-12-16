@@ -12,6 +12,8 @@ use dekto_core::{
 };
 use gpui::{CursorStyle, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput};
 
+mod own_sizes;
+mod random;
 mod rows;
 
 const SPLIT: u64 = 65_536;
@@ -91,6 +93,15 @@ pub(super) fn mount(props: Props, panes: Vec<Props>) -> Vec<Op> {
     ops
 }
 
+/// `ops` with every create first, in the order of their IDs that a batch must have.
+fn creates_first(mut ops: Vec<Op>) -> Vec<Op> {
+    ops.sort_by_key(|op| match op {
+        Op::Create { id, .. } => id.get(),
+        _ => u64::MAX,
+    });
+    ops
+}
+
 fn detach_and_destroy(parent: u64, child: u64) -> Vec<Op> {
     vec![
         Op::Remove {
@@ -146,7 +157,7 @@ impl Window {
             .collect()
     }
 
-    /// Pane `node`'s native size and collapse.
+    /// The size pane `node` was laid out at, and its collapse.
     fn pane(&mut self, node: u64) -> Option<(f64, bool)> {
         self.read_with(|surface, cx| {
             let state = surface.tree(cx).pane_state(id(node))?;
@@ -325,9 +336,10 @@ fn dividers_paint_only_between_shown_panes() -> TestResult {
     window.commit(vec![hide(SECOND, true)])?;
     assert_eq!(window.quads(DIVIDER).len(), 1);
     // A collapsed edge pane leaves no divider at the edge, and its grip is unpainted.
-    // The revealed middle pane is pinned, so the first absorbs the collapsed space.
+    // The middle pane is pinned to a size, so the first absorbs the collapsed space.
     window.commit(vec![
         hide(SECOND, false),
+        request(SECOND, Some(150.0), None)?,
         Op::SetSplitPane(dekto_core::SplitPaneRequest::new(
             id(THIRD),
             None,
@@ -884,7 +896,7 @@ fn an_unsubscribed_split_posts_nothing_until_it_subscribes() -> TestResult {
 }
 
 #[test]
-fn resizes_requests_and_pane_list_changes_post_snapshots() -> TestResult {
+fn requests_and_pane_list_changes_post_snapshots_and_resizes_none() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(
         &mut app,
@@ -893,12 +905,12 @@ fn resizes_requests_and_pane_list_changes_post_snapshots() -> TestResult {
             vec![plain(200.0), plain(400.0)],
         ),
     )?;
-    // A container resize: the equal-priority panes absorb 300 points in proportion.
+    // A container resize: the equal-priority panes absorb 300 points in proportion, and
+    // their own sizes stay 200 and 400.
     window.commit(vec![resize(901.0, 100.0)])?;
-    assert_eq!(
-        window.snapshots(),
-        [shown(&[(FIRST, 300.0), (SECOND, 600.0)], false)]
-    );
+    assert_eq!(window.pane(FIRST), Some((300.0, false)));
+    assert_eq!(window.pane(SECOND), Some((600.0, false)));
+    assert!(window.snapshots().is_empty());
     // A request: the pane keeps its size and its sibling absorbs.
     window.commit(vec![request(FIRST, Some(100.0), None)?])?;
     assert_eq!(
@@ -914,10 +926,11 @@ fn resizes_requests_and_pane_list_changes_post_snapshots() -> TestResult {
         window.snapshots(),
         [Snapshot {
             split: SPLIT,
-            panes: vec![(FIRST, 100.0, true), (SECOND, 901.0, false)],
+            panes: vec![(FIRST, 100.0, true), (SECOND, 800.0, false)],
             active: false,
         }]
     );
+    assert_eq!(window.pane(SECOND), Some((901.0, false)));
     window.commit(vec![request(FIRST, None, Some(false))?])?;
     assert_eq!(
         window.snapshots(),
@@ -925,7 +938,8 @@ fn resizes_requests_and_pane_list_changes_post_snapshots() -> TestResult {
     );
     // Hiding and unhiding a pane change the pane list.
     window.commit(vec![hide(SECOND, true)])?;
-    assert_eq!(window.snapshots(), [shown(&[(FIRST, 901.0)], false)]);
+    assert_eq!(window.snapshots(), [shown(&[(FIRST, 100.0)], false)]);
+    assert_eq!(window.pane(FIRST), Some((901.0, false)));
     window.commit(vec![hide(SECOND, false)])?;
     assert_eq!(
         window.snapshots(),
@@ -957,7 +971,7 @@ fn resizes_requests_and_pane_list_changes_post_snapshots() -> TestResult {
 }
 
 #[test]
-fn a_window_resize_posts_the_stretched_split_sizes() -> TestResult {
+fn a_window_resize_stretches_a_split_and_posts_nothing() -> TestResult {
     let mut props = split(Direction::Row, 0.0, 100.0);
     // No width: the root stretches the split across the window.
     props.style = Style {
@@ -976,16 +990,13 @@ fn a_window_resize_posts_the_stretched_split_sizes() -> TestResult {
     window.cx.simulate_resize(size(px(1001.0), px(600.0)));
     window.cx.run_until_parked();
     assert_eq!(width(&mut window), Some(1001.0));
-    let snapshots = window.snapshots();
-    assert_eq!(snapshots.len(), 1);
-    let total: f64 = snapshots
-        .iter()
-        .flat_map(|snapshot| snapshot.panes.iter().map(|pane| pane.1))
-        .sum();
+    let panes = [FIRST, SECOND].map(|node| window.pane(node).expect("a pane").0);
+    let total: f64 = panes.iter().sum();
     assert!(
         (total - 1000.0).abs() < 0.02,
         "panes share 1000 points: {total}"
     );
+    assert!(window.snapshots().is_empty());
     Ok(())
 }
 
@@ -1012,7 +1023,7 @@ fn hiding_detaching_or_destroying_a_split_drops_what_it_owed() -> TestResult {
         // Back on screen with nothing changed, it owes nothing.
         window.commit(revive)?;
         assert!(window.snapshots().is_empty());
-        window.commit(vec![resize(701.0, 100.0)])?;
+        window.commit(vec![request(FIRST, Some(150.0), None)?])?;
         assert_eq!(
             window.snapshots().len(),
             1,

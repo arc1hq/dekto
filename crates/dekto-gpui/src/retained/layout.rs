@@ -1361,21 +1361,22 @@ pub(super) fn table_cell_style(style: &mut taffy::Style, left: f32, width: f32) 
     style.flex_shrink = 0.0;
 }
 
-/// Replaces pane main-axis sizing and drops the aspect ratio, through which Taffy would
+/// Replaces pane main-axis sizing, with `basis` points and the pane's `share` in what its
+/// split has beyond the bases or short of them, and drops the aspect ratio, through which Taffy would
 /// carry the native main-axis min and max to the cross size; other cross-axis
 /// declarations remain effective.
 pub(super) fn split_pane_style(
     style: &mut taffy::Style,
     pane: core::SplitPane,
-    size: f32,
-    flexible: bool,
+    basis: f32,
+    share: super::split::Share,
     row: bool,
     scale: f32,
 ) {
     style.aspect_ratio = None;
-    style.flex_basis = Dimension::length(size * scale);
-    style.flex_grow = if flexible { size.max(1.0) } else { 0.0 };
-    style.flex_shrink = if flexible { 1.0 } else { 0.0 };
+    style.flex_basis = Dimension::length(basis * scale);
+    style.flex_grow = basis.max(1.0) * share.weight();
+    style.flex_shrink = share.weight();
     let minimum = LengthPercentageAuto::length(crate::style::number(pane.min.get()) * scale);
     let maximum = pane.max.map_or(LengthPercentageAuto::auto(), |value| {
         LengthPercentageAuto::length(crate::style::number(value.get()) * scale)

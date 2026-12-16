@@ -9,8 +9,12 @@ mod wire;
 /// Native pane geometry, independent of declarations and the tree revision.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PaneState {
-    /// Last resolved size, or `None` until the first layout shares available space.
-    /// Validated points keep native writes within the event protocol's numeric bounds.
+    /// The size a person, the app or a command gave the pane, which it has wherever its
+    /// split has room for it and returns to after a squeeze. `None` until the first layout
+    /// shares what the other panes leave.
+    pub own: Option<NonNegative>,
+    /// The size the last layout gave it, or before that `own`. Validated points keep native
+    /// writes within the event protocol's numeric bounds.
     pub size: Option<NonNegative>,
     /// Whether the pane is collapsed; inert without a split parent.
     pub collapsed: bool,
@@ -19,6 +23,7 @@ pub struct PaneState {
 impl From<SplitPane> for PaneState {
     fn from(pane: SplitPane) -> Self {
         Self {
+            own: pane.default_size,
             size: pane.default_size,
             collapsed: pane.default_collapsed,
         }

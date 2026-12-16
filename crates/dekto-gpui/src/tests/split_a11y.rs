@@ -7,8 +7,8 @@ use crate::tests::id;
 use crate::tests::support::node;
 use crate::tests::support::{TestWindow, test_window_harness};
 use dekto_core::{
-    Accessibility, Direction, EventKind, Kind, Length, Op, Props, Split, SplitPane,
-    SplitPaneRequest, Style, ViewDeclarations,
+    Accessibility, Direction, EventKind, Kind, Length, Op, Patch, Props, PropsPatch, Split,
+    SplitPane, SplitPaneRequest, Style, ViewDeclarations,
 };
 use gpui::{
     Bounds, TestAppContext, VisualTestContext,
@@ -349,6 +349,50 @@ fn adjustments_move_clamp_and_never_collapse_then_post_one_inactive_snapshot() -
     window.act(0, AccessibilityAction::Focus);
     assert_eq!(window.pane(FIRST), Some((60.0, false)));
     assert!(window.snapshots().is_empty());
+    Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn an_adjustment_while_narrow_gives_every_pane_the_size_it_has_on_the_screen() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, three(Direction::Row))?;
+    let across = |window: &mut Window, width: f64| {
+        window.commit(vec![Op::Patch {
+            id: id(SPLIT),
+            props: PropsPatch {
+                style: Patch::Set(
+                    Style {
+                        width: Some(points(width)),
+                        height: Some(points(100.0)),
+                        ..Style::default()
+                    }
+                    .into(),
+                ),
+                ..PropsPatch::default()
+            },
+        }])
+    };
+    let sizes = |window: &mut Window| {
+        [FIRST, SECOND, THIRD].map(|pane| window.pane(pane).expect("a pane").0)
+    };
+    let wide = sizes(&mut window);
+    across(&mut window, 401.0)?;
+    let narrow = sizes(&mut window);
+    assert!(narrow.iter().zip(wide).all(|(&narrow, wide)| narrow < wide));
+    window.act(0, AccessibilityAction::Increment);
+    let moved = [narrow[0] + 10.0, narrow[1] - 10.0, narrow[2]];
+    let close = |actual: [f64; 3], expected: [f64; 3]| {
+        for (actual, expected) in actual.into_iter().zip(expected) {
+            assert!((actual - expected).abs() < 0.02, "{actual} != {expected}");
+        }
+    };
+    close(sizes(&mut window), moved);
+    let [(reported, false)] = &window.snapshots()[..] else {
+        panic!("one snapshot");
+    };
+    for (&(_, reported), moved) in reported.iter().zip(moved) {
+        assert!((reported - moved).abs() < 0.02, "{reported} != {moved}");
+    }
     Ok(())
 }
 

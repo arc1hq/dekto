@@ -114,7 +114,7 @@ impl Renderer {
         &mut self,
         tree: &Tree,
         changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
-        resized: &[NodeId],
+        resized: &[dekto_core::PaneCommand],
     ) {
         if self.lists.estimated.is_empty() {
             return;
@@ -145,7 +145,7 @@ impl Renderer {
                 self.invalidate_row_ancestry(node, &mut visited);
             }
         }
-        for pane in resized.iter().filter_map(|&id| tree.get(id)) {
+        for pane in resized.iter().filter_map(|command| tree.get(command.id)) {
             self.invalidate_row_ancestry(pane, &mut visited);
         }
     }

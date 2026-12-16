@@ -228,8 +228,9 @@ fn a_sidebar_that_holds_keeps_its_width_as_the_window_narrows_and_widens() {
         assert!(widths.into_iter().zip(expected).all(near), "{widths:?}");
     };
     check(260, [220.0; 4]);
-    // Equal priorities share each change in proportion, from the size the last one left.
-    check(250, [160.0, 274.5, 200.0, 314.5]);
+    // Equal priorities share each change in proportion to the panes' own sizes, 220 and 739,
+    // as NSSplitView does (spl-4's offscreen probe): 960 points give it 220 again.
+    check(250, [160.0, 220.0, 160.4, 252.1]);
 }
 
 #[test]
@@ -254,27 +255,164 @@ fn promotion_at_minimum_uses_one_extra_compute() {
 }
 
 #[test]
-fn hostile_tiers_obey_global_budget_and_continue_next_frame() {
+fn every_tier_at_its_limit_resolves_in_one_extra_compute() {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
     let mut harness = Harness::new(
         (1..=8)
-            .map(|priority| declaration(Some(100.0), priority, 0.0, Some(110.0)))
+            .map(|priority| declaration(Some(100.0), priority, 10.0, Some(110.0)))
             .collect(),
         Direction::Row,
         807.0,
     );
     harness.frame(cx, &view);
-    harness.resize(887.0);
-    let before = harness.renderer.counters.split_computes;
-    harness.frame(cx, &view);
-    assert_eq!(harness.renderer.counters.split_computes - before, 3);
-    let before = harness.renderer.counters.split_computes;
-    harness.frame(cx, &view);
-    assert_eq!(harness.renderer.counters.split_computes - before, 3);
-    harness.frame(cx, &view);
-    for value in 65537..65545 {
-        close(harness.size(value), 110.0);
+    for (room, computes, expected) in [
+        (880.0, 1, [110.0; 8]),
+        // The last tier gives way here too.
+        (80.0, 0, [10.0; 8]),
+        // Five points more than tiers 6 to 8 and the limits of the others take.
+        (
+            355.0,
+            1,
+            [10.0, 10.0, 10.0, 10.0, 15.0, 100.0, 100.0, 100.0],
+        ),
+    ] {
+        harness.resize(room + 7.0);
+        let before = harness.renderer.counters.split_computes;
+        harness.frame(cx, &view);
+        let sizes = (65537..65545).map(|value| harness.size(value));
+        for (size, expected) in sizes.zip(expected) {
+            close(size, expected);
+        }
+        assert_eq!(harness.renderer.counters.split_computes - before, computes);
+    }
+}
+
+/// How many splits `chain` nests.
+const DEPTH: u64 = 8;
+
+/// A split 601 points wide with another in its second pane, and so on. Each looks at its own
+/// size while the one around it has yet to give it more, so they settle one after another,
+/// each with its first pane at the most it may have. Returns the sizes the panes end with,
+/// first and second, from the outermost split on.
+fn chain() -> (Harness, Vec<[f64; 2]>) {
+    let nested = |size: f64| {
+        let mut pane = declaration(Some(size), 200, 0.0, None);
+        pane.split = Some(Split::default());
+        pane
+    };
+    // The second pane of each split is as long as the next one's panes and divider together.
+    let second = |depth: u64| 10.0 + 21.0 * f64::from(u32::try_from(DEPTH - 1 - depth).unwrap());
+    let first = || declaration(Some(20.0), 100, 0.0, Some(25.0));
+    let mut harness = Harness::new(vec![first(), nested(second(0))], Direction::Row, 601.0);
+    let mut room = 600.0;
+    let mut expected = Vec::new();
+    for depth in 0..DEPTH {
+        expected.push([25.0, room - 25.0]);
+        room -= 26.0;
+        if depth > 0 {
+            let parent = 65536 + 2 * depth;
+            let inner = [first(), nested(second(depth))];
+            harness.apply(
+                (parent + 1..)
+                    .zip(inner)
+                    .flat_map(|(value, props)| create_view(value, parent, props))
+                    .collect(),
+            );
+        }
+    }
+    (harness, expected)
+}
+
+impl Harness {
+    /// The sizes of the two panes of each split that `chain` nests.
+    fn chained(&self) -> Vec<[f64; 2]> {
+        (0..DEPTH)
+            .map(|depth| [65537, 65538].map(|value| self.size(value + 2 * depth)))
+            .collect()
+    }
+}
+
+fn all_close(actual: &[[f64; 2]], expected: &[[f64; 2]]) {
+    assert_eq!(actual.len(), expected.len());
+    for (&actual, &expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+        close(actual, expected);
+    }
+}
+
+#[test]
+fn nested_splits_obey_a_global_budget_and_continue_next_frame() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
+    let (mut harness, expected) = chain();
+    for computes in [3, 3, 2, 0] {
+        let before = harness.renderer.counters.split_computes;
+        harness.frame(cx, &view);
+        assert_eq!(harness.renderer.counters.split_computes - before, computes);
+    }
+    all_close(&harness.chained(), &expected);
+}
+
+#[test]
+fn a_command_holds_in_a_split_that_continues_next_frame() -> TestResult {
+    for restyled in [false, true] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
+        let (mut harness, mut expected) = chain();
+        // The innermost split settles in the third frame. Its first pane, which gives way
+        // before the second, has the size it was given all the same.
+        let innermost = 65535 + 2 * DEPTH;
+        harness.apply(vec![Op::SetSplitPane(SplitPaneRequest::new(
+            id(innermost),
+            Some(number(5.0)),
+            None,
+        )?)]);
+        for red in 1..4 {
+            harness.frame(cx, &view);
+            if restyled {
+                // Any commit that restyles has every split look at its panes again.
+                harness.apply(vec![recolor(red)]);
+            }
+        }
+        for _ in 0..6 {
+            harness.frame(cx, &view);
+        }
+        let last = expected.last_mut().unwrap();
+        *last = [5.0, last[0] + last[1] - 5.0];
+        let last = *last;
+        all_close(&harness.chained(), &expected);
+        // Both keep what they have now, not what they had while the splits around theirs
+        // were still to give it more room.
+        for (pane, size) in (innermost..).zip(last) {
+            let own = harness.tree.pane_state(id(pane)).unwrap().own.unwrap();
+            close(own.get(), size);
+        }
+    }
+    Ok(())
+}
+
+/// Fills the outermost split with another colour, which moves nothing.
+fn recolor(red: u8) -> Op {
+    let fill = dekto_core::Color {
+        r: red,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    Op::Patch {
+        id: id(65536),
+        props: PropsPatch {
+            style: Patch::Set(
+                Style {
+                    width: Some(points(601.0)),
+                    height: Some(points(100.0)),
+                    background: Some(fill.into()),
+                    ..Style::default()
+                }
+                .into(),
+            ),
+            ..PropsPatch::default()
+        },
     }
 }
 
@@ -455,23 +593,14 @@ fn request_clamps_and_reset_restores_ordinary_children_without_losing_state() ->
 }
 
 #[test]
-fn promotion_budget_is_shared_with_paint_time_layout_retries() {
+fn the_compute_budget_is_shared_with_paint_time_layout_retries() {
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
-    let mut harness = Harness::new(
-        (1..=8)
-            .map(|priority| declaration(Some(100.0), priority, 0.0, Some(110.0)))
-            .collect(),
-        Direction::Row,
-        807.0,
-    );
-    harness.frame(cx, &view);
-    harness.resize(887.0);
-    let before = harness.renderer.counters.split_computes;
+    let (mut harness, _) = chain();
     harness.frame(cx, &view);
     harness.renderer.queue_measurement_retry();
     harness.frame(cx, &view);
-    assert_eq!(harness.renderer.counters.split_computes - before, 3);
+    assert_eq!(harness.renderer.counters.split_computes, 3);
     harness.frame(cx, &view);
-    assert_eq!(harness.renderer.counters.split_computes - before, 6);
+    assert_eq!(harness.renderer.counters.split_computes, 6);
 }

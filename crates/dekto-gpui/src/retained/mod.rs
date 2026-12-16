@@ -1090,15 +1090,6 @@ impl Renderer {
             }
             (None, None) => {}
         }
-        if hidden_changed
-            && !hidden
-            && node
-                .parent()
-                .and_then(crate::retained::props)
-                .is_some_and(|props| props.split.is_some())
-        {
-            self.splits.pins.insert(node.id());
-        }
         if restyle {
             self.queue_restyle(slot);
         }

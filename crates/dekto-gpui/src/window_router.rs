@@ -182,9 +182,9 @@ impl WindowRouter {
     /// Routes the pane, list, scroll and focus requests, the selection edges and the posted
     /// value and selection events to the window of the node or list each names.
     fn route_requests(&mut self, tree: &Tree, pass: &mut Pass, changes: &mut ChangeSet) {
-        for id in std::mem::take(&mut changes.split_requests) {
-            let target = self.target(tree, pass, id);
-            pass.slice(target).changes.split_requests.push(id);
+        for command in std::mem::take(&mut changes.split_requests) {
+            let target = self.target(tree, pass, command.id);
+            pass.slice(target).changes.split_requests.push(command);
         }
         for request in std::mem::take(&mut changes.list_scrolls) {
             let target = self.target(tree, pass, request.id);

@@ -1,7 +1,9 @@
 //! Split panes, outline rows and tables: native pane state and the batch-end checks
 //! that only touched containers pay for.
 
-use super::{Node, NodeKind, NodeRef, Slot, Tree, Undo, common_props, limit, lists::list_config};
+use super::{
+    Node, NodeKind, NodeRef, PaneCommand, Slot, Tree, Undo, common_props, limit, lists::list_config,
+};
 use crate::{Kind, NodeId, Reason, Resource};
 
 #[cfg(test)]
@@ -181,6 +183,7 @@ impl Tree {
             .get(id)
             .unwrap_or_else(|| unreachable!("declared pane owns native state"));
         let state = crate::PaneState {
+            own: request.size().or(previous.own),
             size: request.size().or(previous.size),
             collapsed: request.collapsed().unwrap_or(previous.collapsed),
         };
@@ -189,7 +192,10 @@ impl Tree {
             id,
             previous: Some(previous),
         });
-        self.batch.outputs.splits.push(id);
+        self.batch.outputs.splits.push(PaneCommand {
+            id,
+            sized: request.size().is_some(),
+        });
         Ok(())
     }
 }

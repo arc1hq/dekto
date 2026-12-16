@@ -9,6 +9,15 @@ use std::num::NonZeroU32;
 #[cfg(test)]
 mod tests;
 
+/// A `set_split_pane` that a commit accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneCommand {
+    /// The commanded pane, which a later op of the batch may have destroyed.
+    pub id: NodeId,
+    /// Whether the command gave the pane a size, not only a collapsed state.
+    pub sized: bool,
+}
+
 /// Owned invalidations from one successful commit. IDs in each collection are unique;
 /// collection order is unspecified unless a field states it. `live` and `destroyed` are
 /// disjoint.
@@ -32,10 +41,10 @@ pub struct ChangeSet {
     pub status_items: bool,
     /// At least one root's final window declaration differs from its pre-commit state.
     pub window: bool,
-    /// Panes pinned by accepted commands, in op order, at most once per identity.
-    /// State has already been applied. Consumers keep surviving panes rigid during
-    /// the next resolution; destroyed targets may be ignored.
-    pub split_requests: Vec<NodeId>,
+    /// Accepted pane commands in op order, at most one per pane. State has already been
+    /// applied. Consumers keep surviving panes that one sized rigid during the next
+    /// resolution; destroyed targets may be ignored.
+    pub split_requests: Vec<PaneCommand>,
     /// Accepted one-shot scroll requests in op order, at most one per target. After this
     /// commit each target is a list, or a View without one that has exactly one scroll
     /// axis (CTL-1), which takes no index; only the View's request may be animated.

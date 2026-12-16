@@ -179,7 +179,7 @@ fn every_per_batch_field_counts_until_its_part_is_cleared() -> Result<(), Box<dy
         &|batch| _ = batch.touched.rows.insert(id),
         &|batch| batch.outputs.scrolls.push(scroll),
         &|batch| batch.outputs.focuses.push(focus),
-        &|batch| batch.outputs.splits.push(id),
+        &|batch| batch.outputs.splits.push(PaneCommand { id, sized: true }),
         &|batch| batch.outputs.selection_edges.push(edge),
     ];
     for mark in marks {

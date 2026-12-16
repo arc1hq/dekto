@@ -52,7 +52,11 @@ export interface ListRangeRequest extends ListWindow {
 
 /** One pane as the last `split_change` reported it. */
 export interface SplitPaneState {
-  /** Points; for a collapsed pane, the size it returns to. */
+  /**
+   * The pane's own size in points, within its range: what a person, the app or the first
+   * layout gave it, also while a window without room for it draws it smaller, or one with
+   * room to spare larger. For a collapsed pane, the size it returns to.
+   */
   readonly size: number;
   readonly collapsed: boolean;
 }

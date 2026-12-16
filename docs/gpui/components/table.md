@@ -52,7 +52,20 @@ timings observational): a drag tick does one O(header panes) read; an adjacent p
 restyles 2 cells per realized row, and the header's `drag: "last"` makes divider k of C
 restyle C − k per row. A window resize restyles 1 cell per row under
 `columnResizing: "lastColumn"` (the last column holds 249 against 250) and every cell
-under `"uniform"`. Quiet frames restyle nothing.
+under `"uniform"`. While the last column is at its minimum a resize restyles the others
+instead, which that bound does not cover. Quiet frames restyle nothing.
+
+## Columns in a narrow window
+
+A column has its own width and the width it has room for, as any pane does
+([Layout](split.md#layout)): once the last column is at its minimum the others give way in
+proportion, and all have their own widths back before the last one grows again. Apps read and
+save own widths; cells use the laid-out ones.
+
+This departs from `NSTableView` on purpose. Probed with columns 130/65/85/87 in 460, 220
+and 460 points: its default style (`lastColumnOnlyAutoresizingStyle`) squeezes only the last
+column and scrolls the rest sideways (130/65/85/70), which a Table does not do; its uniform style
+squeezes all of them (60/40/50/70) and never gives them back (99.5/79.5/89.5/108.5).
 
 ## AppKit inset style
 
@@ -123,4 +136,4 @@ title unless labelled. Placeholders stay unnamed and busy.
   `StripeCounters` stay zero. The per-node loop gains nothing.
 - Tests: `tests::table_layout`, `tests::table_paint`, `tests::table_a11y`.
 
-Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10
+Stage IDs: TB-0, TB-2, TB-4, TB-5, TB-7, TB-7b, TB-8, TB-9, TB-10, spl-4

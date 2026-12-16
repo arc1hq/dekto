@@ -101,12 +101,20 @@ export interface TableProps<T>
   ) => void;
   /** Persisted widths by column key, read when each column first mounts. */
   defaultColumnWidths?: Readonly<Record<string, number>>;
-  /** Native snapshots; `active` is false on a drag's final snapshot: persist then. */
+  /**
+   * Native snapshots; `active` is false on a drag's final snapshot: persist then. The
+   * widths are the columns' own, which a window too narrow for them never changes: not
+   * called when it only squeezes the columns or gives them their widths back.
+   */
   onColumnWidthsChange?: (
     widths: Readonly<Record<string, number>>,
     info: { active: boolean },
   ) => void;
-  /** Which columns absorb container resizes: AppKit's default `"lastColumn"`, or `"uniform"`. */
+  /**
+   * Which columns absorb container resizes: AppKit's default `"lastColumn"`, or
+   * `"uniform"`. Under `"lastColumn"` the others give way once the last one is at its
+   * `minWidth`, and have their own widths back before the last one grows again.
+   */
   columnResizing?: "lastColumn" | "uniform";
   /** Native alternating row backgrounds. */
   alternatingRowBackgrounds?: boolean;
@@ -136,7 +144,10 @@ export interface TableProps<T>
 
 /** List scrolling plus column width commands; do not call them during render. */
 export interface TableHandle extends ListHandle {
-  /** One `set_split_pane` request in the next batch; native clamps it at layout. */
+  /**
+   * One `set_split_pane` request in the next batch; native clamps it at layout. Where
+   * there is no room for the width yet, the column takes it once there is.
+   */
   setColumnWidth(key: string, width: number): void;
 }
 

@@ -504,6 +504,7 @@ fn a_collapsed_pane_is_still_concealed_only_under_its_split() {
     assert!(tree.set_pane_state(
         id(ITEM),
         PaneState {
+            own: None,
             size: None,
             collapsed: false
         }
@@ -512,6 +513,7 @@ fn a_collapsed_pane_is_still_concealed_only_under_its_split() {
     tree.set_pane_state(
         id(ITEM),
         PaneState {
+            own: None,
             size: None,
             collapsed: true,
         },

@@ -49,19 +49,56 @@ divider thickness is the main-axis gap and the cross-axis gap is zero. Its decla
 `direction`, `gap`, `row_gap`, `column_gap` (v57), `flex_wrap` and `align_content` (v57)
 are stored without effect (`layout::split_container_style`).
 
-Visible in-flow panes use their stored size as flex basis, their declared min and max,
-and zero main-axis margins, and drop their `aspect_ratio`, through which Taffy would carry the
-native main-axis min and max to the cross size; other cross-axis styles stay. Hidden and collapsed panes are
-detached but keep layout nodes and return sizes. Absolute children are overlays.
+A pane has two sizes (`PaneState`): `own`, which a person, the app or the first layout
+with any room gave it, and `size`, which the last layout drew it at. A layout is a
+function of the own sizes and the split's extent, never of `size`, so a split comes back
+to the same sizes by every way to a width (spl-4; `split_drag::random` holds it to
+that).
 
-Panes without a stored size share remaining space equally. Otherwise the lowest
-holding priority absorbs a resize in proportion to stored sizes. Commands, revealed
-panes and dragged panes form the top tier (1000), keeping their size while siblings
-absorb the change. A tier that hits its limits is frozen at Taffy's result and the next
-is promoted. AppKit's sidebar item has priority 260 against its neighbour's 250, so a
-pane that must keep its width as the window changes sets `holdingPriority={260}`. All splits outside list rows, nested ones included, share `MAX_SPLIT_PASSES`
-(3) extra root computes per frame; remaining tiers continue next frame. Pinning every pane makes one
-tier that Taffy scales together, so a reset requests all panes but one.
+Visible in-flow panes use their own size within their limits as flex basis, their
+declared min and max, and zero main-axis margins, and drop their `aspect_ratio`, through
+which Taffy would carry the native main-axis min and max to the cross size; other
+cross-axis styles stay. Hidden and collapsed panes are detached but keep layout nodes
+and own sizes. Absolute children are overlays.
+
+Panes without an own size share remaining space equally. Otherwise the lowest holding
+priority takes the difference between the own sizes and the room, in proportion to own
+sizes, then the next (`retained/split/tiers.rs`). The tier that can take the whole
+rest is `Flexible`; those under it are `Spent`, with a flex weight that brings them to
+their limits in the same compute; those over it are `Rigid`, at their own sizes. The
+tiers are chosen from the room of the split's last layout, so a resize computes again only
+when another tier gives way, once however many tiers that skips, and a commit elsewhere
+computes nothing again for a split that is squeezed. Panes that a command sized, or whose
+divider moves, are over all others for one resolution (1000 plus their priority).
+
+Own sizes change only when someone changes them:
+
+- A divider drag or accessibility adjustment that moves its panes makes the size every
+  in-flow pane has on the screen its own. A press that moves nothing keeps no squeeze.
+- A command that sizes or collapses a pane does the same for every other in-flow pane. The
+  pane itself keeps the size it was given or had, within its limits, also where there is no
+  room for it yet, so resetting columns in a narrow window shows once it is wide.
+- Expanding a pane, and hiding a child or showing it again, change none. The pane takes part
+  with the own size it had; while a child is hidden the others go back towards theirs.
+
+No own size is stored while a nested split still goes on in the next frame, as the room of
+any split may change then; pins wait for that too.
+
+`NSSplitView` does the same (probed at 902, 500 and 420 points): 300/200/400 with minimums
+100/80/150 goes to 161/107/150 at 420 and back to 300/200/400, in one step or many; a
+divider moved, or an item collapsed, at 500 makes the sizes there the panes' own; hiding an
+arranged view there does not, and neither does expanding an item. Expanded or shown again, a
+pane gives way with the others of its priority, so a sidebar that must come back at its full
+width needs a higher one. Two things differ. A hidden view's siblings stay as they are in
+`NSSplitView` but for the lowest, which takes its room. And there a sibling that grew into a
+collapsed item's room in a window that was then widened keeps that size for its own, so
+240/760 collapsed at 1001 points and expanded at 1500 gives 207/1292; here, 360/1139.
+
+AppKit's sidebar item has priority 260 against its neighbour's 250, so a pane that must
+keep its width as the window changes sets `holdingPriority={260}`. All splits outside
+list rows, nested ones included, share `MAX_SPLIT_PASSES` (3) extra root computes per
+frame; nested splits that need more continue next frame. A reset requests all panes but
+the one that takes what is left.
 
 Readback never changes the tree revision or rewrites Taffy bases in a steady frame, so
 equal inputs keep the cached result; input changes rebase before layout, so nested
@@ -117,7 +154,7 @@ and nothing cascades.
 - `drag: "last"`: the pane before the divider and `SplitLayout::last`, the last in-flow
   pane when the bands were built. Nothing collapses. Edge grips keep their adjacent
   pair and only restore, at the minimum on the first move. The panes between the pair
-  become the lowest flexible tier and, with zero residual, keep their bases.
+  keep the sizes they had when the drag first moved something.
 
 `drag` and `divider_inset` have no public prop; the internal `RuledSplitView` sets them
 for the Table header.
@@ -133,17 +170,19 @@ A move that collapses or restores a pane brings popovers and focus in step as a 
 would (`Renderer::after_native_concealment`): a popover anchored inside a pane the drag
 collapses posts one `request_close` and stops drawing, focus returns from it if it was
 a blocking layer, and the restore re-arms it ([popover](popover.md#anchor-validity)).
-A collapse command, a revealed pane and a removed declaration revalidate at commit.
+A collapse or expand command and a removed declaration revalidate at commit.
 
 ## Snapshots
 
-`split_change` is posted at the end of layout's split resolution, never from pointer
-or action handlers. Each split keeps its last observed snapshot: panes in child order
-as `{node, size, collapsed}` (a collapsed pane reports its return size; hidden and
-absolute children are not panes). A shown split posts when the pane list, a collapsed
-state or a size (by more than 0.01 pt) differs, which covers drags, resizes, effective
-requests, collapse, hide and unhide. Moves within one frame post one snapshot, and the
-transport's latest channel keeps only the newest per split.
+`split_change` is posted at the end of layout's split resolution, never from pointer or
+action handlers. Each split keeps its last observed snapshot: panes in child order as
+`{node, size, collapsed}`, where `size` is the pane's own size within its limits (hidden
+and absolute children are not panes). A shown split posts when the pane list, a
+collapsed state or an own size (by more than 0.01 pt) differs, which covers drags,
+effective requests, collapse, hide and unhide. A resize posts nothing, so an app that
+stores sizes never stores a squeeze; one that needs the size drawn has `onLayout` on the
+pane's content. Moves within one frame post one snapshot, and the transport's latest
+channel keeps only the newest per split.
 
 `active` is true while a pointer drag is held; the frame after a release posts
 `active: false` even if nothing changed; a move and release within one frame post only
@@ -182,6 +221,7 @@ mark values stale and a quiet frame rewrites them in place, as for sliders.
   Without splits each hook (layout entry, move, press, cursor, release) is one check.
 - The split flag shares an existing mask test in the per-node paint loop; a separate
   per-node test is not allowed ([paint loop](paint-loop.md)).
-- Tests: `tests::split`, `tests::split_drag`, `tests::split_a11y`.
+- Tests: `tests::split`, `tests::split_drag` (own sizes in `own_sizes` and `random`),
+  `tests::split_a11y`.
 
-Stage IDs: SV-3, SV-4, SV-5, SV-6, SV-7a, TB-9
+Stage IDs: SV-3, SV-4, SV-5, SV-6, SV-7a, TB-9, spl-4

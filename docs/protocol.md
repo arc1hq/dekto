@@ -1987,7 +1987,7 @@ Every split object is exact and decodes from an object only: an array in its pla
 - `min`: points in `0..=16777216`, default 0.
 - `max`: points in `0..=16777216`; absent means unbounded.
 - `priority`: integer in `1..=999`, default 250. Lower values absorb container resizes
-  first.
+  first, and have their own sizes back last (see [Panes](#panes)).
 - `collapsible`: default false. It governs user collapse only; commands ignore it.
 - `default_size`: points in `0..=16777216`, optional.
 - `default_collapsed`: default false.
@@ -2022,6 +2022,17 @@ the child count of every touched split at batch end, before the list row checks;
 the limit is reported as
 `{"code":"limit","resource":"split_panes","limit":256,"value":N}`.
 
+**Own sizes.** A pane has a size of its own and the size it is laid out at. Its own size
+comes from `default_size`, `set_split_pane`, a divider drag, or, for a pane with none of
+these, the first layout with any room. The split's extent and the own sizes alone
+decide the laid-out sizes: when the own sizes do not fill the split exactly, the panes
+of the lowest `priority` take the difference in proportion to their own sizes, down to
+`min` or up to `max`, then those of the next. So a split that was made narrower and then
+as wide as before has the sizes it had, however many steps either took. A divider drag
+(or accessibility adjustment) that moves something, and a command that sizes or collapses a
+pane, make every other in-flow pane's laid-out size its own. Expanding a pane, hiding a
+child and showing it again change no own size.
+
 ### Pane commands
 
 ```json
@@ -2039,8 +2050,8 @@ the limit is reported as
   of the batch.
 - It is a command, like `scroll_list`: there is no revision, and a JS commit whose
   only content is this op still sends a batch. Application sets the pane's live
-  state and pins the pane for the next resolution; clamping to `min`/`max` happens at
-  layout.
+  state, and a `size` pins the pane for the next resolution; clamping to `min`/`max`
+  happens at layout. `size` is the pane's own size, also where the split has no room for it yet.
 
 ### Pane snapshots
 
@@ -2059,8 +2070,8 @@ the limit is reported as
 
 - `node` is the split View. `panes` lists every pane in child order: 1 to 256 exact
   objects `{node, size, collapsed}`, with `node` a safe ID, `size` points in
-  `0..=16777216` (for a collapsed pane, the size it returns to) and `collapsed` a
-  boolean.
+  `0..=16777216` (the pane's own size within `min`/`max`, whatever it is laid out at; for
+  a collapsed pane, the size it returns to) and `collapsed` a boolean.
 - `active` is true while a divider drag on this split is in progress. A drag's
   release posts a final snapshot with `active: false`.
 - Decoders reject a missing or extra field (in the event or a pane), an array in
@@ -2071,9 +2082,10 @@ the limit is reported as
   plus its per-entry overhead.
 - Destroying a split View or resetting its `split` declaration retires its pending
   latest channel in the same batch, including a reset followed by a set.
-- Native posts only for a subscribed split, when a pane's size changes by more than
+- Native posts only for a subscribed split, when a pane's own size changes by more than
   0.01 pt or its collapsed state changes, or the list of panes changes, after the
-  split's first resolution; the first resolution posts nothing.
+  split's first resolution; the first resolution posts nothing, and neither does a
+  resize of the split.
 
 ### Dividers
 
@@ -2109,7 +2121,8 @@ collapsed edge grips are not accessibility nodes.
 
 A table (v39) is a composition, not a node kind. It adds two View-only declarations,
 `table` and `table_cell`, and the batch-level `table {id}` apply error, but no op,
-event or channel: column widths are the header split's pane sizes, so
+event or channel: column widths are the header split's pane sizes (an app reads and
+saves the panes' own, cells are drawn at the laid-out ones), so
 `split_change`, `set_split_pane` and the split accessibility apply unchanged (see
 [Split views](#split-views)). Native cell geometry, stripes and accessibility, and
 the JS `Table` component, are described in [Table](gpui/components/table.md).

@@ -340,10 +340,10 @@ fn a_split_that_leaves_its_row_is_laid_out_with_the_window() -> TestResult {
         ops.extend(kept.rows(kept.config(40.0), 301.0, 2, &declared, &panes));
         let mut window = Window::new(&mut app, ops)?;
         assert_eq!(window.widths(0, 2), [120.0, 180.0], "{kept:?}");
-        // The first pane gives way before the second, as it does in any split.
+        // There the panes have the room for their own sizes.
         let row = split_in(0) + if kept.inside { 99 } else { 0 };
         window.commit(vec![remove(LIST, row), append(HOLDER, row)])?;
-        assert_eq!(window.widths(0, 2), [20.0, 180.0], "{kept:?}");
+        assert_eq!(window.widths(0, 2), [100.0, 100.0], "{kept:?}");
         // And back, between other sizes again.
         window.commit(vec![remove(HOLDER, row), append(LIST, row)])?;
         assert_eq!(window.widths(0, 2), [120.0, 180.0], "{kept:?}");
@@ -368,7 +368,8 @@ fn a_split_follows_its_list_as_that_is_resized() -> TestResult {
             }
             assert_eq!(window.step(0), 0, "{kept:?}");
         }
-        assert_eq!(window.snapshots().len(), 10, "{kept:?}");
+        // The panes' own sizes are what they were.
+        assert!(window.snapshots().is_empty(), "{kept:?}");
     }
     Ok(())
 }
@@ -524,23 +525,67 @@ fn a_row_moves_on_to_the_next_panes_in_the_same_frame() -> TestResult {
     Ok(())
 }
 
+/// How many splits `chain` nests in a row.
+const DEPTH: u64 = 8;
+
+/// A list 601 points wide of two rows, each with a split that has another in its second
+/// pane, and so on. Each looks at its own size while the one around it has yet to give it
+/// more, so they settle one after another, each with its first pane at 25 points, the most
+/// it may have. The panes of a row are numbered from the outermost split on.
+fn chain(kept: Kept) -> Vec<Op> {
+    let nested = |depth: u64| {
+        let inner = f64::from(u32::try_from(DEPTH - 1 - depth).expect("a few splits"));
+        let mut pane = ranked(10.0 + 21.0 * inner, 200, OPEN);
+        let declared = row_split(0.0, 0.0).split;
+        pane.view = ViewDeclarations {
+            split_pane: pane.split_pane,
+            split: declared,
+            ..ViewDeclarations::default()
+        }
+        .into();
+        pane
+    };
+    let first = || ranked(20.0, 100, 25.0);
+    let mut declared = row_split(601.0, 40.0);
+    declared.style.width = Some(Length::Percent(number(100.0)));
+    let panes = [first(), nested(0)];
+    let mut ops = kept.rows(kept.config(40.0), 601.0, 2, &declared, &panes);
+    for index in 0..2 {
+        for depth in 1..DEPTH {
+            let parent = pane_in(index, 2 * depth - 1);
+            for (pane, props) in (2 * depth..).zip([first(), nested(depth)]) {
+                let node = pane_in(index, pane);
+                ops.extend([view(node, props), append(parent, node)]);
+            }
+        }
+    }
+    creates_first(ops)
+}
+
+/// The widths that the panes of one row of `chain` end with, `width` wide.
+fn chained(width: f32) -> Vec<f32> {
+    let mut room = width - 1.0;
+    let mut widths = Vec::new();
+    for _ in 0..DEPTH {
+        widths.extend([25.0, room - 25.0]);
+        room -= 26.0;
+    }
+    widths
+}
+
 #[test]
-fn a_row_with_more_tiers_than_a_frame_resolves_goes_on_in_the_next() -> TestResult {
+fn a_row_with_more_nested_splits_than_a_frame_resolves_goes_on_in_the_next() -> TestResult {
     for kept in kinds() {
         let mut app = TestAppContext::single();
-        let panes: Vec<Props> = (1..=8)
-            .map(|priority| ranked(100.0, priority, 110.0))
-            .collect();
-        let ops = kept.rows(kept.config(40.0), 887.0, 2, &row_split(887.0, 40.0), &panes);
-        let mut window = Window::new(&mut app, ops)?;
-        // Seven tiers give up in each of the two rows. A frame computes a row three times
-        // more than it would without its split, and the second goes on from the fourth tier.
-        assert_eq!(window.counters().split_computes, 6, "{kept:?}");
-        assert_eq!(window.step(0), 1, "{kept:?}");
-        assert_eq!(window.counters().split_computes, 12, "{kept:?}");
-        assert_eq!(window.step(0), 0, "{kept:?}");
+        let mut window = Window::new(&mut app, chain(kept))?;
+        // A frame computes a row three times more than it would without its splits, and the
+        // next goes on from there, with the fourth split in its first compute.
+        for (computes, frames) in [(6, 1), (12, 1), (12, 0)] {
+            assert_eq!(window.counters().split_computes, computes, "{kept:?}");
+            assert_eq!(window.step(0), frames, "{kept:?}");
+        }
         for index in 0..2 {
-            assert_eq!(window.widths(index, 8), [110.0; 8], "{kept:?}");
+            assert_eq!(window.widths(index, 2 * DEPTH), chained(601.0), "{kept:?}");
         }
     }
     Ok(())
@@ -550,11 +595,7 @@ fn a_row_with_more_tiers_than_a_frame_resolves_goes_on_in_the_next() -> TestResu
 fn a_frame_laid_out_again_keeps_a_row_that_goes_on_in_the_next() -> TestResult {
     for kept in kinds() {
         let mut app = TestAppContext::single();
-        let panes: Vec<Props> = (1..=8)
-            .map(|priority| ranked(100.0, priority, 110.0))
-            .collect();
-        let ops = kept.rows(kept.config(40.0), 887.0, 2, &row_split(887.0, 40.0), &panes);
-        let mut window = Window::new(&mut app, ops)?;
+        let mut window = Window::new(&mut app, chain(kept))?;
         // As hover does that changes layout when the frame is painted.
         window.update(|renderer, _| renderer.queue_measurement_retry());
         assert_eq!(window.counters().split_computes, 6, "{kept:?}");
@@ -563,7 +604,7 @@ fn a_frame_laid_out_again_keeps_a_row_that_goes_on_in_the_next() -> TestResult {
         }
         settle(&mut window);
         for index in 0..2 {
-            assert_eq!(window.widths(index, 8), [110.0; 8], "{kept:?}");
+            assert_eq!(window.widths(index, 2 * DEPTH), chained(601.0), "{kept:?}");
         }
     }
     Ok(())
@@ -573,20 +614,11 @@ fn a_frame_laid_out_again_keeps_a_row_that_goes_on_in_the_next() -> TestResult {
 fn a_resize_starts_a_row_over_that_was_to_go_on() -> TestResult {
     for kept in kinds() {
         let mut app = TestAppContext::single();
-        let mut declared = row_split(887.0, 40.0);
-        declared.style.width = Some(Length::Percent(number(100.0)));
-        let panes: Vec<Props> = (1..=8)
-            .map(|priority| ranked(100.0, priority, 110.0))
-            .collect();
-        let ops = kept.rows(kept.config(40.0), 887.0, 2, &declared, &panes);
-        let mut window = Window::new(&mut app, ops)?;
-        window.commit(vec![resize_list(447.0)])?;
+        let mut window = Window::new(&mut app, chain(kept))?;
+        window.commit(vec![resize_list(451.0)])?;
         settle(&mut window);
-        // The panes with the lowest priority give way, though the first frame had made
-        // them as large as they may be.
-        let expected = [0.0, 0.0, 0.0, 40.0, 100.0, 100.0, 100.0, 100.0];
         for index in 0..2 {
-            assert_eq!(window.widths(index, 8), expected, "{kept:?}");
+            assert_eq!(window.widths(index, 2 * DEPTH), chained(451.0), "{kept:?}");
         }
     }
     Ok(())
@@ -596,7 +628,7 @@ fn a_resize_starts_a_row_over_that_was_to_go_on() -> TestResult {
 fn measured_rows_share_the_frame_s_row_work_with_their_splits() -> TestResult {
     for kept in kinds().into_iter().filter(|kept| kept.measured) {
         let mut app = TestAppContext::single();
-        // Two tiers give up, so a row takes three of the frame's 32 computations.
+        // Two tiers give up, so a row takes two of the frame's 32 computations.
         let panes = [
             ranked(50.0, 100, 60.0),
             ranked(50.0, 200, 60.0),

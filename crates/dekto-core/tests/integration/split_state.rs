@@ -1,12 +1,21 @@
 //! Native split state, command effects and bounded child-count validation.
 use crate::support::{id, wire::apply};
-use dekto_core::{ApplyError, NonNegative, PaneState, Reason, Resource, Tree};
+use dekto_core::{ApplyError, NonNegative, PaneCommand, PaneState, Reason, Resource, Tree};
 use serde_json::{Value, json};
 
 fn state(size: Option<f64>, collapsed: bool) -> PaneState {
+    let size = size.map(|size| NonNegative::new(size).unwrap());
     PaneState {
-        size: size.map(|size| NonNegative::new(size).unwrap()),
+        own: size,
+        size,
         collapsed,
+    }
+}
+
+fn command(node: u64, sized: bool) -> PaneCommand {
+    PaneCommand {
+        id: id(node),
+        sized,
     }
 }
 
@@ -120,7 +129,10 @@ fn commands_apply_immediately_record_pins_and_ignore_user_collapsibility() {
         ]),
     )
     .unwrap();
-    assert_eq!(changes.split_requests, [id(65537), id(65538)]);
+    assert_eq!(
+        changes.split_requests,
+        [command(65537, true), command(65538, false)]
+    );
     assert_eq!(tree.pane_state(id(65537)), Some(&state(Some(999.0), false)));
     assert_eq!(tree.pane_state(id(65538)), Some(&state(None, true)));
     // A size command preserves collapse and is not clamped until layout.
@@ -129,7 +141,7 @@ fn commands_apply_immediately_record_pins_and_ignore_user_collapsibility() {
         json!([{"op":"set_split_pane","id":65538,"size":10}]),
     )
     .unwrap();
-    assert_eq!(changes.split_requests, [id(65538)]);
+    assert_eq!(changes.split_requests, [command(65538, true)]);
     assert_eq!(tree.pane_state(id(65538)), Some(&state(Some(10.0), true)));
     assert!(changes.live.is_empty());
     let changes = apply(
@@ -137,7 +149,7 @@ fn commands_apply_immediately_record_pins_and_ignore_user_collapsibility() {
         json!([{"op":"set_split_pane","id":65538,"size":10}]),
     )
     .unwrap();
-    assert_eq!(changes.split_requests, [id(65538)]);
+    assert_eq!(changes.split_requests, [command(65538, true)]);
     assert!(
         apply(&mut tree, json!([]))
             .unwrap()
@@ -214,7 +226,7 @@ fn failed_batches_restore_native_state_and_discard_requests() {
         json!([{"op":"set_split_pane","id":65537,"size":7}]),
     )
     .unwrap();
-    assert_eq!(changes.split_requests, [id(65537)]);
+    assert_eq!(changes.split_requests, [command(65537, true)]);
 }
 
 #[test]

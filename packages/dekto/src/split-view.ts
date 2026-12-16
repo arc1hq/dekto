@@ -32,7 +32,10 @@ export type { SplitPaneState } from "./shadow-tree.js";
 
 /** Commands a SplitView's panes by `id`; each call is one request in the next batch. */
 export interface SplitViewHandle {
-  /** Sets the pane's size in points; native clamps it to the pane's range at layout. */
+  /**
+   * Sets the pane's own size in points; native clamps it to the pane's range at layout.
+   * Where there is no room for it yet, the pane takes it once there is.
+   */
   setPaneSize(id: string, size: number): void;
   setPaneCollapsed(id: string, collapsed: boolean): void;
   /** Collapses or expands against the last reported or commanded state. */
@@ -52,7 +55,9 @@ export interface SplitViewProps {
   dividerColor?: ColorValue;
   /**
    * Called for each native snapshot with every pane keyed by `id`. `active` is true
-   * during a divider drag and false on its final snapshot: persist sizes then.
+   * during a divider drag and false on its final snapshot: persist sizes then. The
+   * sizes are the panes' own: not called when the window only squeezes or stretches
+   * them. For the size a pane is drawn at, put `onLayout` on a View that fills it.
    */
   onPanesChange?: (
     panes: Record<string, SplitPaneState>,
@@ -68,13 +73,19 @@ export interface SplitViewProps {
 export interface SplitViewPaneProps {
   /** Required, unique among the panes of one SplitView. */
   id: string;
-  /** Initial size in points; read on mount only. Unsized panes share what is left. */
+  /**
+   * Initial size in points; read on mount only. Unsized panes share what is left. The
+   * pane keeps it as its own size while a window without room for it draws it smaller.
+   */
   defaultSize?: number;
   /** Points, default 0. */
   minSize?: number;
   /** Points, at least `minSize`; absent means unbounded. */
   maxSize?: number;
-  /** Integer `1..=999`, default 250: lower priorities absorb resizes first. */
+  /**
+   * Integer `1..=999`, default 250: lower priorities absorb resizes first, and get
+   * their own size back last.
+   */
   holdingPriority?: number;
   /** Lets the user collapse the pane by dragging; commands collapse it regardless. */
   collapsible?: boolean;

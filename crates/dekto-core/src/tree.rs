@@ -29,7 +29,9 @@ mod outline_validation_tests;
 #[cfg(test)]
 mod stepper_tests;
 
-pub use changes::{ChangeSet, InputReply, NodeChange, SelectionEdge, SelectionReply, SliderReply};
+pub use changes::{
+    ChangeSet, InputReply, NodeChange, PaneCommand, SelectionEdge, SelectionReply, SliderReply,
+};
 
 /// Maximum ancestors of a node reachable from a native root.
 pub const MAX_DEPTH: usize = 256;
@@ -748,8 +750,8 @@ struct Outputs {
     scrolls: Vec<crate::ListScroll>,
     /// Admitted `Op::Focus` requests, also those whose target a later op destroyed.
     focuses: Vec<crate::FocusRequest>,
-    /// Panes whose `Op::SetSplitPane` request was admitted.
-    splits: Vec<NodeId>,
+    /// Admitted `Op::SetSplitPane` requests.
+    splits: Vec<PaneCommand>,
     /// Rows that joined, left or moved within a selectable list.
     selection_edges: Vec<SelectionEdge>,
     /// Windows the batch opened or closed, in op order; a window it both opened and
