@@ -105,7 +105,10 @@ changes refresh runs with no layout write; layout fields queue style conversion 
 invalidate that row's measurement, and inline Text uses its paragraph's rebuild path.
 Cursor declarations gain hover interest. Trees that never declare the overlay pay nothing:
 `SelectionStyles::declared` stays false until a commit sets a `selected_style`, and
-`layout` calls `sync_selection_styles` only while the table has rows.
+`layout` calls `sync_selection_styles` only while the table has rows. A `Button` that is not
+filled declares one for its title (hue-5c), so most apps do set the flag. What they then pay
+is the ownership lookup of each touched row and focus-group cell; nothing is stored for a Text
+in neither.
 
 ## Accessibility
 
