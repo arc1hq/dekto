@@ -593,14 +593,16 @@ fn an_offset_decides_by_where_the_rows_put_it_and_not_by_too_small_an_estimate(
         feed.settle();
         feed.assert_at_end("past the end");
 
-        if reading.estimate.is_some_and(|estimate| estimate > 100.0) {
-            continue;
-        }
         let mut feed = opened(&rows, 300.0);
         feed.settle();
         assert_eq!(feed.end(), (false, false), "{reading:?}");
-        // What JS mounts above it later moves the offset and not the rows in view.
-        assert!(reading.windowed || feed.offset() == 300.0, "{reading:?}");
+        // What is measured above it later moves the offset and not the rows in view, and by
+        // too large an estimate it is in the first row.
+        let exact = reading.estimate.is_none_or(|estimate| estimate <= 100.0);
+        assert!(
+            reading.windowed || !exact || feed.offset() == 300.0,
+            "{reading:?}"
+        );
         // Rows that do fit are at their end at any offset.
         let mut feed = opened(&[100.0; 2], 0.0);
         feed.settle();

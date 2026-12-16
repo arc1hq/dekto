@@ -5,7 +5,9 @@
 //! that does at the end it has just measured, so the frame that draws new content already
 //! shows it there. Only movements change the flag: the person's and a reveal's by their
 //! direction, a scroll request's by where it lands. A layout never does, so content that
-//! streams in cannot pull at a person who reads further up.
+//! streams in cannot pull at a person who reads further up. Only a movement towards the end
+//! and a request of a list are judged once more: where its rows were taken to be longer than
+//! they are, its end is not where it seemed to be then (`land_list`).
 //!
 //! A list's end moves in more places than a View's: in the commit that edits a windowed
 //! list's rows, and with every row a pass measures. The offset of a list that follows is its
@@ -19,7 +21,7 @@ use super::nodes::Slot;
 use super::scroll::ScrollState;
 use super::scroll_motion::{Motions, request_axis};
 use super::{Renderer, props};
-use dekto_core::{NodeChange, NodeId, NodeMap, NodeRef};
+use dekto_core::{NodeChange, NodeId, NodeMap, NodeRef, NodeSet, Tree};
 
 /// What a container that declares `stick_to_end` does when its end moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,8 @@ impl Stick {
 #[derive(Debug, Default)]
 pub(super) struct Followers {
     pub(super) views: NodeMap<Stick>,
+    /// The free lists of `views` that are to be judged once more (`judge_landed`).
+    landed: NodeSet,
 }
 
 impl Followers {
@@ -55,6 +59,7 @@ impl Followers {
     pub(super) fn remove(&mut self, id: NodeId) {
         if !self.views.is_empty() {
             self.views.remove(&id);
+            self.landed.remove(&id);
         }
     }
 
@@ -70,6 +75,7 @@ impl Followers {
             return false;
         };
         *stick = Stick::of(following);
+        self.landed.remove(&id);
         true
     }
 
@@ -190,6 +196,49 @@ impl Renderer {
             .pull(state.id, scroll, &self.animation.motions);
     }
 
+    /// List `slot` has just been moved towards its end, or been asked to go somewhere, and is
+    /// `at_end` by what its rows are taken to be. Where that is too long, it only seems to
+    /// have stopped short, so that one that is not there is judged again when its rows are
+    /// what they are going to be. A list that has its rows from the start is not.
+    pub(super) fn land_list(&mut self, slot: Slot, at_end: bool) {
+        self.settle_following(slot, at_end);
+        let id = self.nodes.get(slot).id;
+        let followers = &mut self.animation.followers;
+        if !at_end && !self.lists.estimated.is_empty() && followers.views.contains_key(&id) {
+            followers.landed.insert(id);
+        }
+    }
+
+    /// Judges the lists that `land_list` left open and whose rows have settled: one that
+    /// shows its end follows it, as if it had been there when it landed. Call it when no
+    /// list waits for a measurement. Returns those that this moved, by less than the
+    /// tolerance of `at_end`.
+    pub(super) fn judge_landed(&mut self, tree: &Tree) -> Vec<Slot> {
+        if self.animation.followers.landed.is_empty() {
+            return Vec::new();
+        }
+        let mut landed: Vec<_> = self.animation.followers.landed.iter().copied().collect();
+        // Their layouts share one budget of row work, in an order of its own.
+        landed.sort_unstable();
+        landed.retain(|&id| self.shown(tree, id));
+        let mut moved = Vec::new();
+        for id in landed {
+            let Some(slot) = self
+                .nodes
+                .slot(id)
+                .filter(|&slot| self.rows_settled(tree, slot))
+            else {
+                continue;
+            };
+            let before = self.list_offset(id);
+            self.settle_following(slot, self.at_end(slot));
+            if self.list_offset(id) != before {
+                moved.push(slot);
+            }
+        }
+        moved
+    }
+
     /// Puts list `id` at the end its scroll state was just clamped into, if it follows that.
     /// Its rows are layout roots of their own, so that the window's layout did not change
     /// does not mean that nothing has to republish.
@@ -200,10 +249,13 @@ impl Renderer {
             self.dormant_scroll.get_mut(&id).map(Box::as_mut)
         };
         if let Some(scroll) = scroll {
-            self.a11y_dirty |= self
-                .animation
-                .followers
-                .pull(id, scroll, &self.animation.motions);
+            let followers = &mut self.animation.followers;
+            let unjudged = followers.views.get(&id) == Some(&Stick::Unjudged);
+            self.a11y_dirty |= followers.pull(id, scroll, &self.animation.motions);
+            // Where it stood when it got the prop is judged by rows that may be estimates.
+            if unjudged && !followers.follows(id) && !self.lists.estimated.is_empty() {
+                followers.landed.insert(id);
+            }
         }
     }
 }

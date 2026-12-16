@@ -1475,7 +1475,10 @@ impl Renderer {
             }
         }
         self.animation.motions.settle_reveal(self.focus.reveal);
-        let moved = self.reveal_input_caret(tree, window.text_system(), scale);
+        let mut moved = self.reveal_input_caret(tree, window.text_system(), scale);
+        if !self.lists.measurement.pending {
+            moved.extend(self.judge_landed(tree));
+        }
         if !moved.is_empty() {
             self.layout_list_set(tree, moved, scale, window);
             self.settle_scrollers(tree, scale, window.text_system());

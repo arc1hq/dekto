@@ -49,12 +49,11 @@ fn a_focus_reveal_lets_go_towards_the_start_and_takes_hold_at_the_end(app: &mut 
         feed.assert_follows(false, "a row far above");
 
         // That added a row, which nothing has measured. Taken to be taller than the
-        // viewport, it is revealed by its start.
+        // viewport, it is revealed by its start, which is the end once it is measured.
         let last = feed.node(feed.rows.len() - 1);
         feed.window.commit(vec![focus(last, true)]).unwrap();
         feed.settle();
-        let fits = reading.estimate.is_none_or(|estimate| estimate < VIEWPORT);
-        assert_eq!(feed.end().1, fits, "{reading:?}: a row not measured yet");
+        feed.assert_follows(true, "a row not measured yet");
     }
 }
 

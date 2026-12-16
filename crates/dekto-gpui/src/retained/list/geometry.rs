@@ -445,7 +445,7 @@ impl Renderer {
     }
 
     /// Logical offset of list `id`, whether its state is realized or dormant.
-    pub(super) fn list_offset(&self, id: NodeId) -> LogicalAxes {
+    pub(in crate::retained) fn list_offset(&self, id: NodeId) -> LogicalAxes {
         self.nodes
             .slot(id)
             .and_then(|slot| self.nodes.get(slot).scroll.as_deref())

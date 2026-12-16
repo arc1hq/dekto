@@ -2,7 +2,7 @@
 //! the frame that draws the change. `at_end` covers the event, `model` both at random.
 use super::super::windows::{SECOND, spec};
 use super::*;
-use dekto_core::{IndexTarget, ItemExtent, ListConfig, ListExtent, ViewPatch};
+use dekto_core::{EstimatedItemExtent, IndexTarget, ItemExtent, ListConfig, ListExtent, ViewPatch};
 
 /// [`scrolled`] with the View declaring `stick_to_end`.
 pub(super) fn sticky(parent: u64, node: u64, content: u64) -> Vec<Op> {
@@ -616,6 +616,64 @@ fn a_row_that_gets_the_prop_while_it_is_away_is_judged_when_it_shows(app: &mut T
         assert_at(&mut window, VIEW, if follows { 1_100.0 } else { 0.0 });
         grow(&mut window, 1_000.0);
     }
+}
+
+#[gpui::test]
+fn a_list_that_gets_the_prop_while_it_is_away_is_judged_by_its_measured_rows(
+    app: &mut TestAppContext,
+) {
+    let settle = |window: &mut TestWindow| while window.step(0) > 0 {};
+    let declared = |sticks| ListConfig {
+        extent: ListExtent::Estimated(EstimatedItemExtent::new(1_000.0).unwrap()),
+        stick_to_end: sticks,
+        ..list()
+    };
+    let row = |index: u64| CONTENT + index;
+    let mut inner = vec![view(
+        VIEW,
+        Props {
+            list: Some(Box::new(declared(false))),
+            ..styled(fixed(100.0, 100.0))
+        },
+    )];
+    for index in 0..5 {
+        let content = styled(fixed(100.0, 100.0));
+        inner.extend([view(row(index), content), append(VIEW, row(index))]);
+    }
+    let mut window = TestWindow::new(app, in_first_row(inner)).unwrap();
+    settle(&mut window);
+    window
+        .commit(vec![scroll(VIEW, ScrollTarget::End, false)])
+        .unwrap();
+    settle(&mut window);
+    window.commit(vec![show_row(true)]).unwrap();
+    // A row of 50 points that is taken to have 1,000 replaces the one that it ended at.
+    let gets_the_prop = PropsPatch {
+        list: Some(Box::new(Patch::Set(declared(true)))),
+        ..PropsPatch::default()
+    };
+    let new = row(5) + 1_000;
+    window
+        .commit(vec![
+            patch(VIEW, gets_the_prop),
+            remove(VIEW, row(4)),
+            view(new, styled(fixed(100.0, 50.0))),
+            append(VIEW, new),
+        ])
+        .unwrap();
+    window.commit(vec![show_row(false)]).unwrap();
+    settle(&mut window);
+    let end = |window: &mut TestWindow| {
+        window.read(|surface| {
+            let renderer = &surface.renderer;
+            let offset = renderer.logical_scroll_offset(id(VIEW)).map(|at| at.y);
+            (offset, renderer.list_end(id(VIEW)))
+        })
+    };
+    assert_eq!(end(&mut window), (Some(350.0), Some((true, true))));
+    window.commit(vec![resize(new, 100.0, 80.0)]).unwrap();
+    settle(&mut window);
+    assert_eq!(end(&mut window), (Some(380.0), Some((true, true))));
 }
 
 #[gpui::test]

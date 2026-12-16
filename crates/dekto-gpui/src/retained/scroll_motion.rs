@@ -383,7 +383,11 @@ impl Renderer {
             if let Some(at_end) = at_end {
                 // Only the one axis the container scrolls can have moved.
                 let towards_end = offset.x > before.x || offset.y > before.y;
-                self.settle_following(slot, towards_end && at_end);
+                if towards_end && self.is_list(slot) {
+                    self.land_list(slot, at_end);
+                } else {
+                    self.settle_following(slot, towards_end && at_end);
+                }
             }
         }
         true

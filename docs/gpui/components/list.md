@@ -95,8 +95,12 @@ asks for no frames. With nothing waiting, layout checks two empty maps per list;
 An `offset` is held only while it is at the end, which rows estimated too short can put
 before the place that was asked for: each pass that measures rows goes there again, until
 it is not at the end or the last row is mounted and every window is ready. From there the
-anchor of the leading row keeps what the list shows. Where a request lands also decides
-whether a list with `stick_to_end` follows its end, and each of these passes decides again.
+anchor of the leading row keeps what the list shows.
+
+Where a request lands also decides whether a list with `stick_to_end` follows its end, and
+each of these passes decides again. One that stopped short of the end is judged once more
+when its rows have settled (`Renderer::judge_landed`): they may have turned out so much
+shorter that it shows the end after all.
 
 A fixed list holds its target for the same reason when it is in a measured row: the first
 phase of a pass can lay it out at the size its row had before the commit. Its hold ends

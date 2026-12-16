@@ -3,11 +3,12 @@
 
 #[cfg(any(test, feature = "test-support"))]
 use super::RowIndex;
-use super::geometry::{ListGeometry, ModeRows, mounted_node};
+use super::geometry::{ListGeometry, ModeRows, list_cross, mounted_node};
 use super::state::WaitingScroll;
 use super::sticky::{occupied_main, sticky_placement};
 use super::windowed::Windowed;
-use super::{along, core_invariant, list_config, list_row_of, list_scroll_mut};
+use super::{along, core_invariant, list_config, list_row_of, list_scroll_mut, main_axis};
+use crate::retained::list_binding::RowSpan;
 use crate::retained::list_logical::LogicalRow;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
@@ -162,7 +163,7 @@ impl Renderer {
         }
         // As a View's request does (`landed`), whether or not it moved anything.
         let at_end = self.at_end(slot);
-        self.settle_following(slot, at_end);
+        self.land_list(slot, at_end);
         if !at_end && matches!(target, dekto_core::ScrollTarget::Offset(_)) {
             self.focus.scroll_holds.remove(&self.nodes.get(slot).id);
         }
@@ -390,6 +391,27 @@ impl Renderer {
                     .is_some_and(|last| state.binding.slot(LogicalRow(row.min(last))).is_none())
             })
         });
+    }
+
+    /// Whether the rows of list `slot` from its viewport to the far edge of its layout window
+    /// are what they are going to be, given that no list waits for a measurement: the rows of
+    /// a windowed list that JS has not mounted are not, nor are those of a list without any
+    /// room. The rows above do not move the viewport against the end.
+    pub(in crate::retained) fn rows_settled(&self, tree: &Tree, slot: Slot) -> bool {
+        let geometry = self.list_geometry(tree, slot, self.scale.unwrap_or(1.0));
+        if geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
+            return false;
+        }
+        let id = self.nodes.get(slot).id;
+        let state = self.lists.windowed.get(&id).filter(|_| geometry.estimated);
+        state.is_none_or(|state| {
+            let offset = main_axis(self.list_offset(id), geometry.axis);
+            let end = offset + f64::from(geometry.viewport) + geometry.overscan;
+            let rows = state.point_range(geometry, offset, end);
+            let rows = LogicalRow(rows.start)..LogicalRow(rows.end);
+            core_invariant(state.rows.spans(&state.binding, rows))
+                .all(|span| matches!(span, RowSpan::Mounted { .. }))
+        })
     }
 
     /// Logical index storage size for benchmark bounds, in O(1).
