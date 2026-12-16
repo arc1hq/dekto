@@ -306,6 +306,46 @@ disabled to assistive technology but has `press` is pressed, as it is when it is
 one counts for nothing.
 The tests are in `tests/default_button.rs`.
 
+## The focus ring
+
+The system's ring goes round the box of a View that declares `focus_ring`
+([protocol](../../protocol.md#focus-ring)), so a control is ringed as `NSButton` is and reserves
+no border for it. `paint::focus_ring::ring_target` finds that box once a frame, from the focused
+node `F`, and stops at the first that answers:
+
+1. No ring while `Focus::shows_ring_on(F)` is false: nothing focused, a click moved the focus
+   there, or the window is not key. None either while `F` has a nonempty `focus_style`, which is
+   the app's own look. `F` is never behind an open sheet, which takes the focus from the page.
+2. `F` is a text field: its own box, with the field's numbers
+   ([text-input.md](text-input.md#focus-ring)). A multiline one has none.
+3. `F` itself, when it declares `focus_ring`: a Button, a segment, a Picker, a toolbar item.
+4. `F`'s first child, unless that takes the focus itself: a Checkbox's box, a Switch's track, beside
+   a label that has no ring. A Button that comes first in a focusable card is no mark of the card.
+5. `F`'s parent, when that is a focus group: the group, or the group's own parent. A
+   DateCalendar's days are the members, and the View round their grid is AppKit's whole frame.
+
+So at most five nodes are read, never a list of children, and the paint loop keeps the one
+comparison per node it had for text fields. Slider and Stepper draw the same ring round their own
+parts.
+
+| Ring    | Outside the box | Inside it | Corner radius    | Who                                    |
+| ------- | --------------- | --------- | ---------------- | -------------------------------------- |
+| Control | 3 pt            | 0.5 pt    | The box's + 3    | `focus_ring`, a Slider's knob, Stepper |
+| Field   | 2 pt            | 1.5 pt    | The box's + 2.75 | Text fields                            |
+
+- **Colour.** `keyboardFocusIndicatorColor`, the system's accent-tinted colour at its own alpha,
+  in every control and whatever its `color` is.
+- **At a clip edge.** Where the box touches its clip (a ScrollView's edge, an
+  `overflow: "hidden"` box, the window) the ring has no room outside. Each side of it that would
+  be cut moves in to the clip, keeping its 3.5 pt, so the ring stays whole. A box that is itself
+  cut has its ring cut with it.
+- **Cost.** The ring is paint. A focus change by key sends no batch and lays nothing out, and
+  costs no more with the ring than without.
+- **Order.** The ring is painted after the box's children and border, under the ancestors' clip
+  and below later siblings.
+
+The tests are in `tests/field_ring.rs` and `tests/focus_ring.rs`.
+
 ## Invariants
 
 - An Enter presses at most one node: the default button, or else the focused one. While the

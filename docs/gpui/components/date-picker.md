@@ -389,7 +389,7 @@ The grid always holds 42 cells (six rows), starting on the first weekday on or b
 the 1st, adjacent months' grey days included, keyed by ISO date. Each cell is a
 pressable, focusable View, absolutely placed, holding one pressable Text with its
 digits, so a cell is three nodes (View, Text and Raw). The View is the selected fill
-and carries the ring, the press native keys send and the accessibility; the Text is
+and carries the press native keys send and the accessibility; the Text is
 hidden from accessibility, so the cell's label is all a reader hears, and is the cell's
 pointer tile (C3-9). The label is the long date formatted in JS (`longDate`) from
 `long_date_pattern`, `months`, `weekdays` and `digits` with the v45 grammar, because
@@ -430,7 +430,7 @@ frame's edge. The frame is 138.5 × 148.
 - Cell: AppKit's selected fill, 19 × 16 pt, radius 3, at x 3.5 + 18.5 × column and
   y 38.5 + 18 × row. Neighbouring cells overlap by 0.5 pt, and only a selected one
   paints.
-- Tile: the digits are an 18.5 × 18 Text inside the cell's 1 pt ring border, from the
+- Tile: the digits are an 18.5 × 18 Text inside the cell, from the
   fill's left edge and 2 pt above it to the fill's bottom, so the tiles meet edge to
   edge. AppKit picks a day for a click in the 2 pt between two rows and gives the whole
   band to the row below, and a click 0.5 pt under the last row picks nothing (CUA-4),
@@ -462,7 +462,7 @@ the Dark box only.
 | Weekdays, arrows, dot (secondary) | #7f7f7f (127)                   | #9f9f9f (159)                   | AppKit secondary label                           |
 | Hairline                          | #e6e6e6                         | #3d3d3d                         | NSDatePicker hairline                            |
 | Today's digit                     | #2962d9                         | #4f9ef8 (79 158 248)            | Dark is NSDatePicker's lighter today ink (CUA-7) |
-| Focus ring                        | #99caff                         | #99caff                         | Button's pale focus blue                         |
+| Focus ring                        | `"keyboardFocusIndicatorColor"` | `"keyboardFocusIndicatorColor"` | the system's                                     |
 
 Until hue-8b the selected fill was #2962d9 and #2458ca, which look like the blue accent's own
 values read off a P3 display; nobody has compared the new ones with NSDatePicker on screen yet.
@@ -477,10 +477,12 @@ grid holds focus in the active window, so the overlay calendar, which focus neve
 enters, always shows the grey form. Only the selected cell declares the overlay.
 Today's number is at the regular weight, as AppKit draws it. AppKit draws out-of-range
 days fainter than grey days (about 62 in Dark); Dekto uses the grey-day ink for both.
-The ring is a reserved transparent 1 pt cell border that becomes #99caff through
-`focusStyle`, so the inline calendar shows a native ring on the focused day with no JS;
-it goes around the day, not the whole calendar as AppKit draws it, because Dekto focus
-sits on the cell. Not reproduced from CUA-4's Dark captures: the bottom pixels' 58 then
+The focus ring goes round the whole calendar, as AppKit draws it, while one of the days has the
+focus. It is declared on a View that is AppKit's 138.5 × 148 frame in both appearances: the
+calendar's own box differs from that frame, by more in Dark than in Light. That View's margins
+reach from the content to the frame's edges and its padding puts the grid back, so nothing else
+moves, and it takes no press from the header under it. Native finds it as the parent of the
+focused day's group. A flip of the appearance patches its bottom margin and padding. Not reproduced from CUA-4's Dark captures: the bottom pixels' 58 then
 88, the side border's 52 against 56, and a 1 pt darker line (38, 39) under the top
 border.
 

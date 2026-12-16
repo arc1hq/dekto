@@ -1142,8 +1142,8 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   const style = (id: number) =>
     drawnIn(runtime.node(id).props.style, scheme) as Look;
   const grid = runtime.grid();
-  const box = runtime.node(grid).parent ?? 0;
-  const [header, weekdays, hairline, , bottom] = runtime.node(box).children;
+  const box = runtime.box();
+  const [header, weekdays, hairline, ring, bottom] = runtime.node(box).children;
   // Square 0.5 pt border ≈232 on white (N8), drawn as AppKit draws it inside its
   // 138.5 × 148 frame (C3-10): 0.5 pt in on the left, top and right, flush at the
   // bottom. The margins are the frame's rest, so the content stays at x 3 and y 1.
@@ -1178,6 +1178,17 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   });
   expect(runtime.node(hairline ?? 0).children).toEqual([]);
   expect(style(grid)).toMatchObject({ height: { points: 108 } });
+  // The focus ring's View, the grid's parent, is the whole 138.5 × 148 frame in both
+  // appearances, as AppKit's ring is: from the content's x 3 and the grid's y 38.5 its
+  // margins go back to 0 and 0 and on to the far edges, and its padding is as much again,
+  // so the grid stays where it was.
+  expect(runtime.node(ring ?? 0).children).toEqual([grid]);
+  expect(runtime.node(ring ?? 0).props.focus_ring).toBe(true);
+  expect(style(ring ?? 0)).toMatchObject({
+    grow: 1,
+    margin: [-38.5, -3, -0.5, -3],
+    padding: [38.5, 3, 0.5, 3],
+  });
   // Grey triangles and a 9 pt dot (SF's ● at 9 pt is AppKit's 7 pt dot) (N8).
   const glyphs = ["Previous month", "Today", "Next month"].map((label) => {
     const id = headerButton(runtime, label);
@@ -1211,13 +1222,13 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     });
   }
   // A cell is AppKit's 19 × 16 selected fill with radius 3, at x 3.5 + 18.5 ×
-  // column and y 38.5 + 18 × row from the frame's edge. Its digits sit inside its
-  // 1 pt border on an 18.5 × 18 tile from x 3.5 + 18.5 × column and y 36.5 + 18 ×
-  // row to the fill's bottom: the tiles meet edge to edge, each row owning the
-  // whole 2 pt band above it, and the last row's tile ends with its fill, 2 pt
-  // short of the grid's end (C4-4). Their 14 pt line, 1 pt lower than the 16 pt
-  // line the fill's top would hold, centres the digits where that line did, and
-  // fills the tile's content box; it ends 2.25 pt inside the fill's right edge.
+  // column and y 38.5 + 18 × row from the frame's edge. Its digits sit on an
+  // 18.5 × 18 tile from x 3.5 + 18.5 × column and y 36.5 + 18 × row to the fill's
+  // bottom: the tiles meet edge to edge, each row owning the whole 2 pt band above
+  // it, and the last row's tile ends with its fill, 2 pt short of the grid's end
+  // (C4-4). Their 14 pt line, 1 pt lower than the 16 pt line the fill's top would
+  // hold, centres the digits where that line did, and fills the tile's content box;
+  // it ends 2.25 pt inside the fill's right edge.
   for (const [index, id] of runtime.cells().entries()) {
     expect(style(id)).toMatchObject({
       width: { points: 19 },
@@ -1229,12 +1240,12 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
         "auto",
         { points: 0.5 + (index % 7) * 18.5 },
       ],
-      border_width: 1,
     });
     expect(style(id)).not.toHaveProperty("padding");
+    expect(style(id)).not.toHaveProperty("border_width");
     expect(style(runtime.digits(id))).toMatchObject({
       position: "absolute",
-      inset: [{ points: -3 }, "auto", "auto", { points: -1 }],
+      inset: [{ points: -2 }, "auto", "auto", { points: 0 }],
       width: { points: 18.5 },
       height: { points: 18 },
       padding: [4, 1.75, 0, 0],
@@ -1282,7 +1293,7 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   expect(runtime.batches).toHaveLength(sent + 1);
   expect(
     runtime.batches.at(-1)?.ops.map((op) => op.op === "patch" && op.id),
-  ).toEqual([header, box]);
+  ).toEqual([header, ring, box]);
   expect(style(box)).toMatchObject({
     width: { points: 136.5 },
     height: { points: 146 },
@@ -1296,6 +1307,10 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     margin: [-0.5, -1.25, 0, 0],
   });
   expect(frame()).toEqual(light);
+  expect(style(ring ?? 0)).toMatchObject({
+    margin: [-38.5, -3, -1.5, -3],
+    padding: [38.5, 3, 1.5, 3],
+  });
   expect(ink("2026-11-11")).toEqual([223, 223, 223, 255]);
   expect(ink("2026-12-01")).toEqual([94, 94, 94, 255]);
   expect(style(bottom ?? 0).background).toEqual([94, 94, 94, 255]);
@@ -1318,9 +1333,7 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
 
 test("short weekday names too wide for the 18.5 pt column fall back to the very short ones", () => {
   const row = (runtime: Runtime) => {
-    const [weekdays] = runtime
-      .node(runtime.node(runtime.grid()).parent ?? 0)
-      .children.slice(1);
+    const [weekdays] = runtime.node(runtime.box()).children.slice(1);
     return runtime.node(weekdays ?? 0).children.map(runtime.text);
   };
   const chinese = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];

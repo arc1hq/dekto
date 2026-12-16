@@ -113,7 +113,7 @@ one of those layers is behind it (`FrontSheet::covers`):
 - the sheet, and a menu or popover opened from it, do not;
 - a modal has no AppKit counterpart and changes nothing.
 
-Two things read it. `Renderer::activity` selects `inactive_style` for the nodes in
+Three things read it. `Renderer::activity` selects `inactive_style` for the nodes in
 `Layers::covered`, the declaring ones behind the sheet, which `Renderer::settle_covered` keeps at
 commit: when the front sheet changes it looks at every node that declares the overlay and
 restyles those whose place changed; while the sheet stays, a commit pays only for the nodes it

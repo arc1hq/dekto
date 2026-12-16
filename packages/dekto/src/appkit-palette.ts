@@ -13,9 +13,6 @@
  * separator grey) stays a literal in its component.
  */
 export enum AppKitColor {
-  /** Button's pale blue focus ring (A7), which Toolbar items and DateCalendar cells copy. */
-  FOCUS_RING = "#99caff",
-
   /** The Light border and separator grey of Menu and Popover. */
   SEPARATOR_LIGHT = "#c6c6c8",
 

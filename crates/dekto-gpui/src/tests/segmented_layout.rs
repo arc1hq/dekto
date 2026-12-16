@@ -1,12 +1,11 @@
 //! The package's `SegmentedControl` tree (`segmented-control.ts`) laid out at the 2x
-//! scale of a Retina display: a row track, segments sized from their labels with the 2 pt
-//! ring border, one label Text each, and an absolute 1 pt separator inside every segment
-//! but the last, inset from the segment's padding box. The track is bounded by its
-//! parent's width and its segments may shrink below their one-line labels. `Tabs`
-//! (`tabs.ts`) wraps the same track in a View bounded the same way. The trees are written
-//! out here, so these tests pin what the layout
-//! makes of the declared geometry, not the package's values; `segmented-control.test.ts`
-//! and `tabs.test.ts` pin those.
+//! scale of a Retina display: a row track, segments sized from their labels, one label Text
+//! each, and an absolute 1 pt separator inside every segment but the last, inset from the
+//! segment's edges. The track is bounded by its parent's width and its segments may shrink
+//! below their one-line labels. `Tabs` (`tabs.ts`) wraps the same track in a View bounded
+//! the same way. The trees are written out here, so these tests pin what the layout makes of
+//! the declared geometry, not the package's values; `segmented-control.test.ts` and
+//! `tabs.test.ts` pin those.
 use super::fixtures::number;
 use super::{
     fixtures::{append, raw, styled, text, view},
@@ -31,7 +30,7 @@ const SEGMENT_NODES: u64 = 4;
 struct Chrome {
     /// The track's padding on every side.
     track_padding: f64,
-    /// A segment's vertical padding, inside its 2 pt ring border.
+    /// A segment's vertical padding.
     segment_padding: f64,
     /// The labels' font size; `None` is the default 14 pt.
     font_size: Option<f64>,
@@ -46,19 +45,19 @@ struct Chrome {
     room: Room,
 }
 
-/// How a segment's 8 pt on each side of its label is split between the segment's
+/// How a segment's 10 pt on each side of its label is split between the segment's
 /// horizontal padding, which flex layout never shrinks, and the label's horizontal
 /// margin, inside the segment's content box, which shrinks with the label's room. A
-/// segment is never narrower than its padding and 2 pt ring border on each side.
+/// segment is never narrower than its padding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Room {
     padding: f64,
     margin: f64,
 }
 
-/// All 8 pt as the segment's padding, as before tz-4: a segment is never under 20 pt.
+/// All 10 pt as the segment's padding, as before tz-4: a segment is never under 20 pt.
 const PADDED: Room = Room {
-    padding: 8.0,
+    padding: 10.0,
     margin: 0.0,
 };
 
@@ -75,14 +74,14 @@ enum TrackBound {
 /// The chrome `segmented-control.ts` ships, for a standalone control and Tabs' bar alike.
 const SHIPPED: Chrome = Chrome {
     track_padding: 0.0,
-    segment_padding: 1.5,
+    segment_padding: 3.5,
     font_size: None,
     shrinks: true,
     one_line: true,
     content_basis: true,
     track_bound: TrackBound::Parent,
     room: Room {
-        padding: 4.0,
+        padding: 6.0,
         margin: 4.0,
     },
 };
@@ -166,7 +165,6 @@ fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) ->
             min_width: chrome.shrinks.then(|| points(0.0)),
             align: Some(Align::Center),
             justify: Some(Justify::Center),
-            border_width: Some(dekto_core::Edges::all(number(2.0))),
             padding: Some(
                 [
                     number(chrome.segment_padding),
@@ -196,12 +194,7 @@ fn track(chrome: Chrome, app: &Style, labels: &[&str], selected: Option<u64>) ->
                     node + 3,
                     styled(Style {
                         position: Some(Position::Absolute),
-                        inset: Some(Edges::from([
-                            at(3.0),
-                            at(-1.0),
-                            at(3.0),
-                            SignedLength::Auto,
-                        ])),
+                        inset: Some(Edges::from([at(5.0), at(1.0), at(5.0), SignedLength::Auto])),
                         width: Some(points(1.0)),
                         ..Style::default()
                     }),
@@ -239,15 +232,15 @@ fn laid_out(chrome: Chrome) -> Laid {
 /// control's height is its chrome around one label line and nothing else: no minimum
 /// height applies, and the default 14 pt label lays out on a 17 pt line (16.8 snapped
 /// to whole device pixels at 2x). Before look-5 the package declared 2 pt of track
-/// padding and 3 pt of segment padding, 31 pt in all with 17 pt separators; it now
-/// declares none and 1.5 pt, `AppKit`'s 24 and 14. An app font still sizes the control.
+/// padding and 5 pt beside each label line, 31 pt in all with 17 pt separators; it now
+/// declares none and 3.5 pt, `AppKit`'s 24 and 14. An app font still sizes the control.
 #[test]
 fn a_segmented_control_is_its_chrome_around_one_label_line() {
     for (chrome, expected) in [
         (
             Chrome {
                 track_padding: 2.0,
-                segment_padding: 3.0,
+                segment_padding: 5.0,
                 ..SHIPPED
             },
             Laid {
@@ -342,7 +335,7 @@ enum Parent {
     TightStart,
 }
 
-/// A parent narrower than three or four segments' padding and ring borders (20 pt each).
+/// A parent narrower than three or four segments that pad their labels by 10 pt (20 pt each).
 const TIGHT: f64 = 50.0;
 
 /// A segment's or label's left and right edge, in points from the track's left edge.
@@ -554,8 +547,8 @@ fn span(left: f32, right: f32) -> Span {
     Span { left, right }
 }
 
-/// A segment's chrome around its label: its 2 pt ring border, 4 pt padding and the
-/// label's 4 pt margin on each side.
+/// A segment's chrome around its label: its 6 pt padding and the label's 4 pt margin on
+/// each side.
 const SEGMENT_CHROME: f32 = 20.0;
 
 /// The three titles `segmented_layout`'s Tabs tests lay out, and their whole one-line
@@ -570,7 +563,7 @@ const LONG: [&str; 2] = ["General", "A much longer tab title"];
 
 const LONG_WHOLE: [f32; 2] = [59.0, 194.0];
 
-/// Every label lies inside its segment's ring border and padding.
+/// Every label lies inside its segment's padding and its own margin.
 fn assert_inside(bar: &Bar) {
     for (segment, label) in bar.segments.iter().zip(&bar.labels) {
         assert!(label.left >= segment.left + 10.0, "{bar:?}");
@@ -1305,15 +1298,15 @@ fn assert_within_track(bar: &Bar, width: f32) {
 }
 
 /// `NSSegmentedControl` set narrower than its minimum keeps every segment inside its
-/// bounds. Flex layout never shrinks a box below its padding and border, so while each
-/// segment padded its label by 8 pt it stayed at least 20 pt wide: desk-10's four
+/// bounds. Flex layout never shrinks a box below its padding, so while each segment padded
+/// its label by 10 pt it stayed at least 20 pt wide: desk-10's four
 /// "Density" segments ran 16.5 pt past a 63.5 pt track, and in a 50 pt parent they end
-/// 30 pt past it, the selected last segment's fill painted there. With 4 pt of the 8 pt
-/// as padding and 4 pt as the label's margin (tz-6; tz-4 made all 8 pt margin) a
+/// 30 pt past it, the selected last segment's fill painted there. With 6 pt of the
+/// 10 pt as padding and 4 pt as the label's margin (tz-6; tz-4 made 8 pt margin) a
 /// segment shrinks to 12 pt, its labels cut away first, so four segments fit 50 pt and
 /// every segment, its accessibility frame and the selected fill stay inside the track in
 /// a stretching, centring or start-aligned column and in a row, standalone or in Tabs.
-/// No segment is under the 12 pt of its padding and ring border.
+/// No segment is under the 12 pt of its padding.
 #[test]
 fn segments_narrower_than_their_padding_stay_inside_the_track() {
     let padded = Chrome {

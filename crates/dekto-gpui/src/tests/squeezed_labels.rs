@@ -116,13 +116,13 @@ fn lay_out(ops: Vec<Op>, width: f64, outer: u64, label: u64, mark: Option<u64>) 
 /// How a `ToolbarItem` declares its label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
-    /// Before pk-1, with or without an icon: 8 pt of item padding beside a label that
+    /// Before pk-1, with or without an icon: 10 pt of item padding beside a label that
     /// keeps its whole one-line width as its floor.
     Before { icon: bool },
-    /// pk-1's text item: no item padding, and a one-line label with 8 pt margins and
+    /// pk-1's text item: 2 pt of item padding, and a one-line label with 8 pt margins and
     /// the item's content box as its maximum.
     Text,
-    /// pk-1's icon item: 8 pt of item padding beside a one-line label with no minimum.
+    /// pk-1's icon item: 10 pt of item padding beside a one-line label with no minimum.
     Icon,
 }
 
@@ -144,8 +144,7 @@ fn toolbar_item(item: Item, label: &str, width: f64, unified: bool) -> Laid {
             gap: Some(number(8.0)),
             min_width: Some(points(if unified { 36.0 } else { 30.0 })),
             height: Some(points(if unified { 36.0 } else { 24.0 })),
-            padding: Some(horizontal(if item == Item::Text { 0.0 } else { 8.0 })),
-            border_width: Some(dekto_core::Edges::all(number(2.0))),
+            padding: Some(horizontal(if item == Item::Text { 2.0 } else { 10.0 })),
             ..Style::default()
         }),
     )];

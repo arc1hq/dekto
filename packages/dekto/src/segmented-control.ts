@@ -56,10 +56,9 @@ export interface SegmentedControlProps
   selectionFollowsFocus?: boolean;
   accessibilityRole?: "radiogroup" | "tablist";
   /**
-   * Selected fill and focus ring, in place of the accent colour. A selected segment draws it
-   * a tenth darker in Light and lighter in Dark while it is held, and at 180/255 of its alpha
-   * while it is disabled. In a window that is not key it is grey, as on the Mac, whatever
-   * this is.
+   * Selected fill, in place of the accent colour. A selected segment draws it a tenth darker
+   * in Light and lighter in Dark while it is held, and at 180/255 of its alpha while it is
+   * disabled. In a window that is not key it is grey, as on the Mac, whatever this is.
    */
   tintColor?: string;
   /** Track colour, in both appearances; defaults to black at 20/255 in Light, white at 20/255 in Dark. */
@@ -101,14 +100,13 @@ function heldFill(tint: string | undefined): ColorValue {
 // NSSegmentedControl drawn offscreen under aqua and darkAqua (DARK-2, look-5): a track
 // of black or white at 20/255, NSColor.separatorColor (black or white at 25/255) over
 // it, and labelColor ink in Dark. AppKit fills the selected segment with its own shade
-// of the accent in each appearance; Dekto draws the person's accent itself in both, so the
-// fill and the focus ring stay one colour. The selected label is white in both. Native
-// resolves the pairs and the names (HUE-1).
+// of the accent in each appearance; Dekto draws the person's accent itself in both. The
+// selected label is white in both. Native resolves the pairs and the names (HUE-1).
 //
 // Geometry (look-5's probe): the control is 24 pt tall, the selected fill covers the
 // whole face, and a separator is 14 pt long, 5 pt from the top and bottom. So the track
-// has no padding, and a segment keeps its 2 pt ring border and pads a 17 pt default
-// line by 1.5 pt; an app font still sizes it, as no height is fixed.
+// has no padding, and a segment pads a 17 pt default line by 3.5 pt; an app font still
+// sizes it, as no height is fixed.
 //
 // Every segment sizes from its label (an auto basis that grows), as NSTabView sizes its
 // tabs and NSSegmentedControl's sizeToFit does: a track with room to spare gives each
@@ -123,16 +121,16 @@ function heldFill(tint: string | undefined): ColorValue {
 // one-line label cut with a tail ellipsis, as NSSegmentedControl cuts a label longer than
 // its segment (look-6's headless probe, tz-3). The app's style comes after the bound.
 //
-// Flex layout never shrinks a box below its padding and border, and a segment that pads
-// its label by 8 pt on each side is at least 20 pt wide (desk-10 saw four of them run
-// 16.5 pt past a 63.5 pt track, tz-4). So the 8 pt beside each label is split: 4 pt of
-// segment padding and 4 pt of label margin. A segment then shrinks to 12 pt, its
-// padding and ring border, so four fit a 50 pt track, as NSSegmentedControl keeps its
-// segments inside its bounds. A segment's content basis counts the margins, so it sizes
-// as before wherever it does not shrink, and a narrow parent's shortfall comes off each
-// segment in proportion to its label plus 8 pt: the less of it margin, the closer to
-// the label's own proportion, which leaves a short label more room (tz-6: all 8 pt as
-// margin left "Draft" 20.4 pt of room at 560 pt, too little for "D…").
+// Flex layout never shrinks a box below its padding, and a segment that pads its label by
+// 10 pt on each side is at least 20 pt wide (desk-10 saw four of them run 16.5 pt past a
+// 63.5 pt track, tz-4). So the 10 pt beside each label is split: 6 pt of segment padding
+// and 4 pt of label margin. A segment then shrinks to 12 pt, its padding, so four fit a
+// 50 pt track, as NSSegmentedControl keeps its segments inside its bounds. A segment's
+// content basis counts the margins, so it sizes as before wherever it does not shrink,
+// and a narrow parent's shortfall comes off each segment in proportion to its label plus
+// 8 pt: the less of it margin, the closer to the label's own proportion, which leaves a
+// short label more room (tz-6: all 8 pt as margin left "Draft" 20.4 pt of room at 560 pt,
+// too little for "D…").
 const styles = StyleSheet.create({
   track: {
     flexDirection: "row",
@@ -148,10 +146,8 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 1.5,
-    paddingHorizontal: 4,
-    borderWidth: 2,
-    borderColor: "transparent",
+    paddingVertical: 3.5,
+    paddingHorizontal: 6,
     borderRadius: 5,
     cursor: "pointer",
     // No transition: a label's ink cannot fade, so over a fading fill the new label was
@@ -174,9 +170,9 @@ const styles = StyleSheet.create({
   // same pixel.
   separator: {
     position: "absolute",
-    right: -1,
-    top: 3,
-    bottom: 3,
+    right: 1,
+    top: 5,
+    bottom: 5,
     width: 1,
     borderRadius: 0.5,
     // Not "separator", whose measured Light value is one level darker.
@@ -304,6 +300,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
             ? { selected: active, disabled: !enabled }
             : { checked: active, disabled: !enabled },
         focusable: enabled && "keyboard",
+        focusRing: true,
         style: [
           styles.segment,
           {
@@ -337,7 +334,6 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           focus.entry = entry;
         };
       if (enabled) {
-        row.focusStyle = { borderColor: tint };
         row.onPress = () => {
           if (active) return;
           props.onChange?.({

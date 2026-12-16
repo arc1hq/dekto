@@ -110,6 +110,7 @@ pub(in crate::protocol) fn serialize<S: serde::Serializer>(
         || props.layer.is_some()
         || props.focus_group.is_some()
         || props.window_drag
+        || props.focus_ring
         || props.drop.is_some()
         || !props.drop_style.is_empty()
         || props.outline_row.is_some()

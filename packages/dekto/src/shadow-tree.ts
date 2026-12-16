@@ -110,6 +110,8 @@ export interface HostProps
     HostAccessibilityProps {
   onFileDrop?: (event: FileDropEvent) => void;
   windowDrag?: true;
+  /** View: `ViewProps.focusRing`. */
+  focusRing?: boolean;
   dropStyle?: StyleInput<ViewStyle>;
   /** Internal committed wrapper position; never serialized. */
   reorderIndex?: number;

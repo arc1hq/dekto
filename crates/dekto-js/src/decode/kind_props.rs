@@ -120,6 +120,9 @@ impl Decoder<'_> {
         if let Some(window_drag) = object.optional(view::field::window_drag, true_only)? {
             props.window_drag = window_drag;
         }
+        if let Some(focus_ring) = object.optional(view::field::focus_ring, true_only)? {
+            props.focus_ring = focus_ring;
+        }
         self.view_declarations(&object, &mut props)?;
         Ok(props)
     }

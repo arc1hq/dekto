@@ -39,11 +39,10 @@ export interface RadioGroupProps
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
   /**
-   * Fill of the selected item's circle, round a white dot, and the focus ring, in place of
-   * the accent colour. An unselected circle is black at 25/255 in Light and white at 25/255 in
-   * Dark, or 13/255 while disabled, when the label fades too. A selected circle is grey with a
-   * dark dot, light in Dark, whatever the colour, while it is disabled and in a window that is
-   * not key.
+   * Fill of the selected item's circle, round a white dot, in place of the accent colour. An
+   * unselected circle is black at 25/255 in Light and white at 25/255 in Dark, or 13/255
+   * while disabled, when the label fades too. A selected circle is grey with a dark dot, light
+   * in Dark, whatever the colour, while it is disabled and in a window that is not key.
    */
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -156,7 +155,6 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
           },
           "radio",
           checked,
-          color,
           () => {
             if (!checked) props.onValueChange?.(item.value, index);
           },

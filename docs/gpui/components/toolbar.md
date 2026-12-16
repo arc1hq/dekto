@@ -21,8 +21,8 @@ with the standard titlebar it is a 40 point bar under the system title.
 `selected`) publishes `checked`; a plain item publishes no checked state, which would
 make it a checkbox. A `selected` that is neither a boolean nor null (only untyped code
 passes one) throws `TypeError: selected must be a boolean` at render. Icon-only items are 36×36 points in a unified bar (strip height at
-least 52) and 30×24 in a compact one, with radius 6 and a reserved 2 point transparent
-border that becomes the `#99caff` focus ring. Hover, pressed and selected backgrounds
+least 52) and 30×24 in a compact one, with radius 6. The focus ring is
+[the system's](focus.md#the-focus-ring). Hover, pressed and selected backgrounds
 are colour pairs, as its label's inks are, so native turns them with the appearance. A disabled item has the shared disabled opacity, 0.2917
 ([appearance](appearance.md#disabled-controls)), no `onPress`, no focus and no
 interaction overlays. Its `#1d1d1f` label then reads 189 on white, where desk-1 measured
@@ -87,8 +87,8 @@ With `overflow` on (the default), `toolbar.ts` emits:
   `AXDescription` exactly; it declares `expanded` true while its menu is open and false
   otherwise, which macOS accessibility never shows, see [Accessibility](#overflow)
   below) declaring `toolbar: {"overflow": {}}`, `flexShrink: 0`, `marginLeft: "auto"`
-  (it takes the slack while it shows, see [Where the slack goes](#overflow)), the items' hover,
-  pressed and focus-ring looks, and the native `double_right` [chevron](chevron.md),
+  (it takes the slack while it shows, see [Where the slack goes](#overflow)), the items' hover and
+  pressed looks and their `focusRing`, and the native `double_right` [chevron](chevron.md),
   two stroked chevrons in a 15.5 x 14 pt ink box as desk-15 measured. Its ink is grey
   111 in Light and 141 in Dark, desk-15's on-screen values as opaque greys: no colour
   in `appkit-palette.ts` is near either. They are one pair, which native resolves. While the window is not key it draws the chevron's

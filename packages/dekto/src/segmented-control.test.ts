@@ -346,7 +346,7 @@ for (const props of [
     expect(runtime.batches).toHaveLength(0);
   });
 
-test("segment styling sizes segments from their labels, with a stable focus border", () => {
+test("segment styling sizes segments from their labels", () => {
   const runtime = realm();
   runtime.segments({
     values: ["A", "B"],
@@ -362,9 +362,7 @@ test("segment styling sizes segments from their labels, with a stable focus bord
       style: {
         grow: 1,
         basis: "auto",
-        border_width: 2,
       },
-      focus_style: { border_color: [255, 0, 0, 255] },
     });
   expect(radios[1]?.props.style).toMatchObject({
     background: [255, 0, 0, 255],
@@ -605,10 +603,8 @@ test.each([
     const runtime = realm(script, scheme);
     runtime.segments(three);
     expect(look(runtime)).toEqual(expected);
-    // The focus ring and the selected fill are the person's accent in both appearances.
+    // The selected fill is the person's accent in both appearances.
     const radios = withRole(runtime.batches, "radio");
-    for (const radio of radios)
-      expect(radio.props.focus_style).toEqual({ border_color: "accent" });
     expect(radios[0]?.props.style?.background).toBe("accent");
     expect(runtime.errors).toEqual([]);
   },
@@ -636,11 +632,10 @@ test.each([
 // look-5's headless probe: NSSegmentedControl's intrinsic height is 24 pt (its
 // accessibility frame adds 1 pt on each side, the 26 pt desk-5 read). Its selected fill
 // covers the whole face, and each separator is 1 pt wide and 14 pt long, 5 pt from the
-// top and bottom. Dekto's 31 pt was chrome around one line: 2 pt of track padding, the
-// 2 pt ring border and 3 pt of padding on each side of the 17 pt default line (the
-// dekto-gpui layout test `segmented_layout` measures both trees). The ring border stays
-// for the focus ring, so the label takes 1.5 pt on each side and the track none; an
-// app font still sizes the control, since no height is fixed.
+// top and bottom. Dekto's 31 pt was chrome around one line: 2 pt of track padding and 5 pt
+// on each side of the 17 pt default line (the dekto-gpui layout test `segmented_layout`
+// measures both trees). Now the label takes 3.5 pt on each side and the track none; an app
+// font still sizes the control, since no height is fixed.
 test("a SegmentedControl declares NSSegmentedControl's 24 pt face and 14 pt separators", () => {
   const runtime = realm(script, "light");
   runtime.segments({ ...three, fontStyle: { fontSize: 20 } });
@@ -656,12 +651,12 @@ test("a SegmentedControl declares NSSegmentedControl's 24 pt face and 14 pt sepa
   expect(track?.min_height).toBeUndefined();
   for (const segment of withRole(runtime.batches, "radio")) {
     const style = current.get(segment.id);
-    // Half the 8 pt beside the label is the segment's padding, half its margin (tz-6).
-    expect(style?.padding).toEqual([1.5, 4, 1.5, 4]);
-    expect(style?.border_width).toBe(2);
+    // Of the 10 pt beside the label 6 are the segment's padding and 4 its margin (tz-6).
+    expect(style?.padding).toEqual([3.5, 6, 3.5, 6]);
+    expect(style).not.toHaveProperty("border_width");
     expect(style?.height).toBeUndefined();
     expect(style?.min_height).toBeUndefined();
-    const chrome = (trackPadding[0] ?? 0) + 2 + (style?.padding?.[0] ?? 0);
+    const chrome = (trackPadding[0] ?? 0) + (style?.padding?.[0] ?? 0);
     expect(2 * chrome + LINE).toBe(24);
   }
   const separators = createdViews(runtime.batches).filter(
@@ -675,10 +670,9 @@ test("a SegmentedControl declares NSSegmentedControl's 24 pt face and 14 pt sepa
     expect(style?.width).toEqual({ points: 1 });
     // Its ends round over one device pixel, as AppKit's fade.
     expect(style?.border_radius).toBe(0.5);
-    // Insets are measured from the segment's padding box, inside its 2 pt border.
     const [top, , bottom] = style?.inset ?? [];
     const from = (inset: unknown) =>
-      (trackPadding[0] ?? 0) + 2 + ((inset as { points: number }).points ?? 0);
+      (trackPadding[0] ?? 0) + ((inset as { points: number }).points ?? 0);
     expect(from(top)).toBe(5);
     expect(24 - from(top) - from(bottom)).toBe(14);
   }

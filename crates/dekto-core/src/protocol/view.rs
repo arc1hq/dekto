@@ -30,6 +30,18 @@ pub struct ViewDeclarations {
         )
     )]
     pub window_drag: bool,
+    /// View-only: this View's box is where the system's focus ring goes while it, its
+    /// parent (if this cannot take the focus itself) or a focus-group member inside it shows
+    /// focus; absence draws none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "std::ops::Not::not",
+            deserialize_with = "wire::decode_true"
+        )
+    )]
+    pub focus_ring: bool,
     /// Text-only line cap, 1 through `MAX_NUMBER_OF_LINES`; absence leaves wrapping
     /// unlimited.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -199,6 +211,8 @@ pub struct ViewDeclarations {
 pub struct ViewPatch {
     /// Keep, reset or enable the View-only drag-region declaration.
     pub window_drag: Patch<bool>,
+    /// Keep, reset or enable the View-only focus-ring declaration.
+    pub focus_ring: Patch<bool>,
     /// Keep, remove or replace the Text-only line cap.
     pub number_of_lines: Patch<std::num::NonZeroU16>,
     /// Keep, reset to tail or replace Text-only truncation placement.
@@ -315,6 +329,12 @@ impl Props {
     #[must_use]
     pub fn window_drag(&self) -> bool {
         self.view.window_drag
+    }
+
+    /// Whether this View's box carries the system's focus ring; only a View declares it.
+    #[must_use]
+    pub fn focus_ring(&self) -> bool {
+        self.view.focus_ring
     }
 }
 

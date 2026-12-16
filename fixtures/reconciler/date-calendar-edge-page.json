@@ -535,6 +535,23 @@
           "id": 65565,
           "kind": {
             "view": {
+              "style": {
+                "grow": 1,
+                "min_height": {
+                  "points": 0
+                },
+                "padding": [38.5, 3, 0.5, 3],
+                "margin": [-38.5, -3, -0.5, -3]
+              },
+              "focus_ring": true
+            }
+          }
+        },
+        {
+          "op": "create",
+          "id": 65566,
+          "kind": {
+            "view": {
               "focus_group": {
                 "orientation": "both",
                 "wrap": false,
@@ -555,7 +572,7 @@
         },
         {
           "op": "create",
-          "id": 65566,
+          "id": 65567,
           "kind": {
             "view": {
               "style": {
@@ -566,8 +583,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -580,9 +595,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -594,7 +606,7 @@
         },
         {
           "op": "create",
-          "id": 65567,
+          "id": 65568,
           "kind": {
             "text": {
               "style": {
@@ -612,12 +624,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -630,10 +642,15 @@
         },
         {
           "op": "create",
-          "id": 65568,
+          "id": 65569,
           "kind": {
             "raw": "1"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65568,
+          "child": 65569
         },
         {
           "op": "append",
@@ -646,13 +663,8 @@
           "child": 65567
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65566
-        },
-        {
           "op": "create",
-          "id": 65569,
+          "id": 65570,
           "kind": {
             "view": {
               "style": {
@@ -663,8 +675,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -677,9 +687,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -691,7 +698,7 @@
         },
         {
           "op": "create",
-          "id": 65570,
+          "id": 65571,
           "kind": {
             "text": {
               "style": {
@@ -709,12 +716,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -727,10 +734,15 @@
         },
         {
           "op": "create",
-          "id": 65571,
+          "id": 65572,
           "kind": {
             "raw": "2"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65571,
+          "child": 65572
         },
         {
           "op": "append",
@@ -739,17 +751,12 @@
         },
         {
           "op": "append",
-          "parent": 65569,
+          "parent": 65566,
           "child": 65570
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65569
-        },
-        {
           "op": "create",
-          "id": 65572,
+          "id": 65573,
           "kind": {
             "view": {
               "style": {
@@ -760,9 +767,7 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
                 "background": [220, 220, 220, 255, 70, 70, 70, 255],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -774,9 +779,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "selected_style": {
                 "background": "selection"
@@ -795,7 +797,7 @@
         },
         {
           "op": "create",
-          "id": 65573,
+          "id": 65574,
           "kind": {
             "text": {
               "style": {
@@ -813,12 +815,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -834,10 +836,15 @@
         },
         {
           "op": "create",
-          "id": 65574,
+          "id": 65575,
           "kind": {
             "raw": "3"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65574,
+          "child": 65575
         },
         {
           "op": "append",
@@ -846,17 +853,12 @@
         },
         {
           "op": "append",
-          "parent": 65572,
+          "parent": 65566,
           "child": 65573
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65572
-        },
-        {
           "op": "create",
-          "id": 65575,
+          "id": 65576,
           "kind": {
             "view": {
               "style": {
@@ -867,8 +869,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -880,9 +880,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -895,7 +892,7 @@
         },
         {
           "op": "create",
-          "id": 65576,
+          "id": 65577,
           "kind": {
             "text": {
               "style": {
@@ -913,12 +910,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -931,10 +928,15 @@
         },
         {
           "op": "create",
-          "id": 65577,
+          "id": 65578,
           "kind": {
             "raw": "4"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65577,
+          "child": 65578
         },
         {
           "op": "append",
@@ -943,17 +945,12 @@
         },
         {
           "op": "append",
-          "parent": 65575,
+          "parent": 65566,
           "child": 65576
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65575
-        },
-        {
           "op": "create",
-          "id": 65578,
+          "id": 65579,
           "kind": {
             "view": {
               "style": {
@@ -964,8 +961,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -977,9 +972,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -992,7 +984,7 @@
         },
         {
           "op": "create",
-          "id": 65579,
+          "id": 65580,
           "kind": {
             "text": {
               "style": {
@@ -1010,12 +1002,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1028,10 +1020,15 @@
         },
         {
           "op": "create",
-          "id": 65580,
+          "id": 65581,
           "kind": {
             "raw": "5"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65580,
+          "child": 65581
         },
         {
           "op": "append",
@@ -1040,17 +1037,12 @@
         },
         {
           "op": "append",
-          "parent": 65578,
+          "parent": 65566,
           "child": 65579
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65578
-        },
-        {
           "op": "create",
-          "id": 65581,
+          "id": 65582,
           "kind": {
             "view": {
               "style": {
@@ -1061,8 +1053,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1074,9 +1064,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -1089,7 +1076,7 @@
         },
         {
           "op": "create",
-          "id": 65582,
+          "id": 65583,
           "kind": {
             "text": {
               "style": {
@@ -1107,12 +1094,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1125,10 +1112,15 @@
         },
         {
           "op": "create",
-          "id": 65583,
+          "id": 65584,
           "kind": {
             "raw": "6"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65583,
+          "child": 65584
         },
         {
           "op": "append",
@@ -1137,17 +1129,12 @@
         },
         {
           "op": "append",
-          "parent": 65581,
+          "parent": 65566,
           "child": 65582
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65581
-        },
-        {
           "op": "create",
-          "id": 65584,
+          "id": 65585,
           "kind": {
             "view": {
               "style": {
@@ -1158,8 +1145,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1172,9 +1157,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -1186,7 +1168,7 @@
         },
         {
           "op": "create",
-          "id": 65585,
+          "id": 65586,
           "kind": {
             "text": {
               "style": {
@@ -1204,12 +1186,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1222,10 +1204,15 @@
         },
         {
           "op": "create",
-          "id": 65586,
+          "id": 65587,
           "kind": {
             "raw": "7"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65586,
+          "child": 65587
         },
         {
           "op": "append",
@@ -1234,17 +1221,12 @@
         },
         {
           "op": "append",
-          "parent": 65584,
+          "parent": 65566,
           "child": 65585
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65584
-        },
-        {
           "op": "create",
-          "id": 65587,
+          "id": 65588,
           "kind": {
             "view": {
               "style": {
@@ -1255,8 +1237,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1268,9 +1248,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -1283,7 +1260,7 @@
         },
         {
           "op": "create",
-          "id": 65588,
+          "id": 65589,
           "kind": {
             "text": {
               "style": {
@@ -1301,12 +1278,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1319,10 +1296,15 @@
         },
         {
           "op": "create",
-          "id": 65589,
+          "id": 65590,
           "kind": {
             "raw": "8"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65589,
+          "child": 65590
         },
         {
           "op": "append",
@@ -1331,17 +1313,12 @@
         },
         {
           "op": "append",
-          "parent": 65587,
+          "parent": 65566,
           "child": 65588
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65587
-        },
-        {
           "op": "create",
-          "id": 65590,
+          "id": 65591,
           "kind": {
             "view": {
               "style": {
@@ -1352,8 +1329,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1365,9 +1340,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -1380,7 +1352,7 @@
         },
         {
           "op": "create",
-          "id": 65591,
+          "id": 65592,
           "kind": {
             "text": {
               "style": {
@@ -1398,12 +1370,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1416,10 +1388,15 @@
         },
         {
           "op": "create",
-          "id": 65592,
+          "id": 65593,
           "kind": {
             "raw": "9"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65592,
+          "child": 65593
         },
         {
           "op": "append",
@@ -1428,17 +1405,12 @@
         },
         {
           "op": "append",
-          "parent": 65590,
+          "parent": 65566,
           "child": 65591
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65590
-        },
-        {
           "op": "create",
-          "id": 65593,
+          "id": 65594,
           "kind": {
             "view": {
               "style": {
@@ -1449,8 +1421,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1462,9 +1432,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -1477,7 +1444,7 @@
         },
         {
           "op": "create",
-          "id": 65594,
+          "id": 65595,
           "kind": {
             "text": {
               "style": {
@@ -1495,12 +1462,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1513,10 +1480,15 @@
         },
         {
           "op": "create",
-          "id": 65595,
+          "id": 65596,
           "kind": {
             "raw": "10"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65595,
+          "child": 65596
         },
         {
           "op": "append",
@@ -1525,17 +1497,12 @@
         },
         {
           "op": "append",
-          "parent": 65593,
+          "parent": 65566,
           "child": 65594
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65593
-        },
-        {
           "op": "create",
-          "id": 65596,
+          "id": 65597,
           "kind": {
             "view": {
               "style": {
@@ -1546,8 +1513,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1560,9 +1525,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -1574,7 +1536,7 @@
         },
         {
           "op": "create",
-          "id": 65597,
+          "id": 65598,
           "kind": {
             "text": {
               "style": {
@@ -1592,12 +1554,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1610,10 +1572,15 @@
         },
         {
           "op": "create",
-          "id": 65598,
+          "id": 65599,
           "kind": {
             "raw": "11"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65598,
+          "child": 65599
         },
         {
           "op": "append",
@@ -1622,17 +1589,12 @@
         },
         {
           "op": "append",
-          "parent": 65596,
+          "parent": 65566,
           "child": 65597
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65596
-        },
-        {
           "op": "create",
-          "id": 65599,
+          "id": 65600,
           "kind": {
             "view": {
               "style": {
@@ -1643,8 +1605,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1657,9 +1617,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -1671,7 +1628,7 @@
         },
         {
           "op": "create",
-          "id": 65600,
+          "id": 65601,
           "kind": {
             "text": {
               "style": {
@@ -1689,12 +1646,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1707,10 +1664,15 @@
         },
         {
           "op": "create",
-          "id": 65601,
+          "id": 65602,
           "kind": {
             "raw": "12"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65601,
+          "child": 65602
         },
         {
           "op": "append",
@@ -1719,17 +1681,12 @@
         },
         {
           "op": "append",
-          "parent": 65599,
+          "parent": 65566,
           "child": 65600
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65599
-        },
-        {
           "op": "create",
-          "id": 65602,
+          "id": 65603,
           "kind": {
             "view": {
               "style": {
@@ -1740,8 +1697,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1754,9 +1709,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -1768,7 +1720,7 @@
         },
         {
           "op": "create",
-          "id": 65603,
+          "id": 65604,
           "kind": {
             "text": {
               "style": {
@@ -1786,12 +1738,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1804,10 +1756,15 @@
         },
         {
           "op": "create",
-          "id": 65604,
+          "id": 65605,
           "kind": {
             "raw": "13"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65604,
+          "child": 65605
         },
         {
           "op": "append",
@@ -1816,17 +1773,12 @@
         },
         {
           "op": "append",
-          "parent": 65602,
+          "parent": 65566,
           "child": 65603
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65602
-        },
-        {
           "op": "create",
-          "id": 65605,
+          "id": 65606,
           "kind": {
             "view": {
               "style": {
@@ -1837,8 +1789,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1851,9 +1801,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -1865,7 +1812,7 @@
         },
         {
           "op": "create",
-          "id": 65606,
+          "id": 65607,
           "kind": {
             "text": {
               "style": {
@@ -1883,12 +1830,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1901,10 +1848,15 @@
         },
         {
           "op": "create",
-          "id": 65607,
+          "id": 65608,
           "kind": {
             "raw": "14"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65607,
+          "child": 65608
         },
         {
           "op": "append",
@@ -1913,17 +1865,12 @@
         },
         {
           "op": "append",
-          "parent": 65605,
+          "parent": 65566,
           "child": 65606
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65605
-        },
-        {
           "op": "create",
-          "id": 65608,
+          "id": 65609,
           "kind": {
             "view": {
               "style": {
@@ -1934,8 +1881,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1948,9 +1893,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -1962,7 +1904,7 @@
         },
         {
           "op": "create",
-          "id": 65609,
+          "id": 65610,
           "kind": {
             "text": {
               "style": {
@@ -1980,12 +1922,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -1998,10 +1940,15 @@
         },
         {
           "op": "create",
-          "id": 65610,
+          "id": 65611,
           "kind": {
             "raw": "15"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65610,
+          "child": 65611
         },
         {
           "op": "append",
@@ -2010,17 +1957,12 @@
         },
         {
           "op": "append",
-          "parent": 65608,
+          "parent": 65566,
           "child": 65609
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65608
-        },
-        {
           "op": "create",
-          "id": 65611,
+          "id": 65612,
           "kind": {
             "view": {
               "style": {
@@ -2031,8 +1973,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2045,9 +1985,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -2059,7 +1996,7 @@
         },
         {
           "op": "create",
-          "id": 65612,
+          "id": 65613,
           "kind": {
             "text": {
               "style": {
@@ -2077,12 +2014,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2095,10 +2032,15 @@
         },
         {
           "op": "create",
-          "id": 65613,
+          "id": 65614,
           "kind": {
             "raw": "16"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65613,
+          "child": 65614
         },
         {
           "op": "append",
@@ -2107,17 +2049,12 @@
         },
         {
           "op": "append",
-          "parent": 65611,
+          "parent": 65566,
           "child": 65612
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65611
-        },
-        {
           "op": "create",
-          "id": 65614,
+          "id": 65615,
           "kind": {
             "view": {
               "style": {
@@ -2128,8 +2065,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2142,9 +2077,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -2156,7 +2088,7 @@
         },
         {
           "op": "create",
-          "id": 65615,
+          "id": 65616,
           "kind": {
             "text": {
               "style": {
@@ -2174,12 +2106,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2192,10 +2124,15 @@
         },
         {
           "op": "create",
-          "id": 65616,
+          "id": 65617,
           "kind": {
             "raw": "17"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65616,
+          "child": 65617
         },
         {
           "op": "append",
@@ -2204,17 +2141,12 @@
         },
         {
           "op": "append",
-          "parent": 65614,
+          "parent": 65566,
           "child": 65615
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65614
-        },
-        {
           "op": "create",
-          "id": 65617,
+          "id": 65618,
           "kind": {
             "view": {
               "style": {
@@ -2225,8 +2157,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2238,9 +2168,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2253,7 +2180,7 @@
         },
         {
           "op": "create",
-          "id": 65618,
+          "id": 65619,
           "kind": {
             "text": {
               "style": {
@@ -2271,12 +2198,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2289,10 +2216,15 @@
         },
         {
           "op": "create",
-          "id": 65619,
+          "id": 65620,
           "kind": {
             "raw": "18"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65619,
+          "child": 65620
         },
         {
           "op": "append",
@@ -2301,17 +2233,12 @@
         },
         {
           "op": "append",
-          "parent": 65617,
+          "parent": 65566,
           "child": 65618
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65617
-        },
-        {
           "op": "create",
-          "id": 65620,
+          "id": 65621,
           "kind": {
             "view": {
               "style": {
@@ -2322,8 +2249,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2335,9 +2260,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2350,7 +2272,7 @@
         },
         {
           "op": "create",
-          "id": 65621,
+          "id": 65622,
           "kind": {
             "text": {
               "style": {
@@ -2368,12 +2290,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2386,10 +2308,15 @@
         },
         {
           "op": "create",
-          "id": 65622,
+          "id": 65623,
           "kind": {
             "raw": "19"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65622,
+          "child": 65623
         },
         {
           "op": "append",
@@ -2398,17 +2325,12 @@
         },
         {
           "op": "append",
-          "parent": 65620,
+          "parent": 65566,
           "child": 65621
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65620
-        },
-        {
           "op": "create",
-          "id": 65623,
+          "id": 65624,
           "kind": {
             "view": {
               "style": {
@@ -2419,8 +2341,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2432,9 +2352,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2447,7 +2364,7 @@
         },
         {
           "op": "create",
-          "id": 65624,
+          "id": 65625,
           "kind": {
             "text": {
               "style": {
@@ -2465,12 +2382,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2483,10 +2400,15 @@
         },
         {
           "op": "create",
-          "id": 65625,
+          "id": 65626,
           "kind": {
             "raw": "20"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65625,
+          "child": 65626
         },
         {
           "op": "append",
@@ -2495,17 +2417,12 @@
         },
         {
           "op": "append",
-          "parent": 65623,
+          "parent": 65566,
           "child": 65624
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65623
-        },
-        {
           "op": "create",
-          "id": 65626,
+          "id": 65627,
           "kind": {
             "view": {
               "style": {
@@ -2516,8 +2433,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2530,9 +2445,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -2544,7 +2456,7 @@
         },
         {
           "op": "create",
-          "id": 65627,
+          "id": 65628,
           "kind": {
             "text": {
               "style": {
@@ -2562,12 +2474,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2580,10 +2492,15 @@
         },
         {
           "op": "create",
-          "id": 65628,
+          "id": 65629,
           "kind": {
             "raw": "21"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65628,
+          "child": 65629
         },
         {
           "op": "append",
@@ -2592,17 +2509,12 @@
         },
         {
           "op": "append",
-          "parent": 65626,
+          "parent": 65566,
           "child": 65627
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65626
-        },
-        {
           "op": "create",
-          "id": 65629,
+          "id": 65630,
           "kind": {
             "view": {
               "style": {
@@ -2613,8 +2525,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2626,9 +2536,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2641,7 +2548,7 @@
         },
         {
           "op": "create",
-          "id": 65630,
+          "id": 65631,
           "kind": {
             "text": {
               "style": {
@@ -2659,12 +2566,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2677,10 +2584,15 @@
         },
         {
           "op": "create",
-          "id": 65631,
+          "id": 65632,
           "kind": {
             "raw": "22"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65631,
+          "child": 65632
         },
         {
           "op": "append",
@@ -2689,17 +2601,12 @@
         },
         {
           "op": "append",
-          "parent": 65629,
+          "parent": 65566,
           "child": 65630
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65629
-        },
-        {
           "op": "create",
-          "id": 65632,
+          "id": 65633,
           "kind": {
             "view": {
               "style": {
@@ -2710,8 +2617,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2723,9 +2628,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2738,7 +2640,7 @@
         },
         {
           "op": "create",
-          "id": 65633,
+          "id": 65634,
           "kind": {
             "text": {
               "style": {
@@ -2756,12 +2658,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2774,10 +2676,15 @@
         },
         {
           "op": "create",
-          "id": 65634,
+          "id": 65635,
           "kind": {
             "raw": "23"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65634,
+          "child": 65635
         },
         {
           "op": "append",
@@ -2786,17 +2693,12 @@
         },
         {
           "op": "append",
-          "parent": 65632,
+          "parent": 65566,
           "child": 65633
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65632
-        },
-        {
           "op": "create",
-          "id": 65635,
+          "id": 65636,
           "kind": {
             "view": {
               "style": {
@@ -2807,8 +2709,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2820,9 +2720,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2835,7 +2732,7 @@
         },
         {
           "op": "create",
-          "id": 65636,
+          "id": 65637,
           "kind": {
             "text": {
               "style": {
@@ -2853,12 +2750,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2871,10 +2768,15 @@
         },
         {
           "op": "create",
-          "id": 65637,
+          "id": 65638,
           "kind": {
             "raw": "24"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65637,
+          "child": 65638
         },
         {
           "op": "append",
@@ -2883,17 +2785,12 @@
         },
         {
           "op": "append",
-          "parent": 65635,
+          "parent": 65566,
           "child": 65636
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65635
-        },
-        {
           "op": "create",
-          "id": 65638,
+          "id": 65639,
           "kind": {
             "view": {
               "style": {
@@ -2904,8 +2801,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2917,9 +2812,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -2932,7 +2824,7 @@
         },
         {
           "op": "create",
-          "id": 65639,
+          "id": 65640,
           "kind": {
             "text": {
               "style": {
@@ -2950,12 +2842,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -2968,10 +2860,15 @@
         },
         {
           "op": "create",
-          "id": 65640,
+          "id": 65641,
           "kind": {
             "raw": "25"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65640,
+          "child": 65641
         },
         {
           "op": "append",
@@ -2980,17 +2877,12 @@
         },
         {
           "op": "append",
-          "parent": 65638,
+          "parent": 65566,
           "child": 65639
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65638
-        },
-        {
           "op": "create",
-          "id": 65641,
+          "id": 65642,
           "kind": {
             "view": {
               "style": {
@@ -3001,8 +2893,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3014,9 +2904,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3029,7 +2916,7 @@
         },
         {
           "op": "create",
-          "id": 65642,
+          "id": 65643,
           "kind": {
             "text": {
               "style": {
@@ -3047,12 +2934,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3065,10 +2952,15 @@
         },
         {
           "op": "create",
-          "id": 65643,
+          "id": 65644,
           "kind": {
             "raw": "26"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65643,
+          "child": 65644
         },
         {
           "op": "append",
@@ -3077,17 +2969,12 @@
         },
         {
           "op": "append",
-          "parent": 65641,
+          "parent": 65566,
           "child": 65642
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65641
-        },
-        {
           "op": "create",
-          "id": 65644,
+          "id": 65645,
           "kind": {
             "view": {
               "style": {
@@ -3098,8 +2985,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3111,9 +2996,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3126,7 +3008,7 @@
         },
         {
           "op": "create",
-          "id": 65645,
+          "id": 65646,
           "kind": {
             "text": {
               "style": {
@@ -3144,12 +3026,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3162,10 +3044,15 @@
         },
         {
           "op": "create",
-          "id": 65646,
+          "id": 65647,
           "kind": {
             "raw": "27"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65646,
+          "child": 65647
         },
         {
           "op": "append",
@@ -3174,17 +3061,12 @@
         },
         {
           "op": "append",
-          "parent": 65644,
+          "parent": 65566,
           "child": 65645
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65644
-        },
-        {
           "op": "create",
-          "id": 65647,
+          "id": 65648,
           "kind": {
             "view": {
               "style": {
@@ -3195,8 +3077,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3209,9 +3089,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -3223,7 +3100,7 @@
         },
         {
           "op": "create",
-          "id": 65648,
+          "id": 65649,
           "kind": {
             "text": {
               "style": {
@@ -3241,12 +3118,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3259,10 +3136,15 @@
         },
         {
           "op": "create",
-          "id": 65649,
+          "id": 65650,
           "kind": {
             "raw": "28"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65649,
+          "child": 65650
         },
         {
           "op": "append",
@@ -3271,17 +3153,12 @@
         },
         {
           "op": "append",
-          "parent": 65647,
+          "parent": 65566,
           "child": 65648
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65647
-        },
-        {
           "op": "create",
-          "id": 65650,
+          "id": 65651,
           "kind": {
             "view": {
               "style": {
@@ -3292,8 +3169,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3305,9 +3180,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3320,7 +3192,7 @@
         },
         {
           "op": "create",
-          "id": 65651,
+          "id": 65652,
           "kind": {
             "text": {
               "style": {
@@ -3338,12 +3210,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3356,10 +3228,15 @@
         },
         {
           "op": "create",
-          "id": 65652,
+          "id": 65653,
           "kind": {
             "raw": "29"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65652,
+          "child": 65653
         },
         {
           "op": "append",
@@ -3368,17 +3245,12 @@
         },
         {
           "op": "append",
-          "parent": 65650,
+          "parent": 65566,
           "child": 65651
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65650
-        },
-        {
           "op": "create",
-          "id": 65653,
+          "id": 65654,
           "kind": {
             "view": {
               "style": {
@@ -3389,8 +3261,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3402,9 +3272,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3417,7 +3284,7 @@
         },
         {
           "op": "create",
-          "id": 65654,
+          "id": 65655,
           "kind": {
             "text": {
               "style": {
@@ -3435,12 +3302,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3453,10 +3320,15 @@
         },
         {
           "op": "create",
-          "id": 65655,
+          "id": 65656,
           "kind": {
             "raw": "30"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65655,
+          "child": 65656
         },
         {
           "op": "append",
@@ -3465,17 +3337,12 @@
         },
         {
           "op": "append",
-          "parent": 65653,
+          "parent": 65566,
           "child": 65654
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65653
-        },
-        {
           "op": "create",
-          "id": 65656,
+          "id": 65657,
           "kind": {
             "view": {
               "style": {
@@ -3486,8 +3353,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3499,9 +3364,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3514,7 +3376,7 @@
         },
         {
           "op": "create",
-          "id": 65657,
+          "id": 65658,
           "kind": {
             "text": {
               "style": {
@@ -3532,12 +3394,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3550,10 +3412,15 @@
         },
         {
           "op": "create",
-          "id": 65658,
+          "id": 65659,
           "kind": {
             "raw": "1"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65658,
+          "child": 65659
         },
         {
           "op": "append",
@@ -3562,17 +3429,12 @@
         },
         {
           "op": "append",
-          "parent": 65656,
+          "parent": 65566,
           "child": 65657
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65656
-        },
-        {
           "op": "create",
-          "id": 65659,
+          "id": 65660,
           "kind": {
             "view": {
               "style": {
@@ -3583,8 +3445,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3596,9 +3456,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3611,7 +3468,7 @@
         },
         {
           "op": "create",
-          "id": 65660,
+          "id": 65661,
           "kind": {
             "text": {
               "style": {
@@ -3629,12 +3486,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3647,10 +3504,15 @@
         },
         {
           "op": "create",
-          "id": 65661,
+          "id": 65662,
           "kind": {
             "raw": "2"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65661,
+          "child": 65662
         },
         {
           "op": "append",
@@ -3659,17 +3521,12 @@
         },
         {
           "op": "append",
-          "parent": 65659,
+          "parent": 65566,
           "child": 65660
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65659
-        },
-        {
           "op": "create",
-          "id": 65662,
+          "id": 65663,
           "kind": {
             "view": {
               "style": {
@@ -3680,8 +3537,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3693,9 +3548,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3708,7 +3560,7 @@
         },
         {
           "op": "create",
-          "id": 65663,
+          "id": 65664,
           "kind": {
             "text": {
               "style": {
@@ -3726,12 +3578,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3744,10 +3596,15 @@
         },
         {
           "op": "create",
-          "id": 65664,
+          "id": 65665,
           "kind": {
             "raw": "3"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65664,
+          "child": 65665
         },
         {
           "op": "append",
@@ -3756,17 +3613,12 @@
         },
         {
           "op": "append",
-          "parent": 65662,
+          "parent": 65566,
           "child": 65663
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65662
-        },
-        {
           "op": "create",
-          "id": 65665,
+          "id": 65666,
           "kind": {
             "view": {
               "style": {
@@ -3777,8 +3629,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3790,9 +3640,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -3805,7 +3652,7 @@
         },
         {
           "op": "create",
-          "id": 65666,
+          "id": 65667,
           "kind": {
             "text": {
               "style": {
@@ -3823,12 +3670,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3841,10 +3688,15 @@
         },
         {
           "op": "create",
-          "id": 65667,
+          "id": 65668,
           "kind": {
             "raw": "4"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65667,
+          "child": 65668
         },
         {
           "op": "append",
@@ -3853,17 +3705,12 @@
         },
         {
           "op": "append",
-          "parent": 65665,
+          "parent": 65566,
           "child": 65666
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65665
-        },
-        {
           "op": "create",
-          "id": 65668,
+          "id": 65669,
           "kind": {
             "view": {
               "style": {
@@ -3874,8 +3721,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3888,9 +3733,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -3902,7 +3744,7 @@
         },
         {
           "op": "create",
-          "id": 65669,
+          "id": 65670,
           "kind": {
             "text": {
               "style": {
@@ -3920,12 +3762,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -3938,10 +3780,15 @@
         },
         {
           "op": "create",
-          "id": 65670,
+          "id": 65671,
           "kind": {
             "raw": "5"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65670,
+          "child": 65671
         },
         {
           "op": "append",
@@ -3950,17 +3797,12 @@
         },
         {
           "op": "append",
-          "parent": 65668,
+          "parent": 65566,
           "child": 65669
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65668
-        },
-        {
           "op": "create",
-          "id": 65671,
+          "id": 65672,
           "kind": {
             "view": {
               "style": {
@@ -3971,8 +3813,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3985,9 +3825,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -3999,7 +3836,7 @@
         },
         {
           "op": "create",
-          "id": 65672,
+          "id": 65673,
           "kind": {
             "text": {
               "style": {
@@ -4017,12 +3854,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4035,10 +3872,15 @@
         },
         {
           "op": "create",
-          "id": 65673,
+          "id": 65674,
           "kind": {
             "raw": "6"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65673,
+          "child": 65674
         },
         {
           "op": "append",
@@ -4047,17 +3889,12 @@
         },
         {
           "op": "append",
-          "parent": 65671,
+          "parent": 65566,
           "child": 65672
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65671
-        },
-        {
           "op": "create",
-          "id": 65674,
+          "id": 65675,
           "kind": {
             "view": {
               "style": {
@@ -4068,8 +3905,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4082,9 +3917,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -4096,7 +3928,7 @@
         },
         {
           "op": "create",
-          "id": 65675,
+          "id": 65676,
           "kind": {
             "text": {
               "style": {
@@ -4114,12 +3946,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4132,10 +3964,15 @@
         },
         {
           "op": "create",
-          "id": 65676,
+          "id": 65677,
           "kind": {
             "raw": "7"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65676,
+          "child": 65677
         },
         {
           "op": "append",
@@ -4144,17 +3981,12 @@
         },
         {
           "op": "append",
-          "parent": 65674,
+          "parent": 65566,
           "child": 65675
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65674
-        },
-        {
           "op": "create",
-          "id": 65677,
+          "id": 65678,
           "kind": {
             "view": {
               "style": {
@@ -4165,8 +3997,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4179,9 +4009,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -4193,7 +4020,7 @@
         },
         {
           "op": "create",
-          "id": 65678,
+          "id": 65679,
           "kind": {
             "text": {
               "style": {
@@ -4211,12 +4038,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4229,10 +4056,15 @@
         },
         {
           "op": "create",
-          "id": 65679,
+          "id": 65680,
           "kind": {
             "raw": "8"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65679,
+          "child": 65680
         },
         {
           "op": "append",
@@ -4241,17 +4073,12 @@
         },
         {
           "op": "append",
-          "parent": 65677,
+          "parent": 65566,
           "child": 65678
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65677
-        },
-        {
           "op": "create",
-          "id": 65680,
+          "id": 65681,
           "kind": {
             "view": {
               "style": {
@@ -4262,8 +4089,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4276,9 +4101,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -4290,7 +4112,7 @@
         },
         {
           "op": "create",
-          "id": 65681,
+          "id": 65682,
           "kind": {
             "text": {
               "style": {
@@ -4308,12 +4130,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4326,10 +4148,15 @@
         },
         {
           "op": "create",
-          "id": 65682,
+          "id": 65683,
           "kind": {
             "raw": "9"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65682,
+          "child": 65683
         },
         {
           "op": "append",
@@ -4338,17 +4165,12 @@
         },
         {
           "op": "append",
-          "parent": 65680,
+          "parent": 65566,
           "child": 65681
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65680
-        },
-        {
           "op": "create",
-          "id": 65683,
+          "id": 65684,
           "kind": {
             "view": {
               "style": {
@@ -4359,8 +4181,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4373,9 +4193,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -4387,7 +4204,7 @@
         },
         {
           "op": "create",
-          "id": 65684,
+          "id": 65685,
           "kind": {
             "text": {
               "style": {
@@ -4405,12 +4222,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4423,10 +4240,15 @@
         },
         {
           "op": "create",
-          "id": 65685,
+          "id": 65686,
           "kind": {
             "raw": "10"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65685,
+          "child": 65686
         },
         {
           "op": "append",
@@ -4435,17 +4257,12 @@
         },
         {
           "op": "append",
-          "parent": 65683,
+          "parent": 65566,
           "child": 65684
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65683
-        },
-        {
           "op": "create",
-          "id": 65686,
+          "id": 65687,
           "kind": {
             "view": {
               "style": {
@@ -4456,8 +4273,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4470,9 +4285,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -4484,7 +4296,7 @@
         },
         {
           "op": "create",
-          "id": 65687,
+          "id": 65688,
           "kind": {
             "text": {
               "style": {
@@ -4502,12 +4314,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4520,10 +4332,15 @@
         },
         {
           "op": "create",
-          "id": 65688,
+          "id": 65689,
           "kind": {
             "raw": "11"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65688,
+          "child": 65689
         },
         {
           "op": "append",
@@ -4532,17 +4349,12 @@
         },
         {
           "op": "append",
-          "parent": 65686,
+          "parent": 65566,
           "child": 65687
         },
         {
-          "op": "append",
-          "parent": 65565,
-          "child": 65686
-        },
-        {
           "op": "create",
-          "id": 65689,
+          "id": 65690,
           "kind": {
             "view": {
               "style": {
@@ -4553,8 +4365,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4567,9 +4377,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -4581,7 +4388,7 @@
         },
         {
           "op": "create",
-          "id": 65690,
+          "id": 65691,
           "kind": {
             "text": {
               "style": {
@@ -4599,12 +4406,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -4617,10 +4424,15 @@
         },
         {
           "op": "create",
-          "id": 65691,
+          "id": 65692,
           "kind": {
             "raw": "12"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65691,
+          "child": 65692
         },
         {
           "op": "append",
@@ -4629,13 +4441,13 @@
         },
         {
           "op": "append",
-          "parent": 65689,
+          "parent": 65566,
           "child": 65690
         },
         {
           "op": "append",
           "parent": 65565,
-          "child": 65689
+          "child": 65566
         },
         {
           "op": "append",
@@ -4644,7 +4456,7 @@
         },
         {
           "op": "create",
-          "id": 65692,
+          "id": 65693,
           "kind": {
             "view": {
               "style": {
@@ -4672,7 +4484,7 @@
         {
           "op": "append",
           "parent": 65539,
-          "child": 65692
+          "child": 65693
         },
         {
           "op": "append",
@@ -4712,322 +4524,322 @@
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65587
+          "parent": 65566,
+          "child": 65588
         },
         {
           "op": "destroy",
-          "id": 65587
+          "id": 65588
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65590
+          "parent": 65566,
+          "child": 65591
         },
         {
           "op": "destroy",
-          "id": 65590
+          "id": 65591
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65593
+          "parent": 65566,
+          "child": 65594
         },
         {
           "op": "destroy",
-          "id": 65593
+          "id": 65594
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65596
+          "parent": 65566,
+          "child": 65597
         },
         {
           "op": "destroy",
-          "id": 65596
+          "id": 65597
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65599
+          "parent": 65566,
+          "child": 65600
         },
         {
           "op": "destroy",
-          "id": 65599
+          "id": 65600
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65602
+          "parent": 65566,
+          "child": 65603
         },
         {
           "op": "destroy",
-          "id": 65602
+          "id": 65603
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65605
+          "parent": 65566,
+          "child": 65606
         },
         {
           "op": "destroy",
-          "id": 65605
+          "id": 65606
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65608
+          "parent": 65566,
+          "child": 65609
         },
         {
           "op": "destroy",
-          "id": 65608
+          "id": 65609
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65611
+          "parent": 65566,
+          "child": 65612
         },
         {
           "op": "destroy",
-          "id": 65611
+          "id": 65612
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65614
+          "parent": 65566,
+          "child": 65615
         },
         {
           "op": "destroy",
-          "id": 65614
+          "id": 65615
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65617
+          "parent": 65566,
+          "child": 65618
         },
         {
           "op": "destroy",
-          "id": 65617
+          "id": 65618
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65620
+          "parent": 65566,
+          "child": 65621
         },
         {
           "op": "destroy",
-          "id": 65620
+          "id": 65621
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65623
+          "parent": 65566,
+          "child": 65624
         },
         {
           "op": "destroy",
-          "id": 65623
+          "id": 65624
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65626
+          "parent": 65566,
+          "child": 65627
         },
         {
           "op": "destroy",
-          "id": 65626
+          "id": 65627
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65629
+          "parent": 65566,
+          "child": 65630
         },
         {
           "op": "destroy",
-          "id": 65629
+          "id": 65630
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65632
+          "parent": 65566,
+          "child": 65633
         },
         {
           "op": "destroy",
-          "id": 65632
+          "id": 65633
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65635
+          "parent": 65566,
+          "child": 65636
         },
         {
           "op": "destroy",
-          "id": 65635
+          "id": 65636
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65638
+          "parent": 65566,
+          "child": 65639
         },
         {
           "op": "destroy",
-          "id": 65638
+          "id": 65639
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65641
+          "parent": 65566,
+          "child": 65642
         },
         {
           "op": "destroy",
-          "id": 65641
+          "id": 65642
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65644
+          "parent": 65566,
+          "child": 65645
         },
         {
           "op": "destroy",
-          "id": 65644
+          "id": 65645
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65647
+          "parent": 65566,
+          "child": 65648
         },
         {
           "op": "destroy",
-          "id": 65647
+          "id": 65648
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65650
+          "parent": 65566,
+          "child": 65651
         },
         {
           "op": "destroy",
-          "id": 65650
+          "id": 65651
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65653
+          "parent": 65566,
+          "child": 65654
         },
         {
           "op": "destroy",
-          "id": 65653
+          "id": 65654
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65656
+          "parent": 65566,
+          "child": 65657
         },
         {
           "op": "destroy",
-          "id": 65656
+          "id": 65657
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65659
+          "parent": 65566,
+          "child": 65660
         },
         {
           "op": "destroy",
-          "id": 65659
+          "id": 65660
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65662
+          "parent": 65566,
+          "child": 65663
         },
         {
           "op": "destroy",
-          "id": 65662
+          "id": 65663
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65665
+          "parent": 65566,
+          "child": 65666
         },
         {
           "op": "destroy",
-          "id": 65665
+          "id": 65666
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65668
+          "parent": 65566,
+          "child": 65669
         },
         {
           "op": "destroy",
-          "id": 65668
+          "id": 65669
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65671
+          "parent": 65566,
+          "child": 65672
         },
         {
           "op": "destroy",
-          "id": 65671
+          "id": 65672
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65674
+          "parent": 65566,
+          "child": 65675
         },
         {
           "op": "destroy",
-          "id": 65674
+          "id": 65675
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65677
+          "parent": 65566,
+          "child": 65678
         },
         {
           "op": "destroy",
-          "id": 65677
+          "id": 65678
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65680
+          "parent": 65566,
+          "child": 65681
         },
         {
           "op": "destroy",
-          "id": 65680
+          "id": 65681
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65683
+          "parent": 65566,
+          "child": 65684
         },
         {
           "op": "destroy",
-          "id": 65683
+          "id": 65684
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65686
+          "parent": 65566,
+          "child": 65687
         },
         {
           "op": "destroy",
-          "id": 65686
+          "id": 65687
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65689
+          "parent": 65566,
+          "child": 65690
         },
         {
           "op": "destroy",
-          "id": 65689
+          "id": 65690
         },
         {
           "op": "create",
-          "id": 65693,
+          "id": 65694,
           "kind": {
             "view": {
               "style": {
@@ -5038,8 +4850,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5051,9 +4861,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5066,7 +4873,7 @@
         },
         {
           "op": "create",
-          "id": 65694,
+          "id": 65695,
           "kind": {
             "text": {
               "style": {
@@ -5084,12 +4891,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5102,10 +4909,15 @@
         },
         {
           "op": "create",
-          "id": 65695,
+          "id": 65696,
           "kind": {
             "raw": "27"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65695,
+          "child": 65696
         },
         {
           "op": "append",
@@ -5113,19 +4925,14 @@
           "child": 65695
         },
         {
-          "op": "append",
-          "parent": 65693,
-          "child": 65694
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65693,
-          "before": 65572
+          "parent": 65566,
+          "child": 65694,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65696,
+          "id": 65697,
           "kind": {
             "view": {
               "style": {
@@ -5136,8 +4943,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5149,9 +4954,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5164,7 +4966,7 @@
         },
         {
           "op": "create",
-          "id": 65697,
+          "id": 65698,
           "kind": {
             "text": {
               "style": {
@@ -5182,12 +4984,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5200,10 +5002,15 @@
         },
         {
           "op": "create",
-          "id": 65698,
+          "id": 65699,
           "kind": {
             "raw": "28"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65698,
+          "child": 65699
         },
         {
           "op": "append",
@@ -5211,19 +5018,14 @@
           "child": 65698
         },
         {
-          "op": "append",
-          "parent": 65696,
-          "child": 65697
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65696,
-          "before": 65572
+          "parent": 65566,
+          "child": 65697,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65699,
+          "id": 65700,
           "kind": {
             "view": {
               "style": {
@@ -5234,8 +5036,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5247,9 +5047,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5262,7 +5059,7 @@
         },
         {
           "op": "create",
-          "id": 65700,
+          "id": 65701,
           "kind": {
             "text": {
               "style": {
@@ -5280,12 +5077,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5298,10 +5095,15 @@
         },
         {
           "op": "create",
-          "id": 65701,
+          "id": 65702,
           "kind": {
             "raw": "29"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65701,
+          "child": 65702
         },
         {
           "op": "append",
@@ -5309,19 +5111,14 @@
           "child": 65701
         },
         {
-          "op": "append",
-          "parent": 65699,
-          "child": 65700
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65699,
-          "before": 65572
+          "parent": 65566,
+          "child": 65700,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65702,
+          "id": 65703,
           "kind": {
             "view": {
               "style": {
@@ -5332,8 +5129,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5345,9 +5140,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5360,7 +5152,7 @@
         },
         {
           "op": "create",
-          "id": 65703,
+          "id": 65704,
           "kind": {
             "text": {
               "style": {
@@ -5378,12 +5170,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5396,10 +5188,15 @@
         },
         {
           "op": "create",
-          "id": 65704,
+          "id": 65705,
           "kind": {
             "raw": "30"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65704,
+          "child": 65705
         },
         {
           "op": "append",
@@ -5407,19 +5204,14 @@
           "child": 65704
         },
         {
-          "op": "append",
-          "parent": 65702,
-          "child": 65703
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65702,
-          "before": 65572
+          "parent": 65566,
+          "child": 65703,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65705,
+          "id": 65706,
           "kind": {
             "view": {
               "style": {
@@ -5430,8 +5222,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5443,9 +5233,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5458,7 +5245,7 @@
         },
         {
           "op": "create",
-          "id": 65706,
+          "id": 65707,
           "kind": {
             "text": {
               "style": {
@@ -5476,12 +5263,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5494,10 +5281,15 @@
         },
         {
           "op": "create",
-          "id": 65707,
+          "id": 65708,
           "kind": {
             "raw": "1"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65707,
+          "child": 65708
         },
         {
           "op": "append",
@@ -5505,19 +5297,14 @@
           "child": 65707
         },
         {
-          "op": "append",
-          "parent": 65705,
-          "child": 65706
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65705,
-          "before": 65572
+          "parent": 65566,
+          "child": 65706,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65708,
+          "id": 65709,
           "kind": {
             "view": {
               "style": {
@@ -5528,8 +5315,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5541,9 +5326,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5556,7 +5338,7 @@
         },
         {
           "op": "create",
-          "id": 65709,
+          "id": 65710,
           "kind": {
             "text": {
               "style": {
@@ -5574,12 +5356,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5592,10 +5374,15 @@
         },
         {
           "op": "create",
-          "id": 65710,
+          "id": 65711,
           "kind": {
             "raw": "2"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65710,
+          "child": 65711
         },
         {
           "op": "append",
@@ -5603,19 +5390,14 @@
           "child": 65710
         },
         {
-          "op": "append",
-          "parent": 65708,
-          "child": 65709
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65708,
-          "before": 65572
+          "parent": 65566,
+          "child": 65709,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65711,
+          "id": 65712,
           "kind": {
             "view": {
               "style": {
@@ -5626,8 +5408,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5640,9 +5420,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -5654,7 +5431,7 @@
         },
         {
           "op": "create",
-          "id": 65712,
+          "id": 65713,
           "kind": {
             "text": {
               "style": {
@@ -5672,12 +5449,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5690,10 +5467,15 @@
         },
         {
           "op": "create",
-          "id": 65713,
+          "id": 65714,
           "kind": {
             "raw": "3"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65713,
+          "child": 65714
         },
         {
           "op": "append",
@@ -5701,19 +5483,14 @@
           "child": 65713
         },
         {
-          "op": "append",
-          "parent": 65711,
-          "child": 65712
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65711,
-          "before": 65572
+          "parent": 65566,
+          "child": 65712,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65714,
+          "id": 65715,
           "kind": {
             "view": {
               "style": {
@@ -5724,8 +5501,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5737,9 +5512,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5752,7 +5524,7 @@
         },
         {
           "op": "create",
-          "id": 65715,
+          "id": 65716,
           "kind": {
             "text": {
               "style": {
@@ -5770,12 +5542,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5788,10 +5560,15 @@
         },
         {
           "op": "create",
-          "id": 65716,
+          "id": 65717,
           "kind": {
             "raw": "4"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65716,
+          "child": 65717
         },
         {
           "op": "append",
@@ -5799,19 +5576,14 @@
           "child": 65716
         },
         {
-          "op": "append",
-          "parent": 65714,
-          "child": 65715
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65714,
-          "before": 65572
+          "parent": 65566,
+          "child": 65715,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65717,
+          "id": 65718,
           "kind": {
             "view": {
               "style": {
@@ -5822,8 +5594,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5835,9 +5605,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5850,7 +5617,7 @@
         },
         {
           "op": "create",
-          "id": 65718,
+          "id": 65719,
           "kind": {
             "text": {
               "style": {
@@ -5868,12 +5635,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5886,10 +5653,15 @@
         },
         {
           "op": "create",
-          "id": 65719,
+          "id": 65720,
           "kind": {
             "raw": "5"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65719,
+          "child": 65720
         },
         {
           "op": "append",
@@ -5897,19 +5669,14 @@
           "child": 65719
         },
         {
-          "op": "append",
-          "parent": 65717,
-          "child": 65718
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65717,
-          "before": 65572
+          "parent": 65566,
+          "child": 65718,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65720,
+          "id": 65721,
           "kind": {
             "view": {
               "style": {
@@ -5920,8 +5687,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -5933,9 +5698,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -5948,7 +5710,7 @@
         },
         {
           "op": "create",
-          "id": 65721,
+          "id": 65722,
           "kind": {
             "text": {
               "style": {
@@ -5966,12 +5728,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -5984,10 +5746,15 @@
         },
         {
           "op": "create",
-          "id": 65722,
+          "id": 65723,
           "kind": {
             "raw": "6"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65722,
+          "child": 65723
         },
         {
           "op": "append",
@@ -5995,19 +5762,14 @@
           "child": 65722
         },
         {
-          "op": "append",
-          "parent": 65720,
-          "child": 65721
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65720,
-          "before": 65572
+          "parent": 65566,
+          "child": 65721,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65723,
+          "id": 65724,
           "kind": {
             "view": {
               "style": {
@@ -6018,8 +5780,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6031,9 +5791,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6046,7 +5803,7 @@
         },
         {
           "op": "create",
-          "id": 65724,
+          "id": 65725,
           "kind": {
             "text": {
               "style": {
@@ -6064,12 +5821,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6082,10 +5839,15 @@
         },
         {
           "op": "create",
-          "id": 65725,
+          "id": 65726,
           "kind": {
             "raw": "7"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65725,
+          "child": 65726
         },
         {
           "op": "append",
@@ -6093,19 +5855,14 @@
           "child": 65725
         },
         {
-          "op": "append",
-          "parent": 65723,
-          "child": 65724
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65723,
-          "before": 65572
+          "parent": 65566,
+          "child": 65724,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65726,
+          "id": 65727,
           "kind": {
             "view": {
               "style": {
@@ -6116,8 +5873,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6129,9 +5884,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6144,7 +5896,7 @@
         },
         {
           "op": "create",
-          "id": 65727,
+          "id": 65728,
           "kind": {
             "text": {
               "style": {
@@ -6162,12 +5914,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6180,10 +5932,15 @@
         },
         {
           "op": "create",
-          "id": 65728,
+          "id": 65729,
           "kind": {
             "raw": "8"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65728,
+          "child": 65729
         },
         {
           "op": "append",
@@ -6191,19 +5948,14 @@
           "child": 65728
         },
         {
-          "op": "append",
-          "parent": 65726,
-          "child": 65727
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65726,
-          "before": 65572
+          "parent": 65566,
+          "child": 65727,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65729,
+          "id": 65730,
           "kind": {
             "view": {
               "style": {
@@ -6214,8 +5966,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6227,9 +5977,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6242,7 +5989,7 @@
         },
         {
           "op": "create",
-          "id": 65730,
+          "id": 65731,
           "kind": {
             "text": {
               "style": {
@@ -6260,12 +6007,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6278,10 +6025,15 @@
         },
         {
           "op": "create",
-          "id": 65731,
+          "id": 65732,
           "kind": {
             "raw": "9"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65731,
+          "child": 65732
         },
         {
           "op": "append",
@@ -6289,19 +6041,14 @@
           "child": 65731
         },
         {
-          "op": "append",
-          "parent": 65729,
-          "child": 65730
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65729,
-          "before": 65572
+          "parent": 65566,
+          "child": 65730,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65732,
+          "id": 65733,
           "kind": {
             "view": {
               "style": {
@@ -6312,8 +6059,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6326,9 +6071,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -6340,7 +6082,7 @@
         },
         {
           "op": "create",
-          "id": 65733,
+          "id": 65734,
           "kind": {
             "text": {
               "style": {
@@ -6358,12 +6100,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6376,10 +6118,15 @@
         },
         {
           "op": "create",
-          "id": 65734,
+          "id": 65735,
           "kind": {
             "raw": "10"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65734,
+          "child": 65735
         },
         {
           "op": "append",
@@ -6387,19 +6134,14 @@
           "child": 65734
         },
         {
-          "op": "append",
-          "parent": 65732,
-          "child": 65733
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65732,
-          "before": 65572
+          "parent": 65566,
+          "child": 65733,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65735,
+          "id": 65736,
           "kind": {
             "view": {
               "style": {
@@ -6410,8 +6152,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6423,9 +6163,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6438,7 +6175,7 @@
         },
         {
           "op": "create",
-          "id": 65736,
+          "id": 65737,
           "kind": {
             "text": {
               "style": {
@@ -6456,12 +6193,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6474,10 +6211,15 @@
         },
         {
           "op": "create",
-          "id": 65737,
+          "id": 65738,
           "kind": {
             "raw": "11"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65737,
+          "child": 65738
         },
         {
           "op": "append",
@@ -6485,19 +6227,14 @@
           "child": 65737
         },
         {
-          "op": "append",
-          "parent": 65735,
-          "child": 65736
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65735,
-          "before": 65572
+          "parent": 65566,
+          "child": 65736,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65738,
+          "id": 65739,
           "kind": {
             "view": {
               "style": {
@@ -6508,8 +6245,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6521,9 +6256,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6536,7 +6268,7 @@
         },
         {
           "op": "create",
-          "id": 65739,
+          "id": 65740,
           "kind": {
             "text": {
               "style": {
@@ -6554,12 +6286,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6572,10 +6304,15 @@
         },
         {
           "op": "create",
-          "id": 65740,
+          "id": 65741,
           "kind": {
             "raw": "12"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65740,
+          "child": 65741
         },
         {
           "op": "append",
@@ -6583,19 +6320,14 @@
           "child": 65740
         },
         {
-          "op": "append",
-          "parent": 65738,
-          "child": 65739
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65738,
-          "before": 65572
+          "parent": 65566,
+          "child": 65739,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65741,
+          "id": 65742,
           "kind": {
             "view": {
               "style": {
@@ -6606,8 +6338,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6619,9 +6349,6 @@
                     "points": 37.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6634,7 +6361,7 @@
         },
         {
           "op": "create",
-          "id": 65742,
+          "id": 65743,
           "kind": {
             "text": {
               "style": {
@@ -6652,12 +6379,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6670,10 +6397,15 @@
         },
         {
           "op": "create",
-          "id": 65743,
+          "id": 65744,
           "kind": {
             "raw": "13"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65743,
+          "child": 65744
         },
         {
           "op": "append",
@@ -6681,19 +6413,14 @@
           "child": 65743
         },
         {
-          "op": "append",
-          "parent": 65741,
-          "child": 65742
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65741,
-          "before": 65572
+          "parent": 65566,
+          "child": 65742,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65744,
+          "id": 65745,
           "kind": {
             "view": {
               "style": {
@@ -6704,8 +6431,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6717,9 +6442,6 @@
                     "points": 56
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6732,7 +6454,7 @@
         },
         {
           "op": "create",
-          "id": 65745,
+          "id": 65746,
           "kind": {
             "text": {
               "style": {
@@ -6750,12 +6472,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6768,10 +6490,15 @@
         },
         {
           "op": "create",
-          "id": 65746,
+          "id": 65747,
           "kind": {
             "raw": "14"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65746,
+          "child": 65747
         },
         {
           "op": "append",
@@ -6779,19 +6506,14 @@
           "child": 65746
         },
         {
-          "op": "append",
-          "parent": 65744,
-          "child": 65745
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65744,
-          "before": 65572
+          "parent": 65566,
+          "child": 65745,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65747,
+          "id": 65748,
           "kind": {
             "view": {
               "style": {
@@ -6802,8 +6524,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6815,9 +6535,6 @@
                     "points": 74.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6830,7 +6547,7 @@
         },
         {
           "op": "create",
-          "id": 65748,
+          "id": 65749,
           "kind": {
             "text": {
               "style": {
@@ -6848,12 +6565,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6866,10 +6583,15 @@
         },
         {
           "op": "create",
-          "id": 65749,
+          "id": 65750,
           "kind": {
             "raw": "15"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65749,
+          "child": 65750
         },
         {
           "op": "append",
@@ -6877,19 +6599,14 @@
           "child": 65749
         },
         {
-          "op": "append",
-          "parent": 65747,
-          "child": 65748
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65747,
-          "before": 65572
+          "parent": 65566,
+          "child": 65748,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65750,
+          "id": 65751,
           "kind": {
             "view": {
               "style": {
@@ -6900,8 +6617,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -6913,9 +6628,6 @@
                     "points": 93
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -6928,7 +6640,7 @@
         },
         {
           "op": "create",
-          "id": 65751,
+          "id": 65752,
           "kind": {
             "text": {
               "style": {
@@ -6946,12 +6658,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -6964,10 +6676,15 @@
         },
         {
           "op": "create",
-          "id": 65752,
+          "id": 65753,
           "kind": {
             "raw": "16"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65752,
+          "child": 65753
         },
         {
           "op": "append",
@@ -6975,19 +6692,14 @@
           "child": 65752
         },
         {
-          "op": "append",
-          "parent": 65750,
-          "child": 65751
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65750,
-          "before": 65572
+          "parent": 65566,
+          "child": 65751,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65753,
+          "id": 65754,
           "kind": {
             "view": {
               "style": {
@@ -6998,8 +6710,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7012,9 +6722,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7026,7 +6733,7 @@
         },
         {
           "op": "create",
-          "id": 65754,
+          "id": 65755,
           "kind": {
             "text": {
               "style": {
@@ -7044,12 +6751,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7062,10 +6769,15 @@
         },
         {
           "op": "create",
-          "id": 65755,
+          "id": 65756,
           "kind": {
             "raw": "17"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65755,
+          "child": 65756
         },
         {
           "op": "append",
@@ -7073,19 +6785,14 @@
           "child": 65755
         },
         {
-          "op": "append",
-          "parent": 65753,
-          "child": 65754
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65753,
-          "before": 65572
+          "parent": 65566,
+          "child": 65754,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65756,
+          "id": 65757,
           "kind": {
             "view": {
               "style": {
@@ -7096,8 +6803,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7109,9 +6814,6 @@
                     "points": 0.5
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -7124,7 +6826,7 @@
         },
         {
           "op": "create",
-          "id": 65757,
+          "id": 65758,
           "kind": {
             "text": {
               "style": {
@@ -7142,12 +6844,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7160,10 +6862,15 @@
         },
         {
           "op": "create",
-          "id": 65758,
+          "id": 65759,
           "kind": {
             "raw": "18"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65758,
+          "child": 65759
         },
         {
           "op": "append",
@@ -7171,19 +6878,14 @@
           "child": 65758
         },
         {
-          "op": "append",
-          "parent": 65756,
-          "child": 65757
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65756,
-          "before": 65572
+          "parent": 65566,
+          "child": 65757,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65759,
+          "id": 65760,
           "kind": {
             "view": {
               "style": {
@@ -7194,8 +6896,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7207,9 +6907,6 @@
                     "points": 19
                   }
                 ]
-              },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -7222,7 +6919,7 @@
         },
         {
           "op": "create",
-          "id": 65760,
+          "id": 65761,
           "kind": {
             "text": {
               "style": {
@@ -7240,12 +6937,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7258,10 +6955,15 @@
         },
         {
           "op": "create",
-          "id": 65761,
+          "id": 65762,
           "kind": {
             "raw": "19"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65761,
+          "child": 65762
         },
         {
           "op": "append",
@@ -7269,19 +6971,14 @@
           "child": 65761
         },
         {
-          "op": "append",
-          "parent": 65759,
-          "child": 65760
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65759,
-          "before": 65572
+          "parent": 65566,
+          "child": 65760,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65762,
+          "id": 65763,
           "kind": {
             "view": {
               "style": {
@@ -7292,8 +6989,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7306,9 +7001,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7320,7 +7012,7 @@
         },
         {
           "op": "create",
-          "id": 65763,
+          "id": 65764,
           "kind": {
             "text": {
               "style": {
@@ -7338,12 +7030,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7356,10 +7048,15 @@
         },
         {
           "op": "create",
-          "id": 65764,
+          "id": 65765,
           "kind": {
             "raw": "20"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65764,
+          "child": 65765
         },
         {
           "op": "append",
@@ -7367,19 +7064,14 @@
           "child": 65764
         },
         {
-          "op": "append",
-          "parent": 65762,
-          "child": 65763
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65762,
-          "before": 65572
+          "parent": 65566,
+          "child": 65763,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65765,
+          "id": 65766,
           "kind": {
             "view": {
               "style": {
@@ -7390,8 +7082,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7404,9 +7094,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7418,7 +7105,7 @@
         },
         {
           "op": "create",
-          "id": 65766,
+          "id": 65767,
           "kind": {
             "text": {
               "style": {
@@ -7436,12 +7123,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7454,10 +7141,15 @@
         },
         {
           "op": "create",
-          "id": 65767,
+          "id": 65768,
           "kind": {
             "raw": "21"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65767,
+          "child": 65768
         },
         {
           "op": "append",
@@ -7465,19 +7157,14 @@
           "child": 65767
         },
         {
-          "op": "append",
-          "parent": 65765,
-          "child": 65766
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65765,
-          "before": 65572
+          "parent": 65566,
+          "child": 65766,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65768,
+          "id": 65769,
           "kind": {
             "view": {
               "style": {
@@ -7488,8 +7175,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7502,9 +7187,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7516,7 +7198,7 @@
         },
         {
           "op": "create",
-          "id": 65769,
+          "id": 65770,
           "kind": {
             "text": {
               "style": {
@@ -7534,12 +7216,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7552,10 +7234,15 @@
         },
         {
           "op": "create",
-          "id": 65770,
+          "id": 65771,
           "kind": {
             "raw": "22"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65770,
+          "child": 65771
         },
         {
           "op": "append",
@@ -7563,19 +7250,14 @@
           "child": 65770
         },
         {
-          "op": "append",
-          "parent": 65768,
-          "child": 65769
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65768,
-          "before": 65572
+          "parent": 65566,
+          "child": 65769,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65771,
+          "id": 65772,
           "kind": {
             "view": {
               "style": {
@@ -7586,8 +7268,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7600,9 +7280,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7614,7 +7291,7 @@
         },
         {
           "op": "create",
-          "id": 65772,
+          "id": 65773,
           "kind": {
             "text": {
               "style": {
@@ -7632,12 +7309,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7650,10 +7327,15 @@
         },
         {
           "op": "create",
-          "id": 65773,
+          "id": 65774,
           "kind": {
             "raw": "23"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65773,
+          "child": 65774
         },
         {
           "op": "append",
@@ -7661,19 +7343,14 @@
           "child": 65773
         },
         {
-          "op": "append",
-          "parent": 65771,
-          "child": 65772
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65771,
-          "before": 65572
+          "parent": 65566,
+          "child": 65772,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65774,
+          "id": 65775,
           "kind": {
             "view": {
               "style": {
@@ -7684,8 +7361,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7698,9 +7373,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7712,7 +7384,7 @@
         },
         {
           "op": "create",
-          "id": 65775,
+          "id": 65776,
           "kind": {
             "text": {
               "style": {
@@ -7730,12 +7402,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7748,10 +7420,15 @@
         },
         {
           "op": "create",
-          "id": 65776,
+          "id": 65777,
           "kind": {
             "raw": "24"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65776,
+          "child": 65777
         },
         {
           "op": "append",
@@ -7759,19 +7436,14 @@
           "child": 65776
         },
         {
-          "op": "append",
-          "parent": 65774,
-          "child": 65775
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65774,
-          "before": 65572
+          "parent": 65566,
+          "child": 65775,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65777,
+          "id": 65778,
           "kind": {
             "view": {
               "style": {
@@ -7782,8 +7454,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7796,9 +7466,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7810,7 +7477,7 @@
         },
         {
           "op": "create",
-          "id": 65778,
+          "id": 65779,
           "kind": {
             "text": {
               "style": {
@@ -7828,12 +7495,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7846,10 +7513,15 @@
         },
         {
           "op": "create",
-          "id": 65779,
+          "id": 65780,
           "kind": {
             "raw": "25"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65779,
+          "child": 65780
         },
         {
           "op": "append",
@@ -7857,19 +7529,14 @@
           "child": 65779
         },
         {
-          "op": "append",
-          "parent": 65777,
-          "child": 65778
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65777,
-          "before": 65572
+          "parent": 65566,
+          "child": 65778,
+          "before": 65573
         },
         {
           "op": "create",
-          "id": 65780,
+          "id": 65781,
           "kind": {
             "view": {
               "style": {
@@ -7880,8 +7547,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -7894,9 +7559,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -7908,7 +7570,7 @@
         },
         {
           "op": "create",
-          "id": 65781,
+          "id": 65782,
           "kind": {
             "text": {
               "style": {
@@ -7926,12 +7588,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -7944,10 +7606,15 @@
         },
         {
           "op": "create",
-          "id": 65782,
+          "id": 65783,
           "kind": {
             "raw": "26"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65782,
+          "child": 65783
         },
         {
           "op": "append",
@@ -7955,24 +7622,19 @@
           "child": 65782
         },
         {
-          "op": "append",
-          "parent": 65780,
-          "child": 65781
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65780,
-          "before": 65572
+          "parent": 65566,
+          "child": 65781,
+          "before": 65573
         },
         {
           "op": "text",
-          "id": 65574,
+          "id": 65575,
           "text": "27"
         },
         {
           "op": "patch",
-          "id": 65572,
+          "id": 65573,
           "props": {
             "style": {
               "set": {
@@ -7983,9 +7645,7 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
                 "background": [220, 220, 220, 255, 70, 70, 70, 255],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8012,7 +7672,7 @@
         },
         {
           "op": "create",
-          "id": 65783,
+          "id": 65784,
           "kind": {
             "view": {
               "style": {
@@ -8023,8 +7683,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8037,9 +7695,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -8051,7 +7706,7 @@
         },
         {
           "op": "create",
-          "id": 65784,
+          "id": 65785,
           "kind": {
             "text": {
               "style": {
@@ -8069,12 +7724,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -8087,10 +7742,15 @@
         },
         {
           "op": "create",
-          "id": 65785,
+          "id": 65786,
           "kind": {
             "raw": "28"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65785,
+          "child": 65786
         },
         {
           "op": "append",
@@ -8098,19 +7758,14 @@
           "child": 65785
         },
         {
-          "op": "append",
-          "parent": 65783,
-          "child": 65784
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65783,
-          "before": 65575
+          "parent": 65566,
+          "child": 65784,
+          "before": 65576
         },
         {
           "op": "create",
-          "id": 65786,
+          "id": 65787,
           "kind": {
             "view": {
               "style": {
@@ -8121,8 +7776,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8135,9 +7788,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -8149,7 +7799,7 @@
         },
         {
           "op": "create",
-          "id": 65787,
+          "id": 65788,
           "kind": {
             "text": {
               "style": {
@@ -8167,12 +7817,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -8185,10 +7835,15 @@
         },
         {
           "op": "create",
-          "id": 65788,
+          "id": 65789,
           "kind": {
             "raw": "29"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65788,
+          "child": 65789
         },
         {
           "op": "append",
@@ -8196,19 +7851,14 @@
           "child": 65788
         },
         {
-          "op": "append",
-          "parent": 65786,
-          "child": 65787
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65786,
-          "before": 65575
+          "parent": 65566,
+          "child": 65787,
+          "before": 65576
         },
         {
           "op": "create",
-          "id": 65789,
+          "id": 65790,
           "kind": {
             "view": {
               "style": {
@@ -8219,8 +7869,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8233,9 +7881,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -8247,7 +7892,7 @@
         },
         {
           "op": "create",
-          "id": 65790,
+          "id": 65791,
           "kind": {
             "text": {
               "style": {
@@ -8265,12 +7910,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -8283,10 +7928,15 @@
         },
         {
           "op": "create",
-          "id": 65791,
+          "id": 65792,
           "kind": {
             "raw": "30"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65791,
+          "child": 65792
         },
         {
           "op": "append",
@@ -8294,19 +7944,14 @@
           "child": 65791
         },
         {
-          "op": "append",
-          "parent": 65789,
-          "child": 65790
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65789,
-          "before": 65575
+          "parent": 65566,
+          "child": 65790,
+          "before": 65576
         },
         {
           "op": "create",
-          "id": 65792,
+          "id": 65793,
           "kind": {
             "view": {
               "style": {
@@ -8317,8 +7962,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8331,9 +7974,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -8345,7 +7985,7 @@
         },
         {
           "op": "create",
-          "id": 65793,
+          "id": 65794,
           "kind": {
             "text": {
               "style": {
@@ -8363,12 +8003,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -8381,10 +8021,15 @@
         },
         {
           "op": "create",
-          "id": 65794,
+          "id": 65795,
           "kind": {
             "raw": "31"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65794,
+          "child": 65795
         },
         {
           "op": "append",
@@ -8392,19 +8037,14 @@
           "child": 65794
         },
         {
-          "op": "append",
-          "parent": 65792,
-          "child": 65793
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65792,
-          "before": 65575
+          "parent": 65566,
+          "child": 65793,
+          "before": 65576
         },
         {
           "op": "patch",
-          "id": 65567,
+          "id": 65568,
           "props": {
             "style": {
               "set": {
@@ -8422,12 +8062,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               }
@@ -8436,18 +8076,18 @@
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65566
+          "parent": 65566,
+          "child": 65567
         },
         {
           "op": "insert",
-          "parent": 65565,
-          "child": 65566,
-          "before": 65575
+          "parent": 65566,
+          "child": 65567,
+          "before": 65576
         },
         {
           "op": "patch",
-          "id": 65566,
+          "id": 65567,
           "props": {
             "style": {
               "set": {
@@ -8458,8 +8098,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8477,7 +8115,7 @@
         },
         {
           "op": "patch",
-          "id": 65570,
+          "id": 65571,
           "props": {
             "style": {
               "set": {
@@ -8495,12 +8133,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               }
@@ -8509,18 +8147,18 @@
         },
         {
           "op": "remove",
-          "parent": 65565,
-          "child": 65569
+          "parent": 65566,
+          "child": 65570
         },
         {
           "op": "insert",
-          "parent": 65565,
-          "child": 65569,
-          "before": 65575
+          "parent": 65566,
+          "child": 65570,
+          "before": 65576
         },
         {
           "op": "patch",
-          "id": 65569,
+          "id": 65570,
           "props": {
             "style": {
               "set": {
@@ -8531,8 +8169,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8550,7 +8186,7 @@
         },
         {
           "op": "create",
-          "id": 65795,
+          "id": 65796,
           "kind": {
             "view": {
               "style": {
@@ -8561,8 +8197,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8575,9 +8209,6 @@
                   }
                 ]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
               "focusable": true,
               "accessibility": {
                 "role": "button",
@@ -8589,7 +8220,7 @@
         },
         {
           "op": "create",
-          "id": 65796,
+          "id": 65797,
           "kind": {
             "text": {
               "style": {
@@ -8607,12 +8238,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               },
@@ -8625,10 +8256,15 @@
         },
         {
           "op": "create",
-          "id": 65797,
+          "id": 65798,
           "kind": {
             "raw": "3"
           }
+        },
+        {
+          "op": "append",
+          "parent": 65797,
+          "child": 65798
         },
         {
           "op": "append",
@@ -8636,19 +8272,14 @@
           "child": 65797
         },
         {
-          "op": "append",
-          "parent": 65795,
-          "child": 65796
-        },
-        {
           "op": "insert",
-          "parent": 65565,
-          "child": 65795,
-          "before": 65575
+          "parent": 65566,
+          "child": 65796,
+          "before": 65576
         },
         {
           "op": "patch",
-          "id": 65576,
+          "id": 65577,
           "props": {
             "style": {
               "set": {
@@ -8666,12 +8297,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               }
@@ -8680,7 +8311,7 @@
         },
         {
           "op": "patch",
-          "id": 65575,
+          "id": 65576,
           "props": {
             "style": {
               "set": {
@@ -8691,8 +8322,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8710,7 +8339,7 @@
         },
         {
           "op": "patch",
-          "id": 65579,
+          "id": 65580,
           "props": {
             "style": {
               "set": {
@@ -8728,12 +8357,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               }
@@ -8742,7 +8371,7 @@
         },
         {
           "op": "patch",
-          "id": 65578,
+          "id": 65579,
           "props": {
             "style": {
               "set": {
@@ -8753,8 +8382,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8772,7 +8399,7 @@
         },
         {
           "op": "patch",
-          "id": 65582,
+          "id": 65583,
           "props": {
             "style": {
               "set": {
@@ -8790,12 +8417,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               }
@@ -8804,7 +8431,7 @@
         },
         {
           "op": "patch",
-          "id": 65581,
+          "id": 65582,
           "props": {
             "style": {
               "set": {
@@ -8815,8 +8442,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8834,7 +8459,7 @@
         },
         {
           "op": "patch",
-          "id": 65585,
+          "id": 65586,
           "props": {
             "style": {
               "set": {
@@ -8852,12 +8477,12 @@
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
-                    "points": -3
+                    "points": -2
                   },
                   "auto",
                   "auto",
                   {
-                    "points": -1
+                    "points": 0
                   }
                 ]
               }
@@ -8866,7 +8491,7 @@
         },
         {
           "op": "patch",
-          "id": 65584,
+          "id": 65585,
           "props": {
             "style": {
               "set": {
@@ -8877,8 +8502,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8905,14 +8528,14 @@
         },
         {
           "op": "patch",
-          "id": 65573,
+          "id": 65574,
           "props": {
             "selected_style": "reset"
           }
         },
         {
           "op": "patch",
-          "id": 65572,
+          "id": 65573,
           "props": {
             "style": {
               "set": {
@@ -8923,8 +8546,6 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -8949,7 +8570,7 @@
         },
         {
           "op": "patch",
-          "id": 65784,
+          "id": 65785,
           "props": {
             "selected_style": {
               "set": {
@@ -8960,7 +8581,7 @@
         },
         {
           "op": "patch",
-          "id": 65783,
+          "id": 65784,
           "props": {
             "style": {
               "set": {
@@ -8971,9 +8592,7 @@
                 "height": {
                   "points": 16
                 },
-                "border_color": [0, 0, 0, 0],
                 "background": [220, 220, 220, 255, 70, 70, 70, 255],
-                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {

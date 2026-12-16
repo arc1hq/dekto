@@ -141,7 +141,7 @@ const FACE: ColorPair = { light: "#e5e5ea", dark: "#303033" };
 const INTERACTION = {
   hoverStyle: { backgroundColor: FACE },
   pressedStyle: { backgroundColor: { light: "#c6c6c8", dark: "#555558" } },
-  focusStyle: { borderColor: AppKitColor.FOCUS_RING },
+  focusRing: true,
 } satisfies PressableProps;
 
 /**
@@ -207,8 +207,6 @@ export function Toolbar({
       width: unified ? 38 : 30,
       height: unified ? 38 : 24,
       borderRadius: unified ? 19 : 12,
-      borderWidth: 2,
-      borderColor: "transparent",
       backgroundColor: "transparent",
       flexShrink: 0,
       // AppKit's » sits at the bar's trailing edge with the slack before it: while it
@@ -360,11 +358,9 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
       gap: 8,
       minWidth: unified ? 36 : 30,
       height: unified ? 36 : 24,
-      // A text item's 8 pt beside its label are the label's margins (below).
-      paddingHorizontal: props.icon && showsLabel ? 8 : 0,
+      // The other 8 pt beside a text item's label are the label's margins (below).
+      paddingHorizontal: props.icon && showsLabel ? 10 : 2,
       borderRadius: 6,
-      borderWidth: 2,
-      borderColor: "transparent",
       backgroundColor: props.selected ? FACE : "transparent",
       opacity: disabled ? AppKitOpacity.DISABLED : 1,
       // An overflowing bar hides an item whole instead of squeezing it.

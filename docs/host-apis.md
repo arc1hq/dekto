@@ -241,10 +241,11 @@ one view a colour chosen with the hook can change a moment after a name or a pai
 
 Dekto's own controls draw the accent colour by its name, so they follow what the person chose in
 System Settings: the filled `Checkbox`, `Switch`, `RadioGroup`, `SegmentedControl`, `Tabs`,
-`ProgressBar` and `Slider`, and their focus rings. A `color` of your own replaces it. In a window that is not key,
-and [behind an open `Sheet`](appearance.md#behind-a-sheet-and-in-a-window-that-is-not-in-front),
-their filled parts are grey, in a colour of your own too, as AppKit's are. A `Picker`
-draws its chevrons in the `color` of its `itemStyle`, whichever form that has.
+`ProgressBar` and `Slider`. A `color` of your own replaces it. Their focus ring is the
+system's, whatever colour you give them. In a window that is not key, and [behind an open
+`Sheet`](appearance.md#behind-a-sheet-and-in-a-window-that-is-not-in-front), their filled
+parts are grey, in a colour of your own too, as AppKit's are. A `Picker` draws its
+chevrons in the `color` of its `itemStyle`, whichever form that has.
 
 #### Text in a selected row
 
@@ -349,6 +350,54 @@ Return for themselves while they have the focus:
   control, also while the default button is disabled. Holding the key presses once.
 - A View's own `onKeyDown` hears the key but cannot keep it from the button, and neither does its
   `onPress`. Leave `isDefault` out where Return has to reach that View.
+
+### A control of your own
+
+`focusRing` gives a View the Mac's focus ring, the one every Dekto control has. Native draws it
+round the View's edge, in its corner radius, after Tab or an arrow key reached the control, and not
+after a click. The ring takes no room, so reserve no border for it, and it follows the person's
+accent colour, the appearance and the window with no render.
+
+```tsx
+function Star({
+  on,
+  onChange,
+}: {
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <View
+      focusable="keyboard"
+      focusRing
+      onPress={() => onChange(!on)}
+      accessibilityRole="button"
+      accessibilityLabel="Favourite"
+      accessibilityState={{ selected: on }}
+      style={styles.star}
+    >
+      <Text style={{ color: on ? "accent" : "secondaryLabel" }}>★</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  star: { padding: 4, borderRadius: 6 },
+});
+```
+
+| The focus is on                      | Put `focusRing` on                                                     |
+| ------------------------------------ | ---------------------------------------------------------------------- |
+| The whole control                    | The focusable View itself                                              |
+| A row of which only a part is ringed | The row's first child, as a `Checkbox` rings its box and not its label |
+| A cell of a `focusGroup`             | The group's View, or its parent, to ring the group as one control      |
+
+- A `focusStyle` on the focused View replaces the ring. Use it for a look of your own.
+- Leave 3 points free round the control. At the edge of a ScrollView or of a View with
+  `overflow: "hidden"` the ring moves inside the control instead of being cut off.
+- A first child that takes the focus itself, as a `Button` in a focusable card, is not the card's
+  part: give the card the ring.
+- Take `focusRing` off a disabled control, or leave it: what cannot be focused has no ring.
 
 ### Text fields
 

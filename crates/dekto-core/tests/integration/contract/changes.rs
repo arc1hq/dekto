@@ -77,6 +77,7 @@ fn update_declarations(change: &NodeChange, old: &mut Props, new: &Props) {
     }
     if change.press {
         old.window_drag = new.window_drag;
+        old.focus_ring = new.focus_ring;
         old.drop = new.drop;
         old.layout_change = new.layout_change;
     }

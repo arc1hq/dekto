@@ -110,8 +110,8 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
   if (!key)
     for (const { id, props } of created(batches))
       styles.set(id, { ...styles.get(id), ...props.inactive_style });
-  const focus = new Map(
-    created(batches).map((node) => [node.id, node.props.focus_style]),
+  const rings = new Map(
+    created(batches).map((node) => [node.id, node.props.focus_ring]),
   );
   const tree = childrenOf(batches);
   const child = (id: number | undefined, index = 0) => {
@@ -121,7 +121,8 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     return found;
   };
   const style = (id: number) => styles.get(id);
-  const ring = (id: number | undefined) => focus.get(id ?? -1)?.border_color;
+  // Native's ring goes round the face, not the row that has the focus.
+  const ring = (face: number) => rings.get(face);
   const [panel] = tree.get(0) ?? [];
   const rows = tree.get(panel ?? -1) ?? [];
   const [box0, box1, box2, switch0, switch1, progress, radios] = rows;
@@ -129,7 +130,7 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     const box = child(row);
     const mark = tree.get(box)?.[0];
     return {
-      ring: ring(row),
+      ring: ring(box),
       fill: style(box)?.background,
       edge: style(box)?.border_width,
       mark:
@@ -141,7 +142,7 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
   const toggle = (row: number | undefined) => {
     const track = child(row);
     return {
-      ring: ring(row),
+      ring: ring(track),
       track: style(track)?.background,
       thumb: style(child(track))?.background,
       edge: style(child(track))?.border_width,
@@ -152,7 +153,7 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     const circle = child(row);
     const dot = child(circle);
     return {
-      ring: ring(row),
+      ring: ring(circle),
       face: style(circle)?.background,
       edge: style(circle)?.border_width,
       dot: style(dot)?.background,
@@ -177,25 +178,26 @@ const SHADOW = [0, 0, 0, 38];
 
 // No face or thumb has a line around it (hue-11's offscreen probe).
 const NO_LINE = { edge: undefined };
-const boxed = (fill: unknown, mark?: unknown, ring?: unknown) => ({
-  ring,
+const boxed = (fill: unknown, mark?: unknown) => ({
+  ring: true,
   fill,
   mark,
   ...NO_LINE,
 });
-const toggled = (track: unknown, ring?: unknown, thumb: unknown = WHITE) => ({
-  ring,
+const toggled = (track: unknown, thumb: unknown = WHITE) => ({
+  ring: true,
   track,
   thumb,
   shadow: SHADOW,
   ...NO_LINE,
 });
-const disc = (
-  face: unknown,
-  dot: unknown,
-  dotOpacity: number,
-  ring?: unknown,
-) => ({ ring, face, dot, dotOpacity, ...NO_LINE });
+const disc = (face: unknown, dot: unknown, dotOpacity: number) => ({
+  ring: true,
+  face,
+  dot,
+  dotOpacity,
+  ...NO_LINE,
+});
 
 /**
  * The enabled controls on `off` faces: AppKit draws an off NSButton checkbox or radio and an
@@ -204,14 +206,10 @@ const disc = (
  * a filled disc with a white dot. The NSSwitch thumb is white in every state (hue-10's probe).
  */
 const enabledLook = (off: number[], bar: number[]) => ({
-  checkboxes: [
-    boxed(off, undefined, ACCENT),
-    boxed(ACCENT, WHITE, ACCENT),
-    boxed(ACCENT, WHITE, ACCENT),
-  ],
-  switches: [toggled(off, ACCENT), toggled(ACCENT, ACCENT)],
+  checkboxes: [boxed(off), boxed(ACCENT, WHITE), boxed(ACCENT, WHITE)],
+  switches: [toggled(off), toggled(ACCENT)],
   progress: { track: bar, fill: ACCENT },
-  radios: [disc(ACCENT, WHITE, 1, ACCENT), disc(off, WHITE, 0, ACCENT)],
+  radios: [disc(ACCENT, WHITE, 1), disc(off, WHITE, 0)],
 });
 const LIGHT_LOOK = enabledLook([0, 0, 0, 25], [217, 220, 225, 255]);
 // The NSProgressIndicator track is white at 20/255.
@@ -257,16 +255,13 @@ test("no control reads the appearance, and a change of it sends nothing", () => 
 
 // "One accent everywhere" (HUE-1): the person's accent colour is a name, so Button,
 // Checkbox, Switch, RadioGroup and ProgressBar draw the one native reads.
-test("every default fill and focus ring of a control is the accent by its name", () => {
+test("every default fill of a control is the accent by its name", () => {
   const runtime = realm("light");
   runtime.panel();
   expect(runtime.errors).toEqual([]);
   const ACCENT_BLUE = "[0,122,255,255]";
   expect(JSON.stringify(runtime.batches)).not.toContain(ACCENT_BLUE);
   const nodes = created(runtime.batches);
-  const rings = nodes.map((node) => node.props.focus_style?.border_color);
-  // Three checkboxes, two switches and two radios; Button's ring is its own pale blue.
-  expect(rings.filter((ring) => ring === "accent")).toHaveLength(7);
   const fills = nodes.map((node) => node.props.style?.background);
   // Two filled boxes, the on track, the bar and the selected radio's disc.
   expect(fills.filter((fill) => fill === "accent")).toHaveLength(5);
@@ -320,22 +315,16 @@ test.each(["light", "dark"] as const)(
     });
     const defaults = lookOf(scheme, {});
     // `color` fills a checked or mixed box and a selected radio's disc, whose marks stay
-    // white; an off face keeps its default, and every row's focus ring takes the colour.
+    // white; an off face keeps its default. No colour reaches the focus ring.
     const [offBox] = defaults.checkboxes;
     expect(colours.checkboxes).toEqual([
-      { ...offBox, ring: RED },
-      boxed(RED, WHITE, RED),
-      boxed(RED, WHITE, RED),
+      offBox,
+      boxed(RED, WHITE),
+      boxed(RED, WHITE),
     ]);
-    expect(colours.switches).toEqual([
-      toggled(GREEN, BLUE, INK),
-      toggled(BLUE, BLUE, INK),
-    ]);
+    expect(colours.switches).toEqual([toggled(GREEN, INK), toggled(BLUE, INK)]);
     expect(colours.progress).toEqual({ track: GREEN, fill: RED });
-    expect(colours.radios).toEqual([
-      disc(BLUE, WHITE, 1, BLUE),
-      { ...defaults.radios[1], ring: BLUE },
-    ]);
+    expect(colours.radios).toEqual([disc(BLUE, WHITE, 1), defaults.radios[1]]);
     // A style background replaces the default track; an explicit trackColor wins over it.
     const styled = { style: { backgroundColor: "#123456" } };
     expect(lookOf(scheme, { progress: styled }).progress.track).toEqual(INK);
@@ -760,7 +749,6 @@ test.each([
 const FILL = "fill";
 const HELD = [0, 0, 0, 43, 255, 255, 255, 43];
 const DISABLED_FACE = [135, 135, 135, 21];
-const RING = [153, 202, 255, 255];
 
 /** What a fresh Button declares: its own look and its title's, state by state. */
 function buttonLook(props: Record<string, unknown>) {
@@ -776,7 +764,8 @@ function buttonLook(props: Record<string, unknown>) {
     rest: [face?.style?.background, text?.style?.color],
     hover: [face?.hover_style, text?.hover_style],
     pressed: [face?.pressed_style?.background, text?.pressed_style?.color],
-    focus: [face?.focus_style?.border_color, text?.focus_style],
+    focus: [face?.focus_style, text?.focus_style],
+    ring: [face?.focus_ring, text?.focus_ring],
     inactive: [face?.inactive_style?.background, text?.inactive_style?.color],
     selected: [face?.selected_style, text?.selected_style],
     titleOpacity: text?.style?.opacity,
@@ -868,7 +857,9 @@ for (const [column, expected] of Object.entries(BUTTON_COLUMNS)) {
     }
   });
   test(`${column} Button with the keyboard focus`, () => {
-    expect(look().focus).toEqual([RING, undefined]);
+    // Native's ring round the face, and no look of its own in place of it.
+    expect(look().ring).toEqual([true, undefined]);
+    expect(look().focus).toEqual(NONE);
   });
   test(`${column} Button in a window that is not key`, () => {
     expect(look().inactive).toEqual(expected.inactive);
@@ -886,9 +877,9 @@ for (const [column, expected] of Object.entries(BUTTON_COLUMNS)) {
       const padding = box?.padding;
       if (!Array.isArray(padding)) throw new Error("no padding");
       const [top, right, bottom, left] = padding.map(Number);
-      const border = Number(box?.border_width);
-      expect(Number(line) + Number(top) + Number(bottom) + 2 * border).toBe(24);
-      expect([Number(left) + border, Number(right) + border]).toEqual([12, 12]);
+      expect(box).not.toHaveProperty("border_width");
+      expect(Number(line) + Number(top) + Number(bottom)).toBe(24);
+      expect([left, right]).toEqual([12, 12]);
     }
   });
   test(`${column} Button reads no appearance, so a change of it runs no JS`, () => {

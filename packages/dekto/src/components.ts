@@ -49,6 +49,16 @@ export interface ViewProps
     AccessibilityProps {
   /** Declares a native window drag region; omit to disable. */
   windowDrag?: true;
+  /**
+   * Draws the system's focus ring round this View, in its corner radius, while the focus
+   * shows: after a key reached it, never after a click. For a control of your own, declare
+   * it on the focusable View itself, or, when the ring goes round only a part of it such
+   * as a checkbox's box, on its first child. Give a View with `focusGroup` the ring and it
+   * goes round the whole group while one of its children has the focus. The ring is painted
+   * over the edge and takes no room, so no border has to be reserved, and the focus moves
+   * with no JS and no layout. It is not drawn while the focused View has a `focusStyle`.
+   */
+  focusRing?: boolean;
   /** Presence declares native file acceptance; receives the latest committed callback. */
   onFileDrop?: (event: FileDropEvent) => void;
   /** Native overlay on the resolved file target, after every other overlay. */
@@ -370,6 +380,8 @@ export interface PressableProps
   pressedStyle?: StyleInput<ViewStyle>;
   /** As `ViewProps.inactiveStyle`. */
   inactiveStyle?: StyleInput<ViewStyle>;
+  /** As `ViewProps.focusRing`: the system's focus ring round the Pressable. */
+  focusRing?: boolean;
   hidden?: boolean;
 }
 /** What a ref on a ScrollView holds. After unmount both methods do nothing. */

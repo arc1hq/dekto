@@ -982,6 +982,7 @@ fn common_changes(change: &mut NodeChange, props: &Props, current: &Props) {
         || props.context_menu != current.context_menu
         || props.selectable != current.selectable
         || props.window_drag != current.window_drag
+        || props.focus_ring != current.focus_ring
         || props.drop != current.drop
         || props.layout_change != current.layout_change;
     change.focusable = props.focusable != current.focusable;

@@ -1,0 +1,48 @@
+{
+  "scenario": "focus-ring-wire",
+  "roots": [0],
+  "batches": [
+    {
+      "ops": [
+        {
+          "op": "create",
+          "id": 65536,
+          "kind": {
+            "view": {
+              "focus_ring": true
+            }
+          }
+        },
+        {
+          "op": "append",
+          "parent": 0,
+          "child": 65536
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "focus_ring": "reset"
+          }
+        }
+      ]
+    },
+    {
+      "ops": [
+        {
+          "op": "patch",
+          "id": 65536,
+          "props": {
+            "focus_ring": {
+              "set": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

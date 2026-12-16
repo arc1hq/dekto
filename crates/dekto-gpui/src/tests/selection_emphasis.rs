@@ -9,7 +9,7 @@ use crate::{
     selection_colors::{SelectionColors, TestReader},
 };
 use dekto_core::{
-    InputEnter, Multiline, TextInputProps,
+    InputEnter, Layer, Multiline, Patch, PropsPatch, SheetLayer, TextInputProps,
     editing::{ByteOffset, Selection},
 };
 use gpui::{Hsla, Pixels};
@@ -626,6 +626,42 @@ fn text_gesture_takes_active_emphasis_from_a_focused_input() -> TestResult {
     assert_eq!(harness.blocking_focus_target(), None);
     // The input lost focus, so its single-line selection is no longer drawn.
     assert_eq!(harness.fills()?, [Some(ACTIVE), None, Some(INACTIVE)]);
+    Ok(())
+}
+
+/// The sheet holds nothing that takes the focus, so no focus target tells the two apart.
+#[test]
+fn selected_text_is_inactive_behind_a_sheet_and_active_in_it() -> TestResult {
+    const SHEET: u64 = 65_541;
+    let mut harness = Harness::open(1.0, true)?;
+    harness.select_text()?;
+    assert_eq!(harness.text().1, Some(ACTIVE));
+    harness.commit(vec![view(SHEET, sheet(true)), append(0, SHEET)])?;
+    assert_eq!(harness.blocking_focus_target(), None);
+    assert_eq!(harness.text().1, Some(INACTIVE));
+    let show = |open| {
+        patch(
+            SHEET,
+            PropsPatch {
+                view: Patch::Set(Layer::Sheet(SheetLayer { open })).into(),
+                ..PropsPatch::default()
+            },
+        )
+    };
+    harness.commit(vec![show(false)])?;
+    assert_eq!(
+        harness.text().1,
+        Some(ACTIVE),
+        "from the commit that closes it"
+    );
+    harness.commit(vec![show(true)])?;
+    assert_eq!(harness.text().1, Some(INACTIVE));
+    // The same Text in the sheet is the key responder there.
+    harness.commit(vec![remove(FADED, OWNER), append(SHEET, OWNER)])?;
+    harness.step(1000);
+    harness.select_text()?;
+    assert_eq!(harness.blocking_focus_target(), None);
+    assert_eq!(harness.text().1, Some(ACTIVE));
     Ok(())
 }
 

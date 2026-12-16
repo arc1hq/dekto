@@ -74,7 +74,7 @@ test("the AppKit palette inlines at every use and puts no bytes in the package b
     full.inputs.some((path) => path.endsWith("/dekto/src/appkit-palette.ts")),
   ).toBe(true);
   expect(full.bytesFrom("appkit-palette.ts")).toBe(0);
-  expect(full.code).toContain('"#99caff"');
+  expect(full.code).toContain('"#ffffff14"');
 });
 
 test("an app whose components are all but the date pickers carries no appearance hook", async () => {

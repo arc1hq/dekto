@@ -48,7 +48,7 @@ impl Renderer {
                 window.paint_quad(fill(uncovered, window_fill));
             }
         }
-        let color = self.text_selection_color();
+        let color = self.text_selection_color(tree);
         let Self {
             nodes,
             paint,

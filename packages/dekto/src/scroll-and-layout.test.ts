@@ -675,8 +675,9 @@ describe("an untyped prop native would refuse", () => {
     ["ActivityIndicator", {}, { onLayout() {} }, "onLayout"],
     ["Slider", { slider: {} }, { onLayout() {} }, "onLayout"],
     ["Stepper", { stepper: {} }, { onLayout() {} }, "onLayout"],
-    ["Text", {}, { stickToEnd: true }, "stickToEnd"],
-    ["TextInput", {}, { onAtEndChange() {} }, "stickToEnd"],
+    ["Text", {}, { stickToEnd: true }, "stickToEnd or focusRing"],
+    ["TextInput", {}, { onAtEndChange() {} }, "stickToEnd or focusRing"],
+    ["Slider", { slider: {} }, { focusRing: true }, "stickToEnd or focusRing"],
   ];
 
   test.each(CASES)(
@@ -701,7 +702,12 @@ describe("an untyped prop native would refuse", () => {
 
   test("false and null are absence", () => {
     const { uncaught } = start((h) =>
-      h("Slider", { slider: {}, onLayout: null, stickToEnd: false }),
+      h("Slider", {
+        slider: {},
+        onLayout: null,
+        stickToEnd: false,
+        focusRing: false,
+      }),
     );
     expect(uncaught).toEqual([]);
   });

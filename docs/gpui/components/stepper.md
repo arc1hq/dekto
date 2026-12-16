@@ -76,8 +76,8 @@ field's chevrons use a thinner stroke ([date picker](date-picker.md#arrows-and-c
 
 ### Focus ring
 
-Focus-visible draws a ring from 3 pt outside the frame (`FOCUS_RING_OUTSET`) to 0.5 pt
-inside it (`FOCUS_RING_INSET`): 3.5 pt wide, outer corner radius 8 pt, in
+Focus-visible draws a ring from 3 pt outside the frame to 0.5 pt inside it (`Ring::CONTROL` in
+`paint/focus_ring.rs`, the numbers every control shares): 3.5 pt wide, outer corner radius 8 pt, in
 `keyboardFocusIndicatorColor`. The captures tint the face's outermost device pixel,
 which is why the ring overlaps the face. A nonempty `focus_style` replaces the ring, as
 it does on a Slider. Pointer focus alone draws no ring.

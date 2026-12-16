@@ -39,6 +39,7 @@
 //! recording never resolves again, so an overlay that moves its node off the pointer
 //! cannot loop; the next pointer event resolves it.
 mod decoration;
+pub(super) mod focus_ring;
 mod layers;
 mod native;
 mod preview;
@@ -62,9 +63,8 @@ use gpui::{
 };
 use std::{num::NonZeroU32, ops::Range};
 
-use decoration::{
-    background, field_ring, image_radii, indicator, record_decoration, record_field_ring,
-};
+use decoration::{background, image_radii, indicator, record_decoration};
+use focus_ring::{Ring, record_focus_ring, ring_box, ring_target};
 pub(super) use layers::RootLayer;
 use layers::{place_layer, queue_layers, restore_layers};
 use native::{paint_date_row, record_disclosure, record_dividers, record_native};
@@ -263,6 +263,14 @@ impl Scratch {
         }
     }
 
+    /// What `clip` leaves of `viewport`.
+    fn visible(&self, clip: Option<ClipId>, viewport: Bounds<Pixels>) -> Bounds<Pixels> {
+        self.clips
+            .bounds(clip)
+            .unwrap_or(viewport)
+            .intersect(&viewport)
+    }
+
     fn defer(&mut self, quad: ClippedQuad) -> Visit {
         let id = DeferredId(
             u32::try_from(self.deferred.len())
@@ -449,7 +457,7 @@ impl Renderer {
         if self.reordering() {
             self.refresh_reorder_frame(tree, fill, bounds, window, &text);
         }
-        let color = self.text_selection_color();
+        let color = self.text_selection_color(tree);
         let caret = self.caret_frame(tree);
         let Self {
             nodes,
@@ -605,7 +613,10 @@ impl Renderer {
             .as_ref()
             .and_then(|reorder| reorder.source)
             .map(|slot| dim_source(nodes, animation, slot));
-        let field_ring = field_ring(nodes, tree, focus);
+        let ring = ring_target(tree, focus);
+        let (ring_box, ring_shape) = ring
+            .and_then(|target| ring_box(nodes, tree, target))
+            .map_or((None, Ring::CONTROL), |(slot, shape)| (Some(slot), shape));
         let shadow_reach = nodes.shadow_reach() * scale;
         record(
             &mut Traversal {
@@ -639,8 +650,9 @@ impl Renderer {
                     .as_ref()
                     .filter(|_| !focus.inactive)
                     .map(|front| front.sheet),
-                ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
-                field_ring,
+                ring,
+                ring_box,
+                ring_shape,
                 stepper_pressed,
                 emphasized,
                 selection_colors: selection_look.colors,
@@ -757,12 +769,13 @@ struct Traversal<'a> {
     inactive: bool,
     /// The open sheet of a key window, at which the walk clears `inactive`.
     front_sheet: Option<dekto_core::NodeId>,
-    /// The node that shows its focus style: the focus target of an active window while
-    /// it is keyboard-visible or a text field (`Focus::shows_ring_on`). A slider draws
-    /// its native focus ring only then.
+    /// The node whose focus a ring shows (`ring_target`). A Slider and a Stepper draw
+    /// their own ring only then.
     ring: Option<dekto_core::NodeId>,
-    /// The box the text-field focus ring surrounds (`field_ring`), if any this frame.
-    field_ring: Option<Slot>,
+    /// The box that ring surrounds (`ring_box`), if any this frame.
+    ring_box: Option<Slot>,
+    /// The shape of the ring around `ring_box`; nothing reads it without one.
+    ring_shape: Ring,
     /// The held Stepper and the half it shows pressed.
     stepper_pressed: Option<(dekto_core::NodeId, dekto_core::StepperDirection)>,
     /// The input whose selection shows the active colour; every other input's shows
@@ -1121,8 +1134,8 @@ fn record_node(
         );
     }
     // Pushed before the border, so it pops after the node's content and its border.
-    if traversal.field_ring == Some(slot) {
-        record_field_ring(
+    if traversal.ring_box == Some(slot) {
+        record_focus_ring(
             traversal,
             scratch,
             stack,

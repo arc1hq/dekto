@@ -673,6 +673,7 @@ export function createEmitter(
         if (current.props.onAtEndChange) props.at_end_change = true;
         if (current.type === "View") {
           if (current.props.windowDrag) props.window_drag = true;
+          if (current.props.focusRing) props.focus_ring = true;
           if (current.props.defaultAction) props.default_action = true;
           if (current.props.onFileDrop) props.drop = { files: true };
           if (current.dropStyle) props.drop_style = current.dropStyle;
@@ -1019,6 +1020,7 @@ export function createEmitter(
         : instance.dropStyle;
     const dropStyleChanged = !stylesEqual(dropStyle, instance.dropStyle);
     const windowDragChanged = instance.props.windowDrag !== props.windowDrag;
+    const focusRingChanged = !instance.props.focusRing !== !props.focusRing;
     const dropChanged =
       Boolean(props.onFileDrop) !== Boolean(instance.props.onFileDrop);
     const hoverStyle =
@@ -1302,6 +1304,7 @@ export function createEmitter(
     if (
       instance.id !== null &&
       (windowDragChanged ||
+        focusRingChanged ||
         dropChanged ||
         dropStyleChanged ||
         styleChanged ||
@@ -1335,6 +1338,8 @@ export function createEmitter(
       const patch: PropsPatch = { ...inputPatch };
       if (windowDragChanged)
         patch.window_drag = props.windowDrag ? { set: true } : "reset";
+      if (focusRingChanged)
+        patch.focus_ring = props.focusRing ? { set: true } : "reset";
       if (dropChanged)
         patch.drop = props.onFileDrop ? { set: { files: true } } : "reset";
       if (dropStyleChanged)

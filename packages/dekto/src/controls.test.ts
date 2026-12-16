@@ -104,7 +104,6 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
   expect(createdProps(batch).get(row)).toMatchObject({
     press: true,
     focusable: "keyboard",
-    focus_style: { border_color: "accent" },
     accessibility: {
       role: "checkbox",
       hint: "Selects all",
@@ -114,6 +113,7 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
   const box = findCreated(batch, width(16));
   expect(createdProps(batch).get(box)).toMatchObject({
     style: { background: "accent" },
+    focus_ring: true,
   });
   // Mixed draws an 8x2 bar and no glyph; the label text is the only raw text.
   findCreated(batch, width(8));
@@ -232,7 +232,6 @@ test("a disabled Checkbox has no press or focus and declares disabled", () => {
     id: row,
     props: {
       style: { set: expect.not.objectContaining({ opacity: 0.2917 }) },
-      focus_style: "reset",
       press: { set: false },
       focusable: { set: false },
       accessibility: {
@@ -1464,11 +1463,10 @@ test("Button creates one focusable Pressable with one Text and native overlays, 
     style: {
       background: "fill",
       border_radius: 6,
-      padding: [2, 10, 2, 10],
-      border_width: 2,
+      padding: [4, 12, 4, 12],
     },
     pressed_style: { background: PRESSED_GREY },
-    focus_style: { border_color: [153, 202, 255, 255] },
+    focus_ring: true,
     accessibility: { role: "button", label: "Save" },
   });
   expect(createdProps(batch).get(button)).not.toHaveProperty("hover_style");
@@ -1521,7 +1519,6 @@ test("Button native press uses the current handler, equal rerenders emit nothing
         set: expect.objectContaining({ background: [135, 135, 135, 21] }),
       },
       pressed_style: "reset",
-      focus_style: "reset",
       press: { set: false },
       focusable: { set: false },
       accessibility: {
@@ -1543,7 +1540,6 @@ test("Button native press uses the current handler, equal rerenders emit nothing
     props: {
       style: { set: expect.objectContaining({ background: "fill" }) },
       pressed_style: { set: { background: PRESSED_GREY } },
-      focus_style: { set: { border_color: [153, 202, 255, 255] } },
       press: { set: true },
       focusable: { set: "keyboard" },
       accessibility: { set: { role: "button", label: "Save" } },

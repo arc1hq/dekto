@@ -421,6 +421,7 @@ fn declared_styles(props: &Props) -> impl Iterator<Item = &Style> {
         selected_style,
         inactive_style,
         window_drag: _,
+        focus_ring: _,
         number_of_lines: _,
         ellipsize_mode: _,
         layer: _,
@@ -479,6 +480,7 @@ fn validate_create_kind(id: NodeId, kind: &Kind) -> Result<(), Reason> {
             props.layer.is_some()
                 || props.focus_group.is_some()
                 || props.window_drag
+                || props.focus_ring
                 || props.drop.is_some()
                 || !props.drop_style.is_empty()
                 || props.split.is_some()

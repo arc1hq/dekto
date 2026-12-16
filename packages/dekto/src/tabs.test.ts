@@ -329,12 +329,12 @@ test("Tabs' segments and a standalone control's size from one-line labels and ma
   }
 });
 
-// Flex layout never shrinks a box below its padding and border, so a segment that pads
-// its label by 8 pt on each side is at least 20 pt wide: desk-10's four segments ran
+// Flex layout never shrinks a box below its padding, so a segment that pads its label by
+// 10 pt on each side is at least 20 pt wide: desk-10's four segments ran
 // 16.5 pt past a 63.5 pt track. NSSegmentedControl keeps its segments inside its bounds
-// at any width, so both bars split the 8 pt beside each label: 4 pt of segment padding,
+// at any width, so both bars split the 10 pt beside each label: 6 pt of segment padding,
 // which keeps a segment at least 12 pt wide (four fit a 50 pt track), and 4 pt of label
-// margin, which shrinks with the label's room (tz-6; tz-4 put all 8 pt in the margin,
+// margin, which shrinks with the label's room (tz-6; tz-4 put 8 pt in the margin,
 // whose share of a shortfall cost "Draft" its "D…" at 560 pt). dekto-gpui's
 // segmented_layout lays out a track narrower than the old paddings.
 test("Tabs' and a standalone control's segments split the room beside each label between padding and margin", () => {
@@ -352,8 +352,7 @@ test("Tabs' and a standalone control's segments split the room beside each label
     );
     expect(segments).toHaveLength(3);
     for (const segment of segments) {
-      expect(segment.props.style?.padding).toEqual([1.5, 4, 1.5, 4]);
-      expect(segment.props.style?.border_width).toBe(2);
+      expect(segment.props.style?.padding).toEqual([3.5, 6, 3.5, 6]);
     }
     const labels = runtime.batches.flatMap((batch) =>
       (batch?.ops ?? []).flatMap((op) =>

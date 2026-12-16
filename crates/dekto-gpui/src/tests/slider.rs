@@ -6,13 +6,13 @@ use super::color_pairs::{flip, notice};
 use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::system_colors::{ACCENT, PURPLE, open_with_accent};
 use super::{fixtures::*, *};
-use crate::system_colors::SystemColors;
 use crate::tests::support::bounds;
+use crate::{selection_colors::SelectionColors, system_colors::SystemColors};
 use dekto_core::{
     Color, ColorScheme, ColorValue, Edges, Overlay, Patch, PropsPatch, SliderPatch, SliderProps,
     SystemColor,
 };
-use gpui::Pixels;
+use gpui::{Hsla, Pixels};
 
 const SLIDER: u64 = 65_536;
 
@@ -189,34 +189,6 @@ impl Window {
     fn shadows(&mut self) -> Vec<gpui::Shadow> {
         self.cx
             .update(|window, _| window.rendered_scene().shadows.clone())
-    }
-
-    /// The focus rings of the latest frame: quads with a clear fill and a border in
-    /// `color`, with their border width, in logical points. GPUI draws a ring with room
-    /// inside as several strips that keep its bounds; each ring is listed once.
-    fn rings(&mut self, color: Color) -> Vec<(Bounds<Pixels>, f32)> {
-        self.cx.update(|window, _| {
-            let scale = window.scale_factor();
-            let mut rings: Vec<_> = window
-                .painted_quads()
-                .into_iter()
-                .filter(|quad| {
-                    rgba8(quad.border_color) == color
-                        && quad
-                            .background
-                            .as_solid()
-                            .is_some_and(|solid| solid.a == 0.0)
-                })
-                .map(|quad| {
-                    (
-                        logical(quad.bounds, scale),
-                        quad.border_widths.top.0 / scale,
-                    )
-                })
-                .collect();
-            rings.dedup();
-            rings
-        })
     }
 }
 
@@ -1043,9 +1015,13 @@ fn controlled_unsubscribed_slider_posts_native_changes_and_sync_replies() -> Tes
     Ok(())
 }
 
-/// The 2-point ring just outside `thumb_at(50.0)`, with its border width.
-fn ring_at_half() -> (Bounds<Pixels>, f32) {
-    (bounds(58.0, 8.0, 28.0, 24.0), 2.0)
+/// The system's ring colour, which no slider's own colours touch.
+const RING: Hsla = SelectionColors::FALLBACK.stepper.ring;
+
+/// The ring around `thumb_at(50.0)`, 24 × 20: 3 points outside it to half a point inside,
+/// with its border width and its corner radius, a capsule's as the thumb's is.
+fn ring_at_half() -> (Bounds<Pixels>, f32, f32) {
+    (bounds(57.0, 7.0, 30.0, 26.0), 3.5, 13.0)
 }
 
 /// A slider at 50 followed by a focusable 10 × 10 view, so Tab can move focus away.
@@ -1066,15 +1042,15 @@ fn slider_then_view(props: SliderProps) -> Vec<Op> {
 }
 
 #[test]
-fn tab_focus_rings_the_thumb_in_the_fill_colour_and_blur_removes_it() -> TestResult {
+fn tab_focus_rings_the_thumb_as_the_system_does_and_blur_removes_it() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, slider_then_view(declaration(padded()?, 50.0)))?;
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     let unfocused = (window.quads(TRACK), window.quads(FILL), window.quads(THUMB));
     window.key("tab");
     assert_eq!(window.posted(), ["focus:65536"]);
-    // Outside the thumb, which keeps its geometry, as do the track and the fill.
-    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    // Round the thumb, which keeps its geometry, as do the track and the fill.
+    assert_eq!(window.rings(RING), [ring_at_half()]);
     assert_eq!(
         (window.quads(TRACK), window.quads(FILL), window.quads(THUMB)),
         unfocused
@@ -1083,12 +1059,13 @@ fn tab_focus_rings_the_thumb_in_the_fill_colour_and_blur_removes_it() -> TestRes
     // The ring follows the thumb in the frame a key moves it.
     window.key("right");
     assert_eq!(window.adjusted(), ["value:65536=60@1"]);
-    let (ring, width) = ring_at_half();
+    let (ring, width, radius) = ring_at_half();
     assert_eq!(
-        window.rings(FILL),
+        window.rings(RING),
         [(
             Bounds::new(point(ring.origin.x + px(10.0), ring.origin.y), ring.size),
-            width
+            width,
+            radius
         )]
     );
     // Tab to the next node blurs the slider and removes the ring.
@@ -1098,21 +1075,21 @@ fn tab_focus_rings_the_thumb_in_the_fill_colour_and_blur_removes_it() -> TestRes
         ["blur:65536", "focus:65537"],
         "focus moved on"
     );
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     Ok(())
 }
 
 #[test]
-fn the_ring_uses_the_default_fill_colour_and_carries_the_opacity() -> TestResult {
+fn the_ring_is_the_systems_colour_whatever_the_fill_and_carries_the_opacity() -> TestResult {
     let mut app = TestAppContext::single();
-    let mut faded = declaration(padded()?, 50.0);
-    faded.fill_color = None;
-    faded.props.style.opacity = Some(dekto_core::Opacity::new(0.5)?);
-    let mut window = focused(&mut app, faded)?;
-    let accent = rgba8(SystemColors::measured(ColorScheme::Light).get(SystemColor::Accent));
-    let half = Color { a: 128, ..accent };
-    assert_eq!(window.rings(half), [ring_at_half()]);
-    assert_eq!(window.rings(accent), []);
+    for fill in [None, Some(FILL.into())] {
+        let mut faded = declaration(padded()?, 50.0);
+        faded.fill_color = fill;
+        faded.props.style.opacity = Some(dekto_core::Opacity::new(0.5)?);
+        let mut window = focused(&mut app, faded)?;
+        assert_eq!(window.rings(RING.opacity(0.5)), [ring_at_half()]);
+        assert_eq!(window.rings(RING), []);
+    }
     Ok(())
 }
 
@@ -1189,7 +1166,7 @@ fn the_fill_is_grey_in_a_window_that_is_not_key_with_no_batch_no_event_and_no_la
         slider.fill_color = declared;
         let mut window = Window::new(&mut app, slider_then_view(slider))?;
         window.key("tab");
-        assert_eq!(window.rings(own), [ring_at_half()]);
+        assert_eq!(window.rings(RING), [ring_at_half()]);
         window.take_events();
         let key = window.quads(own);
         assert_eq!(key.len(), 1);
@@ -1201,8 +1178,8 @@ fn the_fill_is_grey_in_a_window_that_is_not_key_with_no_batch_no_event_and_no_la
         window.cx.run_until_parked();
         assert_eq!(window.quads(GREY), key);
         assert_eq!(window.quads(own), []);
-        // The ring goes with the key window, in neither colour.
-        assert_eq!((window.rings(own), window.rings(GREY)), (vec![], vec![]));
+        // The ring goes with the key window.
+        assert_eq!(window.rings(RING), []);
         assert_eq!((window.quads(TRACK), window.quads(THUMB)), others);
         assert_eq!(window.shadows().len(), 1);
 
@@ -1347,24 +1324,25 @@ fn click_focus_shows_no_ring_until_a_key_makes_it_visible() -> TestResult {
     window.press((70.0, 20.0));
     window.release((70.0, 20.0));
     assert_eq!(window.posted(), ["focus:65536", "start:65536", "end:65536"]);
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     assert_eq!(window.quads(THUMB), [thumb_at(50.0)]);
     // Any key on a pointer-focused node makes its focus visible, as for every node.
     window.key("left");
     assert_eq!(window.adjusted(), ["value:65536=40@1"]);
-    let (ring, width) = ring_at_half();
+    let (ring, width, radius) = ring_at_half();
     assert_eq!(
-        window.rings(FILL),
+        window.rings(RING),
         [(
             Bounds::new(point(ring.origin.x - px(10.0), ring.origin.y), ring.size),
-            width
+            width,
+            radius
         )]
     );
     // A click elsewhere moves pointer focus away and the ring goes with it.
     window.press((5.0, 45.0));
     window.release((5.0, 45.0));
     assert_eq!(window.adjusted(), ["blur:65536", "focus:65537"]);
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     Ok(())
 }
 
@@ -1384,7 +1362,7 @@ fn a_declared_focus_style_replaces_the_ring() -> TestResult {
     });
     let mut window = focused(&mut app, styled)?;
     assert_eq!(window.quads(HIGHLIGHT), [bounds(0.0, 0.0, 144.0, 40.0)]);
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     assert_eq!(window.quads(THUMB), [thumb_at(50.0)]);
     Ok(())
 }
@@ -1399,11 +1377,11 @@ fn disabled_hidden_and_empty_sliders_never_show_the_ring() -> TestResult {
     let mut window = Window::new(&mut app, slider_then_view(disabled))?;
     window.key("tab");
     assert_eq!(window.posted(), ["focus:65537"]);
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     // A raw bundle may leave a disabled slider focusable; it still draws no ring, and
     // the ring returns once the slider is enabled while focused.
     let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
-    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    assert_eq!(window.rings(RING), [ring_at_half()]);
     window.commit(vec![patch(
         SLIDER,
         SliderPatch {
@@ -1411,7 +1389,7 @@ fn disabled_hidden_and_empty_sliders_never_show_the_ring() -> TestResult {
             ..SliderPatch::default()
         },
     )])?;
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     window.commit(vec![patch(
         SLIDER,
         SliderPatch {
@@ -1419,16 +1397,16 @@ fn disabled_hidden_and_empty_sliders_never_show_the_ring() -> TestResult {
             ..SliderPatch::default()
         },
     )])?;
-    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    assert_eq!(window.rings(RING), [ring_at_half()]);
     // A slider whose box has no area draws no thumb and so no ring.
     let mut window = focused(&mut app, declaration(sized(0.0, 0.0), 50.0))?;
     assert_eq!(window.quads(THUMB), []);
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     // Hiding the focused slider blurs it and paints neither.
     let mut window = focused(&mut app, declaration(padded()?, 50.0))?;
     window.commit(vec![hide(SLIDER)])?;
     assert_eq!(window.posted(), ["blur:65536"]);
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     Ok(())
 }
 
@@ -1439,13 +1417,13 @@ fn deactivation_hides_the_ring_and_activation_restores_it() -> TestResult {
     // The test platform starts with no active window; deactivation needs one.
     window.cx.update(|window, _| window.activate_window());
     window.cx.run_until_parked();
-    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    assert_eq!(window.rings(RING), [ring_at_half()]);
     window.cx.deactivate_window();
     window.cx.run_until_parked();
-    assert_eq!(window.rings(FILL), []);
+    assert_eq!(window.rings(RING), []);
     window.cx.update(|window, _| window.activate_window());
     window.cx.run_until_parked();
-    assert_eq!(window.rings(FILL), [ring_at_half()]);
+    assert_eq!(window.rings(RING), [ring_at_half()]);
     assert!(window.posted().is_empty(), "no events for activation");
     Ok(())
 }

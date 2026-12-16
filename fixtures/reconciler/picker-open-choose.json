@@ -16,18 +16,13 @@
                 "height": {
                   "points": 24
                 },
-                "border_color": [0, 0, 0, 0],
                 "background": "fill",
                 "cursor": "pointer",
                 "min_width": {
                   "points": 100
                 },
-                "padding": [0, 8, 0, 8],
-                "border_width": 1,
-                "border_radius": 5
-              },
-              "focus_style": {
-                "border_color": "accent"
+                "padding": [0, 9, 0, 9],
+                "border_radius": 6
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -40,7 +35,8 @@
                   "expanded": false
                 }
               },
-              "press": true
+              "press": true,
+              "focus_ring": true
             }
           }
         },

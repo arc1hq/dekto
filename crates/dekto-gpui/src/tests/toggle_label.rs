@@ -49,7 +49,7 @@ fn floor(removed: bool) -> Option<Length> {
 }
 
 /// The toggle row the package emits, in a 300 pt window: a pressable row (centred, an
-/// 8 pt gap and the 2 pt ring border), a 16 pt box that never shrinks (look-3; it gave
+/// 8 pt gap and 2 pt of padding), a 16 pt box that never shrinks (look-3; it gave
 /// its width to a long label before), then either the label View
 /// (a centred row with an 8 pt gap) holding the Text, or the Text alone.
 fn toggle_row(floors: Floors) -> Vec<Op> {
@@ -57,7 +57,7 @@ fn toggle_row(floors: Floors) -> Vec<Op> {
         direction: Some(Direction::Row),
         align: Some(Align::Center),
         gap: Some(NonNegative::new(8.0).unwrap()),
-        border_width: Some(dekto_core::Edges::all(NonNegative::new(2.0).unwrap())),
+        padding: Some(dekto_core::Edges::all(NonNegative::new(2.0).unwrap())),
         ..Style::default()
     };
     let mut ops = vec![

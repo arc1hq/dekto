@@ -52,10 +52,9 @@ export interface CheckboxProps extends ToggleProps {
   /** Called on press with the requested state: `true` from `false` or `"mixed"`. */
   onValueChange?: (value: boolean) => void;
   /**
-   * Fill of a checked or mixed box, and the focus ring, in place of the accent colour. An off
-   * box is black at 25/255 in Light and white at 25/255 in Dark, whatever this says. A checked
-   * or mixed box is grey, whatever its colour, while it is disabled and in a window that is
-   * not key.
+   * Fill of a checked or mixed box, in place of the accent colour. An off box is black at
+   * 25/255 in Light and white at 25/255 in Dark, whatever this says. A checked or mixed box
+   * is grey, whatever its colour, while it is disabled and in a window that is not key.
    */
   color?: string;
 }
@@ -66,8 +65,8 @@ export interface SwitchProps extends ToggleProps {
   /** Called on press with the requested state, the negation of `value`. */
   onValueChange?: (value: boolean) => void;
   /**
-   * Track fill for each state; the `true` fill also colours the focus ring. Off
-   * defaults to black at 25/255 in Light and white at 25/255 in Dark, on to the accent colour.
+   * Track fill for each state. Off defaults to black at 25/255 in Light and white at 25/255
+   * in Dark, on to the accent colour.
    * A disabled switch draws an app's `true` track at 180/255 of its alpha and a `false` one
    * at 111/255. In a window that is not key the `true` track is grey, whatever its colour.
    */
@@ -87,9 +86,8 @@ const OFF_FACE: ColorPair = {
 };
 
 // AppKit fills a checked box with its own shade of the accent; Dekto draws the person's
-// accent itself in both appearances, so the fill and the focus ring stay one colour, as
-// SegmentedControl does (DARK-2). Native resolves every one of these (HUE-1), so no toggle
-// reads the appearance.
+// accent itself in both appearances, as SegmentedControl does (DARK-2). Native resolves every
+// one of these (HUE-1), so no toggle reads the appearance.
 //
 // Disabled faces (docs/gpui/components/button.md, "Disabled faces"). look-2's offscreen
 // probe of disabled NSButton checkboxes and radios and NSSwitch (cacheDisplay over black
@@ -156,14 +154,12 @@ const THUMB_SHADOW = {
 } as const satisfies ViewStyle;
 
 const styles = StyleSheet.create({
-  // The ring is a border that is always present, so focus changes only its colour
-  // and never moves the content.
+  // The face has the focus ring, which takes no layout.
   control: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    borderWidth: 2,
-    borderColor: "transparent",
+    padding: 2,
     borderRadius: 6,
     cursor: "pointer",
   },
@@ -232,7 +228,7 @@ export const fadedLabel = styles.faded;
 /**
  * Internal: the face of a checkbox or radio, as View props: 16 x 16 in the corners of `shape`,
  * flat, and filled with `color` when `filled`, or with AppKit's grey while disabled or in a
- * window that is not key.
+ * window that is not key. Native draws the focus ring round it while its row has the focus.
  */
 export const toggleFace = (
   shape: ViewStyle,
@@ -249,18 +245,18 @@ export const toggleFace = (
         : { backgroundColor: color }
       : disabled && styles.disabledFace,
   ],
+  focusRing: true,
   ...(filled && !disabled && { inactiveStyle: GREY.face }),
 });
 
 /**
- * The pressable row of a toggle: its semantics, press, focus and ring, then the
- * control and its label.
+ * The pressable row of a toggle: its semantics, press and focus, then the control, whose own
+ * `focusRing` native draws for the row, and its label.
  */
 export function toggle(
   props: ToggleProps,
   role: "checkbox" | "switch" | "radio",
   checked: boolean | "mixed",
-  ring: string,
   press: () => void,
   control: ReactNode,
   label: ReactNode,
@@ -272,10 +268,7 @@ export function toggle(
     accessibilityRole: role,
     accessibilityState: { checked, disabled },
   };
-  if (!disabled) {
-    row.onPress = press;
-    row.focusStyle = { borderColor: ring };
-  }
+  if (!disabled) row.onPress = press;
   if (props.ref !== undefined) row.ref = props.ref;
   if (props.accessibilityLabel !== undefined)
     row.accessibilityLabel = props.accessibilityLabel;
@@ -327,7 +320,6 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     props,
     "checkbox",
     value,
-    color,
     () => callback?.(value !== true),
     box,
     appLabel(props),
@@ -372,6 +364,7 @@ export function Switch(props: SwitchProps): ReactNode {
     View,
     {
       style: [styles.track, { backgroundColor: fill }],
+      focusRing: true,
       ...(value && { inactiveStyle: greyToggle(disabled).face }),
     },
     thumb,
@@ -381,7 +374,6 @@ export function Switch(props: SwitchProps): ReactNode {
     props,
     "switch",
     value,
-    on ?? "accent",
     () => callback?.(!value),
     track,
     appLabel(props),
@@ -445,9 +437,9 @@ interface SliderOptions
   step?: number;
   disabled?: boolean;
   /**
-   * The filled part and the focus ring; defaults to the accent colour. Each tint is one
-   * colour, a `ColorPair` or a `SystemColor`. The filled part is grey in a window that is not
-   * key and while the slider is disabled.
+   * The filled part; defaults to the accent colour. Each tint is one colour, a `ColorPair` or
+   * a `SystemColor`. The filled part is grey in a window that is not key and while the slider
+   * is disabled.
    */
   minimumTrackTintColor?: ColorValue;
   /** The empty part; defaults to black at 25/255 in Light and white at 25/255 in Dark. */
@@ -502,8 +494,8 @@ function checkNumbers(component: string, values: unknown[]): void {
  * when hidden mid-slide, unless unmounted. Completion uses the last native value
  * observed by JS, using the current completion callback or the callback present
  * at slide start if it was removed. The default height is 16 points; user style wins.
- * Keyboard focus (Tab, not a click) draws a native ring in minimumTrackTintColor
- * around the thumb, like the Checkbox and Switch rings; a focusStyle replaces it.
+ * Keyboard focus (Tab, not a click) draws the system's focus ring round the thumb, whatever
+ * the tints; a focusStyle replaces it.
  */
 export function Slider(props: SliderProps): ReactNode {
   const [, reconcileInput] = useReducer(renewSlider, {});
@@ -835,14 +827,12 @@ export interface ButtonProps
   color?: string;
 }
 
-// 24 pt high, as NSButton is (look-d's offscreen probe): the title's 16 pt line, 2 pt of
-// padding and the 2 pt border above and below it. The sides are 12 pt, border included.
+// 24 pt high, as NSButton is (look-d's offscreen probe): the title's 16 pt line and 4 pt of
+// padding above and below it. The sides are 12 pt.
 const BUTTON_BODY = {
   borderRadius: 6,
-  borderWidth: 2,
-  borderColor: "transparent",
-  paddingVertical: 2,
-  paddingHorizontal: 10,
+  paddingVertical: 4,
+  paddingHorizontal: 12,
   alignItems: "center",
   justifyContent: "center",
   cursor: "pointer",
@@ -857,7 +847,6 @@ const buttonStyles = StyleSheet.create({
   accent: { ...BUTTON_BODY, backgroundColor: "accent" },
   destructive: { ...BUTTON_BODY, backgroundColor: "destructive" },
   bare: BUTTON_BODY,
-  focus: { borderColor: AppKitColor.FOCUS_RING },
   // The same probe: a held NSButton's face is black or white at 43/255. No system colour
   // has that value.
   standardPressed: {
@@ -900,7 +889,7 @@ const buttonStyles = StyleSheet.create({
 
 /**
  * One Pressable and one Text; native overlays keep interaction live while JS is
- * busy. A reserved transparent border makes the focus ring layout-neutral.
+ * busy, and the focus ring is native too and takes no layout.
  */
 export function Button(props: ButtonProps): ReactNode {
   if (typeof props.title !== "string")
@@ -931,6 +920,7 @@ export function Button(props: ButtonProps): ReactNode {
     accessibilityLabel: props.accessibilityLabel ?? props.title,
     accessibilityState: { disabled },
     focusable: !disabled && "keyboard",
+    focusRing: true,
   };
   // Also while disabled: without a `press` beside it native lets Return press nothing.
   if (isDefault) button.defaultAction = true;
@@ -944,7 +934,6 @@ export function Button(props: ButtonProps): ReactNode {
     title.selectedStyle = buttonStyles.selectedTitle;
   } else {
     if (props.onPress !== undefined) button.onPress = props.onPress;
-    button.focusStyle = buttonStyles.focus;
     if (color !== null) {
       button.style = [buttonStyles.bare, { backgroundColor: color }];
       button.hoverStyle = {

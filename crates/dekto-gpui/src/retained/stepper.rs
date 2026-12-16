@@ -3,6 +3,7 @@ use super::{
     Renderer,
     chevron::{DATE_STROKE, TEMPLATES},
     focus::LastInput,
+    paint::focus_ring::Ring,
     slider::has_area,
 };
 use crate::selection_colors::StepperColors;
@@ -440,12 +441,6 @@ const DIVIDER_INSET: f32 = 3.0;
 /// Thickness of the idle divider line; at least one device pixel.
 const DIVIDER: f32 = 1.0;
 
-/// How far the keyboard focus ring reaches outside the frame (ST-7 focus captures).
-const FOCUS_RING_OUTSET: f32 = 3.0;
-
-/// How far the ring overlaps the face: the captures tint its outermost device pixel.
-const FOCUS_RING_INSET: f32 = 0.5;
-
 /// Arrows that cannot act at the live value and so draw dimmed, as `AppKit` dims them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Unavailable {
@@ -637,9 +632,7 @@ impl Chrome {
             look.chevron_ink(dim_down),
             look.chevrons,
         );
-        let ring = look
-            .ring
-            .then(|| focus_ring(bounds, radius, colors.ring.opacity(opacity)));
+        let ring = focus_ring(bounds, radius, visible, look, scale);
         Some(Self {
             face,
             fills,
@@ -673,19 +666,17 @@ fn chevron_paths(
     ((upper, up_ink), Some((lower, down_ink)))
 }
 
-/// The keyboard focus ring around a face at `bounds` with corner `radius`: from
-/// `FOCUS_RING_OUTSET` outside the frame to `FOCUS_RING_INSET` inside it.
-fn focus_ring(bounds: Bounds<Pixels>, radius: Pixels, color: Hsla) -> PaintQuad {
-    let mut clear = color;
-    clear.a = 0.0;
-    quad(
-        bounds.dilate(px(FOCUS_RING_OUTSET)),
-        Corners::all(radius + px(FOCUS_RING_OUTSET)),
-        clear,
-        Edges::all(px(FOCUS_RING_OUTSET + FOCUS_RING_INSET)),
-        color,
-        BorderStyle::default(),
-    )
+/// The focus ring around a face at `bounds` with corner `radius`, when `look` shows one.
+fn focus_ring(
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    visible: Bounds<Pixels>,
+    look: Look,
+    scale: f32,
+) -> Option<PaintQuad> {
+    let color = look.colors.ring.opacity(look.opacity);
+    look.ring
+        .then(|| Ring::CONTROL.around(bounds, Corners::all(radius), color, visible, scale))
 }
 
 /// The idle divider line of a face at `bounds` whose halves split at `divider`: the part

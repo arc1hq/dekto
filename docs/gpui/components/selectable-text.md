@@ -111,8 +111,8 @@ The owner's `PaintOp::Text` draws the selection quads first, inside the op's con
 so the glyphs land on top. Other text ops pay one slot compare while a selection exists.
 `TextSelection::paint` is `#[cold]` and `#[inline(never)]` so the replay loop does not
 grow. The fill is the active colour while the selection is the key responder of the active
-window (window active, surface holds GPUI focus, no retained focus target:
-`Renderer::text_selection_color`), else the inactive colour, its alpha times the op's
+window (window active, surface holds GPUI focus, no retained focus target, the Text not behind an
+open sheet: `Renderer::text_selection_color`), else the inactive colour, its alpha times the op's
 opacity.
 
 Fragments are cached in the box, keyed on the hit geometry (an `Rc`: new shaping,

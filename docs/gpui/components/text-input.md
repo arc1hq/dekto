@@ -3,8 +3,8 @@
 TextInput is the native editable field, single-line or multiline. Editing state and
 commands live in `dekto_core::editing`. Shaping, look and paint are `retained::input`
 (multiline rows in `retained::input_lines`), the insertion point's ink and blink are
-`retained::input_caret`, and the focus ring is drawn by `retained::paint::decoration`
-(`field_ring`, `record_field_ring`) from the rule in `retained::focus` (`is_text_field`). Input methods,
+`retained::input_caret`, and the focus ring is drawn by `retained::paint::focus_ring`
+(`field_box`, `record_focus_ring`) from the rule in `retained::focus` (`is_text_field`). Input methods,
 grapheme carets, candidate bounds, retained shaping, and multiline scrolling (the caret
 row kept flush with the content box bottom), keys and their benchmarks are in
 [workarounds](../workarounds.md) §1, §3, §6, §11, §15 and §16. This file holds the
@@ -273,11 +273,12 @@ and Stepper.
   [SearchField](search-field.md) and a [ComboBox](combobox.md) draw around their
   borderless input. Otherwise the input's own box. The rule reads retained `Decoration`,
   so no wire field names the box.
-- **Geometry.** One border-only quad from `FIELD_RING_OUTSET` (2 pt) outside the box's
-  border box to `FIELD_RING_INSET` (1.5 pt) inside it, 3.5 pt wide. AppKit's bezel line
+- **Geometry.** One border-only quad from 2 pt outside the box's border box to 1.5 pt inside
+  it (`Ring::FIELD`), 3.5 pt wide. At the edge of a clip a side moves in and keeps its width
+  ([focus](focus.md#the-focus-ring)). AppKit's bezel line
   runs from 1 pt outside the control frame to the frame (a Dekto field box's border box
   is its outer edge) and its ring from 3 pt outside the frame to 0.5 pt inside. Each outer
-  corner radius is the box's at that corner plus `FIELD_RING_RADIUS_OUTSET` (2.75), clamped
+  corner radius is the box's at that corner plus 2.75, clamped
   to half the ring's shorter side, because `Window::paint_quad` passes radii to the shader
   unclamped.
 - **Colour.** `keyboardFocusIndicatorColor` at its own alpha (`SelectionColors::stepper.ring`),
@@ -285,9 +286,9 @@ and Stepper.
 - **Order.** `record_node` defers the ring before the box's border, so it pops after the
   box's children and border, under the ancestors' clip. AppKit's ring tints the bezel line
   rather than sitting under it, and the ring stays below later siblings and layers.
-- **Cost.** `field_ring` runs once per frame: nothing without a focused text field,
-  otherwise one focus-style check and at most two slot reads. The paint loop adds one slot
-  compare per painted node and calls the cold `record_field_ring` for the ringed box.
+- **Cost.** `ring_target` and `ring_box` run once per frame, for a field as for any control:
+  nothing without a focus that shows, otherwise a few node reads. The paint loop has one slot
+  compare per painted node and calls the cold `record_focus_ring` for the ringed box.
 
 AppKit measurements (offscreen probe on macOS 26, on-screen captures for the radii), the
 same for all three controls and both appearances:

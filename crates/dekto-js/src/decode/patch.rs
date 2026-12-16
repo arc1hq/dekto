@@ -64,6 +64,13 @@ impl Decoder<'_> {
         {
             result.window_drag = patch;
         }
+        if let Some(patch) =
+            self.patch_field(&object, props_patch::field::focus_ring, |_, value| {
+                true_only(value)
+            })?
+        {
+            result.focus_ring = patch;
+        }
         let stepper = dekto_core::StepperPatch {
             date: self
                 .patch_field(&object, props_patch::field::date, Decoder::date_mode)?

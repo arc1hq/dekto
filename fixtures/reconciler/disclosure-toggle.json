@@ -20,14 +20,9 @@
                 "direction": "row",
                 "align": "center",
                 "gap": 6,
-                "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "padding": [4, 4, 4, 4],
-                "border_width": 2,
+                "padding": [6, 6, 6, 6],
                 "border_radius": 4
-              },
-              "focus_style": {
-                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -36,7 +31,8 @@
                   "expanded": false
                 }
               },
-              "press": true
+              "press": true,
+              "focus_ring": true
             }
           }
         },

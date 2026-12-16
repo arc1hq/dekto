@@ -628,6 +628,7 @@ keys! {
     ellipsize_mode,
     list,
     window_drag,
+    focus_ring,
     drop,
     files,
     selected_style,
@@ -787,6 +788,7 @@ scan_list! {
         table,
         table_cell,
         window_drag,
+        focus_ring,
         chevron,
         focus_entry,
         inactive_style,
@@ -820,7 +822,7 @@ scan_list! {
     }
 }
 
-// Every key a props patch may carry; 62 keys, so the mask is wider than 32 bits.
+// Every key a props patch may carry; 63 keys, so the mask is wider than 32 bits.
 scan_list! {
     props_patch {
         style,
@@ -875,6 +877,7 @@ scan_list! {
         number_of_lines,
         ellipsize_mode,
         window_drag,
+        focus_ring,
         combobox,
         date,
         chevron,

@@ -1163,17 +1163,17 @@ function pickerLook(runtime: ReturnType<typeof realm>) {
 }
 
 // NSPopUpButton's face measured offscreen (look-5): black (aqua) or white (darkAqua) at
-// 20/255 with no stroke, so the border is clear; labelColor ink (black or white at 216,
-// look-6) for text and chevrons.
+// 20/255 with no stroke; labelColor ink (black or white at 216, look-6) for text and
+// chevrons.
 const LIGHT_PICKER = {
   face: [0, 0, 0, 20],
-  border: [0, 0, 0, 0],
+  border: undefined,
   value: [0, 0, 0, 216],
   chevron: { direction: "up_down", color: [0, 0, 0, 216] },
 };
 const DARK_PICKER = {
   face: [255, 255, 255, 20],
-  border: [0, 0, 0, 0],
+  border: undefined,
   value: [255, 255, 255, 216],
   chevron: { direction: "up_down", color: [255, 255, 255, 216] },
 };
@@ -1212,10 +1212,6 @@ test.each([
     expect(pickerLook(runtime)).toEqual({ ...closed, ...closedLook });
     open(runtime);
     expect(pickerLook(runtime)).toEqual({ ...closed, ...opened });
-    // The focus ring is the accent border in both appearances.
-    expect(drawnIn(triggerOf(runtime).props.focus_style, scheme)).toEqual({
-      border_color: [0, 122, 255, 255],
-    });
     const empty = realm(script, scheme);
     const { selectedValue: _selected, ...withoutSelection } = spec;
     empty.page({ ...withoutSelection, placeholder: "Choose" });
@@ -1232,8 +1228,7 @@ test.each([
 // look-5's headless probe: an enabled NSPopUpButton at sizeToFit is 24 pt tall (its
 // accessibility frame adds 1 pt on each side, the 26 pt desk-5 read), filled edge to
 // edge with black or white at 20/255 and no stroke: 235 on white and 47.6 on the 30
-// Dark window, where desk-5 read AppKit's at 236 and 47 on screen. The 1 pt border
-// keeps its width for the focus ring, so focusing moves nothing.
+// Dark window, where desk-5 read AppKit's at 236 and 47 on screen. Its corners are Button's.
 test.each([
   ["light", 255, 235],
   ["dark", 30, 47.6],
@@ -1250,12 +1245,10 @@ test.each([
     const ground = [window, window, window, 255] as const;
     const drawn = over(trigger?.background as unknown as Rgba, ground);
     expect(drawn[0]).toBeCloseTo(face, 0);
-    expect(trigger?.border_color).toEqual([0, 0, 0, 0]);
-    expect(trigger?.border_width).toBe(1);
+    expect(trigger).not.toHaveProperty("border_color");
+    expect(trigger).not.toHaveProperty("border_width");
+    expect(trigger?.border_radius).toBe(6);
     expect(trigger?.height).toEqual({ points: 24 });
-    expect(drawnIn(triggerOf(runtime).props.focus_style, scheme)).toEqual({
-      border_color: [0, 122, 255, 255],
-    });
   },
 );
 
@@ -1287,10 +1280,9 @@ test.each([
 // starts at the left. desk-6 read Dekto's chevrons right after the value, ending 23.5 pt
 // from the edge of a 100 pt trigger: the trigger's one child was content sized, so
 // `space-between` had nothing to spread. The content View fills the trigger and spreads
-// the value and chevrons apart; the 1 pt border, 8 pt padding and the chevron View's
-// 1 pt margin put its ink box (the View's intrinsic size) 10 pt from the edge.
-// dekto-gpui's `picker_layout` test
-// lays this tree out.
+// the value and chevrons apart; the 9 pt padding and the chevron View's 1 pt margin put
+// its ink box (the View's intrinsic size) 10 pt from the edge. dekto-gpui's
+// `picker_layout` test lays this tree out.
 test("the trigger's content fills it, so its chevrons end 10 pt from the face's right edge", () => {
   const runtime = realm(script, "light");
   runtime.page(spec);
@@ -1306,11 +1298,8 @@ test("the trigger's content fills it, so its chevrons end 10 pt from the face's 
   expect(parentOf(runtime.batches, mark?.id ?? -1)).toBe(content);
   const margin = nodes.get(mark?.id ?? -1)?.style?.margin ?? [];
   const [, right, , left] = trigger?.padding ?? [];
-  expect(left).toBe(8);
-  expect(
-    // The trigger's border is uniform, so it is a bare number (a tuple would be NaN).
-    Number(trigger?.border_width ?? 0) + (right ?? 0) + Number(margin[1] ?? 0),
-  ).toBe(10);
+  expect(left).toBe(9);
+  expect((right ?? 0) + Number(margin[1] ?? 0)).toBe(10);
   expect(trigger?.min_width).toEqual({ points: 100 });
 });
 
@@ -1456,7 +1445,7 @@ test.each([
     const opacity = 0.2917;
     for (const style of [
       undefined,
-      { backgroundColor: "#fafafa", borderColor: "#123456" },
+      { backgroundColor: "#fafafa", borderWidth: 1, borderColor: "#123456" },
     ]) {
       const runtime = realm(script, scheme);
       runtime.page({

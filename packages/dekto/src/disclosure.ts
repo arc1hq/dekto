@@ -43,9 +43,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    padding: 4,
-    borderWidth: 2,
-    borderColor: "transparent",
+    padding: 6,
     borderRadius: 4,
     cursor: "pointer",
   },
@@ -74,12 +72,12 @@ export function DisclosureGroup(props: DisclosureGroupProps): ReactNode {
     accessibilityRole: "button",
     accessibilityState: { expanded, disabled },
     focusable: !disabled && "keyboard",
+    focusRing: true,
     style: [styles.header, props.headerStyle, disabled && styles.disabled],
   };
   if (props.accessibilityLabel !== undefined)
     header.accessibilityLabel = props.accessibilityLabel;
   if (!disabled) {
-    header.focusStyle = { borderColor: "accent" };
     header.onPress = () => {
       if (props.expanded === undefined) setLocalExpanded(!expanded);
       props.onExpandedChange?.(!expanded);

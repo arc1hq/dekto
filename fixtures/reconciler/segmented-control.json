@@ -46,15 +46,10 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
                 "background": "accent",
-                "padding": [1.5, 4, 1.5, 4],
-                "border_width": 2,
+                "padding": [3.5, 6, 3.5, 6],
                 "border_radius": 5
-              },
-              "focus_style": {
-                "border_color": "accent"
               },
               "pressed_style": {
                 "background": "accent_pressed"
@@ -70,7 +65,8 @@
                   "checked": true
                 }
               },
-              "press": true
+              "press": true,
+              "focus_ring": true
             }
           }
         },
@@ -125,13 +121,13 @@
                 "border_radius": 0.5,
                 "inset": [
                   {
-                    "points": 3
+                    "points": 5
                   },
                   {
-                    "points": -1
+                    "points": 1
                   },
                   {
-                    "points": 3
+                    "points": 5
                   },
                   "auto"
                 ]
@@ -166,15 +162,10 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 4, 1.5, 4],
-                "border_width": 2,
+                "padding": [3.5, 6, 3.5, 6],
                 "border_radius": 5
-              },
-              "focus_style": {
-                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -184,7 +175,8 @@
                   "checked": false
                 }
               },
-              "press": true
+              "press": true,
+              "focus_ring": true
             }
           }
         },
@@ -236,13 +228,13 @@
                 "border_radius": 0.5,
                 "inset": [
                   {
-                    "points": 3
+                    "points": 5
                   },
                   {
-                    "points": -1
+                    "points": 1
                   },
                   {
-                    "points": 3
+                    "points": 5
                   },
                   "auto"
                 ]
@@ -277,15 +269,10 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 4, 1.5, 4],
-                "border_width": 2,
+                "padding": [3.5, 6, 3.5, 6],
                 "border_radius": 5
-              },
-              "focus_style": {
-                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -295,7 +282,8 @@
                   "checked": false
                 }
               },
-              "press": true
+              "press": true,
+              "focus_ring": true
             }
           }
         },
@@ -373,11 +361,9 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 4, 1.5, 4],
-                "border_width": 2,
+                "padding": [3.5, 6, 3.5, 6],
                 "border_radius": 5
               }
             },
@@ -426,13 +412,13 @@
                 "border_radius": 0.5,
                 "inset": [
                   {
-                    "points": 3
+                    "points": 5
                   },
                   {
-                    "points": -1
+                    "points": 1
                   },
                   {
-                    "points": 3
+                    "points": 5
                   },
                   "auto"
                 ]
@@ -454,11 +440,9 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
                 "background": "accent",
-                "padding": [1.5, 4, 1.5, 4],
-                "border_width": 2,
+                "padding": [3.5, 6, 3.5, 6],
                 "border_radius": 5
               }
             },

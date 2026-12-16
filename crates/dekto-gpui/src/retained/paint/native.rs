@@ -2,7 +2,7 @@
 //! chevron mark, split dividers and outline disclosure triangles, which
 //! `Interest::native` routes here out of the per-node loop.
 
-use super::{ClipId, ClippedQuad, PaintOp, Scratch, Traversal, Visit, selection_paint};
+use super::{ClipId, ClippedQuad, PaintOp, Ring, Scratch, Traversal, Visit, selection_paint};
 use crate::retained::{
     layout::Origin,
     nodes::{Content, Slot},
@@ -198,9 +198,8 @@ pub(super) fn record_dividers(
 
 /// Queues a slider's track, fill, thumb with its shadow and focus ring between its
 /// background and its border, at the live value core holds, under the clip in effect at the
-/// node. The ring shows while the slider shows its focus style, unless it declares a focus
-/// style of its own, which then is the indicator. A disabled slider shows no ring and a grey
-/// fill; in an inactive window the fill is grey too.
+/// node. The ring goes round the thumb while the slider is the frame's `ring`. A disabled
+/// slider shows no ring and a grey fill; in an inactive window the fill is grey too.
 fn record_slider(
     traversal: &Traversal<'_>,
     scratch: &mut Scratch,
@@ -217,13 +216,10 @@ fn record_slider(
     };
     let content =
         super::super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
-    let ring = traversal.ring == Some(state.id) && slider.props.focus_style.is_empty();
     let emphasis = if slider.disabled {
         Emphasis::Disabled
     } else if traversal.inactive {
         Emphasis::Inactive
-    } else if ring {
-        Emphasis::FocusRing
     } else {
         Emphasis::Plain
     };
@@ -240,17 +236,25 @@ fn record_slider(
         opacity,
         clip,
     });
-    for quad in std::iter::once(quads.thumb).chain(quads.ring) {
+    let ring = (traversal.ring == Some(state.id) && !slider.disabled).then(|| {
+        Ring::CONTROL.around(
+            quads.thumb.bounds,
+            quads.thumb.corner_radii,
+            traversal.selection_colors.stepper.ring.opacity(opacity),
+            scratch.visible(clip, traversal.hits.viewport()),
+            traversal.scale,
+        )
+    });
+    for quad in std::iter::once(quads.thumb).chain(ring) {
         scratch.quad(ClippedQuad { quad, clip });
     }
 }
 
 /// Queues a Stepper's face, dimmed half, pressed half or divider, chevrons and focus ring
 /// between its background and its border, under the clip in effect at the node, in the
-/// colours the appearance lane cached. The ring shows while the Stepper shows its focus
-/// style, unless it is disabled or declares a focus style of its own. Arrows dim from
-/// the live value each frame, so no input path needs to invalidate them. A date
-/// Stepper branches once, to `record_date`.
+/// colours the appearance lane cached. The ring shows while the Stepper is the frame's
+/// `ring`, unless it is disabled. Arrows dim from the live value each frame, so no input
+/// path needs to invalidate them. A date Stepper branches once, to `record_date`.
 ///
 /// Out of line and not `#[cold]` (see `record_node`), taking scalars as `record_native`
 /// does.
@@ -272,12 +276,7 @@ fn record_stepper(
     else {
         unreachable!("stepper interest is set only for live steppers");
     };
-    let viewport = traversal.hits.viewport();
-    let visible = scratch
-        .clips
-        .bounds(clip)
-        .unwrap_or(viewport)
-        .intersect(&viewport);
+    let visible = scratch.visible(clip, traversal.hits.viewport());
     let look = super::super::stepper::Look {
         pressed: traversal
             .stepper_pressed
@@ -286,10 +285,7 @@ fn record_stepper(
         disabled: stepper.disabled,
         unavailable: super::super::stepper::Unavailable::of(stepper),
         // A date field's focus indicator is its selected segment (A7).
-        ring: traversal.ring == Some(id)
-            && !stepper.disabled
-            && stepper.props.focus_style.is_empty()
-            && stepper.date.is_none(),
+        ring: traversal.ring == Some(id) && !stepper.disabled && stepper.date.is_none(),
         colors: traversal.selection_colors.stepper,
         opacity,
         chevrons: super::super::stepper::Chevrons::Numeric,
@@ -332,12 +328,7 @@ fn record_chevron(
     }
     let content =
         super::super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
-    let viewport = traversal.hits.viewport();
-    let visible = scratch
-        .clips
-        .bounds(clip)
-        .unwrap_or(viewport)
-        .intersect(&viewport);
+    let visible = scratch.visible(clip, traversal.hits.viewport());
     scratch.ops.push(PaintOp::Path {
         path: super::super::chevron::path(chevron.direction, content, traversal.scale),
         color: super::super::chevron::ink(chevron, traversal.inactive, traversal.system_colors)

@@ -1,6 +1,6 @@
 //! The package's `Picker` trigger (`picker.ts`) laid out at the 2x scale of a Retina
-//! display: a row trigger 24 pt tall, at least 100 pt wide, with 8 pt of padding inside
-//! a 1 pt border, holding one content View with the value Text and the `up_down`
+//! display: a row trigger 24 pt tall, at least 100 pt wide, with 9 pt of padding at each
+//! side, holding one content View with the value Text and the `up_down`
 //! chevron View, 8 pt apart. The tree is written out here, so this test pins what the
 //! layout makes of the declared geometry, not the package's values; `picker.test.ts`
 //! pins those.
@@ -102,9 +102,8 @@ fn tree(declared: Declared, value: &str) -> Vec<Op> {
                 align: Some(Align::Center),
                 justify: Some(Justify::SpaceBetween),
                 height: Some(points(24.0)),
-                border_width: Some(dekto_core::Edges::all(number(1.0))),
                 min_width: Some(points(100.0)),
-                padding: Some([number(0.0), number(8.0), number(0.0), number(8.0)].into()),
+                padding: Some([number(0.0), number(9.0), number(0.0), number(9.0)].into()),
                 ..Style::default()
             }),
         ),
@@ -157,12 +156,12 @@ const MARK_WIDTH: f32 = 7.5;
 /// value: 23.5 pt from the edge of a 100 pt "Medium" trigger on screen (desk-6, with a
 /// 52 pt value), 24.5 pt here (a 51 pt value). The content View now grows and spreads
 /// the value and chevrons apart, and a 1 pt margin on the chevron View ends its ink box
-/// 10 pt from the edge (1 pt border, 8 pt padding) at any width.
+/// 10 pt from the edge (with the 9 pt padding) at any width.
 #[test]
 fn a_picker_trigger_ends_its_chevrons_10_pt_from_its_right_edge() {
     let base = laid_out(BASE, "Medium");
     assert!((base.width - 100.0).abs() < f32::EPSILON, "{base:?}");
-    // Border and padding, the value, the 8 pt gap and the mark, then the slack.
+    // The padding, the value, the 8 pt gap and the mark, then the slack.
     let after_value = base.width - (9.0 + base.value + 8.0 + MARK_WIDTH);
     assert!(
         (base.mark_end - after_value).abs() < f32::EPSILON,

@@ -34,7 +34,7 @@ fn is_editing_control(node: NodeRef<'_>) -> bool {
 /// declare itself disabled. Such a field shows its focus style after a click as well as
 /// after Tab, as an `AppKit` field is ringed while it is first responder of the key window;
 /// a read-only or disabled field never becomes first responder. A multiline one, like a
-/// text view, has no ring of its own (`paint::decoration::field_ring`).
+/// text view, has no ring of its own (`paint::focus_ring`).
 pub(super) fn is_text_field(node: NodeRef<'_>) -> bool {
     matches!(
         node.kind(),

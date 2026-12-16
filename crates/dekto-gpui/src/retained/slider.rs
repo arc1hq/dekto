@@ -14,15 +14,12 @@
 //! centre: at the minimum it lies whole under the thumb. The thumb has no line; a shadow of
 //! its own (`thumb_shadow`) is its edge.
 //!
-//! Focus ring: while a slider that is not disabled is the keyboard-visible focus
-//! target of an active window (the rule that applies `focus_style`: Tab, or a key on a
-//! pointer-focused node, never a click alone), paint draws a ring in the fill colour
-//! around the thumb, outside it, as the platform does around a knob. It is paint only:
-//! the thumb, track and hit area keep their geometry. Checkbox and Switch draw theirs
-//! as a JS `focus_style` border in their accent colour; a slider has no border to
-//! recolour, because a border would shrink the content box and so the thumb. A slider
-//! that declares its own `focus_style` owns its indicator and gets no native ring,
-//! exactly as a JS default overlay would be replaced.
+//! Focus ring: while a slider that is not disabled is the keyboard-visible focus target of an
+//! active window (`paint::focus_ring::ring_target`: Tab, or a key on a pointer-focused node,
+//! never a click alone), `paint::native` draws the system's ring around the thumb, the shape
+//! and colour every control has. It is paint only: the thumb, track and hit area keep their
+//! geometry. A slider that declares its own `focus_style` owns its indicator and gets no
+//! native ring.
 //!
 //! Window that is not key, or a disabled slider: the fill is grey (`grey_fill`) whatever
 //! colour was declared, as `NSSlider` greys its own and an app's `trackFillColor`. The track
@@ -64,10 +61,6 @@ const THUMB_EXTRA_WIDTH: f32 = 4.0;
 const THUMB_SHADOW_BLUR: f32 = 3.0;
 const THUMB_SHADOW_DROP: f32 = 1.0;
 const THUMB_SHADOW_ALPHA: f32 = 0.15;
-
-/// Width of the focus ring around the thumb: the width of the ring border Checkbox
-/// and Switch draw.
-const FOCUS_RING: f32 = 2.0;
 
 /// `NSSlider`'s ink, black in Light and white in Dark, at `alpha`.
 const fn ink(alpha: u8) -> dekto_core::ColorValue {
@@ -119,14 +112,11 @@ fn grey_fill(slider: &SliderProps, over_default: dekto_core::ColorValue) -> dekt
     }
 }
 
-/// What a slider shows of the keyboard focus, of its window and of being disabled. An
-/// inactive window and a disabled slider show no focus ring.
+/// What a slider shows of its window and of being disabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Emphasis {
     /// None of the others.
     Plain,
-    /// A focus ring around the thumb.
-    FocusRing,
     /// The window is not key: the fill is grey.
     Inactive,
     /// The slider is disabled, in a key window or not: the fill is a fainter grey.
@@ -367,12 +357,10 @@ pub(super) struct Quads {
     pub(super) track: PaintQuad,
     pub(super) fill: PaintQuad,
     pub(super) thumb: PaintQuad,
-    /// The focus ring around the thumb.
-    pub(super) ring: Option<PaintQuad>,
 }
 
-/// `slider` at its live value drawn in `content` with accumulated `opacity`, with the ring
-/// or the grey fill `emphasis` asks for; `None` for a box with no area, which draws nothing.
+/// `slider` at its live value drawn in `content` with accumulated `opacity`, with the
+/// grey fill `emphasis` asks for; `None` for a box with no area, which draws nothing.
 /// In any other box every part has an area. Its colours are resolved out of `system`.
 // Called from the paint loop for sliders only. Never inlined: inlined into that loop, as
 // some codegen-unit groupings did, it made every node about 6% slower. Not `#[cold]`
@@ -396,28 +384,14 @@ pub(super) fn quads(
     let declared_fill = match emphasis {
         Emphasis::Inactive => Some(grey_fill(slider, INACTIVE_FILL)),
         Emphasis::Disabled => Some(grey_fill(slider, DISABLED_FILL)),
-        Emphasis::Plain | Emphasis::FocusRing => slider.fill_color,
+        Emphasis::Plain => slider.fill_color,
     };
     let fill = color(declared_fill, SliderProps::DEFAULT_FILL_COLOR);
     let thumb = color(slider.thumb_color, SliderProps::DEFAULT_THUMB_COLOR);
-    let ring = (emphasis == Emphasis::FocusRing).then(|| {
-        let bounds = parts.thumb.dilate(px(FOCUS_RING));
-        let mut clear = fill;
-        clear.a = 0.0;
-        quad(
-            bounds,
-            capsule(bounds),
-            clear,
-            Edges::all(px(FOCUS_RING)),
-            fill.opacity(opacity),
-            BorderStyle::default(),
-        )
-    });
     Some(Quads {
         track: solid(parts.track, track, opacity),
         fill: solid(parts.fill, fill, opacity),
         thumb: solid(parts.thumb, thumb, opacity),
-        ring,
     })
 }
 

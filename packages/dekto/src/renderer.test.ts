@@ -1155,7 +1155,7 @@ test("every golden has a scenario", () => {
     readdirSync(
       new URL("../../../fixtures/reconciler/", import.meta.url),
     ).filter((name) => name.endsWith(".json")),
-  ).toHaveLength(83);
+  ).toHaveLength(84);
 });
 
 test("dependency probe folding preserves application globals", async () => {
@@ -1607,6 +1607,34 @@ scenario("window-drag-wire", (app) => {
     id: 65536,
     props: { window_drag: { set: true } },
   });
+});
+
+scenario("focus-ring-wire", (app) => {
+  app.api.dndView({ focusRing: true });
+  app.drain();
+  expect(app.batches[0]?.ops).toContainEqual({
+    op: "create",
+    id: 65536,
+    kind: { view: { focus_ring: true } },
+  });
+  const mounted = app.batches.length;
+  app.api.dndView({ focusRing: true });
+  app.drain();
+  expect(app.batches).toHaveLength(mounted);
+  app.api.dndView({ focusRing: false });
+  app.drain();
+  expect(app.batches.at(-1)?.ops).toEqual([
+    { op: "patch", id: 65536, props: { focus_ring: "reset" } },
+  ]);
+  const reset = app.batches.length;
+  app.api.dndView({});
+  app.drain();
+  expect(app.batches).toHaveLength(reset);
+  app.api.dndView({ focusRing: true });
+  app.drain();
+  expect(app.batches.at(-1)?.ops).toEqual([
+    { op: "patch", id: 65536, props: { focus_ring: { set: true } } },
+  ]);
 });
 
 test("literal combobox links emit create, set, reset and no equal patch", () => {

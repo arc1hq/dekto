@@ -44,8 +44,8 @@ without the line cap would wrap the long title onto three lines and grow the bar
 
 ### Sizing
 
-Each segment is as wide as its label and chrome (the 2 pt ring border, 4 pt of padding
-and the label's 4 pt margin on each side) plus an equal share of the room the bar has left, as NSTabView sizes its
+Each segment is as wide as its label and chrome (6 pt of padding and the label's
+4 pt margin on each side) plus an equal share of the room the bar has left, as NSTabView sizes its
 tabs to their labels (look-7c). So segments in a wide bar are not exactly equal. The
 outer View declares `maxWidth: "100%"` and `minWidth: 0` (tz-2), so the whole Tabs box,
 panels included, is never wider than its parent; the bar's track declares the same bound,
@@ -75,10 +75,9 @@ with "Draft", "Preview" and "Settings" (42, 59 and 68 pt whole, 229 pt of bar), 
   together in proportion to their widths, as CSS flex-shrink does. Beside a 200 pt
   sibling in a 220 pt row the long pair's bar is 131 pt and the sibling 89 pt, the
   titles cut to 17 and 68 pt.
-- A parent narrower than the segments' chrome: the 8 pt beside each label is split, 4 pt
+- A parent narrower than the segments' chrome: the 10 pt beside each label is split, 6 pt
   of segment padding and 4 pt of label margin (tz-6), because flex layout never shrinks
-  a box below its padding and border. So a segment shrinks to 12 pt (its padding and
-  2 pt ring border on each side), its label's room going first, and every segment, its
+  a box below its padding. So a segment shrinks to 12 pt (its padding), its label's room going first, and every segment, its
   accessibility frame and the selected fill stay inside the bar down to 12 pt per
   segment: four segments fit a 50 pt track, as NSSegmentedControl keeps its segments
   inside its bounds; under 12 pt per segment they run past the track again. With 8 pt of
@@ -136,8 +135,8 @@ and the parent (desk-9). Margins and a row sibling behave as in [sizing](#sizing
 outside a centring or start column, and beside a 200 pt sibling in a 220 pt row the
 track is 117.5 pt and the sibling 102.5 pt. `maxWidth` and `minWidth` both `"auto"` lift
 the bound, and the control overflows a narrower parent at its labels again (229 pt).
-`tintColor` (default `"accent"`, `controlAccentColor`) fills the selected segment and
-draws the focus ring in both.
+`tintColor` (default `"accent"`, `controlAccentColor`) fills the selected
+segment in both. The focus ring is [the system's](focus.md#the-focus-ring).
 
 | Part                                        | Light                                               | Dark                          |
 | ------------------------------------------- | --------------------------------------------------- | ----------------------------- |
@@ -176,15 +175,14 @@ put on screen. look-5 ran the same probe under `aqua` for the Light track and se
   bottom, its end device rows at 78 % of the line. Dekto's control was 31 pt: 2 pt of
   track padding, the 2 pt ring border and 3 pt of segment padding on each side of the
   17 pt default line, with 17 pt separators (the dekto-gpui test `segmented_layout`
-  measures both trees). The track now has no padding and a segment pads its label by
-  1.5 pt, so the default control is 24 pt and its separators 14 pt, at AppKit's rows;
+  measures both trees). The track now has no padding and a segment, which has no border, pads its label by
+  3.5 pt, so the default control is 24 pt and its separators 14 pt, at AppKit's rows;
   a separator's half-point radius rounds its ends over one device pixel. No height is
   fixed, so an app `fontStyle` still sizes the control (a 20 pt label makes it 31 pt).
   Labels stay at Dekto's 14 pt where AppKit draws 13 pt.
 - Selected segment: the fill is (6, 125, 255) in Dark and (0, 119, 249) in Light,
   AppKit's shading of `controlAccentColor`, which is (0, 122, 255) for the blue one. Dekto draws
-  the accent itself in both, so the fill and the focus ring are
-  one colour. The selected label is white in both.
+  the accent itself in both. The selected label is white in both.
 
 **Held (hue-10).** A selected segment that is pressed again darkens while it is held, through
 `pressedStyle`: `"accentPressed"`, (0,110,230) in Light and (26,135,255) in Dark for the blue

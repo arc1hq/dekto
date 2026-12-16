@@ -499,6 +499,7 @@ export const CASES: {
     selected_style: shadowOverlay("selectedStyle"),
     context_menu: { declared: { onContextMenu: press }, sends: "patch" },
     window_drag: { declared: { windowDrag: true }, sends: "patch" },
+    focus_ring: { declared: { focusRing: true }, sends: "patch" },
     drop: { declared: { onFileDrop: press }, sends: "patch" },
     drop_style: shadowOverlay("dropStyle"),
     focus_group: compound<FocusGroup>(

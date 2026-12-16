@@ -105,6 +105,8 @@ pub(in crate::protocol) struct Wire {
     drop: Patch<crate::protocol::Drop>,
     #[serde(default, deserialize_with = "super::decode_true_patch")]
     window_drag: Patch<bool>,
+    #[serde(default, deserialize_with = "super::decode_true_patch")]
+    focus_ring: Patch<bool>,
     #[serde(default)]
     drop_style: Patch<Overlay>,
     #[serde(default)]
@@ -231,6 +233,7 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
                 layer: (wire.layer != Patch::Keep).then(|| Box::new(wire.layer)),
                 drop: wire.drop,
                 window_drag: wire.window_drag,
+                focus_ring: wire.focus_ring,
                 drop_style: wire.drop_style,
                 selected_style: wire.selected_style,
                 inactive_style: wire.inactive_style,
@@ -322,6 +325,7 @@ impl From<PropsPatch> for Wire {
                 .unwrap_or_default(),
             drop: patch.view.drop.clone(),
             window_drag: patch.view.window_drag.clone(),
+            focus_ring: patch.view.focus_ring.clone(),
             drop_style: patch.view.drop_style.clone(),
             selected_style: patch.view.selected_style.clone(),
             inactive_style: patch.view.inactive_style.clone(),

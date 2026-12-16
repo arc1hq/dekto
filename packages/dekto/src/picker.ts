@@ -171,17 +171,14 @@ const styles = StyleSheet.create({
   // NSPopUpButton's face, measured offscreen (PICKER-DARK, look-5): black (aqua) or white
   // (darkAqua) at 20/255 with no stroke, which is the system's "fill": 235 on white and 47
   // on the 30 window, where desk-5 read 236 and 47 on screen. Its frame is 24 pt tall at
-  // sizeToFit, as the trigger is. The 1 pt border keeps its width for the focus ring and is
-  // clear otherwise, and the shader blends the border over the face, so the face fills it.
+  // sizeToFit, as the trigger is.
   trigger: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     height: 24,
-    paddingHorizontal: 8,
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: "transparent",
+    paddingHorizontal: 9,
+    borderRadius: 6,
     backgroundColor: "fill",
     cursor: "pointer",
     minWidth: 100,
@@ -189,9 +186,8 @@ const styles = StyleSheet.create({
   // NSPopUpButton keeps its value at the left and right-aligns its chevrons, whose ink
   // ends 10 pt from the face's right edge at every width (look-6's probe). The content
   // fills the trigger and spreads the two apart, at least 8 pt. The chevron View is its
-  // ink box, so the 1 pt border, the 8 pt padding and a 1 pt margin end it 10 pt from
-  // the edge; the margin is on the chevron so an app's padding still replaces the
-  // trigger's.
+  // ink box, so the 9 pt padding and a 1 pt margin end it 10 pt from the edge; the margin
+  // is on the chevron so an app's padding still replaces the trigger's.
   content: {
     flexDirection: "row",
     flexGrow: 1,
@@ -200,10 +196,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chevron: { marginRight: 1 },
-  focus: { borderColor: "accent" },
   // A disabled NSPopUpButton (look-4's headless probe): the same face as a disabled push
-  // button and no stroke, so the border is transparent and the face fills it. Only the
-  // value and chevron fade, by the one opacity a change of appearance leaves alone.
+  // button and no stroke, so a border an app gave the trigger is clear. Only the value and
+  // chevron fade, by the one opacity a change of appearance leaves alone.
   disabled: {
     backgroundColor: AppKitColor.DISABLED_FACE,
     borderColor: "transparent",
@@ -263,6 +258,7 @@ export function Picker(props: PickerProps): ReactNode {
   const trigger: PressableProps = {
     style: [styles.trigger, props.style, !enabled && styles.disabled],
     focusable: enabled && "keyboard",
+    focusRing: true,
     accessibilityRole: "combobox",
     // Cut to the wire's limit by the declaration; the visible text is never cut.
     accessibilityValue: { text },
@@ -346,7 +342,6 @@ export function Picker(props: PickerProps): ReactNode {
         return;
       }
     };
-    trigger.focusStyle = styles.focus;
   }
   return createElement(
     Fragment,

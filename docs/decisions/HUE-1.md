@@ -9,7 +9,8 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is ten units, hue-1 to hue-10, and hue-5b to hue-5d. All of them are in.
+The stream is hue-1 to hue-10, hue-5b to hue-5d, and hue-11a, hue-11c and hue-11e. All of them
+are in.
 
 ## Decision
 
@@ -101,6 +102,18 @@ box and a filled disc with a white dot. The thumbs of `Switch` and `Slider` are 
 is a shadow. A disabled `Slider` has a grey fill. An app that set a size itself keeps it
 ([button.md](../gpui/components/button.md#shapes), [slider.md](../gpui/components/slider.md#paint),
 [progress-bar.md](../gpui/components/progress-bar.md)).
+
+**Focus ring (hue-11e).** Every control has the system's focus ring, in the system's colour, on the
+box AppKit rings. A View declares it with `focusRing`; native finds the one box per frame from the
+focused node, so a move of the focus by key sends no batch and lays nothing out. The clear borders
+that kept room for the old ring are padding of the same width, so a control keeps its size. That
+moves a layout in one case: a `Checkbox`, `Switch`, `RadioGroup` item or `DisclosureGroup` header to
+which the app gives a `padding` of its own is 4 pt smaller each way, as the 2 pt border that stood
+beside that padding is gone. A `Picker` with a `paddingHorizontal` of its own is 2 pt narrower, or
+has 2 pt more for its value where its width is given. The Picker's corner radius is 6 and not 5. An
+app that set only `borderColor` on one of these controls has to set `borderWidth` too. At the edge of
+a `ScrollView` the ring moves inside rather than being cut
+([focus.md](../gpui/components/focus.md#the-focus-ring)).
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 

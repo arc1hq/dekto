@@ -35,6 +35,8 @@ mod focus_group_columns;
 
 mod focus_requests;
 
+mod focus_ring;
+
 mod host_api_policy;
 
 mod image;

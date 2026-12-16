@@ -325,6 +325,8 @@ export type FocusGroup =
  */
 export interface Props {
   window_drag?: true;
+  /** View-only: native draws the system's focus ring round this box (v69). */
+  focus_ring?: true;
   drop?: { files: true };
   drop_style?: Style;
   selected_style?: Style;
@@ -398,6 +400,7 @@ export type TextNodeProps = Omit<
   | "layer"
   | "focus_group"
   | "window_drag"
+  | "focus_ring"
   | "drop"
   | "drop_style"
   | "split"
@@ -525,6 +528,7 @@ export interface PropsPatch {
   layer?: Patch<Layer>;
   focus_group?: Patch<FocusGroup>;
   window_drag?: Patch<true>;
+  focus_ring?: Patch<true>;
   drop?: Patch<{ files: true }>;
   drop_style?: Patch<Style>;
   selected_style?: Patch<Style>;

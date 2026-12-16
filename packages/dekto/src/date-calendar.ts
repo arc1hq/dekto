@@ -8,7 +8,6 @@ import {
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
 import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
 import {
   civilFromDays,
   daysFromCivil,
@@ -176,17 +175,29 @@ const styles = StyleSheet.create({
     backgroundColor: { light: "#e6e6e6", dark: "#3d3d3d" },
   },
   grid: { height: 108 },
-  // A cell is the selected fill. A reserved transparent border becomes Button's
-  // pale blue focus ring (A7).
+  // AppKit's ring goes round the 138.5 × 148 frame in both appearances, and the box is not
+  // that frame. So the grid is in a View that is: its margins reach from the content to the
+  // frame's edges and its padding puts the grid back, so nothing else moves. Native finds it
+  // as the parent of the focused day's group. It takes no press from the header under it.
+  // In a box an app's padding makes too short it gives way as the grid in it did.
+  frame: {
+    flexGrow: 1,
+    minHeight: 0,
+    marginTop: -38.5,
+    marginBottom: -0.5,
+    marginHorizontal: -3,
+    paddingTop: 38.5,
+    paddingBottom: 0.5,
+    paddingHorizontal: 3,
+  },
+  darkFrame: { marginBottom: -1.5, paddingBottom: 1.5 },
+  // A cell is the selected fill.
   cell: {
     position: "absolute",
     width: 19,
     height: 16,
-    borderWidth: 1,
-    borderColor: "transparent",
     borderRadius: 3,
   },
-  ring: { borderColor: AppKitColor.FOCUS_RING },
   // The selected day: grey (N9), and while the grid holds the focus the selection colour,
   // which is what A7 and CUA-2 read as #2962d9 and #2458ca off a P3 display.
   selected: { backgroundColor: { light: "#dcdcdc", dark: "#464646" } },
@@ -198,13 +209,13 @@ const styles = StyleSheet.create({
 // The cell's digits also take its presses on an 18.5 × 18 tile, from the fill's
 // left edge and 2 pt above it to the fill's bottom: each row owns the whole 2 pt
 // band above it and nothing below the last row picks a day, as AppKit's (C4-4).
-// Placed inside the cell's 1 pt border. A 14 pt line 1 pt below the fill's top
-// centres the digits where a 16 pt line at its top did (GPUI splits the leading
-// evenly), and fits the tile; the right padding keeps the digits' end.
+// A 14 pt line 1 pt below the fill's top centres the digits where a 16 pt line at its
+// top did (GPUI splits the leading evenly), and fits the tile; the right padding keeps
+// the digits' end.
 const DIGITS = {
   position: "absolute",
-  left: -1,
-  top: -3,
+  left: 0,
+  top: -2,
   width: 18.5,
   height: 18,
   paddingTop: 4,
@@ -452,7 +463,6 @@ function Calendar(spec: CalendarSpec): ReactNode {
         ? { selected: true, disabled: !enabled }
         : { disabled: !enabled },
       focusable: enabled && focusable,
-      focusStyle: styles.ring,
       style: [
         styles.cell,
         { left: 0.5 + (index % 7) * 18.5, top: Math.floor(index / 7) * 18 },
@@ -591,19 +601,23 @@ function Calendar(spec: CalendarSpec): ReactNode {
     }),
     createElement(
       "View",
-      {
-        focusGroup: {
-          orientation: "both",
-          columns: 7,
-          wrap: false,
-          activation: "automatic",
+      { focusRing: true, style: [styles.frame, dark && styles.darkFrame] },
+      createElement(
+        "View",
+        {
+          focusGroup: {
+            orientation: "both",
+            columns: 7,
+            wrap: false,
+            activation: "automatic",
+          },
+          focusEntry: entry,
+          accessibilityRole: "grid",
+          accessibilityLabel: spec.label ?? spoken,
+          style: styles.grid,
         },
-        focusEntry: entry,
-        accessibilityRole: "grid",
-        accessibilityLabel: spec.label ?? spoken,
-        style: styles.grid,
-      },
-      cells,
+        cells,
+      ),
     ),
     createElement("View", {
       style: styles.bottom,

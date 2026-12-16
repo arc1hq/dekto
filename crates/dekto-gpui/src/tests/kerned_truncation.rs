@@ -235,7 +235,7 @@ fn resize(window: &mut TestWindow, width: f64) {
 }
 
 /// desk-9's tree at a Retina display's 2x: one segment of the shipped recipe (an auto
-/// basis that grows and shrinks, no minimum, the 2 pt ring border and 4 pt of padding,
+/// basis that grows and shrinks, no minimum, 6 pt of padding at each side,
 /// its label centred with 4 pt margins) in a row track that a 42.5 pt column stretches.
 /// "Draft" is 44.1 pt whole, so the segment shrinks from its 65 pt basis to the column
 /// and its label gets 22.5 pt of room: wide enough for the advances of "D…" (21.7 pt),
@@ -255,7 +255,6 @@ fn a_label_cut_inside_a_shrunk_segment_paints_the_cut_layout_measured() {
         ..Style::default()
     });
     props.number_of_lines = Some(NonZeroU16::MIN);
-    let border = NonNegative::new(2.0).unwrap();
     let segment = Style {
         grow: Some(NonNegative::new(1.0).unwrap()),
         shrink: Some(NonNegative::new(1.0).unwrap()),
@@ -263,13 +262,12 @@ fn a_label_cut_inside_a_shrunk_segment_paints_the_cut_layout_measured() {
         min_width: Some(points(0.0)),
         align: Some(Align::Center),
         justify: Some(dekto_core::Justify::Center),
-        border_width: Some(dekto_core::Edges::all(border)),
         padding: Some(
             [
-                NonNegative::new(1.5).unwrap(),
-                NonNegative::new(4.0).unwrap(),
-                NonNegative::new(1.5).unwrap(),
-                NonNegative::new(4.0).unwrap(),
+                NonNegative::new(3.5).unwrap(),
+                NonNegative::new(6.0).unwrap(),
+                NonNegative::new(3.5).unwrap(),
+                NonNegative::new(6.0).unwrap(),
             ]
             .into(),
         ),

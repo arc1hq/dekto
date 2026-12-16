@@ -287,15 +287,31 @@ impl TextSelection {
 
 impl Renderer {
     /// The colour behind selectable Text's selection: active only while it is the
-    /// surface's key responder, which a retained focus target takes from it.
+    /// surface's key responder, which a retained focus target takes from it, and is not
+    /// behind an open sheet. The sheet needs its own test: one with nothing to focus
+    /// leaves no target.
     #[expect(
         clippy::inline_always,
         reason = "once per frame; a second, cold caller must not put it out of line in `paint`"
     )]
     #[inline(always)]
-    pub(super) fn text_selection_color(&self) -> gpui::Hsla {
+    pub(super) fn text_selection_color(&self, tree: &Tree) -> gpui::Hsla {
         let look = self.selection_look;
-        if !self.focus.inactive && look.surface_focused && self.focus.target.is_none() {
+        let behind_sheet = || {
+            let front = self.layers.front_sheet.as_ref();
+            let owner = self
+                .text_selection
+                .as_ref()
+                .map(|selection| selection.owner);
+            front
+                .zip(owner.and_then(|owner| tree.get(owner)))
+                .is_some_and(|(front, owner)| front.covers(owner))
+        };
+        if !self.focus.inactive
+            && look.surface_focused
+            && self.focus.target.is_none()
+            && !behind_sheet()
+        {
             look.colors.active
         } else {
             look.colors.inactive

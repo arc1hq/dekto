@@ -192,6 +192,10 @@ export function calendarRealm(
         if (accessibility(entry).role === "grid") return id;
       throw new Error("Missing grid");
     },
+    /** The calendar's box: the parent of the View that has its focus ring round the grid. */
+    box(): number {
+      return node(node(runtime.grid()).parent ?? 0).parent ?? 0;
+    },
     /** The 42 cell IDs in grid order. */
     cells(): number[] {
       return node(runtime.grid()).children;

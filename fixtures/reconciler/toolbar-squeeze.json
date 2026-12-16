@@ -48,18 +48,14 @@
                   "points": 36
                 },
                 "border_radius": 6,
-                "border_width": 2,
-                "border_color": [0, 0, 0, 0],
                 "background": [229, 229, 234, 255, 48, 48, 51, 255],
                 "opacity": 1,
-                "padding": [0, 0, 0, 0]
+                "padding": [0, 2, 0, 2]
               },
               "hover_style": {
                 "background": [229, 229, 234, 255, 48, 48, 51, 255]
               },
-              "focus_style": {
-                "border_color": [153, 202, 255, 255]
-              },
+              "focus_ring": true,
               "pressed_style": {
                 "background": [198, 198, 200, 255, 85, 85, 88, 255]
               },
@@ -188,15 +184,13 @@
                   "points": 36
                 },
                 "border_radius": 6,
-                "border_width": 2,
-                "border_color": [0, 0, 0, 0],
                 "background": [0, 0, 0, 0],
                 "opacity": 0.2917,
-                "padding": [0, 0, 0, 0]
+                "padding": [0, 2, 0, 2]
               }
             },
             "hover_style": "reset",
-            "focus_style": "reset",
+            "focus_ring": "reset",
             "focusable": {
               "set": false
             },

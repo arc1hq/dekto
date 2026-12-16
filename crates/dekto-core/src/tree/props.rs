@@ -387,6 +387,7 @@ fn patch<T: Default>(target: &mut T, update: Patch<T>) {
 fn apply_view_patch(current: &mut Props, storage: crate::ViewPatchStorage) {
     let update = crate::ViewPatch::from(storage);
     patch(&mut current.window_drag, update.window_drag);
+    patch(&mut current.focus_ring, update.focus_ring);
     patch_optional(&mut current.drop, update.drop);
     patch(&mut current.drop_style, update.drop_style);
     patch(&mut current.selected_style, update.selected_style);
@@ -518,11 +519,12 @@ pub(super) fn patch_optional<Value, Stored: From<Value>>(
 }
 
 /// Whether a patch leaves every View-only prop (`scroll`, `list`, `layer`, `focus_group`,
-/// `window_drag`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`, `table_cell`,
-/// `chevron`, `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change`, `default_action`)
+/// `window_drag`, `focus_ring`, `drop`, `drop_style`, `split`, `split_pane`, `outline_row`, `table`,
+/// `table_cell`, `chevron`, `focus_entry`, `toolbar`, `stick_to_end`, `at_end_change`, `default_action`)
 /// unchanged, as a patch must on every other kind with props.
 fn keeps_view_only(props: &crate::PropsPatch) -> bool {
     props.window_drag == Patch::Keep
+        && props.focus_ring == Patch::Keep
         && props.chevron == Patch::Keep
         && props.focus_entry == Patch::Keep
         && props.toolbar == Patch::Keep

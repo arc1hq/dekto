@@ -3,7 +3,8 @@
 Core owns a Slider's live value (`Tree::slider_state`, changed only through
 `Tree::set_slider_value`, which clamps, snaps and refuses a disabled slider).
 `dekto_gpui::retained::slider` holds the geometry, pointer drag, keys and adjustments
-(its module doc states the geometry and focus ring);
+(its module doc states the geometry); the focus ring is `Ring::CONTROL` of
+[focus](focus.md#the-focus-ring) round the thumb's capsule;
 `retained::paint::native::record_slider` draws it. JS declares it once and never runs per frame.
 
 ## Paint
@@ -38,8 +39,8 @@ costs one more draw batch. It is no part of `Nodes::shadow_reach`, so a slider t
 than a point above a clip casts nothing into it.
 
 The track, fill and thumb colours each take one colour, a pair or a system colour's name,
-resolved for the window while the quads are recorded (HUE-1). An undeclared fill, and with
-it the focus ring, is `"accent"` (`SliderProps::DEFAULT_FILL_COLOR`). An undeclared track is
+resolved for the window while the quads are recorded (HUE-1). An undeclared fill is
+`"accent"` (`SliderProps::DEFAULT_FILL_COLOR`); the ring is the system's colour whatever the fill. An undeclared track is
 NSSlider's, black at 25/255 in Light and white at 25/255 in Dark
 (`SliderProps::DEFAULT_TRACK_COLOR`): 230 on white and 52 on the 30 window, as desk-22 read
 AppKit's in Dark, where the opaque grey 200 of before was the brightest thing in the control

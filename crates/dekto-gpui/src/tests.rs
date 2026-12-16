@@ -369,6 +369,8 @@ mod chevron;
 
 mod field_ring;
 
+mod focus_ring;
+
 mod field_frame;
 
 mod date_field;

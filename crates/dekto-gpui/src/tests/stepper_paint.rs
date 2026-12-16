@@ -47,38 +47,6 @@ impl Window {
         })
     }
 
-    /// Focus rings of the latest frame: a clear fill and a border in `color`, with the
-    /// border width and corner radius, in logical points. GPUI emits a border-only quad
-    /// as several strips that keep its bounds; each ring is listed once.
-    fn rings(&mut self, color: Hsla) -> Vec<(Bounds<Pixels>, f32, f32)> {
-        self.cx.update(|window, _| {
-            let scale = window.scale_factor();
-            window
-                .painted_quads()
-                .into_iter()
-                .filter(|quad| {
-                    quad.border_color == color
-                        && quad
-                            .background
-                            .as_solid()
-                            .is_some_and(|solid| solid.a == 0.0)
-                })
-                .map(|quad| {
-                    (
-                        logical(quad.bounds, scale),
-                        quad.border_widths.top.0 / scale,
-                        quad.corner_radii.top_left.0 / scale,
-                    )
-                })
-                .fold(Vec::new(), |mut rings, ring| {
-                    if !rings.contains(&ring) {
-                        rings.push(ring);
-                    }
-                    rings
-                })
-        })
-    }
-
     fn records(&mut self) -> usize {
         self.read(|surface| surface.renderer.stepper_records())
     }

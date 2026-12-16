@@ -239,7 +239,7 @@ test("checked action activates; disabling removes press, focus and interaction o
         focusable: { set: false },
         hover_style: "reset",
         pressed_style: "reset",
-        focus_style: "reset",
+        focus_ring: "reset",
         accessibility: {
           set: {
             role: "button",
@@ -292,7 +292,7 @@ for (const scheme of ["light", "dark"] as const)
         background:
           scheme === "dark" ? [85, 85, 88, 255] : [198, 198, 200, 255],
       },
-      focus_style: { border_color: [153, 202, 255, 255] },
+      focus_ring: true,
     });
     expect(
       created(runtime.batches).some((node) => node.props.style?.grow === 1),
@@ -367,7 +367,7 @@ test("a text item's label is one line bounded by the item's inner width", () => 
   runtime.page({}, { label: "Count" });
   const item = withRole(runtime.batches, "button")[0];
   const label = labelText(runtime.batches);
-  expect(item?.props.style?.padding).toEqual([0, 0, 0, 0]);
+  expect(item?.props.style?.padding).toEqual([0, 2, 0, 2]);
   expect(label?.number_of_lines).toBe(1);
   expect(label?.ellipsize_mode).toBeUndefined();
   expect(label?.style).toMatchObject({
@@ -386,7 +386,7 @@ test("an icon item's label is one line that may shrink to nothing", () => {
   );
   const item = withRole(runtime.batches, "button")[0];
   const label = labelText(runtime.batches);
-  expect(item?.props.style?.padding).toEqual([0, 8, 0, 8]);
+  expect(item?.props.style?.padding).toEqual([0, 10, 0, 10]);
   expect(label?.number_of_lines).toBe(1);
   expect(label?.ellipsize_mode).toBeUndefined();
   expect(label?.style?.min_width).toEqual({ points: 0 });
@@ -410,8 +410,9 @@ test("toolbar reconciler golden", () => {
 
 // overflow={false} emits exactly what Toolbar emitted before overflow existed:
 // toolbar-squeeze.json holds the pre-overflow toolbar.json's batches (a887104d), but for
-// the items' `focusable`, edited by hand to `"keyboard"`, and the colours, edited by hand
-// to the pairs whose Light member they were (HUE-1), and this test never rewrites it.
+// what was edited by hand since: the items' `focusable` to `"keyboard"`, the colours to the
+// pairs whose Light member they were (HUE-1) and the focus border to `focus_ring` and padding
+// of its width (hue-11e). This test never rewrites it.
 test("overflow={false} emits the pre-overflow toolbar batches unchanged", () => {
   const runtime = realm({ style: "transparent", height: 52, leading: 78 });
   runtime.page(
@@ -492,13 +493,11 @@ for (const [titlebar, unified] of [
         },
         hover_style: { background: hover },
         pressed_style: { background: pressed },
-        focus_style: { border_color: [153, 202, 255, 255] },
+        focus_ring: true,
         style: {
           width: { points: unified ? 38 : 30 },
           height: { points: unified ? 38 : 24 },
           border_radius: unified ? 19 : 12,
-          border_width: 2,
-          border_color: [0, 0, 0, 0],
           background: [0, 0, 0, 0],
           shrink: 0,
           // The slack before the » while it shows: native holds the spaces (tb-7).
@@ -675,7 +674,7 @@ test("disabled mount exposes disabled semantics with no native interaction", () 
   expect(item?.props.focusable).toBeUndefined();
   expect(item?.props.hover_style).toBeUndefined();
   expect(item?.props.pressed_style).toBeUndefined();
-  expect(item?.props.focus_style).toBeUndefined();
+  expect(item?.props.focus_ring).toBeUndefined();
   runtime.press(item?.id ?? -1);
   expect(calls).toBe(0);
   expect(withRole(runtime.batches, "toolbar")[0]?.props.style).toMatchObject({

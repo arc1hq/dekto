@@ -93,25 +93,23 @@ an editable text field, publishes `EditableComboBox` instead.
 
 ## Appearance
 
-Face, value, placeholder, focus border and chevrons are names and pairs, which native turns: a
+Face, value, placeholder and chevrons are names and pairs, which native turns: a
 live flip sends nothing, also while the list is open. An `itemStyle` colour, a pair or a name
 included, inks the value and the chevrons alike.
 The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in both
-appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
-wide. The content View fills the trigger (`flexGrow: 1`, `justifyContent:
+appearances: height 24, horizontal padding 9, radius 6, no border, at least 100 pt wide. The
+focus ring is [the system's](focus.md#the-focus-ring). The content View fills the trigger (`flexGrow: 1`, `justifyContent:
 "space-between"`), so the value starts at the left and the chevrons end at the right, at
 least 8 pt apart; the chevron View's 1 pt right margin ends its ink box 10 pt from the
 face's right edge.
 
-| Part                      | Light                                     | Dark                                               |
-| ------------------------- | ----------------------------------------- | -------------------------------------------------- |
-| Face (`"fill"`)           | black at 20/255 (`#00000014`): 235 on 255 | white at 20/255 (`#ffffff14`): 47 on the 30 window |
-| Border                    | clear                                     | clear                                              |
-| Focus border (`"accent"`) | the person's accent, `#007aff` at first   | the same (`controlAccentColor`)                    |
-| Value text (`"label"`)    | black at 216/255 (`labelColor`)           | white at 216/255 (`labelColor`)                    |
-| Placeholder               | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron (`"label"`)       | black at 216/255                          | white at 216/255                                   |
-| Disabled                  | see below                                 | see below                                          |
+| Part                   | Light                                     | Dark                                               |
+| ---------------------- | ----------------------------------------- | -------------------------------------------------- |
+| Face (`"fill"`)        | black at 20/255 (`#00000014`): 235 on 255 | white at 20/255 (`#ffffff14`): 47 on the 30 window |
+| Value text (`"label"`) | black at 216/255 (`labelColor`)           | white at 216/255 (`labelColor`)                    |
+| Placeholder            | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
+| Chevron (`"label"`)    | black at 216/255                          | white at 216/255                                   |
+| Disabled               | see below                                 | see below                                          |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
 a child View. The face is measured from an offscreen NSPopUpButton (aqua and darkAqua, raw
@@ -160,7 +158,8 @@ alpha, macOS 26.5) draws it as black at 10/255 under aqua and white at 10/255 un
 darkAqua with no stroke, the same face as a disabled push button, so the trigger takes
 Button's `AppKitColor.DISABLED_FACE` (grey 135 at 21/255: 245.1 on white, 38.65 on the
 30 window; desk-2 read 245 and 38 on screen, where the faded trigger read 255 with a 238
-border, and 35 with a 41 border) and a transparent border, which the face fills. The face
+border, and 35 with a 41 border) and a transparent border, so the line of an app that declares one goes
+with it. The face
 replaces an app `style`'s colours while disabled, as Button ignores its `color`. Only the
 content View (value or placeholder, and the chevron) fades, by the shared 0.2917 in both
 appearances, since native turns colours and no opacity (hue-8a). Light's value and chevrons

@@ -136,10 +136,10 @@ const KIND_ONLY = {
       message: (type) => `${type} does not support onLayout`,
     },
     {
-      props: ["stickToEnd", "onAtEndChange"],
+      props: ["stickToEnd", "onAtEndChange", "focusRing"],
       kinds: VIEW,
       falsyIsAbsent: true,
-      message: (type) => `${type} does not support stickToEnd`,
+      message: (type) => `${type} does not support stickToEnd or focusRing`,
     },
   ],
   /** Checked when React creates an instance, after its styles, and on update. */

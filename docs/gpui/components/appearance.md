@@ -235,8 +235,9 @@ nothing. A name stands only where what it draws is the component's colour in bot
 (DateCalendar's focused day) and `"accent"`. Every other colour is a pair of the measured values.
 
 - **One accent.** `"accent"` is the fill of Checkbox, Switch, RadioGroup, SegmentedControl, Tabs,
-  ProgressBar and Slider and the default focus ring of each that has one, so they agree with
-  Button and with a list's selection whatever accent the person chose. In a window that is not key
+  ProgressBar and Slider, so they agree with Button and with a list's selection whatever accent
+  the person chose. No control declares a colour for its focus ring, which is the system's
+  ([focus](focus.md#the-focus-ring)). In a window that is not key
   their filled parts are grey ([HUE-1](../../decisions/HUE-1.md)). The faces of a disabled
   filled control are AppKit's dimmed blue: no system colour is that shade of another accent.
 - **Layout and opacity** never change with the appearance, as native changes colours alone. So a

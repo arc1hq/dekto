@@ -17,26 +17,26 @@ declarations, replacement callbacks included, emit no batch.
 ([HUE-1](../../decisions/HUE-1.md)). The names are
 [system colours](../../protocol.md#colour-names):
 
-|                         | `"standard"` (default)        | `"accent"`                      | `"borderless"`                  | with `color`            |
-| ----------------------- | ----------------------------- | ------------------------------- | ------------------------------- | ----------------------- |
-| At rest                 | face `fill`, title `label`    | face `accent`, white title      | no face, title `secondaryLabel` | the colour, white title |
-| `destructive`           | title `destructive`           | face `destructive`, white title | title `destructive`             | no effect               |
-| Under the pointer       | no change                     | no change                       | no change                       | RGB at 90%              |
-| Held                    | black or white at 43/255      | `accentPressed`                 | no face, title `label`          | RGB at 80%              |
-| Held, `destructive`     | as above, title `destructive` | `destructivePressed`            | title `#d72023`, Dark `#ff7073` | no effect               |
-| Disabled                | [grey face](#disabled-look)   | the same                        | no face, the same title         | the grey face           |
-| Keyboard focus          | 2 pt ring, `#99caff`          | the same                        | the same                        | the same                |
-| Window not key          | no change                     | face `fill`, title `label`      | no change                       | no change               |
-| In a selected row       | title `selectedLabel`         | no change                       | the same as standard            | no change               |
-| Accent, contrast change | follows                       | follows                         | follows                         | fixed                   |
+|                         | `"standard"` (default)                       | `"accent"`                      | `"borderless"`                  | with `color`            |
+| ----------------------- | -------------------------------------------- | ------------------------------- | ------------------------------- | ----------------------- |
+| At rest                 | face `fill`, title `label`                   | face `accent`, white title      | no face, title `secondaryLabel` | the colour, white title |
+| `destructive`           | title `destructive`                          | face `destructive`, white title | title `destructive`             | no effect               |
+| Under the pointer       | no change                                    | no change                       | no change                       | RGB at 90%              |
+| Held                    | black or white at 43/255                     | `accentPressed`                 | no face, title `label`          | RGB at 80%              |
+| Held, `destructive`     | as above, title `destructive`                | `destructivePressed`            | title `#d72023`, Dark `#ff7073` | no effect               |
+| Disabled                | [grey face](#disabled-look)                  | the same                        | no face, the same title         | the grey face           |
+| Keyboard focus          | [the system's ring](focus.md#the-focus-ring) | the same                        | the same                        | the same                |
+| Window not key          | no change                                    | face `fill`, title `label`      | no change                       | no change               |
+| In a selected row       | title `selectedLabel`                        | no change                       | the same as standard            | no change               |
+| Accent, contrast change | follows                                      | follows                         | follows                         | fixed                   |
 
 - **No JS for a state.** Each state is a native overlay, and its colours are names, or a
   pair where no system colour has them: the held grey face and the held red title. Button
   reads no appearance, so a change of appearance, accent or contrast renders nothing and sends
   nothing.
-- **Size.** 24 pt high, as NSButton is: a 16 pt line of 13 pt text, 2 pt of padding and a
-  reserved transparent 2 pt border on each side of it. The border becomes the focus ring
-  without moving content. The sides are 12 pt, border included, and the radius is 6.
+- **Size.** 24 pt high, as NSButton is: a 16 pt line of 13 pt text and 4 pt of padding
+  on each side of it. The sides are 12 pt and the radius is 6. The focus ring is native paint over
+  the edge and takes no layout, so no border waits for it.
 - **Held fills** (hue-5c's offscreen probe, macOS 27.2). A held `NSButton` filled with the accent
   or with a red `bezelColor` is that colour under 10% of black in Light and of white in Dark:
   blue (0,122,255) becomes (0,111,230) and (25,136,255), red (255,56,60) and (255,66,69) become
@@ -146,12 +146,12 @@ Checkbox and Switch (`packages/dekto/src/controls.ts`) and RadioGroup
 colours are pairs and the name `"accent"`, so native turns them when the appearance or the
 accent colour changes, and no batch is sent (HUE-1).
 
-| Default ink                                           | Light                           | Dark                                |
-| ----------------------------------------------------- | ------------------------------- | ----------------------------------- |
-| Off Checkbox box, radio circle and Switch track       | black at 25/255                 | white at 25/255 (`TOGGLE_OFF_DARK`) |
-| Checked or mixed box, selected circle, on track, ring | `"accent"`                      | `"accent"`                          |
-| Check mark, dash, radio dot                           | white                           | white                               |
-| Switch thumb                                          | white, with [a shadow](#shapes) | the same                            |
+| Default ink                                     | Light                           | Dark                                |
+| ----------------------------------------------- | ------------------------------- | ----------------------------------- |
+| Off Checkbox box, radio circle and Switch track | black at 25/255                 | white at 25/255 (`TOGGLE_OFF_DARK`) |
+| Checked or mixed box, selected circle, on track | `"accent"`                      | `"accent"`                          |
+| Check mark, dash, radio dot                     | white                           | white                               |
+| Switch thumb                                    | white, with [a shadow](#shapes) | the same                            |
 
 No face has a line round it. An app's `color`, `trackColor` and `thumbColor` win in both
 appearances; `color` fills only a checked or mixed box or a selected circle, whose marks stay
@@ -196,8 +196,8 @@ each in sRGB. Readings on macOS 26:
 - An off checkbox or radio is one flat ink with no stroke: black at 25/255 in Light, white
   at 25/255 in Dark. An off NSSwitch track is the same ink.
 - On and mixed fill with AppKit's own shade of the accent, (0,119,249) in Light and
-  (6,125,255) in Dark, with white marks. Dekto draws the accent itself in both, so
-  the fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
+  (6,125,255) in Dark, with white marks. Dekto draws the accent itself in both, as
+  SegmentedControl does (DARK-2). The ring is the system's colour, whatever the fill.
 - The NSSwitch thumb read white in Light and white at 221/255 in Dark on macOS 26. On 27.2 it
   is opaque white in every state (hue-10's probe: on and off, enabled and disabled, in a window
   that is key and in one that is not, both appearances), and desk-22 saw it white on screen, so
