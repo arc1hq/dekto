@@ -64,7 +64,7 @@ test("what native does by itself is declared: Enter, following the end, selectin
     expect(app.menuItem(label).shortcut).toEqual({ key, mods: ["cmd"] });
 });
 
-test("the next question carries the conversation, and Send does what Enter does and asks for no focus", async () => {
+test("the next question carries the conversation, and Send does what Enter does and gives the field the focus", async () => {
   const app = await launch();
   await converse(app, "One", "First");
   await app.type("Message", "Two");
@@ -74,8 +74,14 @@ test("the next question carries the conversation, and Send does what Enter does 
     { role: "assistant", content: "First" },
     { role: "user", content: "Two" },
   ]);
-  // The field keeps the focus by itself: a click on a Button takes it from nothing.
-  expect(ops.filter(({ op }) => op === "focus")).toEqual([]);
+  const id = app.labelled("Message");
+  expect(ops).toContainEqual({ op: "focus", id, focused: true });
+  // Why: Send was reached with Tab, say, and it is the button that now stops the reply and
+  // that has nothing to send, so no focus, once the reply is there.
+  const stop = app.labelled("Stop");
+  await app.press("Stop");
+  expect(app.labelled("Send")).toBe(stop);
+  expect(app.page().kinds.get(stop)?.view?.focusable).toBe(false);
 });
 
 test("nothing is sent for blank text or while a reply arrives", async () => {

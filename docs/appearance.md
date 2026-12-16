@@ -120,9 +120,9 @@ disclosure header or toolbar item leaves the keyboard focus where it is, as on t
 Show button beside a password field needs no call to `focus()`: the caret is still in the field.
 The full list is in [refs-and-layout.md](refs-and-layout.md#what-a-click-focuses).
 
-Move the focus from code when what had it goes away. The chat does so after Retry and Stop: each
-of these buttons disappears when it is pressed, and a person who reached it with Tab would
-otherwise have no focus at all.
+Move the focus from code when the button that was pressed goes away or becomes disabled. A person
+who reached it with Tab would otherwise have no focus at all. The chat gives it to the message
+field after Send, Stop and Retry: Retry disappears, and Send has nothing more to send.
 
 ## Rows of a list
 

@@ -91,9 +91,13 @@ export function App(): ReactNode {
       apiKey: state.apiKey,
     });
 
+  // A click on Send, Stop or Retry leaves the focus in the field by itself. One reached with
+  // Tab would lose it: Send and Stop are one button, which ends up disabled, and Retry goes
+  // away. So each of them gives the focus back to the field.
   const send = () => {
     const text = draft.trim();
     if (text === "" || reply) return;
+    composer.current?.focus();
     const question: Message = {
       id: crypto.randomUUID(),
       role: "user",
@@ -109,7 +113,6 @@ export function App(): ReactNode {
   };
 
   const retry = () => {
-    // Retry goes away, and with it a focus that Tab gave it.
     composer.current?.focus();
     const id = crypto.randomUUID();
     dispatch({ type: "retry", chat: selected, reply: id });
@@ -117,7 +120,6 @@ export function App(): ReactNode {
   };
 
   const stop = () => {
-    // Stop goes away as Retry does.
     composer.current?.focus();
     if (!reply) return;
     replies.stop(selected);

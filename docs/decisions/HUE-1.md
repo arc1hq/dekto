@@ -178,8 +178,9 @@ needs.
   as the chat and the gallery do ([appearance.md](../appearance.md#a-button-that-floats-over-text)).
 - The chat example has no theme file and reads no appearance (hue-9). What it has left of its own
   are two pairs, for its sidebar and its notice, which macOS names no colour for.
-- A click keeps the focus, but a button that goes away when it is pressed still takes a focus that
-  Tab gave it with it. An app moves the focus itself there, as the chat does after Retry and Stop.
+- A click keeps the focus, but a button that goes away or becomes disabled when it is pressed loses
+  a focus that Tab gave it. An app moves the focus itself there, as the chat does after Send, Stop
+  and Retry.
 - `Button` reads no appearance and is 24 pt high, 3.6 pt less than before.
 - Which button a key really presses has to be checked on a screen: no test presses one.
 
