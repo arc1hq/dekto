@@ -120,9 +120,13 @@ pub(super) fn install(context: &Context, installing: Installing<'_>) -> rquickjs
         define_own(&session, "environmentRoots", MAX_ENVIRONMENT_ROOTS)?;
         let control: Object =
             bootstrap.call((startup, session, output, now, microtask, timers, updates))?;
-        let web = web_globals(&ctx, state, &options.http, random_source(&options))?;
-        #[cfg(test)]
-        expose_sockets(&ctx, state, &options.sockets, &web.http_keys)?;
+        let web = web_globals(
+            &ctx,
+            state,
+            &options.http,
+            &options.sockets,
+            random_source(&options),
+        )?;
         evaluate_bundle(&ctx, options.source, options.name, sink.as_ref(), state);
         Ok(Control {
             object: Persistent::save(&ctx, control),
@@ -179,13 +183,14 @@ pub(crate) struct WebKeys {
 
 /// Evaluates `web.js` with the native web helpers, fetch's request primitive and `body.js`,
 /// after `host.js` (its timers and `performance.now`) and before the bundle. The helpers,
-/// `send` and `cancel` stay in the prelude's closure: they are never on `globalThis` or
-/// `__dekto`. The globals that load on first use follow it; `random` is where `crypto` gets
-/// its bytes.
+/// `send`, `cancel` and the socket functions stay in the prelude's closure: they are never on
+/// `globalThis` or `__dekto`. The globals that load on first use follow it; `random` is where
+/// `crypto` gets its bytes.
 pub(crate) fn web_globals(
     ctx: &Ctx<'_>,
     state: &Rc<Session>,
     http: &crate::NativeHttp,
+    sockets: &crate::NativeSockets,
     random: crate::web::random::Source,
 ) -> rquickjs::Result<WebKeys> {
     let helpers = crate::web::install(ctx)?;
@@ -194,8 +199,11 @@ pub(crate) fn web_globals(
     expose_http(ctx, http, &request)?;
     let bodies = crate::web::load::evaluate(ctx, "dekto:body", include_str!("web/body.js"))?;
     let prelude = crate::web::load::evaluate(ctx, "dekto:web", include_str!("web.js"))?;
-    let connect = prelude.call((helpers.object, request.send, request.cancel, bodies))?;
-    crate::web::load::install(ctx, connect, random)?;
+    let web = prelude.call((helpers.object, request.send, request.cancel, bodies))?;
+    let functions = socket_functions(ctx, state, sockets, &request.keys)?;
+    #[cfg(test)]
+    expose_sockets(ctx, sockets, &functions)?;
+    crate::web::load::install(ctx, web, random, functions)?;
     Ok(WebKeys {
         keys: helpers.keys,
         http_keys: request.keys,
@@ -224,27 +232,36 @@ fn expose_http<'js>(
     )
 }
 
-/// Test builds only, when `sockets` asks for it: the socket functions are the global
-/// `__dektoSocketTest`, `{open, send, close, buffered}`.
-#[cfg(test)]
-fn expose_sockets(
-    ctx: &Ctx<'_>,
+/// The native functions `socket.js` is given: `{open, send, close, buffered}`.
+fn socket_functions<'js>(
+    ctx: &Ctx<'js>,
     state: &Rc<Session>,
     sockets: &crate::NativeSockets,
     keys: &Rc<crate::session::http_calls::HttpKeys>,
+) -> rquickjs::Result<Object<'js>> {
+    let functions = crate::session::socket_calls::functions(ctx, state, sockets, keys)?;
+    let object = Object::new(ctx.clone())?;
+    define_own(&object, "open", functions.open)?;
+    define_own(&object, "send", functions.send)?;
+    define_own(&object, "close", functions.close)?;
+    define_own(&object, "buffered", functions.buffered)?;
+    Ok(object)
+}
+
+/// Test builds only, when `sockets` asks for it: the socket functions are the global
+/// `__dektoSocketTest`, for the tests of what native refuses that the prelude never sends.
+#[cfg(test)]
+fn expose_sockets<'js>(
+    ctx: &Ctx<'js>,
+    sockets: &crate::NativeSockets,
+    functions: &Object<'js>,
 ) -> rquickjs::Result<()> {
     if !sockets.exposed {
         return Ok(());
     }
-    let functions = crate::session::socket_calls::functions(ctx, state, sockets, keys)?;
-    let primitive = Object::new(ctx.clone())?;
-    define_own(&primitive, "open", functions.open)?;
-    define_own(&primitive, "send", functions.send)?;
-    define_own(&primitive, "close", functions.close)?;
-    define_own(&primitive, "buffered", functions.buffered)?;
     ctx.globals().prop(
         "__dektoSocketTest",
-        rquickjs::object::Property::from(primitive).configurable(),
+        rquickjs::object::Property::from(functions.clone()).configurable(),
     )
 }
 

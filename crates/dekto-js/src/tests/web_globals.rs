@@ -283,7 +283,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
                 if (['parseUrl', 'setUrl', 'formParse', 'formSerialize', 'utf8Encode',
                     'utf8Decode', 'web', 'streams', 'transforms', 'isHost', 'tellBy', 'randomBytes', 'builtins', 'internals', 'microtask',
                     'PromiseType', 'requests', 'writes', 'aborter', 'finished', 'loaders', 'blobs', 'storageOf',
-                    'newUuid', 'encodeForm', 'cloneBlob'].includes(name))
+                    'newUuid', 'encodeForm', 'cloneBlob', 'native', 'sockets', 'trust', 'headerList', 'anyBlob',
+                    'buffered'].includes(name))
                     found.push(`${path}.${name}`);
                 const property = Object.getOwnPropertyDescriptor(value, key);
                 if ('value' in property) visit(property.value, `${path}.${name}`, depth + 1);
@@ -313,7 +314,8 @@ fn a_bundle_cannot_reach_the_web_helpers_through_any_object() -> TestResult {
             encoding: new TextEncoderStream(), decoding: new TextDecoderStream(),
             counting: new CountQueuingStrategy({ highWaterMark: 1 }), crypto,
             copy: structuredClone({ error: new Error('x'), map: new Map([[1, new Date(0)]]) }),
-            blob: new Blob(['x']), file: new File(['x'], 'n'), form, fields: form.entries(), sent: new Response(form) };
+            blob: new Blob(['x']), file: new File(['x'], 'n'), form, fields: form.entries(), sent: new Response(form),
+            socket: new WebSocket('wss://a.test/'), message: new MessageEvent('m'), close: new CloseEvent('c') };
         visit(samples, 'samples', 0);
         log(found);
         ",

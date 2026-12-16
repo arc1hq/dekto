@@ -12,17 +12,19 @@ use super::random;
 use crate::properties::define_own;
 use rquickjs::{Ctx, Function, Object, context::EvalOptions};
 
-/// Defines the globals that load on first use, and gives `connect`, which `web.js` returned,
+/// Defines the globals that load on first use. `web` is what `web.js` returned, which is given
 /// the way to what a body needs of them. Call it before any bundle code runs. `source` gives
-/// `crypto` and the boundaries of forms their random bytes.
+/// `crypto` and the boundaries of forms their random bytes, and `sockets` holds the native
+/// functions of `WebSocket`.
 ///
 /// The loaders are closure arguments of `load.js`, so no bundle can name them, and they
 /// take no input. A load that fails, for example out of heap or stack, throws the engine's
 /// own error out of the bundle's read and leaves every global as it was.
 pub(crate) fn install<'js>(
     ctx: &Ctx<'js>,
-    connect: Function<'js>,
+    web: Object<'js>,
     source: random::Source,
+    sockets: Object<'js>,
 ) -> rquickjs::Result<()> {
     let loaders = Object::new(ctx.clone())?;
     for (key, name, source) in [
@@ -41,11 +43,17 @@ pub(crate) fn install<'js>(
         ("clone", "dekto:clone", include_str!("clone.js")),
         ("blob", "dekto:blob", include_str!("blob.js")),
         ("multipart", "dekto:multipart", include_str!("multipart.js")),
+        ("socket", "dekto:socket", include_str!("socket.js")),
     ] {
         define_own(&loaders, key, loader(ctx, name, source)?)?;
     }
     let random_bytes = random::function(ctx, source)?;
-    evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((loaders, connect, random_bytes))
+    evaluate(ctx, "dekto:load", include_str!("load.js"))?.call((
+        loaders,
+        web,
+        random_bytes,
+        sockets,
+    ))
 }
 
 /// A JS function that compiles `source`, named `name` in stack traces, and returns the

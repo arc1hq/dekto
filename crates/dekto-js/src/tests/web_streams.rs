@@ -243,7 +243,7 @@ pub(super) fn heap_after(source: &str) -> i64 {
 
 #[test]
 fn a_session_that_uses_no_stream_pays_only_for_the_accessors() {
-    // Deleting the eighteen accessors lets go of them. The loader stays: a response's body
+    // Deleting the twenty-one accessors lets go of them. The loader stays: a response's body
     // may still need the files.
     let without = heap_after(
         "for (const name of ['ReadableStream', 'ReadableStreamDefaultReader',
@@ -251,15 +251,17 @@ fn a_session_that_uses_no_stream_pays_only_for_the_accessors() {
             'WritableStreamDefaultController', 'TransformStream',
             'TransformStreamDefaultController', 'TextEncoderStream', 'TextDecoderStream',
             'CountQueuingStrategy', 'ByteLengthQueuingStrategy', 'crypto', 'Crypto',
-            'structuredClone', 'Blob', 'File', 'FormData'])
+            'structuredClone', 'Blob', 'File', 'FormData', 'WebSocket', 'MessageEvent',
+            'CloseEvent'])
             delete globalThis[name];",
     );
     let unused = heap_after("");
     let readable = heap_after("ReadableStream;");
     let all = heap_after("TransformStream;");
-    // About 520 bytes for each accessor.
+    // About 520 bytes for each accessor, and 1,500 for the native functions of a socket, which
+    // nothing but its accessors holds.
     assert!(
-        (1..12_500).contains(&(unused - without)),
+        (1..14_500).contains(&(unused - without)),
         "{without} -> {unused}"
     );
     assert!(readable - unused > 20_000, "{unused} -> {readable}");

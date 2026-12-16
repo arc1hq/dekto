@@ -34,7 +34,8 @@ export async function useEditor(): Promise<string> {
   const text = await Files.readText(file.handle);
   const folder = await Files.list(file.handle);
   const entry = folder.entries[0];
-  if (entry) await Files.readBytes(entry.handle);
+  // The bytes fit a Blob as they are: they are never over a SharedArrayBuffer.
+  if (entry) new File([await Files.readBytes(entry.handle)], entry.name);
   const saved = await Dialogs.save({ defaultName: "Untitled.txt" });
   if (saved) await Files.writeText(saved.handle, text);
   if (target !== null) await Files.writeBytes(target, new Uint8Array(0));

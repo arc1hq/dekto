@@ -1,7 +1,7 @@
 (web, send, cancel, bodies) => {
   // The web globals. `web` holds the native helpers (web.rs), `send` and `cancel` are
   // fetch's request primitive (session/http_calls.rs), and `bodies` is body.js; they all
-  // stay in this closure. It returns how body.js gets at the streams that load later.
+  // stay in this closure. It returns what load.js needs for the files that load later.
   // Everything this file calls later is captured here, before the bundle runs, so a
   // bundle that patches a prototype or replaces a global cannot change how these work.
   const { parseUrl, setUrl, formParse, formSerialize, utf8Encode, utf8Decode } =
@@ -1995,5 +1995,5 @@
     writable: true,
     configurable: true,
   });
-  return body.connect;
+  return { __proto__: null, connect: body.connect, trust, headerList };
 };

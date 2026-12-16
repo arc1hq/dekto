@@ -56,7 +56,7 @@ export const Files = {
     return host()({ op: "read", handle, text: true });
   },
   /** The whole file's bytes. */
-  async readBytes(handle: FileHandle): Promise<Uint8Array> {
+  async readBytes(handle: FileHandle): Promise<Uint8Array<ArrayBuffer>> {
     return host()({ op: "read", handle, text: false });
   },
   /**

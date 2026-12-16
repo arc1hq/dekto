@@ -545,6 +545,10 @@ mod reports;
 
 mod sessions;
 
+// With an update, as `apply` has.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod socket;
+
 pub(crate) mod stage;
 
 mod stall;

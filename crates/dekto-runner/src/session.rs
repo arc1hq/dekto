@@ -4,7 +4,7 @@ use crate::{
     Outcome,
     files::{AppFiles, SessionFiles},
     modules::Running,
-    net::{AppNet, SessionHttp},
+    net::{AppNet, SessionNet},
     notice::HeldNotice,
     notifications::AppNotifications,
     observer::{JoinError, Observation, Observer, Report, SessionNumber, Stop},
@@ -102,7 +102,7 @@ pub(crate) struct Session {
     refresh: bool,
     /// Closed in the turn that ends or replaces the session, whether or not its JS thread
     /// ever ends.
-    http: SessionHttp,
+    net: SessionNet,
     /// The session's file handles, one table per session: its window admits drops and
     /// panel choices to it, and native empties it when the session ends.
     pub(crate) files: dekto_core::files::SharedGrants,
@@ -142,7 +142,7 @@ impl Session {
             modules: settings.modules.native(),
             storage: settings.storage.handle(),
             refresh: settings.refreshes.is_on(),
-            http: settings.net.session(),
+            net: settings.net.session(),
             files: files.clone(),
             file_calls: settings.files.session(files, settings.reveal_picked_paths),
             retained: None,
@@ -190,8 +190,8 @@ impl Session {
             limits: self.limits.clone(),
             updates,
             modules: self.modules.clone(),
-            http: self.http.native(),
-            sockets: dekto_js::NativeSockets::default(),
+            http: self.net.http(),
+            sockets: self.net.sockets(),
             files: self.file_calls.native(),
             storage: self.storage.clone(),
             refresh: self.refresh,
@@ -431,7 +431,7 @@ impl Session {
                 live.runtime.shutdown();
                 // Here, not when the JS thread ends, which it may never do; after the
                 // shutdown, which closed its lane, so no reply the close drops reaches JS.
-                self.http.close();
+                self.net.close();
                 self.file_calls.close();
                 Some(Retired {
                     runtime: live.runtime,
@@ -471,7 +471,7 @@ impl Session {
                 // Before the join, which a JS thread that never ends would hold up; after
                 // the shutdown, which closed its lane, so no reply the close drops reaches
                 // JS.
-                self.http.close();
+                self.net.close();
                 self.file_calls.close();
                 if let Err(error) = runtime.join() {
                     outputs.failed.store(true, Ordering::Release);

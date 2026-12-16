@@ -1,13 +1,24 @@
-(loaders, connect, randomBytes) => {
+(loaders, web, randomBytes, sockets) => {
   // Globals whose file loads when a bundle first reads one of them. `loaders` are native's, of
-  // one file each (load.rs), which compile it and return its function; `connect` is body.js's
-  // and takes the way to what a body needs of the streams, blobs and forms; `randomBytes` is
-  // the native helper of random.js (random.rs). They all stay in this closure. A file loads
+  // one file each (load.rs), which compile it and return its function; `web` is what web.js
+  // returns: body.js's `connect`, which takes the way to what a body needs of the streams,
+  // blobs and forms, and what socket.js shares with it; `randomBytes` is the native helper of
+  // random.js (random.rs), and `sockets` are the native functions of socket.js
+  // (session/socket_calls.rs). They all stay in this closure. A file loads
   // after the bundle has run, so it may use nothing but syntax and these built-ins, captured
   // here before the bundle runs: a bundle that patches a prototype or replaces a global cannot
   // change how it works.
-  const { streams, transforms, bodies, random, clone, blob, multipart } =
-    loaders;
+  const {
+    streams,
+    transforms,
+    bodies,
+    random,
+    clone,
+    blob,
+    multipart,
+    socket,
+  } = loaders;
+  const { connect, trust, headerList } = web;
   const define = Object.defineProperty,
     attempt = Reflect.defineProperty,
     descriptor = Object.getOwnPropertyDescriptor,
@@ -40,6 +51,8 @@
     setPrototype: Object.setPrototypeOf,
     apply: Reflect.apply,
     microtask: queueMicrotask,
+    later: setTimeout,
+    freeze: Object.freeze,
     PromiseType: Promise,
     TypeErrorType: TypeError,
     RangeErrorType: RangeError,
@@ -63,8 +76,17 @@
     abortedOf: getter(AbortSignal, "aborted"),
     reasonOf: getter(AbortSignal, "reason"),
     anySignal: AbortSignal.any,
+    EventType: Event,
+    EventTargetType: EventTarget,
     addListener: EventTarget.prototype.addEventListener,
     removeListener: EventTarget.prototype.removeEventListener,
+    dispatchEvent: EventTarget.prototype.dispatchEvent,
+    URLType: URL,
+    parseUrl: URL.parse,
+    hrefOf: getter(URL, "href"),
+    protocolOf: getter(URL, "protocol"),
+    originOf: getter(URL, "origin"),
+    HeadersType: Headers,
     TextEncoderType: TextEncoder,
     encode: TextEncoder.prototype.encode,
     TextDecoderType: TextDecoder,
@@ -310,5 +332,16 @@
         blobsLoaded ? blobs().internals.cloneOf(value) : undefined,
     })),
     ["structuredClone"],
+  );
+  lazily(
+    once(socket, () => ({
+      __proto__: null,
+      native: sockets,
+      trust,
+      headerList,
+      anyBlob: () => blobsLoaded,
+      blobs: () => blobs().internals,
+    })),
+    ["WebSocket", "MessageEvent", "CloseEvent"],
   );
 };

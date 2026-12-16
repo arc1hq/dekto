@@ -60,6 +60,36 @@ pub const CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// Header names of the handshake itself (RFC 6455 §11.3), registered or yet to be.
 const HANDSHAKE_PREFIX: &str = "sec-websocket-";
 
+/// What an app reads about a failure of a socket: [`HttpError`]'s own text speaks of requests
+/// and responses. It names no URL, header or message.
+#[must_use]
+pub const fn failure_text(error: HttpError) -> &'static str {
+    match error {
+        HttpError::Timeout => "the server did not answer in time",
+        // The same code for both, and a socket can fail with it at any time.
+        HttpError::Connect | HttpError::Broken => {
+            "could not connect to the server, or the connection broke"
+        }
+        HttpError::Tls => "the TLS handshake failed",
+        HttpError::Certificate => "the server's certificate did not verify",
+        // No redirect is followed, so one is an answer like any other that does not agree.
+        HttpError::Protocol | HttpError::Redirect => {
+            "the server did not agree to the WebSocket, or broke its protocol"
+        }
+        HttpError::TooLarge => {
+            "a message, what waits to be sent, the URL or the headers are too large"
+        }
+        HttpError::Denied => "the URL is not allowed",
+        HttpError::Busy => "too many WebSockets are open",
+        HttpError::Stopped => "it was closed before it was open",
+        HttpError::Reentrant => "a WebSocket cannot be opened during a native decode",
+        HttpError::TokenExhausted => "WebSocket identities are exhausted",
+        HttpError::Unavailable => "networking is unavailable",
+        HttpError::InvalidArgument => "an argument is invalid",
+        HttpError::Crashed => "the WebSocket client failed",
+    }
+}
+
 /// The subprotocols a socket offers, in the app's order of preference: at most
 /// [`MAX_PROTOCOLS`] names of [`MAX_PROTOCOL_BYTES`] together, each an RFC 9110 token and
 /// none twice, whatever its letter case. It may be empty.

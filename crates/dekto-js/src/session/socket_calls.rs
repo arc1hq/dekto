@@ -25,12 +25,12 @@ use dekto_core::http::{HttpError, HttpUrl, MAX_URL_BYTES};
 use dekto_core::socket::{
     CloseCode, CloseReason, MAX_CLOSE_REASON_BYTES, MAX_MESSAGE_BYTES, MAX_PROTOCOL_BYTES,
     MAX_PROTOCOLS, MAX_SOCKETS, MessageData, SocketClose, SocketEnd, SocketMessage, SocketRequest,
-    Subprotocols,
+    Subprotocols, failure_text,
 };
 use rquickjs::{Ctx, Function, IntoJs, Persistent, Value};
 
 use super::Session;
-use super::http_calls::{HttpKeys, bare_object, element, headers, list, string, throw_http};
+use super::http_calls::{HttpKeys, bare_object, coded_error, element, headers, list, string};
 use crate::properties::define_own;
 use crate::socket::{
     SocketArrival, SocketBusy, SocketEvent, SocketEvents, SocketHandle, SocketHost, SocketLane,
@@ -41,19 +41,16 @@ use crate::web::bytes::{BytesError, copy_bytes};
 /// The socket functions for the prelude. Their closures hold the keys weakly, as fetch's do:
 /// the caller keeps those alive for the session. A call with fewer arguments than listed
 /// throws the engine's own `TypeError`, which has no `code`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no global takes them yet; `WebSocket` will")
-)]
 pub(crate) struct SocketFunctions<'js> {
     /// `open(url, protocols, headers, deliver) -> token`, or throws: `busy` at [`MAX_SOCKETS`]
     /// or when the client can have no more, and what `fetch`'s `send` throws for the same
     /// reasons. `protocols` is an array of names, `headers` one that alternates names and
-    /// values.
+    /// values. A fault of the arguments is reported whether or not a socket could be had.
     pub(crate) open: Function<'js>,
-    /// `send(token, data) -> boolean`: `data` is a well-formed string, an `ArrayBuffer` or a
-    /// `Uint8Array`. It throws `too_large` over [`MAX_MESSAGE_BYTES`], and `invalid_argument`
-    /// for anything else. False, with nothing sent, when the session has no such socket.
+    /// `send(token, data) -> number`: the bytes of `data`, a well-formed string, an
+    /// `ArrayBuffer` or a `Uint8Array`. It throws `too_large` over [`MAX_MESSAGE_BYTES`], and
+    /// `invalid_argument` for anything else, whatever the token. Nothing is sent when the
+    /// session has no such socket; the prelude, which knows that, counts the bytes.
     pub(crate) send: Function<'js>,
     /// `close(token, code, reason) -> boolean`: `code` is a number an app may close with, or
     /// `null`, and then `reason` is `""`. It throws `invalid_argument`, or `too_large` for a
@@ -66,10 +63,6 @@ pub(crate) struct SocketFunctions<'js> {
 }
 
 /// Builds the socket functions of `state`'s session, opening sockets through `sockets`' host.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no global takes them yet; `WebSocket` will")
-)]
 pub(crate) fn functions<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<Session>,
@@ -235,19 +228,21 @@ impl Session {
         host: Option<&Arc<dyn SocketHost>>,
         keys: &HttpKeys,
     ) -> rquickjs::Result<f64> {
-        let admitted = self.http_admission().and_then(|()| {
-            let host = host.ok_or(HttpError::Unavailable)?;
+        self.http_admission()
+            .map_err(|error| throw_socket(ctx, error))?;
+        // First, because the constructor throws for these and for nothing that follows.
+        let (request, deliver) = self.decoding(ctx, throw_socket, || decode(parts, keys))?;
+        let admitted = host.ok_or(HttpError::Unavailable).and_then(|host| {
             if self.sockets.entries.borrow().len() >= MAX_SOCKETS {
                 return Err(HttpError::Busy);
             }
             let token = self.sockets.next.get().ok_or(HttpError::TokenExhausted)?;
             Ok((host, token))
         });
-        let (host, token) = admitted.map_err(|error| throw_http(ctx, error))?;
-        let (request, deliver) = self.decoding(ctx, || decode(parts, keys))?;
+        let (host, token) = admitted.map_err(|error| throw_socket(ctx, error))?;
         // The handle's shutdown closes the lane from another thread before JS stops.
         if !self.sockets.lane.admit(token) {
-            return Err(throw_http(ctx, HttpError::Stopped));
+            return Err(throw_socket(ctx, HttpError::Stopped));
         }
         self.sockets.next.set(token.next());
         // The host runs no JS, and no borrow is held while it decides.
@@ -257,7 +252,7 @@ impl Session {
             Err(SocketBusy(events)) => {
                 events.disarm();
                 drop(self.sockets.lane.forget(token));
-                return Err(throw_http(ctx, HttpError::Busy));
+                return Err(throw_socket(ctx, HttpError::Busy));
             }
         };
         let deliver = Persistent::save(ctx, deliver);
@@ -276,18 +271,17 @@ impl Session {
         token: &Value<'_>,
         data: Value<'_>,
         keys: &HttpKeys,
-    ) -> rquickjs::Result<bool> {
-        let Some(handle) = self.sockets.handle(token) else {
-            return Ok(false);
-        };
+    ) -> rquickjs::Result<f64> {
         // Reading it runs no bundle code, so the session goes on taking calls meanwhile.
-        match message(data, keys) {
-            Ok(message) => {
-                handle.send(message);
-                Ok(true)
-            }
-            Err(error) => Err(throw_http(ctx, self.recoverable(ctx, error)?)),
+        let message = match message(data, keys) {
+            Ok(message) => message,
+            Err(error) => return Err(throw_socket(ctx, self.recoverable(ctx, error)?)),
+        };
+        let bytes = byte_count(message.data().as_bytes().len());
+        if let Some(handle) = self.sockets.handle(token) {
+            handle.send(message);
         }
+        Ok(bytes)
     }
 
     fn socket_close(
@@ -300,7 +294,7 @@ impl Session {
     ) -> rquickjs::Result<bool> {
         let close = match close(code, reason, keys) {
             Ok(close) => close,
-            Err(error) => return Err(throw_http(ctx, self.recoverable(ctx, error)?)),
+            Err(error) => return Err(throw_socket(ctx, self.recoverable(ctx, error)?)),
         };
         let Some((token, handle)) = token_of(token).zip(self.sockets.handle(token)) else {
             return Ok(false);
@@ -345,6 +339,14 @@ impl Session {
             }
         };
         deliver.restore(ctx)?.call((kind, value))
+    }
+}
+
+/// Throws `error` as `fetch`'s functions do, in words that fit a socket.
+fn throw_socket(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {
+    match coded_error(ctx, error, failure_text(error).to_owned()) {
+        Ok(value) => ctx.throw(value),
+        Err(error) => error,
     }
 }
 
@@ -439,7 +441,7 @@ fn message_value<'js>(ctx: &Ctx<'js>, message: &SocketMessage) -> rquickjs::Resu
 
 /// How a socket ended, `{code, reason, clean, error, message, buffered}` as own data properties
 /// of an object without a prototype. The first three are the `close` event's. `error` is `null`
-/// for a clean end, else [`HttpError::code`], and `message` the same in words, never with a URL.
+/// for a clean end, else [`HttpError::code`], and `message` is its [`failure_text`].
 /// `buffered` is the last word on `bufferedAmount`, which the token no longer gives.
 fn closed_value<'js>(
     ctx: &Ctx<'js>,
@@ -456,7 +458,7 @@ fn closed_value<'js>(
     define_own(&object, "clean", failure.is_none())?;
     let error = failure.map(|error| error.code());
     define_own(&object, "error", or_null(ctx, error)?)?;
-    let message = failure.map(ToString::to_string);
+    let message = failure.map(|error| failure_text(*error));
     define_own(&object, "message", or_null(ctx, message)?)?;
     define_own(&object, "buffered", byte_count(buffered))?;
     Ok(object.into_value())

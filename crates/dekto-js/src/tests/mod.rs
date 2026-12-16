@@ -483,6 +483,7 @@ mod web_fetch;
 mod web_form;
 mod web_globals;
 mod web_random;
+mod web_socket;
 mod web_streams;
 mod web_text;
 mod web_transforms;

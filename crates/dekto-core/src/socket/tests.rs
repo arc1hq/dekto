@@ -211,3 +211,45 @@ fn debug_shows_no_content() {
         assert!(!shown.contains("secret"), "{shown}");
     }
 }
+
+/// Every failure has words of its own kind, none of them about a request.
+#[test]
+fn a_failure_is_told_in_the_words_of_a_socket() {
+    let failures = [
+        HttpError::Timeout,
+        HttpError::Connect,
+        HttpError::Broken,
+        HttpError::Tls,
+        HttpError::Certificate,
+        HttpError::Protocol,
+        HttpError::Redirect,
+        HttpError::TooLarge,
+        HttpError::Denied,
+        HttpError::Busy,
+        HttpError::Stopped,
+        HttpError::Reentrant,
+        HttpError::TokenExhausted,
+        HttpError::Unavailable,
+        HttpError::InvalidArgument,
+        HttpError::Crashed,
+    ];
+    for (index, failure) in failures.into_iter().enumerate() {
+        let text = failure_text(failure);
+        for word in ["request", "response", "fetch", "redirect", "body"] {
+            assert!(!text.contains(word), "{failure:?}: {text}");
+        }
+        for other in &failures[..index] {
+            // Only what has one code for an app, or cannot happen to a socket, shares words.
+            let shared = matches!(
+                (other, failure),
+                (HttpError::Connect, HttpError::Broken)
+                    | (HttpError::Protocol, HttpError::Redirect)
+            );
+            assert_eq!(
+                failure_text(*other) == text,
+                shared,
+                "{other:?} {failure:?}"
+            );
+        }
+    }
+}

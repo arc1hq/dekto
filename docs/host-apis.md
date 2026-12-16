@@ -1820,7 +1820,7 @@ async function upload(): Promise<void> {
   const form = new FormData();
   form.append("purpose", "assistants");
   const type = "application/pdf";
-  form.append("file", new File([new Uint8Array(bytes)], picked.name, { type }));
+  form.append("file", new File([bytes], picked.name, { type }));
   const response = await fetch("https://api.example.com/v1/files", {
     method: "POST",
     body: form,
@@ -1850,10 +1850,6 @@ async function upload(): Promise<void> {
   blob.bytes())` writes one to disk. `Image` does not show one, and there is no
   `URL.createObjectURL` and no `FileReader`: use `blob.text()`, `blob.bytes()`,
   `blob.arrayBuffer()` or `blob.stream()`.
-
-The `new Uint8Array(bytes)` is for TypeScript 5.9, whose `File` takes no array that could be over
-a `SharedArrayBuffer`, and the type of `readBytes` does not say that it never is. In JavaScript
-`[bytes]` is enough.
 
 ### Where requests may go
 

@@ -20,6 +20,7 @@ use dekto_core::http::{HttpError, HttpRequest, MAX_REQUEST_HEADERS, MAX_URL_BYTE
 use dekto_core::socket::{
     MAX_CLOSE_REASON_BYTES, MAX_MESSAGE_BYTES, MAX_PROTOCOL_BYTES, MAX_PROTOCOLS, MAX_SOCKETS,
     MAX_UNTAKEN_MESSAGES, MessageData, SocketClose, SocketEnd, SocketMessage, SocketRequest,
+    failure_text,
 };
 
 /// The functions; `say(name)`, a `deliver` that logs; `connect(name)`, which opens a socket
@@ -104,13 +105,13 @@ const GOING_AWAY: &[Option<(u16, String)>] = &[Some((1001, String::new()))];
 
 #[test]
 fn the_functions_are_neither_on_dekto_nor_global_unless_a_test_exposes_them() {
-    let source = "console.log(typeof __dektoSocketTest, typeof WebSocket,
+    let source = "console.log(typeof __dektoSocketTest,
         Reflect.ownKeys(__dekto).filter(key => /socket/i.test(String(key))).length);";
     let mut running = Running::start(Options {
         sockets: NativeSockets::new(Arc::new(ByHand::default())),
         ..options(source)
     });
-    assert_eq!(running.settled(), ["undefined undefined 0"]);
+    assert_eq!(running.settled(), ["undefined 0"]);
     running.stop();
 }
 
@@ -151,7 +152,7 @@ fn what_happens_to_a_socket_reaches_deliver_in_order_and_wakes_parked_js() {
         running.settled(),
         [format!(
             r#"b closed {{"code":1006,"reason":"","clean":false,"error":"timeout","message":"{}","buffered":7}}"#,
-            HttpError::Timeout
+            failure_text(HttpError::Timeout)
         )]
     );
     assert_eq!(told.closes(), []);
@@ -312,7 +313,7 @@ fn a_message_is_copied_as_it_is_when_it_is_sent() {
          attempt(() => send(token, new ArrayBuffer(0)));
          bytes.fill(9);",
     );
-    assert_eq!(running.settled(), ["true"; 6]);
+    assert_eq!(running.settled(), ["3", "6", "0", "4", "2", "0"]);
     assert_eq!(
         host.only().told.sent(),
         [
@@ -346,7 +347,8 @@ fn send_refuses_what_is_no_message_and_one_over_the_limit() {
     ));
     let mut expected = vec!["threw invalid_argument"; 9];
     expected.extend(["threw too_large"; 4]);
-    expected.extend(["true"; 2]);
+    let whole = MAX_MESSAGE_BYTES.to_string();
+    expected.extend([whole.as_str(), "10"]);
     assert_eq!(running.settled(), expected);
     let sent = host.only().told.sent();
     assert_eq!(sent.len(), 2);
@@ -364,8 +366,8 @@ fn only_a_token_of_a_socket_the_session_has_names_one() {
              console.log(send(token, 'x'), close(token, 1000, ''), buffered(token));
          console.log(send(1, 'x'), buffered(1), close(1, 1000, ''));",
     );
-    let mut expected = vec!["false false null"; 14];
-    expected.push("true 0 true");
+    let mut expected = vec!["1 false null"; 14];
+    expected.push("1 0 true");
     assert_eq!(running.settled(), expected);
     let Opened { told, .. } = host.only();
     assert_eq!(told.sent().len(), 1);
@@ -481,8 +483,11 @@ fn without_a_client_or_with_one_that_is_busy_nothing_opens() {
         "attempt(() => connect('a')); attempt(() => open(7, 7, 7, 7));",
         None,
     ));
-    // Nothing was decoded.
-    assert_eq!(running.settled(), ["threw unavailable"; 2]);
+    // The arguments are judged first, so the constructor can throw for them.
+    assert_eq!(
+        running.settled(),
+        ["threw unavailable", "threw invalid_argument"]
+    );
     running.stop();
 
     let host = Arc::new(ByHand::default());
@@ -570,7 +575,7 @@ fn after_close_only_the_end_comes_whatever_waits_or_is_on_its_way() {
     // Until its end it is a socket like another, whose client takes nothing more.
     told.buffered.store(4, Ordering::SeqCst);
     running.press();
-    assert_eq!(running.settled(), ["true 4 true"]);
+    assert_eq!(running.settled(), ["4 4 true"]);
     events.closed(closed(1000, "done"));
     assert_eq!(
         running.settled(),
@@ -579,7 +584,7 @@ fn after_close_only_the_end_comes_whatever_waits_or_is_on_its_way() {
         ]
     );
     running.press();
-    assert_eq!(running.settled(), ["false null false"]);
+    assert_eq!(running.settled(), ["1 null false"]);
     assert_eq!(
         told.closes(),
         [Some((1000, "done".into())), Some((4000, String::new()))]
@@ -874,7 +879,7 @@ fn a_stopped_session_has_no_sockets_and_opens_none() {
     assert_eq!(leases.returned(), 1);
     drop(release);
     let (lines, _) = stopped(running);
-    assert_eq!(lines, ["threw stopped", "false", "false", "null"]);
+    assert_eq!(lines, ["threw stopped", "1", "false", "null"]);
     assert_eq!(told.sent(), []);
     assert_eq!(told.closes(), []);
 }
@@ -884,7 +889,7 @@ fn a_stopped_session_has_no_sockets_and_opens_none() {
 fn a_client_that_breaks_the_order_or_loses_the_events_ends_the_socket_and_is_told() {
     let crashed = format!(
         r#"closed {{"code":1006,"reason":"","clean":false,"error":"crashed","message":"{}","buffered":0}}"#,
-        HttpError::Crashed
+        failure_text(HttpError::Crashed)
     );
     let (mut running, host) = start("connect('a'); connect('b');");
     let mut opened = host.opened();

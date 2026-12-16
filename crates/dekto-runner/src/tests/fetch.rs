@@ -184,8 +184,8 @@ impl MidBody {
     }
 }
 
-/// The process's HTTP client, which the test can stop itself.
-fn net(stage: &Stage) -> Rc<AppNet> {
+/// The process's network client, which the test can stop itself.
+pub(super) fn net(stage: &Stage) -> Rc<AppNet> {
     stage.sessions.borrow().settings.net.clone()
 }
 

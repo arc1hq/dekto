@@ -82,13 +82,20 @@ impl HttpKeys {
     }
 }
 
-/// The error JS receives for `error`: an `Error` whose `message` (the error's text, never
-/// a URL, a header or a body) and `code` ([`HttpError::code`]) are own enumerable data
-/// properties, built as every host service builds its errors, and so is `cause`
-/// ([`node_code`]) when there is one. The prelude rejects `fetch` with a `TypeError` made of
-/// them.
+/// The error JS receives for a request that failed with `error`, in the error's own words.
+/// The prelude rejects `fetch` with a `TypeError` made of them.
 fn http_error<'js>(ctx: &Ctx<'js>, error: HttpError) -> rquickjs::Result<Value<'js>> {
-    let message = error.to_string();
+    coded_error(ctx, error, error.to_string())
+}
+
+/// The error JS receives for `error`: an `Error` whose `message` (never a URL, a header or a
+/// body) and `code` ([`HttpError::code`]) are own enumerable data properties, built as every
+/// host service builds its errors, and so is `cause` ([`node_code`]) when there is one.
+pub(super) fn coded_error<'js>(
+    ctx: &Ctx<'js>,
+    error: HttpError,
+    message: String,
+) -> rquickjs::Result<Value<'js>> {
     let exception = rquickjs::Exception::from_message(ctx.clone(), &message)?;
     define_own(exception.as_object(), "message", message)?;
     define_own(exception.as_object(), "code", error.code())?;
@@ -121,7 +128,7 @@ const fn node_code(error: HttpError) -> Option<&'static str> {
     }
 }
 
-pub(super) fn throw_http(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {
+fn throw_http(ctx: &Ctx<'_>, error: HttpError) -> rquickjs::Error {
     match http_error(ctx, error) {
         Ok(value) => ctx.throw(value),
         Err(error) => error,
@@ -340,11 +347,12 @@ impl Session {
     /// is refused `reentrant`.
     ///
     /// # Errors
-    /// Throws `decode`'s error unless the engine failed ([`recoverable`](Self::recoverable)),
-    /// and `stopped` if the session ended meanwhile.
+    /// Throws, with `throw`, `decode`'s error unless the engine failed
+    /// ([`recoverable`](Self::recoverable)), and `stopped` if the session ended meanwhile.
     pub(super) fn decoding<T>(
         &self,
         ctx: &Ctx<'_>,
+        throw: fn(&Ctx<'_>, HttpError) -> rquickjs::Error,
         decode: impl FnOnce() -> Result<T, HttpError>,
     ) -> rquickjs::Result<T> {
         let awaiting = matches!(*self.phase.borrow(), Phase::Awaiting);
@@ -362,11 +370,11 @@ impl Session {
                 if !self.stopped() {
                     *self.phase.borrow_mut() = resume;
                 }
-                return Err(throw_http(ctx, error));
+                return Err(throw(ctx, error));
             }
         };
         if self.stopped() || self.interrupt.load(Ordering::Acquire) {
-            return Err(throw_http(ctx, HttpError::Stopped));
+            return Err(throw(ctx, HttpError::Stopped));
         }
         *self.phase.borrow_mut() = resume;
         Ok(decoded)
@@ -407,7 +415,8 @@ impl Session {
             Ok((host, token))
         });
         let (host, token) = admitted.map_err(|error| throw_http(ctx, error))?;
-        let (request, body_bytes) = self.decoding(ctx, || decode(parts, keys, &self.http))?;
+        let (request, body_bytes) =
+            self.decoding(ctx, throw_http, || decode(parts, keys, &self.http))?;
         let (promise, resolve, reject) = rquickjs::Promise::new(ctx)?;
         let result = rquickjs::Array::new(ctx.clone())?;
         define_own(result.as_object(), 0, token.number())?;

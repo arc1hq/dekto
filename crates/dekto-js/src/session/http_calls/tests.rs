@@ -45,7 +45,9 @@ fn with_fetch(test: impl FnOnce(&Engine)) {
     with_engine_and(
         |ctx, state, http| {
             ctx.eval::<(), _>(HOST).unwrap();
-            crate::host::web_globals(ctx, state, http, crate::web::random::system).unwrap()
+            let sockets = crate::NativeSockets::default();
+            crate::host::web_globals(ctx, state, http, &sockets, crate::web::random::system)
+                .unwrap()
         },
         test,
     );

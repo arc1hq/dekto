@@ -164,7 +164,11 @@ export interface DialogMember {
 /** The files member (host interface 9); native accepts exactly these own keys. */
 export interface FilesMember {
   (request: { op: "read"; handle: number; text: true }): Promise<string>;
-  (request: { op: "read"; handle: number; text: false }): Promise<Uint8Array>;
+  (request: {
+    op: "read";
+    handle: number;
+    text: false;
+  }): Promise<Uint8Array<ArrayBuffer>>;
   (
     request:
       | { op: "write"; handle: number; text: string }

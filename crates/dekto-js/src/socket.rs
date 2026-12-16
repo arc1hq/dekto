@@ -21,8 +21,8 @@ use crate::lane::{self, Armed, Crash, Ledger, Unqueued};
 
 /// The client one session's sockets are opened by, or none.
 ///
-/// [`NativeSockets::default`] has none: every socket is refused `unavailable` before anything
-/// is decoded, so an embedder that gives none is unaffected. Clones share one host.
+/// [`NativeSockets::default`] has none: every socket whose arguments are valid is refused
+/// `unavailable`, so an embedder that gives none is unaffected. Clones share one host.
 #[derive(Clone, Default)]
 pub struct NativeSockets {
     host: Option<Arc<dyn SocketHost>>,
