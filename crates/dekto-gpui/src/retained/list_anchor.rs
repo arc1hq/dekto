@@ -143,6 +143,8 @@ pub(super) enum Change {
 #[derive(Debug)]
 pub(super) struct Restored<K = NodeId> {
     pub(super) offset: f64,
+    /// The offset before it was clamped into the content.
+    pub(super) requested: f64,
     #[cfg_attr(
         not(test),
         expect(
@@ -184,7 +186,12 @@ impl<K: Copy + PartialEq + std::fmt::Debug> Position<K> {
         geometry: Geometry,
         offset: f64,
     ) -> Self {
-        let offset = geometry.clamp(index, offset);
+        Self::at(index, geometry, geometry.clamp(index, offset))
+    }
+
+    /// [`Self::capture`] of an offset that may lie past what `geometry` lets the list scroll
+    /// to, for one that a size no frame has shown would cut short.
+    pub(super) fn at<R: ListRows<Key = K>>(index: &R, geometry: Geometry, offset: f64) -> Self {
         match index
             .seek(offset, geometry.gap, geometry.padding_start)
             .or_else(|| index.last_positive())
@@ -267,6 +274,7 @@ impl<K: Copy + PartialEq + std::fmt::Debug> Position<K> {
         let offset = new_geometry.clamp(new, requested);
         Restored {
             offset,
+            requested,
             position: Some(Self::capture(new, new_geometry, offset)),
         }
     }
@@ -333,6 +341,7 @@ impl Position<LogicalRow> {
         if old_offset == 0.0 {
             return Restored {
                 offset: 0.0,
+                requested: 0.0,
                 position: Some(Self::capture(new, new_geometry, 0.0)),
             };
         }
@@ -402,6 +411,7 @@ impl Position<LogicalRow> {
             Plan::Start => {
                 return Ok(Restored {
                     offset: 0.0,
+                    requested: 0.0,
                     position: Some(Self::capture(rows, geometry, 0.0)),
                 });
             }
@@ -432,6 +442,7 @@ impl Position<LogicalRow> {
         let offset = geometry.clamp(rows, requested);
         Ok(Restored {
             offset,
+            requested,
             position: Some(Self::capture(rows, geometry, offset)),
         })
     }
@@ -790,6 +801,7 @@ pub(super) fn reset<R: ListRows>(
     }
     Some(Restored {
         offset: 0.0,
+        requested: 0.0,
         position: new.map(|_| Position::capture(index, geometry, 0.0)),
     })
 }

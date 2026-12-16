@@ -216,6 +216,14 @@ summary tree's shape, which the edits change.
 No commit copies the index; a renderer test counts copies across mounts, hides, an
 estimate patch and splices.
 
+The place that a commit restores is the one that the last frame showed. A list in a measured
+row gets its new size only when that row is measured, and the first phase of the pass may
+still lay it out at the old size, with rows that the commit has already edited. The old size
+can cut the offset short, and no frame drew that. So until every measured row around the
+list has its size (`Renderer::list_size_settled`), each layout starts again from the same
+anchor (`Restore::placed`, `Windowed::held`). A movement in between, by the person or a
+request, ends that. The place is spent in the layout that knows the size.
+
 ## Invariants
 
 - Nothing waits on JS; range requests are coarse and leave the frame through `App::defer`

@@ -2,11 +2,12 @@
 
 use super::geometry::ListGeometry;
 use super::restore::Presented;
+use super::windowed::HeldPlace;
 use super::{
     along, core_invariant, list_row_of, list_scroll_mut, list_shape, main_axis, row_props,
 };
 use crate::retained::layout::{self, TextLeaf};
-use crate::retained::list_anchor::{self as anchor, Configuration, Mode, Position};
+use crate::retained::list_anchor::{self as anchor, Configuration, Mode};
 use crate::retained::list_index::ExtentMode;
 use crate::retained::nodes::Slot;
 use crate::retained::{Renderer, live, props};
@@ -132,6 +133,7 @@ impl Renderer {
                     .collect();
             }
         }
+        self.spend_settled_places(tree);
         // Entries stay readable until the next pass clears them.
         self.lists.placements.in_pass = false;
     }
@@ -176,11 +178,14 @@ impl Renderer {
                 },
             },
         };
+        let mut place = None;
         if let Some(mut state) = self.lists.windowed.remove(&id) {
             let offset = main_axis(self.list_offset(id), axis);
             let restored = state.geometry.map_or(offset, |old_geometry| {
                 let map = core_invariant(state.rows.splice_map(&[]));
-                Position::capture(&state.rows, old_geometry, offset)
+                let position = state.place(old_geometry, offset);
+                place = Some(position);
+                position
                     .restore_spliced(
                         &state.rows,
                         old_geometry,
@@ -191,17 +196,17 @@ impl Renderer {
                     )
                     .offset
             });
+            state.held = None;
             self.place_windowed_offset(id, axis, &state.rows, presented.geometry, restored);
             state.geometry = Some(presented.geometry);
             self.lists.windowed.insert(id, state);
         }
         // Restore before clamping, so the old maximum never limits the anchored offset.
         let current = main_axis(self.list_offset(id), axis);
-        let anchored = self
-            .lists
-            .restores
-            .remove(&id)
-            .map(|restore| self.restored_offset(id, &restore, presented, current, shape));
+        let restore = self.lists.restores.remove(&id);
+        let anchored = restore
+            .as_ref()
+            .and_then(|restore| self.restored_offset(id, restore, presented, current, shape));
         let scroll = list_scroll_mut(&mut self.nodes, slot);
         let max = (length - f64::from(viewport)).max(0.0);
         scroll.clamp_logical(along(axis, max));
@@ -214,13 +219,42 @@ impl Renderer {
                 self.focus.revealed = None;
             }
         }
+        let anchored_at = main_axis(self.list_offset(id), axis);
         self.pull_list(id);
         self.lists.presented.insert(id, presented);
         if !self.lists.scrolls.is_empty() || !self.focus.scroll_holds.is_empty() {
             self.apply_list_scroll(tree, slot, geometry);
         }
         self.reveal_list_row(tree, slot, geometry);
-        if matches!(presented.configuration.mode, Mode::Measured) {
+        // Until the list has its size, its place is kept as it was, unless something else
+        // has decided where it goes.
+        let keeps = (restore.is_some() || place.is_some())
+            && main_axis(self.list_offset(id), axis).to_bits() == anchored_at.to_bits()
+            && !self.focus.scroll_holds.contains_key(&id)
+            && !self.list_size_settled(tree, id);
+        self.layout_list_rows(tree, slot, geometry, scale, window);
+        if !keeps {
+            return;
+        }
+        let placed = main_axis(self.list_offset(id), axis);
+        if let Some(state) = self.lists.windowed.get_mut(&id) {
+            state.held = place.map(|position| HeldPlace { position, placed });
+        } else if let Some(restore) = restore {
+            self.lists.restores.insert(id, restore.kept_at(placed));
+        }
+    }
+
+    /// Realizes and lays out the rows of list `slot` at the offset it has now.
+    fn layout_list_rows(
+        &mut self,
+        tree: &Tree,
+        slot: Slot,
+        geometry: ListGeometry,
+        scale: f32,
+        window: &Window,
+    ) {
+        let id = self.nodes.get(slot).id;
+        if geometry.estimated {
             self.update_sticky(
                 tree,
                 id,

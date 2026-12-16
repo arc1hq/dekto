@@ -32,11 +32,22 @@ pub(in crate::retained) struct Windowed {
     /// Bounded by mounted children, for focus/hit coordinate conversion only.
     pub(super) identities: NodeMap<LogicalRow>,
     pub(super) geometry: Option<anchor::Geometry>,
+    /// The place the last frame showed, kept from a commit to the layout that knows the
+    /// list's new size: the size the list had may cut its offset short.
+    pub(super) held: Option<HeldPlace>,
     config: WindowedConfig,
     pub(super) direction: i8,
     shown: bool,
     request_viewport: f64,
     pub(super) last_posted: Option<PostedRange>,
+}
+
+/// A place in a windowed list's rows, and the offset that was made of it meanwhile. Any
+/// other offset is a movement since then, and the place is out of date.
+#[derive(Clone, Copy)]
+pub(super) struct HeldPlace {
+    pub(super) position: Position<LogicalRow>,
+    pub(super) placed: f64,
 }
 
 // Reservoir range history tracks geometry; sparse metadata identity lives on RowIndex.
@@ -78,12 +89,25 @@ impl Windowed {
             binding: core_invariant(RunBinding::new(0, &[], [])),
             identities: NodeMap::default(),
             geometry: None,
+            held: None,
             config,
             direction: 0,
             shown: false,
             request_viewport: 0.0,
             last_posted: None,
         }
+    }
+
+    /// The anchor of what the list shows at `offset` in `geometry`: the place it holds, if
+    /// nothing has moved it since.
+    pub(super) fn place(&self, geometry: anchor::Geometry, offset: f64) -> Position<LogicalRow> {
+        let held = self
+            .held
+            .filter(|held| held.placed.to_bits() == offset.to_bits());
+        held.map_or_else(
+            || Position::capture(&self.rows, geometry, offset),
+            |held| held.position,
+        )
     }
 
     pub(super) fn point_range(
@@ -490,6 +514,7 @@ impl Renderer {
         if state.axis != config.axis {
             self.reset_list_offset(node.id());
             state.geometry = None;
+            state.held = None;
             state.direction = 0;
             state.axis = config.axis;
             // Remembered extents were measured along the old axis; as v17 resets every
@@ -512,7 +537,7 @@ impl Renderer {
         // rows before the edits apply. A copy of the index would cost O(C) with two
         // allocations per Dense chunk, twice what `apply`'s rebuild of a splice costs.
         let restored = if let Some(geometry) = state.geometry {
-            let position = Position::capture(&state.rows, geometry, offset);
+            let position = state.place(geometry, offset);
             Some((
                 geometry,
                 core_invariant(position.restore_edited(
@@ -537,6 +562,10 @@ impl Renderer {
                 geometry,
                 restored.offset,
             );
+            state.held = Some(HeldPlace {
+                position: Position::at(&state.rows, geometry, restored.requested),
+                placed: main_axis(self.list_offset(node.id()), config.axis),
+            });
         }
         state.binding = binding;
         state.identities = identities;

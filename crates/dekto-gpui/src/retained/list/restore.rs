@@ -2,10 +2,10 @@
 //! captures, and the offset that keeps it in place after the commit.
 
 use super::{RowIndex, bound_row, main_axis, row_u32};
-use crate::retained::Renderer;
 use crate::retained::list_anchor::{self as anchor, Change, Configuration, Position, Shape};
 use crate::retained::list_logical::LogicalRow;
-use dekto_core::NodeId;
+use crate::retained::{Renderer, live};
+use dekto_core::{NodeId, Tree};
 
 /// What a list showed at its latest layout, in logical points along its axis.
 #[derive(Clone, Copy)]
@@ -24,9 +24,21 @@ pub(in crate::retained) struct Restore {
     pub(super) presented: Presented,
     pub(super) old: PresentedRows,
     change: Change,
+    /// Where the latest layout put the list by this anchor, while the list was in a measured
+    /// row that had not got its size yet (`Renderer::list_size_settled`). The anchor is
+    /// spent in the layout that knows the size.
+    placed: Option<f64>,
 }
 
 impl Restore {
+    /// This anchor, which a layout has put the list at `offset` by, for the next layout.
+    pub(super) fn kept_at(self, offset: f64) -> Self {
+        Self {
+            placed: Some(offset),
+            ..self
+        }
+    }
+
     /// Undo log length; zero once the presented index is a snapshot.
     #[cfg(test)]
     pub(in crate::retained) fn visibility_edits(&self) -> usize {
@@ -166,6 +178,7 @@ impl Renderer {
                 presented,
                 old,
                 change,
+                placed: None,
             },
         );
     }
@@ -174,7 +187,7 @@ impl Renderer {
     /// to the list's own content length. An axis change starts at zero; an offset that
     /// moved since capture is a user scroll of the presented rows, so it is recaptured.
     /// A list whose chosen offset is zero stays at zero. `shape` is the list's current
-    /// declaration's.
+    /// declaration's. `None` once something has moved the list since a layout placed it.
     pub(super) fn restored_offset(
         &self,
         id: NodeId,
@@ -182,7 +195,7 @@ impl Renderer {
         current: Presented,
         offset: f64,
         shape: Shape,
-    ) -> f64 {
+    ) -> Option<f64> {
         let live = self.list_indices.get(id);
         if let Some(reset) = anchor::reset(
             Some(restore.presented.configuration),
@@ -190,9 +203,16 @@ impl Renderer {
             live,
             current.geometry,
         ) {
-            return reset.offset;
+            return Some(reset.offset);
         }
-        let scrolled = offset.to_bits() != restore.captured_offset.to_bits();
+        if restore
+            .placed
+            .is_some_and(|placed| placed.to_bits() != offset.to_bits())
+        {
+            return None;
+        }
+        let scrolled =
+            restore.placed.is_none() && offset.to_bits() != restore.captured_offset.to_bits();
         // At the start, stay at the start: rows inserted at the top become visible,
         // as CSS `overflow-anchor` behaves at the scroll origin. The restore is still
         // kept, because a user scroll after the commit chooses a row anchor.
@@ -202,7 +222,7 @@ impl Renderer {
             restore.captured_offset
         };
         if chosen == 0.0 {
-            return 0.0;
+            return Some(0.0);
         }
         let materialized;
         let old =
@@ -228,15 +248,56 @@ impl Renderer {
         } else {
             restore.position
         };
-        position
-            .restore(
-                old,
-                restore.presented.geometry,
-                live,
-                current.geometry,
-                restore.change,
-                shape,
-            )
-            .offset
+        let restored = position.restore(
+            old,
+            restore.presented.geometry,
+            live,
+            current.geometry,
+            restore.change,
+            shape,
+        );
+        Some(restored.offset)
+    }
+
+    /// Whether list `id` has the size it is drawn with in this frame: no measured row around
+    /// it is owed a measurement or a layout, which a commit that resizes the list brings
+    /// about. Until then its box is what the last frame showed. O(depth) while the window
+    /// has a measured list.
+    pub(super) fn list_size_settled(&self, tree: &Tree, id: NodeId) -> bool {
+        if self.lists.estimated.is_empty() {
+            return true;
+        }
+        let mut child = live(tree, id);
+        while let Some(parent) = child.parent() {
+            if self.lists.estimated.contains(&parent.id()) {
+                let clean = |row| !self.layout.dirty(self.nodes.get(row).layout);
+                if !self.list_indices.get(parent.id()).measured(child.id())
+                    || !self.nodes.slot(child.id()).is_some_and(clean)
+                {
+                    return false;
+                }
+            }
+            child = parent;
+        }
+        true
+    }
+
+    /// Forgets the places that a pass kept for lists whose size it then found out without
+    /// changing it, so that the next commit starts from what this frame draws.
+    pub(super) fn spend_settled_places(&mut self, tree: &Tree) {
+        let restores = self.lists.restores.iter();
+        let placed = restores.filter(|(_, restore)| restore.placed.is_some());
+        let windowed = self.lists.windowed.iter();
+        let held = windowed.filter(|(_, state)| state.held.is_some());
+        let held = placed.map(|(&id, _)| id).chain(held.map(|(&id, _)| id));
+        for id in held.collect::<Vec<_>>() {
+            if !self.list_size_settled(tree, id) {
+                continue;
+            }
+            self.lists.restores.remove(&id);
+            if let Some(state) = self.lists.windowed.get_mut(&id) {
+                state.held = None;
+            }
+        }
     }
 }
