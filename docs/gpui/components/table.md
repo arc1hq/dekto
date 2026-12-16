@@ -44,8 +44,9 @@ the current columns.
 
 Contract: header and body share one horizontal inset and rows have no horizontal
 padding or margin; breaking it misaligns pixels, never panics. A table inside a list
-row gets its columns one frame late (a frame is requested), and a header laid out in
-a row island is read as of the previous frame.
+row gets its columns one frame late: its header is a split, which the row's own layout
+resolves after the columns are read. A frame is requested whenever a pane there changes its
+size, so the cells follow a resize and a divider drag one frame behind.
 
 Restyle bounds, enforced by `render_timing -- --table-only` (100,000 rows, 8 columns;
 timings observational): a drag tick does one O(header panes) read; an adjacent pair
