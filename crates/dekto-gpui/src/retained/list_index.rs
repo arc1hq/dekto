@@ -306,13 +306,15 @@ impl RowIndex {
     }
 
     /// Builds counts in O(n) with zero extents. Test-only: model tests of visibility
-    /// need no geometry, while native lists always build with their extents.
+    /// need no geometry.
     #[cfg(test)]
     pub(super) fn build(rows: impl Iterator<Item = (NodeId, bool)>) -> Self {
         Self::build_extents(rows.map(|(id, visible)| (id, visible, 0.0)))
     }
 
-    /// Builds counts and validated finite, nonnegative extents in O(n).
+    /// Builds counts and validated finite, nonnegative extents in O(n). Test-only: a native
+    /// list's rows start with the extent of its mode, through [`Self::rebuild`].
+    #[cfg(test)]
     pub(super) fn build_extents(rows: impl Iterator<Item = (NodeId, bool, f64)>) -> Self {
         let rows = rows.map(|(id, visible, extent)| Row::unknown(id, visible, extent));
         Self::build_rows(rows, true)
