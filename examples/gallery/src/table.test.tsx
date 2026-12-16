@@ -26,6 +26,7 @@ type Runtime = ReturnType<typeof realm>;
 interface Node {
   props: Props;
   raw?: string;
+  parent?: number;
   children: number[];
 }
 
@@ -57,8 +58,13 @@ function tree(runtime: Runtime) {
           else if (patch === "reset") Reflect.deleteProperty(node.props, key);
         }
       } else if (op.op === "append" || op.op === "insert") {
-        for (const node of nodes.values())
-          node.children = node.children.filter((child) => child !== op.child);
+        const child = get(op.child);
+        const before = nodes.get(child.parent ?? -1);
+        if (before)
+          before.children = before.children.filter(
+            (other) => other !== op.child,
+          );
+        child.parent = op.parent;
         const parent = get(op.parent);
         const index =
           op.op === "insert" ? parent.children.indexOf(op.before) : -1;
@@ -70,6 +76,7 @@ function tree(runtime: Runtime) {
       } else if (op.op === "remove") {
         const parent = get(op.parent);
         parent.children = parent.children.filter((child) => child !== op.child);
+        delete get(op.child).parent;
       } else if (op.op === "destroy") nodes.delete(op.id);
     }
   }
