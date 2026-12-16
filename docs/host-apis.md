@@ -299,9 +299,9 @@ A `Button` is the Mac's grey push button. These props change what it says:
 | `color`                | A face in your own plain colour, with a white title     | A brand's button. It wins over the others and follows nothing |
 
 They all follow the appearance, the accent and Increase Contrast with no render, except
-`color`. An accent button turns grey while its window is not the key one. The
-grey face is translucent, so a button that floats over text should be `variant="accent"`, or
-take a `color` when it must stay opaque in every window. Numbers and states are in
+`color`. The grey face is translucent, and an accent button turns grey while its window is
+not the key one, so put an opaque View right behind a button that floats over text
+([appearance.md](appearance.md#a-button-that-floats-over-text)). Numbers and states are in
 [button.md](gpui/components/button.md#props-and-look).
 
 #### Return

@@ -152,7 +152,8 @@ const styles = StyleSheet.create({
 ```
 
 Native applies it in the frame that draws the selection, and takes it off when the list loses the
-focus and the row turns grey. A `TableText` does this by itself.
+focus and the row turns grey. A `TableText` and the titles of Dekto's `Button`s do this by
+themselves ([more](host-apis.md#text-in-a-selected-row)).
 
 ## Check it
 

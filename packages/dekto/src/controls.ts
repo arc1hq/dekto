@@ -791,7 +791,7 @@ export interface ButtonProps
    * `"standard"` (the default) is the grey push button, `"accent"` the one filled with the
    * accent colour, for the main action of a window or sheet, and `"borderless"` a grey
    * title with no face, which darkens while it is held. The grey face is translucent, so a
-   * button that floats over other content needs `"accent"` or a `color`.
+   * button that floats over other content needs an opaque View right behind it.
    */
   variant?: "standard" | "accent" | "borderless";
   /**
