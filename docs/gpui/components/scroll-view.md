@@ -123,7 +123,10 @@ because it adds up rows that are only estimated or not mounted:
 - The range request that follows is for the rows at the end. Until JS answers, placeholders
   stand there, and the list is at its end all the same.
 - A `scrollToIndex` decides by where it lands, and again in each pass while it settles, since
-  measured rows move its place. A settling `scrollToEnd` keeps the end without the prop.
+  measured rows move its place. A `scrollTo` offset does so too for as long as it is at the
+  end: rows estimated too short make every place look like it, and so does the old size of a
+  list whose measured row the same commit resizes. The latter holds for lists of fixed rows
+  as well. A settling `scrollToEnd` keeps the end without the prop.
 - JS mounts the last rows first (`initialWindow`), and while its window reaches the last row it
   takes in rows that are added there, in the commit that adds them (`mapFilledWindow`).
 
