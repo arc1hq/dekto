@@ -139,19 +139,20 @@ the bound, and the control overflows a narrower parent at its labels again (229 
 `tintColor` (default `"accent"`, `controlAccentColor`) fills the selected segment and
 draws the focus ring in both.
 
-| Part                                        | Light                         | Dark             |
-| ------------------------------------------- | ----------------------------- | ---------------- |
-| Track                                       | black at 20/255               | white at 20/255  |
-| Separator, 1 pt, hidden beside the selected | black at 25/255               | white at 25/255  |
-| Unselected label                            | `#222222`                     | white at 216/255 |
-| Selected fill                               | `tintColor`                   | same             |
-| Selected label                              | white                         | same             |
-| Disabled selected fill, whatever the accent | `#91b8f1`                     | `#2b538b`        |
-| Disabled label                              | opacity 0.2917                | same             |
-| Disabled selected label                     | opacity 128/255               | same             |
-| Selected fill, window not key               | black at 33/255               | white at 33/255  |
-| The same, disabled                          | black at 16/255               | white at 16/255  |
-| Selected label, window not key              | the unselected label's colour | same             |
+| Part                                        | Light                                               | Dark                          |
+| ------------------------------------------- | --------------------------------------------------- | ----------------------------- |
+| Track                                       | black at 20/255                                     | white at 20/255               |
+| Separator, 1 pt, hidden beside the selected | black at 25/255                                     | white at 25/255               |
+| Unselected label                            | `#222222`                                           | white at 216/255              |
+| Selected fill                               | `tintColor`                                         | same                          |
+| Selected label                              | white                                               | same                          |
+| Selected fill, held                         | `"accentPressed"`, or the tint and a tenth of black | the same, or a tenth of white |
+| Disabled selected fill, whatever the accent | (28,116,244) at 180/255                             | (34,127,254) at 180/255       |
+| Disabled label                              | opacity 0.2917                                      | same                          |
+| Disabled selected label                     | opacity 128/255                                     | same                          |
+| Selected fill, window not key               | black at 33/255                                     | white at 33/255               |
+| The same, disabled                          | black at 16/255                                     | white at 16/255               |
+| Selected label, window not key              | the unselected label's colour                       | same                          |
 
 The Dark column comes from an offscreen probe (DARK-2): an `NSSegmentedControl`
 (`.selectOne`, `.automatic` style, `fillEqually`, three segments, the first selected)
@@ -185,6 +186,16 @@ put on screen. look-5 ran the same probe under `aqua` for the Light track and se
   the accent itself in both, so the fill and the focus ring are
   one colour. The selected label is white in both.
 
+**Held (hue-10).** A selected segment that is pressed again darkens while it is held, through
+`pressedStyle`: `"accentPressed"`, (0,110,230) in Light and (26,135,255) in Dark for the blue
+accent, or with a `tintColor` a tenth of black over it in Light and of white in Dark. The
+offscreen probe held a segment of an `NSSegmentedControl` in a window that answers that it is key:
+(0,108,225) and (30,139,255), which desk-22 read on screen as (3,108,225) and (51,138,255), and a
+`selectedSegmentBezelColor` of red, green and purple each a tenth darker in Light and lighter in
+Dark. Two looks of the same probe are not followed: a segment that is not selected takes ink at
+59/255 in all while it is held, where Dekto's shows nothing, and a held selected one in a window
+that is not key 70/255, where Dekto's stays at 50/255.
+
 **A window that is not key (hue-5c).** The selected segment turns grey, whatever the accent, a
 `tintColor` or an `activeFontStyle` colour, and its label takes the unselected ones' colour,
 `fontStyle`'s when it has one: an ink chosen for the fill could not be read on the grey. Both
@@ -206,14 +217,14 @@ A disabled segment (look-4) keeps full opacity, its separator and the track, as 
 does (look-4's headless probe reads the track and separators at the same alpha enabled
 and disabled), and fades only its label Text. An unselected label fades by the shared
 0.2917 and lands on 176 over the Light track (172 over the opaque track before look-5)
-and 99 over the Dark one (AppKit 175 and 98). The selected fill needs a key window, which the probe cannot
-draw (it draws the grey inactive look), so it is desk-2's on-screen reading of AppKit's
-over the track, converted from the capture's display profile to sRGB: (145,184,241) in
-Light and (43,83,139) in Dark (the same transform returns Dekto's on-screen accent as
-exactly (0,122,255)). The selected label is white at 128/255 over it, as desk-2's
-capture solves AppKit's in both appearances ((200,220,249) and (151,169,198)). An app
-`tintColor` draws at 111/255 of its alpha while disabled, as a disabled toggle draws an
-app colour ([appearance](appearance.md#disabled-controls)). In a window that is not
+and 99 over the Dark one (AppKit 175 and 98). The selected fill
+keeps the accent at 180/255 (hue-10's probe, in a window that answers that it is key:
+(0,113,235) at 186/255 in Light and (19,132,255) at 186/255 in Dark with the track under it),
+the colour of a disabled on Switch
+([disabled faces](button.md#disabled-faces)). Over the track it lands within 3 levels of
+desk-22's on-screen (91,153,243) and (38,104,194). The selected label is white at 128/255 over
+it: the probe's brightest label pixel is white at 129/255. An app `tintColor` draws at 180/255
+of its alpha while disabled, as the probe draws a red `selectedSegmentBezelColor`. In a window that is not
 key the disabled selected segment is label ink at 35/255 in all, as AppKit's is (hue-5c,
 above). Not checked on screen: the Dark control beside a real
 NSSegmentedControl.

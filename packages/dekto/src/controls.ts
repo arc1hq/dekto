@@ -53,9 +53,9 @@ export interface CheckboxProps extends ToggleProps {
   onValueChange?: (value: boolean) => void;
   /**
    * Fill and border of a checked or mixed box, and the focus ring, in place of the accent
-   * colour; a disabled box draws it at 111/255 of its alpha. An off box is white with a
-   * #8c9096 border in Light, and white at 25/255 with no border in Dark. In a window that is
-   * not key a checked or mixed box is grey, whatever its colour.
+   * colour. An off box is white with a #8c9096 border in Light, and white at 25/255 with no
+   * border in Dark. A checked or mixed box is grey, whatever its colour, while it is disabled
+   * and in a window that is not key.
    */
   color?: string;
 }
@@ -68,14 +68,13 @@ export interface SwitchProps extends ToggleProps {
   /**
    * Track fill for each state; the `true` fill also colours the focus ring. Off
    * defaults to black at 25/255 in Light and white at 25/255 in Dark, on to the accent colour.
-   * A disabled switch draws an app track at 111/255 of its alpha. In a window that is not
-   * key the `true` track is grey, whatever its colour.
+   * A disabled switch draws an app's `true` track at 180/255 of its alpha and a `false` one
+   * at 111/255. In a window that is not key the `true` track is grey, whatever its colour.
    */
   trackColor?: { false?: string; true?: string };
   /**
-   * Fill of the thumb; defaults to white in Light and white at 221/255 in Dark. In
-   * Light an off thumb keeps a 1 pt edge for AppKit's thumb shadow: black at 39/255, or
-   * at 26/255 while disabled.
+   * Fill of the thumb; defaults to white. In Light an off thumb keeps a 1 pt edge for
+   * AppKit's thumb shadow: black at 39/255, or at 26/255 while disabled.
    */
   thumbColor?: string;
 }
@@ -87,81 +86,56 @@ const TRACK_OFF: ColorPair = {
   dark: AppKitColor.TOGGLE_OFF_DARK,
 };
 // Dark is AppKit drawn offscreen under darkAqua (DARK-3). An off NSButton checkbox or
-// radio and an off NSSwitch track are one flat face of white at 25/255 with no stroke,
-// and the NSSwitch thumb is white at 221/255 in both states. AppKit fills a checked box
-// with its own shade of the accent; Dekto draws the person's accent itself in both
-// appearances, so the fill and the focus ring stay one colour, as SegmentedControl does
-// (DARK-2). Native resolves every one of these (HUE-1), so no toggle reads the appearance.
-const THUMB: ColorPair = { light: "#ffffff", dark: "#ffffffdd" };
-
+// radio and an off NSSwitch track are one flat face of white at 25/255 with no stroke.
+// AppKit fills a checked box with its own shade of the accent; Dekto draws the person's
+// accent itself in both appearances, so the fill and the focus ring stay one colour, as
+// SegmentedControl does (DARK-2). Native resolves every one of these (HUE-1), so no toggle
+// reads the appearance.
+//
 // Disabled faces (docs/gpui/components/button.md, "Disabled faces"). look-2's offscreen
 // probe of disabled NSButton checkboxes and radios and NSSwitch (cacheDisplay over black
 // and over white, solved for alpha): an off face or track is black or white at 13/255
-// (242 on white and 41 on the 30 window, as desk-2 read them on screen), the Light thumb
-// stays white and the Dark one is white at 219/255. Filled states need a key window,
-// which the probe cannot draw, so they are desk-2's on-screen readings of AppKit's dimmed
-// accent over the window colour, converted from the capture's display profile to sRGB,
-// with a mark of white at 129/255 over the Dark fill (desk-2: (145,165,193)). No system
-// colour is that dimmed accent, so the fill is the blue one's whatever the accent.
-const DISABLED_FILL: ColorPair = { light: "#9ec2fc", dark: "#204a81" };
-const DISABLED_THUMB: ColorPair = { light: "#ffffff", dark: "#ffffffdb" };
-const DISABLED_MARK: ColorPair = { light: "#ffffff", dark: "#ffffff81" };
+// (242 on white and 41 on the 30 window, as desk-2 read them on screen).
+
+/** Internal: what AppKit leaves of a disabled filled face's alpha (hue-10's probe). */
+export const DISABLED_FILL_ALPHA = 180 / 255;
 
 /**
- * Internal: an off face, track or ring colour of a toggle. A disabled one with an app
- * colour draws it at 111/255 of its alpha, DARK-3's probe of AppKit's disabled filled
- * states; without one it is `fallback`.
+ * Internal: the accent on a disabled NSSwitch that is on, and on the selected segment of a
+ * disabled NSSegmentedControl. hue-10's offscreen probe draws both at 180/255. The colour
+ * under that alpha is the one that lands on desk-22's on-screen readings (Light 95,157,247 on
+ * white, Dark 33,98,188 on the window): the probe's own, (0,116,243) and (11,128,255), has
+ * less red, as AppKit blends in the display's colour space and Dekto in sRGB. No system
+ * colour is that dimmed accent, so it is the blue one's whatever the accent.
  */
-export function toggleInk(
-  color: string | undefined,
-  fallback: ColorValue,
-  disabled: boolean,
-  component: string,
-  key: string,
-): ColorValue {
-  if (color === undefined) return fallback;
-  return disabled ? shade(color, 1, 111 / 255, component, key) : color;
-}
+export const DISABLED_ACCENT: ColorPair = {
+  light: "#1c74f4b4",
+  dark: "#227ffeb4",
+};
 
-/** Internal: the filled face of a toggle, the accent or an app colour. */
-export function toggleFill(
-  color: string | undefined,
-  disabled: boolean,
-  component: string,
-): ColorValue {
-  return toggleInk(
-    color,
-    disabled ? DISABLED_FILL : "accent",
-    disabled,
-    component,
-    "color",
-  );
-}
-
-// A filled toggle in a window that is not key, by hue-5d's offscreen probe of NSButton's
-// checkbox and radio and of NSSwitch in such a window (macOS 27.2): a face of black or white
+// A filled toggle without its accent, by hue-5d's offscreen probe of NSButton's checkbox and
+// radio and of NSSwitch in a window that is not key (macOS 27.2): a face of black or white
 // at 36/255 with no stroke, 19/255 when disabled, whatever the accent, `bezelColor` or
 // `contentTintColor`. Over it the mark totals 222/255, and disabled 80 in Light and 77 in
 // Dark, which is the label ink and the tertiary one. Off faces, tracks and the thumb do not
-// change. The border is clear because it is blended over the face, which fills the box.
-const inactiveLook = (face: ColorPair, ink: "label" | "tertiaryLabel") =>
+// change. A disabled checkbox or radio has this look in a key window too (hue-10's probe, and
+// desk-22 on screen: 236 in Light and 46 in Dark); only a disabled switch keeps its accent
+// there. The border is clear because it is blended over the face, which fills the box.
+const greyLook = (face: ColorPair, ink: "label" | "tertiaryLabel") =>
   StyleSheet.create({
     face: { backgroundColor: face, borderColor: "transparent" },
     check: { color: ink },
     dot: { backgroundColor: ink },
   });
-const INACTIVE = inactiveLook(
-  { light: "#00000024", dark: "#ffffff24" },
-  "label",
-);
-const INACTIVE_DISABLED = inactiveLook(
+const GREY = greyLook({ light: "#00000024", dark: "#ffffff24" }, "label");
+const DISABLED_GREY = greyLook(
   { light: "#00000013", dark: "#ffffff13" },
   "tertiaryLabel",
 );
 
-/** Internal: a filled toggle's `inactiveStyle`s: its face, a check mark, and a dash or dot. */
-export const inactiveToggle = (disabled: boolean) =>
-  disabled ? INACTIVE_DISABLED : INACTIVE;
+/** Internal: a filled toggle without its accent: its face, a check mark, and a dash or dot. */
+export const greyToggle = (disabled: boolean) =>
+  disabled ? DISABLED_GREY : GREY;
 
 /** Internal: the off face of a checkbox or radio, and the edge Light draws around it. */
 export const OFF_FACE: ColorPair = {
@@ -208,9 +182,6 @@ const styles = StyleSheet.create({
   disabledBox: { borderColor: "transparent", backgroundColor: DISABLED_OFF },
   check: { color: "#ffffff", fontSize: 12, fontWeight: "bold", lineHeight: 14 },
   dash: { width: 8, height: 2, backgroundColor: "#ffffff" },
-  // Light marks stay white; a disabled Dark mark is AppKit's dimmed white.
-  disabledCheck: { color: DISABLED_MARK },
-  disabledDash: { backgroundColor: DISABLED_MARK },
   track: {
     width: 40,
     height: 24,
@@ -312,24 +283,24 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     );
   const disabled = props.disabled === true;
   const color = plainColor(props.color, "Checkbox", "color") ?? "accent";
-  // Only a filled box draws its colour, so only a filled one checks it.
-  const fill = value !== false && toggleFill(props.color, disabled, "Checkbox");
+  const filled = value !== false;
+  const grey = greyToggle(disabled);
   // The mark is decoration: the checked state is declared on the row.
   const mark =
     value === true
       ? createElement(
           Text,
           {
-            style: [styles.check, disabled && styles.disabledCheck],
-            inactiveStyle: inactiveToggle(disabled).check,
+            style: [styles.check, disabled && grey.check],
+            ...(!disabled && { inactiveStyle: grey.check }),
             accessibilityElementsHidden: true,
           },
           "✓",
         )
       : value === "mixed"
         ? createElement(View, {
-            style: [styles.dash, disabled && styles.disabledDash],
-            inactiveStyle: inactiveToggle(disabled).dot,
+            style: [styles.dash, disabled && grey.dot],
+            ...(!disabled && { inactiveStyle: grey.dot }),
           })
         : null;
   const box = createElement(
@@ -338,9 +309,12 @@ export function Checkbox(props: CheckboxProps): ReactNode {
       style: [
         styles.box,
         disabled && styles.disabledBox,
-        fill !== false && { backgroundColor: fill, borderColor: fill },
+        filled &&
+          (disabled
+            ? grey.face
+            : { backgroundColor: color, borderColor: color }),
       ],
-      ...(fill !== false && { inactiveStyle: inactiveToggle(disabled).face }),
+      ...(filled && !disabled && { inactiveStyle: grey.face }),
     },
     mark,
   );
@@ -365,19 +339,19 @@ export function Switch(props: SwitchProps): ReactNode {
   if (typeof value !== "boolean")
     throw new TypeError(`Switch value must be a boolean: ${String(value)}`);
   const disabled = props.disabled === true;
-  const ring =
-    plainColor(props.trackColor?.true, "Switch", "trackColor.true") ?? "accent";
-  plainColor(props.trackColor?.false, "Switch", "trackColor.false");
-  // Only the drawn state's track colour is read, as before.
-  const fill = value
-    ? toggleFill(props.trackColor?.true, disabled, "Switch")
-    : toggleInk(
-        props.trackColor?.false,
-        disabled ? DISABLED_OFF : TRACK_OFF,
-        disabled,
-        "Switch",
-        "trackColor",
-      );
+  const on = plainColor(props.trackColor?.true, "Switch", "trackColor.true");
+  const off = plainColor(props.trackColor?.false, "Switch", "trackColor.false");
+  // An app's off track has no AppKit twin to measure: 111/255 is about what the disabled
+  // default keeps of its alpha, 13 of 25.
+  const [own, fallback, alpha] = value
+    ? [on, disabled ? DISABLED_ACCENT : "accent", DISABLED_FILL_ALPHA]
+    : [off, disabled ? DISABLED_OFF : TRACK_OFF, 111 / 255];
+  const fill =
+    own === undefined
+      ? fallback
+      : disabled
+        ? shade(own, 1, alpha, "Switch", "trackColor")
+        : own;
   const thumb = createElement(View, {
     style: [
       styles.thumb,
@@ -385,8 +359,9 @@ export function Switch(props: SwitchProps): ReactNode {
       value && styles.thumbOn,
       {
         backgroundColor:
-          plainColor(props.thumbColor, "Switch", "thumbColor") ??
-          (disabled ? DISABLED_THUMB : THUMB),
+          // NSSwitch's is opaque white on and off, enabled and disabled, in both
+          // appearances and in a window that is not key (hue-10's probe, macOS 27.2).
+          plainColor(props.thumbColor, "Switch", "thumbColor") ?? "#ffffff",
       },
     ],
   });
@@ -394,7 +369,7 @@ export function Switch(props: SwitchProps): ReactNode {
     View,
     {
       style: [styles.track, { backgroundColor: fill }],
-      ...(value && { inactiveStyle: inactiveToggle(disabled).face }),
+      ...(value && { inactiveStyle: greyToggle(disabled).face }),
     },
     thumb,
   );
@@ -403,7 +378,7 @@ export function Switch(props: SwitchProps): ReactNode {
     props,
     "switch",
     value,
-    ring,
+    on ?? "accent",
     () => callback?.(!value),
     track,
     appLabel(props),
@@ -472,6 +447,7 @@ interface SliderOptions
    * grey.
    */
   minimumTrackTintColor?: ColorValue;
+  /** The empty part; defaults to black at 25/255 in Light and white at 25/255 in Dark. */
   maximumTrackTintColor?: ColorValue;
   thumbTintColor?: ColorValue;
   style?: StyleInput<ViewStyle>;

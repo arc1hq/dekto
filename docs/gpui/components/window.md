@@ -41,6 +41,11 @@ no event and arms no timer.
 While the window is inactive the renderer draws no focus ring, grey Stepper and date
 chevrons, inactive selection fills, and every declared `inactive_style` overlay
 ([toolbar](toolbar.md#inactive-dimming), [TL-5 decision](../../decisions/TL-5.md)).
+All of it changes in one frame, both ways: `Renderer::transition` starts no transition for
+what a change of key status moved and stops the one in flight there, whatever the style
+declares, while motion the change leaves alone runs on (hue-10). AppKit's controls turn grey in
+one frame (desk-22 saw it for a window that goes inactive), and a face that fades is apart
+from its text, whose ink has no transition.
 Deactivation also hides the tooltip, cancels a held press
 ([alert](alert.md#cancelled-presses)), stops a Stepper repeat, cancels a reorder drag
 and asks an open blocking popover to close. Activation re-reads the platform

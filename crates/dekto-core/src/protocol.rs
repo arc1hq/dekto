@@ -90,9 +90,9 @@ const _: () = assert!(MAX_NUMBER_OF_LINES == std::num::NonZeroU16::MAX.get());
 
 /// Initial view or paragraph properties. Raw text has no properties.
 ///
-/// The effective style is `style`, then `inactive_style` (v53) while the window is not key,
-/// `focus_style` while focus-visible, `hover_style` while hovered, `pressed_style` while
-/// pressed, `selected_style` while its row is selected and emphasized, then `drop_style` while
+/// The effective style is `style`, then `focus_style` while focus-visible, `hover_style`
+/// while hovered, `pressed_style` while pressed, `inactive_style` (v53) while the window is
+/// not key, `selected_style` while its row is selected and emphasized, then `drop_style` while
 /// it is the resolved file-drop target. Each overrides the one before; the renderer needs no JS.
 ///
 /// `scroll` is valid on `View` only. A `Text` carrying anything but `Scroll::None` is

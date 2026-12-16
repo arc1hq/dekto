@@ -1,6 +1,13 @@
 import { Pressable, ScrollView, Text, View } from "dekto";
 import { type ReactNode, useState } from "react";
-import { accents, Card, useStyles } from "../kit.js";
+import { accents, CARD_FILL, Card, lifted, useStyles } from "../kit.js";
+
+const FOCUS_RING = {
+  light: accents.focus,
+  dark: lifted(accents.focus),
+} as const;
+const HOVER_FILL = { light: "#fff0e6", dark: "#4a2c1c" } as const;
+const PRESSED_FILL = { light: "#f5c5a6", dark: "#6e3d22" } as const;
 
 export function FocusSection(): ReactNode {
   const styles = useStyles();
@@ -15,12 +22,13 @@ export function FocusSection(): ReactNode {
         height: 32,
         flexShrink: 0,
         borderWidth: 2,
-        borderColor: "#ffffff",
+        // The card's own fill: the border shows only when focus recolours it.
+        borderColor: CARD_FILL,
         padding: 4,
       }}
-      focusStyle={{ borderColor: accents.focus }}
-      hoverStyle={{ backgroundColor: "#fff0e6" }}
-      pressedStyle={{ backgroundColor: "#f5c5a6" }}
+      focusStyle={{ borderColor: FOCUS_RING }}
+      hoverStyle={{ backgroundColor: HOVER_FILL }}
+      pressedStyle={{ backgroundColor: PRESSED_FILL }}
       onFocus={() => setFocus(label)}
       onBlur={() => setBlur(label)}
       onPress={() =>

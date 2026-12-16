@@ -74,7 +74,7 @@ impl Renderer {
         let id = node.id();
         let style = field_frame::effective(node, props, self.activity(id, props));
         let (previous, next) = self.decorate(slot, id, &style);
-        self.animation.snap_colors(id, &previous, &next);
+        self.animation.snap_changed(id, &previous, &next);
         // A date leaf copies its colour at style conversion, which belongs to layout.
         self.date_fields.recolor(id, &style, &self.system_colors);
     }

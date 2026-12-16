@@ -741,17 +741,17 @@ function lookOf(
 }
 
 // A disabled NSSegmentedControl keeps its track and separators (look-4's headless
-// probe draws both at the same alpha enabled and disabled) and dims its selected fill,
-// which needs a key window: desk-2's on-screen reading over the track, in sRGB, is
-// (145,184,241) in Light and (43,83,139) in Dark, with the selected label white at
-// 128/255 over it. Unselected labels land on 176 over the Light track (172 over the
+// probe draws both at the same alpha enabled and disabled) and keeps its accent at 180/255
+// on the selected one (hue-10's offscreen probe in a window that answers that it is key).
+// desk-22 read that over the track as (91,153,243) in Light and (38,104,194) in Dark. The
+// selected label is white at 128/255 over it. Unselected labels land on 176 over the Light track (172 over the
 // opaque track before look-5) and 99 over the Dark one (AppKit: 175 and 98).
 test.each([
-  ["light", LIGHT_LOOK, [145, 184, 241, 255], [200, 220, 248], 255, 176],
-  ["dark", DARK_LOOK, [43, 83, 139, 255], [149, 169, 197], 30, 99],
+  ["light", LIGHT_LOOK, [28, 116, 244, 180], [91, 153, 243], 255, 176],
+  ["dark", DARK_LOOK, [34, 127, 254, 180], [38, 104, 194], 30, 99],
 ] as const)(
   "a disabled %s SegmentedControl dims its selected fill and fades only its labels",
-  (scheme, enabled, fill, selectedLabel, window, unselected) => {
+  (scheme, enabled, fill, onScreen, window, unselected) => {
     const runtime = realm(script, scheme);
     runtime.segments({ ...three, enabled: false });
     expect(runtime.errors).toEqual([]);
@@ -767,10 +767,12 @@ test.each([
       .filter((node) => node.props.style?.color !== undefined)
       .map((node) => current.get(node.id)?.opacity);
     expect(texts).toEqual([128 / 255, 0.2917, 0.2917]);
-    const label = over(WHITE as unknown as Rgba, fill, 128 / 255);
-    expect(label.slice(0, 3).map(Math.round)).toEqual(selectedLabel);
     const ground = [window, window, window, 255] as const;
     const track = over(enabled.track as unknown as Rgba, ground);
+    const selected = over(fill, track);
+    onScreen.forEach((level, index) => {
+      expect(Math.abs((selected[index] ?? 0) - level)).toBeLessThanOrEqual(3);
+    });
     const ink = enabled.labels[1] as unknown as Rgba;
     expect(Math.round(over(ink, track, 0.2917)[0])).toBe(unselected);
   },
@@ -839,6 +841,41 @@ test("the selected segment is grey in a window that is not key, whatever its tin
   });
 });
 
+// hue-10's offscreen probe held the selected segment of an NSSegmentedControl: the accent goes
+// to (0,108,225) in Light and (30,139,255) in Dark, its own held shade, and a purple
+// `selectedSegmentBezelColor` from (99,50,150) to (89,45,135) and from (105,56,156) to
+// (120,76,166), a tenth of black and of white.
+test("a held segment that is selected already has the held shade of its fill, and no other segment changes", () => {
+  const held = (props: Record<string, unknown>) => {
+    const runtime = realm();
+    runtime.segments({ ...three, ...props });
+    expect(runtime.errors).toEqual([]);
+    return withRole(runtime.batches, "radio").map(
+      (node) => node.props.pressed_style,
+    );
+  };
+  expect(held({})).toEqual([
+    { background: "accent_pressed" },
+    undefined,
+    undefined,
+  ]);
+  expect(held({ tintColor: "#633296" })).toEqual([
+    { background: [89, 45, 135, 255, 115, 71, 161, 255] },
+    undefined,
+    undefined,
+  ]);
+  expect(held({ tintColor: "#69389c80" })[0]).toEqual({
+    background: [95, 50, 140, 128, 120, 76, 166, 128],
+  });
+  // A disabled segment takes no press, so it declares no look for one.
+  expect(held({ enabled: false })).toEqual([undefined, undefined, undefined]);
+  expect(held({ selectedIndex: -1 })).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
 test("an app's unselected ink is the selected label's too in a window that is not key, and only its colour", () => {
   const { labels } = inactiveLook({
     ...three,
@@ -860,14 +897,14 @@ test("a disabled selected segment draws an app tint at AppKit's dimmed alpha", (
       tintColor: "#ff0000",
       enabled: false,
     });
-    expect(colours.fills).toEqual([[255, 0, 0, 111], CLEAR, CLEAR]);
+    expect(colours.fills).toEqual([[255, 0, 0, 180], CLEAR, CLEAR]);
     // One disabled segment in an enabled control takes the same dimmed fill.
     const one = lookOf(scheme, {
       values: [{ label: "A", enabled: false }, "B"],
       selectedIndex: 0,
     });
     expect(one.fills).toEqual([
-      scheme === "dark" ? [43, 83, 139, 255] : [145, 184, 241, 255],
+      scheme === "dark" ? [34, 127, 254, 180] : [28, 116, 244, 180],
       CLEAR,
     ]);
   }

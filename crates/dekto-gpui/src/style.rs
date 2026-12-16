@@ -105,7 +105,7 @@ pub(crate) fn is_system_ui(font: &Font) -> bool {
 
 /// OpenType `tnum` on: every digit takes one advance. Built once, since `Font` is
 /// cloned per run and GPUI hashes the list's contents, not its address.
-static TABULAR: LazyLock<FontFeatures> =
+pub(crate) static TABULAR: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
 /// The font of one style's text: its family, weight, face and digit spacing, a declared

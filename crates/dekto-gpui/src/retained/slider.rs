@@ -21,8 +21,8 @@
 //! that declares its own `focus_style` owns its indicator and gets no native ring,
 //! exactly as a JS default overlay would be replaced.
 //!
-//! Window that is not key: the fill is `INACTIVE_FILL` whatever colour was declared, as
-//! `NSSlider` greys its own and an app's `trackFillColor`. The track and thumb stay.
+//! Window that is not key: the fill is grey (`inactive_fill`) whatever colour was declared,
+//! as `NSSlider` greys its own and an app's `trackFillColor`. The track and thumb stay.
 //!
 //! Pointer: a primary press-down on a slider that is not disabled starts a drag, posts
 //! `slide_start` when subscribed, then jumps the value to the pointer. Each move while
@@ -48,24 +48,52 @@ use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, Point, 
 const TRACK_THICKNESS: f32 = 4.0;
 
 /// Width of the thumb's outline, drawn in the track colour so a thumb whose colour
-/// matches the background (a white thumb on a white window) still shows its edge.
+/// matches the background (a white thumb on a white window) still shows its edge. Over the
+/// white thumb the default one is 230 in Light, where `NSSlider`'s shadow reads 238 to 249
+/// beside its knob (hue-10's probe), and cannot be seen in Dark, where the knob needs none.
 const THUMB_OUTLINE: f32 = 1.0;
 
 /// Width of the focus ring around the thumb: the width of the ring border Checkbox
 /// and Switch draw.
 const FOCUS_RING: f32 = 2.0;
 
-/// The fill in a window that is not key: grey 170, which `NSProgressIndicator` fills its bar
-/// with there in both appearances (hue-5d's offscreen probe, macOS 27.2). `NSSlider` draws
-/// the label ink at 36/255 over its track, which is translucent. Dekto's default track is
-/// grey 200 in both appearances: that ink lands on 172 there in Light, but on 208 in Dark,
-/// where the fill could not be told from the track.
-const INACTIVE_FILL: dekto_core::ColorValue = dekto_core::ColorValue::Rgba(dekto_core::Color {
-    r: 170,
-    g: 170,
-    b: 170,
-    a: 255,
-});
+/// The fill over the default track in a window that is not key: `NSSlider`'s, black or white
+/// at 36/255 (hue-5d's offscreen probe, macOS 27.2), which lands on 197 on white and on 81
+/// on the dark window's 30.
+const INACTIVE_FILL: dekto_core::ColorValue = dekto_core::ColorValue::Pair {
+    light: dekto_core::Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 36,
+    },
+    dark: dekto_core::Color {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 36,
+    },
+};
+
+/// The same over a track of the app's own, which `NSSlider` has no twin of: the opaque grey
+/// 170 `NSProgressIndicator` fills its bar with there. A track may have any colour in either
+/// appearance, and the ink above would be lost on one that is already light in Dark.
+const INACTIVE_FILL_ON_APP_TRACK: dekto_core::ColorValue =
+    dekto_core::ColorValue::Rgba(dekto_core::Color {
+        r: 170,
+        g: 170,
+        b: 170,
+        a: 255,
+    });
+
+/// The grey fill of `slider` in a window that is not key.
+fn inactive_fill(slider: &SliderProps) -> dekto_core::ColorValue {
+    if slider.track_color.is_some() {
+        INACTIVE_FILL_ON_APP_TRACK
+    } else {
+        INACTIVE_FILL
+    }
+}
 
 /// What a slider shows of the keyboard focus and of its window. An inactive window shows no
 /// focus ring.
@@ -323,7 +351,7 @@ pub(super) fn quads(
     };
     let track = color(slider.track_color, SliderProps::DEFAULT_TRACK_COLOR);
     let declared_fill = match emphasis {
-        Emphasis::Inactive => Some(INACTIVE_FILL),
+        Emphasis::Inactive => Some(inactive_fill(slider)),
         Emphasis::Plain | Emphasis::FocusRing => slider.fill_color,
     };
     let fill = color(declared_fill, SliderProps::DEFAULT_FILL_COLOR);

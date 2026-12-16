@@ -80,10 +80,9 @@ const width = (points: number) => (props: Props) =>
 const WHITE = [255, 255, 255, 255];
 // A held grey Button: black at 43/255 in Light, white at 43/255 in Dark.
 const PRESSED_GREY = [0, 0, 0, 43, 255, 255, 255, 43];
-// An off box's face and edge, and a switch's thumb, in Light and then in Dark.
+// An off box's face and edge, in Light and then in Dark.
 const OFF_FACE = [255, 255, 255, 255, 255, 255, 255, 25];
 const OFF_EDGE = [140, 144, 150, 255, 0, 0, 0, 0];
-const THUMB = [255, 255, 255, 255, 255, 255, 255, 221];
 
 test("Checkbox declares its role and state on a focusable pressable row", () => {
   const runtime = realm();
@@ -326,7 +325,7 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
     },
   });
   expect(nodes.get(thumb)).toMatchObject({
-    style: { background: THUMB, margin: [0, 0, 0, 0] },
+    style: { background: WHITE, margin: [0, 0, 0, 0] },
   });
   runtime.press(row);
   expect(requests).toEqual([true]);

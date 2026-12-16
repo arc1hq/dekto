@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. All of them are in.
+The stream is ten units, hue-1 to hue-10, and hue-5b to hue-5d. All of them are in.
 
 ## Decision
 
@@ -75,11 +75,16 @@ The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. All of them are 
 - A checked or mixed `Checkbox`, an on `Switch` and a selected `RadioGroup` item are grey in such
   a window too, whatever their colour, with marks in the label ink (hue-5d,
   [button.md](../gpui/components/button.md#toggles-in-a-window-that-is-not-key)). The
-  selected radio is AppKit's disc there and not Dekto's ring and dot, which are the accent's.
-- The filled part of a `ProgressBar` and of a `Slider` is opaque grey 170 in such a window, in
-  both appearances and whatever its colour (hue-5d). `ProgressBar` declares it; native knows it
-  for a slider, which has no `inactive_style`
+  selected radio is AppKit's disc there and not Dekto's ring and dot, which are the accent's. A
+  disabled `Checkbox` and `RadioGroup` item have that grey in a key window as well, as AppKit's
+  do; a disabled on `Switch` and a disabled selected segment keep the accent at 180/255 (hue-10).
+- The filled part of a `ProgressBar` is opaque grey 170 in such a window, in both appearances and
+  whatever its colour (hue-5d). A `Slider`'s is black or white at 36/255 over its track, which is
+  black or white at 25/255, and grey 170 only over a track colour of the app's own (hue-10).
+  `ProgressBar` declares it; native knows it for a slider, which has no `inactive_style`
   ([slider.md](../gpui/components/slider.md#paint)).
+- A held segment that is selected has `"accentPressed"`, or its `tintColor` with a tenth of black
+  in Light and of white in Dark (hue-10).
 - Native's own default for a split's divider is a pair, and for a slider's fill the accent, so JS
   sends neither.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
@@ -96,8 +101,9 @@ The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. All of them are 
 - In a selected row of the focused list, the title of every button that is not filled is white,
   the red one too, as AppKit's is (hue-5c). It is the `selectedStyle` any row's text has.
 - Two faces stay unlike AppKit's, because each needs an overlay for two states at once: a
-  standard button's in a selected row, and a filled button's while it is held in a window that is
-  not key (hue-5d, [button.md](../gpui/components/button.md)).
+  standard button's in a selected row (hue-5d), and any button's or segment's while it is held in
+  a window that is not key, which looks as if it were not held (hue-10, [TL-5](TL-5.md),
+  [button.md](../gpui/components/button.md)).
 - A destructive `Button` has a red title, or a red face when it is filled. AppKit draws no
   difference outside an alert; a prop that shows nothing would be useless. The red is the
   system's. An app that wants more contrast gives the button a `color`, or draws its own text
@@ -165,8 +171,8 @@ needs.
 - GPUI sets no appearance per window, so `NSApplication`'s counts for all of them: two windows of
   one app differ only between one window's notice of a change and the next one's.
 - An input's text is shaped again when its colour changes, as it has been since v51.
-- No name stands for AppKit's dimmed accent, so a checked box, an on switch and a selected
-  segment that are disabled keep the blue accent's measured faces whatever the accent is. The
+- No name stands for AppKit's dimmed accent, so an on switch and a selected segment that
+  are disabled keep the blue accent's measured face whatever the accent is. The
   digit of today in a `DateCalendar` stays blue for the same reason.
 - macOS has the colour of `"fill"` from version 14, so before it that one name draws a measured
   value. Off macOS and on GPUI's test window all of them do: there they follow Light and Dark,
@@ -199,4 +205,5 @@ segments of an inactive window, as AppKit draws them), hue-5d (every other contr
 inactive window), hue-6 (the default button), hue-6b (Return
 is its key while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
-chat and the gallery).
+chat and the gallery), hue-10 (what a second look beside AppKit found wrong in the controls'
+colours).

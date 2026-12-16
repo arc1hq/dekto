@@ -74,13 +74,15 @@ declarations, replacement callbacks included, emit no batch.
   title can have one because it is white in both states. The right face needs an overlay for
   "selected and held", which no prop has (test
   `selected_overlay_covers_the_pressed_one_in_both_effective_read_paths`).
-- **Held in a window that is not key (hue-5d).** A filled button is grey there and turns to its
-  held accent or `color` while it is pressed, because `pressed_style` is merged over
-  `inactive_style`; AppKit's is grey at 43/255. It is left so. Dekto's view accepts the first
-  click, and that click also makes the window key, so the accent is the colour the button is
-  about to have; only a press that leaves the window behind, as a Command-click may, holds it.
-  Turning the order round would take the held look from every control that declares an inactive
-  one, and the right face needs an overlay for "not key and held".
+- **Held in a window that is not key (hue-10).** A filled button stays grey there with its dark
+  title while it is held: `inactive_style` is merged over `pressed_style`
+  ([TL-5](../../decisions/TL-5.md)). Only a press that leaves the window behind, as a
+  Command-click does, holds it for long. A plain click makes the window key, and from that frame
+  the button shows its held face and white title together. With the order the other way round, as
+  hue-5d left it, a Command-click put the near-black title on blue or red (desk-22), and so would
+  the first frames of a plain click, as GPUI hears of the press before it hears that the window
+  is key. AppKit darkens its grey from 36/255 to 43/255 while held; Dekto's does not, as that
+  needs an overlay for "not key and held", which no prop has.
 - **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
   rest and 43/255 while held, and the height. hue-5c's probe drew a push, a default and a
   borderless button with the pointer over them and away: they do not change, and have no
@@ -150,7 +152,7 @@ Light is unchanged by DARK-3, except the off Switch track and the on thumb (look
 | Off Checkbox box, radio circle                        | white, #8c9096 1 pt ring  | white at 25/255, no ring (`TOGGLE_OFF_DARK`) |
 | Selected radio circle                                 | white, accent ring        | white at 25/255, accent ring                 |
 | Off Switch track                                      | black at 25/255           | white at 25/255 (`TOGGLE_OFF_DARK`)          |
-| Switch thumb                                          | white, 1 pt edge when off | white at 221/255                             |
+| Switch thumb                                          | white, 1 pt edge when off | white                                        |
 | Checked or mixed box, on track, radio dot, focus ring | `"accent"`                | `"accent"`                                   |
 | Check mark and dash                                   | white                     | white                                        |
 
@@ -172,13 +174,13 @@ each in sRGB. Readings on macOS 26:
 - On and mixed fill with AppKit's own shade of the accent, (0,119,249) in Light and
   (6,125,255) in Dark, with white marks. Dekto draws the accent itself in both, so
   the fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
-- The NSSwitch thumb is white in Light and white at 221/255 in Dark, in both states; over
-  the Dark on track it composites to (218,236,255). Dekto draws it over its track too, so
-  over the Dark off track the thumb reads about 3 levels above AppKit's.
+- The NSSwitch thumb read white in Light and white at 221/255 in Dark on macOS 26. On 27.2 it
+  is opaque white in every state (hue-10's probe: on and off, enabled and disabled, in a window
+  that is key and in one that is not, both appearances), and desk-22 saw it white on screen, so
+  Dekto's is white.
 - A selected NSButton radio is an accent disc with a white dot. Dekto keeps its own design
   in both appearances: an accent ring and an 8 pt accent dot.
-- Disabled: off faces drop to 13/255, filled states to about 111/255 with marks at 183/255,
-  and the NSSwitch thumb stays at 219 to 233/255 (see [Disabled faces](#disabled-faces)).
+- Disabled: off faces drop to 13/255 (see [Disabled faces](#disabled-faces)).
 - In an offscreen NSWindow that was never ordered in (not key), filled states turn grey
   (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change
   ([below](#toggles-in-a-window-that-is-not-key)).
@@ -212,8 +214,9 @@ disabled 80 in Light and 77 in Dark, which is the label ink or the tertiary one 
 
 - **RadioGroup** draws AppKit's disc here, not its own ring and dot: without the accent there
   is nothing the ring would keep. The dot stays 8 pt, where AppKit's is 4.5 pt.
-- **Switch** fades its track to the grey and back, over the 150 ms of a toggle. Its on thumb keeps a
-  clear edge: white reads better on this track (219 on white) than on an off one (230).
+- **Switch** turns grey and back in one frame, as AppKit's does (desk-22); only a toggle takes the
+  150 ms. No transition runs for a [change of the key window](window.md#activation) (hue-10).
+  Its on thumb keeps a clear edge: white reads better on this track (219 on white) than on an off one (230).
 
 ### Disabled faces
 
@@ -221,32 +224,35 @@ A disabled Checkbox, Switch or RadioGroup item keeps its row and face at full op
 fades only its label ([appearance](appearance.md#disabled-controls)). Its faces are
 AppKit's disabled ones:
 
-| Default ink (disabled)                             | Light                     | Dark                     |
-| -------------------------------------------------- | ------------------------- | ------------------------ |
-| Off box, radio circle, off Switch track            | black at 13/255, no ring  | white at 13/255, no ring |
-| Checked or mixed box, on track, radio ring and dot | `#9ec2fc` (158,194,252)   | `#204a81` (32,74,129)    |
-| Check mark and dash                                | white                     | white at 129/255         |
-| Switch thumb                                       | white, 1 pt edge when off | white at 219/255         |
+| Default ink (disabled)                  | Light                     | Dark                      |
+| --------------------------------------- | ------------------------- | ------------------------- |
+| Off box, radio circle, off Switch track | black at 13/255, no ring  | white at 13/255, no ring  |
+| Checked or mixed box, selected circle   | black at 19/255, no ring  | white at 19/255, no ring  |
+| Check mark, dash, radio dot             | `"tertiaryLabel"`, 66/255 | `"tertiaryLabel"`, 63/255 |
+| On Switch track                         | (28,116,244) at 180/255   | (34,127,254) at 180/255   |
+| Switch thumb                            | white, 1 pt edge when off | white                     |
 
-- **Off faces and thumbs** come from look-2's offscreen probe (`cacheDisplay` over black and
+- **Off faces** come from look-2's offscreen probe (`cacheDisplay` over black and
   over white, solved for alpha; macOS 26.5). An off face composites to 242 on white and 41
   on the 30 window, as desk-2 read AppKit's on screen (Dekto's faded faces read 255 with a
-  221 ring, and 36). The Dark thumb reads about 225 over its track (desk-2: AppKit 223,
-  Dekto's faded thumb 86 to 91).
-- **Filled states** need a key window, which the offscreen probe cannot draw (it draws the
-  grey inactive look). They are desk-2's on-screen readings of AppKit's dimmed accent
-  over the window colour, converted from the capture's display profile to sRGB (the
-  conversion returns the on-screen accent to `controlAccentColor` exactly). The Dark mark
-  is white at 129/255, which composites over the Dark fill to desk-2's (145,165,193).
-- **In doubt on macOS 27.2:** hue-5d's probe, whose window answers that it is key, draws a
-  disabled checked box and a disabled selected radio grey in that window too, the 19/255 above,
-  where desk-2 read a dimmed accent on macOS 26.5. Its disabled NSSwitch is a dimmed accent.
-  Dekto keeps desk-2's values until a screen answers.
-- **App colours:** a disabled control draws an app's `color` or `trackColor` at 111/255 of
-  its alpha (DARK-3's probe of AppKit's disabled filled states); an app `thumbColor` is
-  drawn as declared.
-- **Kept from Dekto's design:** a selected radio is a ring and dot over the off face, not
-  AppKit's filled disc.
+  221 ring, and 36).
+- **A checked or mixed box and a selected radio are grey (hue-10)** in a key window too, the look
+  they have [while the window is not key](#toggles-in-a-window-that-is-not-key). hue-10's probe
+  draws an NSButton in a window that answers that it is key: a face of 19/255 whose mark totals 80
+  in Light and 77 in Dark, whatever the accent, `bezelColor` or `contentTintColor`. desk-22 read
+  the faces on screen beside Dekto's, 236 and 46. An app's `color` is not drawn. A selected radio
+  is AppKit's disc, as without the accent there is nothing Dekto's ring would keep. Before, all
+  three were a dimmed accent, desk-2's reading of macOS 26.5.
+- **An on Switch keeps the accent (hue-10)**, at 180/255: the probe solves a disabled on NSSwitch
+  to (0,116,243) at 180/255 in Light and (11,128,255) at 180/255 in Dark. desk-22 read it on
+  screen as (95,157,247) and (33,98,188), which has 16 to 20 levels more red than those make over
+  the window, as AppKit blends in the display's colour space and Dekto in sRGB. Dekto keeps the
+  alpha and takes the colour that lands on the screen's values: (95,157,247) on white and
+  (33,99,188) on the 30 window. No system colour is that dimmed accent, so it is the blue one's
+  whatever the accent.
+- **App colours:** a disabled Switch draws an app's `trackColor.true` at 180/255 of its alpha, as
+  the probe's disabled NSSegmentedControl draws a red `selectedSegmentBezelColor` (NSSwitch takes no
+  colour), and `trackColor.false` at 111/255. An app `thumbColor` is drawn as declared.
 - **Light thumb edge (look-4, look-5, look-6):** NSSwitch separates its thumb from the off track
   with a soft shadow, enabled and disabled alike: look-4's headless probe solves the
   pixels next to the thumb to black at 9/255 more than the track, and on screen desk-3

@@ -56,6 +56,9 @@
               "focus_style": {
                 "border_color": "accent"
               },
+              "pressed_style": {
+                "background": "accent_pressed"
+              },
               "inactive_style": {
                 "background": [0, 0, 0, 33, 255, 255, 255, 33]
               },
@@ -378,6 +381,7 @@
                 "border_radius": 5
               }
             },
+            "pressed_style": "reset",
             "inactive_style": "reset",
             "accessibility": {
               "set": {
@@ -456,6 +460,11 @@
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
                 "border_radius": 5
+              }
+            },
+            "pressed_style": {
+              "set": {
+                "background": "accent_pressed"
               }
             },
             "inactive_style": {

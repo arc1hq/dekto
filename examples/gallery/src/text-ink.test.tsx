@@ -4,6 +4,7 @@ import { drawnColor } from "../../../packages/dekto/src/batch-styles.test-helper
 import type {
   Batch,
   ColorValue,
+  Props,
 } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
@@ -145,21 +146,24 @@ function tree(batches: Batch[], scheme: "light" | "dark") {
       if (!firstRaw.has(node)) firstRaw.set(node, content);
       node = parents.get(node);
     }
-  /** What `node` paints over: the window, then every ancestor fill, then its own. */
-  const surface = (node: number, window: Rgba): Rgba => {
+  /** The outermost ancestor of `node` first, `node` itself last. */
+  const chainTo = (node: number): number[] => {
     const chain: number[] = [];
     for (
-      let at = node as number | undefined;
+      let at: number | undefined = node;
       at !== undefined;
       at = parents.get(at)
     )
       chain.unshift(at);
-    return chain.reduce((below, at) => {
+    return chain;
+  };
+  /** What `node` paints over: the window, then every ancestor fill, then its own. */
+  const surface = (node: number, window: Rgba): Rgba =>
+    chainTo(node).reduce((below, at) => {
       const fill = backgrounds.get(at);
       return fill ? over(drawnColor(fill, scheme), below) : below;
     }, window);
-  };
-  return { parents, kinds, colors, firstRaw, surface };
+  return { parents, kinds, colors, firstRaw, chainTo, surface };
 }
 
 /**
@@ -241,6 +245,111 @@ test("every text root and field reads against what it paints over", () => {
     return false;
   });
   expect(added).toEqual([]);
+});
+
+/** The fills a pointer, a key or a drag lays over a node's own, by overlay. */
+const OVERLAYS = [
+  "hover_style",
+  "pressed_style",
+  "focus_style",
+  "selected_style",
+  "drop_style",
+] as const;
+
+/**
+ * How well every text reads in `scheme`, with each opacity on its way: the contrast of its
+ * ink at rest, and under each fill an overlay of it or of an ancestor lays down. GPUI
+ * multiplies an ancestor's opacity into each colour below it.
+ */
+function readings(batches: Batch[], scheme: "light" | "dark") {
+  const { kinds, colors, firstRaw, chainTo } = tree(batches, scheme);
+  const declared = new Map<number, NonNullable<Props["style"]>>();
+  const overlays = new Map<string, NonNullable<Props["style"]>>();
+  for (const batch of batches)
+    for (const op of batch.ops) {
+      if (op.op !== "create") continue;
+      const props: Pick<Props, "style" | (typeof OVERLAYS)[number]> =
+        op.kind.view ?? op.kind.text ?? {};
+      if (props.style) declared.set(op.id, props.style);
+      for (const name of OVERLAYS) {
+        const style = props[name];
+        // A named fill is AppKit's own for the look, and turns with the appearance.
+        if (style && typeof style.background !== "string")
+          overlays.set(`${op.id} ${name}`, style);
+      }
+    }
+  const found = new Map<string, number>();
+  for (const [node, kind] of kinds) {
+    if (kind !== "text") continue;
+    const chain = chainTo(node);
+    const read = (overlay?: { node: number; name: string }) => {
+      let opacity = 1;
+      let below: Rgba = NATIVE[scheme].window;
+      let ink: Rgba = NATIVE[scheme].label;
+      for (const at of chain) {
+        const laid =
+          overlay?.node === at
+            ? overlays.get(`${at} ${overlay.name}`)
+            : undefined;
+        const own = declared.get(at);
+        opacity *= laid?.opacity ?? own?.opacity ?? 1;
+        const fill = laid?.background ?? own?.background;
+        if (fill) below = over(faded(drawnColor(fill, scheme), opacity), below);
+        const color = laid?.color
+          ? drawnColor(laid.color, scheme)
+          : colors.get(at);
+        if (color && kinds.get(at) === "text") ink = color;
+      }
+      return contrast(over(faded(ink, opacity), below), below);
+    };
+    const name = `${node} ${firstRaw.get(node) ?? ""}`;
+    found.set(name, read());
+    for (const at of chain)
+      for (const overlay of OVERLAYS)
+        if (overlays.has(`${at} ${overlay}`))
+          found.set(
+            `${name} under ${overlay} of ${at}`,
+            read({ node: at, name: overlay }),
+          );
+  }
+  return found;
+}
+
+/** `color` with `opacity` multiplied into its alpha. */
+function faded(color: Rgba, opacity: number): Rgba {
+  return [color[0], color[1], color[2], color[3] * opacity];
+}
+
+test("no text reads worse in Dark than 3:1 and than in Light, faded, hovered or pressed", () => {
+  const light = readings(mounts.light, "light");
+  const dark = readings(mounts.dark, "dark");
+  const worse = [...dark].filter(
+    ([name, ratio]) => ratio < Math.min(3, light.get(name) ?? 3),
+  );
+  expect(worse).toEqual([]);
+});
+
+test("a border that cannot be seen at rest in Light cannot in Dark", () => {
+  const seen = (scheme: "light" | "dark") => {
+    const { parents, surface } = tree(mounts[scheme], scheme);
+    const found = new Set<number>();
+    for (const batch of mounts[scheme])
+      for (const op of batch.ops) {
+        if (op.op !== "create") continue;
+        const color = op.kind.view?.style?.border_color;
+        // A named colour turns with the appearance.
+        if (!color || typeof color === "string") continue;
+        const below = surface(
+          parents.get(op.id) ?? op.id,
+          NATIVE[scheme].window,
+        );
+        if (contrast(over(drawnColor(color, scheme), below), below) > 1.05)
+          found.add(op.id);
+      }
+    return found;
+  };
+  const light = seen("light");
+  expect([...seen("dark")].filter((node) => !light.has(node))).toEqual([]);
 });
 
 test("a live flip to Dark leaves no row or card on its Light ink or fill", () => {

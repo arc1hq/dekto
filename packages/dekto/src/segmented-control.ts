@@ -7,9 +7,11 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { type PressableProps, View } from "./components.js";
+import { DISABLED_ACCENT, DISABLED_FILL_ALPHA } from "./controls.js";
 import type { FocusTargetProps, ViewHandle } from "./focus-props.js";
 import {
   type ColorPair,
+  type ColorValue,
   plainColor,
   type StyleInput,
   StyleSheet,
@@ -54,9 +56,10 @@ export interface SegmentedControlProps
   selectionFollowsFocus?: boolean;
   accessibilityRole?: "radiogroup" | "tablist";
   /**
-   * Selected fill and focus ring, in place of the accent colour; a disabled selected
-   * segment draws it at 111/255 of its alpha. In a window that is not key the selected
-   * segment is grey, as on the Mac, whatever this is.
+   * Selected fill and focus ring, in place of the accent colour. A selected segment draws it
+   * a tenth darker in Light and lighter in Dark while it is held, and at 180/255 of its alpha
+   * while it is disabled. In a window that is not key it is grey, as on the Mac, whatever
+   * this is.
    */
   tintColor?: string;
   /** Track colour, in both appearances; defaults to black at 20/255 in Light, white at 20/255 in Dark. */
@@ -75,20 +78,25 @@ export interface SegmentedControlProps
   style?: StyleInput<ViewStyle>;
 }
 
-// AppKit's dimmed selected fill needs a key window, which a headless probe cannot draw,
-// so a disabled selected segment takes desk-2's on-screen reading of it over the track,
-// converted from the capture's display profile to sRGB (the same transform returns
-// Dekto's on-screen accent as exactly #007AFF). An app tintColor draws at 111/255 of its
-// alpha instead, as a disabled toggle draws an app colour. No system colour is that dimmed
-// accent, so it is the blue one's whatever the accent.
-const DISABLED_SELECTED: ColorPair = { light: "#91b8f1", dark: "#2b538b" };
-
 // In a window that is not key NSSegmentedControl's selected segment is grey, whatever the
 // accent or its own tint (hue-5c's offscreen probe, every segment style alike): black or
 // white at 50/255 in all, and 35/255 when disabled. These are what lands there over the
 // track's 20/255.
 const INACTIVE_SELECTED: ColorPair = { light: "#00000021", dark: "#ffffff21" };
 const INACTIVE_DISABLED: ColorPair = { light: "#00000010", dark: "#ffffff10" };
+
+/**
+ * The selected segment's fill while it is held: the accent's own held shade, and a tenth of
+ * black over an app's tint in Light and of white in Dark, as hue-10's offscreen probe draws a
+ * held NSSegmentedControl with a `selectedSegmentBezelColor`. In a window that is not key the
+ * grey one covers it.
+ */
+function heldFill(tint: string | undefined): ColorValue {
+  if (tint === undefined) return "accentPressed";
+  const mixed = (level: number) =>
+    shade(tint, 0.9, 1, "SegmentedControl", "tintColor", level);
+  return { light: mixed(0), dark: mixed(255) };
+}
 
 // NSSegmentedControl drawn offscreen under aqua and darkAqua (DARK-2, look-5): a track
 // of black or white at 20/255, NSColor.separatorColor (black or white at 25/255) over
@@ -304,11 +312,11 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
               : enabled
                 ? tint
                 : props.tintColor === undefined
-                  ? DISABLED_SELECTED
+                  ? DISABLED_ACCENT
                   : shade(
                       props.tintColor,
                       1,
-                      111 / 255,
+                      DISABLED_FILL_ALPHA,
                       "SegmentedControl",
                       "tintColor",
                     ),
@@ -316,6 +324,8 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           !enabled && styles.disabled,
         ],
       };
+      if (active && enabled)
+        row.pressedStyle = { backgroundColor: heldFill(props.tintColor) };
       if (active)
         row.inactiveStyle = {
           backgroundColor: enabled ? INACTIVE_SELECTED : INACTIVE_DISABLED,

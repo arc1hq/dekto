@@ -316,12 +316,12 @@ export type FocusGroup =
       columns?: number;
     };
 /**
- * View props. `scroll` is View-only. The effective style is `style`, then
- * `inactive_style` while the window is not key (v53), then `focus_style` while
- * focus-visible, then `hover_style` while hovered, then `pressed_style` while pressed,
- * then `selected_style` while its row is selected and emphasized, then `drop_style`
- * while it is the resolved drop target, each field overriding the one before; native
- * evaluates every state, JS is never told.
+ * View props. `scroll` is View-only. The effective style is `style`, then `focus_style`
+ * while focus-visible, then `hover_style` while hovered, then `pressed_style` while
+ * pressed, then `inactive_style` while the window is not key (v53), then
+ * `selected_style` while its row is selected and emphasized, then `drop_style` while it
+ * is the resolved drop target, each field overriding the one before; native evaluates
+ * every state, JS is never told.
  */
 export interface Props {
   window_drag?: true;
@@ -329,8 +329,8 @@ export interface Props {
   drop_style?: Style;
   selected_style?: Style;
   /**
-   * Applied over `style`, under every interaction overlay, while the window is not key
-   * (v53). View, Text, TextInput and Image only.
+   * Applied over `style` and the focus, hover and pressed overlays while the window is not
+   * key (v53). View, Text, TextInput and Image only.
    */
   inactive_style?: Style;
   /** View-only native focus-group declaration. */

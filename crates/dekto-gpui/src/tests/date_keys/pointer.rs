@@ -126,10 +126,10 @@ fn a_press_between_the_bezel_and_the_arrows_only_focuses_the_field() -> TestResu
     let mut app = TestAppContext::single();
     let mut field = Field::in_column(&mut app, date(nov_15()), pressable_column())?;
     let arrows = field.arrows()?;
-    // C3-5: the 3.25 pt gap from the bezel's right edge (the leaf less the 23.25 pt
+    // C3-5: the 2.75 pt gap from the bezel's right edge (the leaf less the 22.75 pt
     // arrow column) to the arrows' 20 pt hit area.
     let gap = point(arrows.origin.x - px(1.5), arrows.center().y);
-    let bezel_right = arrows.right() - px(23.25);
+    let bezel_right = arrows.right() - px(22.75);
     assert!(gap.x > bezel_right && gap.x < arrows.origin.x);
     // An unfocused field takes focus, as `NSWindow` gives a clicked control first
     // responder, and nothing else happens: no step and no ancestor press on release.

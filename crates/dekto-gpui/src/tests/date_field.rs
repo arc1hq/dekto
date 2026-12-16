@@ -221,6 +221,37 @@ impl Window {
         Ok(())
     }
 
+    /// Gives the surface an environment whose locale is en-US until a publish.
+    fn install_locale(&mut self) -> TestResult {
+        self.base.cx.update(|gpui_window, cx| {
+            self.base.entity.update(cx, |surface, cx| {
+                surface.install_environment(
+                    gpui_window,
+                    cx,
+                    Rc::new(|_| {}),
+                    Rc::new(|_| unreachable!("valid native sample")),
+                    crate::Titlebar::Standard,
+                    NativeLocale::fixed(Captured::en_us()),
+                )
+            })
+        })?;
+        Ok(())
+    }
+
+    /// Publishes `locale` as a change of the system's, after [`Self::install_locale`].
+    fn publish_locale(&mut self, locale: &Arc<Locale>) {
+        let captured = Captured {
+            locale: Arc::clone(locale),
+            fallback: None,
+        };
+        self.base.cx.update(|_, cx| {
+            self.base
+                .entity
+                .update(cx, |surface, cx| surface.locale_changed(captured, cx));
+        });
+        self.cx.run_until_parked();
+    }
+
     fn cursor(&mut self, segment: DateSegment, pending: Option<PendingDigits>) -> TestResult {
         if self.update(|surface| {
             surface
@@ -263,21 +294,20 @@ fn the_intrinsic_frame_is_the_widest_text_and_never_follows_the_value() -> TestR
         ],
     )?;
     // "44/44/4444" at 13 pt: ten characters and the field-only insets, 2.5 pt left
-    // and 3 pt right (C3-2); with arrows the left inset is 2 pt and the right one gives
-    // way to the 6.75 pt gap, the 13 pt face and its 3.5 pt margin (103.25 → 103 on
-    // the 2x grid).
+    // and 3 pt right (C3-2); with arrows the right inset gives way to the 6.25 pt gap, the
+    // 13 pt face and its 3.5 pt margin (103.25 → 103 on the 2x grid).
     let field = 10.0 * EM + 5.5;
     let with_arrows = 103.0;
-    assert!(near(px(10.0 * EM + 2.0 + 23.25), 103.25));
+    assert!(near(px(10.0 * EM + 2.5 + 22.75), 103.25));
     assert_eq!(
         window.painted(DATE),
         Some(bounds(10.0, 10.0, with_arrows, 26.0))
     );
     // Without arrows: the field alone, its line box rounded up plus 5.
     assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, field, 21.0)));
-    // 11 pt takes the small arrow column (C3-1): the regular gap scaled by 11/13, a
-    // 13 pt face and a 2 pt margin (88.71 → 88.5 at 2x); it is 22 tall.
-    let small_width = 10.0 * 11.0 * 0.6 + 2.0 + 6.75 * 11.0 / 13.0 + 15.0;
+    // 11 pt takes the small arrow column (C3-1): a 5.21 pt gap, a 13 pt face and a 2 pt
+    // margin (88.71 → 88.5 at 2x); it is 22 tall.
+    let small_width = 10.0 * 11.0 * 0.6 + 2.5 + 5.21 + 15.0;
     let Some(small) = window.painted(NUMERIC) else {
         return Err("small leaf painted".into());
     };
@@ -328,18 +358,7 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
             (NUMERIC, StepperProps::default()),
         ],
     )?;
-    window.base.cx.update(|gpui_window, cx| {
-        window.base.entity.update(cx, |surface, cx| {
-            surface.install_environment(
-                gpui_window,
-                cx,
-                Rc::new(|_| {}),
-                Rc::new(|_| unreachable!("valid native sample")),
-                crate::Titlebar::Standard,
-                NativeLocale::fixed(Captured::en_us()),
-            )
-        })
-    })?;
+    window.install_locale()?;
     window.redraw();
     assert_eq!(
         window.read(|surface| surface.renderer.date_locale_revision()),
@@ -354,20 +373,7 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     wide.validate()?;
     let wide = Arc::new(wide);
     let before = window.counters();
-    let publish = |window: &mut Window, locale: &Arc<Locale>| {
-        let captured = Captured {
-            locale: Arc::clone(locale),
-            fallback: None,
-        };
-        window.base.cx.update(|_, cx| {
-            window
-                .base
-                .entity
-                .update(cx, |surface, cx| surface.locale_changed(captured, cx));
-        });
-        window.cx.run_until_parked();
-    };
-    publish(&mut window, &wide);
+    window.publish_locale(&wide);
     let work = window.counters() - before;
     assert_eq!(
         window.read(|surface| surface.renderer.date_locale_revision()),
@@ -380,7 +386,7 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     // 165.65 and 145.9 round to the 0.5 pt device grid.
     let text = 8.0 * 2.0 * EM + 2.0 * EM;
     assert!(near(px(text + 5.5), 145.9));
-    assert!(near(px(text + 2.0 + 23.25), 165.65));
+    assert!(near(px(text + 2.5 + 22.75), 165.65));
     assert_eq!(window.painted(DATE), Some(bounds(10.0, 10.0, 165.5, 26.0)));
     assert_eq!(window.painted(OTHER), Some(bounds(10.0, 36.0, 146.0, 21.0)));
     assert_ne!(window.painted(DATE).map(|bounds| bounds.size.width), width);
@@ -403,7 +409,7 @@ fn a_locale_change_remeasures_date_leaves_only_and_once() -> TestResult {
     );
     // A time-zone republish carries an equal locale: nothing re-measures or reshapes.
     let before = window.counters();
-    publish(&mut window, &Arc::new((*wide).clone()));
+    window.publish_locale(&Arc::new((*wide).clone()));
     let work = window.counters() - before;
     assert_eq!(
         window.read(|surface| surface.renderer.date_locale_revision()),
@@ -439,7 +445,7 @@ fn the_selected_segment_fills_only_while_focused_in_the_active_window() -> TestR
     };
     assert_eq!(window.fills(colors.content_active), [segments.month]);
     // The fill covers the month's two-digit slot plus 1 pt each side (N2).
-    assert!(near(segments.month.origin.x, 12.0 - 1.0), "{segments:?}");
+    assert!(near(segments.month.origin.x, 12.5 - 1.0), "{segments:?}");
     // 2 × 7.8 + 2 = 17.6, its right edge snapped to the 0.5 pt device grid.
     assert!(near(segments.month.size.width, 17.5), "{segments:?}");
     // 16 pt at 13 pt, centred on the line box to the 0.5 pt device grid.
@@ -646,13 +652,13 @@ fn the_small_size_draws_appkits_13_by_16_face_and_full_size_chevrons() -> TestRe
     let hit = bounds(f32::from(face.origin.x) - 2.0, 10.0, 17.0, 22.0);
     assert_eq!(geometry, Some((hit, face.center().y)));
     // C4-3: the bezel runs the leaf's full 22 pt, 3 pt above and below the face, with
-    // the regular size's 6.5 pt corner; it still stops at the 20.71 pt arrow column,
+    // the regular size's 6.5 pt corner; it still stops at the 20.21 pt arrow column,
     // snapped to the 2x grid.
     let quads = window.bezel_quads();
     let [(bezel, _, _, radius)] = quads.as_slice() else {
         return Err(format!("one bezel: {quads:?}").into());
     };
-    let column_left = f32::from(leaf.right()) - (6.75 * 11.0 / 13.0 + 13.0 + 2.0);
+    let column_left = f32::from(leaf.right()) - (5.21 + 13.0 + 2.0);
     assert_eq!(bezel.origin, leaf.origin);
     assert_eq!(bezel.size.height, px(22.0));
     assert!(
@@ -685,9 +691,9 @@ fn the_field_only_text_sits_half_a_point_right_and_a_point_higher() -> TestResul
     else {
         return Err(format!("two date rows: {rows:?}").into());
     };
-    // With arrows, unchanged: 2 pt in, the 15.5 pt line box centred in the 26 pt leaf
+    // With arrows: 2.5 pt in (hue-10), the 15.5 pt line box centred in the 26 pt leaf
     // (10 + 5.25 → 15.0 on the 2x grid).
-    assert_eq!(arrowed.origin, point(px(12.0), px(15.0)));
+    assert_eq!(arrowed.origin, point(px(12.5), px(15.0)));
     // Without (C3-2): 2.5 pt in, and 1 pt above centre, so the digits' ink centres in
     // the frame as `AppKit`'s does (36 + 2.75 - 1 → 37.5).
     assert_eq!(field.line_height, px(15.5));
@@ -929,16 +935,16 @@ fn a_bezel_backs_the_text_area_in_light_and_dark() -> TestResult {
     let (Some(with_arrows), Some(field)) = (window.painted(DATE), window.painted(OTHER)) else {
         return Err("painted".into());
     };
-    // With arrows: the leaf less the 23.25 pt arrow column, 1 pt off top and bottom,
+    // With arrows: the leaf less the 22.75 pt arrow column, 1 pt off top and bottom,
     // so the face stays outside it, with a 6.5 pt corner (CUA-4 C4-2: `AppKit`'s fit
     // 6.25, which reads Dekto's corners 0.25 low). Without: the field grown by 1 pt on every side,
     // as `AppKit` draws an 81 × 23 bezel for a 79 × 21 frame (C3-2), with a 6 pt
     // corner; the leaf's own frame, which layout and hits use, is unchanged.
-    // The bezel's right edge snaps to the 0.5 pt grid as layout rounds: 103 − 23.25
-    // = 79.75 → 79.5.
+    // The bezel's right edge snaps to the 0.5 pt grid as layout rounds: 103 − 22.75
+    // = 80.25 → 80.
     assert!(near(with_arrows.size.width, 103.0), "{with_arrows:?}");
     assert_eq!(field, bounds(10.0, 36.0, 10.0 * EM + 5.5, 21.0));
-    let arrowed = bounds(10.0, 11.0, 79.5, 24.0);
+    let arrowed = bounds(10.0, 11.0, 80.0, 24.0);
     let drawn = field.dilate(px(1.0));
     assert_eq!(
         window.bezel_quads(),
@@ -989,7 +995,7 @@ fn a_narrow_value_and_a_pending_digit_fill_their_whole_slot() -> TestResult {
     assert_eq!(window.fills(colors.content_active), [segments.month]);
     // The slots never move with the value: the day's slot starts where a
     // two-digit month's would end, plus the slash.
-    let day_left = 12.0 + 2.0 * EM + EM - 1.0;
+    let day_left = 12.5 + 2.0 * EM + EM - 1.0;
     assert!(
         (f32::from(segments.day.origin.x) - day_left).abs() <= 0.25,
         "{segments:?}"
@@ -999,7 +1005,7 @@ fn a_narrow_value_and_a_pending_digit_fill_their_whole_slot() -> TestResult {
     // none; the slash after the month sits at the month slot's end.
     let row = window.row()?;
     // Where the glyph `position` characters in paints unshifted.
-    let shaped = |position: f32| 12.0 + EM * position;
+    let shaped = |position: f32| 12.5 + EM * position;
     // Whether glyph `index` of `row` paints at `x`, to well under a device pixel.
     let painted = |row: &DateRowProbe, index: usize, x: f32| {
         row.glyphs
@@ -1025,6 +1031,42 @@ fn a_narrow_value_and_a_pending_digit_fill_their_whole_slot() -> TestResult {
     assert_eq!(row.text, "1/1/2026");
     assert!(painted(&row, 2, shaped(2.0) + 2.0 * EM), "pending {row:?}");
     assert_eq!(window.fills(colors.content_active), [segments.day]);
+    Ok(())
+}
+
+/// desk-22: "17/11/2026" read as "17/ 11/2026", because the proportional `1` left a full
+/// two-digit month narrower than its slot. The `1` of this test's system face is half as
+/// wide as its other digits until the font asks for tabular ones.
+#[test]
+fn two_digit_fields_leave_no_space_after_a_separator_in_any_field_order() -> TestResult {
+    let mut app = super::support::faces::app();
+    let mut window = Window::new(
+        &mut app,
+        &Style::default(),
+        vec![(DATE, date_props(day(2026, 11, 17), true, Style::default()))],
+    )?;
+    window.install_locale()?;
+    for (pattern, text) in [
+        ("M/d/y", "11/17/2026"),
+        ("d/M/y", "17/11/2026"),
+        ("dd.MM.y", "17.11.2026"),
+        ("dd-MM-y", "17-11-2026"),
+        ("y-MM-dd", "2026-11-17"),
+        ("y/M/d", "2026/11/17"),
+        ("y. M. d.", "2026. 11. 17."),
+    ] {
+        let mut locale = Locale::en_us();
+        locale.date_pattern = pattern.into();
+        locale.validate()?;
+        window.publish_locale(&Arc::new(locale));
+        let row = window.row()?;
+        assert_eq!(row.text, text);
+        // Every character of this face but the proportional `1` is 0.6 em.
+        for (index, painted) in &row.glyphs {
+            let x = 12.5 + EM * f32::from(u16::try_from(*index)?);
+            assert!(near(*painted, x), "{text}: {painted} for glyph {index}");
+        }
+    }
     Ok(())
 }
 

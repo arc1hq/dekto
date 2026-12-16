@@ -84,9 +84,11 @@ export interface ViewProps
    */
   selectedStyle?: StyleInput<ViewStyle>;
   /**
-   * Applied natively over `style`, under the focus, hover and pressed overlays, while
-   * this View's window is not key (another window or app is active), as AppKit dims
-   * toolbar content. Evaluated natively, so it follows activation while JS is busy.
+   * Applied natively over `style` and the hover and pressed overlays while this View's
+   * window is not key (another window or app is active), as AppKit dims toolbar content.
+   * A click that makes the window key shows `pressedStyle` as soon as it is. It comes and
+   * goes in one frame, whatever transition `style` has. Evaluated natively, so it follows
+   * activation while JS is busy.
    * Edges are completed from `style`, as for `hoverStyle`.
    */
   inactiveStyle?: StyleInput<ViewStyle>;

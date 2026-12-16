@@ -338,6 +338,15 @@ test("every field draws the Mac's frame and has no box of its own", async () => 
   expect(framed("Name")).toBe(true);
 });
 
+test("the sidebar holds its width, so the chat takes what the window gains and loses", async () => {
+  const app = await launch();
+  const panes = [...app.page().kinds.values()].flatMap(
+    (kind) => kind.view?.split_pane ?? [],
+  );
+  // 250 is what a pane without a priority has, and its wire leaves out.
+  expect(panes.map(({ priority }) => priority ?? 250)).toEqual([260, 250]);
+});
+
 test("the title of the selected conversation is white on its blue row", async () => {
   const app = await launch();
   await converse(app, "Hello", "Hi");

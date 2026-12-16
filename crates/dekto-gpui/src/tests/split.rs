@@ -199,6 +199,39 @@ fn lowest_tier_resizes_proportionally_and_steady_frames_write_nothing() {
     assert_eq!(harness.renderer.layout.generation(), generation);
 }
 
+/// desk-22: the chat's sidebar went 220, 160, 274.5 as its window was narrowed and widened.
+/// With `NSSplitViewItem`'s sidebar priority, 260 against the other pane's 250, it keeps its
+/// width, as an `NSSplitViewController`'s does (hue-10's offscreen probe).
+#[test]
+fn a_sidebar_that_holds_keeps_its_width_as_the_window_narrows_and_widens() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = app.add_active_window_view(|_, _| Blank::default());
+    let mut widths = |priority: u16| {
+        let mut harness = Harness::new(
+            vec![
+                declaration(Some(220.0), priority, 160.0, Some(360.0)),
+                declaration(None, 250, 320.0, None),
+            ],
+            Direction::Row,
+            960.0,
+        );
+        harness.frame(cx, &view);
+        [560.0, 960.0, 700.0, 1100.0].map(|window| {
+            harness.resize(window);
+            harness.frame(cx, &view);
+            harness.size(65537)
+        })
+    };
+    let mut check = |priority, expected: [f64; 4]| {
+        let widths = widths(priority);
+        let near = |(actual, expected): (f64, f64)| (actual - expected).abs() < 0.25;
+        assert!(widths.into_iter().zip(expected).all(near), "{widths:?}");
+    };
+    check(260, [220.0; 4]);
+    // Equal priorities share each change in proportion, from the size the last one left.
+    check(250, [160.0, 274.5, 200.0, 314.5]);
+}
+
 #[test]
 fn promotion_at_minimum_uses_one_extra_compute() {
     let mut app = TestAppContext::single();

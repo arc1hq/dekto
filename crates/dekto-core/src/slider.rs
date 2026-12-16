@@ -135,13 +135,23 @@ impl Default for SliderProps {
 }
 
 impl SliderProps {
-    /// Native track colour when no colour is declared.
-    pub const DEFAULT_TRACK_COLOR: crate::ColorValue = crate::ColorValue::Rgba(crate::Color {
-        r: 200,
-        g: 200,
-        b: 200,
-        a: 255,
-    });
+    /// Native track colour when no colour is declared: `NSSlider`'s, black at 25/255 in Light
+    /// and white at 25/255 in Dark (hue-5d's offscreen probe), 230 on white and 52 on the
+    /// dark window's 30.
+    pub const DEFAULT_TRACK_COLOR: crate::ColorValue = crate::ColorValue::Pair {
+        light: crate::Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 25,
+        },
+        dark: crate::Color {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 25,
+        },
+    };
 
     /// Native filled-track colour when no colour is declared: the person's accent (HUE-1).
     pub const DEFAULT_FILL_COLOR: crate::ColorValue =

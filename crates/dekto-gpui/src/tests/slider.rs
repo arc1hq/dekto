@@ -997,7 +997,8 @@ fn a_flip_and_a_new_accent_redraw_the_parts_with_no_batch_no_event_and_no_layout
     Ok(())
 }
 
-/// Grey 170, which `NSProgressIndicator` fills its bar with in a window that is not key.
+/// Grey 170, which `NSProgressIndicator` fills its bar with in a window that is not key: the
+/// inactive fill over an app's own track.
 const GREY: Color = Color {
     r: 170,
     g: 170,
@@ -1043,6 +1044,60 @@ fn the_fill_is_grey_in_a_window_that_is_not_key_with_no_batch_no_event_and_no_la
             assert_eq!(work.measures, 0);
             assert!(window.take_events().is_empty(), "JS is told nothing");
         }
+    }
+    Ok(())
+}
+
+/// Black in Light and white in Dark at `alpha`, `NSSlider`'s inks.
+fn ink(scheme: ColorScheme, alpha: u8) -> Color {
+    let level = match scheme {
+        ColorScheme::Light => 0,
+        ColorScheme::Dark => 255,
+    };
+    Color {
+        r: level,
+        g: level,
+        b: level,
+        a: alpha,
+    }
+}
+
+/// hue-5d's and hue-10's offscreen probes of `NSSlider`: its track is ink at 25/255, 230 on
+/// white and 52 on the dark window's 30, key and not key. The fill is the accent, and 36/255
+/// more of the same ink over the track in a window that is not key: 197 and 81.
+#[test]
+fn an_undeclared_track_and_its_inactive_fill_are_the_ink_of_the_appearance() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (base, _accent) = open_with_accent(&mut app);
+    let mut window = Window { base };
+    let mut slider = declaration(padded()?, 50.0);
+    slider.track_color = None;
+    window.commit(vec![create(SLIDER, slider), append(0, SLIDER)])?;
+    for (scheme, ground, track_level, fill_level) in [
+        (ColorScheme::Light, 255.0, 230.0, 197.0),
+        (ColorScheme::Dark, 30.0, 52.0, 81.0),
+    ] {
+        flip(&mut window, scheme);
+        let (track, grey) = (ink(scheme, 25), ink(scheme, 36));
+        let drawn_track = window.quads(track);
+        let drawn_fill = window.quads(FILL);
+        assert_eq!((drawn_track.len(), drawn_fill.len()), (1, 1), "{scheme:?}");
+        assert_eq!(window.quads(grey), []);
+        let over = |color: Color, ground: f32| {
+            let alpha = f32::from(color.a) / 255.0;
+            f32::from(color.r) * alpha + ground * (1.0 - alpha)
+        };
+        let on_window = over(track, ground);
+        assert!((on_window - track_level).abs() < 1.0, "track {on_window}");
+        let filled = over(grey, on_window);
+        assert!((filled - fill_level).abs() < 1.0, "fill {filled}");
+
+        window.cx.deactivate_window();
+        window.cx.run_until_parked();
+        assert_eq!(window.quads(track), drawn_track);
+        assert_eq!(window.quads(grey), drawn_fill);
+        assert_eq!(window.quads(FILL), []);
+        window.activate();
     }
     Ok(())
 }

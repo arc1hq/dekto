@@ -58,7 +58,8 @@ Panes without a stored size share remaining space equally. Otherwise the lowest
 holding priority absorbs a resize in proportion to stored sizes. Commands, revealed
 panes and dragged panes form the top tier (1000), keeping their size while siblings
 absorb the change. A tier that hits its limits is frozen at Taffy's result and the next
-is promoted. All splits outside list rows, nested ones included, share `MAX_SPLIT_PASSES`
+is promoted. AppKit's sidebar item has priority 260 against its neighbour's 250, so a
+pane that must keep its width as the window changes sets `holdingPriority={260}`. All splits outside list rows, nested ones included, share `MAX_SPLIT_PASSES`
 (3) extra root computes per frame; remaining tiers continue next frame. Pinning every pane makes one
 tier that Taffy scales together, so a reset requests all panes but one.
 

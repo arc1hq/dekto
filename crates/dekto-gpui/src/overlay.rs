@@ -2,12 +2,18 @@
 //! applies to a node, the style a node is drawn with, and what a change of overlay can
 //! affect.
 //!
-//! The protocol's merge is `style`, then `inactive_style` while the window is not key
-//! (v53), `focus_style` while the node is the focus target of a key window and is
-//! focus-visible or a text field (the renderer's `shows_ring_on`), `hover_style` while
-//! hovered, `pressed_style` while pressed, `selected_style` while the nearest list row
-//! is selected in an emphasized list and `drop_style` while the node is the resolved
-//! target of a file drag, each set field overriding the one before.
+//! The protocol's merge is `style`, then `focus_style` while the node is the focus target
+//! of a key window and is focus-visible or a text field (the renderer's `shows_ring_on`),
+//! `hover_style` while hovered, `pressed_style` while pressed, `inactive_style` while the
+//! window is not key (v53), `selected_style` while the nearest list row is selected in an
+//! emphasized list and `drop_style` while the node is the resolved target of a file drag,
+//! each set field overriding the one before.
+//!
+//! The inactive look covers the hover and held ones because a control declares it on
+//! several nodes at once: a filled button greys its face and darkens its title. A held
+//! face over the grey one left that dark title on the accent colour while a Command-click
+//! held the button in a window that stayed behind (hue-10). A plain click makes the window
+//! key, and its held look shows from that frame.
 use dekto_core::{Cursor, Props, Style};
 use std::borrow::Cow;
 
@@ -102,7 +108,7 @@ pub(crate) fn effective(props: &Props, activity: Activity) -> Cow<'_, Style> {
         return Cow::Borrowed(&props.style);
     }
     let mut style = (*props.style).clone();
-    for overlay in [inactive, focus, hover, pressed, selected, drop]
+    for overlay in [focus, hover, pressed, inactive, selected, drop]
         .into_iter()
         .flatten()
     {
@@ -136,6 +142,13 @@ pub(crate) fn field<T: Copy>(
             .filter(|_| activity.hovered)
             .and_then(&read)
     };
+    let inactive = || {
+        props
+            .inactive_style
+            .style()
+            .filter(|_| activity.inactive)
+            .and_then(&read)
+    };
     drop.or_else(|| {
         props
             .selected_style
@@ -143,6 +156,7 @@ pub(crate) fn field<T: Copy>(
             .filter(|_| activity.selected)
             .and_then(&read)
     })
+    .or_else(inactive)
     .or_else(pressed)
     .or_else(hovered)
     .or_else(|| {
@@ -150,13 +164,6 @@ pub(crate) fn field<T: Copy>(
             .focus_style
             .style()
             .filter(|_| activity.focused)
-            .and_then(&read)
-    })
-    .or_else(|| {
-        props
-            .inactive_style
-            .style()
-            .filter(|_| activity.inactive)
             .and_then(&read)
     })
     .or_else(|| read(&props.style))

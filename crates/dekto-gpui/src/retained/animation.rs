@@ -496,11 +496,11 @@ impl Animations {
         false
     }
 
-    /// Drops the background and border motion of `id` whose target an appearance change
-    /// moved from `previous` to `next`: the change snaps, and the node draws the new
-    /// colours from the next frame on (HUE-1). A colour the change left alone, an opacity
+    /// Drops the paint motion of `id` whose target a change of appearance (HUE-1) or of the
+    /// window's key status (hue-10) moved from `previous` to `next`: the change snaps, and
+    /// the node draws the new look from the next frame on. A field the change left alone
     /// and a margin keep running.
-    pub(super) fn snap_colors(&mut self, id: NodeId, previous: &Decoration, next: &Decoration) {
+    pub(super) fn snap_changed(&mut self, id: NodeId, previous: &Decoration, next: &Decoration) {
         let Some(transition) = self.transitions.get_mut(&id) else {
             return;
         };
@@ -509,6 +509,9 @@ impl Animations {
         }
         if previous.border_color != next.border_color {
             transition.border_color = None;
+        }
+        if previous.opacity.to_bits() != next.opacity.to_bits() {
+            transition.opacity = None;
         }
         if transition.is_empty() {
             self.transitions.remove(&id);

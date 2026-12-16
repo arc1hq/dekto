@@ -6,7 +6,7 @@ import { hundredThousandRows } from "../rows.js";
 // Registered, so every row shares one normalised style instead of keeping its own.
 const rowStyles = StyleSheet.create({
   row: { height: 48, paddingHorizontal: 6, justifyContent: "center" },
-  hover: { backgroundColor: "#e7f5ff" },
+  hover: { backgroundColor: { light: "#e7f5ff", dark: "#1c3a52" } },
   focus: { borderWidth: 2, borderColor: "#4263eb" },
   title: { fontSize: 13 },
 });

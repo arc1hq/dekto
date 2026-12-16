@@ -139,7 +139,7 @@ pub(super) enum LastInput {
 
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "modality, activation and two target-kind caches vary independently; none is a state"
+    reason = "modality, activation, its change and two target-kind caches vary independently; none is a state"
 )]
 #[derive(Default)]
 pub(super) struct Focus {
@@ -155,6 +155,9 @@ pub(super) struct Focus {
     /// and ring without `visible`. Cached on focus and declaration changes.
     pub(super) text_field: bool,
     pub(super) inactive: bool,
+    /// Set while `Renderer::window_active` restyles what a change of key status touched:
+    /// those styles start no transition (hue-10).
+    pub(super) key_changing: bool,
     /// The window's way to the system's password protection (PWD-1), while its session
     /// runs and the process has an owner for it; see `Renderer::settle_secure_input`.
     secure_input: Option<Claim>,
@@ -292,6 +295,9 @@ impl Focus {
 }
 
 impl Renderer {
+    /// The window gained or lost key status. The looks that follow it change in the next
+    /// frame and never fade, as `AppKit`'s do: a transition is for a change of the app's or of
+    /// the pointer's, and a fading face would be apart from its text, whose ink has none.
     pub(crate) fn window_active(&mut self, tree: &Tree, active: bool) {
         let changed = self.focus.inactive == active;
         self.focus.inactive = !active;
@@ -326,11 +332,13 @@ impl Renderer {
         }
         let mut pending = Pending::default();
         let mut effect = Effect::default();
+        self.focus.key_changing = true;
         if let Some(id) = focused {
             self.restyle_state(tree, id, State::Focused, &mut pending, &mut effect);
         }
         // `inactive_style` (v53) follows the same flag in the same frame.
         self.restyle_inactive(tree, &mut pending, &mut effect);
+        self.focus.key_changing = false;
         self.recompute_cursors(tree);
         self.update_cursor();
         self.settle(tree, &pending, &mut effect);

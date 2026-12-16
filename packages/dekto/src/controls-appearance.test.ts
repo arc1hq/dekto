@@ -194,10 +194,9 @@ const LIGHT_LOOK = {
 
 // AppKit under darkAqua, drawn offscreen (DARK-3): an off NSButton checkbox or radio is
 // one flat face of white at 25/255 with no stroke, and so is an off NSSwitch track; the
-// NSSwitch thumb is white at 221/255 in both states; the NSProgressIndicator track is
+// NSSwitch thumb is white in every state (hue-10's probe); the NSProgressIndicator track is
 // white at 20/255. Filled states keep the accent and white marks of Light.
 const OFF_FACE = [255, 255, 255, 25];
-const DARK_THUMB = [255, 255, 255, 221];
 const DARK_LOOK = {
   checkboxes: [
     { ring: ACCENT, fill: OFF_FACE, border: CLEAR, mark: undefined },
@@ -205,8 +204,8 @@ const DARK_LOOK = {
     { ring: ACCENT, fill: ACCENT, border: ACCENT, mark: WHITE },
   ],
   switches: [
-    { ring: ACCENT, track: OFF_FACE, thumb: DARK_THUMB },
-    { ring: ACCENT, track: ACCENT, thumb: DARK_THUMB },
+    { ring: ACCENT, track: OFF_FACE, thumb: WHITE },
+    { ring: ACCENT, track: ACCENT, thumb: WHITE },
   ],
   progress: { track: [255, 255, 255, 20], fill: ACCENT },
   radios: [
@@ -488,53 +487,56 @@ test("a toggle with no label has no label View", () => {
   }
 });
 
-// AppKit's disabled faces. Off faces, tracks and the NSSwitch thumb come from look-2's
-// offscreen probe (cacheDisplay over black and over white, solved for alpha): an off
-// face or track is black or white at 13/255 (242 on white and 41 on the 30 window, as
-// desk-2 read them on screen), the Light thumb stays white and the Dark one is white at
-// 219/255 (desk-2: 223 over the track). Filled states need a key window, which the probe
-// cannot draw: they are desk-2's on-screen readings, converted from the capture's
-// display profile to sRGB, of AppKit's dimmed accent over the window colour, (158,194,
-// 252) in Light and (32,74,129) in Dark, with a white mark in Light and white at 129/255
-// in Dark (desk-2: (145,165,193) over the fill).
+// AppKit's disabled faces, all from offscreen probes (cacheDisplay over black and over
+// white, solved for alpha). look-2's: an off face or track is black or white at 13/255 (242 on
+// white and 41 on the 30 window, as desk-2 read them on screen). hue-10's, in a window
+// that answers that it is key: a checked box and a selected radio are black or white at 19/255
+// with a mark that totals 80 in Light and 77 in Dark, whatever the accent, only an on
+// switch keeps the accent, at 180/255, and the thumb is white on and off. desk-22 read the same faces on screen: 236 and 46, and
+// (95,157,247) and (33,98,188) for the switch.
 const LIGHT_OFF = [0, 0, 0, 13];
 const DARK_OFF = [255, 255, 255, 13];
-const LIGHT_FILL = [158, 194, 252, 255];
-const DARK_FILL = [32, 74, 129, 255];
-const DARK_MARK = [255, 255, 255, 129];
 const disabledLook = (
   off: number[],
   fill: number[],
   mark: number[],
-  thumb: number[],
+  track: number[],
 ) => ({
   checkboxes: [
     { ring: undefined, fill: off, border: CLEAR, mark: undefined },
-    { ring: undefined, fill, border: fill, mark },
-    { ring: undefined, fill, border: fill, mark },
+    { ring: undefined, fill, border: CLEAR, mark },
+    { ring: undefined, fill, border: CLEAR, mark },
   ],
   switches: [
-    { ring: undefined, track: off, thumb },
-    { ring: undefined, track: fill, thumb },
+    { ring: undefined, track: off, thumb: WHITE },
+    { ring: undefined, track, thumb: WHITE },
   ],
   progress: { track: expect.anything(), fill: ACCENT },
   radios: [
-    { ring: undefined, face: off, edge: fill, dot: fill, dotOpacity: 1 },
-    { ring: undefined, face: off, edge: CLEAR, dot: fill, dotOpacity: 0 },
+    { ring: undefined, face: fill, edge: CLEAR, dot: mark, dotOpacity: 1 },
+    { ring: undefined, face: off, edge: CLEAR, dot: mark, dotOpacity: 0 },
   ],
 });
 
 test.each([
-  ["light", disabledLook(LIGHT_OFF, LIGHT_FILL, WHITE, WHITE), 255, 242],
+  [
+    "light",
+    disabledLook(LIGHT_OFF, [0, 0, 0, 19], [0, 0, 0, 66], [28, 116, 244, 180]),
+    { window: 255, off: 242, on: 236, mark: 175, track: [95, 157, 247] },
+  ],
   [
     "dark",
-    disabledLook(DARK_OFF, DARK_FILL, DARK_MARK, [255, 255, 255, 219]),
-    30,
-    41,
+    disabledLook(
+      DARK_OFF,
+      [255, 255, 255, 19],
+      [255, 255, 255, 63],
+      [34, 127, 254, 180],
+    ),
+    { window: 30, off: 41, on: 47, mark: 98, track: [33, 98, 188] },
   ],
 ] as const)(
   "disabled %s controls draw AppKit's disabled faces at full opacity",
-  (scheme, expected, window, offFace) => {
+  (scheme, expected, screen) => {
     const runtime = realm(scheme);
     runtime.panel({
       checkbox: { disabled: true },
@@ -544,36 +546,43 @@ test.each([
     expect(runtime.errors).toEqual([]);
     const drawn = look(runtime.batches, scheme);
     expect(drawn).toEqual(expected);
-    const ground = [window, window, window, 255] as const;
+    const ground = [screen.window, screen.window, screen.window, 255] as const;
     const off = drawn.checkboxes[0]?.fill as unknown as Rgba;
-    expect(Math.round(over(off, ground)[0])).toBe(offFace);
-    if (scheme === "dark") {
-      // The mark over the fill and the thumb over the off track, as desk-2 read them.
-      const fill = over(DARK_FILL as unknown as Rgba, ground);
-      const mark = over(DARK_MARK as unknown as Rgba, fill);
-      [145, 165, 193].forEach((level, index) => {
-        expect(Math.abs((mark[index] ?? 0) - level)).toBeLessThanOrEqual(1);
-      });
-      const thumb = drawn.switches[0]?.thumb as unknown as Rgba;
-      const track = over(off, ground);
-      // desk-2 read 223 on screen; the probe's 219/255 over this track is 224.8.
-      expect(Math.abs(over(thumb, track)[0] - 223)).toBeLessThanOrEqual(2);
-    }
+    expect(Math.round(over(off, ground)[0])).toBe(screen.off);
+    const fill = over(drawn.checkboxes[1]?.fill as unknown as Rgba, ground);
+    expect(Math.round(fill[0])).toBe(screen.on);
+    const mark = over(drawn.checkboxes[1]?.mark as unknown as Rgba, fill);
+    expect(Math.round(mark[0])).toBe(screen.mark);
+    const track = over(drawn.switches[1]?.track as unknown as Rgba, ground);
+    screen.track.forEach((level, index) => {
+      expect(Math.abs((track[index] ?? 0) - level)).toBeLessThanOrEqual(1);
+    });
   },
 );
 
+// A disabled NSButton checkbox or radio with an app's `bezelColor` or `contentTintColor` is
+// the same grey as one without, so only a Switch draws an app's colour while disabled.
 test.each(["light", "dark"] as const)(
-  "a disabled %s control draws an app colour at AppKit's dimmed alpha",
+  "only a disabled %s Switch draws an app colour, at AppKit's dimmed alpha",
   (scheme) => {
+    const disabled = {
+      checkbox: { disabled: true },
+      switch: { disabled: true },
+      radio: { enabled: false },
+    };
     const colours = lookOf(scheme, {
-      checkbox: { color: "#ff0000", disabled: true },
-      switch: { trackColor: { true: "#0000ff" }, disabled: true },
-      radio: { color: "rgb(0, 255, 0)", enabled: false },
+      checkbox: { color: "#ff0000", ...disabled.checkbox },
+      switch: {
+        trackColor: { true: "#0000ff", false: "#00ff00" },
+        ...disabled.switch,
+      },
+      radio: { color: "rgb(0, 255, 0)", ...disabled.radio },
     });
-    // 111/255: DARK-3's offscreen probe of AppKit's disabled filled states.
-    expect(colours.checkboxes[1]?.fill).toEqual([255, 0, 0, 111]);
-    expect(colours.switches[1]?.track).toEqual([0, 0, 255, 111]);
-    expect(colours.radios[0]?.dot).toEqual([0, 255, 0, 111]);
+    const plain = lookOf(scheme, disabled);
+    expect(colours.checkboxes).toEqual(plain.checkboxes);
+    expect(colours.radios).toEqual(plain.radios);
+    expect(colours.switches[0]?.track).toEqual([0, 255, 0, 111]);
+    expect(colours.switches[1]?.track).toEqual([0, 0, 255, 180]);
   },
 );
 

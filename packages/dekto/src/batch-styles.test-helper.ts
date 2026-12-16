@@ -15,6 +15,7 @@ import type { Batch, ColorValue, Props, SystemColor } from "./protocol.js";
 const NAMED: Record<"light" | "dark", Partial<Record<SystemColor, Rgba>>> = {
   light: {
     accent: [0, 122, 255, 255],
+    accent_pressed: [0, 110, 230, 255],
     control_background: [255, 255, 255, 255],
     destructive: [255, 56, 60, 255],
     fill: [0, 0, 0, 20],
@@ -28,6 +29,7 @@ const NAMED: Record<"light" | "dark", Partial<Record<SystemColor, Rgba>>> = {
   },
   dark: {
     accent: [0, 122, 255, 255],
+    accent_pressed: [26, 135, 255, 255],
     control_background: [30, 30, 30, 255],
     destructive: [255, 66, 69, 255],
     fill: [255, 255, 255, 20],

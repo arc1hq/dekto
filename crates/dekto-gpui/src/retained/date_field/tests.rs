@@ -9,20 +9,20 @@ fn look(font_size: f32, arrows: bool) -> Look {
     }
 }
 
-/// A8 against the widest en-US text `CoreText` measured for the system font
-/// (digit 4 is widest: 8.290 at 13 pt, 7.144 at 11 pt; `/` is 3.885 and 3.416),
-/// re-measured for DP-FIX-1 with `CTFontGetAdvancesForGlyphs` on macOS 26.5.1.
+/// hue-10's offscreen `NSDatePicker` on macOS 27.2: 98 pt wide with its stepper and 78 × 21
+/// without. A8's small size is 86 × 22. The widths are the widest en-US text with tabular
+/// digits, 8.112 pt at 13 pt and 6.993 at 11 pt, and `/` at 3.885 and 3.416.
 /// GPUI's test shaper has fixed advances, so the real advances are injected.
 #[test]
-fn en_us_geometry_matches_a8_within_a_point() {
-    let regular = px(8.0 * 8.290 + 2.0 * 3.885);
-    let small = px(8.0 * 7.144 + 2.0 * 3.416);
+fn en_us_geometry_matches_nsdatepicker_within_a_point() {
+    let regular = px(8.0 * 8.112 + 2.0 * 3.885);
+    let small = px(8.0 * 6.993 + 2.0 * 3.416);
     let within = |actual: Pixels, target: f32| (f32::from(actual) - target).abs() <= 1.0;
     let with_arrows = intrinsic(regular, &look(13.0, true));
-    assert!(within(with_arrows.width, 99.0), "{with_arrows:?}");
+    assert!(within(with_arrows.width, 98.0), "{with_arrows:?}");
     assert!(within(with_arrows.height, 26.0), "{with_arrows:?}");
     let field = intrinsic(regular, &look(13.0, false));
-    assert!(within(field.width, 79.0), "{field:?}");
+    assert!(within(field.width, 78.0), "{field:?}");
     assert!(within(field.height, 21.0), "{field:?}");
     let small_arrows = intrinsic(small, &look(11.0, true));
     assert!(within(small_arrows.width, 86.0), "{small_arrows:?}");
@@ -54,9 +54,9 @@ fn the_field_only_frame_and_drawn_bezel_match_the_cua3_capture() {
     assert!((f32::from(drawn.right()) - ink_end - 4.5).abs() < 1e-3);
 }
 
-/// The with-arrows geometry CUA-3 passed stays: in the 99 pt frame (99.34 on the
-/// device grid) the face is 13 × 20 at 82.5–95.5, the hit area 20 pt from 79, and
-/// the bezel 24 pt tall, ending at the 23.25 pt arrow column.
+/// The with-arrows geometry CUA-3 passed stays: in a 99 pt frame the face is 13 × 20 at
+/// 82.5–95.5, the hit area 20 pt from 79, and the bezel 24 pt tall, ending at the arrow
+/// column, which is 22.75 pt since hue-10 gave half a point of its gap to the text's inset.
 #[test]
 fn the_regular_arrow_column_keeps_the_cua3_pass_numbers() {
     let regular = look(13.0, true);
@@ -71,7 +71,7 @@ fn the_regular_arrow_column_keeps_the_cua3_pass_numbers() {
     );
     assert_eq!(
         bezel(frame, &regular),
-        Bounds::new(point(px(0.0), px(1.0)), size(px(75.75), px(24.0)))
+        Bounds::new(point(px(0.0), px(1.0)), size(px(76.25), px(24.0)))
     );
     // C4-2: `AppKit`'s regular corner fits 6.25, the small one 6.5, and the fit reads
     // Dekto's known corners 0.25 low; both sizes take 6.5, the field-only form 6.
@@ -84,13 +84,13 @@ fn the_regular_arrow_column_keeps_the_cua3_pass_numbers() {
 /// C3-1: at 11 pt the face is `AppKit`'s 13 × 16, 2 pt from the right of the 86 pt
 /// frame and 71 pt in, with 7.5 pt chevrons; other sizes scale the nearer anchor.
 /// The CUA-3 small capture's 85 pt frame with the old 19.67 pt column puts GPUI's
-/// shaped widest text at 63.33 pt (`CoreText`'s advances give 63.98). C4-3: the
+/// shaped widest text at 63.33 pt (tabular digits give 62.78). C4-3: the
 /// bezel is the frame's full 22 pt (CUA-4: `AppKit`'s border rows 18 and 61 at 2x,
 /// Dekto's were 19 and 58), so the 22 pt frame and the face keep their place.
 #[test]
 fn the_small_arrow_column_matches_the_cua3_capture() {
     let small = look(11.0, true);
-    let coretext = intrinsic(px(8.0 * 7.144 + 2.0 * 3.416), &small);
+    let coretext = intrinsic(px(8.0 * 6.993 + 2.0 * 3.416), &small);
     assert!(
         (f32::from(coretext.width) - 86.0).abs() <= 1.0,
         "{coretext:?}"
@@ -106,7 +106,7 @@ fn the_small_arrow_column_matches_the_cua3_capture() {
     let drawn = bezel(at_origin(frame), &small);
     assert_eq!((drawn.top(), drawn.size.height), (px(0.0), px(22.0)));
     assert!(
-        (f32::from(drawn.right()) - 71.0 + 5.71).abs() < 0.1,
+        (f32::from(drawn.right()) - 71.0 + 5.21).abs() < 0.1,
         "{drawn:?}"
     );
     assert_eq!(small.bezel_radius(), px(6.5));
@@ -123,28 +123,20 @@ fn the_small_arrow_column_matches_the_cua3_capture() {
     assert!((ArrowMetrics::of(26.0).bezel_inset - 2.0).abs() < 1e-6);
 }
 
-/// `CoreText` advances of the 13 pt system font (`.SFNS-Regular`, macOS 26.5.1),
-/// and the ink extents the N1 checks need.
+/// One digit of the 13 pt system font with tabular digits (`CoreText`, macOS 27.2).
+const DIGIT_13: f32 = 8.112;
+
+/// `CoreText` advances of that font.
 fn advance_13(character: char) -> f32 {
     match character {
-        '0' => 8.112,
-        '1' => 5.954,
-        '2' => 7.770,
-        '3' => 8.074,
-        '4' => 8.290,
-        '5' => 7.960,
-        '6' | '9' => 8.201,
-        '7' => 7.325,
-        '8' => 8.227,
+        '0'..='9' => DIGIT_13,
         '/' => 3.885,
-        _ => unreachable!("test text holds digits and slashes"),
+        '.' => 3.783,
+        '-' => 6.056,
+        ' ' => 3.580,
+        _ => unreachable!("test text holds digits and separators"),
     }
 }
-
-/// Ink of "1" starts 0.832 pt into its advance; ink of "6" ends at 7.465 pt.
-const ONE_INK_START: f32 = 0.832;
-
-const SIX_INK_END: f32 = 7.465;
 
 /// `text` shaped as one LTR run with `advance` per character.
 fn line(text: &str, advance: impl Fn(char) -> f32) -> LineLayout {
@@ -178,84 +170,109 @@ fn line(text: &str, advance: impl Fn(char) -> f32) -> LineLayout {
 fn slots(format: &Format, date: CivilDate, pending: Option<PendingShown>) -> (String, Slots) {
     let (text, ranges) = format.display(date, pending);
     let layout = line(&text, advance_13);
-    let slots = Slots::new(&layout, &format.pieces(&ranges), px(advance_13('4')));
+    let slots = Slots::new(&layout, &format.pieces(&ranges), px(DIGIT_13));
     (text, slots)
 }
 
-/// N1 and N2 at 13 pt against `CoreText`'s advances, in the d/M/y locale CUA-2
-/// measured "17/ 11/2026" in.
+/// hue-10 drew `NSDatePicker` off screen in locales of each field order and selected each
+/// segment in turn. These are the fills' edges from its frame's left, to 0.25 pt, in the
+/// order of the pattern: 2026-11-17, whose month and day have two digits each.
 #[test]
-fn segment_slots_match_the_cua2_measurements() -> Result<(), Box<dyn std::error::Error>> {
-    let mut locale = Locale::en_us();
-    locale.date_pattern = "d/M/y".into();
-    locale.validate()?;
-    let format = Format::new(Arc::new(locale), 1);
+fn a_date_lays_out_as_nsdatepicker_does_in_every_field_order()
+-> Result<(), Box<dyn std::error::Error>> {
     let date = CivilDate {
         year: 2026,
         month: 11,
         day: 17,
     };
-    let (text, slots) = slots(&format, date, None);
-    assert_eq!(text, "17/11/2026");
-    let digit = advance_13('4');
-    let within = |actual: f32, target: f32, tolerance: f32| (actual - target).abs() <= tolerance;
-    // The day's slot is two widest digits from the text inset; "17" right-aligns
-    // in it, inking 6.0 pt in (N1).
-    assert_eq!(slots.segments.day.start, px(0.0));
-    assert!(within(f32::from(slots.segments.day.end), 2.0 * digit, 1e-3));
-    let ink_start = TEXT_INSET + f32::from(shift_at(&slots.shifts, 0)) + ONE_INK_START;
-    assert!(within(ink_start, 6.0, 0.25), "{ink_start}");
-    // N2: the fill is the whole slot plus the pad, 18.5 × 16 pt.
-    let fill = 2.0 * digit + 2.0 * SEGMENT_PAD;
-    assert!(within(fill, 18.5, 0.1), "{fill}");
-    assert!(within(FILL_HEIGHT * look(13.0, true).ratio(), 16.0, 0.0));
-    // The slash follows the day's slot; "11" right-aligns in the month's slot.
-    let month = &slots.segments.month;
-    assert!(within(
-        f32::from(month.start),
-        2.0 * digit + advance_13('/'),
-        1e-3
-    ));
-    let month_shift = shift_at(&slots.shifts, 3);
-    let month_glyphs = 2.0 * advance_13('1');
-    let month_x = advance_13('1') + advance_13('7') + advance_13('/');
-    assert!(within(
-        f32::from(month_shift) + month_x + month_glyphs,
-        f32::from(month.end),
-        1e-3
-    ));
-    // The slots tile the widest text exactly, so the frame never moves.
-    let widest = 8.0 * digit + 2.0 * advance_13('/');
-    assert!(within(f32::from(slots.segments.year.end), widest, 1e-3));
-    // N1: 7.5 pt from the year's ink to the arrow face in the intrinsic frame.
-    let frame = intrinsic(px(widest), &look(13.0, true));
-    let face = arrow_face(
-        Bounds::new(point(px(0.0), px(0.0)), frame),
-        &look(13.0, true),
-    );
-    let six = text.len() - 1;
-    let six_x = f32::from(line(&text, advance_13).x_for_index(six));
-    let ink_end = TEXT_INSET + f32::from(shift_at(&slots.shifts, six)) + six_x + SIX_INK_END;
-    let gap = f32::from(face.origin.x) - ink_end;
-    assert!(within(gap, 7.5, 0.25), "{gap}");
+    for (pattern, text, fills) in [
+        (
+            "M/d/y",
+            "11/17/2026",
+            [(1.5, 19.5), (21.5, 40.0), (41.5, 76.0)],
+        ),
+        (
+            "d/M/y",
+            "17/11/2026",
+            [(1.5, 19.5), (21.5, 40.0), (41.5, 76.0)],
+        ),
+        (
+            "d.M.y",
+            "17.11.2026",
+            [(1.5, 19.5), (21.5, 39.5), (41.5, 76.0)],
+        ),
+        (
+            "d-M-y",
+            "17-11-2026",
+            [(1.5, 19.5), (24.0, 42.0), (46.0, 80.5)],
+        ),
+        (
+            "y-MM-dd",
+            "2026-11-17",
+            [(1.5, 36.0), (40.0, 58.0), (62.5, 80.5)],
+        ),
+        (
+            "y/M/d",
+            "2026/11/17",
+            [(1.5, 36.0), (38.0, 56.0), (58.0, 76.0)],
+        ),
+        (
+            "y. M. d.",
+            "2026. 11. 17.",
+            [(1.5, 36.0), (41.5, 59.5), (65.0, 83.0)],
+        ),
+    ] {
+        let mut locale = Locale::en_us();
+        locale.date_pattern = pattern.into();
+        locale.validate()?;
+        let format = Format::new(Arc::new(locale), 1);
+        let (shown, slots) = slots(&format, date, None);
+        assert_eq!(shown, text);
+        for (segment, (left, right)) in format.order.into_iter().zip(fills) {
+            let slot = slots.segments.get(segment);
+            let start = TEXT_INSET + f32::from(slot.start) - SEGMENT_PAD;
+            let end = TEXT_INSET + f32::from(slot.end) + SEGMENT_PAD;
+            assert!((start - left).abs() < 0.3, "{pattern} {segment:?}: {start}");
+            assert!((end - right).abs() < 0.3, "{pattern} {segment:?}: {end}");
+        }
+        // Two-digit fields fill their slots, so no glyph moves from where it was shaped: the
+        // text has the spaces of the pattern and no other (desk-22 saw "17/ 11/2026").
+        for (index, _) in text.char_indices() {
+            let shift = f32::from(shift_at(&slots.shifts, index));
+            assert!(shift.abs() < 1e-3, "{pattern}: {shift} at byte {index}");
+        }
+        // The slots tile the widest text exactly, so the frame never follows the value.
+        let advances: f32 = text.chars().map(advance_13).sum();
+        assert!(
+            (f32::from(slots.width) - advances).abs() < 1e-3,
+            "{pattern}"
+        );
+    }
+    Ok(())
+}
+
+/// The face, hit area and bezel of the intrinsic en-US frame at 13 pt (CUA-2 N3, N4).
+#[test]
+fn the_arrow_column_follows_the_widest_text() {
+    let widest = 8.0 * DIGIT_13 + 2.0 * advance_13('/');
+    let regular = look(13.0, true);
+    let frame = at_origin(intrinsic(px(widest), &regular));
+    let within = |actual: f32, target: f32| (actual - target).abs() <= 1e-3;
     // N4: a 13 × 20 face centred in the 26 pt frame, 3.5 pt from its right edge;
     // the hit area is 20 pt wide from 3.5 pt left of the face, full height.
+    let face = arrow_face(frame, &regular);
     assert_eq!(face.size, size(px(13.0), px(20.0)));
     assert_eq!(face.origin.y, px(3.0));
-    let hit = arrow_hit(
-        Bounds::new(point(px(0.0), px(0.0)), frame),
-        &look(13.0, true),
-    );
-    assert!(within(f32::from(hit.size.width), 20.0, 1e-3), "{hit:?}");
-    assert_eq!(hit.size.height, frame.height);
+    assert!(within(f32::from(frame.right() - face.right()), 3.5));
+    let hit = arrow_hit(frame, &regular);
+    assert!(within(f32::from(hit.size.width), 20.0), "{hit:?}");
+    assert_eq!(hit.size.height, frame.size.height);
     // N3: the bezel stops where the arrow column starts, 1 pt off top and bottom.
-    let bezel = bezel(
-        Bounds::new(point(px(0.0), px(0.0)), frame),
-        &look(13.0, true),
-    );
-    assert!(within(f32::from(bezel.right()), TEXT_INSET + widest, 1e-3));
+    let bezel = bezel(frame, &regular);
+    assert!(within(f32::from(bezel.right()), TEXT_INSET + widest));
     assert_eq!((bezel.origin.y, bezel.size.height), (px(1.0), px(24.0)));
-    Ok(())
+    // N2: the fill is 16 pt tall at 13 pt.
+    assert!(within(FILL_HEIGHT * regular.ratio(), 16.0));
 }
 
 /// N2: a pending digit right-aligns in its segment's full slot, and a narrow
@@ -275,7 +292,7 @@ fn a_pending_digit_right_aligns_in_the_full_slot() {
     };
     let (text, slots) = slots(&format, date, Some(pending));
     assert_eq!(text, "1/1/2026");
-    let digit = advance_13('4');
+    let digit = DIGIT_13;
     let day = &slots.segments.day;
     assert!((f32::from(day.end - day.start) - 2.0 * digit).abs() < 1e-3);
     // The "1" of the day (byte 2) ends at its slot's right edge.

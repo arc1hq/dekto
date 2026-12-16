@@ -29,16 +29,16 @@ pub(super) const DEFAULT_FONT_SIZE: f32 = 13.0;
 /// The font size A8's regular geometry was measured at; arrow metrics scale from it.
 const REGULAR_FONT_SIZE: f32 = 13.0;
 
-/// Space between the field's left edge and its first segment slot with arrows. With
-/// slots of `CoreText`'s widest en-US digit (74.09 pt of text at 13 pt) a right-aligned
-/// "17" inks from 6.1 pt (N1: 6.0).
-const TEXT_INSET: f32 = 2.0;
+/// Space between the field's left edge and its first segment slot with arrows. With it every
+/// selected segment's fill lies within 0.3 pt of `NSDatePicker`'s in each field order
+/// hue-10's offscreen probe drew on macOS 27.2.
+const TEXT_INSET: f32 = 2.5;
 
 /// Space either side of the slots without arrows (CUA-3 C3-2). `AppKit`'s field-only
 /// digits ink 5.5 pt in from the 79 pt frame's left edge and stop 3.5 pt short of its
 /// right one; Dekto's shaped line, 70 pt of ink in a 77.5 pt frame, inked at 5.0 and
-/// stopped 2.5 short with 2 pt either side. The frame becomes 79 pt on screen (79.6 with
-/// `CoreText`'s advances, A8's 79 within a point).
+/// stopped 2.5 short with 2 pt either side. The frame is 78.2 pt with tabular digits
+/// (A8: 79; hue-10's probe on macOS 27.2: 78).
 const FIELD_INSET: Sides = Sides {
     left: 2.5,
     right: 3.0,
@@ -87,13 +87,13 @@ struct ArrowMetrics {
     chevron_width: f32,
 }
 
-/// The regular size at 13 pt (CUA-2 N4, A8, DP-FIX-1). The year's last digit inks about
-/// 0.75 pt inside its slot, which makes N1's 7.5 pt text-to-face gap; `NSStepper`'s 20 pt
-/// hit area starts 3.5 pt left of the face. Frame 99.3 × 26 (A8: 99 × 26), with 24 pt of
-/// bezel 1 pt off its top and bottom (N3).
+/// The regular size at 13 pt (CUA-2 N4, A8, DP-FIX-1). The gap makes the frame
+/// `NSDatePicker`'s 98 pt with its tabular digits (97.9; hue-10's probe). `NSStepper`'s 20 pt
+/// hit area starts 3.5 pt left of the face. The frame is 26 pt tall, with 24 pt of bezel 1 pt
+/// off its top and bottom (N3).
 const REGULAR_ARROWS: ArrowMetrics = ArrowMetrics {
     font_size: 13.0,
-    gap: 6.75,
+    gap: 6.25,
     face: Size2 {
         width: 13.0,
         height: 20.0,
@@ -107,16 +107,14 @@ const REGULAR_ARROWS: ArrowMetrics = ArrowMetrics {
 
 /// The small size at 11 pt (CUA-3 C3-1 capture and the DP-FIX-3 offscreen probe): a
 /// 13 × 16 face 2 pt in from the right with chevrons as wide as the regular ones. The
-/// gap stays the regular one scaled by 11/13, which already put the face's left edge
-/// where `AppKit`'s is (71 pt in, 6 pt after the year's ink, in the capture's shaped
-/// text); the wider face and narrower margin then make the frame `AppKit`'s 86 on screen
-/// (86.7 with `CoreText`'s advances, A8's 86 within a point). The 2 pt reach is derived
-/// from the small `NSStepper`'s 17 pt frame, not clicked. The bezel fills the 22 pt
-/// frame (CUA-4 C4-3): `AppKit`'s border rows run the frame's full height, 3 pt above
+/// gap and `TEXT_INSET` add up to what put the face's left edge where `AppKit`'s was (71 pt
+/// in); with tabular digits the frame is 85.5 wide, A8's 86 within a point. The 2 pt
+/// reach is derived from the small `NSStepper`'s 17 pt frame, not clicked. The bezel fills
+/// the 22 pt frame (CUA-4 C4-3): `AppKit`'s border rows run the frame's full height, 3 pt above
 /// and below the face, where an inset bezel was 20 tall, 2 pt from the face.
 const SMALL_ARROWS: ArrowMetrics = ArrowMetrics {
     font_size: 11.0,
-    gap: 6.75 * 11.0 / 13.0,
+    gap: 5.21,
     face: Size2 {
         width: 13.0,
         height: 16.0,
@@ -170,7 +168,7 @@ const BEZEL_RADIUS: Pixels = px(6.5);
 pub(super) const BEZEL_BORDER: Pixels = px(1.0);
 
 /// How far the selected-segment fill reaches past the segment's slot on each side.
-/// A 2-digit slot at 13 pt (16.58 pt) plus both is CUA-2's 18.5 pt fill within 0.1.
+/// A 2-digit slot at 13 pt (16.22 pt) plus both is `NSDatePicker`'s 18 to 18.5 pt fill.
 pub(super) const SEGMENT_PAD: f32 = 1.0;
 
 /// The selected-segment fill's height at 13 pt (N2: 16), scaled with the font and
@@ -1020,6 +1018,10 @@ fn epoch_day(stepper: &StepperProps) -> i32 {
     bound(stepper.state.value())
 }
 
+/// Shapes `content` with tabular digits, which `NSDatePicker`'s own font has (hue-10). Every
+/// digit then fills its slot position, so a full segment leaves no slack: with the
+/// proportional ones "17" was 3.3 pt narrower than its slot, which showed as a space before
+/// the next segment.
 fn shape(
     text: &WindowTextSystem,
     content: &str,
@@ -1031,6 +1033,7 @@ fn shape(
         len: content.len(),
         font: Font {
             weight: look.weight,
+            features: crate::style::TABULAR.clone(),
             ..Font::default()
         },
         // Glyph colour lives in the decoration runs at paint; shaping ignores it.

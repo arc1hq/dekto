@@ -524,8 +524,9 @@ function length(
 }
 
 /**
- * Internal: `color` with its RGB scaled by `fraction` and its alpha by `opacity`, as
- * hex. Throws as `parseColor` does for a colour it cannot read.
+ * Internal: `color` as hex, with `fraction` of its RGB and the rest of `level`, 0 for black
+ * and 255 for white, and its alpha scaled by `opacity`. Throws as `parseColor` does for a colour
+ * it cannot read.
  */
 export function shade(
   color: string,
@@ -533,12 +534,14 @@ export function shade(
   opacity: number,
   component: string,
   key: string,
+  level = 0,
 ): string {
   const [red, green, blue, alpha] = parseColor(color, component, key);
+  const rest = level * (1 - fraction);
   return `#${[
-    red * fraction,
-    green * fraction,
-    blue * fraction,
+    red * fraction + rest,
+    green * fraction + rest,
+    blue * fraction + rest,
     alpha * opacity,
   ]
     .map((channel) => Math.round(channel).toString(16).padStart(2, "0"))

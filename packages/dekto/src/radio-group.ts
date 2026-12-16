@@ -12,11 +12,10 @@ import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import {
   DISABLED_OFF,
   fadedLabel,
-  inactiveToggle,
+  greyToggle,
   OFF_EDGE,
   OFF_FACE,
   toggle,
-  toggleFill,
 } from "./controls.js";
 import {
   plainColor,
@@ -47,12 +46,12 @@ export interface RadioGroupProps
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
   /**
-   * Ring and dot of the selected item, and the focus ring, in place of the accent colour;
-   * a disabled item draws it at 111/255 of its alpha. Each circle is white in Light, with
-   * a #8c9096 ring when unselected; in Dark it is white at 25/255, with no ring when
-   * unselected. A disabled circle is AppKit's disabled off face, black or white at 13/255,
-   * and its label fades. In a window that is not key a selected circle is a grey disc with a
-   * dark dot, light in Dark, whatever the colour.
+   * Ring and dot of the selected item, and the focus ring, in place of the accent colour.
+   * Each circle is white in Light, with a #8c9096 ring when unselected; in Dark it is white
+   * at 25/255, with no ring when unselected. A disabled circle is AppKit's disabled off
+   * face, black or white at 13/255, and its label fades. A selected circle is a grey disc
+   * with a dark dot, light in Dark, whatever the colour, while it is disabled and in a window
+   * that is not key.
    */
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -113,8 +112,8 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
 // Dark is NSButton's radio drawn offscreen under darkAqua (DARK-3): an off circle is
 // one flat face of white at 25/255 with no stroke. AppKit fills a selected circle with
 // the accent and a white dot; Dekto keeps its Light design, an accent ring and dot,
-// over the Dark face. In a window that is not key there is no accent to keep, and the
-// circle is AppKit's: a grey disc with a dot in the label ink (hue-5d).
+// over the Dark face. Disabled, or in a window that is not key, there is no accent to keep,
+// and the circle is AppKit's: a grey disc with a dot in the label ink (hue-5d, hue-10).
 const styles = StyleSheet.create({
   group: { gap: 8 },
   // Never shrinks, so a long label wraps or overflows beside the whole circle.
@@ -166,8 +165,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
     items.map((item, index) => {
       const checked = item.value === props.value;
       const enabled = props.enabled !== false && item.enabled !== false;
-      const fill = toggleFill(props.color, !enabled, "RadioGroup");
-      const inactive = inactiveToggle(!enabled);
+      const grey = greyToggle(!enabled);
       return createElement(
         Fragment,
         { key: index },
@@ -192,16 +190,17 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
               style: [
                 styles.circle,
                 !enabled && styles.disabledCircle,
-                checked && { borderColor: fill },
+                checked && (enabled ? { borderColor: color } : grey.face),
               ],
-              ...(checked && { inactiveStyle: inactive.face }),
+              ...(checked && enabled && { inactiveStyle: grey.face }),
             },
             createElement(View, {
               style: [
                 styles.dot,
-                { backgroundColor: fill, opacity: checked ? 1 : 0 },
+                enabled ? { backgroundColor: color } : grey.dot,
+                { opacity: checked ? 1 : 0 },
               ],
-              ...(checked && { inactiveStyle: inactive.dot }),
+              ...(checked && enabled && { inactiveStyle: grey.dot }),
             }),
           ),
           // The label is the group's own Text, so it fades itself: no extra View.

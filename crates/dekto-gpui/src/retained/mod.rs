@@ -1130,7 +1130,8 @@ impl Renderer {
 
     /// Starts, retargets or cancels `id`'s paint transitions after its decoration went
     /// from `previous` to `next` under effective style `style`, whose timing applies (the
-    /// after-change style, as in CSS). A zero duration snaps everything in flight. Only
+    /// after-change style, as in CSS). A zero duration snaps everything in flight, and a
+    /// change of the window's key status what it changed. Only
     /// a node on screen in the previous drawn frame transitions; one created, revealed,
     /// realized, re-attached or culled since shows `next` at once, as CSS never
     /// transitions out of `display: none`.
@@ -1157,6 +1158,14 @@ impl Renderer {
             self.layout.point_margin(layout, scale)
         });
         if animation::same_paint(previous, next) && margin.is_none() {
+            return;
+        }
+        if self.focus.key_changing {
+            self.animation.snap_changed(id, previous, next);
+            if margin.is_some() {
+                self.animation.cancel_margin(id);
+                self.queue_restyle(slot);
+            }
             return;
         }
         if self.shown_last_frame(slot) {

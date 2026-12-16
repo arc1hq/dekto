@@ -240,6 +240,8 @@ export function App(): ReactNode {
           defaultSize={220}
           minSize={160}
           maxSize={360}
+          // A Mac sidebar's: the chat takes what the window gains and loses.
+          holdingPriority={260}
         >
           <Sidebar
             chats={state.chats}

@@ -336,8 +336,7 @@ Dekto's disabled text read 147 on white and 131 on a 40 card.
   so a View's opacity is the only treatment that reaches labels an app passes as
   children. The row and its face keep full opacity and draw AppKit's disabled faces
   ([button](button.md#disabled-faces)), as desk-2 measured them on screen (labels 192 and
-  86 already matched; the faded faces did not: a Dark switch thumb at 86 to 91 against
-  AppKit's 223).
+  86 already matched; the faded faces did not).
 - **Button** draws AppKit's disabled push button: a grey face and its title in the unset
   label ink at this opacity, so the title is `disabledControlTextColor`
   ([button](button.md#props-and-look)).
@@ -354,10 +353,10 @@ Dekto's disabled text read 147 on white and 131 on a 40 card.
   Text: an unselected label by this opacity, 176 on the Light track (172 on the opaque
   track before look-5) and 99 on the Dark one (AppKit 175 and 98), and the selected label, white, by 128/255, as
   desk-2's capture solves AppKit's in both appearances. A selected disabled segment
-  fills with AppKit's dimmed accent as desk-2 read it over the track, converted to sRGB:
-  `#91b8f1` (145,184,241) in Light and `#2b538b` (43,83,139) in Dark (Dekto's faded
-  accent read (162,198,240) and (34,70,108)); an app `tintColor` draws at 111/255 of its
-  alpha instead.
+  is the dimmed accent of a disabled on Switch
+  ([disabled faces](button.md#disabled-faces)), which lands on desk-22's readings of
+  AppKit's over the track within 3 levels, (91,153,243) in Light and (38,104,194) in Dark; an app
+  `tintColor` draws at 180/255 of its alpha instead.
 - A **DisclosureGroup header, Menu item and Toolbar item** fades its whole row by this
   opacity. Text with its own opaque ink fades from that ink: Menu's Light `#000000`
   reaches 181 and a Toolbar label's `#1d1d1f` 189 on white (AppKit's disabled toolbar

@@ -42,16 +42,16 @@ Without arrows the intrinsic width is the text plus 2.5 pt left and 3 pt right
 (`FIELD_INSET`; CUA-3 C3-2: AppKit's field-only digits ink 5.5 pt from the 79 pt
 frame's left edge and stop 3.5 pt short of its right one). The height is
 `ceil(1.2 × size) + 5` (`FIELD_PADDING`): 21 at 13 pt, 19 at 11 pt. With arrows the
-width is the text plus a 2 pt left inset (`TEXT_INSET`) and an arrow column of gap,
+width is the text plus a 2.5 pt left inset (`TEXT_INSET`) and an arrow column of gap,
 face and margin, and the height is the larger of the field's and the column's. There is
 no control-size prop, so the font size picks one of two measured columns
 (`ArrowMetrics::of`), stepping at 12 pt as AppKit's control sizes do, and scales it by
 font size over the column's own size:
 
-| Column (`ArrowMetrics`) | Font  | Gap          | Face    | Margin | Hit reach | Height | Bezel inset |
-| ----------------------- | ----- | ------------ | ------- | ------ | --------- | ------ | ----------- |
-| `SMALL_ARROWS`, < 12 pt | 11 pt | 6.75 × 11/13 | 13 × 16 | 2 pt   | 2 pt      | 22 pt  | 0           |
-| `REGULAR_ARROWS`, ≥ 12  | 13 pt | 6.75 pt      | 13 × 20 | 3.5 pt | 3.5 pt    | 26 pt  | 1 pt        |
+| Column (`ArrowMetrics`) | Font  | Gap     | Face    | Margin | Hit reach | Height | Bezel inset |
+| ----------------------- | ----- | ------- | ------- | ------ | --------- | ------ | ----------- |
+| `SMALL_ARROWS`, < 12 pt | 11 pt | 5.21 pt | 13 × 16 | 2 pt   | 2 pt      | 22 pt  | 0           |
+| `REGULAR_ARROWS`, ≥ 12  | 13 pt | 6.25 pt | 13 × 20 | 3.5 pt | 3.5 pt    | 26 pt  | 1 pt        |
 
 Both columns draw 7.5 pt wide chevrons. The small reach is derived from the small
 `NSStepper`'s 17 pt frame, not clicked. A patch of `date.arrows` restyles the leaf.
@@ -59,13 +59,14 @@ Both columns draw 7.5 pt wide chevrons. The small reach is derived from the smal
 ([stepper](stepper.md#size)): rounded once to device pixels, a declared side wins, and
 on an auto axis the frame is also the minimum.
 
-With the system font's CoreText advances (widest digit 4: 8.290 pt at 13 pt and
-7.144 pt at 11 pt; `/` 3.885 and 3.416 pt; `CTFontGetAdvancesForGlyphs` on macOS
-26.5.1) the formulas give 99.3 × 26 regular with arrows, 86.7 × 22 small (11 pt) with
-arrows and 79.6 × 21 field only: within a point of AppKit's design frames 99 × 26,
-86 × 22 and 79 × 21 (`sizeToFit` on macOS 26.5.1: 98 × 26, 86 × 22, 78 × 21). GPUI's
+The line is shaped with tabular digits (`tnum`), as the font `NSDatePicker` has unless
+an app sets one: 8.112 pt each at 13 pt and 6.993 pt at 11 pt, with `/` 3.885 and
+3.416 pt (CoreText, macOS 27.2). The formulas then give 97.9 × 26 regular with arrows,
+85.5 × 22 small (11 pt) with arrows and 78.2 × 21 field only: within a point of
+AppKit's 98, 86 and 78 pt widths (`sizeToFit`). On macOS 27.2 the regular picker with a
+stepper is 24 pt tall (26.5.1: 26); ours stays 26. GPUI's
 test shaper has fixed advances, so the `date_field` unit tests
-(`en_us_geometry_matches_a8_within_a_point` and its neighbours) check these numbers
+(`en_us_geometry_matches_nsdatepicker_within_a_point` and its neighbours) check these numbers
 and the slot geometry from the measured advances, and the windowed tests check the
 formulas under the test shaper.
 
@@ -74,10 +75,14 @@ formulas under the test shaper.
 Each segment sits in a fixed slot of its digit count times the widest digit's advance
 (two for month and day, four for the year, whatever the padding), its digits
 right-aligned in it; each literal takes its shaped advance between the slots. The slots
-tile the widest text, so nothing moves with the value, and a narrow value leaves its
-slack on the left ("17/ 11/2026" in d/M/y). With the measured advances a right-aligned
-"17" inks 6.1 pt from the field's left edge (CUA-2: 6.0), and the year's last digit
-inks 7.5 pt short of the arrow face (CUA-2: 7.5).
+tile the widest text, so nothing moves with the value. With tabular digits a two-digit
+month or day and the year fill their slots, so "17/11/2026" has no space of its own in
+any field order. An unpadded one-digit field keeps one digit's width free on its left
+("1/ 5/2026"), as `NSDatePicker`'s does. Digits of a font without `tnum`, as some
+locale's own digits may be, right-align in slots of their widest. With the measured
+advances every slot lies within 0.3 pt of where `NSDatePicker` draws its selected fill,
+for M/d/y, d/M/y, dd.MM.y, dd-MM-y, y-MM-dd, y/M/d and "y. M. d." (macOS 27.2, off
+screen).
 
 `Slots::new` lays the pieces out from the shaped line's own positions at each reshape,
 sorted by shaped x so bidi marks keep their visual order, and keeps one shift per piece,
@@ -160,7 +165,7 @@ step at the bound changes nothing and posts nothing.
 
 ### Text
 
-The origin is the left inset (2 pt with arrows, 2.5 pt without), centred vertically,
+The origin is the left inset (2.5 pt, with arrows and without), centred vertically,
 and without arrows raised 1 pt (`FIELD_RAISE`, scaled), because AppKit centres the
 digits' ink in the frame and a centred GPUI line box inked 1 pt low. It is snapped to
 device pixels. The ink is the declared `color`, otherwise the appearance's label ink
@@ -173,8 +178,8 @@ Its fill (`content_active`, the system accent from the list selection lane) and 
 ink (`alternate_selected_text`) show only while the leaf is the emphasised focus
 target: focused, in the active window, with the surface holding GPUI focus. In an
 inactive window there is no fill and no grey. The fill covers the segment's whole slot
-plus 1 pt a side (`SEGMENT_PAD`): 18.6 × 16 pt for a two-digit slot at 13 pt (CUA-2:
-18.5 × 16). Its height is 16 pt (`FILL_HEIGHT`) scaled with the font and centred on the
+plus 1 pt a side (`SEGMENT_PAD`): 18.2 × 16 pt for a two-digit slot at 13 pt (AppKit:
+18 to 18.5 × 16). Its height is 16 pt (`FILL_HEIGHT`) scaled with the font and centred on the
 line box, radius 4 pt (`SEGMENT_RADIUS`), edges snapped to device pixels.
 
 Pending digits paint unpadded, right-aligned in the full slot under the full fill, and
@@ -301,7 +306,7 @@ Any primary press first commits pending digits.
   its release delivers their `press`, so a `calendarOverlay` anchor View opens on a
   click on the text, as `NSDatePicker` does. It starts no input caret, text selection,
   slider, list-selection or reorder gesture, and claims no window drag.
-- In the gap between the bezel's right edge and the arrows' hit area (3.25 pt at 13 pt,
+- In the gap between the bezel's right edge and the arrows' hit area (2.75 pt at 13 pt,
   `DateFields::in_arrow_gap`): pointer focus, consumed, with no segment change, no step
   and no ancestor press, so no overlay opens (C3-5: AppKit did nothing there on a
   focused picker).

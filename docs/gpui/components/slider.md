@@ -16,17 +16,22 @@ are empty (crates/gpui/src/window.rs:4934; crates/gpui/src/scene.rs:87).
 
 The track, fill and thumb colours each take one colour, a pair or a system colour's name,
 resolved for the window while the quads are recorded (HUE-1). An undeclared fill, and with
-it the focus ring, is `"accent"` (`SliderProps::DEFAULT_FILL_COLOR`).
+it the focus ring, is `"accent"` (`SliderProps::DEFAULT_FILL_COLOR`). An undeclared track is
+NSSlider's, black at 25/255 in Light and white at 25/255 in Dark
+(`SliderProps::DEFAULT_TRACK_COLOR`): 230 on white and 52 on the 30 window, as desk-22 read
+AppKit's in Dark, where the opaque grey 200 of before was the brightest thing in the control
+(hue-10). The thumb's 1 pt outline has the track's colour: 230 over the white thumb in Light,
+where NSSlider's shadow reads 238 to 249 beside its knob, and nothing in Dark.
 
-In a window that is not key the fill is opaque grey 170 in both appearances, whatever its
-declared colour, and there is no focus ring (hue-5d). `record_slider` reads the window's key
-state while it records, so a key change costs a repaint: no batch, event or layout. hue-5d
-drew NSSlider off screen on macOS 27.2, key and not key: the fill goes from the accent, or
-from an app's `trackFillColor`, to label ink at 36/255 over the track (58/255 in all), the
-same with and without tick marks; the track and the white thumb do not change. Dekto draws
-170 rather than that ink because its default track is an opaque grey 200 where AppKit's is
-ink at 25/255: over 200 the ink would give 172 in Light but 208 in Dark, a fill that cannot
-be told from its track. 170 is NSProgressIndicator's own grey. A disabled Slider gets the
+In a window that is not key the fill is grey whatever its declared colour, and there is no
+focus ring (hue-5d). `record_slider` reads the window's key state while it records, so a key
+change costs a repaint: no batch, event or layout. hue-5d drew NSSlider off screen on macOS
+27.2, key and not key: the fill goes from the accent, or from an app's `trackFillColor`, to
+label ink at 36/255 over the track (58/255 in all), the same with and without tick marks; the
+track and the white thumb do not change. Dekto draws that ink over its default track, 197 on
+white and 81 on the 30 window (hue-10). Over a track of the app's own (`track_color`) it draws an
+opaque grey 170 in both appearances instead: NSSlider takes no such colour, and over a light
+track in Dark the ink could not be told from the track. 170 is NSProgressIndicator's own grey. A disabled Slider gets the
 same grey; Dekto's Slider has no disabled look of its own, where AppKit's fill is 37/255 in
 a key window and 42/255 in another.
 
