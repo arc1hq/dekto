@@ -1654,7 +1654,7 @@ test("Button changes its look in place, and an equal look sends nothing", () => 
   expect(runtime.errors).toEqual([]);
 });
 
-test("isDefault declares the default action and draws as accent, and a disabled Button declares none", () => {
+test("isDefault declares the default action and draws as accent, and a disabled Button keeps the declaration", () => {
   const runtime = realm();
   const render = (props: Record<string, unknown>) => {
     const sent = runtime.batches.length;
@@ -1692,26 +1692,24 @@ test("isDefault declares the default action and draws as accent, and a disabled 
       }),
     });
   }
-  expect(patched({ isDefault: true, disabled: true })).toEqual([
-    expect.objectContaining({
-      press: { set: false },
-      default_action: { set: false },
-    }),
-  ]);
-  expect(patched({ isDefault: true })).toEqual([
-    expect.objectContaining({
-      press: { set: true },
-      default_action: { set: true },
-    }),
-  ]);
+  // Native tells a disabled default button from none by the declaration without `press`.
+  for (const disabled of [true, false]) {
+    const [props] = patched({ isDefault: true, disabled });
+    expect(props).toMatchObject({ press: { set: !disabled } });
+    expect(props).not.toHaveProperty("default_action");
+  }
   expect(runtime.errors).toEqual([]);
-  // Created disabled, it declares nothing either.
-  const disabled = realm();
-  disabled.render("button", { title: "Done", isDefault: true, disabled: true });
-  const [batch] = disabled.batches;
-  expect(
-    createdProps(batch).get(findCreated(batch, hasRole("button"))),
-  ).not.toHaveProperty("default_action");
+  // Created disabled, and without an `onPress`, it declares the action and no press.
+  for (const props of [{ disabled: true, onPress() {} }, {}]) {
+    const still = realm();
+    still.render("button", { title: "Done", isDefault: true, ...props });
+    const [batch] = still.batches;
+    const created = createdProps(batch).get(
+      findCreated(batch, hasRole("button")),
+    );
+    expect(created).toMatchObject({ default_action: true });
+    expect(created).not.toHaveProperty("press");
+  }
 });
 
 test("a defaultAction of false is absence, so changing between the two sends nothing", () => {

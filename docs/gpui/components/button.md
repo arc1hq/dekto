@@ -46,7 +46,8 @@ declarations, replacement callbacks included, emit no batch.
 - **`color`** is one plain colour and wins over `variant` and `destructive`.
 - **`isDefault`** draws as `variant="accent"` unless a `variant` or a `color` is given, and
   Return presses the button ([the default button](focus.md#the-default-button)). A disabled
-  Button declares neither `press` nor `default_action`.
+  Button declares no `press` but keeps `default_action`, so that Return then presses no other
+  control.
 
 ### Disabled look
 
@@ -79,7 +80,8 @@ its caret and gets no `onBlur`; an app that commits on blur must also commit in 
 These hold for every focused pressable (`Renderer::route_key` in `retained::focus`);
 [menu](menu.md) items follow them.
 
-- Enter activates on a non-repeat key-down. Holding Enter still delivers repeat
+- Enter activates on a non-repeat key-down, where no
+  [default button](focus.md#the-default-button) takes the key. Holding Enter still delivers repeat
   `key_down` events to JS but posts no further `press`; pressing again after release
   activates again (test
   `tests::focus::held_enter_presses_once_and_preserves_repeat_key_events`). TextInput

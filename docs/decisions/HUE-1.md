@@ -82,13 +82,15 @@ record is what was settled before they were built. A unit that learns otherwise 
 - `isDefault` answers Return also while another button has the focus, and Space presses the
   focused one. Compared on a screen (desk-21), Return in an AppKit sheet of Cancel and a default OK
   pressed OK with the focus ring on Cancel, and Space pressed Cancel. The same Dekto sheet
-  answered Return with Cancel, which hue-6b changed. With no default button that can be pressed,
-  Return presses the focused control.
+  answered Return with Cancel, which hue-6b changed. Where no button is a default one, Return
+  presses the focused control.
+- While the default button is disabled, Return presses nothing. An OK that saves often disables
+  itself first, and a second Return would otherwise cancel the sheet and lose the work. Space still
+  presses the focused control. For this a disabled `Button` still declares `default_action`.
 - A focused element keeps Return when the key does more to it than press it, or is the key it is
   known by. A field's own `onSubmit` wins, so that a form never fires twice. So does the
   highlighted item of an open menu, and a declared link, as on the Mac and on the web. A day of
-  `DateCalendar` keeps Return because the calendar's JS waits for the press that follows the key,
-  and would drop the next click without it.
+  `DateCalendar` does not, since Return does nothing there.
 - A focused list with a current row and a focused date field keep Return, whether or not the
   app gave them something to do with it. Both act on the key in JS, so native cannot see the
   difference; pressing the button as well would do two things for one key.

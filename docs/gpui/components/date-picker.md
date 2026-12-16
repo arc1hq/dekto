@@ -496,7 +496,13 @@ keyboard reorder relies on.
 PageUp, PageDown and their Shift forms are inert. Space presses the focused cell, which
 is the value, so nothing changes. Native presses the focused cell on Return too; the
 cell records a non-repeated Return key-down and ignores the press it causes, so Return
-does nothing in the grid.
+does nothing in the grid. Where there is a [default button](focus.md#the-default-button)
+Return presses that one, and no press of the cell follows. So the record ends with the
+key-up and with the cell's blur as well, and only the cell's own `onPress` reads it. A
+click lands on the digits, which have a press handler without the record, so no click is
+ever ignored because of it. A key-up can go to another window, such as an alert the button
+opened. Then the cell ignores one press that is not a click on the digits (VoiceOver's, or
+one in the last 0.5 pt of a row), if no other key came first.
 
 ### Header paging
 

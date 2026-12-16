@@ -2625,7 +2625,7 @@ Native focus and keyboard behavior follows these rules.
   through the return chain; a menu above a dialog returns focus scope to that dialog.
   All navigation works while JS is blocked.
 - **Activation:** on a focused node with `press`, Enter delivers press
-  on a non-repeat key-down, unless it goes to the [default button](#default-button).
+  on a non-repeat key-down, unless a [default button](#default-button) takes the key.
   Space applies pressed state on key-down and delivers press on key-up only if
   focus has not moved. A focused TextInput is never activated by keys: Enter
   submits and Space types a space, with no press and no pressed state. A pointer
@@ -2686,9 +2686,9 @@ committed handler and discards absent handlers and unmounted targets.
 ### Default button
 
 `default_action` (v69, [HUE-1](decisions/HUE-1.md)) is a View-only boolean, default false,
-retained and patchable like `press`. JS declares it from an enabled Button's `isDefault`. It
-makes the View a candidate for Enter, also while another node has the focus. Native decides,
-in this order, for each Enter key-down:
+retained and patchable like `press`. JS declares it from a Button's `isDefault`, also while the
+Button is disabled and so declares no `press`. It makes the View a candidate for Enter, also
+while another node has the focus. Native decides, in this order, for each Enter key-down:
 
 1. With any modifier, Shift included, or on a repeat, no default button is pressed.
 2. These keep the key while they have the focus:
@@ -2697,25 +2697,27 @@ in this order, for each Enter key-down:
    - a selectable list with a cursor row, and a date field. Native takes no Enter for these
      two. `List` and `DatePicker` act on the `key_down` in JS, and whether the app asked them to
      is not on the wire, so the key stays theirs in any case;
-   - a node with `press` that is in the topmost `"menu"` popover, declares the accessibility
-     role `link`, or is a child of a View whose `focus_group` has `columns` and
-     `activation: "automatic"`. [Activation](#focus-and-keyboard) presses it.
+   - a node with `press` that is in the topmost `"menu"` popover or declares the accessibility
+     role `link`. [Activation](#focus-and-keyboard) presses it.
 3. Otherwise native posts one ordinary `press` for the first View in tree order that declares
    both `default_action` and `press`, has no hidden ancestor and is not hidden itself. Only the
    topmost blocking layer is searched, or, with none open, the window outside its layers. A
    default button behind that layer is never pressed.
-4. With no such View, and in the cases of points 1 and 2, the key does what it does in a window
-   without a default button. So Enter then presses a focused node with `press`, also with a
-   modifier.
+4. With no such View, but with one there that declares `default_action` without `press` and is
+   shown, Enter posts no `press` at all. An Enter that made a Button disable itself would
+   otherwise press the focused one, such as Cancel, when it is struck again.
+5. With no shown View there that declares `default_action`, and in the cases of points 1 and 2,
+   the key does what it does in a window without a default button. So Enter then presses a focused
+   node with `press`, also with a modifier.
 
-A focused node with `press` that loses the key to the default button gets no `press` and no
-pressed state. Space presses it as ever.
+A focused node with `press` that loses the key by point 3 or 4 gets no `press` and no pressed
+state. Space presses it as ever.
 
 The focused node has its `key_down` before that press, and the focus does not move. An app's own
 `onKeyDown` cannot hold the key back, because native never waits for JS. The View needs no
 focus and no `focusable`.
 
-A View that has `default_action` without `press` is never pressed. On every other kind the
+A View that has `default_action` without `press` is never pressed by Enter. On every other kind the
 prop fails decode in a create, and anything but `"keep"` in a patch is an apply `kind` error. A
 real change sets `NodeChange::focus_group`, which no layout or paint reads. A created View that
 declares it reports that flag too.

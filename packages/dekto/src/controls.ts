@@ -794,10 +794,11 @@ export interface ButtonProps
    */
   variant?: "standard" | "accent" | "borderless";
   /**
-   * Return presses this button, wherever the focus is in its sheet or window: give it to
-   * the one main action. A focused control or field that acts on Return itself comes
-   * first, a field's `onSubmit` included. Without a `variant` the button is an `"accent"`
-   * one.
+   * Return presses this button, wherever the focus is in its sheet or window, also on
+   * another button: give it to the one main action. A field's `onSubmit` comes first, and
+   * so do a few others that do more with Return than be pressed. While this button is
+   * `disabled`, Return presses no other button either. Without a `variant` it is an
+   * `"accent"` one.
    */
   isDefault?: boolean;
   /** The action destroys something: a red title, or a red face when the button is filled. */
@@ -901,13 +902,14 @@ export function Button(props: ButtonProps): ReactNode {
     accessibilityState: { disabled },
     focusable: !disabled && "keyboard",
   };
+  // Also while disabled: without a `press` beside it native lets Return press nothing.
+  if (isDefault) button.defaultAction = true;
   const title: Pick<TextProps, "style" | "inactiveStyle"> = {};
   if (disabled) {
     button.style = bare ? buttonStyles.disabledBare : buttonStyles.disabled;
     title.style = buttonStyles.disabledTitle;
   } else {
     if (props.onPress !== undefined) button.onPress = props.onPress;
-    if (isDefault) button.defaultAction = true;
     button.focusStyle = buttonStyles.focus;
     if (color !== null) {
       button.style = [buttonStyles.bare, { backgroundColor: color }];

@@ -26,7 +26,8 @@ toolbar member hidden by overflow) and unfocusable members are skipped. A focus 
 that native layout conceals is cleared, except that a toolbar overflow decision hands it
 to the bar's » or back to its last item ([toolbar](toolbar.md#overflow)). `Toolbar`'s »
 is a focusable `button`, the last cell of the bar's manual group, so Left and Right reach
-it from the last shown item and Enter or Space opens its menu. A nested group is
+it from the last shown item and Enter or Space opens its menu (Enter only where no
+[default button](#the-default-button) takes it). A nested group is
 one stop whose own selection is resolved only when entry reaches it. Tab from any
 member leaves its outermost group within the current blocking scope, with no JS
 round trip. One link walk serves nodes and group stops alike. Modal initial focus, tab-popover initial focus and pending
@@ -271,9 +272,11 @@ Enter presses a Button with `isDefault` also while another control has the focus
 presses the focused one, as AppKit has it; the order is in
 [protocol](../../protocol.md#default-button) ([HUE-1](../../decisions/HUE-1.md)).
 `Handler::DefaultButton` comes right before `Handler::Activation` in the key router and consumes
-the key it presses with, so the focused control gets no press. When no button can answer, the key
-goes on to Activation. The handler has to ask about some claims itself (`keeps_enter`), because
-the handlers before it consume no such Enter:
+the key it presses with, so the focused control gets no press. It consumes the key as well when a
+default button is shown but none can be pressed: a Return that saves and so disables OK must not
+cancel the sheet when it is struck again. It does so only for a focused node that Activation would
+press. Without any default button the key goes on to Activation. The handler has to ask about some
+claims itself (`keeps_enter`), because the handlers before it consume no such Enter:
 
 | Claim                            | Why the router does not show it                                  |
 | -------------------------------- | ---------------------------------------------------------------- |
@@ -281,14 +284,13 @@ the handlers before it consume no such Enter:
 | A composition                    | The input method ends it outside the router                      |
 | A list's `onRowAction`           | JS calls it on the `key_down`                                    |
 | A date field's calendar          | JS opens it on the `key_down`                                    |
-| A menu item, a link, a grid cell | Activation, which comes later, presses it                        |
+| A menu item, a link              | Activation, which comes later, presses it                        |
 
 Of the controls that Enter only presses, the last row names those that keep it
 (`keeps_its_press`). Enter takes a menu's highlighted item, and Space there may belong to
-type-ahead. Enter is the key of a declared `link`. The grid cell is `DateCalendar`'s: the parent's
-group has `columns` and automatic activation, so the arrows have pressed the cell already. Its JS
-records Return's `key_down` and ignores the press that follows
-([date picker](date-picker.md)). Without that press it would ignore the next click on the cell.
+type-ahead. Enter is the key of a declared `link`. A day of `DateCalendar` does not keep it: the
+calendar's JS ignores the press a Return causes, and allows for a Return that causes none
+([date picker](date-picker.md#keys-and-edge-paging)).
 
 So a focused list keeps Enter once it has a cursor, also when it has no `onRowAction`, and a
 focused date field always does. A list without a cursor has nothing to act on, and the button is
@@ -297,14 +299,17 @@ pressed.
 `Focus::default_actions` holds the window's nodes that declare `default_action`. It is kept at
 commit, from the change flag that created nodes report as well, and when a subtree is adopted
 from another window. A window with none pays one emptiness test for an Enter. Otherwise one
-walk over the scope finds the first button that can be pressed, and every node it reads counts in
-`focus_visits`. A button that declares itself disabled to assistive technology but has
-`press` is pressed, as it is when it is focused; Dekto's Button sends neither while disabled.
+walk over the scope finds the first button that can be pressed, or that there is only a disabled
+one, and every node it reads counts in `focus_visits`. A disabled one is a View with
+`default_action` and no `press`, which is what Dekto's Button sends. One that only declares itself
+disabled to assistive technology but has `press` is pressed, as it is when it is focused. A hidden
+one counts for nothing.
 The tests are in `tests/default_button.rs`.
 
 ## Invariants
 
-- An Enter presses at most one node: the default button, or else the focused one.
+- An Enter presses at most one node: the default button, or else the focused one. While the
+  default button is disabled it is neither, except for what keeps the key.
 - No focus-group key, entry or activation waits on JS or reads unmounted List rows.
 - Entry is linear in the mounted subtree; a declared entry is linear in its position.
 - A grid key costs O(`columns`) visits, never a scan of the group.

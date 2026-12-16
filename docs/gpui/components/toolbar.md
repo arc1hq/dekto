@@ -285,8 +285,9 @@ bar that hides something costs a probe and a final compute, on a bar that fits n
 and nothing is added to `retained/paint.rs`.
 
 **Activation.** Every press site posts `Renderer::activation` (`retained/toolbar.rs`):
-a pointer release, Enter, a Space release, an assistive Press and an automatic focus
-group's move. On a bar's `overflow` child while the bar conceals at least one `item` it
+a pointer release, Enter (which goes to a
+[default button](focus.md#the-default-button) first), a Space release, an assistive Press
+and an automatic focus group's move. On a bar's `overflow` child while the bar conceals at least one `item` it
 is `toolbar_overflow`, listing the concealed items in child order (AppKit's menu order,
 not the order they left in) and never a space; on any other node, or on a » with nothing
 to list, it is `press`, as before. It reads core at the moment of activation, so a

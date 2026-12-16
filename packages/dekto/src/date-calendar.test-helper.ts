@@ -246,6 +246,15 @@ export function calendarRealm(
         priority: "discrete",
       });
     },
+    keyUp(id: number, key: string) {
+      runtime.event({
+        node: id,
+        kind: "key_up",
+        key,
+        modifiers: NONE,
+        priority: "discrete",
+      });
+    },
     /** What native does for an arrow inside the grid: key, blur, focus, press. */
     arrow(from: number, key: string, to: number) {
       runtime.key(from, key);

@@ -358,8 +358,8 @@ function Calendar(spec: CalendarSpec): ReactNode {
   /** The key of the cell that shows `date`: the swapped pair trades keys. */
   const keyAt = (date: string) =>
     date === swap?.date ? swap.key : date === swap?.key ? swap.date : date;
-  // The focused cell's key, whether its last key was Enter, and the arrow whose
-  // native press JS turns into a move from the value. Handlers write it; render
+  // The focused cell's key, whether an Enter is down whose press may follow, and the arrow
+  // whose native press JS turns into a move from the value. Handlers write it; render
   // reads only the key, after a new value.
   const [focus] = useState(() => ({ key: "", enter: false, delta: 0 }));
   // The value last rendered, and the month the header paged to while it was the
@@ -502,22 +502,33 @@ function Calendar(spec: CalendarSpec): ReactNode {
       text.selectedStyle = { color: "#ffffff" };
     }
     if (enabled) {
-      // Native presses the cell for keys, a click presses either node.
-      props.onPress = text.onPress = () => {
+      // A click presses the digits: their tile covers the cell, all but 0.5 pt at the end
+      // of the last column (C4-4).
+      const press = () => {
         if (focus.delta) move(key, days + focus.delta);
-        // Native presses the focused cell on Return; A11 gives Return no meaning.
-        else if (focus.enter && focus.key === key) focus.enter = false;
         // While paged, or for another month's day, the pick is a move; a day of
         // the value's month is a plain pick, which keeps an edge page's swap.
         else if (paged || monthOf(day) - monthOf(days)) move(key, day);
         else spec.pick(day);
         focus.delta = 0;
       };
+      text.onPress = press;
+      // Native presses the cell itself for keys and assistive technology. A11 gives Return
+      // no meaning, so its press is ignored. That press goes to a default button where
+      // there is one (HUE-1), so the record also ends with the key and with the focus.
+      props.onPress = () => {
+        if (focus.enter && focus.key === key) focus.enter = false;
+        else press();
+      };
+      props.onKeyUp = () => {
+        focus.enter = false;
+      };
       props.onFocus = () => {
         focus.key = key;
       };
       props.onBlur = () => {
         if (focus.key === key) focus.key = "";
+        focus.enter = false;
       };
       props.onKeyDown = ({ key: name, modifiers, repeat }: KeyEvent) => {
         focus.enter = name === "enter" && !repeat;

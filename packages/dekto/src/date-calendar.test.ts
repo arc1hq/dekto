@@ -360,6 +360,46 @@ test("PageUp and PageDown are inert, Space keeps the value and Return does nothi
   expectClean(runtime);
 });
 
+// Where there is a default button native presses that one, and never the day (HUE-1).
+test("a Return whose press goes to a default button swallows no later press of the day", () => {
+  const runtime = realm();
+  const calls: string[] = [];
+  runtime.render("calendar", {
+    value: "2026-11-17",
+    onChange: (iso: string) => calls.push(iso),
+  });
+  const day = runtime.cell(spoken("2026-11-19"));
+  runtime.focus(day);
+  const picks = (press: () => void) => {
+    calls.length = 0;
+    press();
+    return calls.length;
+  };
+  // A click presses the digits. It picks also when the key's release went to another
+  // window, such as an alert the button opened.
+  runtime.key(day, "enter");
+  expect(picks(() => runtime.press(runtime.digits(day)))).toBe(1);
+  // Space and VoiceOver press the cell itself.
+  runtime.key(day, "enter");
+  runtime.key(day, "space");
+  expect(picks(() => runtime.press(day))).toBe(1);
+  runtime.key(day, "enter");
+  runtime.keyUp(day, "enter");
+  expect(picks(() => runtime.press(day))).toBe(1);
+  // A sheet the button opened took the focus, and the release with it.
+  runtime.key(day, "enter");
+  runtime.blur(day);
+  runtime.focus(day);
+  expect(picks(() => runtime.press(day))).toBe(1);
+  // Without a default button each Return presses the day, and still does nothing.
+  for (let time = 0; time < 2; time++) {
+    runtime.key(day, "enter");
+    expect(picks(() => runtime.press(day))).toBe(0);
+    runtime.keyUp(day, "enter");
+  }
+  expectClean(runtime);
+});
+
 /**
  * Native's Tab entry into the grid (`group_entry`, focus.rs): the cell at the grid's
  * declared `focus_entry` position when it is focusable (v52), on Tab and Shift+Tab

@@ -1,12 +1,23 @@
 //! The default button (HUE-1): an Enter presses the first View of the key's scope that
 //! declares `default_action` and `press`, also while another control has the focus, unless
-//! the focused node does more with the key than be pressed.
+//! the focused node does more with the key than be pressed. While that button is disabled the
+//! key presses nothing.
 use super::{Walk, activates, descends, next};
 use crate::retained::{Renderer, live, props};
 use dekto_core::{
-    AccessibilityRole, Event, FocusGroupActivation, Kind, Modifiers, NodeChange, NodeId, NodeKind,
-    NodeRef, Tree,
+    AccessibilityRole, Event, Kind, Modifiers, NodeChange, NodeId, NodeKind, NodeRef, Tree,
 };
+
+/// What the scope of an Enter has for a default button.
+enum DefaultButton {
+    /// The first shown View in tree order that declares `default_action` and has `press`.
+    Ready(NodeId),
+    /// Shown Views declare `default_action`, and none has `press`: Button sends none while it
+    /// is disabled.
+    Disabled,
+    /// No shown View declares `default_action`.
+    Absent,
+}
 
 impl Renderer {
     /// Keeps `Focus::default_actions` equal to this window's live nodes that declare
@@ -34,8 +45,10 @@ impl Renderer {
         }
     }
 
-    /// Posts one ordinary press of the default button for a first, unmodified Enter that
-    /// the focused node does not keep. Returns whether it did; if not, the key goes on to
+    /// Takes a first, unmodified Enter that the focused node does not keep: posts one
+    /// ordinary press of the default button, or, while that is disabled, keeps the key from
+    /// pressing the focused control. An Enter that saved and so disabled OK would cancel the
+    /// sheet when it is struck again. Returns whether it took the key; if not, it goes on to
     /// `Activation`. One emptiness test in a window without a default button.
     pub(super) fn default_button_key(
         &mut self,
@@ -53,14 +66,17 @@ impl Renderer {
         {
             return false;
         }
-        let Some(node) = self.default_button(tree) else {
-            return false;
-        };
-        self.focus.post(Event {
-            node,
-            kind: Self::activation(tree, node),
-        });
-        true
+        match self.default_button(tree) {
+            DefaultButton::Ready(node) => {
+                self.focus.post(Event {
+                    node,
+                    kind: Self::activation(tree, node),
+                });
+                true
+            }
+            DefaultButton::Disabled => target.is_some_and(|id| activates(live(tree, id))),
+            DefaultButton::Absent => false,
+        }
     }
 
     /// Whether Enter does more to the focused node `id` than press it, which Space does
@@ -90,47 +106,48 @@ impl Renderer {
     ///
     /// - A menu's highlighted item. Enter takes it, and Space may belong to type-ahead.
     /// - A declared link, whose key Enter is on the Mac and on the web.
-    /// - A cell of a grid that presses its cells as the arrows move. `DateCalendar` records
-    ///   Enter's `key_down` and ignores the one press that follows it, so without that press
-    ///   it would ignore the next click on the cell.
     fn keeps_its_press(&self, node: NodeRef<'_>) -> bool {
         self.menu_scope().is_some()
             || props(node)
                 .and_then(|props| props.accessibility.as_deref())
                 .is_some_and(|declared| declared.role == Some(AccessibilityRole::Link))
-            || node
-                .parent()
-                .and_then(props)
-                .and_then(|props| props.focus_group)
-                .is_some_and(|group| {
-                    group.columns().is_some()
-                        && group.activation() == FocusGroupActivation::Automatic
-                })
     }
 
-    /// The first pressable default button, in tree order, of the topmost blocking layer,
-    /// or else of the window outside its layers, which are children of its root. One walk
-    /// over that scope at most, however many nodes declare one.
-    fn default_button(&mut self, tree: &Tree) -> Option<NodeId> {
-        if let Some(layer) = self.layers.topmost_blocking {
-            return self.first_default_action(live(tree, layer));
+    /// The default button of the topmost blocking layer, or else of the window outside its
+    /// layers, which are children of its root. One walk over that scope at most, however
+    /// many nodes declare one.
+    fn default_button(&mut self, tree: &Tree) -> DefaultButton {
+        let mut declared = false;
+        let ready = if let Some(layer) = self.layers.topmost_blocking {
+            self.first_default_action(live(tree, layer), &mut declared)
+        } else {
+            live(tree, self.nodes.get(self.root).id)
+                .children()
+                .filter(|child| props(*child).is_none_or(|props| props.layer.is_none()))
+                .find_map(|child| self.first_default_action(child, &mut declared))
+        };
+        match ready {
+            Some(node) => DefaultButton::Ready(node),
+            None if declared => DefaultButton::Disabled,
+            None => DefaultButton::Absent,
         }
-        live(tree, self.nodes.get(self.root).id)
-            .children()
-            .filter(|child| props(*child).is_none_or(|props| props.layer.is_none()))
-            .find_map(|child| self.first_default_action(child))
     }
 
     /// The first node at or below `root` that can answer Enter, skipping every subtree
-    /// that is hidden or concealed.
-    fn first_default_action(&mut self, root: NodeRef<'_>) -> Option<NodeId> {
+    /// that is hidden or concealed. Sets `declared` when it meets a shown declaration that
+    /// cannot.
+    fn first_default_action(&mut self, root: NodeRef<'_>, declared: &mut bool) -> Option<NodeId> {
         let mut cursor = root;
         loop {
             self.focus.visits += 1;
             if descends(cursor, root, Walk::Nodes)
-                && props(cursor).is_some_and(|props| props.default_action && props.press)
+                && let Some(props) = props(cursor)
+                && props.default_action
             {
-                return Some(cursor.id());
+                if props.press {
+                    return Some(cursor.id());
+                }
+                *declared = true;
             }
             cursor = next(cursor, root, Walk::Nodes);
             if cursor.id() == root.id() {

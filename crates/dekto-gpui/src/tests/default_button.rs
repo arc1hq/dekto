@@ -269,7 +269,7 @@ fn window_with_member(group: Props, props: Props) -> Result<TestWindow, Box<dyn 
 }
 
 /// Return is the default button's while a control that it would only press has the focus.
-/// Space still presses that control, and so does Return once no button can answer.
+/// Space still presses that control, and so does Return once no default button is there.
 #[test]
 fn a_focused_control_leaves_enter_to_the_button_and_keeps_space() -> TestResult {
     use AccessibilityRole as Role;
@@ -291,7 +291,7 @@ fn a_focused_control_leaves_enter_to_the_button_and_keeps_space() -> TestResult 
         ("RadioGroup", Role::Radio, group(Automatic, None)?),
         ("SegmentedControl", Role::Radio, group(Manual, None)?),
         ("Tabs", Role::Tab, group(Automatic, None)?),
-        ("a manual grid", Role::Button, group(Manual, Some(7))?),
+        ("DateCalendar", Role::Button, group(Automatic, Some(7))?),
     ] {
         windows.push((case, window_with_member(group, with_role(role, button()))?));
     }
@@ -321,10 +321,10 @@ fn a_focused_control_leaves_enter_to_the_button_and_keeps_space() -> TestResult 
         assert_eq!(presses(&window), [id(FOCUSED)], "{case}");
 
         window.commit(vec![can_press(DEFAULT, false)])?;
-        assert_eq!(enter(&mut window), press_of(FOCUSED), "{case}");
-        assert!(!consumed(&mut window), "{case}");
+        assert_eq!(enter(&mut window), [], "{case}");
         window.commit(destroy(DEFAULT))?;
         assert_eq!(enter(&mut window), press_of(FOCUSED), "{case}");
+        assert!(!consumed(&mut window), "{case}");
     }
     Ok(())
 }
@@ -379,16 +379,58 @@ fn a_focused_link_keeps_enter() -> TestResult {
     Ok(())
 }
 
-/// `DateCalendar` ignores the press that follows a Return on its cell, and would ignore the
-/// next click instead if that press went elsewhere.
+/// `isDefault` on a disabled Button: no `press` beside the declaration. Return then presses
+/// nothing that it would only press, so that the second Return on a sheet whose OK the first
+/// one disabled does not cancel it. Space still presses the focused control.
 #[test]
-fn a_cell_of_a_calendar_keeps_enter() -> TestResult {
-    let days = group(FocusGroupActivation::Automatic, Some(7))?;
-    let mut window = window_with_member(days, with_role(AccessibilityRole::Button, control()))?;
-    for button_answers in [true, false] {
-        window.commit(vec![can_press(DEFAULT, button_answers)])?;
-        assert_eq!(enter(&mut window), press_of(FOCUSED));
+fn a_disabled_default_button_keeps_enter_from_a_focused_control() -> TestResult {
+    let mut window = window_with_disabled_default()?;
+    assert_eq!(enter(&mut window), []);
+    assert!(consumed(&mut window));
+    assert_eq!(window.focus_target(), Some(id(FOCUSED)));
+    window.take_events();
+    window.key("space");
+    assert_eq!(presses(&window), [id(FOCUSED)]);
+    // Another one that can be pressed answers, after it or before it in the tree.
+    window.commit(vec![view(OTHER, default_button()), append(0, OTHER)])?;
+    assert_eq!(enter(&mut window), press_of(OTHER));
+    window.commit(vec![remove(0, DEFAULT), append(0, DEFAULT)])?;
+    assert_eq!(enter(&mut window), press_of(OTHER));
+    window.commit(destroy(OTHER))?;
+    assert_eq!(enter(&mut window), []);
+    // Hidden, or no longer declaring, it keeps nothing.
+    window.commit(vec![hide(DEFAULT, true)])?;
+    assert_eq!(enter(&mut window), press_of(FOCUSED));
+    assert!(!consumed(&mut window));
+    window.commit(vec![hide(DEFAULT, false)])?;
+    assert_eq!(enter(&mut window), []);
+    window.commit(vec![set_default(DEFAULT, Patch::Set(false))])?;
+    assert_eq!(enter(&mut window), press_of(FOCUSED));
+    Ok(())
+}
+
+fn window_with_disabled_default() -> Result<TestWindow, Box<dyn Error>> {
+    window_where(false, Kind::View(button()))
+}
+
+/// With nothing that Return would press, a disabled default button has no say in the key.
+#[test]
+fn a_disabled_default_button_leaves_other_enters_alone() -> TestResult {
+    let plain = Kind::View(Props {
+        focusable: Focusable::Yes,
+        ..styled(sized(80.0, 24.0))
+    });
+    for kind in [plain, input(TextInputProps::default())] {
+        let mut window = window_where(false, kind)?;
+        assert_eq!(enter(&mut window), []);
+        assert!(!consumed(&mut window));
     }
+    // A modified Return is not the button's, so it presses the focused control as ever.
+    let mut window = window_with_disabled_default()?;
+    assert_eq!(
+        enter_with(&mut window, Modifiers::shift(), false),
+        press_of(FOCUSED)
+    );
     Ok(())
 }
 
@@ -704,12 +746,14 @@ fn in_a_sheet_of_buttons_the_first_one_has_the_focus_and_the_default_one_the_key
     assert_eq!(presses(&window), [id(INSIDE)]);
     window.commit(vec![focus(INSIDE, false)])?;
     assert_eq!(enter(&mut window), press_of(INSIDE_OTHER));
-    // With its own button disabled the sheet is as one without: never the window's button.
-    window.commit(vec![
-        focus(INSIDE, true),
-        can_press(INSIDE_OTHER, false),
-        set_default(INSIDE_OTHER, Patch::Reset),
-    ])?;
+    // While OK is disabled Return presses neither Cancel nor the window's button, and
+    // without an OK it is Cancel's.
+    window.commit(vec![focus(INSIDE, true), can_press(INSIDE_OTHER, false)])?;
+    assert_eq!(enter(&mut window), []);
+    window.commit(vec![remove(LAYER, INSIDE_OTHER)])?;
+    assert_eq!(enter(&mut window), press_of(INSIDE));
+    // The window's own disabled one is behind the sheet, and says nothing in it.
+    window.commit(vec![can_press(DEFAULT, false)])?;
     assert_eq!(enter(&mut window), press_of(INSIDE));
     Ok(())
 }
@@ -718,13 +762,9 @@ fn in_a_sheet_of_buttons_the_first_one_has_the_focus_and_the_default_one_the_key
 /// neither the repeats nor the release of that key press anything else.
 #[test]
 fn a_held_enter_presses_nothing_more_when_its_button_is_disabled_or_gone() -> TestResult {
-    let disabled = vec![
-        can_press(INSIDE_OTHER, false),
-        set_default(INSIDE_OTHER, Patch::Reset),
-    ];
     for (reply, focused, next) in [
-        (disabled, INSIDE, INSIDE),
-        (destroy(LAYER), FOCUSED, DEFAULT),
+        (vec![can_press(INSIDE_OTHER, false)], INSIDE, vec![]),
+        (destroy(LAYER), FOCUSED, press_of(DEFAULT)),
     ] {
         let mut window = sheet_of_buttons()?;
         window.take_events();
@@ -736,8 +776,8 @@ fn a_held_enter_presses_nothing_more_when_its_button_is_disabled_or_gone() -> Te
         half_enter(&mut window, false, false);
         assert_eq!(presses(&window), []);
         assert_eq!(window.pressed(), []);
-        // The next Return is a key of its own.
-        assert_eq!(enter(&mut window), press_of(next));
+        // The next Return is a key of its own, and does not cancel what OK is busy with.
+        assert_eq!(enter(&mut window), next);
     }
     Ok(())
 }

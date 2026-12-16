@@ -265,8 +265,8 @@ take a `color` when it must stay opaque in every window. Numbers and states are 
 #### Return
 
 `isDefault` makes Return press the button, wherever the focus is in its sheet or window, as on
-the Mac. Space presses the control that has the focus. Give `isDefault` to one button there. A
-disabled one does not answer, and of several the first in the tree that can be pressed does.
+the Mac. Space presses the control that has the focus. Give `isDefault` to one button there. Of
+several, the first in the tree that can be pressed answers.
 
 ```tsx
 <Sheet visible={open} onRequestClose={close}>
@@ -289,19 +289,20 @@ Return for themselves while they have the focus:
 | A field that is composing text (Japanese, say) | Ends the composition                        |
 | A list with a current row                      | Calls `onRowAction`, or nothing without one |
 | A DatePicker                                   | Opens or closes its calendar, if it has one |
-| A day of a DateCalendar                        | Nothing                                     |
 | An item of an open menu                        | Takes the item                              |
 | Anything with `onPress` and the role `link`    | Presses it                                  |
 
 - A sheet starts with the focus on its first control. In one with only buttons, such as Cancel and
   OK, that is Cancel: Return still presses OK when OK has `isDefault`, and Space presses Cancel.
-- Without a default button that can be pressed, Return presses the focused control, as Space does.
-  So while OK is disabled, Return on a focused Cancel cancels.
+- While the default button is `disabled`, or has no `onPress`, Return presses no other control
+  either; Space still does. So if OK disables itself while it saves, a second Return does not
+  press Cancel. Only in a sheet or window where no shown button has `isDefault` does Return press
+  the focused control, as Space does.
 - Use `onSubmit` or `isDefault` for a form, not both for the same action: the field's
   `onSubmit` comes first and the button is not pressed. In a SearchField or ComboBox, `onSubmit`
   is the only way.
 - Return with Shift, Command, Control or Option does not press it, but still presses a focused
-  control. Holding the key presses once.
+  control, also while the default button is disabled. Holding the key presses once.
 - A View's own `onKeyDown` hears the key but cannot keep it from the button, and neither does its
   `onPress`. Leave `isDefault` out where Return has to reach that View.
 

@@ -80,7 +80,8 @@ enum Handler {
     /// with it than be pressed. After every handler that consumes an Enter of its own (a
     /// combobox popup), and before Activation, because on the Mac Return is the default
     /// button's also while another button has the focus. Consumes the key it presses with,
-    /// so that Activation never presses a second control for it.
+    /// so that Activation never presses a second control for it, and the key it keeps from
+    /// Activation while that button is disabled.
     DefaultButton,
     /// Enter, or Space on its release, presses the focused pressable control. After
     /// every handler that may give Enter or Space another meaning (combobox Enter, menu

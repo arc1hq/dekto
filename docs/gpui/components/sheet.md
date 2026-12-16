@@ -123,13 +123,15 @@ and popovers is unchanged.
 
 ## Default button
 
-Return presses the first Button with `isDefault` in the topmost open sheet, also while a field
-without an `onSubmit` has the focus
-([what comes before it](../../protocol.md#default-button)). A sheet without one answers no
-Return, and the page's default button stays out of reach behind it. From the commit that closes
-the sheet the page's own button answers again, during the fade as well, as focus does.
-No Return closes a sheet by itself: the button's `onPress` does. A sheet of buttons only starts the
-focus on the first of them, which then has the key before the default one.
+Return presses the first Button with `isDefault` in the topmost open sheet, also while another
+button, or a field without an `onSubmit`, has the focus
+([what comes before it](../../protocol.md#default-button)). While that button is disabled, Return
+presses no other one, so a second Return does not cancel a sheet that is saving. In a sheet without
+a default button Return presses the focused button, and the page's default button stays out of reach
+behind it. From the commit that closes the sheet the page's own button answers again, during the
+fade as well, as focus does. No Return closes a sheet by itself: the button's `onPress` does. A
+sheet of buttons only starts the focus on the first of them. Return is still the default button's,
+and Space presses the focused one.
 
 ## Accessibility
 
