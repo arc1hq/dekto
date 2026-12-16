@@ -309,12 +309,15 @@ the call of its own Hide item, after which macOS puts the next app in front. Of 
 calls in `NSApplication.h`, `yieldActivationToApplication:` activates nothing by its own
 comment, and the header does not say what `deactivate` does.
 
-A hidden app's new windows stay off screen. So Dekto remembers that it hid the app itself
-and undoes it with `unhideWithoutActivation` (`return_from_back`) before it shows the main
-window, before a status command that activates, and before it opens a window. It never
-unhides an app that the person hid with Cmd-H. The app does not give the front back at
-launch, while another app is in front, while another window of the app is on screen, or
-during a quit.
+Dekto remembers that it hid the app itself and undoes it with `unhideWithoutActivation`
+(`return_from_back`) before it opens a window, and forgets it once the app comes back in any
+other way (`follow_unhide`). `open` and a command that activates unhide the app whoever hid
+it, because the person asked for it. The app does not give the front back at launch, while
+another app is in front, while it is hidden already, while another window of the app is on
+screen, or during a quit.
+
+An app that the person hid (Cmd-H, Hide Others, the Dock) stays hidden when it opens a window
+([window](window.md), "While the app is hidden").
 
 Only Dekto's windows count: a panel that AppKit puts up by itself does not keep the front.
 

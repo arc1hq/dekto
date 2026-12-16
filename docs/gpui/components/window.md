@@ -768,6 +768,13 @@ of each live node a window beside the main one holds; the main window needs no e
   or not the window is closable, as if the person had asked to close it. The session
   goes on: the root stays open with no surface, the opening slice's replies reach JS
   through the main window, and the app's close of the root applies as usual.
+- **While the app is hidden.** AppKit unhides the whole app for any window ordered on screen
+  (measured on macOS 27: `makeKeyAndOrderFront:`, `orderFront:`, `orderFrontRegardless`,
+  `orderBack:` and `orderWindow:relativeTo:`). So a window opened while the person has the app
+  hidden opens with `show: false` (`main_window::hidden_by_person`) and is kept
+  (`main_window::hold`) until `NSApplicationDidUnhideNotification`; then the kept windows are
+  shown in open order, the last one in front. JS sees an open window all the while. A dialog
+  or a sheet is not held: AppKit brings the app back for it.
 
 ### Environment per window
 

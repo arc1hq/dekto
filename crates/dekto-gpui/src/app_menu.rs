@@ -167,7 +167,17 @@ pub(crate) trait PlatformEffects {
         cx.hide();
     }
 
-    /// Ends [`PlatformEffects::give_front`]'s hiding without activating the app.
+    /// Whether the app is hidden, whoever hid it: the person with Cmd-H, Hide Others or the
+    /// Dock, or [`PlatformEffects::give_front`].
+    fn hidden(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        let hidden = application().is_some_and(|application| application.isHidden());
+        #[cfg(not(target_os = "macos"))]
+        let hidden = false;
+        hidden
+    }
+
+    /// Brings a hidden app's windows back on screen without activating the app.
     fn unhide(&self) {
         #[cfg(target_os = "macos")]
         if let Some(application) = application() {
@@ -420,6 +430,10 @@ pub(crate) struct Recorded {
     /// Whether the app is in front: at first, after an activation, and until it gives the
     /// front back or a test clears it, as another app coming to the front does.
     pub(crate) in_front: std::cell::Cell<bool>,
+    /// Whether the app is hidden: after a hide and after it gave the front back, until it
+    /// is unhidden or shows its main window. A test sets it as another app's Hide Others
+    /// does.
+    pub(crate) hidden: std::cell::Cell<bool>,
     /// The main window while it is hidden; no effect takes another window off screen.
     main_hidden: std::cell::Cell<Option<gpui::WindowId>>,
 }
@@ -435,6 +449,7 @@ impl Default for Recorded {
             window_declarations: std::cell::RefCell::default(),
             main_window: std::cell::RefCell::default(),
             in_front: std::cell::Cell::new(true),
+            hidden: std::cell::Cell::default(),
             main_hidden: std::cell::Cell::default(),
         }
     }
@@ -491,6 +506,7 @@ impl PlatformEffects for Recorded {
 
     fn hide(&self, _: &mut App) {
         self.record(|counts| counts.hide += 1);
+        self.hidden.set(true);
     }
 
     fn hide_others(&self, _: &mut App) {
@@ -520,6 +536,7 @@ impl PlatformEffects for Recorded {
     fn show_main(&self, window: &Window) {
         self.call(crate::headless::MainWindowCall::Show);
         self.main_hidden.set(None);
+        self.hidden.set(false);
         window.activate_window();
     }
 
@@ -528,16 +545,22 @@ impl PlatformEffects for Recorded {
     }
 
     fn on_screen(&self, window: &Window) -> bool {
-        self.main_hidden.get() != Some(window.window_handle().window_id())
+        !self.hidden.get() && self.main_hidden.get() != Some(window.window_handle().window_id())
     }
 
     fn give_front(&self, _: &mut App) {
         self.call(crate::headless::MainWindowCall::GiveFront);
         self.in_front.set(false);
+        self.hidden.set(true);
+    }
+
+    fn hidden(&self) -> bool {
+        self.hidden.get()
     }
 
     fn unhide(&self) {
         self.call(crate::headless::MainWindowCall::Unhide);
+        self.hidden.set(false);
     }
 }
 

@@ -385,6 +385,9 @@ function App() {
 Document windows are a list in state, `docs.map((doc) => <Window key={doc.id} … />)`. A
 new `key` closes the window and opens another.
 
+A window you open while the person has the app hidden (Cmd-H) waits: it comes on screen when
+the app does.
+
 `WindowProps`:
 
 | Prop                    | Meaning                                                                                                                                      |

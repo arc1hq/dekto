@@ -13,7 +13,9 @@
 //! a missing framework or symbol reads as "blinking allowed" and observes nothing.
 //!
 //! The observer does one thing, as `quit_event`'s handler does: it posts on a channel. A
-//! foreground task on the surface re-reads the setting outside the callback.
+//! foreground task on the surface re-reads the setting outside the callback. The class
+//! knows nothing of the setting, so [`crate::main_window::follow_unhide`] observes with it
+//! too ([`observe_name`]) instead of with a second class of its own.
 
 #![expect(
     unsafe_code,
@@ -123,9 +125,9 @@ pub(crate) fn prefers_non_blinking() -> bool {
     })
 }
 
-/// The observer's state: where it posts changes.
+/// The observer's state: where it posts.
 struct Ivars {
-    changes: async_channel::Sender<()>,
+    posts: async_channel::Sender<()>,
 }
 
 define_class!(
@@ -135,7 +137,7 @@ define_class!(
     // it): its only ivar, an `async_channel::Sender`, is `Send + Sync`, and its method
     // touches nothing else.
     #[unsafe(super(NSObject))]
-    #[name = "DektoNonBlinkingObserver"]
+    #[name = "DektoNotificationObserver"]
     #[ivars = Ivars]
     struct Handler;
 
@@ -143,28 +145,28 @@ define_class!(
         // SAFETY: `NSNotificationCenter` calls an observer's selector as
         // `-(void)name:(NSNotification *)notification` (`NSNotification.h`): one object
         // argument, no result. It is taken as optional, so even nil is sound.
-        #[unsafe(method(nonBlinkingChanged:))]
-        fn non_blinking_changed(&self, _notification: Option<&AnyObject>) {
-            // A full channel already holds a pending re-read; a closed one belongs to a
-            // surface whose window closed.
-            let _ = self.ivars().changes.try_send(());
+        #[unsafe(method(dektoPosted:))]
+        fn posted(&self, _notification: Option<&AnyObject>) {
+            // A full channel already holds a pending message; a closed one has nobody left
+            // to tell, such as a surface whose window closed.
+            let _ = self.ivars().posts.try_send(());
         }
     }
 );
 
 impl Handler {
-    fn new(changes: async_channel::Sender<()>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(Ivars { changes });
+    fn new(posts: async_channel::Sender<()>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Ivars { posts });
         // SAFETY: `init` is `NSObject`'s designated initializer and returns the object
         // it was sent to, fully initialized; the ivars are already set.
         unsafe { msg_send![super(this), init] }
     }
 }
 
-/// A registration for the setting's change notification. While it lives, every change
-/// the system posts to its center posts one message on its channel, and a message
-/// already pending absorbs the next. Dropping it removes the registration and only then
-/// releases the observer.
+/// A registration for one notification. While it lives, every such notification posted to
+/// its center posts one message on its channel, and a message already pending in a full
+/// channel absorbs the next. Dropping it removes the registration and only then releases
+/// the observer.
 pub(crate) struct Observer {
     center: Retained<NSNotificationCenter>,
     handler: Retained<Handler>,
@@ -177,20 +179,24 @@ pub(crate) fn observe(
     changes: async_channel::Sender<()>,
 ) -> Option<Observer> {
     let name = SYMBOLS.with(|symbols| symbols.changed)?;
-    let handler = Handler::new(changes);
+    Some(observe_name(center, name, changes))
+}
+
+/// Observes the notification `name` on `center`, whoever posts it.
+pub(crate) fn observe_name(
+    center: Retained<NSNotificationCenter>,
+    name: &NSString,
+    posts: async_channel::Sender<()>,
+) -> Observer {
+    let handler = Handler::new(posts);
     // SAFETY: `handler` implements the selector with the signature the center calls
     // (see the method above), and the name is an `NSString`. The center does not keep
     // its observers alive, so the observer keeps `handler` and removes the registration
     // before releasing it (`Drop` below): the center never calls a released object.
     unsafe {
-        center.addObserver_selector_name_object(
-            &handler,
-            sel!(nonBlinkingChanged:),
-            Some(name),
-            None,
-        );
+        center.addObserver_selector_name_object(&handler, sel!(dektoPosted:), Some(name), None);
     }
-    Some(Observer { center, handler })
+    Observer { center, handler }
 }
 
 impl Drop for Observer {
@@ -202,9 +208,15 @@ impl Drop for Observer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{SYMBOLS, observe};
     use objc2_foundation::{NSNotificationCenter, NSString};
+
+    /// Posts `name` on `center`, as the system does.
+    pub(crate) fn post(center: &NSNotificationCenter, name: &NSString) {
+        // SAFETY: the name is an `NSString` and no object is sent.
+        unsafe { center.postNotificationName_object(name, None) };
+    }
 
     /// Every macOS this suite runs on has the symbols (macOS 15 and later); an older one
     /// has neither, and nothing is observed.
@@ -243,10 +255,7 @@ mod tests {
             );
             return;
         };
-        let post = |name: &NSString| {
-            // SAFETY: the name is an `NSString` and no object is sent.
-            unsafe { center.postNotificationName_object(name, None) };
-        };
+        let post = |name: &NSString| self::post(&center, name);
         post(name);
         post(name);
         assert_eq!(received.try_recv(), Ok(()));

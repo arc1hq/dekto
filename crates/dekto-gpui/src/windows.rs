@@ -19,6 +19,9 @@
 //! session failed or stopped, no JS will answer, so the window closes natively. A window
 //! the platform cannot open is reported and the app is asked to close it, as if the
 //! person had; the session goes on.
+//!
+//! A window opened while the person has the app hidden (Cmd-H, Hide Others) opens off
+//! screen and comes up when the app does ([`crate::main_window::hold`]).
 
 use crate::application::{Surface, correct_traffic_lights, titled_options};
 use crate::retained::Renderer;
@@ -306,8 +309,14 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
     let (title, _) = declaration(&core.read(cx).tree, root, &name);
     let options = window_options(&spec, title, bounds);
     let lent = crate::application::environment::lend(main, cx);
-    // A menu-bar-only app that gave the front back would open it off screen.
+    // The front a menu-bar-only app gave back is undone for it. An app the person hid is
+    // not: `AppKit` would unhide it for a window put on screen, so this one waits.
     crate::main_window::return_from_back(cx);
+    let held = crate::main_window::hidden_by_person(cx);
+    let options = WindowOptions {
+        show: !held,
+        ..options
+    };
     // Taken by the build; back here when the platform never calls it.
     let slice = std::cell::Cell::new(slice);
     let session = core.clone();
@@ -337,6 +346,10 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
         // becomes key next, the main window included, is announced even when this one
         // never became key (an app in the background), and this one becoming key is not.
         core.update(cx, |core, _| core.windows.key.root = Some(root));
+        // Forgotten already if the platform closed it while opening it.
+        if held && let Some(window) = core.read(cx).windows.window(root) {
+            crate::main_window::hold(window.into(), cx);
+        }
     } else {
         if let Some(slice) = slice.take() {
             main.update(cx, |main, cx| {

@@ -489,6 +489,7 @@ mod session_support;
 mod status_icons;
 mod status_item_model;
 
+mod hidden_app;
 mod main_window;
 mod menu_bar_front;
 mod menu_bar_sheets;

@@ -1333,6 +1333,11 @@ pub(crate) fn run_process(
             }
         };
         crate::main_window::install(window.into(), menu_bar_app, quits.clone(), cx);
+        #[cfg(target_os = "macos")]
+        crate::main_window::follow_unhide(
+            objc2_foundation::NSNotificationCenter::defaultCenter(),
+            cx,
+        );
         crate::status_item::install_native(window.into(), cx);
         let process = Rc::new(Process {
             window,

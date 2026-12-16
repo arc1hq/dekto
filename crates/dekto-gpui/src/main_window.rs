@@ -22,13 +22,17 @@
 //! A menu-bar-only app that is in front with none of its windows on screen would keep the
 //! keyboard for nothing, so it gives the front back ([`leave_front`]): when its main window
 //! hides, or the last window beside it closes. It calls `-[NSApplication hide:]`, as its Hide
-//! item does, after which macOS puts the next app in front. That also keeps windows the app
-//! opens later off screen. So whatever brings a window up next undoes it first
-//! ([`return_from_back`]).
+//! item does, after which macOS puts the next app in front. Whatever brings a window up
+//! next undoes it first ([`return_from_back`]).
+//!
+//! In any app, one that the person hid stays hidden when it opens a window. `AppKit` does
+//! not see to that: putting any window of a hidden app on screen unhides the whole app. So
+//! a window opened meanwhile stays off screen ([`hold`]) and comes up when the app does
+//! (`follow_unhide`, which only macOS has).
 
 use crate::quit_driver::QuitDriver;
 use gpui::{AnyWindowHandle, App, Window, WindowOptions};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// The process's main window and what its close button and Close Window do, a GPUI
 /// global from [`install`] on.
@@ -42,6 +46,9 @@ struct MainWindow {
     /// [`leave_front`] hid the app and nothing has undone it. Never set by the person's
     /// own Hide, which only the person undoes.
     gave_front: Cell<bool>,
+    /// The windows opened while the person had the app hidden, in open order, until the app
+    /// comes back ([`hold`]). One that closed meanwhile may still be among them.
+    held: RefCell<Vec<AnyWindowHandle>>,
 }
 
 impl gpui::Global for MainWindow {}
@@ -126,6 +133,7 @@ pub(crate) fn install(
         quits,
         menu_bar_app,
         gave_front: Cell::new(false),
+        held: RefCell::default(),
     });
     // A main window that is already gone has no close button to answer; the app is
     // quitting then.
@@ -173,14 +181,15 @@ fn hide(main: AnyWindowHandle, cx: &mut App) {
 
 /// Gives the front back to the app behind a menu-bar-only app that is in front with none of
 /// its windows on screen. Nothing while it has a window on screen, which takes the keyboard
-/// next; while another app is in front, whose front is not this app's to give; or once
-/// `main` is closed, because the app is quitting. Call it with no window update held.
+/// next; while another app is in front, whose front is not this app's to give; while the
+/// app is hidden, which for a moment after the person's Hide it is although still in front;
+/// or once `main` is closed, because the app is quitting. Call it with no window update held.
 fn leave_front(main: AnyWindowHandle, cx: &mut App) {
     let Some(effects) = crate::app_menu::effects(cx) else {
         return;
     };
     let windows = cx.windows();
-    if !effects.in_front() || !windows.contains(&main) {
+    if !effects.in_front() || effects.hidden() || !windows.contains(&main) {
         return;
     }
     let on_screen = windows.into_iter().any(|window| {
@@ -213,14 +222,94 @@ pub(crate) fn take_gave_front(cx: &App) -> bool {
         .is_some_and(|main| main.gave_front.take())
 }
 
-/// Makes the app the one in front, as a status menu's `open` and its commands that
-/// `activate` ask, with the windows it opens next on screen. Nothing in a harness that
-/// installed no app menu.
-pub(crate) fn activate(cx: &mut App) {
-    return_from_back(cx);
-    if let Some(effects) = crate::app_menu::effects(cx) {
-        effects.activate(cx);
+/// Whether the person has the app hidden, so a window it opens now must not be put on
+/// screen: call [`return_from_back`] first, which ends Dekto's own hiding, and [`hold`] the
+/// window then. Never in a harness that installed no app menu or main window.
+pub(crate) fn hidden_by_person(cx: &App) -> bool {
+    cx.has_global::<MainWindow>()
+        && crate::app_menu::effects(cx).is_some_and(|effects| effects.hidden())
+}
+
+/// Keeps `window`, which was opened off screen because [`hidden_by_person`], until the app
+/// comes back, which shows it. At most the app's open windows are kept.
+pub(crate) fn hold(window: AnyWindowHandle, cx: &App) {
+    let Some(main) = cx.try_global::<MainWindow>() else {
+        unreachable!("only an app with a main window is hidden by the person")
+    };
+    let open = cx.windows();
+    let mut held = main.held.borrow_mut();
+    held.retain(|window| open.contains(window));
+    held.push(window);
+}
+
+/// Shows the windows [`hold`] kept, in open order, so the last one is in front and key as
+/// if the app had not been hidden.
+fn show_held(cx: &mut App) {
+    let Some(main) = cx.try_global::<MainWindow>() else {
+        return;
+    };
+    for window in main.held.take() {
+        // A window closed while the app was hidden has nothing to show.
+        let _ = window.update(cx, |_, window, _| window.activate_window());
     }
+}
+
+/// The name of the notification `AppKit` posts once a hidden app has come back, however it
+/// did: Dekto's own calls, an activation, Show All, or a window put on screen. It is the
+/// value of `NSApplicationDidUnhideNotification`, spelled out because reading that symbol
+/// would be `unsafe`.
+#[cfg(target_os = "macos")]
+pub(crate) fn did_unhide() -> &'static objc2_foundation::NSString {
+    objc2_foundation::ns_string!("NSApplicationDidUnhideNotification")
+}
+
+/// Acts each time the app comes back from being hidden, whatever brought it back: the
+/// person, macOS or Dekto. `center` is where `AppKit` posts that, the default center in the
+/// app. Call once, after [`install`].
+#[cfg(target_os = "macos")]
+pub(crate) fn follow_unhide(
+    center: objc2::rc::Retained<objc2_foundation::NSNotificationCenter>,
+    cx: &App,
+) {
+    // One pending message is enough: what it starts reads the app's state afresh.
+    let (posts, unhides) = async_channel::bounded(1);
+    let observer = crate::non_blinking::observe_name(center, did_unhide(), posts);
+    cx.spawn(async move |cx| {
+        // Registered as long as the task runs, which is until the process ends.
+        let _observer = observer;
+        while unhides.recv().await.is_ok() {
+            cx.update(unhidden);
+        }
+    })
+    .detach();
+}
+
+/// The app came back: [`leave_front`]'s hiding is over even if Dekto did not end it, so a
+/// hide after this one is the person's, and the windows held meanwhile come on screen.
+/// Nothing if it was hidden again before this ran.
+#[cfg(target_os = "macos")]
+fn unhidden(cx: &mut App) {
+    if crate::app_menu::effects(cx).is_none_or(|effects| effects.hidden()) {
+        return;
+    }
+    take_gave_front(cx);
+    show_held(cx);
+}
+
+/// Makes the app the one in front, as a status menu's `open` and its commands that
+/// `activate` ask, with the windows it opens next on screen: the person asked for it, so
+/// this ends their own Hide too. Nothing in a harness that installed no app menu.
+pub(crate) fn activate(cx: &mut App) {
+    take_gave_front(cx);
+    let Some(effects) = crate::app_menu::effects(cx) else {
+        return;
+    };
+    if effects.hidden() {
+        effects.unhide();
+    }
+    effects.activate(cx);
+    // Now and not from `unhidden`, so that the window the caller shows next is in front.
+    show_held(cx);
 }
 
 /// Activates the app and brings `main` to the front and key, shown again if it was
