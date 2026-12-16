@@ -34,6 +34,7 @@ tracking does, so they sit above it.
   change bit (`NodeChange::inactive_style`, also set for a created node that declares
   one) and from destruction. `Renderer::window_active` restyles exactly those nodes and
   settles once; a window with none does no per-node work; nothing runs per frame.
-- ActivityIndicator, Slider and Stepper have no `inactive_style`.
+- ActivityIndicator, Slider and Stepper have no `inactive_style`. Slider greys its fill itself while it is
+  recorded (hue-5d), as Stepper does its chevrons.
 - Rules: [toolbar](../gpui/components/toolbar.md#inactive-dimming),
   [window](../gpui/components/window.md#activation), [protocol](../protocol.md#style-overlays).

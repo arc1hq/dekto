@@ -68,6 +68,19 @@ declarations, replacement callbacks included, emit no batch.
   still Dekto's own there, black at 20/255 in Light, where AppKit's push button has white at
   33/255 and 77/255 held. A disabled title is white at 74/255, by the shared disabled opacity, and
   AppKit's at 89/255.
+- **Why the face does not follow the row (hue-5d).** `selected_style` is merged over
+  `pressed_style` ([TL-5](../../decisions/TL-5.md)), so a `selectedStyle` face at 33/255 would
+  also cover the held one, and a press on a button in a selected row would show nothing. The
+  title can have one because it is white in both states. The right face needs an overlay for
+  "selected and held", which no prop has (test
+  `selected_overlay_covers_the_pressed_one_in_both_effective_read_paths`).
+- **Held in a window that is not key (hue-5d).** A filled button is grey there and turns to its
+  held accent or `color` while it is pressed, because `pressed_style` is merged over
+  `inactive_style`; AppKit's is grey at 43/255. It is left so. Dekto's view accepts the first
+  click, and that click also makes the window key, so the accent is the colour the button is
+  about to have; only a press that leaves the window behind, as a Command-click may, holds it.
+  Turning the order round would take the held look from every control that declares an inactive
+  one, and the right face needs an overlay for "not key and held".
 - **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
   rest and 43/255 while held, and the height. hue-5c's probe drew a push, a default and a
   borderless button with the pointer over them and away: they do not change, and have no
@@ -144,7 +157,8 @@ Light is unchanged by DARK-3, except the off Switch track and the on thumb (look
 The Dark ring is transparent, not the face colour: the quad shader composites the border
 over the background, so the 16 pt shape stays one flat ink as AppKit draws it. An app's
 `color`, `trackColor` and `thumbColor` win in both appearances; Checkbox's `color` fills
-only a checked or mixed box, so an off box keeps its default face.
+only a checked or mixed box, so an off box keeps its default face. In a
+[window that is not key](#toggles-in-a-window-that-is-not-key) a filled face is grey.
 
 **Measurement (DARK-3).** NSButton checkbox (off, on, mixed), NSButton radio (off, on) and
 NSSwitch (off, on), enabled and disabled, drawn with `cacheDisplay` into a 4x bitmap
@@ -166,8 +180,8 @@ each in sRGB. Readings on macOS 26:
 - Disabled: off faces drop to 13/255, filled states to about 111/255 with marks at 183/255,
   and the NSSwitch thumb stays at 219 to 233/255 (see [Disabled faces](#disabled-faces)).
 - In an offscreen NSWindow that was never ordered in (not key), filled states turn grey
-  (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change.
-  Dekto draws the key look.
+  (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change
+  ([below](#toggles-in-a-window-that-is-not-key)).
 
 Shapes differ on macOS 26 and are not followed: NSSwitch is 54 × 24 pt with a capsule
 thumb (Dekto 40 × 24 with a round thumb). The Light literals predate macOS 26, which draws
@@ -176,6 +190,30 @@ The enabled off Switch track follows AppKit since look-5: black at 25/255, 230 o
 (it was an opaque #c9ccd1, 201), as look-5's headless probe reads it again and desk-5 read
 227 to 229 on screen away from the thumb ([appearance](appearance.md#enabled-controls)).
 The Light off box has not been checked on screen.
+
+### Toggles in a window that is not key
+
+| Ink, window not key                             | Light                       | Dark                        |
+| ----------------------------------------------- | --------------------------- | --------------------------- |
+| Checked or mixed box, on track, selected circle | black at 36/255, no ring    | white at 36/255, no ring    |
+| Check mark, dash, radio dot                     | `"label"`, black at 216/255 | `"label"`, white at 216/255 |
+| The same face, disabled                         | black at 19/255             | white at 19/255             |
+| The same mark, disabled                         | `"tertiaryLabel"`, 66/255   | `"tertiaryLabel"`, 63/255   |
+| Off box, circle and track, thumb                | as in a key window          | as in a key window          |
+
+These are `inactiveStyle`s, so native applies them with no JS. An app's `color` and
+`trackColor.true` turn grey too; `trackColor.false` and `thumbColor` stay.
+
+hue-5d's probe (macOS 27.2) drew NSButton's checkbox (off, on, mixed) and radio and an NSSwitch
+with `cacheDisplay` into a 4x sRGB bitmap over black and over white, in a window that was never
+shown and whose subclass answers whether it is key. Every accent tried (blue, red, green,
+purple) and an orange `bezelColor` or `contentTintColor` give the same grey. A mark's pixels total 222/255, and
+disabled 80 in Light and 77 in Dark, which is the label ink or the tertiary one over the face.
+
+- **RadioGroup** draws AppKit's disc here, not its own ring and dot: without the accent there
+  is nothing the ring would keep. The dot stays 8 pt, where AppKit's is 4.5 pt.
+- **Switch** fades its track to the grey and back, over the 150 ms of a toggle. Its on thumb keeps a
+  clear edge: white reads better on this track (219 on white) than on an off one (230).
 
 ### Disabled faces
 
@@ -200,6 +238,10 @@ AppKit's disabled ones:
   over the window colour, converted from the capture's display profile to sRGB (the
   conversion returns the on-screen accent to `controlAccentColor` exactly). The Dark mark
   is white at 129/255, which composites over the Dark fill to desk-2's (145,165,193).
+- **In doubt on macOS 27.2:** hue-5d's probe, whose window answers that it is key, draws a
+  disabled checked box and a disabled selected radio grey in that window too, the 19/255 above,
+  where desk-2 read a dimmed accent on macOS 26.5. Its disabled NSSwitch is a dimmed accent.
+  Dekto keeps desk-2's values until a screen answers.
 - **App colours:** a disabled control draws an app's `color` or `trackColor` at 111/255 of
   its alpha (DARK-3's probe of AppKit's disabled filled states); an app `thumbColor` is
   drawn as declared.

@@ -6,6 +6,7 @@ use super::{ClipId, ClippedQuad, PaintOp, Scratch, Traversal, Visit, selection_p
 use crate::retained::{
     layout::Origin,
     nodes::{Content, Slot},
+    slider::Emphasis,
 };
 use gpui::{BorderStyle, Bounds, ContentMask, Corners, Edges, Hsla, Pixels, Window, quad};
 
@@ -198,7 +199,8 @@ pub(super) fn record_dividers(
 /// Queues a slider's track, fill, thumb and focus ring between its background and its
 /// border, at the live value core holds, under the clip in effect at the node. The ring
 /// shows while the slider shows its focus style, unless it is disabled or declares a
-/// focus style of its own, which then is the indicator.
+/// focus style of its own, which then is the indicator. In an inactive window the fill is
+/// grey.
 fn record_slider(
     traversal: &Traversal<'_>,
     scratch: &mut Scratch,
@@ -217,8 +219,15 @@ fn record_slider(
         super::super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
     let ring =
         traversal.ring == Some(state.id) && !slider.disabled && slider.props.focus_style.is_empty();
+    let emphasis = if traversal.inactive {
+        Emphasis::Inactive
+    } else if ring {
+        Emphasis::FocusRing
+    } else {
+        Emphasis::Plain
+    };
     let system = traversal.system_colors;
-    for quad in super::super::slider::quads(slider, content, opacity, ring, system) {
+    for quad in super::super::slider::quads(slider, content, opacity, emphasis, system) {
         scratch.quad(ClippedQuad { quad, clip });
     }
 }

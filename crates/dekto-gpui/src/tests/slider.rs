@@ -997,6 +997,56 @@ fn a_flip_and_a_new_accent_redraw_the_parts_with_no_batch_no_event_and_no_layout
     Ok(())
 }
 
+/// Grey 170, which `NSProgressIndicator` fills its bar with in a window that is not key.
+const GREY: Color = Color {
+    r: 170,
+    g: 170,
+    b: 170,
+    a: 255,
+};
+
+#[test]
+fn the_fill_is_grey_in_a_window_that_is_not_key_with_no_batch_no_event_and_no_layout() -> TestResult
+{
+    let mut app = TestAppContext::single();
+    let accent = rgba8(SystemColors::measured(ColorScheme::Light).get(SystemColor::Accent));
+    for (declared, own) in [(Some(FILL.into()), FILL), (None, accent)] {
+        for disabled in [false, true] {
+            let mut slider = declaration(padded()?, 50.0);
+            slider.fill_color = declared;
+            slider.disabled = disabled;
+            let mut window = Window::new(&mut app, slider_then_view(slider))?;
+            if !disabled {
+                window.key("tab");
+                assert_eq!(window.rings(own), [ring_at_half()]);
+            }
+            window.take_events();
+            let key = window.quads(own);
+            assert_eq!(key.len(), 1);
+            assert_eq!(window.quads(GREY), []);
+            let others = (window.quads(TRACK), window.quads(THUMB));
+
+            let before = window.counters();
+            window.cx.deactivate_window();
+            window.cx.run_until_parked();
+            assert_eq!(window.quads(GREY), key);
+            assert_eq!(window.quads(own), []);
+            // The ring goes with the key window, in neither colour.
+            assert_eq!((window.rings(own), window.rings(GREY)), (vec![], vec![]));
+            assert_eq!((window.quads(TRACK), window.quads(THUMB)), others);
+
+            window.activate();
+            assert_eq!(window.quads(own), key);
+            assert_eq!(window.quads(GREY), []);
+            let work = window.counters() - before;
+            assert_eq!(work.layout_writes, 0);
+            assert_eq!(work.measures, 0);
+            assert!(window.take_events().is_empty(), "JS is told nothing");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn click_focus_shows_no_ring_until_a_key_makes_it_visible() -> TestResult {
     let mut app = TestAppContext::single();

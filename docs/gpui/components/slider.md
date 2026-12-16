@@ -18,6 +18,18 @@ The track, fill and thumb colours each take one colour, a pair or a system colou
 resolved for the window while the quads are recorded (HUE-1). An undeclared fill, and with
 it the focus ring, is `"accent"` (`SliderProps::DEFAULT_FILL_COLOR`).
 
+In a window that is not key the fill is opaque grey 170 in both appearances, whatever its
+declared colour, and there is no focus ring (hue-5d). `record_slider` reads the window's key
+state while it records, so a key change costs a repaint: no batch, event or layout. hue-5d
+drew NSSlider off screen on macOS 27.2, key and not key: the fill goes from the accent, or
+from an app's `trackFillColor`, to label ink at 36/255 over the track (58/255 in all), the
+same with and without tick marks; the track and the white thumb do not change. Dekto draws
+170 rather than that ink because its default track is an opaque grey 200 where AppKit's is
+ink at 25/255: over 200 the ink would give 172 in Light but 208 in Dark, a fill that cannot
+be told from its track. 170 is NSProgressIndicator's own grey. A disabled Slider gets the
+same grey; Dekto's Slider has no disabled look of its own, where AppKit's fill is 37/255 in
+a key window and 42/255 in another.
+
 ## Pointer drag
 
 A primary press on an enabled slider starts a drag, posts `slide_start` when subscribed

@@ -12,6 +12,7 @@ import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import {
   DISABLED_OFF,
   fadedLabel,
+  inactiveToggle,
   OFF_EDGE,
   OFF_FACE,
   toggle,
@@ -50,7 +51,8 @@ export interface RadioGroupProps
    * a disabled item draws it at 111/255 of its alpha. Each circle is white in Light, with
    * a #8c9096 ring when unselected; in Dark it is white at 25/255, with no ring when
    * unselected. A disabled circle is AppKit's disabled off face, black or white at 13/255,
-   * and its label fades.
+   * and its label fades. In a window that is not key a selected circle is a grey disc with a
+   * dark dot, light in Dark, whatever the colour.
    */
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -111,7 +113,8 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
 // Dark is NSButton's radio drawn offscreen under darkAqua (DARK-3): an off circle is
 // one flat face of white at 25/255 with no stroke. AppKit fills a selected circle with
 // the accent and a white dot; Dekto keeps its Light design, an accent ring and dot,
-// over the Dark face.
+// over the Dark face. In a window that is not key there is no accent to keep, and the
+// circle is AppKit's: a grey disc with a dot in the label ink (hue-5d).
 const styles = StyleSheet.create({
   group: { gap: 8 },
   // Never shrinks, so a long label wraps or overflows beside the whole circle.
@@ -164,6 +167,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
       const checked = item.value === props.value;
       const enabled = props.enabled !== false && item.enabled !== false;
       const fill = toggleFill(props.color, !enabled, "RadioGroup");
+      const inactive = inactiveToggle(!enabled);
       return createElement(
         Fragment,
         { key: index },
@@ -190,12 +194,14 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
                 !enabled && styles.disabledCircle,
                 checked && { borderColor: fill },
               ],
+              ...(checked && { inactiveStyle: inactive.face }),
             },
             createElement(View, {
               style: [
                 styles.dot,
                 { backgroundColor: fill, opacity: checked ? 1 : 0 },
               ],
+              ...(checked && { inactiveStyle: inactive.dot }),
             }),
           ),
           // The label is the group's own Text, so it fades itself: no extra View.

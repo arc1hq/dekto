@@ -161,6 +161,7 @@ test("Checkbox presses request the next state and each toggle is one patch batch
             font_weight: "bold",
             line_height: 14,
           },
+          inactive_style: { color: "label" },
           accessibility: { hidden: true },
         },
       },
@@ -196,6 +197,8 @@ test("Checkbox presses request the next state and each toggle is one patch batch
             border_color: OFF_EDGE,
           }),
         },
+        // An off box looks the same in a window that is not key.
+        inactive_style: "reset",
       },
     },
     {
@@ -348,6 +351,13 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
       id: track,
       props: {
         style: { set: expect.objectContaining({ background: "accent" }) },
+        // The same fill's grey in a window that is not key.
+        inactive_style: {
+          set: {
+            background: [0, 0, 0, 36, 255, 255, 255, 36],
+            border_color: [0, 0, 0, 0],
+          },
+        },
       },
     },
     {
@@ -371,6 +381,9 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
   expect(
     runtime.batches[2]?.ops.map((op) => op.op === "patch" && op.id),
   ).toEqual([thumb, track, row]);
+  expect(runtime.batches[2]?.ops[1]).toMatchObject({
+    props: { inactive_style: "reset" },
+  });
 });
 
 test("a disabled Switch has no press or focus and declares disabled", () => {
@@ -1156,6 +1169,8 @@ test("range changes compare with new snapping and reconcile through a native ran
   expect(runtime.errors).toEqual([]);
 });
 
+/** The fill in a window that is not key: grey 170 in both appearances. */
+const INACTIVE_BAR = [170, 170, 170, 255];
 const TRACK = [217, 220, 225, 255, 255, 255, 255, 20];
 
 /** The track and fill of the one ProgressBar the first batch creates. */
@@ -1212,6 +1227,7 @@ test("ProgressBar is a progressbar track with a numeric value over a hidden fill
             border_radius: 2,
             background: "accent",
           },
+          inactive_style: { background: INACTIVE_BAR },
           accessibility: { hidden: true },
         },
       },

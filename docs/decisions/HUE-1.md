@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. hue-5d is still to come.
+The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. All of them are in.
 
 ## Decision
 
@@ -72,8 +72,14 @@ The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. hue-5d is still 
 - A `SegmentedControl`'s selected segment, so a tab's too, is grey in a window that is not key,
   whatever its tint, with the unselected labels' ink (hue-5c). Its fill has no transition any
   more: a label's ink cannot have one, so the two were apart for the first frames of a change.
-  `Checkbox`, `Switch` and `RadioGroup` still keep the accent in such a window, which AppKit's
-  do not (DARK-3's probe, [button.md](../gpui/components/button.md#checkbox-switch-and-radiogroup-colours)).
+- A checked or mixed `Checkbox`, an on `Switch` and a selected `RadioGroup` item are grey in such
+  a window too, whatever their colour, with marks in the label ink (hue-5d,
+  [button.md](../gpui/components/button.md#toggles-in-a-window-that-is-not-key)). The
+  selected radio is AppKit's disc there and not Dekto's ring and dot, which are the accent's.
+- The filled part of a `ProgressBar` and of a `Slider` is opaque grey 170 in such a window, in
+  both appearances and whatever its colour (hue-5d). `ProgressBar` declares it; native knows it
+  for a slider, which has no `inactive_style`
+  ([slider.md](../gpui/components/slider.md#paint)).
 - Native's own default for a split's divider is a pair, and for a slider's fill the accent, so JS
   sends neither.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
@@ -89,6 +95,9 @@ The stream is nine units, hue-1 to hue-9, and hue-5b to hue-5d. hue-5d is still 
   and held shades.
 - In a selected row of the focused list, the title of every button that is not filled is white,
   the red one too, as AppKit's is (hue-5c). It is the `selectedStyle` any row's text has.
+- Two faces stay unlike AppKit's, because each needs an overlay for two states at once: a
+  standard button's in a selected row, and a filled button's while it is held in a window that is
+  not key (hue-5d, [button.md](../gpui/components/button.md)).
 - A destructive `Button` has a red title, or a red face when it is filled. AppKit draws no
   difference outside an alert; a prop that shows nothing would be useless. The red is the
   system's. An app that wants more contrast gives the button a `color`, or draws its own text
@@ -186,7 +195,8 @@ needs.
 
 Units: hue-1 (alerts, this record), hue-2 (colour pairs), hue-3 (colour names), hue-4 (a click
 keeps the focus), hue-5 (Button looks), hue-5c (held, borderless and selected-row buttons and the
-segments of an inactive window, as AppKit draws them), hue-6 (the default button), hue-6b (Return
+segments of an inactive window, as AppKit draws them), hue-5d (every other control of an
+inactive window), hue-6 (the default button), hue-6b (Return
 is its key while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
 chat and the gallery).

@@ -738,8 +738,9 @@ struct Traversal<'a> {
     /// The input that draws a caret: the focus target of an active window.
     focused: Option<dekto_core::NodeId>,
     /// The window is inactive: Stepper and date arrows draw their chevrons grey (CUA-3
-    /// C3-3), and a `chevron` View draws its `inactive_color` (v59). Activation notifies
-    /// the surface, so the next frame repaints them with no JS batch.
+    /// C3-3), a `chevron` View draws its `inactive_color` (v59) and a slider a grey fill
+    /// (HUE-1). Activation notifies the surface, so the next frame repaints them with no JS
+    /// batch.
     inactive: bool,
     /// The node that shows its focus style: the focus target of an active window while
     /// it is keyboard-visible or a text field (`Focus::shows_ring_on`). A slider draws

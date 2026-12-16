@@ -39,7 +39,11 @@ at 20/255 (`AppKitColor.CONTROL_FILL_DARK`, the Dark value of the `"fill"` that 
 Picker draw), and its fill is the accent. AppKit also
 strokes the track with a 0.5 pt edge (white at 29/255 in Dark, black at 32/255 in Light),
 which Dekto does not draw. Its Light interior is black at 15/255, 240 on white, where Dekto
-keeps #d9dce1. In a non-key window the fill turns grey 170, and Dekto keeps the accent.
-NSProgressIndicator has no disabled look. None of this has been checked on screen.
+keeps #d9dce1. In a window that is not key the fill turns opaque grey 170, as AppKit's does
+in both appearances and under every accent, through the fill's `inactiveStyle`, so a key
+change sends no batch; the track does not change (hue-5d). An app's `color` turns grey too:
+NSProgressIndicator has no colour of its own to compare, NSSlider greys its
+`trackFillColor`, and NSLevelIndicator keeps its `fillColor`. NSProgressIndicator has no
+disabled look. None of this has been checked on screen.
 
 Stage IDs: PB-1, PB-2, STYLE-EXP, DARK-3

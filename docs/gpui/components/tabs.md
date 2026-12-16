@@ -214,8 +214,8 @@ exactly (0,122,255)). The selected label is white at 128/255 over it, as desk-2'
 capture solves AppKit's in both appearances ((200,220,249) and (151,169,198)). An app
 `tintColor` draws at 111/255 of its alpha while disabled, as a disabled toggle draws an
 app colour ([appearance](appearance.md#disabled-controls)). In a window that is not
-key, AppKit draws the selected segment as label ink at 50/255 with a label-ink label;
-Dekto draws the key look. Not checked on screen: the Dark control beside a real
+key the disabled selected segment is label ink at 35/255 in all, as AppKit's is (hue-5c,
+above). Not checked on screen: the Dark control beside a real
 NSSegmentedControl.
 
 Stage IDs: LS-8, DARK-2

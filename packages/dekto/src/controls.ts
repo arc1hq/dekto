@@ -54,7 +54,8 @@ export interface CheckboxProps extends ToggleProps {
   /**
    * Fill and border of a checked or mixed box, and the focus ring, in place of the accent
    * colour; a disabled box draws it at 111/255 of its alpha. An off box is white with a
-   * #8c9096 border in Light, and white at 25/255 with no border in Dark.
+   * #8c9096 border in Light, and white at 25/255 with no border in Dark. In a window that is
+   * not key a checked or mixed box is grey, whatever its colour.
    */
   color?: string;
 }
@@ -67,7 +68,8 @@ export interface SwitchProps extends ToggleProps {
   /**
    * Track fill for each state; the `true` fill also colours the focus ring. Off
    * defaults to black at 25/255 in Light and white at 25/255 in Dark, on to the accent colour.
-   * A disabled switch draws an app track at 111/255 of its alpha.
+   * A disabled switch draws an app track at 111/255 of its alpha. In a window that is not
+   * key the `true` track is grey, whatever its colour.
    */
   trackColor?: { false?: string; true?: string };
   /**
@@ -135,6 +137,31 @@ export function toggleFill(
     "color",
   );
 }
+
+// A filled toggle in a window that is not key, by hue-5d's offscreen probe of NSButton's
+// checkbox and radio and of NSSwitch in such a window (macOS 27.2): a face of black or white
+// at 36/255 with no stroke, 19/255 when disabled, whatever the accent, `bezelColor` or
+// `contentTintColor`. Over it the mark totals 222/255, and disabled 80 in Light and 77 in
+// Dark, which is the label ink and the tertiary one. Off faces, tracks and the thumb do not
+// change. The border is clear because it is blended over the face, which fills the box.
+const inactiveLook = (face: ColorPair, ink: "label" | "tertiaryLabel") =>
+  StyleSheet.create({
+    face: { backgroundColor: face, borderColor: "transparent" },
+    check: { color: ink },
+    dot: { backgroundColor: ink },
+  });
+const INACTIVE = inactiveLook(
+  { light: "#00000024", dark: "#ffffff24" },
+  "label",
+);
+const INACTIVE_DISABLED = inactiveLook(
+  { light: "#00000013", dark: "#ffffff13" },
+  "tertiaryLabel",
+);
+
+/** Internal: a filled toggle's `inactiveStyle`s: its face, a check mark, and a dash or dot. */
+export const inactiveToggle = (disabled: boolean) =>
+  disabled ? INACTIVE_DISABLED : INACTIVE;
 
 /** Internal: the off face of a checkbox or radio, and the edge Light draws around it. */
 export const OFF_FACE: ColorPair = {
@@ -294,6 +321,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
           Text,
           {
             style: [styles.check, disabled && styles.disabledCheck],
+            inactiveStyle: inactiveToggle(disabled).check,
             accessibilityElementsHidden: true,
           },
           "✓",
@@ -301,6 +329,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
       : value === "mixed"
         ? createElement(View, {
             style: [styles.dash, disabled && styles.disabledDash],
+            inactiveStyle: inactiveToggle(disabled).dot,
           })
         : null;
   const box = createElement(
@@ -311,6 +340,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
         disabled && styles.disabledBox,
         fill !== false && { backgroundColor: fill, borderColor: fill },
       ],
+      ...(fill !== false && { inactiveStyle: inactiveToggle(disabled).face }),
     },
     mark,
   );
@@ -362,7 +392,10 @@ export function Switch(props: SwitchProps): ReactNode {
   });
   const track = createElement(
     View,
-    { style: [styles.track, { backgroundColor: fill }] },
+    {
+      style: [styles.track, { backgroundColor: fill }],
+      ...(value && { inactiveStyle: inactiveToggle(disabled).face }),
+    },
     thumb,
   );
   const callback = props.onValueChange;
@@ -435,7 +468,8 @@ interface SliderOptions
   disabled?: boolean;
   /**
    * The filled part and the focus ring; defaults to the accent colour. Each tint is one
-   * colour, a `ColorPair` or a `SystemColor`.
+   * colour, a `ColorPair` or a `SystemColor`. In a window that is not key the filled part is
+   * grey.
    */
   minimumTrackTintColor?: ColorValue;
   maximumTrackTintColor?: ColorValue;
@@ -690,7 +724,7 @@ export interface ProgressBarProps
    * infinities and non-numbers throw a TypeError during render.
    */
   value: number;
-  /** Fill colour; defaults to the accent colour. */
+  /** Fill colour; defaults to the accent colour. In a window that is not key the fill is grey. */
   color?: string;
   /**
    * Track colour; defaults to #d9dce1 in Light and white at 20/255 in Dark. When set it
@@ -708,7 +742,9 @@ export interface ProgressBarProps
 }
 
 // Dark is NSProgressIndicator's bar drawn offscreen under darkAqua (DARK-3): a track of
-// white at 20/255 and a fill of the nominal accent, as in Light.
+// white at 20/255 and a fill of the nominal accent, as in Light. In a window that is not key
+// the fill is grey 170 in both, under every accent (hue-5d's probe). NSProgressIndicator has no
+// colour of an app's own; NSSlider greys its `trackFillColor`, so `color` turns grey too.
 const progressStyles = StyleSheet.create({
   track: {
     width: 160,
@@ -717,6 +753,7 @@ const progressStyles = StyleSheet.create({
     backgroundColor: { light: "#d9dce1", dark: AppKitColor.CONTROL_FILL_DARK },
   },
   fill: { height: "100%", flexShrink: 0, borderRadius: 2 },
+  inactiveFill: { backgroundColor: "#aaaaaa" },
 });
 
 /**
@@ -742,6 +779,7 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
         backgroundColor: plainColor(color, "ProgressBar", "color") ?? "accent",
       },
     ],
+    inactiveStyle: progressStyles.inactiveFill,
   });
   // Named props only: an untyped caller's press, focus or children never reach it.
   const track: ViewProps = {

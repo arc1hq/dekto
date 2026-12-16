@@ -236,7 +236,8 @@ nothing. A name stands only where what it draws is the component's colour in bot
 
 - **One accent.** `"accent"` is the fill of Checkbox, Switch, RadioGroup, SegmentedControl, Tabs,
   ProgressBar and Slider and the default focus ring of each that has one, so they agree with
-  Button and with a list's selection whatever accent the person chose. The faces of a disabled
+  Button and with a list's selection whatever accent the person chose. In a window that is not key
+  their filled parts are grey ([HUE-1](../../decisions/HUE-1.md)). The faces of a disabled
   filled control are AppKit's dimmed blue: no system colour is that shade of another accent.
 - **Layout and opacity** never change with the appearance, as native changes colours alone. So a
   Sheet has its 1 pt border and padding 19 in Light too, where the border is clear, and a disabled

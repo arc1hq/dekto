@@ -1,9 +1,10 @@
 //! Protocol v53: `inactive_style` applies natively while the window is not key, with no
 //! commit and no JS; an activation change restyles only the nodes that declare it.
 //! Order: `style`, then `inactive_style`, then the focus, hover and pressed overlays.
+use super::animation::{self, advance, assert_rgba, fading};
 use super::support::hsla;
 use super::{fixtures::*, *};
-use dekto_core::{Color, Overlay, Patch, PropsPatch};
+use dekto_core::{Color, Overlay, Patch, PropsPatch, TransitionEasing};
 use gpui::{Hsla, Pixels, Point, VisualTestContext};
 
 type View = gpui::Entity<Surface>;
@@ -158,6 +159,29 @@ fn an_activation_change_restyles_declared_nodes_without_a_commit() -> TestResult
     activate(&mut cx);
     assert_eq!(fill(&mut cx, &view, BOX), Some(hsla(BASE)));
     assert_eq!(inks(&mut cx, &view, LABEL), [hsla(INK)]);
+    Ok(())
+}
+
+/// A Switch's track fades to its inactive face, as it does to its other state.
+#[::core::prelude::v1::test]
+fn a_declared_transition_fades_to_the_inactive_overlay_and_back() -> TestResult {
+    let (mut cx, view) = window();
+    let mut track = styled(fading([0, 0, 255, 255], 150.0, TransitionEasing::Linear));
+    track.inactive_style = Overlay::new(background(Color::from([255, 0, 0, 255])));
+    commit(&mut cx, &view, vec![view_op(BOX, track), append(0, BOX)])?;
+    let halfway = [0.5, 0.0, 0.5, 1.0];
+    deactivate(&mut cx);
+    for step in [halfway, [1.0, 0.0, 0.0, 1.0]] {
+        advance(&mut cx, 75);
+        next(&mut cx);
+        assert_rgba(animation::background(&mut cx, &view, BOX), step);
+    }
+    activate(&mut cx);
+    for step in [halfway, [0.0, 0.0, 1.0, 1.0]] {
+        advance(&mut cx, 75);
+        next(&mut cx);
+        assert_rgba(animation::background(&mut cx, &view, BOX), step);
+    }
     Ok(())
 }
 

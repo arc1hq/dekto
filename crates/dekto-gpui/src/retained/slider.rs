@@ -21,6 +21,9 @@
 //! that declares its own `focus_style` owns its indicator and gets no native ring,
 //! exactly as a JS default overlay would be replaced.
 //!
+//! Window that is not key: the fill is `INACTIVE_FILL` whatever colour was declared, as
+//! `NSSlider` greys its own and an app's `trackFillColor`. The track and thumb stay.
+//!
 //! Pointer: a primary press-down on a slider that is not disabled starts a drag, posts
 //! `slide_start` when subscribed, then jumps the value to the pointer. Each move while
 //! the button is held maps the pointer's x onto the track, clamped to its ends, so a
@@ -51,6 +54,30 @@ const THUMB_OUTLINE: f32 = 1.0;
 /// Width of the focus ring around the thumb: the width of the ring border Checkbox
 /// and Switch draw.
 const FOCUS_RING: f32 = 2.0;
+
+/// The fill in a window that is not key: grey 170, which `NSProgressIndicator` fills its bar
+/// with there in both appearances (hue-5d's offscreen probe, macOS 27.2). `NSSlider` draws
+/// the label ink at 36/255 over its track, which is translucent. Dekto's default track is
+/// grey 200 in both appearances: that ink lands on 172 there in Light, but on 208 in Dark,
+/// where the fill could not be told from the track.
+const INACTIVE_FILL: dekto_core::ColorValue = dekto_core::ColorValue::Rgba(dekto_core::Color {
+    r: 170,
+    g: 170,
+    b: 170,
+    a: 255,
+});
+
+/// What a slider shows of the keyboard focus and of its window. An inactive window shows no
+/// focus ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Emphasis {
+    /// Neither of the others.
+    Plain,
+    /// A focus ring around the thumb.
+    FocusRing,
+    /// The window is not key: the fill is grey.
+    Inactive,
+}
 
 /// Share of the range one continuous step moves.
 const CONTINUOUS_STEP: f64 = 0.01;
@@ -275,9 +302,10 @@ pub(super) fn has_area(bounds: Bounds<Pixels>) -> bool {
 }
 
 /// The track, fill and thumb quads, in paint order, of `slider` at its live value drawn
-/// in `content` with accumulated `opacity`, then the focus ring when `focus_ring`. A
+/// in `content` with accumulated `opacity`, then the focus ring when `emphasis` has one. A
 /// part with no area is left out, so a slider at its minimum draws no fill and a box
-/// with no area draws nothing, not even a ring. Its colours are resolved out of `system`.
+/// with no area draws nothing, not even a ring. Its colours are resolved out of `system`,
+/// but for the fill of an inactive window.
 // Called from the paint loop for sliders only. Never inlined: inlined into that loop, as
 // some codegen-unit groupings did, it made every node about 6% slower. Not `#[cold]`
 // (see `paint::record_node`).
@@ -286,7 +314,7 @@ pub(super) fn quads(
     slider: &SliderProps,
     content: Bounds<Pixels>,
     opacity: f32,
-    focus_ring: bool,
+    emphasis: Emphasis,
     system: &SystemColors,
 ) -> impl Iterator<Item = PaintQuad> {
     let parts = Track::new(content).parts(fraction(slider, slider.state.value()));
@@ -294,10 +322,14 @@ pub(super) fn quads(
         crate::style::resolve(declared.unwrap_or(default), system)
     };
     let track = color(slider.track_color, SliderProps::DEFAULT_TRACK_COLOR);
-    let fill = color(slider.fill_color, SliderProps::DEFAULT_FILL_COLOR);
+    let declared_fill = match emphasis {
+        Emphasis::Inactive => Some(INACTIVE_FILL),
+        Emphasis::Plain | Emphasis::FocusRing => slider.fill_color,
+    };
+    let fill = color(declared_fill, SliderProps::DEFAULT_FILL_COLOR);
     let thumb = color(slider.thumb_color, SliderProps::DEFAULT_THUMB_COLOR);
     let outline = px(THUMB_OUTLINE).min(parts.thumb.size.width / 2.0);
-    let ring = (focus_ring && has_area(parts.thumb)).then(|| {
+    let ring = (emphasis == Emphasis::FocusRing && has_area(parts.thumb)).then(|| {
         let bounds = parts.thumb.dilate(px(FOCUS_RING));
         let mut clear = fill;
         clear.a = 0.0;

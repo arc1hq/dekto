@@ -572,6 +572,39 @@ fn selected_overlay_precedes_drop_and_both_effective_read_paths_agree() {
     );
 }
 
+/// Why a Button in a row declares no `selectedStyle` face: it would hide the held one, so a
+/// press on it would show nothing (hue-5d).
+#[test]
+fn selected_overlay_covers_the_pressed_one_in_both_effective_read_paths() {
+    let held = Color { a: 43, ..RED };
+    let mut props = Props {
+        pressed_style: Style {
+            background: Some(held.into()),
+            ..Style::default()
+        }
+        .into(),
+        ..Props::default()
+    };
+    props.view.selected_style = Style {
+        background: Some(RED.into()),
+        ..Style::default()
+    }
+    .into();
+    let activity = crate::overlay::Activity {
+        selected: true,
+        pressed: true,
+        ..crate::overlay::Activity::IDLE
+    };
+    assert_eq!(
+        crate::overlay::effective(&props, activity).background,
+        Some(RED.into())
+    );
+    assert_eq!(
+        crate::overlay::field(&props, activity, |style| style.background),
+        Some(RED.into())
+    );
+}
+
 #[test]
 fn selected_cursor_appears_on_selection_and_disappears_with_its_overlay() -> TestResult {
     let mut harness = Harness::new(

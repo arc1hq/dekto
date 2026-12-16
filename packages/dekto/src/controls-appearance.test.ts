@@ -99,10 +99,17 @@ function childrenOf(batches: (Batch | undefined)[]): Map<number, number[]> {
   return children;
 }
 
-/** The colours a window in `scheme` draws the panel's controls in after `sent`. */
-function look(sent: (Batch | undefined)[], scheme: Scheme) {
+/**
+ * The colours a window in `scheme` draws the panel's controls in after `sent`. One that is
+ * not `key` lays each node's `inactive_style` over its style, as native does, and is for a
+ * panel of one batch.
+ */
+function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
   const batches = drawnIn(sent, scheme);
   const styles = currentStyles(batches);
+  if (!key)
+    for (const { id, props } of created(batches))
+      styles.set(id, { ...styles.get(id), ...props.inactive_style });
   const focus = new Map(
     created(batches).map((node) => [node.id, node.props.focus_style]),
   );
@@ -285,11 +292,11 @@ test.each([
 );
 
 /** The look of a fresh panel rendered once with `props` in `scheme`. */
-function lookOf(scheme: "light" | "dark", props: PanelProps) {
+function lookOf(scheme: "light" | "dark", props: PanelProps, key = true) {
   const runtime = realm(scheme);
   runtime.panel(props);
   expect(runtime.errors).toEqual([]);
-  return look(runtime.batches, scheme);
+  return look(runtime.batches, scheme, key);
 }
 
 const RED = [255, 0, 0, 255];
@@ -567,6 +574,79 @@ test.each(["light", "dark"] as const)(
     expect(colours.checkboxes[1]?.fill).toEqual([255, 0, 0, 111]);
     expect(colours.switches[1]?.track).toEqual([0, 0, 255, 111]);
     expect(colours.radios[0]?.dot).toEqual([0, 255, 0, 111]);
+  },
+);
+
+// hue-5d's offscreen probe (macOS 27.2) of NSButton's checkbox and radio and of NSSwitch, in
+// a window that answers that it is not key: a filled face is black or white at 36/255 with
+// no stroke, 19/255 when disabled, whatever the accent, `bezelColor` or `contentTintColor`.
+// The pixels of a mark over it total 222/255, and disabled 80 in Light and 77 in Dark. Off
+// faces, off tracks and the thumb are those of a key window.
+const APP_COLOURS: PanelProps = {
+  checkbox: { color: "#ff0000" },
+  switch: { trackColor: { true: "#0000ff" } },
+  radio: { color: "#00ff00" },
+};
+const DISABLED: PanelProps = {
+  checkbox: { disabled: true },
+  switch: { disabled: true },
+  radio: { enabled: false },
+};
+const DISABLED_APP_COLOURS: PanelProps = {
+  checkbox: { ...APP_COLOURS.checkbox, ...DISABLED.checkbox },
+  switch: { ...APP_COLOURS.switch, ...DISABLED.switch },
+  radio: { ...APP_COLOURS.radio, ...DISABLED.radio },
+};
+
+test.each([
+  ["light", "enabled", [{}, APP_COLOURS], 0, 36, 222],
+  ["dark", "enabled", [{}, APP_COLOURS], 255, 36, 222],
+  ["light", "disabled", [DISABLED, DISABLED_APP_COLOURS], 0, 19, 80],
+  ["dark", "disabled", [DISABLED, DISABLED_APP_COLOURS], 255, 19, 77],
+] as const)(
+  "in a window that is not key the filled %s toggles are grey, %s",
+  (scheme, _state, panels, grey, face, mark) => {
+    const fill = [grey, grey, grey, face];
+    for (const props of panels) {
+      const active = lookOf(scheme, props);
+      const drawn = lookOf(scheme, props, false);
+      const [off, ...filled] = drawn.checkboxes;
+      expect(off).toEqual(active.checkboxes[0]);
+      expect(filled).toHaveLength(2);
+      const [offSwitch, onSwitch] = drawn.switches;
+      expect(offSwitch).toEqual(active.switches[0]);
+      expect(onSwitch).toEqual({ ...active.switches[1], track: fill });
+      const [chosen, other] = drawn.radios;
+      expect(other).toEqual(active.radios[1]);
+      expect(chosen).toMatchObject({ face: fill, edge: CLEAR, dotOpacity: 1 });
+      const inks = [chosen?.dot];
+      for (const box of filled) {
+        expect(box).toMatchObject({ fill, border: CLEAR });
+        inks.push(box.mark);
+      }
+      for (const ink of inks) {
+        const [red, green, blue, alpha] = ink as unknown as Rgba;
+        expect([red, green, blue]).toEqual([grey, grey, grey]);
+        const total = 255 * (1 - (1 - alpha / 255) * (1 - face / 255));
+        expect(Math.abs(total - mark)).toBeLessThan(1);
+      }
+    }
+  },
+);
+
+// The same probe of NSProgressIndicator's bar: opaque grey 170 in both appearances, under
+// every accent. Its track does not change.
+test.each(["light", "dark"] as const)(
+  "in a window that is not key the %s progress fill is grey 170, whatever its colour",
+  (scheme) => {
+    for (const color of [undefined, "#ff0000"]) {
+      const progress = color === undefined ? {} : { color };
+      const { track } = lookOf(scheme, { progress }).progress;
+      expect(lookOf(scheme, { progress }, false).progress).toEqual({
+        track,
+        fill: [170, 170, 170, 255],
+      });
+    }
   },
 );
 

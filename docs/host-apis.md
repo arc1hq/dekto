@@ -241,7 +241,8 @@ one view a colour chosen with the hook can change a moment after a name or a pai
 
 Dekto's own controls draw the accent colour by its name, so they follow what the person chose in
 System Settings: the filled `Checkbox`, `Switch`, `RadioGroup`, `SegmentedControl`, `Tabs`,
-`ProgressBar` and `Slider`, and their focus rings. A `color` of your own replaces it. A `Picker`
+`ProgressBar` and `Slider`, and their focus rings. A `color` of your own replaces it. In a window that is not key
+their filled parts are grey, in a colour of your own too, as AppKit's are. A `Picker`
 draws its chevrons in the `color` of its `itemStyle`, whichever form that has.
 
 #### Text in a selected row
