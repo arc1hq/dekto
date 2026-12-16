@@ -73,9 +73,39 @@ pub(super) struct PostedRange {
     range: dekto_core::ListRange,
     offset: f64,
     lead: f64,
-    /// What the rows of the range took up when it was posted.
-    length: f64,
 }
+
+impl PostedRange {
+    /// Whether JS has answered: it mounts exactly the rows it is asked for, beside pins.
+    /// One that has them mounted already sends nothing.
+    fn answered(self, declaration: &dekto_core::ListRowsState) -> bool {
+        self.range.start() == self.range.end() || declaration.mounted().contains(&self.run())
+    }
+
+    fn run(self) -> dekto_core::ListRun {
+        dekto_core::ListRun {
+            start: self.range.start(),
+            count: self.range.end() - self.range.start(),
+        }
+    }
+}
+
+/// The rows a list needs and what a request for them begins with.
+struct Demand {
+    /// Rows that must be mounted, or on their way, wherever the list comes to rest: those of
+    /// the layout window, or of the viewport where a request cannot name all of the former.
+    wanted: std::ops::Range<u32>,
+    /// What every request names: `wanted` and half a viewport more on either side, so that
+    /// the list has to move that far before it lacks a row again. It is less than that only
+    /// where a request has no room for it, and not all of `wanted` only where that alone is
+    /// longer than a request.
+    core: std::ops::Range<u32>,
+}
+
+/// How many of the rows without any extent that come right before or after the rows in view
+/// are wanted too, if a request has room for them: an unmounted one could not get an extent.
+/// It names more of them where it can.
+const EMPTY_ROWS_WANTED: u32 = 64;
 
 impl Windowed {
     /// All the rows `declaration` counts, with no measurement and none mounted yet.
@@ -158,15 +188,92 @@ impl Windowed {
         first.max(range.start.saturating_sub(dekto_core::MAX_REQUEST_ROWS))..range.end
     }
 
+    /// The rows between two offsets that a list lacks if they are not mounted:
+    /// [`Self::mounted_range`] with at most `empty` rows of no extent at either end of it.
+    fn wanted_range(
+        &self,
+        geometry: ListGeometry,
+        (lower, upper): (f64, f64),
+        empty: u32,
+    ) -> std::ops::Range<u32> {
+        let range = self.point_range(geometry, lower, upper);
+        if !geometry.estimated || range.is_empty() {
+            return range;
+        }
+        let first = self.first_at(Some(LogicalRow(range.start)));
+        let last = LogicalRow(range.end - 1);
+        let shown = if core_invariant(self.rows.row_info(last)).extent > 0.0 {
+            range.end
+        } else {
+            self.first_at((range.end < self.rows.count()).then_some(LogicalRow(range.end)))
+        };
+        first.max(range.start.saturating_sub(empty))..range.end.min(shown.saturating_add(empty))
+    }
+
+    /// What the list needs at `offset`.
+    fn demand(&self, geometry: ListGeometry, offset: f64, keeps_end: bool) -> Demand {
+        const ROOM: u32 = dekto_core::MAX_REQUEST_ROWS;
+        let viewport = f64::from(geometry.viewport);
+        let within = |points: f64, empty: u32| {
+            let points = (offset - points, offset + viewport + points);
+            self.wanted_range(geometry, points, empty)
+        };
+        let around = |points: f64| within(points, EMPTY_ROWS_WANTED);
+        let core = around(geometry.overscan + viewport / 2.0);
+        if core.end - core.start <= ROOM {
+            return Demand {
+                wanted: around(geometry.overscan),
+                core,
+            };
+        }
+        let mut wanted = around(0.0);
+        if wanted.end - wanted.start > ROOM {
+            // Rows without an extent must not take the place of one that has one.
+            wanted = within(0.0, 0);
+        }
+        let Some(spare) = ROOM.checked_sub(wanted.end - wanted.start) else {
+            let core = if keeps_end {
+                wanted.end - ROOM..wanted.end
+            } else {
+                wanted.start..wanted.start + ROOM
+            };
+            return Demand { wanted, core };
+        };
+        let near = around(viewport / 2.0);
+        let core = near.start.max(wanted.start.saturating_sub(spare / 2))
+            ..near.end.min(wanted.end + spare / 2);
+        Demand { wanted, core }
+    }
+
+    /// The rows a request names for `core`: that, then as many as it has room for ahead, then
+    /// behind, as far as `reservoir` goes.
+    fn requested(
+        &self,
+        std::ops::Range { start, end }: std::ops::Range<u32>,
+        reservoir: &std::ops::Range<u32>,
+    ) -> std::ops::Range<u32> {
+        const ROOM: u32 = dekto_core::MAX_REQUEST_ROWS;
+        let first = |end: u32| start.min(reservoir.start.max(end.saturating_sub(ROOM)));
+        let last = |start: u32| end.max(reservoir.end.min(start + ROOM));
+        if self.direction < 0 {
+            let start = first(end);
+            start..last(start)
+        } else {
+            let end = last(start);
+            first(end)..end
+        }
+    }
+
+    /// The request to post for the frame that shows the list at `offset`, if one is due. All
+    /// its work is in a few seeks and the mounted runs, and none is proportional to the rows.
     fn request(
         &mut self,
         geometry: ListGeometry,
         offset: f64,
-        pins: RequestPins,
         declaration: &dekto_core::ListRowsState,
-        destination: Option<LogicalRow>,
-        sticky: Option<&crate::retained::list_sticky::StickyIndex>,
+        inputs: RequestInputs<'_>,
     ) -> Option<dekto_core::ListRange> {
+        let RequestInputs { pins, .. } = inputs;
         let viewport = f64::from(geometry.viewport);
         let ahead = (3.0 * viewport).max(geometry.overscan + viewport);
         let behind = (1.5 * viewport).max(geometry.overscan + 0.5 * viewport);
@@ -175,90 +282,76 @@ impl Windowed {
             -1 => (ahead, behind),
             _ => (2.25 * viewport, 2.25 * viewport),
         };
-        let target = self.mounted_range(geometry, offset - before, offset + viewport + after);
         let visible = self.point_range(geometry, offset, offset + viewport);
-        let governing = sticky.and_then(|index| index.active(LogicalRow(visible.start)));
-        let mut start = visible.start;
-        let mut end = visible.end.min(start + dekto_core::MAX_REQUEST_ROWS);
-        let remaining = dekto_core::MAX_REQUEST_ROWS - (end - start);
-        // Viewport first, then ahead, then behind. No work is proportional to N.
-        if self.direction < 0 {
-            start = start.saturating_sub(remaining).max(target.start);
-            end = (end + dekto_core::MAX_REQUEST_ROWS - (end - start)).min(target.end);
-        } else {
-            end = (end + remaining).min(target.end);
-            start = start
-                .saturating_sub(dekto_core::MAX_REQUEST_ROWS - (end - start))
-                .max(target.start);
+        let Demand { wanted, core } = self.demand(geometry, offset, inputs.keeps_end);
+        let last = self
+            .last_posted
+            .filter(|last| last.range.revision() == declaration.revision());
+        // What JS has mounted once it has answered: that takes away every row that the last
+        // request does not name.
+        let awaited = last.filter(|last| !last.answered(declaration));
+        let awaited_run = awaited.map(|last| [last.run()]);
+        let mounted = awaited_run
+            .as_ref()
+            .map_or_else(|| declaration.mounted(), |run| run.as_slice());
+        let lacks = missing(mounted, &wanted);
+        let runs_low = || {
+            let (before, after) = match self.direction {
+                -1 => (1.5 * viewport, geometry.overscan),
+                1 => (geometry.overscan, 1.5 * viewport),
+                _ => (1.5 * viewport, 1.5 * viewport),
+            };
+            let coverage = self.mounted_range(geometry, offset - before, offset + viewport + after);
+            missing(mounted, &coverage)
+        };
+        let holds_too_many = || {
+            let governing = inputs
+                .sticky
+                .and_then(|index| index.active(LogicalRow(visible.start)));
+            let trim = self.mounted_range(
+                geometry,
+                offset - before - viewport,
+                offset + viewport + after + viewport,
+            );
+            let mut runs = mounted.iter();
+            runs.any(|run| run_needs_trim(*run, &trim, pins, governing))
+        };
+        let pins_differ = awaited.is_some_and(|last| {
+            let rows = last.range.start()..last.range.end();
+            pin_outside(pins.focus, rows.clone()) != last.range.focus()
+                || pin_outside(pins.drag, rows) != last.range.drag()
+        });
+        if !(lacks || pins_differ || runs_low() || holds_too_many()) {
+            return None;
         }
-        let std::ops::Range { start, end } =
-            include_destination(start..end, destination, visible.start);
+        let reservoir = self.mounted_range(geometry, offset - before, offset + viewport + after);
+        let std::ops::Range { start, end } = include_destination(
+            self.requested(core, &reservoir),
+            inputs.destination,
+            visible.start,
+        );
         let focus = pin_outside(pins.focus, start..end);
         let range = core_invariant(
             dekto_core::ListRange::new(declaration.revision(), start, end, focus)
                 .and_then(|range| range.with_drag(pin_outside(pins.drag, start..end))),
         );
-        let (trigger_before, trigger_after) = match self.direction {
-            -1 => (1.5 * viewport, geometry.overscan),
-            1 => (geometry.overscan, 1.5 * viewport),
-            _ => (1.5 * viewport, 1.5 * viewport),
-        };
-        let coverage = self.mounted_range(
-            geometry,
-            offset - trigger_before,
-            offset + viewport + trigger_after,
-        );
-        let layout = self.mounted_range(
-            geometry,
-            offset - geometry.overscan,
-            offset + viewport + geometry.overscan,
-        );
-        let missing = |range: std::ops::Range<u32>| {
-            let mut covered = range.start;
-            // At most sixteen wire runs, even for a million tiny mounted rows.
-            for run in declaration.mounted() {
-                if run.start > covered {
-                    break;
-                }
-                covered = covered.max(run.start + run.count);
-                if covered >= range.end {
-                    return false;
-                }
-            }
-            covered < range.end
-        };
-        let trim = self.mounted_range(
-            geometry,
-            offset - before - viewport,
-            offset + viewport + after + viewport,
-        );
-        let need = missing(coverage)
-            || missing(layout)
-            || declaration
-                .mounted()
-                .iter()
-                .any(|run| run_needs_trim(*run, &trim, pins, governing))
-            || focus.is_some_and(|row| !self.binding.is_mounted(LogicalRow(row)));
-        if !need {
-            return None;
-        }
         let lead = self.edge(if self.direction < 0 { start } else { end }, geometry);
-        if let Some(last) = self.last_posted {
+        if let Some(last) = last {
             if last.range == range {
                 return None;
             }
-            // Rows that turn out shorter than estimated use the reservoir up too, without any
-            // travel. It is a viewport long at least on either side, so that no row of the
-            // viewport is missing before they have taken one away.
-            let shrunk = last.length - self.length(&last.range, geometry) >= viewport;
+            let moved = (offset - last.offset).abs();
             // Measure reservoir translation, so switching its directional margins
             // cannot manufacture a viewport of travel on a one-point reversal.
-            if !shrunk
-                && last.range.revision() == range.revision()
-                && last.range.focus() == range.focus()
-                && last.range.drag() == range.drag()
-                && ((offset - last.offset).abs() < viewport || (lead - last.lead).abs() < viewport)
-            {
+            let due = moved >= viewport && (lead - last.lead).abs() >= viewport;
+            // A list that lacks a row would stay without it if it stopped here. Either it has
+            // moved half a viewport since the last request, or its rows have another length,
+            // or it shows as many as a request can name. The latter two wait for the answer
+            // to that request, so that there is no more than one for each.
+            let owed = lacks && (moved >= viewport / 2.0 || awaited.is_none());
+            let same_pins =
+                last.range.focus() == range.focus() && last.range.drag() == range.drag();
+            if !due && !owed && same_pins {
                 return None;
             }
         }
@@ -266,14 +359,8 @@ impl Windowed {
             range,
             offset,
             lead,
-            length: self.length(&range, geometry),
         });
         Some(range)
-    }
-
-    /// What the rows of `range` take up now.
-    fn length(&self, range: &dekto_core::ListRange, geometry: ListGeometry) -> f64 {
-        self.edge(range.end(), geometry) - self.edge(range.start(), geometry)
     }
 
     /// Where logical `row` starts, or the list ends if it has no such row.
@@ -284,6 +371,32 @@ impl Windowed {
             geometry.length
         }
     }
+}
+
+/// What a request depends on beside the rows and the place of the list.
+#[derive(Clone, Copy)]
+struct RequestInputs<'a> {
+    pins: RequestPins,
+    /// The row a pending Tab waits for.
+    destination: Option<LogicalRow>,
+    sticky: Option<&'a crate::retained::list_sticky::StickyIndex>,
+    keeps_end: bool,
+}
+
+/// Whether one of `rows` is in none of the `mounted` runs. At most sixteen wire runs, even
+/// for a million tiny mounted rows.
+fn missing(mounted: &[dekto_core::ListRun], rows: &std::ops::Range<u32>) -> bool {
+    let mut covered = rows.start;
+    for run in mounted {
+        if run.start > covered {
+            break;
+        }
+        covered = covered.max(run.start + run.count);
+        if covered >= rows.end {
+            return false;
+        }
+    }
+    covered < rows.end
 }
 
 /// Rows a range request keeps mounted beside its range: the row holding focus and the
@@ -408,6 +521,7 @@ impl Renderer {
             let offset = main_axis(self.list_offset(id), live_axis(tree, id));
             let focus_row = list_row_of(tree, id, self.focus.target);
             let drag_row = self.reorder_source(id);
+            let keeps_end = self.keeps_end(id);
             let state = self
                 .lists
                 .windowed
@@ -444,9 +558,13 @@ impl Renderer {
                 .find(id)
                 .and_then(|index| index.sticky.as_ref())
                 .map(|state| &state.index);
-            if let Some(range) =
-                state.request(geometry, offset, pins, declaration, destination, sticky)
-            {
+            let inputs = RequestInputs {
+                pins,
+                destination,
+                sticky,
+                keeps_end,
+            };
+            if let Some(range) = state.request(geometry, offset, declaration, inputs) {
                 events.push(dekto_core::Event {
                     node: id,
                     kind: dekto_core::EventKind::ListRange(range),

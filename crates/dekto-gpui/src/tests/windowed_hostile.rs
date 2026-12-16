@@ -325,25 +325,18 @@ mod pinned_ranges {
         let mut window = window(true, false)?;
         ranges(&mut window);
         let mut mounted = BTreeSet::from([0]);
-        answer(
-            &mut window,
-            &mut mounted,
-            &[
-                ListRun { start: 0, count: 1 },
-                ListRun {
-                    start: 4_985,
-                    count: 55,
-                },
-            ],
-            false,
-        )?;
-        ranges(&mut window);
         window.scroll_at((50.0, 50.0), 0.0, -49_900.0);
+        let posted = ranges(&mut window);
+        assert_eq!(posted.len(), 1);
+        assert_eq!((posted[0].start(), posted[0].end()), (4_975, 5_030));
+        answer_range(&mut window, &mut mounted, posted[0], true, false)?;
+        assert!(mounted.contains(&0), "the header of the first row in view");
         assert!(
             ranges(&mut window).is_empty(),
             "current header remains pinned"
         );
-        window.scroll_at((50.0, 50.0), 0.0, -200.0);
+        // Rows 5,001 to 5,026 are what it needs now, and they are there.
+        window.scroll_at((50.0, 50.0), 0.0, -110.0);
         assert_eq!(ranges(&mut window).len(), 1, "stale header must be trimmed");
         for _ in 0..3 {
             window.render_pass();

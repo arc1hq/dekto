@@ -756,8 +756,8 @@ fn wheel(window: &mut Window, at: Point<Pixels>, down: f32) {
 #[test]
 fn a_dragged_source_outside_the_range_is_pinned_and_skips_the_travel_rule() -> TestResult {
     for drag in [false, true] {
-        // One-point rows in a 200-point viewport fill the 512-row request cap, so a
-        // range scrolled downward starts at the viewport's first row.
+        // One-point rows in a 200-point viewport fill the 512-row request cap, so a range
+        // scrolled downward starts half a viewport before the viewport's first row.
         let mut ops = vec![
             view(
                 LIST,
@@ -785,8 +785,8 @@ fn a_dragged_source_outside_the_range_is_pinned_and_skips_the_travel_rule() -> T
             assert_eq!(window.probe().map(|probe| probe.dragging), Some(true));
         }
         window.take_events();
-        // Ten points of travel, well under a viewport: row 5 leaves the range.
-        wheel(&mut window, start, 10.0);
+        // Less travel than a viewport, and row 5 leaves the range.
+        wheel(&mut window, start, 150.0);
         let posted = ranges(&window.take_events());
         if drag {
             assert_eq!(posted.len(), 1, "{posted:?}");

@@ -13,9 +13,11 @@ use dekto_core::{
 use std::ops::Range;
 
 mod empty;
+mod late;
 mod model;
 mod movers;
 mod placeholders;
+mod requests;
 
 const LIST: u64 = 65_536;
 const FIRST_ROW: u64 = 65_600;
@@ -67,6 +69,8 @@ const UNIFORM: [Reading; 2] = [
 struct Row {
     height: f64,
     node: Option<u64>,
+    /// Whether it is a header that sticks.
+    header: bool,
 }
 
 /// A 100-point wide list of rows, and the window that JS mounts of them.
@@ -81,6 +85,8 @@ struct Feed {
     asked: usize,
     /// What else the list's declaration says.
     tune: fn(&mut ListConfig),
+    /// The points beyond the viewport that are laid out.
+    overscan: f64,
 }
 
 impl Feed {
@@ -103,6 +109,7 @@ impl Feed {
             next: FIRST_ROW,
             asked: 0,
             tune: |_| {},
+            overscan: VIEWPORT,
         }
     }
 
@@ -139,10 +146,18 @@ impl Feed {
                 }
                 None => ListExtent::Fixed(ItemExtent::new(100.0).unwrap()),
             },
-            overscan: Some(Overscan::new(VIEWPORT).unwrap()),
+            overscan: Some(Overscan::new(self.overscan).unwrap()),
             stick_to_end: sticks,
             ..list()
         };
+        let headers = self.rows.iter().enumerate().filter(|(_, row)| row.header);
+        let headers: Vec<_> = headers
+            .map(|(row, _)| {
+                let row = u32::try_from(row).unwrap();
+                ListRowMetadata::new(row, ListRowKind::Header, true).unwrap()
+            })
+            .collect();
+        config.row_metadata = ListMetadata::new(&headers).unwrap();
         (self.tune)(&mut config);
         config
     }
@@ -166,13 +181,37 @@ impl Feed {
         heights: &[f64],
         window: Range<usize>,
     ) -> Vec<Op> {
-        let added = heights.iter().map(|&height| Row { height, node: None });
+        self.edit(at, remove, heights, window, &[])
+    }
+
+    /// As [`Feed::splice`], with each of `pins` mounted beside the window.
+    fn edit(
+        &mut self,
+        at: usize,
+        remove: usize,
+        heights: &[f64],
+        window: Range<usize>,
+        pins: &[usize],
+    ) -> Vec<Op> {
+        let added = heights.iter().map(|&height| Row {
+            height,
+            node: None,
+            header: false,
+        });
         let removed: Vec<_> = self.rows.splice(at..at + remove, added).collect();
         let window = if self.reading.windowed {
             window
         } else {
             0..self.rows.len()
         };
+        let mut runs: Vec<_> = pins
+            .iter()
+            .filter(|pin| !window.contains(pin))
+            .map(|&pin| pin..pin + 1)
+            .chain((!window.is_empty()).then(|| window.clone()))
+            .collect();
+        runs.sort_unstable_by_key(|run| run.start);
+        runs.dedup();
         let mut ops = Vec::new();
         let mut unmount = |row: &mut Row| {
             if let Some(node) = row.node.take() {
@@ -185,12 +224,13 @@ impl Feed {
             unmount(&mut row);
         }
         for (index, row) in self.rows.iter_mut().enumerate() {
-            if !window.contains(&index) {
+            if !runs.iter().any(|run| run.contains(&index)) {
                 unmount(row);
             }
         }
         let mut after = None;
-        for row in self.rows[window.clone()].iter_mut().rev() {
+        for index in runs.iter().rev().flat_map(|run| run.clone().rev()) {
+            let row = &mut self.rows[index];
             let node = row.node.unwrap_or_else(|| {
                 let node = self.next;
                 self.next += 1;
@@ -224,15 +264,15 @@ impl Feed {
             };
             let changes = remove > 0 || !heights.is_empty();
             self.revision += u64::from(changes);
-            let run = ListRun {
-                start: small(window.start),
-                count: small(window.len()),
-            };
+            let mounted = runs.iter().map(|run| ListRun {
+                start: small(run.start),
+                count: small(run.len()),
+            });
             let request = ListRowsRequest::new(
                 id(LIST),
                 self.revision,
                 small(self.rows.len()),
-                (run.count > 0).then_some(run).into_iter().collect(),
+                mounted.collect(),
                 changes.then_some(splice).into_iter().collect(),
             );
             ops.push(Op::ListRows(Box::new(request.unwrap())));

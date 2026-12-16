@@ -51,6 +51,7 @@ struct Config {
     initial: u32,
     stall_on_mount: bool,
     scroll_target: Option<u32>,
+    stick_to_end: bool,
 }
 
 impl Config {
@@ -62,19 +63,21 @@ impl Config {
             initial: 10,
             stall_on_mount: false,
             scroll_target: None,
+            stick_to_end: false,
         }
     }
 
     fn prelude(&self) -> String {
         format!(
-            "globalThis.windowedTest={{count:{},rowHeight:{},measured:{},initial:{},stallOnMount:{},scrollTarget:{}}};",
+            "globalThis.windowedTest={{count:{},rowHeight:{},measured:{},initial:{},stallOnMount:{},scrollTarget:{},stickToEnd:{}}};",
             self.count,
             self.row_height,
             self.measured,
             self.initial,
             self.stall_on_mount,
             self.scroll_target
-                .map_or_else(|| "undefined".into(), |target| target.to_string())
+                .map_or_else(|| "undefined".into(), |target| target.to_string()),
+            self.stick_to_end
         )
     }
 }
@@ -836,5 +839,102 @@ fn a_list_ref_jump_mounts_row_500000_of_one_million_at_the_exact_offset() -> Res
     );
     harness.assert_viewport_mounted(config.row_height)?;
     harness.finish();
+    Ok(())
+}
+
+/// Wheels the list by each of `steps`, in points towards its end, and lets JS answer after
+/// each, or only after the last if it is `held`.
+fn travel(harness: &mut Harness, steps: &[f32], held: bool) -> Result {
+    let center = harness.list_bounds()?.center();
+    if held {
+        let button = harness.app()?.hold;
+        harness.hold(button)?;
+    }
+    for step in steps {
+        harness.native.scroll_at(center, 0.0, -step);
+        harness.quiesce()?;
+        let posted = harness.posts();
+        if !held {
+            harness.settle(posted)?;
+        }
+    }
+    if held {
+        for rows in harness.through_probe(true)? {
+            let posted = harness.apply(rows)?;
+            harness.settle(posted)?;
+        }
+    }
+    Ok(())
+}
+
+/// The list shows its last rows, each at its place, up to the bottom of the viewport.
+fn assert_end_mounted(harness: &mut Harness, config: &Config) -> Result {
+    let bounds = harness.list_bounds()?;
+    let (top, rows) = (f64::from(bounds.y), harness.mounted()?);
+    let mut bottom = top + f64::from(bounds.height);
+    for row in (0..config.count).rev() {
+        if bottom <= top {
+            break;
+        }
+        let mounted = rows
+            .get(&row)
+            .ok_or_else(|| format!("viewport row {row} is not mounted"))?;
+        let painted = harness
+            .native
+            .painted_bounds(mounted.wrapper)
+            .ok_or_else(|| format!("viewport row {row} is not painted"))?;
+        bottom -= config.row_height;
+        assert!(
+            (f64::from(painted.y) - bottom).abs() < 0.01,
+            "row {row} at {} instead of {bottom}",
+            painted.y
+        );
+    }
+    Ok(())
+}
+
+/// lst-7. The stop on the way back is where the request of that place nearly reaches the
+/// start: what is left to ask for is less than a viewport of rows, and no travel is due.
+#[test]
+fn a_list_scrolled_away_from_its_start_and_back_has_its_first_rows() -> Result {
+    for measured in [false, true] {
+        for held in [false, true] {
+            let config = Config {
+                measured,
+                ..Config::fixed()
+            };
+            let mut harness = settled(&config)?;
+            travel(&mut harness, &[3_000.0], false)?;
+            assert!(!harness.mounted()?.contains_key(&0));
+            travel(&mut harness, &[-2_300.0, -700.0], held)?;
+            harness.assert_viewport_mounted(config.row_height)?;
+            harness.finish();
+        }
+    }
+    Ok(())
+}
+
+/// lst-7, as a conversation is read: its rows are measured, it opens at its end, and the
+/// reader looks up what was said and comes back.
+#[test]
+fn a_conversation_scrolled_up_and_back_has_its_last_rows() -> Result {
+    for held in [false, true] {
+        let config = Config {
+            count: 1_000,
+            row_height: 30.0,
+            measured: true,
+            stick_to_end: true,
+            ..Config::fixed()
+        };
+        let mut harness = settled(&config)?;
+        assert_end_mounted(&mut harness, &config)?;
+        // A step shorter than the viewport leaves no row of them unmeasured.
+        travel(&mut harness, &[-150.0; 20], false)?;
+        let last = config.count - 1;
+        assert!(!harness.mounted()?.contains_key(&last));
+        travel(&mut harness, &[2_300.0, 700.0], held)?;
+        assert_end_mounted(&mut harness, &config)?;
+        harness.finish();
+    }
     Ok(())
 }

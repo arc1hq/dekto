@@ -79,6 +79,7 @@ function App() {
       ref: listRef,
       windowed: true,
       initialNumToRender: config.initial,
+      stickToEnd: config.stickToEnd,
       data,
       keyExtractor: (item) => String(item.id),
       style: styles.list,

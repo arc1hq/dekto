@@ -1455,31 +1455,45 @@ first and take the estimate again.
 Native decides from final frame geometry after each drawn frame, never from layout
 or paint, and posts at most one request per list per frame. A list hidden by
 itself or an ancestor, or with an empty viewport or zero cross size, posts
-nothing. A request is needed only when the mounted rows fail to cover the
-viewport plus 1.5 viewports ahead in the scroll direction and `overscan` behind,
-when a row of the layout window is unmounted, or when a mounted run reaches more
-than a viewport past the reservoir. The request covers the viewport first, then
-a reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)),
-or 2.25V on each side before any wheel input, at most 512 rows in all; V is the
-viewport length. When the mounted row holding focus lies outside that range, it
-is sent as `focus`. When the mounted source row of a reorder drag lies outside it,
-it is sent as `drag`.
+nothing.
+
+What a list must not lack are the rows of its layout window: those in the viewport and
+`overscan` beyond it on either side. The range of a list that measures its rows also has
+the rows of no extent right before and after those, up to 64 at either edge, as an
+unmounted one could not get an extent. A request is needed when a row of the layout window is unmounted, when
+the mounted rows fail to cover the viewport plus 1.5 viewports ahead in the scroll
+direction, or when a mounted run reaches more than a viewport past the reservoir. For
+this, the rows of the last request count as the mounted ones until JS has answered it:
+that is what JS will have, and it takes away every row the request does not name.
+
+The request names the layout window and half a viewport more on either side first, then a
+reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)), or 2.25V
+on each side before any wheel input, at most 512 rows in all; V is the viewport length.
+Where 512 rows are too few for the first part, the viewport takes the place of the layout
+window, with what there is room for on either side, half a viewport at most. Where they are
+too few for the viewport with the rows of no extent around it, it goes without those. When the
+mounted row holding focus lies outside that range, it is sent as `focus`. When the
+mounted source row of a reorder drag lies outside it, it is sent as `drag`.
 
 Requests are coarse. A request identical to the last one posted is never posted
-again. One with the same revision, focus pin and drag pin is posted only after both the
-scroll offset and the reservoir's leading edge have moved at least one viewport
-since the last post, so a fling posts at most once per viewport of travel and a
-stalled JS thread receives only the newest. A request with a new rows revision,
-focus pin or drag pin skips this travel rule. So does one whose last range has shrunk by
-at least a viewport since it was posted, because its rows were measured shorter than
-estimated: they use up the reservoir without any travel. The range of a list that measures
-its rows begins with the rows of no extent right before it, as far as a request has room
-for them. Showing the list again, a viewport change of
-more than half, a config patch and the start of a pending Tab traversal clear
-this history. JS
-answers with `list_rows` or not at all, and native never waits for a reply: a
-declined or identical request produces no batch, and native posts again when its
-need changes. A request computed before a data edit names the old revision and
+again. One with the same revision, focus pin and drag pin is posted only
+
+- after both the scroll offset and the reservoir's leading edge have moved at least one
+  viewport since the last post, or
+- for a row that the list must not lack and that the last request does not name: after the
+  offset has moved at least half a viewport since the last post, or once JS has answered
+  that.
+
+So travel makes at most one request per half viewport, and one per viewport as long as it
+goes one way. Rows that turn out shorter than estimated make at most one more per answer.
+Once an answer brings all that the list must not lack, a list that stands still makes none.
+A step to and fro makes none, and a stalled JS thread receives only the newest. A request
+with a new rows revision, focus pin or drag pin skips this travel rule. Showing the list
+again, a viewport change of more than half, a config patch, a `scroll_list` and the start of
+a pending Tab traversal clear this history. JS answers with `list_rows` that declares the
+range as a run of its own, or not at all if it has exactly those rows mounted, and native
+never waits for a reply: a declined or identical request produces no batch, and native posts
+again when its need changes. A request computed before a data edit names the old revision and
 produces nothing; when native applies the edit's `list_rows`, the new revision
 lets it post again without travel.
 

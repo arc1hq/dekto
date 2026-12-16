@@ -30,7 +30,7 @@ owed a measurement: their content or style has changed, a command has resized a 
 them, or the list has another width. Those in the layout window are candidates after all
 rows with an extent, at most 32 per list (`owed_empty_rows`). A list without such rows pays
 one test. A windowed list that measures its rows also asks JS to keep the empty rows mounted
-that come right before a range: an unmounted one could not get an extent.
+that come right before or after a range: an unmounted one could not get an extent.
 
 ## Placement memo
 
@@ -232,10 +232,14 @@ request, ends that. The place is spent in the layout that knows the size.
 - Nothing waits on JS; range requests are coarse and leave the frame through `App::defer`
   ([workarounds §14](../workarounds.md#14-windowed-list-range-requests-leave-the-frame-through-appdefer)).
 - Per surface frame at most 32 intrinsic computations; per list at most 512 admissions.
-- Range requests use a coarse travel threshold. Rows of a measured list that turn out
-  shorter than estimated use up what is mounted without any travel, so a request is also due
-  once the rows of the last one have shrunk by a viewport. A `dekto-js` test (`windowed_heap`)
-  bounds the JS heap while a 100,000-row list scrolls; see
+- Range requests are coarse: a viewport of travel makes one, as long as that only fills the
+  reservoir. A list may come to rest anywhere, so this never holds back a request for a row of
+  the layout window that the last one does not name (`Windowed::demand`). Such a request waits
+  for half a viewport of travel or for the answer to the last one, and every request names
+  half a viewport more than the layout window, so that neither a reversal nor rows that turn
+  out shorter than estimated make a stream of them
+  ([the rule](../../protocol.md#when-native-posts-list_range)). A `dekto-js` test
+  (`windowed_heap`) bounds the JS heap while a 100,000-row list scrolls; see
   [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
 - The list math (`retained::list_anchor`, `list_binding`, `list_index`, `list_logical`,
   `list_sticky`, with their test directories) names no GPUI item, so it is tested
