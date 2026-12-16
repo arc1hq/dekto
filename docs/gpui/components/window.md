@@ -16,7 +16,8 @@ file panels AppKit sheets on the window that draws their request's root
 the session reads), `commit` (the commit path: `Surface::apply` and the window declaration and layer motion helpers),
 `window_router` (splits a commit's changes by window), `windows` (the windows a session
 opens beside its main one), `session` (`Process`, `run_process`, `run_sessions`),
-`stopped` (the [stop notice](#stop-notice)), `retained::window_drag`, `retained::hit`
+`stopped` (the [stop notice](#stop-notice)), `dev_notice` (the
+[development notice](#development-notice)), `retained::window_drag`, `retained::hit`
 (`HitIndex::drag_hit`), `quit_event`, and the root-layer path in `retained::mod` and
 `retained::paint`.
 
@@ -597,6 +598,30 @@ does not stop the app ([host.md](../../host.md#sessions-in-the-runner)).
 and the node handed to the publication; `retained/a11y/tests.rs` covers the published
 notice and element children through AccessKit's consumer. dekto-runner's
 `tests/uncaught.rs` and `tests/stops.rs` cover the whole process.
+
+## Development notice
+
+Under `dekto dev` the main window says over the running app that its build fails (module
+`dev_notice`; what a person sees is in [dev.md](../../dev.md#the-strip-over-the-app)).
+
+- **Lane.** Each session has a slot for its newest notice and a one-slot wake
+  (`dev_notice::lane`), not the command FIFO: a notice is not ordered with commits, only the
+  newest counts, and `Handle::show_dev_notice` never waits. A held session reads the slot
+  when it is shown. `Surface::show_stopped` takes the notice away, a replaced session's
+  surface goes with its notice, and one whose core failed or stopped accepts none.
+- **Drawing.** `Surface::render` adds `Surface::dev_strip` after the retained element and
+  before the stop notice. Without a notice that is one `Option` test. It is one GPUI `div`,
+  12 pt from the bottom and the sides, centred, 30 pt high. Its inks are the system colours
+  `WindowBackground`, `Separator`, `Label` and `Destructive` (HUE-1), read from the renderer
+  at each render.
+- **Input.** The strip stops the propagation of a mouse press on its box. It has no scroll,
+  release or move listener, so a scroll over it reaches the app, a drag from the app ends
+  under it, and what lies below it keeps its hover style and cursor.
+- **Accessibility.** The `div` has an id and the role `Status`; its synthetic-children hook
+  sets the node's label, value and polite live setting, because GPUI's elements have no
+  setter for a live region. `tests/dev_notice.rs` checks `announce` through AccessKit's
+  consumer. The hook itself cannot run in a test: GPUI's test platform never activates
+  accessibility. Nobody has heard it with VoiceOver.
 
 ## Several windows
 

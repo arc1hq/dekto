@@ -163,8 +163,8 @@ scheduled an update; the prototype's load times showed no difference beyond nois
   cleanup), hot-3 (compiling one file), hot-4a and hot-4b (linking, and errors over several
   scripts), hot-5 (the engine), hot-6a and hot-6b (the runner and the line protocol), hot-7a
   and hot-7b (the command's rules, its wiring and the guide), hot-8 (the `Develop` menu),
-  hot-9 (a strip over the running app while the build fails; it may be dropped), hot-10
-  (measurements). Saves refresh since hot-7b.
+  hot-9 (a [strip](../dev.md#the-strip-over-the-app) over the running app while the build
+  fails), hot-10 (measurements). Saves refresh since hot-7b.
 - A development bundle differs more from a production one than before: nothing is
   tree-shaken, and modules run in `require` order. `--no-fast-refresh` gives the old shape
   back.
