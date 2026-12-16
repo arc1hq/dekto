@@ -625,7 +625,13 @@ impl Renderer {
                 tree,
                 focus_target: focus.target,
                 focused: focus.target.filter(|_| !focus.inactive),
-                inactive: focus.inactive,
+                inactive: focus.inactive || self.layers.front_sheet.is_some(),
+                front_sheet: self
+                    .layers
+                    .front_sheet
+                    .as_ref()
+                    .filter(|_| !focus.inactive)
+                    .map(|front| front.sheet),
                 ring: focus.target.filter(|&id| focus.shows_ring_on(id)),
                 field_ring,
                 stepper_pressed,
@@ -740,8 +746,10 @@ struct Traversal<'a> {
     /// The window is inactive: Stepper and date arrows draw their chevrons grey (CUA-3
     /// C3-3), a `chevron` View draws its `inactive_color` (v59) and a slider a grey fill
     /// (HUE-1). Activation notifies the surface, so the next frame repaints them with no JS
-    /// batch.
+    /// batch. Also set while the walk is behind `front_sheet`.
     inactive: bool,
+    /// The open sheet of a key window, at which the walk clears `inactive`.
+    front_sheet: Option<dekto_core::NodeId>,
     /// The node that shows its focus style: the focus target of an active window while
     /// it is keyboard-visible or a text field (`Focus::shows_ring_on`). A slider draws
     /// its native focus ring only then.

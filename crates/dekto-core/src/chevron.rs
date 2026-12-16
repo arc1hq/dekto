@@ -1,7 +1,7 @@
 //! View-only `chevron` declaration (protocol v50; `double_right` since v58,
-//! `inactive_color` since v59): a native chevron mark, drawn by the renderer from a cached
-//! template in the declared ink, with an intrinsic size so layout needs no font. It
-//! replaces text glyphs that depended on font fallback.
+//! `inactive_color` since v59, `search` since v69): a native chevron or magnifier mark,
+//! drawn by the renderer from a cached template in the declared ink, with an intrinsic size
+//! so layout needs no font. It replaces text glyphs that depended on font fallback.
 use crate::ColorValue;
 
 #[cfg(feature = "serde")]
@@ -19,6 +19,9 @@ wire_enum! {
         /// Two chevrons pointing right, side by side, as `NSToolbar`'s overflow button draws
         /// (protocol v58).
         DoubleRight = "double_right",
+        /// A magnifier, its handle to the lower right, as `NSSearchField` draws (protocol
+        /// v69). No direction, but a mark drawn the same way, so it shares the declaration.
+        Search = "search",
     }
 }
 

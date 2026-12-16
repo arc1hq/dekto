@@ -4,10 +4,11 @@ A View declaring `chevron` (protocol v50) draws AppKit's combo-box chevron (`dow
 pop-up button pair (`up_down`) natively; ComboBox's button and Picker declare it. Since
 v58 it also draws `double_right`, two right chevrons for a toolbar's overflow button,
 which `Toolbar`'s » declares ([toolbar](toolbar.md#js-side)), and since v59 it may
-declare an `inactive_color` drawn while the window is not key.
+declare an `inactive_color` drawn while the window is not key. `search` (v69) is not a
+chevron but [SearchField](search-field.md)'s magnifier, the same kind of mark.
 `dekto_gpui::retained::chevron` builds the marks, the numeric Stepper's mitre-joined
 arrows ([stepper](stepper.md)) and the round-capped date arrows ([date picker](date-picker.md)),
-all from one stroke builder (`chevron::Stroke`);
+all chevrons from one stroke builder (`chevron::Stroke`), and the magnifier (`chevron::magnifier`);
 `retained::paint::native::record_chevron` records them.
 
 ## Measured targets
@@ -47,6 +48,14 @@ this mark has about 28 pt² of exact area: AppKit's stroke looks about a tenth h
 which the shared stroke rule does not follow. The mark is the same size in the compact
 bar's smaller » (AppKit's label-only glyph is smaller; not fitted).
 
+`search` is `NSSearchField`'s magnifier, fitted to the field drawn off screen at 8x on
+macOS 27.2 (hue-11c). In the field's 24 pt frame AppKit inks 12.5 × 12.5 pt from (7.5, 6.0):
+a lens of outer radius 5.0 with a 1.1 pt stroke, and a 45 degree handle with a round end and a
+1.4 pt stroke. AppKit's glyph is a bitmap there, so the strokes are good to about 0.1 pt. Our
+lens is a ring of 32 corners, 0.02 pt inside the circle at most. The handle starts on the
+lens's outer edge, so no triangle of it lies over the ring and a translucent ink stays even.
+Our handle reaches 0.2 pt further right than AppKit's, so that the box is square.
+
 ## Placement on device pixels
 
 `chevron::path` centres the box in the content box and rounds its origin to whole device
@@ -79,8 +88,8 @@ colour (`chevron::ink`): paint reads the traversal's `inactive` flag, which the 
 and date arrows already read, and the surface's activation change notifies, so the next
 frame repaints the mark with no commit and no JS. A mark without one keeps its colour
 in both states. Both take one colour, a pair or a system colour's name. `Toolbar`'s » declares one ([toolbar](toolbar.md#inactive-dimming));
-ComboBox and Picker do not, since no inactive ink of theirs has been measured. The mark adds nothing to accessibility. Still to check on screen: antialiasing
+ComboBox and Picker do not, since no inactive ink of theirs has been measured, nor does SearchField, whose magnifier AppKit draws alike in both. The mark adds nothing to accessibility. Still to check on screen: antialiasing
 of the 1.5 pt stroke against AppKit at 1x and 2x (GPUI uses 4x MSAA for paths), the Dark
 inks, and whether the active pop-up's accent box and white chevrons should be built.
 
-Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, ST-7, tb-4, tb-6
+Stage IDs: CHEV-1, CHEV-ALIGN, CUA-3, CUA-6, DP-FIX-7, HUE-1, ST-7, tb-4, tb-6, hue-11c

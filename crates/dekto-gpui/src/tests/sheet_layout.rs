@@ -564,7 +564,11 @@ fn appearance_switch_repaints_open_sheet_without_input() -> TestResult {
     assert!(fills(cx).contains(&SelectionColors::FALLBACK.sheet_backdrop));
     let dark = SelectionColors::FALLBACK.with_appearance(WindowAppearance::Dark);
     let rgba = gpui::Rgba::from(dark.sheet_backdrop);
-    assert_eq!((rgba.r, rgba.g, rgba.b, rgba.a), (0.0, 0.0, 0.0, 0.55));
+    let twenty = 20.0 / 255.0;
+    assert_eq!(
+        (rgba.r, rgba.g, rgba.b, rgba.a),
+        (twenty, twenty, twenty, 0.6)
+    );
     palette.set(dark);
     let before = cx.update(|_, cx| entity.read(cx).renderer.frames());
     // Same callback as observe_window_appearance; the pinned test window cannot

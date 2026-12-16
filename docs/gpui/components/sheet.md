@@ -93,11 +93,39 @@ for sheets).
 The wash is cached in `SelectionColors::sheet_backdrop`, resolved from GPUI's
 `Window::appearance` with the native selection colours; its appearance subscription
 notifies on a wash change alone, and nothing per node or per frame calls the platform.
-Light is `#aaaaaa` at alpha 0.6, an exact match of the measured native wash. Dark is
-black at alpha 0.55: a least-squares fit through the origin of the measured Dark
-samples (`dimmed = original × (1 − alpha)`) gives 0.5481 across all nine channels. The
-saturated blue sample differs by up to eight levels, so Dark is an approximate fit, not
-exact native compositing.
+Light is `#aaaaaa` at alpha 0.6, an exact match of the measured native wash. Dark is grey 20
+at alpha 0.6: nine Dark colours under an AppKit sheet on macOS 27.2 fit
+`after = 0.4 × before + 12` to within one level (30 to 24, 47 to 30, 81 to 44, 170 to 80,
+hue-11). It was black at 0.55 before, a fit through the origin of the macOS 26 samples, which
+took a window of 30 to 14. An app that stopped because of an error draws its notice over the
+same wash.
+
+### The page behind it
+
+AppKit gives a presented sheet the key window, so every control behind it draws its look for a
+window that is not key, and the wash goes over that. Dekto's window stays key, so the renderer
+keeps the look apart from the state. `Layers::front_sheet` is the last open sheet in root child
+order that is not declared hidden, with the root layers after it, which
+`Renderer::refresh_layers` finds in the scan it makes anyway. What is neither in that sheet nor in
+one of those layers is behind it (`FrontSheet::covers`):
+
+- a page, and a sheet or popover that comes before the front sheet, take the look;
+- the sheet, and a menu or popover opened from it, do not;
+- a modal has no AppKit counterpart and changes nothing.
+
+Two things read it. `Renderer::activity` selects `inactive_style` for the nodes in
+`Layers::covered`, the declaring ones behind the sheet, which `Renderer::settle_covered` keeps at
+commit: when the front sheet changes it looks at every node that declares the overlay and
+restyles those whose place changed; while the sheet stays, a commit pays only for the nodes it
+creates and moves. A window without an open sheet pays one test. The marks native paints itself
+(a Slider's fill, a Stepper's, date field's and `chevron` View's ink) read the paint walk's
+`inactive` flag, which starts true under a front sheet and which `place_sheet` clears on
+reaching it, as layers are painted last and in order.
+
+The look changes at the commit that opens or closes the sheet, so the colours are back while the
+wash still fades, when the focus is. Everything that decides what a key, a drag, a tooltip or a
+secure field does reads `focus.inactive`, the window's own state, which a sheet does not touch.
+The title bar is AppKit's, and a standard one is not washed.
 
 ## Motion
 
@@ -201,7 +229,9 @@ asks the app first ([window](window.md#asking-before-a-quit)).
   so painted, hit and published rectangles agree, including mid-fade and after a
   resize.
 - Fade frames run no layout compute and no restyle; no per-frame platform call.
+- What is behind an open sheet draws as in a window that is not key, and nothing but its look
+  depends on that.
 - Nothing outside the panel receives hover, cursor, press or context-menu input while
   a sheet is drawn.
 
-Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c

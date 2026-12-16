@@ -294,7 +294,8 @@ same for all three controls and both appearances:
 
 - The bezel corner fits a 6.375 pt circle and the ring's outer corner 9.125 pt, against
   an emulation of GPUI's quad shader (plain row fits read both 0.125 pt low). So
-  SearchField and ComboBox declare 6.375 and the ring adds 2.75. The offset is empirical:
+  ComboBox declares 6.375 and the ring adds 2.75; SearchField's ends are round (13), so its
+  ring is held at half its height. The offset is empirical:
   AppKit has one bezel radius, so a box of another radius gets it untested. GPUI's inner
   corner is then 5.625 against AppKit's fitted 4.7; a uniform border quad cannot draw
   both.

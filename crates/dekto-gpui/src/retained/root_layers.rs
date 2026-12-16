@@ -1,8 +1,10 @@
 //! The root's popover, modal and sheet layers: the scan that rebuilds them at a
 //! relevant commit, their paint order behind the root's ordinary children, presses
 //! they consume, and modal dismissal deadlines.
+use super::sheet::FrontSheet;
 use super::{Pending, Renderer, Slot, concealment, focus, hit, live, paint, popover, props};
-use dekto_core::{ChangeSet, NodeId, Tree};
+use super::{interaction, overlay};
+use dekto_core::{ChangeSet, NodeChange, NodeId, NodeRef, NodeSet, Tree};
 
 /// How a layer consumed a press-down before ordinary press handling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +17,8 @@ pub(crate) enum LayerPress {
 
 impl Renderer {
     /// Root-only declarations bound this scan to root children once per relevant commit.
-    pub(super) fn refresh_layers(&mut self, tree: &Tree) {
+    /// Returns whether the front sheet, or what is above it, changed.
+    pub(super) fn refresh_layers(&mut self, tree: &Tree) -> bool {
         let previous_modal = self.layers.topmost_blocking;
         let previous = std::mem::take(&mut self.layers.open);
         let previous_popovers = std::mem::take(&mut self.layers.popovers);
@@ -23,6 +26,7 @@ impl Renderer {
         self.layers.order.clear();
         self.layers.passive.clear();
         self.layers.sheets.clear();
+        let previous_front = self.layers.front_sheet.take();
         for (order, child) in live(tree, self.nodes.get(self.root).id)
             .children()
             .enumerate()
@@ -58,6 +62,9 @@ impl Renderer {
                 let state =
                     popover::State::new(*declaration, valid, previous_popovers.get(&child.id()));
                 let drawn = valid && !props.hidden && !state.dismissed;
+                if let Some(front) = &mut self.layers.front_sheet {
+                    front.above.insert(child.id());
+                }
                 self.layers.popovers.insert(child.id(), state);
                 self.layers.open.insert(child.id(), true);
                 if declaration.navigation == dekto_core::PopoverNavigation::None {
@@ -81,6 +88,11 @@ impl Renderer {
                 _ => continue,
             };
             self.layers.open.insert(child.id(), open);
+            if open && !props.hidden && self.layers.sheets.contains(child.id()) {
+                self.layers.front_sheet = Some(FrontSheet::new(child.id()));
+            } else if let Some(front) = &mut self.layers.front_sheet {
+                front.above.insert(child.id());
+            }
             if open && !props.hidden {
                 self.layers.topmost_blocking = Some(child.id());
             }
@@ -97,6 +109,17 @@ impl Renderer {
                 });
             }
         }
+        self.retain_layer_motion();
+        self.a11y_dirty |= previous_modal != self.layers.topmost_blocking;
+        self.prepare_modal_focus(tree, previous_modal);
+        self.layers.pending_show.retain(|id| {
+            self.layers.open.get(id) == Some(&true) && !self.layers.popovers.contains_key(id)
+        });
+        previous_front != self.layers.front_sheet
+    }
+
+    /// Drops the motion of what is no longer a rooted modal or sheet.
+    fn retain_layer_motion(&mut self) {
         if self.layers.popovers.is_empty() {
             self.animation.retain_modals(&self.layers.open);
         } else {
@@ -110,11 +133,80 @@ impl Renderer {
                 .collect();
             self.animation.retain_modals(&modals);
         }
-        self.a11y_dirty |= previous_modal != self.layers.topmost_blocking;
-        self.prepare_modal_focus(tree, previous_modal);
-        self.layers.pending_show.retain(|id| {
-            self.layers.open.get(id) == Some(&true) && !self.layers.popovers.contains_key(id)
-        });
+    }
+
+    /// Brings `layers.covered` in step with a commit, after the nodes it declared, dropped
+    /// and adopted are indexed and before any style is derived, so every read of the
+    /// commit sees the new look. Returns the nodes whose look the sheet changed, which
+    /// `restyle_covered` restyles once the commit is drawn up; a node the commit gave its
+    /// overlay, or created, is styled by the commit itself. One test without a sheet.
+    /// Otherwise O(declaring nodes) when the front sheet changed (`relayered`), else
+    /// O(changes and the subtrees they moved).
+    pub(super) fn settle_covered(
+        &mut self,
+        tree: &Tree,
+        changes: &[(&NodeChange, NodeRef<'_>)],
+        relayered: bool,
+    ) -> NodeSet {
+        let Some(front) = &self.layers.front_sheet else {
+            return std::mem::take(&mut self.layers.covered);
+        };
+        let covered = &mut self.layers.covered;
+        if relayered {
+            let now: NodeSet = self
+                .inactive_styled
+                .iter()
+                .copied()
+                .filter(|&id| front.covers(live(tree, id)))
+                .collect();
+            let flipped = now.symmetric_difference(covered).copied().collect();
+            *covered = now;
+            return flipped;
+        }
+        let mut flipped = NodeSet::default();
+        let mut settle = |id: NodeId, behind: bool| {
+            if behind {
+                covered.insert(id)
+            } else {
+                covered.remove(&id)
+            }
+        };
+        for &(change, node) in changes {
+            // What another window handed over arrives as such a move too.
+            if change.parent && !change.created && node.parent().is_some() {
+                let behind = front.covers(node);
+                for moved in node.walk().map(NodeRef::id) {
+                    if self.inactive_styled.contains(&moved) && settle(moved, behind) {
+                        flipped.insert(moved);
+                    }
+                }
+            } else if change.inactive_style() && self.inactive_styled.contains(&change.id) {
+                settle(change.id, front.covers(node));
+            }
+        }
+        flipped
+    }
+
+    /// Restyles the nodes whose look a sheet changed, as an activation change restyles
+    /// every node that declares `inactive_style`: in one frame, whatever transition it has.
+    pub(super) fn restyle_covered(&mut self, tree: &Tree, flipped: &NodeSet) {
+        if flipped.is_empty() {
+            return;
+        }
+        let mut pending = Pending::default();
+        let mut effect = interaction::Effect::default();
+        self.focus.key_changing = true;
+        for &id in flipped {
+            self.restyle_state(
+                tree,
+                id,
+                overlay::State::Inactive,
+                &mut pending,
+                &mut effect,
+            );
+        }
+        self.focus.key_changing = false;
+        self.settle(tree, &pending, &mut effect);
     }
 
     /// Rejects release activation outside the currently committed blocking layer.
@@ -220,12 +312,14 @@ impl Renderer {
         }
     }
 
+    /// Re-reads the root's layers when the commit changed one. Returns whether the front
+    /// sheet, or what is above it, changed.
     pub(super) fn prepare_layers(
         &mut self,
         tree: &Tree,
         changes: &ChangeSet,
         pending: &mut Pending,
-    ) {
+    ) -> bool {
         let root_id = self.nodes.get(self.root).id;
         if changes.live.iter().any(|change| {
             (change.id == root_id && change.children)
@@ -235,11 +329,14 @@ impl Renderer {
                         .is_some_and(|parent| parent.id() == root_id)
                         || self.layers.open.contains_key(&change.id)))
         }) {
-            self.refresh_layers(tree);
+            let relayered = self.refresh_layers(tree);
             self.queue_resync(self.root, pending);
-        } else if !self.layers.popovers.is_empty() && concealment::anchors_may_change(changes) {
+            return relayered;
+        }
+        if !self.layers.popovers.is_empty() && concealment::anchors_may_change(changes) {
             self.validate_popovers(tree);
         }
+        false
     }
 
     /// Moves the root's layers, in child order, behind its ordinary children in the

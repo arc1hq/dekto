@@ -414,20 +414,20 @@ needs `style={{ minWidth: 0 }}` to wrap inside a narrow Checkbox or Switch row (
 
 ### Chevron
 
-A View may declare `chevron` (v50), a native chevron mark that native draws from a cached
-template. It replaces text glyphs ("⌵", "⌄") whose size and position depended on
-CoreText font fallback and line-box metrics.
+A View may declare `chevron` (v50), a native chevron or magnifier mark that native draws
+from a cached template. It replaces text glyphs ("⌵", "⌄", "🔍") whose size and position
+depended on CoreText font fallback and line-box metrics.
 
 ```json
 "chevron": {"direction": "up_down", "color": [34, 34, 34, 255]}
 "chevron": {"direction": "double_right", "color": [111, 111, 111, 255], "inactive_color": [181, 181, 181, 255]}
 ```
 
-| Field                  | Value                                     | Default        |
-| ---------------------- | ----------------------------------------- | -------------- |
-| `direction`            | `"down"`, `"up_down"` or `"double_right"` | `down`         |
-| `color`                | ColorValue (v69; a Color before)          | none           |
-| `inactive_color` (v59) | ColorValue, as `color`                    | `color` itself |
+| Field                  | Value                                                       | Default        |
+| ---------------------- | ----------------------------------------------------------- | -------------- |
+| `direction`            | `"down"`, `"up_down"`, `"double_right"` or `"search"` (v69) | `down`         |
+| `color`                | ColorValue (v69; a Color before)                            | none           |
+| `inactive_color` (v59) | ColorValue, as `color`                                      | `color` itself |
 
 - **Decode.** `color` is required, `direction` and `inactive_color` optional;
   serialization writes `direction` and `color` always and `inactive_color` only when
@@ -444,10 +444,10 @@ CoreText font fallback and line-box metrics.
   after the View's background and before its children and border, in `color` times the
   inherited opacity. Native resolves a pair and a name where it records the mark, so a
   change of appearance, accent or contrast repaints it in the frame that restyles the
-  window, with no batch. While the View's window is not key (the state `inactive_style`
-  follows, [Inactive-window overlay](#inactive-window-overlay)) a declared
-  `inactive_color` replaces `color`, times the same opacity; without one the mark keeps
-  `color`. When the window gains or loses key status the frame that activation change
+  window, with no batch. While the View's window is not key, or the View is behind an open
+  sheet (what `inactive_style` follows,
+  [Inactive-window overlay](#inactive-window-overlay)), a declared `inactive_color`
+  replaces `color`, times the same opacity; without one the mark keeps `color`. When the window gains or loses key status the frame that activation change
   draws repaints the mark, with no commit and no JS, so it follows activation while JS
   is blocked. Its ink box is snapped to whole device pixels. Hover, pressed, focus,
   selected and inactive overlays do not change either ink, since they style fields the
@@ -461,6 +461,9 @@ CoreText font fallback and line-box metrics.
   ([Toolbars](#toolbars)): two right chevrons with the same 1.5 pt stroke, 45 degree
   arms and round caps and join, each 7.75 x 14 pt, the second 7.75 pt after the first,
   so the mark is 15.5 x 14 pt, the ink box desk-15 measured on `NSToolbar`'s » button.
+  `search` (v69) has no direction: it is NSSearchField's magnifier, a lens 10 pt across
+  with a 1.1 pt stroke and a 1.4 pt handle to the lower right, 12.5 x 12.5 pt. It is a
+  value of this field because it is the same kind of mark, so it needs no prop of its own.
 - **Layout.** On each axis its style leaves auto, the View takes the ink box's size as
   its size and minimum, as a Stepper takes its native frame, so a childless chevron
   View needs no font. A declared width or height wins.
@@ -480,9 +483,11 @@ CoreText font fallback and line-box metrics.
   inactive ink of theirs has been measured. `Toolbar`'s » declares `double_right` in
   the pair of grey 111 and 141 with `inactive_color` 181 and 98, `NSToolbar`'s »
   measured on screen with the window key and not key
-  ([toolbar](gpui/components/toolbar.md#inactive-dimming)).
+  ([toolbar](gpui/components/toolbar.md#inactive-dimming)). `SearchField` draws its
+  magnifier with `search` in the pair of (115, 115, 120) and (160, 160, 165), without an
+  `inactive_color`: NSSearchField's is the same in a window that is not key.
 - **Shared fixture.** `fixtures/protocol/chevron.json` holds create, patch `set`,
-  `reset` and `keep` with and without `inactive_color`, a `set` that removes it, the
+  `reset` and `keep` with and without `inactive_color`, a `set` that removes it, `search`, the
   Text apply error and every decode reject in create and in patch `set`. Rust serde,
   QuickJS and the TypeScript schema all run it.
 
@@ -497,7 +502,7 @@ no change, and serde output omits it.
 
 | Overlay                | Kinds                                                | Applies while                                                                | Change flag                                             | JS prop         |
 | ---------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------- | --------------- |
-| `inactive_style` (v53) | View, Text (inline spans included), TextInput, Image | the node's window is not key                                                 | `NodeChange::inactive_style` (shared with `drop_style`) | `inactiveStyle` |
+| `inactive_style` (v53) | View, Text (inline spans included), TextInput, Image | the node's window is not key, or the node is behind an open sheet            | `NodeChange::inactive_style` (shared with `drop_style`) | `inactiveStyle` |
 | `focus_style`          | every kind with props                                | the node is focus-visible ([Focus and keyboard](#focus-and-keyboard))        | `NodeChange::focus_style`                               | `focusStyle`    |
 | `hover_style`          | every kind with props, inline spans included         | the node is hovered ([Hover, pressed and cursor](#hover-pressed-and-cursor)) | `NodeChange::hover_style`                               | `hoverStyle`    |
 | `pressed_style`        | every kind with props, inline spans included         | the node is pressed ([Hover, pressed and cursor](#hover-pressed-and-cursor)) | `NodeChange::pressed_style`                             | `pressedStyle`  |
@@ -506,8 +511,8 @@ no change, and serde output omits it.
 
 - The effective style is `style`, then `focus_style` while focus-visible, then
   `hover_style` while the node is hovered, then `pressed_style` while it is pressed, then
-  `inactive_style` while the window is not key, then `selected_style` while its row is
-  selected and emphasized, then `drop_style` while it is the resolved drop target, each
+  `inactive_style` while the window is not key or the node is behind an open sheet, then
+  `selected_style` while its row is selected and emphasized, then `drop_style` while it is the resolved drop target, each
   field the overlay sets overriding the one before. Native evaluates every state without
   JS. An inactive window shows no focus ring, so `focus_style` and `inactive_style` never
   apply together; a hover and a press there show only in the fields `inactive_style` leaves
@@ -529,8 +534,8 @@ no change, and serde output omits it.
   Equal values, keep and net-zero changes set nothing; failed batches restore
   declarations and flags atomically.
 - Transition fields in an overlay animate it like any style change (see
-  [Style values](#style-values)). What a change of the key window changes is drawn at once,
-  with no transition.
+  [Style values](#style-values)). What a change of the key window, or a sheet that opens
+  or closes over the node, changes is drawn at once, with no transition.
 
 #### Inactive-window overlay
 
@@ -547,11 +552,20 @@ no change, and serde output omits it.
   is key, or another app is active. AppKit draws both the same way, and it is the state
   GPUI reports as `is_window_active`. A `cursor` in it applies to a hovered node like any
   overlay's.
+- It applies behind an open sheet too, as AppKit gives the key window to the sheet and draws
+  everything behind it as in a window that is not key. Behind the sheet is every node that is
+  neither in the last open sheet that is not `hidden` nor in a root layer after it: the page,
+  an earlier sheet, a popover that was there before. A menu or popover opened from the sheet
+  is after it. A `modal` layer changes nothing. The look starts at the commit that opens the
+  sheet and ends at the one that closes it, while the wash still fades. It is only a look:
+  the window stays key for keys, the pointer, focus and tooltips.
 - The renderer keeps the set of nodes that declare the overlay, at commit, from the
   `NodeChange::inactive_style` bit and from destruction. When the window gains or loses key
   status it restyles exactly those nodes, in the frame the activation change draws, with no
   commit and no JS, so it works while JS is blocked; a window that declares none does no
-  per-node work. A paint-only overlay repaints; a layout field relays out.
+  per-node work. When the front sheet changes it restyles the declaring nodes whose place
+  behind it changed, in the same commit, and JS sends nothing for them. A paint-only
+  overlay repaints; a layout field relays out.
 - JS takes `inactiveStyle` on View, Pressable, Text (a nested Text applies it to that
   span), TextInput and Image, completed from `style` like the other overlays. A Slider,
   Stepper or ActivityIndicator host node carrying it throws `<type> does not support
@@ -2409,9 +2423,10 @@ deadline, and `dismiss` posts once at the deadline even without drawn frames.
 Reopening cancels dismissal; destroying/detaching cancels the deadline; mounting
 closed posts neither event. Accessibility bounds use the unanimated panel.
 
-A native full-window wash (Light: #aaaaaa at alpha 0.6; Dark: black at alpha 0.55) sits
-under the panel; the panel's style supplies its background, padding and radius (the
-measured reference is approximately 26 pt). No exterior shadow is required.
+A native full-window wash (Light: #aaaaaa at alpha 0.6; Dark: grey 20 at alpha 0.6) sits
+under the panel, over a page that takes its look for a window that is not key
+([Inactive-window overlay](#inactive-window-overlay)). The panel's style supplies its
+background, padding and radius (the measured reference is approximately 26 pt). No exterior shadow is required.
 Sheets inherit modal pointer and wheel occlusion, consumption of the first press before
 a scope has a painted hit frame, focus scope/initial focus/return chain, accessibility
 scoping and exit-deadline painting. A sheet's initial focus on a TextInput is
@@ -3514,7 +3529,7 @@ is described after the event shapes below and in [slider](gpui/components/slider
 - `track_color`, `fill_color`, `thumb_color` are optional ColorValues (v69; Colors before),
   resettable to native defaults black at α25 in Light and white at α25 in Dark, `"accent"`,
   `[255,255,255,255]`. The focus ring draws the fill's.
-- While the window is not key native draws the fill as black or white at α36 over the track,
+- While the window is not key, or the slider is behind an open sheet, native draws the fill as black or white at α36 over the track,
   or #aaaaaa over a declared `track_color`, whatever `fill_color` says, and no focus ring. It is a repaint: no batch, event or layout.
 - `Tree::slider_state(id)` exposes the native value and its revision (0..=2^53−1),
   including detached sliders. `Tree::set_slider_value(id, f64)` is native-only:
@@ -4428,4 +4443,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                                                                                                                                                                      | Yes: startup requires `fonts`                                                                 |
 | 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                                                                                                                                                                  | No                                                                                            |
 | 68      | The `status_items` op and the `status_items` apply error ([Status items](#status-items))                                                                                                                                                                                                                                                                                         | No                                                                                            |
-| 69      | `secure`, `frame` on [TextInput](#textinput); a `focus` op, `scroll_list` on Views, its `animated`, three props, a list field, `layout_change` and `at_end_change` events ([CTL-1](decisions/CTL-1.md)); `append_text`; colour pairs and [names](#colour-names) in all but shadow colours ([HUE-1](decisions/HUE-1.md)); `focusable`'s `"keyboard"` and `default_action` (HUE-1) | No                                                                                            |
+| 69      | `secure`, `frame` on [TextInput](#textinput); a `focus` op, `scroll_list` on Views, its `animated`, three props, a list field, `layout_change`, `at_end_change` events ([CTL-1](decisions/CTL-1.md)); `append_text`; colour pairs, [names](#colour-names), not in shadows ([HUE-1](decisions/HUE-1.md)); `focusable`'s `"keyboard"`, `default_action`, `search` chevrons (HUE-1) | No                                                                                            |

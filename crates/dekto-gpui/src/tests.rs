@@ -464,6 +464,7 @@ mod color_pairs;
 mod system_colors;
 
 mod inactive_style;
+mod sheet_inactive;
 
 mod input_caret;
 

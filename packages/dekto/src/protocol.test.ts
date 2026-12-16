@@ -1553,7 +1553,7 @@ describe("chevron declaration v50", () => {
     expect(chevronSchema.safeParse({ color: [0, 0, 0, 255] }).success).toBe(
       true,
     );
-    for (const direction of ["down", "up_down"])
+    for (const direction of ["down", "up_down", "double_right", "search"])
       expect(
         chevronSchema.safeParse({ direction, color: [0, 0, 0, 255] }).success,
       ).toBe(true);

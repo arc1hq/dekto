@@ -255,6 +255,7 @@ impl Renderer {
         keep("default_actions", &mut focus.default_actions.iter());
         keep("followers", &mut self.animation.followers.views.keys());
         keep("inactive_styled", &mut self.inactive_styled.iter());
+        keep("covered", &mut self.layers.covered.iter());
         keep("adopted", &mut self.adopted.iter());
         kept
     }

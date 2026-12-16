@@ -124,6 +124,24 @@ Move the focus from code when the button that was pressed goes away or becomes d
 who reached it with Tab would otherwise have no focus at all. The chat gives it to the message
 field after Send, Stop and Retry: Retry disappears, and Send has nothing more to send.
 
+## Behind a sheet, and in a window that is not in front
+
+On the Mac the controls of a window lose their accent colour while another window has the
+keyboard, and also while a sheet is open over them. Dekto's controls do both by themselves. If you
+draw a control of your own in a strong colour, give it an `inactiveStyle`: native applies it in a
+window that is not key, and to everything behind an open `Sheet`, and takes it off again without
+rendering your component.
+
+```tsx
+<View
+  style={{ backgroundColor: "accent" }}
+  inactiveStyle={{ backgroundColor: "fill" }}
+/>;
+```
+
+What is in the sheet, and a menu opened from it, keeps its colours. A `Modal` changes nothing
+behind it.
+
 ## Rows of a list
 
 A selected row is drawn in the accent colour while its list has the focus. Dark or grey text on it

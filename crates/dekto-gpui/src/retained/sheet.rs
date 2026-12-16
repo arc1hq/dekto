@@ -8,7 +8,7 @@
 //! native alert sheet on macOS 26: centred, no exterior shadow, and a grey wash over
 //! the parent.
 use super::Renderer;
-use dekto_core::{NodeId, NodeSet};
+use dekto_core::{NodeId, NodeRef, NodeSet};
 use gpui::{Bounds, Hsla, Pixels, Point, Size, point, size};
 
 /// Logical points kept clear between a panel and each window edge: the size cap, and
@@ -24,6 +24,43 @@ pub(super) struct Sheets {
     /// Device-pixel content size of the window the caps were converted for, and the
     /// size paint centres in; updated by every layout before styles are converted.
     window: Size<f32>,
+}
+
+/// The last open sheet in root child order that is not declared hidden. `AppKit` gives a
+/// presented sheet the key window, so the controls of the window behind it draw as in a
+/// window that is not key, from the commit that opens the sheet to the one that closes it
+/// (hue-11c). Only looks read this: what a key or the pointer does behind a sheet is
+/// `topmost_blocking`'s to decide.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FrontSheet {
+    /// The sheet's layer View, a root child.
+    pub(super) sheet: NodeId,
+    /// The root layers after it, which are painted over it: its own popovers, say.
+    pub(super) above: NodeSet,
+}
+
+impl FrontSheet {
+    /// `sheet` as the front sheet, with no layer above it yet.
+    pub(super) fn new(sheet: NodeId) -> Self {
+        Self {
+            sheet,
+            above: NodeSet::default(),
+        }
+    }
+
+    /// Whether `node` is drawn behind the sheet: neither in it nor in a layer above it.
+    /// O(depth).
+    pub(super) fn covers(&self, mut node: NodeRef<'_>) -> bool {
+        loop {
+            if node.id() == self.sheet || self.above.contains(&node.id()) {
+                return false;
+            }
+            let Some(parent) = node.parent() else {
+                return true;
+            };
+            node = parent;
+        }
+    }
 }
 
 impl Sheets {

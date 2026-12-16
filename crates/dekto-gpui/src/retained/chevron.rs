@@ -8,6 +8,9 @@
 //! pop-up pair's chevrons sit 6 pt apart, centre to centre. `NSToolbar`'s overflow (»)
 //! button draws two right chevrons with the same 45 degree arms in about 15.5 x 14 pt of
 //! ink (desk-15, on screen at 2x), which the `DoubleRight` mark keeps with the same stroke.
+//!
+//! The `Search` mark is `NSSearchField`'s magnifier, fitted to the field drawn off screen at
+//! 8x (hue-11c): a ring and a handle instead of chevrons, in the same kind of template.
 use crate::system_colors::SystemColors;
 use dekto_core::ChevronDirection;
 use gpui::{Bounds, ContentMask, Path, PathVertex, Pixels, Point, Size, point, px, size};
@@ -69,6 +72,23 @@ const OVERFLOW_MARK: Stroke = Stroke {
 /// chevron's width, so the pair spans desk-15's 15.5 pt (it read about 7 pt at 2x, with
 /// a slightly heavier stroke).
 const OVERFLOW_PITCH: f32 = OVERFLOW_MARK.size().height;
+
+/// The `Search` mark's square ink box (hue-11c): `AppKit`'s magnifier inks 12.5 x 12.5 pt
+/// from (7.5, 6.0) in a 24 pt `NSSearchField`'s frame.
+const MAGNIFIER: f32 = 12.5;
+
+/// The lens's outer radius. Its circle touches the ink box's top and left edges.
+const LENS_RADIUS: f32 = 5.0;
+
+/// The lens's stroke, inside `LENS_RADIUS`. The probe's fit is 1.1 pt.
+const LENS_STROKE: f32 = 1.1;
+
+/// Half the handle's stroke, and its round end's radius.
+const HANDLE_RADIUS: f32 = 0.7;
+
+/// Corners of the lens's polygon: a multiple of 8, so that some lie on the ink box's edges
+/// and one on the handle's axis. A chord strays 0.02 pt from the circle.
+const LENS_CORNERS: u8 = 32;
 
 /// One mark chevron's ink box (7.5 x 4.5 pt).
 const SINGLE: Size<f32> = MARK.size();
@@ -187,6 +207,7 @@ fn template(direction: ChevronDirection) -> &'static Template {
         ChevronDirection::Down => &TEMPLATES.down,
         ChevronDirection::UpDown => &TEMPLATES.up_down,
         ChevronDirection::DoubleRight => &TEMPLATES.double_right,
+        ChevronDirection::Search => &TEMPLATES.search,
     }
 }
 
@@ -226,6 +247,13 @@ pub(super) static TEMPLATES: LazyLock<Templates> = LazyLock::new(|| {
                 height: overflow_single.width,
             },
         ),
+        search: Template::boxed(
+            magnifier().into_iter(),
+            Size {
+                width: MAGNIFIER,
+                height: MAGNIFIER,
+            },
+        ),
         numeric: [-1.0, 1.0].map(numeric),
         date: [-1.0, 1.0].map(date),
     }
@@ -240,6 +268,8 @@ pub(super) struct Templates {
     up_down: Template,
     /// The `DoubleRight` mark (v58): `NSToolbar`'s overflow button's two right chevrons.
     double_right: Template,
+    /// The `Search` mark (v69): `NSSearchField`'s magnifier.
+    search: Template,
     /// The numeric Stepper's Up and Down chevrons.
     pub(super) numeric: [Template; 2],
     /// A date field's Up and Down chevrons, drawn `DATE_STROKE.size().width` across.
@@ -480,6 +510,54 @@ fn mitre(stroke: Stroke, behind: f32, drop: f32, pointing: f32) -> Vec<Point<f32
             offset,
         );
     }
+    vertices
+}
+
+/// `NSSearchField`'s magnifier in its own ink box (`MAGNIFIER` square, top-left at the
+/// origin): the lens as a ring of triangles, then a handle at 45 degrees with a round end.
+/// No two triangles overlap, as in `chevron`: the handle starts on the lens's outer edge,
+/// not at its centre line.
+fn magnifier() -> Vec<Point<f32>> {
+    let centre = point(LENS_RADIUS, LENS_RADIUS);
+    let turn = std::f32::consts::TAU / f32::from(LENS_CORNERS);
+    let on_lens = |corner: u8, radius: f32| {
+        let (sin, cos) = (f32::from(corner) * turn).sin_cos();
+        point(centre.x + radius * cos, centre.y + radius * sin)
+    };
+    let mut vertices = Vec::with_capacity(216);
+    for corner in 0..LENS_CORNERS {
+        let next = (corner + 1) % LENS_CORNERS;
+        let outer = on_lens(corner, LENS_RADIUS);
+        let inner = on_lens(corner, LENS_RADIUS - LENS_STROKE);
+        let next_outer = on_lens(next, LENS_RADIUS);
+        let next_inner = on_lens(next, LENS_RADIUS - LENS_STROKE);
+        vertices.extend([outer, inner, next_inner, outer, next_inner, next_outer]);
+    }
+    // The axis leaves the lens at the corner an eighth of a turn round, and each side of the
+    // handle on the polygon's edge next to it: so far along the axis and so far off it.
+    let tip = on_lens(LENS_CORNERS / 8, LENS_RADIUS);
+    let (edge_sin, edge_cos) = turn.sin_cos();
+    let start = LENS_RADIUS - HANDLE_RADIUS * (1.0 - edge_cos) / edge_sin;
+    let end = point(MAGNIFIER - HANDLE_RADIUS, MAGNIFIER - HANDLE_RADIUS);
+    // `across` points off the axis to the upper right, `along` down it to the end.
+    let offset = |base: Point<f32>, across: f32, along: f32| {
+        point(
+            base.x + FRAC_1_SQRT_2 * (across + along),
+            base.y + FRAC_1_SQRT_2 * (along - across),
+        )
+    };
+    let upper_start = offset(centre, HANDLE_RADIUS, start);
+    let lower_start = offset(centre, -HANDLE_RADIUS, start);
+    let upper_end = offset(end, HANDLE_RADIUS, 0.0);
+    let lower_end = offset(end, -HANDLE_RADIUS, 0.0);
+    vertices.extend([tip, upper_start, upper_end, tip, upper_end, end]);
+    vertices.extend([tip, end, lower_end, tip, lower_end, lower_start]);
+    cap(
+        &mut vertices,
+        end,
+        CAP.iter().copied(),
+        |(across, along)| offset(end, HANDLE_RADIUS * across, HANDLE_RADIUS * along),
+    );
     vertices
 }
 

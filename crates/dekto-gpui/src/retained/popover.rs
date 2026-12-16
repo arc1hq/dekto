@@ -4,13 +4,13 @@ use dekto_core::{NodeId, NodeMap, PopoverAnchor, PopoverLayer, PopoverSide, Tree
 use gpui::{Bounds, Pixels, Size, point, px, size};
 
 /// The root's layers: every root child that declares a popover, modal or sheet layer.
-/// `Renderer::refresh_layers` rebuilds `open`, `order`, `popovers`, `passive`, `sheets`
-/// and `topmost_blocking` together from one root-child scan on each relevant commit,
-/// so the passive IDs, the ordered IDs and the popover map always name the same
-/// popovers. Between commits `validate_popovers` refreshes validity and the blocking
-/// layer, `order_root_layers` rebuilds `root`, `element` paint records
-/// `painted_blocking`, `post_shown` drains `pending_show`, and popover layout,
-/// dismissal, type-ahead and `prepare_sheet_layout` edit entries in place.
+/// `Renderer::refresh_layers` rebuilds `open`, `order`, `popovers`, `passive`, `sheets`,
+/// `front_sheet` and `topmost_blocking` together from one root-child scan on each
+/// relevant commit, so the passive IDs, the ordered IDs and the popover map always name
+/// the same popovers. Between commits `validate_popovers` refreshes validity and the
+/// blocking layer, `settle_covered` keeps `covered`, `order_root_layers` rebuilds `root`,
+/// `element` paint records `painted_blocking`, `post_shown` drains `pending_show`, and
+/// popover layout, dismissal, type-ahead and `prepare_sheet_layout` edit entries in place.
 #[derive(Default)]
 pub(super) struct Layers {
     /// Root layer count and last committed open state, independent of visibility.
@@ -24,6 +24,12 @@ pub(super) struct Layers {
     pub(super) passive: Vec<NodeId>,
     /// Rooted sheet layers and the window size their caps were converted for.
     pub(super) sheets: super::sheet::Sheets,
+    /// The open sheet everything behind it draws its inactive look for, if any.
+    pub(super) front_sheet: Option<super::sheet::FrontSheet>,
+    /// The nodes behind `front_sheet` that declare `inactive_style`: what `activity`
+    /// reads, so no style lookup walks up the tree. Empty without a front sheet. A node
+    /// that stopped declaring the overlay may stay in it until the sheet changes.
+    pub(super) covered: dekto_core::NodeSet,
     /// Last shown open layer in root child order, refreshed only by relevant commits
     /// and by a native change of concealment (`Renderer::after_native_concealment`).
     pub(super) topmost_blocking: Option<NodeId>,

@@ -25,7 +25,8 @@ pub(crate) struct WindowColors {
 /// Selection backgrounds and outline foregrounds for one window's appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SelectionColors {
-    /// Sheet wash resolved on the same appearance lane as selection colours.
+    /// Sheet wash resolved on the same appearance lane as selection colours. In Dark it is
+    /// grey 20 at 0.6, which takes the window's 30 to 24, as `AppKit`'s does (hue-11c).
     pub(crate) sheet_backdrop: Hsla,
     /// Behind a selection in the control that takes keys in the active window.
     pub(crate) active: Hsla,
@@ -325,8 +326,8 @@ impl SelectionColors {
             Hsla {
                 h: 0.0,
                 s: 0.0,
-                l: 0.0,
-                a: 0.55,
+                l: 20.0 / 255.0,
+                a: 0.6,
             }
         } else {
             Self::FALLBACK.sheet_backdrop

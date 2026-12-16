@@ -503,7 +503,7 @@ export const table = z
     Object.values(value).every((field) => field !== undefined),
   );
 export const chevron = z.strictObject({
-  direction: z.enum(["down", "up_down", "double_right"]).optional(),
+  direction: z.enum(["down", "up_down", "double_right", "search"]).optional(),
   color: colorValue,
   inactive_color: colorValue.optional(),
 });

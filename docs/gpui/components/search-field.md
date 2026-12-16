@@ -2,8 +2,9 @@
 
 `SearchField` (`packages/dekto/src/search-field.ts`) is a single-line search input like
 NSSearchField: a TextInput with `accessibilityRole: "searchbox"`, a decorative magnifier
-and a clear button, inside a rounded bezel. It is JS only; editing, caret, focus ring
-and inks are the native [text input](text-input.md)'s.
+and a clear button, inside a bezel with round ends. It is JS only; editing, caret, focus ring
+and inks are the native [text input](text-input.md)'s, and the magnifier is a native
+[mark](chevron.md).
 
 ## Behaviour
 
@@ -36,15 +37,22 @@ a 24 pt bezel. From the drawn left edge, at regular size:
 
 | Part                             | AppKit                                                | Dekto                                                                             |
 | -------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Magnifier ink                    | 12.5 × 12.5 pt from x 8.5                             | emoji `🔍︎` at 10 pt: 12.5 pt ink from 1 + 6.75 + 0.75                              |
-| Text pen (value and placeholder) | x 25 (`searchTextRect` 22 + 2 in the frame)           | 1 + 6.75 + 14 advance + 3.25 gap                                                  |
+| Magnifier ink                    | 12.5 × 12.5 pt from x 8.5                             | the `search` [mark](chevron.md#template), 12.5 pt square, from 1 + 7.5            |
+| Text pen (value and placeholder) | x 25 (`searchTextRect` 22 + 2 in the frame)           | 1 + 7.5 + 12.5 + 4 gap                                                            |
 | Cap-height centre                | 0.25 to 0.375 pt below the bezel centre               | input centred, `top: 0.5` (as ComboBox)                                           |
 | Cancel ink                       | 13 × 13 pt, ending 6.5 pt inside the drawn right edge | `⊗` at 16 pt: 12.75 pt ink, ending 1.5 pt inside a 16 pt button, `paddingRight` 4 |
 
-The Dekto glyph numbers are CoreText's, which matched an on-screen capture. Other bezel
-values: radius 6.375 (AppKit's text-field bezel corner, as ComboBox's), padding-left
-6.75, padding-right 4, children 3.25 pt apart. The input is 24 pt tall with a 0.5 pt
-`top` inset and 13 pt text. The clear button is 16 × 20 pt.
+The `⊗`'s numbers are CoreText's, which matched an on-screen capture. The magnifier's View
+declares no size, so it takes the mark's, and the text starts where it did with the emoji
+this replaced (hue-11c). In the 24 pt frame the mark starts 6 pt from the top, as AppKit's
+does: centred it would be 5.75, which is rounded to a whole device pixel.
+
+Other bezel values: radius 13, half the drawn height, since `NSSearchField`'s ends are round
+(outer corner 13 pt, off screen on macOS 27.2; a text field's and ComboBox's is 6.375),
+padding-left 7.5, padding-right 4, children 4 pt apart. A field with a larger `height` needs a
+`borderRadius` of half of it to keep round ends. The focus ring follows the bezel: 13 + 2.75 is
+held at 15, half the ring's height, where AppKit's reads 15.25 on screen. The input is 24 pt
+tall with a 0.5 pt `top` inset and 13 pt text. The clear button is 16 × 20 pt.
 
 ## Appearance
 
@@ -55,13 +63,13 @@ values: radius 6.375 (AppKit's text-field bezel corner, as ComboBox's), padding-
 | Magnifier, clear glyph | `#737378`                         | `#a0a0a5`                       |
 | Value, placeholder     | native label and placeholder inks | same                            |
 
-The fill is the name `"textBackground"` and the line and the two glyphs are pairs, so native
+The fill is the name `"textBackground"` and the line, the magnifier and the clear glyph are pairs, so native
 turns a mounted field without JS. The bezel is an opaque `NSColor.textBackgroundColor` fill. Its Light line is black at
 23/255, the same line as NSTextField's and NSComboBox's, so it takes ComboBox's
 on-screen 243; in Dark it is white at 22/255, 49 on the 30 fill (offscreen probe). The
 input declares no colour, so the value and placeholder follow the native inks in either
-appearance, as an NSSearchField's do. Not checked on screen yet: the bezel colours, the
-emoji's colour and the rendered layout.
+appearance, as an NSSearchField's do. AppKit's magnifier reads 117 in Light and 159 in Dark, key
+or not. Not checked on screen yet: the bezel colours, the magnifier and the rendered layout.
 
 ## Bundle size
 
@@ -69,4 +77,4 @@ SearchField adds at most the `searchField` entry of `packages/dekto/src/bundle-b
 (gzip bytes) to the public entry and nothing to a bundle that does not use it
 (`search-field.test.ts`).
 
-Stage IDs: SF-1, JSP-1, CB-FIX-4, CUA-4, CUA-5, C4-7, TI-1, DARK-POLISH
+Stage IDs: SF-1, JSP-1, CB-FIX-4, CUA-4, CUA-5, C4-7, TI-1, DARK-POLISH, hue-11c

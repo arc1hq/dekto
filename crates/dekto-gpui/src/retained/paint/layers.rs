@@ -111,7 +111,8 @@ pub(super) fn place_layer(
 /// everything painted before it, and returns its panel's pinned context: centred
 /// (`sheet::place`) and clipped to the window minus the margins. The origin moves
 /// descendants too, so painted bounds, hits and their geometry share the placement.
-/// Every value it reads is this frame's, so a resize re-places in that frame.
+/// Every value it reads is this frame's, so a resize re-places in that frame. The front
+/// sheet of a key window ends the inactive look of what is behind it.
 fn place_sheet(
     traversal: &mut Traversal<'_>,
     scratch: &mut Scratch,
@@ -122,6 +123,10 @@ fn place_sheet(
     debug_assert!(traversal.sheets.contains(state.id));
     let id = state.id;
     let placement = traversal.layout.placed(state.layout, false);
+    // What is behind it is recorded; the sheet and the layers after it draw live.
+    if traversal.front_sheet == Some(id) {
+        traversal.inactive = false;
+    }
     let backdrop = traversal.animation.sheet_backdrop(id)?;
     let viewport = traversal.hits.viewport();
     if let Some(color) =

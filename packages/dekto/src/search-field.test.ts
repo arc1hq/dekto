@@ -89,7 +89,7 @@ function edit(runtime: ReturnType<typeof realm>, text: string) {
     sync: false,
   });
 }
-test("empty search has native role, default placeholder, and hidden magnifier; Escape does nothing", () => {
+test("empty search has native role, default placeholder, and a magnifier nothing publishes; Escape does nothing", () => {
   const runtime = realm();
   const changes: string[] = [];
   let clears = 0;
@@ -103,14 +103,13 @@ test("empty search has native role, default placeholder, and hidden magnifier; E
     value: "",
   });
   expect(JSON.stringify(runtime.batches)).not.toContain("Clear search");
-  expect(runtime.batches[0]?.ops).toContainEqual(
-    expect.objectContaining({
-      op: "create",
-      kind: {
-        text: expect.objectContaining({ accessibility: { hidden: true } }),
-      },
-    }),
+  // The mark is drawn by a View that declares nothing else, so there is no text in the
+  // field but its own and nothing for assistive technology to read.
+  const ops = runtime.batches.flatMap((batch) => batch.ops);
+  expect(ops.filter((op) => op.op === "create" && "text" in op.kind)).toEqual(
+    [],
   );
+  expect(Object.keys(magnifier(runtime))).toEqual(["chevron"]);
   pressEscape(runtime);
   expect(changes).toEqual([]);
   expect(clears).toBe(0);
@@ -309,10 +308,9 @@ test("a mounted SearchField changes appearance with no batch from JS", () => {
   dark.page({ defaultValue: "query" });
   expect(dark.batches).toEqual(runtime.batches);
   const { textStyle, textWith } = tree(runtime);
-  for (const glyph of ["🔍︎", "⊗"]) {
-    const style = textStyle(textWith(glyph));
-    expect(drawnIn(style, "light").color).toEqual([115, 115, 120, 255]);
-    expect(drawnIn(style, "dark").color).toEqual([160, 160, 165, 255]);
+  for (const inked of [textStyle(textWith("⊗")), magnifier(runtime).chevron]) {
+    expect(drawnIn(inked, "light")?.color).toEqual([115, 115, 120, 255]);
+    expect(drawnIn(inked, "dark")?.color).toEqual([160, 160, 165, 255]);
   }
   expect(runtime.errors).toEqual([]);
 });
@@ -345,6 +343,23 @@ test("an app's text colour and bezel colours still win in both appearances", () 
     });
   }
 });
+/** The props of the View that draws the magnifier. */
+function magnifier(runtime: ReturnType<typeof realm>) {
+  const marks = runtime.batches
+    .flatMap((batch) => batch.ops)
+    .flatMap((op) =>
+      op.op === "create" &&
+      "view" in op.kind &&
+      op.kind.view.chevron?.direction === "search"
+        ? [op.kind.view]
+        : [],
+    );
+  const [mark, ...others] = marks;
+  if (mark === undefined || others.length > 0)
+    throw new Error(`Expected one magnifier, found ${marks.length}`);
+  return mark;
+}
+
 /** Every create op of every batch, by id, and each child's parent. */
 function tree(runtime: ReturnType<typeof realm>) {
   const created = new Map<number, Extract<Op, { op: "create" }>>();
@@ -375,7 +390,7 @@ function tree(runtime: ReturnType<typeof realm>) {
   return { parentOf, viewStyle, textStyle, textWith };
 }
 
-test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, radius 6.375 (C4-7, SF-1)", () => {
+test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, with round ends (C4-7, SF-1, hue-11c)", () => {
   const runtime = realm();
   runtime.page({ defaultValue: "query", style: { width: 200 } });
   const bezels = runtime.batches
@@ -403,27 +418,34 @@ test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, radius 6.3
     height: { points: 26 },
     margin: [-1, -1, -1, -1],
     border_width: 1,
-    border_radius: 6.375,
+    // Half the drawn height. NSSearchField's outer corner fits 13 pt, where a text
+    // field's is 6.375.
+    border_radius: 13,
   });
   expect(runtime.errors).toEqual([]);
 });
 
-test("magnifier, text and cancel sit at NSSearchField's insets (SF-1)", () => {
+test("magnifier, text and cancel sit at NSSearchField's insets (SF-1, hue-11c)", () => {
   const runtime = realm();
   runtime.page({ defaultValue: "query" });
   const { parentOf, viewStyle, textStyle, textWith } = tree(runtime);
   const bezel = parentOf(input(runtime).id);
   // From the drawn left edge, AppKit's magnifier ink starts at 8.5 and its text
-  // pen at 25; the 10 pt emoji's ink starts 0.75 into its 14 pt advance (CoreText,
-  // which CUA-5's capture of the 15 pt glyph matches): 1 + 6.75 + 0.75 = 8.5 and
-  // 1 + 6.75 + 14 + 3.25 = 25. Its 12.5 pt ink is AppKit's 12.5 pt magnifier.
+  // pen at 25. The magnifier's View declares no size, so native gives it the mark's
+  // 12.5 pt ink box (retained/chevron/tests.rs): 1 + 7.5 = 8.5 and
+  // 1 + 7.5 + 12.5 + 4 = 25.
   expect(viewStyle(bezel)).toMatchObject({
     direction: "row",
     align: "center",
-    gap: 3.25,
-    padding: [0, 4, 0, 6.75],
+    gap: 4,
+    padding: [0, 4, 0, 7.5],
   });
-  expect(textStyle(textWith("🔍︎"))).toMatchObject({ font_size: 10 });
+  expect(magnifier(runtime)).toEqual({
+    chevron: {
+      direction: "search",
+      color: [115, 115, 120, 255, 160, 160, 165, 255],
+    },
+  });
   // AppKit's cancel ink is 13 pt and ends 6.5 pt inside the drawn right edge: the
   // 16 pt glyph's 12.75 pt ink ends 1.5 pt inside the 16 pt button, which ends
   // 1 + 4 pt inside that edge.

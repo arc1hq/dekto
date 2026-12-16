@@ -155,8 +155,9 @@ pub(super) struct Focus {
     /// and ring without `visible`. Cached on focus and declaration changes.
     pub(super) text_field: bool,
     pub(super) inactive: bool,
-    /// Set while `Renderer::window_active` restyles what a change of key status touched:
-    /// those styles start no transition (hue-10).
+    /// Set while `Renderer::window_active` restyles what a change of key status touched, and
+    /// `Renderer::restyle_covered` what a sheet did: those styles start no transition
+    /// (hue-10).
     pub(super) key_changing: bool,
     /// The window's way to the system's password protection (PWD-1), while its session
     /// runs and the process has an owner for it; see `Renderer::settle_secure_input`.

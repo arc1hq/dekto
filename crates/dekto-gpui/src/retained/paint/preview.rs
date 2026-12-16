@@ -133,6 +133,7 @@ impl Renderer {
                     focus_target: None,
                     focused: None,
                     inactive: false,
+                    front_sheet: None,
                     ring: None,
                     field_ring: None,
                     stepper_pressed: None,

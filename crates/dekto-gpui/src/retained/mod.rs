@@ -613,6 +613,11 @@ impl Renderer {
                 self.inactive_styled.remove(id);
             }
         }
+        if !self.layers.covered.is_empty() {
+            for id in destroyed {
+                self.layers.covered.remove(id);
+            }
+        }
         if !self.date_fields.is_empty() {
             for id in destroyed {
                 self.date_fields.remove(*id);
@@ -677,8 +682,9 @@ impl Renderer {
         let live_changes = live_changes(tree, changes);
         self.refresh_selectable_lists(tree, changes);
         self.refresh_outline_rows(tree, changes);
-        self.prepare_layers(tree, changes, &mut pending);
+        let relayered = self.prepare_layers(tree, changes, &mut pending);
         self.track_resources(&live_changes, &changes.destroyed);
+        let flipped = self.settle_covered(tree, &live_changes, relayered);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
         self.invalidate_measurements(tree, &live_changes, &changes.split_requests);
         // Created nodes and changed parents can gain or lose derived state. Allocate
@@ -703,17 +709,8 @@ impl Renderer {
                 self.queue_owner(node, &mut pending);
                 continue;
             };
-            // An overlay change is a style change while that overlay applies. Only an
-            // overlay change needs the activity lookup.
             let overlays = overlays_changed(change);
-            let activity = if overlays {
-                self.activity(
-                    change.id,
-                    props(node).unwrap_or_else(|| unreachable!("styled node has props")),
-                )
-            } else {
-                Activity::IDLE
-            };
+            let activity = self.changed_activity(change, node, &flipped);
             let restyled = self.restyled(change, activity, slot, node);
             self.restyle_changed_arrows(change.slider, slot, node);
             if restyled
@@ -773,6 +770,7 @@ impl Renderer {
         }
         self.commit_toolbars(tree, changes, &mut pending);
         self.finish(tree, pending, &changes.destroyed);
+        self.restyle_covered(tree, &flipped);
         self.declare_ends(&live_changes);
         self.commit_interaction(tree, changes);
         self.settle_requests(tree, changes);
@@ -780,6 +778,26 @@ impl Renderer {
         if let Some(popup) = previous_popup {
             self.focus.order_combobox_blur(event_boundary, popup);
         }
+    }
+
+    /// The activity that tells whether a changed overlay of `node` applies, which makes its
+    /// change a style change. Only an overlay change needs the lookup.
+    fn changed_activity(
+        &self,
+        change: &dekto_core::NodeChange,
+        node: NodeRef<'_>,
+        flipped: &NodeSet,
+    ) -> Activity {
+        if !overlays_changed(change) {
+            return Activity::IDLE;
+        }
+        let mut activity = self.activity(
+            change.id,
+            props(node).unwrap_or_else(|| unreachable!("styled node has props")),
+        );
+        // A sheet that closes as the overlay goes took it off the node just now.
+        activity.inactive |= flipped.contains(&change.id);
+        activity
     }
 
     /// Whether a commit changed the style the node at `slot` is drawn with.
@@ -953,11 +971,13 @@ impl Renderer {
     }
 
     /// The hover and press state that selects `props`' overlays for node `id`; idle,
-    /// with no lookup, for a node that declares none.
+    /// with no lookup, for a node that declares none. `inactive` is a look: it also holds
+    /// behind an open sheet, where `focus.inactive`, which decides what keys and the
+    /// pointer do, does not.
     fn activity(&self, id: NodeId, props: &Props) -> Activity {
         if overlay::has_overlays(props) {
             let mut activity = self.interaction.activity(id);
-            activity.inactive = self.focus.inactive;
+            activity.inactive = self.focus.inactive || self.layers.covered.contains(&id);
             activity.focused = self.focus.shows_ring_on(id);
             activity.drop_target = self.drop_target() == Some(id);
             activity
@@ -1393,7 +1413,7 @@ impl Renderer {
         counters.paragraphs += 1;
         let remeasure = paragraph.rebuild(node, fonts, ink, system_colors, |id| {
             let mut activity = interaction.activity(id);
-            activity.inactive = self.focus.inactive;
+            activity.inactive = self.focus.inactive || self.layers.covered.contains(&id);
             activity.focused = self.focus.shows_ring_on(id);
             activity
         }) == Rebuild::Remeasure;

@@ -657,7 +657,8 @@ fn a_modal_opened_after_a_click_in_a_field_keeps_its_button_unringed() -> TestRe
 #[test]
 fn an_appkit_bezel_radius_gives_appkits_ring_radius() -> TestResult {
     // CUA-4's captures fit AppKit's text-field bezel as a 6.375 pt corner and its ring
-    // as a 9.125 pt one, the radii SearchField and ComboBox now declare and draw.
+    // as a 9.125 pt one, the radii ComboBox declares and draws. (SearchField's ends are
+    // round; the pill test below covers its ring.)
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 6.375)))?;
     window.click(50.0, 53.0);

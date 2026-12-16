@@ -83,6 +83,10 @@ The stream is ten units, hue-1 to hue-10, and hue-5b to hue-5d. All of them are 
   black or white at 25/255, and grey 170 only over a track colour of the app's own (hue-10).
   `ProgressBar` declares it; native knows it for a slider, which has no `inactive_style`
   ([slider.md](../gpui/components/slider.md#paint)).
+- Behind an open sheet every control takes its look for a window that is not key (hue-11c). The look
+  is apart from the window's state: `focus.inactive` decides what keys and the pointer do, and a
+  sheet does not touch it. The Dark wash is grey 20 at 0.6, where it was black at 0.55 (nine colours
+  behind AppKit's, desk-22).
 - A held segment that is selected has `"accentPressed"`, or its `tintColor` with a tenth of black
   in Light and of white in Dark (hue-10).
 - Native's own default for a split's divider is a pair, and for a slider's fill the accent, so JS
@@ -206,4 +210,4 @@ inactive window), hue-6 (the default button), hue-6b (Return
 is its key while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
 chat and the gallery), hue-10 (what a second look beside AppKit found wrong in the controls'
-colours).
+colours), hue-11c (a drawn magnifier, and the window behind its sheet).

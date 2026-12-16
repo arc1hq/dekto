@@ -1056,14 +1056,14 @@ export interface TableCell {
 }
 /**
  * Native chevron mark (v50): `down` (the default) is NSComboBox's 7.5 x 4.5 pt
- * chevron, `up_down` NSPopUpButton's 7.5 x 10.5 pt pair, and `double_right` (v58) two
- * right chevrons side by side, 15.5 x 14 pt, for a toolbar's overflow button. Native
- * draws it centred in the View's content box in `color`, or in `inactive_color` (v59)
- * while the window is not key when one is declared; auto sides take the mark's size.
+ * chevron, `up_down` NSPopUpButton's 7.5 x 10.5 pt pair, `double_right` (v58) two
+ * right chevrons side by side, 15.5 x 14 pt, for a toolbar's overflow button, and
+ * `search` (v69) NSSearchField's magnifier, 12.5 x 12.5 pt. Native draws it centred in the
+ * View's content box in `color`, or in `inactive_color` (v59) while the window is not key when one is declared; auto sides take the mark's size.
  * Accessibility sees nothing of it.
  */
 export interface Chevron {
-  direction?: "down" | "up_down" | "double_right";
+  direction?: "down" | "up_down" | "double_right" | "search";
   color: ColorValue;
   inactive_color?: ColorValue;
 }

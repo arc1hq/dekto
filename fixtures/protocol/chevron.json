@@ -1,5 +1,5 @@
 {
-  "description": "v50 View declaration chevron: {direction?: \"down\" | \"up_down\" (default down), color: ColorValue, inactive_color?: ColorValue (v59; pairs and names since v69, in colors.json)}. Accepted on View create and patch set/reset/keep; a set without inactive_color clears it and serialization omits it when absent; a patch on Text is an apply kind error; unknown directions, other casings, a missing or malformed color or inactive_color (null included), extra keys (inactiveColor among them), null and non-objects fail decode in create and in patch set; Text creates have no chevron field. Rust serde, QuickJS and TypeScript run it.",
+  "description": "v50 View declaration chevron: {direction?: \"down\" | \"up_down\" | \"double_right\" (v58, in toolbar.json) | \"search\" (v69) (default down), color: ColorValue, inactive_color?: ColorValue (v59; pairs and names since v69, in colors.json)}. Accepted on View create and patch set/reset/keep; a set without inactive_color clears it and serialization omits it when absent; a patch on Text is an apply kind error; unknown directions, other casings, a missing or malformed color or inactive_color (null included), extra keys (inactiveColor among them), null and non-objects fail decode in create and in patch set; Text creates have no chevron field. Rust serde, QuickJS and TypeScript run it.",
   "roots": [0],
   "steps": [
     {
@@ -548,6 +548,132 @@
             "props": {
               "chevron": {
                 "set": {
+                  "direction": "search",
+                  "color": [115, 115, 120, 255]
+                }
+              }
+            }
+          },
+          {
+            "op": "create",
+            "id": 65541,
+            "kind": {
+              "view": {
+                "chevron": {
+                  "direction": "search",
+                  "color": [115, 115, 120, 255],
+                  "inactive_color": [160, 160, 165, 255]
+                }
+              }
+            }
+          },
+          {
+            "op": "append",
+            "parent": 0,
+            "child": 65541
+          }
+        ]
+      },
+      "tree": [
+        {
+          "id": 0,
+          "kind": null,
+          "parent": null,
+          "children": [65536, 65537, 65538, 65540, 65541]
+        },
+        {
+          "id": 65536,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none"
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65537,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "chevron": {
+                "direction": "search",
+                "color": [115, 115, 120, 255]
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65538,
+          "kind": {
+            "text": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65540,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "chevron": {
+                "direction": "down",
+                "color": [0, 0, 0, 255]
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        },
+        {
+          "id": 65541,
+          "kind": {
+            "view": {
+              "style": {},
+              "press": false,
+              "focusable": false,
+              "hidden": false,
+              "scroll": "none",
+              "chevron": {
+                "direction": "search",
+                "color": [115, 115, 120, 255],
+                "inactive_color": [160, 160, 165, 255]
+              }
+            }
+          },
+          "parent": 0,
+          "children": []
+        }
+      ]
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65537,
+            "props": {
+              "chevron": {
+                "set": {
                   "color": [34, 34, 34, 255]
                 }
               }
@@ -574,6 +700,44 @@
           "id": 65538
         }
       }
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "create",
+            "id": 65539,
+            "kind": {
+              "view": {
+                "chevron": {
+                  "direction": "Search",
+                  "color": [115, 115, 120, 255]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
+    },
+    {
+      "batch": {
+        "ops": [
+          {
+            "op": "patch",
+            "id": 65536,
+            "props": {
+              "chevron": {
+                "set": {
+                  "direction": "Search",
+                  "color": [115, 115, 120, 255]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "decode_error": true
     },
     {
       "batch": {

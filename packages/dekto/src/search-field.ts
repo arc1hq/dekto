@@ -6,12 +6,22 @@ import {
   Text,
   TextInput,
   View,
+  type ViewProps,
 } from "./components.js";
 import { splitPlacement } from "./placement.js";
+import type { Chevron } from "./protocol.js";
+import type { HostProps } from "./shadow-tree.js";
 import type { StyleInput, ViewStyle } from "./style.js";
 
-/** The ink of the magnifier and of the clear button. */
+/** The ink of the clear button. */
 const SECONDARY = { light: "#737378", dark: "#a0a0a5" };
+/** NSSearchField's magnifier, drawn natively in the same ink, as the wire has a pair. */
+const MAGNIFIER: ViewProps & Pick<HostProps, "chevron"> = {
+  chevron: {
+    direction: "search",
+    color: [115, 115, 120, 255, 160, 160, 165, 255],
+  } satisfies Chevron,
+};
 
 /** A single-line search input with native editing and a decorative magnifier. */
 export interface SearchFieldProps
@@ -84,8 +94,8 @@ export function SearchField(props: SearchFieldProps): ReactNode {
   const bezel: Record<string, unknown> = {};
   splitPlacement(style, frame, bezel);
   // NSSearchField (JSP-1 offscreen probe, regular size, both appearances): a 24 pt
-  // frame whose bezel draws 1 pt outside it on every side, 26 pt tall. From the
-  // drawn left edge its magnifier ink starts at 8.5 and its text pen at 25; its
+  // frame whose bezel draws 1 pt outside it on every side, 26 pt tall, with round ends.
+  // From the drawn left edge its magnifier ink starts at 8.5 and its text pen at 25; its
   // cancel ink ends 6.5 pt inside the drawn right edge. Its bezel (DARK-POLISH
   // offscreen probe) is an opaque NSColor.textBackgroundColor fill, 255 or 30, and
   // a line that is black at 23/255 in Light, the same line as NSTextField's and
@@ -101,33 +111,27 @@ export function SearchField(props: SearchFieldProps): ReactNode {
           {
             flexDirection: "row",
             alignItems: "center",
-            gap: 3.25,
+            gap: 4,
             height: 26,
-            // AppKit's text-field bezel corner (CUA-4), as ComboBox's.
-            borderRadius: 6.375,
+            // Half the height: unlike a text field's, a search field's ends are round
+            // (hue-11's probe).
+            borderRadius: 13,
             borderWidth: 1,
             borderColor: {
               light: AppKitColor.BEZEL_LINE_LIGHT,
               dark: "#313131",
             },
             backgroundColor: "textBackground",
-            paddingLeft: 6.75,
+            // After the line; the magnifier's View is its 12.5 pt ink box, so the text pen
+            // lands 1 + 7.5 + 12.5 + 4 = 25 pt in.
+            paddingLeft: 7.5,
             paddingRight: 4,
           },
           bezel,
           { margin: -1 },
         ],
       },
-      createElement(
-        Text,
-        {
-          accessibilityElementsHidden: true,
-          // The emoji's 12.5 pt ink (CoreText) is AppKit's magnifier; it starts 0.75
-          // into a 14 pt advance, so the text pen lands 25 pt in.
-          style: { color: SECONDARY, fontSize: 10 },
-        },
-        "🔍︎",
-      ),
+      createElement(View, MAGNIFIER),
       createElement(TextInput, {
         ...inputProps,
         // Untyped props may set it, and a search field never hides its text.
