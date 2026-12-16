@@ -33,10 +33,13 @@ use dekto_core::{
 use gpui::{Bounds, CursorStyle, Hsla, Pixels, Point, Window};
 use std::collections::{HashMap, HashSet};
 
+mod rows;
+
 /// How far one accessibility Increment or Decrement moves a divider, in points.
 pub(super) const DIVIDER_STEP: f64 = 10.0;
 
-/// Global budget, shared by every nested split in a frame.
+/// Extra computes one frame spends on splits: of the window's layout, shared by every nested
+/// split in it, and of each list row with a split, whose layout is its own.
 pub(super) const MAX_SPLIT_PASSES: usize = 3;
 
 /// The renderer's split state. Empty on a surface without splits, so each test of it
@@ -55,13 +58,19 @@ pub(super) struct Splits {
     pub(super) released: bool,
     /// Panes that hold the top tier in the next split layout, so their siblings absorb
     /// the change: commit split requests, panes shown again and accessibility divider
-    /// moves. Cleared after each split layout.
+    /// moves. Each is dropped after its split's layout; one in a row that no list has
+    /// realized waits for that.
     pub(super) pins: NodeSet,
     /// The viewport split bases were last resolved for; a change rebases every split.
     viewport: Option<Viewport>,
     /// Promotion passes run in this measurement frame, shared by every nested split and
     /// capped at `MAX_SPLIT_PASSES`; a layout that starts a fresh frame resets it.
     pub(super) passes: usize,
+    /// Whether the last preparation found a split in a list row, or a list realized one
+    /// since.
+    in_rows: bool,
+    /// The measurement frame rows with splits were last laid out in.
+    settled_in: Option<u64>,
 }
 
 /// Bitwise viewport identity avoids numerical tolerance in invalidation decisions.
@@ -70,6 +79,16 @@ pub(super) struct Viewport {
     width: u32,
     height: u32,
     scale: u32,
+}
+
+impl Viewport {
+    fn of(bounds: Bounds<Pixels>, scale: f32) -> Self {
+        Self {
+            width: f32::from(bounds.size.width).to_bits(),
+            height: f32::from(bounds.size.height).to_bits(),
+            scale: scale.to_bits(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -91,7 +110,11 @@ pub(super) struct SplitLayout {
     panes: NodeMap<Pane>,
     children: Vec<NodeId>,
     tier: u16,
+    /// Whether the last layout ran out of computes with a tier left to go on to.
     continuing: bool,
+    /// Whether the split is in a list row, or is one. The row's layout sizes its panes then
+    /// (`rows`), and the passes over the window leave it out.
+    in_row: bool,
     direction: Option<Direction>,
     /// Pointer bands in child order, rebuilt with the panes; regions name them by index.
     bands: Vec<Band>,
@@ -696,12 +719,8 @@ impl Renderer {
     /// Rebases native sizes and tiers only when layout inputs change.
     #[cold]
     #[inline(never)]
-    pub(super) fn prepare_splits(&mut self, tree: &mut Tree, bounds: Bounds<Pixels>, scale: f32) {
-        let viewport = Viewport {
-            width: f32::from(bounds.size.width).to_bits(),
-            height: f32::from(bounds.size.height).to_bits(),
-            scale: scale.to_bits(),
-        };
+    pub(super) fn prepare_splits(&mut self, tree: &Tree, bounds: Bounds<Pixels>, scale: f32) {
+        let viewport = Viewport::of(bounds, scale);
         // Queued styles may resize an ancestor without changing the window. Rebase
         // nested splits together before Taffy runs, rather than chasing parent
         // dimensions with one compute per nesting level.
@@ -711,95 +730,160 @@ impl Renderer {
         self.splits.viewport = Some(viewport);
         let mut layouts = std::mem::take(&mut self.splits.split_layouts);
         for &slot in &self.splits.containers {
-            // New with this commit, or in a row a list realized after the last preparation.
+            // New with this commit, or in a row a list realized without laying it out.
             layouts.entry(slot).or_insert_with(|| SplitLayout {
                 dirty: true,
                 ..SplitLayout::default()
             });
         }
+        self.splits.in_rows = false;
+        let mut invalidated = NodeSet::default();
         for (&slot, cache) in &mut layouts {
-            if !cache.dirty && !resized {
-                continue;
-            }
-            cache.dirty = false;
-            cache.continuing = false;
-            for pane in cache.panes.values_mut() {
-                pane.visited = false;
-            }
-            let id = self.nodes.get(slot).id;
-            cache.declaration = props(live(tree, id)).and_then(|props| props.split);
-            let direction = cache.declaration.map(|split| split.direction);
-            let direction_changed = cache.direction != direction;
-            cache.direction = direction;
-            cache.children.clear();
-            cache
-                .children
-                .extend(live(tree, id).children().map(NodeRef::id));
-            for &id in &cache.children {
-                let node = live(tree, id);
-                if concealed(node) || absolute(self, node) {
-                    continue;
-                }
-                let Some(child_slot) = self.nodes.slot(id) else {
-                    unreachable!("split children own derived state");
-                };
-                let declaration = props(node)
-                    .and_then(|props| props.split_pane)
-                    .unwrap_or_default();
-                tree.ensure_pane_state(id)
-                    .unwrap_or_else(|error| unreachable!("live pane: {error}"));
-                let state = tree
-                    .pane_state(id)
-                    .unwrap_or_else(|| unreachable!("initialized pane"));
-                let tier = if self.splits.pins.contains(&id) || self.divider_drags(id) {
-                    1000
-                } else if state.size.is_none() {
-                    0
-                } else {
-                    declaration.priority.get()
-                };
-                let size = state
-                    .size
-                    .map_or(0.0, |size| crate::style::number(size.get()));
-                let previous = cache.panes.insert(
-                    id,
-                    Pane {
-                        slot: child_slot,
-                        declaration,
-                        size,
-                        tier,
-                        flexible: false,
-                        visited: true,
-                        changed: false,
-                    },
-                );
-                let pane = cache
-                    .panes
-                    .get_mut(&id)
-                    .unwrap_or_else(|| unreachable!("inserted pane"));
-                pane.flexible = previous.is_some_and(|old| old.flexible);
-                pane.changed = direction_changed
-                    || previous.is_none_or(|old| {
-                        old.declaration != declaration || old.size.to_bits() != size.to_bits()
-                    });
-            }
-            cache.panes.retain(|_, pane| pane.visited);
-            rebuild_bands(self, tree, cache);
-            cache.tier = cache
-                .panes
-                .values()
-                .map(|pane| pane.tier)
-                .min()
-                .unwrap_or(0);
-            for pane in cache.panes.values_mut() {
-                let flexible = pane.tier == cache.tier;
-                if pane.changed || flexible != pane.flexible {
-                    self.queue_restyle(pane.slot);
-                }
-                pane.flexible = flexible;
+            // A split that a commit takes out of a row is read again below, as `resized` holds:
+            // the node that moved, or that is no longer a row, has its style converted.
+            cache.in_row = self.in_row(slot);
+            if cache.in_row {
+                self.splits.in_rows = true;
+                self.prepare_split_in_row(tree, slot, cache, resized, &mut invalidated);
+            } else if cache.dirty || resized {
+                self.rebase_split(tree, slot, cache);
             }
         }
         self.splits.split_layouts = layouts;
+    }
+
+    /// Reads the panes of the split at `slot` again, with the sizes they have, and gives
+    /// the lowest tier the rest. Queues the conversion of each pane whose sizing changes;
+    /// returns whether one did, or anything else that decides the split's own size.
+    fn rebase_split(&mut self, tree: &Tree, slot: Slot, cache: &mut SplitLayout) -> bool {
+        cache.dirty = false;
+        cache.continuing = false;
+        for pane in cache.panes.values_mut() {
+            pane.visited = false;
+        }
+        let id = self.nodes.get(slot).id;
+        let declaration = props(live(tree, id)).and_then(|props| props.split);
+        let gap = |split: Option<dekto_core::Split>| split.map(|split| split.thickness);
+        let mut resized = gap(cache.declaration) != gap(declaration);
+        cache.declaration = declaration;
+        let direction = cache.declaration.map(|split| split.direction);
+        let direction_changed = cache.direction != direction;
+        resized |= direction_changed;
+        cache.direction = direction;
+        cache.children.clear();
+        cache
+            .children
+            .extend(live(tree, id).children().map(NodeRef::id));
+        for &id in &cache.children {
+            let node = live(tree, id);
+            if concealed(node) || absolute(self, node) {
+                continue;
+            }
+            let Some(child_slot) = self.nodes.slot(id) else {
+                unreachable!("split children own derived state");
+            };
+            let declaration = props(node)
+                .and_then(|props| props.split_pane)
+                .unwrap_or_default();
+            // An undeclared pane has no native state before its first layout.
+            let state = tree.pane_state(id).copied().unwrap_or_default();
+            let tier = if self.splits.pins.contains(&id) || self.divider_drags(id) {
+                1000
+            } else if state.size.is_none() {
+                0
+            } else {
+                declaration.priority.get()
+            };
+            let size = state
+                .size
+                .map_or(0.0, |size| crate::style::number(size.get()));
+            let previous = cache.panes.insert(
+                id,
+                Pane {
+                    slot: child_slot,
+                    declaration,
+                    size,
+                    tier,
+                    flexible: false,
+                    visited: true,
+                    changed: false,
+                },
+            );
+            let pane = cache
+                .panes
+                .get_mut(&id)
+                .unwrap_or_else(|| unreachable!("inserted pane"));
+            pane.flexible = previous.is_some_and(|old| old.flexible);
+            pane.changed = direction_changed
+                || previous.is_none_or(|old| {
+                    old.declaration != declaration || old.size.to_bits() != size.to_bits()
+                });
+        }
+        cache.panes.retain(|_, pane| {
+            resized |= !pane.visited;
+            pane.visited
+        });
+        rebuild_bands(self, tree, cache);
+        cache.tier = cache
+            .panes
+            .values()
+            .map(|pane| pane.tier)
+            .min()
+            .unwrap_or(0);
+        for pane in cache.panes.values_mut() {
+            let flexible = pane.tier == cache.tier;
+            if pane.changed || flexible != pane.flexible {
+                self.queue_restyle(pane.slot);
+                resized = true;
+            }
+            pane.flexible = flexible;
+        }
+        resized
+    }
+
+    /// The tier the split at `slot` goes on to: the one above its own, if its panes leave
+    /// points over, or take too many, in the layout that was just computed.
+    fn next_tier(&self, slot: Slot, cache: &SplitLayout, scale: f32) -> Option<u16> {
+        let Some(declaration) = cache.declaration else {
+            unreachable!("layout prepared every split it computes");
+        };
+        let next = cache
+            .panes
+            .values()
+            .map(|pane| pane.tier)
+            .filter(|tier| *tier > cache.tier)
+            .min()?;
+        let row = declaration.direction == Direction::Row;
+        let frame = Frame::of(&self.layout, self.nodes.get(slot).layout, row);
+        let gap = crate::style::number(declaration.thickness.get()) * scale;
+        let occupied: f32 = cache
+            .panes
+            .values()
+            .map(|pane| main(self.layout.placement(self.nodes.get(pane.slot).layout), row))
+            .sum();
+        let gaps = cache.panes.len().saturating_sub(1);
+        // The protocol caps this count at 255, exactly representable in f32.
+        let gaps = f32::from(u16::try_from(gaps).unwrap_or_else(|_| unreachable!("bounded panes")));
+        let residual = frame.main_end - frame.main_start - occupied - gap * gaps;
+        (residual.abs() > 0.5).then_some(next)
+    }
+
+    /// Moves a split on to tier `next`, with its exhausted panes as large as they came out.
+    fn promote_split(&mut self, cache: &mut SplitLayout, next: u16, scale: f32) {
+        let row = cache.direction == Some(Direction::Row);
+        for pane in cache.panes.values_mut() {
+            if pane.tier == cache.tier {
+                // Freeze only the exhausted tier at Taffy's actual box.
+                let placement = self.layout.placement(self.nodes.get(pane.slot).layout);
+                pane.size = main(placement, row) / scale;
+                pane.flexible = false;
+                self.queue_restyle(pane.slot);
+            } else if pane.tier == next {
+                pane.flexible = true;
+                self.queue_restyle(pane.slot);
+            }
+        }
+        cache.tier = next;
     }
 
     /// Stores point sizes and promotes all exhausted splits within one shared budget.
@@ -816,62 +900,19 @@ impl Renderer {
             let mut layouts = std::mem::take(&mut self.splits.split_layouts);
             let mut promoted = false;
             for (&slot, cache) in &mut layouts {
-                cache.continuing = false;
-                let container = self.nodes.get(slot);
-                if !self.shown(tree, container.id) {
+                if cache.in_row {
                     continue;
                 }
-                let declaration = props(live(tree, container.id))
-                    .and_then(|props| props.split)
-                    .unwrap_or_else(|| unreachable!("registered split"));
-                let row = declaration.direction == Direction::Row;
-                let placement = self.layout.placement(container.layout);
-                let padding = self.layout.padding(container.layout);
-                let border = self.layout.border(container.layout);
-                let content = if row {
-                    placement.width - padding.left - padding.right - border.left - border.right
-                } else {
-                    placement.height - padding.top - padding.bottom - border.top - border.bottom
-                };
-                let gap = crate::style::number(declaration.thickness.get()) * scale;
-                let occupied: f32 = cache
-                    .panes
-                    .values()
-                    .map(|pane| main(self.layout.placement(self.nodes.get(pane.slot).layout), row))
-                    .sum();
-                let gaps = cache.panes.len().saturating_sub(1);
-                // The protocol caps this count at 255, exactly representable in f32.
-                let gaps = f32::from(
-                    u16::try_from(gaps).unwrap_or_else(|_| unreachable!("bounded panes")),
-                );
-                let residual = content - occupied - gap * gaps;
-                let next = cache
-                    .panes
-                    .values()
-                    .map(|pane| pane.tier)
-                    .filter(|tier| *tier > cache.tier)
-                    .min();
-                if residual.abs() > 0.5
-                    && let Some(next) = next
-                {
+                cache.continuing = false;
+                if !self.shown(tree, self.nodes.get(slot).id) {
+                    continue;
+                }
+                if let Some(next) = self.next_tier(slot, cache, scale) {
                     if self.splits.passes == MAX_SPLIT_PASSES {
                         cache.continuing = true;
                         continue;
                     }
-                    for pane in cache.panes.values_mut() {
-                        if pane.tier == cache.tier {
-                            // Freeze only the exhausted tier at Taffy's actual box.
-                            pane.size =
-                                main(self.layout.placement(self.nodes.get(pane.slot).layout), row)
-                                    / scale;
-                            pane.flexible = false;
-                            self.queue_restyle(pane.slot);
-                        } else if pane.tier == next {
-                            pane.flexible = true;
-                            self.queue_restyle(pane.slot);
-                        }
-                    }
-                    cache.tier = next;
+                    self.promote_split(cache, next, scale);
                     promoted = true;
                 }
             }
@@ -884,20 +925,42 @@ impl Renderer {
             self.counters.split_computes += 1;
             self.splits.passes += 1;
         }
-        self.store_resolved_sizes(tree, scale, window);
-        self.splits.pins.clear();
-        self.observe_splits(tree);
+        self.store_resolved_sizes(tree, scale, window, false);
+        self.drop_pins(tree, false);
+        self.observe_splits(tree, false);
+    }
+
+    /// Drops the pins of the panes whose splits were just laid out, those in list rows or
+    /// the others, and of panes that are gone.
+    fn drop_pins(&mut self, tree: &Tree, in_rows: bool) {
+        if self.splits.pins.is_empty() {
+            return;
+        }
+        let mut pins = std::mem::take(&mut self.splits.pins);
+        pins.retain(|&id| match self.nodes.slot(id) {
+            Some(slot) => self.in_row(slot) != in_rows,
+            None => tree.get(id).is_some(),
+        });
+        self.splits.pins = pins;
     }
 
     /// Stores every shown pane's laid-out size that moved by more than 0.01 pt, and
-    /// asks for the frame a capped resolution continues in.
-    fn store_resolved_sizes(&mut self, tree: &mut Tree, scale: f32, window: &Window) {
+    /// asks for the frame a capped resolution continues in. Of the splits in list rows, or
+    /// of the others, as `in_rows` says. Returns whether a size moved.
+    fn store_resolved_sizes(
+        &mut self,
+        tree: &mut Tree,
+        scale: f32,
+        window: &Window,
+        in_rows: bool,
+    ) -> bool {
         let mut values_changed = false;
+        let mut continuing = false;
         for (&slot, cache) in &self.splits.split_layouts {
-            let row = self.layout.is_row(self.nodes.get(slot).layout);
-            if !self.shown(tree, self.nodes.get(slot).id) {
+            if cache.in_row != in_rows || !self.shown(tree, self.nodes.get(slot).id) {
                 continue;
             }
+            let row = self.layout.is_row(self.nodes.get(slot).layout);
             for (&id, pane) in &cache.panes {
                 let size = f64::from(
                     main(self.layout.placement(self.nodes.get(pane.slot).layout), row) / scale,
@@ -906,27 +969,29 @@ impl Renderer {
                 // its finite point domain even when the visual box is larger.
                 let size = NonNegative::new(size.clamp(0.0, 16_777_216.0))
                     .unwrap_or_else(|_| unreachable!("finite layout size"));
-                let mut state = *tree
-                    .pane_state(id)
-                    .unwrap_or_else(|| unreachable!("initialized pane"));
+                let mut state = tree.pane_state(id).copied().unwrap_or_default();
                 if state
                     .size
                     .is_none_or(|old| (old.get() - size.get()).abs() > 0.01)
                 {
                     state.size = Some(size);
+                    tree.ensure_pane_state(id)
+                        .unwrap_or_else(|error| unreachable!("live pane: {error}"));
                     tree.set_pane_state(id, state);
                     values_changed = true;
                 }
             }
-            if cache.continuing {
-                window.request_animation_frame();
-            }
+            continuing |= cache.continuing;
+        }
+        if continuing {
+            window.request_animation_frame();
         }
         if values_changed {
             // Geometry changed with the sizes, so the layout generation rebuilds the
             // snapshot anyway; a value-only change refreshes divider values in place.
             self.a11y_values_changed();
         }
+        values_changed
     }
 
     /// Posts one `split_change` for each shown, subscribed split whose panes differ
@@ -934,10 +999,14 @@ impl Renderer {
     /// released drag owes even when nothing changed. The first observation of a split
     /// posts nothing. A hidden or detached split owes nothing: its pending release
     /// snapshot is dropped. Allocates only when a snapshot changes; O(children) per
-    /// registered split, after the resolution that already read every pane.
-    fn observe_splits(&mut self, tree: &Tree) {
+    /// registered split, after the resolution that already read every pane. Of the splits in
+    /// list rows, or of the others, as `in_rows` says.
+    fn observe_splits(&mut self, tree: &Tree, in_rows: bool) {
         let mut layouts = std::mem::take(&mut self.splits.split_layouts);
         for (&slot, cache) in &mut layouts {
+            if cache.in_row != in_rows {
+                continue;
+            }
             let id = self.nodes.get(slot).id;
             let released = cache.phase == DragPhase::Released;
             if released {

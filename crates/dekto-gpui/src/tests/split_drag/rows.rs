@@ -1,9 +1,9 @@
 //! Splits in list rows: the split that is a row and the one inside it, in every kind of list.
-use super::super::commit_requests::list;
+use super::super::commit_requests::{list, scroll};
 use super::*;
 use dekto_core::{
     EstimatedItemExtent, ItemExtent, ListConfig, ListExtent, ListRowsRequest, ListRun, ListSplice,
-    Overscan,
+    Overscan, ScrollTarget, SplitPriority,
 };
 
 const LIST: u64 = 66_000;
@@ -110,8 +110,62 @@ impl Kept {
     }
 }
 
+/// A pane of `size` points that other sizes absorb a change before, by its `priority`.
+fn ranked(size: f64, priority: u16, max: f64) -> Props {
+    let mut props = pane(size, 0.0, max, false, false);
+    let mut declared = props.split_pane.expect("a pane");
+    declared.priority = SplitPriority::new(priority).expect("a priority");
+    props.view = ViewDeclarations {
+        split_pane: Some(declared),
+        ..ViewDeclarations::default()
+    }
+    .into();
+    props
+}
+
 fn row_split(width: f64, height: f64) -> Props {
     split(Direction::Row, width, height)
+}
+
+/// Makes the list `width` points wide.
+fn resize_list(width: f64) -> Op {
+    Op::Patch {
+        id: id(LIST),
+        props: PropsPatch {
+            style: Patch::Set(sized(width, VIEWPORT).into()),
+            ..PropsPatch::default()
+        },
+    }
+}
+
+/// Shows or hides `node`.
+fn hide(node: u64, hidden: bool) -> Op {
+    Op::Patch {
+        id: id(node),
+        props: PropsPatch {
+            hidden: Patch::Set(hidden),
+            ..PropsPatch::default()
+        },
+    }
+}
+
+/// Draws the frames native asks for until it asks for none; returns how many.
+fn settle(window: &mut Window) -> usize {
+    (0..20)
+        .find(|_| window.step(0) == 0)
+        .expect("layout comes to rest")
+}
+
+impl Window {
+    /// The sizes of the panes of the split in row `index`, along a row split, as painted.
+    fn widths(&mut self, index: u64, panes: u64) -> Vec<f32> {
+        (0..panes)
+            .map(|pane| {
+                let bounds = self.painted(pane_in(index, pane)).expect("a painted pane");
+                f32::from(bounds.size.width)
+            })
+            .collect()
+    }
 }
 
 #[test]
@@ -137,6 +191,425 @@ fn a_split_that_is_a_row_keeps_its_direction_and_thickness() -> TestResult {
             let (first, second) = (first.expect("painted"), second.expect("painted"));
             assert_eq!(first.top(), second.top(), "{kept:?}");
             assert_eq!(second.left() - first.right(), px(9.0), "{kept:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_in_a_row_has_its_sizes_in_the_first_frame() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes = [plain(100.0), Props::default()];
+        let ops = kept.rows(kept.config(40.0), 301.0, 8, &row_split(301.0, 40.0), &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        for (index, top) in (0_u64..).zip([0.0, 40.0, 80.0, 120.0, 160.0]) {
+            let context = format!("{kept:?}, row {index}");
+            let [first, second] = [0, 1].map(|pane| pane_in(index, pane));
+            let expected = [rect(0.0, top, 100.0, 40.0), rect(101.0, top, 200.0, 40.0)];
+            let painted = [first, second].map(|pane| window.painted(pane));
+            assert_eq!(painted, expected.map(Some), "{context}");
+            assert_eq!(window.pane(first), Some((100.0, false)), "{context}");
+            assert_eq!(window.pane(second), Some((200.0, false)), "{context}");
+            assert_eq!(
+                window.band(100.5, top + 20.0),
+                Some(id(split_in(index))),
+                "{context}"
+            );
+        }
+        assert_eq!(window.quads(DIVIDER).len(), 5, "{kept:?}");
+        // Nothing is left to do, and a frame that changes nothing lays nothing out.
+        assert_eq!(window.step(0), 0, "{kept:?}");
+        let before = window.counters();
+        window.draw();
+        let steady = window.counters() - before;
+        assert_eq!((steady.styled, steady.layout_writes), (0, 0), "{kept:?}");
+        assert_eq!(window.snapshots(), [], "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_nested_split_in_a_row_has_its_sizes_in_the_first_frame() -> TestResult {
+    const INNER: u64 = 69_000;
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let mut ops = kept.rows(
+            kept.config(41.0),
+            301.0,
+            1,
+            &row_split(301.0, 41.0),
+            &[plain(100.0)],
+        );
+        let mut inner = split(Direction::Column, 1.0, 1.0);
+        inner.style = Style::default().into();
+        ops.extend([view(INNER, inner), append(split_in(0), INNER)]);
+        for pane in [INNER + 1, INNER + 2] {
+            ops.extend([view(pane, Props::default()), append(INNER, pane)]);
+        }
+        let mut window = Window::new(&mut app, ops)?;
+        let painted = [pane_in(0, 0), INNER, INNER + 1, INNER + 2].map(|node| window.painted(node));
+        let expected = [
+            rect(0.0, 0.0, 100.0, 41.0),
+            rect(101.0, 0.0, 200.0, 41.0),
+            rect(101.0, 0.0, 200.0, 20.0),
+            rect(101.0, 21.0, 200.0, 20.0),
+        ];
+        assert_eq!(painted, expected.map(Some), "{kept:?}");
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_has_its_sizes_in_the_frame_its_row_scrolls_into_view() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes = [plain(100.0), Props::default()];
+        let ops = kept.rows(
+            kept.config(40.0),
+            301.0,
+            30,
+            &row_split(301.0, 40.0),
+            &panes,
+        );
+        let mut window = Window::new(&mut app, ops)?;
+        assert_eq!(window.painted(pane_in(5, 0)), None, "{kept:?}");
+        window.wheel((50.0, 50.0), -40.0);
+        let last = [0, 1].map(|pane| window.painted(pane_in(5, pane)));
+        let expected = [
+            rect(0.0, 160.0, 100.0, 40.0),
+            rect(101.0, 160.0, 200.0, 40.0),
+        ];
+        assert_eq!(last, expected.map(Some), "{kept:?}");
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_command_to_a_pane_in_a_row_out_of_view_holds_once_the_row_shows() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes = [plain(150.0), plain(150.0)];
+        let ops = kept.rows(
+            kept.config(40.0),
+            301.0,
+            30,
+            &row_split(301.0, 40.0),
+            &panes,
+        );
+        let mut window = Window::new(&mut app, ops)?;
+        window.commit(vec![request(pane_in(29, 0), Some(50.0), None)?])?;
+        window.draw();
+        window.commit(vec![scroll(LIST, ScrollTarget::End, false)])?;
+        settle(&mut window);
+        assert_eq!(window.widths(29, 2), [50.0, 250.0], "{kept:?}");
+        // It held for that layout, not for good: a resize shares again.
+        assert_eq!(window.widths(28, 2), [150.0, 150.0], "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_command_to_a_pane_of_a_window_that_shows_no_split_holds_once_one_shows() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes = [plain(150.0), plain(150.0)];
+        let split = row_split(301.0, 40.0);
+        let mut ops = kept.rows(kept.config(40.0), 301.0, 3, &split, &panes);
+        ops.push(hide(LIST, true));
+        let mut window = Window::new(&mut app, ops)?;
+        window.commit(vec![request(pane_in(1, 0), Some(50.0), None)?])?;
+        window.commit(vec![hide(LIST, false)])?;
+        assert_eq!(window.widths(1, 2), [50.0, 250.0], "{kept:?}");
+        assert_eq!(window.widths(0, 2), [150.0, 150.0], "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_that_leaves_its_row_is_laid_out_with_the_window() -> TestResult {
+    const HOLDER: u64 = 65_900;
+    for kept in kinds().into_iter().filter(|kept| !kept.windowed) {
+        let mut app = TestAppContext::single();
+        let mut declared = row_split(301.0, 40.0);
+        declared.style.width = Some(Length::Percent(number(100.0)));
+        let panes = [ranked(100.0, 100, 120.0), ranked(100.0, 300, OPEN)];
+        let mut ops = vec![view(HOLDER, styled(sized(201.0, 40.0))), append(0, HOLDER)];
+        ops.extend(kept.rows(kept.config(40.0), 301.0, 2, &declared, &panes));
+        let mut window = Window::new(&mut app, ops)?;
+        assert_eq!(window.widths(0, 2), [120.0, 180.0], "{kept:?}");
+        // The first pane gives way before the second, as it does in any split.
+        let row = split_in(0) + if kept.inside { 99 } else { 0 };
+        window.commit(vec![remove(LIST, row), append(HOLDER, row)])?;
+        assert_eq!(window.widths(0, 2), [20.0, 180.0], "{kept:?}");
+        // And back, between other sizes again.
+        window.commit(vec![remove(HOLDER, row), append(LIST, row)])?;
+        assert_eq!(window.widths(0, 2), [120.0, 180.0], "{kept:?}");
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_split_follows_its_list_as_that_is_resized() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let mut declared = row_split(301.0, 40.0);
+        declared.style.width = Some(Length::Percent(number(100.0)));
+        let panes = [ranked(100.0, 300, OPEN), ranked(200.0, 100, OPEN)];
+        let ops = kept.rows(kept.config(40.0), 301.0, 5, &declared, &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        for (width, expected) in [(401.0, [100.0, 300.0]), (201.0, [100.0, 100.0])] {
+            window.commit(vec![resize_list(width)])?;
+            for index in 0..5 {
+                assert_eq!(window.widths(index, 2), expected, "{kept:?}, row {index}");
+            }
+            assert_eq!(window.step(0), 0, "{kept:?}");
+        }
+        assert_eq!(window.snapshots().len(), 10, "{kept:?}");
+    }
+    Ok(())
+}
+
+/// The pane text of the tests where a pane's width decides its row's height.
+const WORDS: &str = "one two three four five six seven eight nine ten eleven twelve";
+
+#[test]
+fn a_divider_drags_in_a_row_and_a_measured_row_follows() -> TestResult {
+    const TEXT: u64 = 70_000;
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let mut declared = row_split(301.0, 100.0);
+        if kept.measured {
+            declared.style.height = None;
+        }
+        let panes = [plain(200.0), plain(100.0)];
+        let mut ops = kept.rows(kept.config(100.0), 301.0, 2, &declared, &panes);
+        ops.extend([
+            text(TEXT, Props::default()),
+            raw(TEXT + 1, WORDS),
+            append(TEXT, TEXT + 1),
+            append(pane_in(0, 0), TEXT),
+            view(TEXT + 2, styled(sized(10.0, 30.0))),
+            append(pane_in(1, 0), TEXT + 2),
+        ]);
+        let mut window = Window::new(&mut app, ops)?;
+        let height =
+            |window: &mut Window| window.painted(split_in(0)).expect("painted").size.height;
+        let wide = height(&mut window);
+        window.press((200.5, 10.0));
+        assert_eq!(window.phase_of(split_in(0)), Some("active"), "{kept:?}");
+        window.drag((80.5, 10.0));
+        let narrow = height(&mut window);
+        for frame in 0..3 {
+            let context = format!("{kept:?}, {frame} frames later");
+            assert_eq!(window.widths(0, 2), [80.0, 220.0], "{context}");
+            assert_eq!(window.pane(pane_in(0, 0)), Some((80.0, false)), "{context}");
+            assert_eq!(height(&mut window), narrow, "{context}");
+            let below = window.painted(split_in(1)).expect("painted");
+            assert_eq!(below.top(), narrow, "{context}");
+            if kept.measured {
+                assert!(narrow > wide, "{context}: {narrow} after {wide}");
+            }
+            window.draw();
+        }
+        assert_eq!(window.widths(1, 2), [200.0, 100.0], "{kept:?}");
+        window.release((80.5, 10.0));
+        let last = window.snapshots().pop().expect("a snapshot");
+        assert_eq!((last.split, last.active), (split_in(0), false), "{kept:?}");
+        window.draw();
+        assert_eq!(window.widths(0, 2), [80.0, 220.0], "{kept:?}");
+        // Back again: the row gives the height back.
+        window.press((80.5, 10.0));
+        window.drag((200.5, 10.0));
+        window.release((200.5, 10.0));
+        assert_eq!(height(&mut window), wide, "{kept:?}");
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_measured_row_is_as_long_as_the_panes_of_its_column_split() -> TestResult {
+    for kept in kinds().into_iter().filter(|kept| kept.measured) {
+        let mut app = TestAppContext::single();
+        let mut declared = split(Direction::Column, 301.0, 1.0);
+        declared.style.height = None;
+        let panes = [plain(30.0), plain(20.0)];
+        let ops = kept.rows(kept.config(51.0), 301.0, 3, &declared, &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        let tops = |window: &mut Window| {
+            [0, 1, 2].map(|index| window.painted(split_in(index)).map(|bounds| bounds.top()))
+        };
+        assert_eq!(
+            tops(&mut window),
+            [0.0, 51.0, 102.0].map(|top| Some(px(top)))
+        );
+        window.commit(vec![request(pane_in(0, 0), Some(60.0), None)?])?;
+        assert_eq!(
+            tops(&mut window),
+            [0.0, 81.0, 132.0].map(|top| Some(px(top)))
+        );
+        window.commit(vec![request(pane_in(0, 1), None, Some(true))?])?;
+        assert_eq!(
+            tops(&mut window),
+            [0.0, 60.0, 111.0].map(|top| Some(px(top)))
+        );
+        window.commit(vec![request(pane_in(0, 1), None, Some(false))?])?;
+        assert_eq!(
+            tops(&mut window),
+            [0.0, 81.0, 132.0].map(|top| Some(px(top)))
+        );
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_row_moves_on_to_the_next_panes_in_the_same_frame() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes = [ranked(100.0, 100, 120.0), ranked(100.0, 300, OPEN)];
+        let ops = kept.rows(kept.config(40.0), 301.0, 5, &row_split(301.0, 40.0), &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        for index in 0..5 {
+            assert_eq!(window.widths(index, 2), [120.0, 180.0], "{kept:?}");
+        }
+        assert_eq!(window.counters().split_computes, 5, "{kept:?}");
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_row_with_more_tiers_than_a_frame_resolves_goes_on_in_the_next() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes: Vec<Props> = (1..=8)
+            .map(|priority| ranked(100.0, priority, 110.0))
+            .collect();
+        let ops = kept.rows(kept.config(40.0), 887.0, 2, &row_split(887.0, 40.0), &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        // Seven tiers give up in each of the two rows. A frame computes a row three times
+        // more than it would without its split, and the second goes on from the fourth tier.
+        assert_eq!(window.counters().split_computes, 6, "{kept:?}");
+        assert_eq!(window.step(0), 1, "{kept:?}");
+        assert_eq!(window.counters().split_computes, 12, "{kept:?}");
+        assert_eq!(window.step(0), 0, "{kept:?}");
+        for index in 0..2 {
+            assert_eq!(window.widths(index, 8), [110.0; 8], "{kept:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_frame_laid_out_again_keeps_a_row_that_goes_on_in_the_next() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let panes: Vec<Props> = (1..=8)
+            .map(|priority| ranked(100.0, priority, 110.0))
+            .collect();
+        let ops = kept.rows(kept.config(40.0), 887.0, 2, &row_split(887.0, 40.0), &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        // As hover does that changes layout when the frame is painted.
+        window.update(|renderer, _| renderer.queue_measurement_retry());
+        assert_eq!(window.counters().split_computes, 6, "{kept:?}");
+        for index in 0..2 {
+            assert!(window.painted(split_in(index)).is_some(), "{kept:?}");
+        }
+        settle(&mut window);
+        for index in 0..2 {
+            assert_eq!(window.widths(index, 8), [110.0; 8], "{kept:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_resize_starts_a_row_over_that_was_to_go_on() -> TestResult {
+    for kept in kinds() {
+        let mut app = TestAppContext::single();
+        let mut declared = row_split(887.0, 40.0);
+        declared.style.width = Some(Length::Percent(number(100.0)));
+        let panes: Vec<Props> = (1..=8)
+            .map(|priority| ranked(100.0, priority, 110.0))
+            .collect();
+        let ops = kept.rows(kept.config(40.0), 887.0, 2, &declared, &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        window.commit(vec![resize_list(447.0)])?;
+        settle(&mut window);
+        // The panes with the lowest priority give way, though the first frame had made
+        // them as large as they may be.
+        let expected = [0.0, 0.0, 0.0, 40.0, 100.0, 100.0, 100.0, 100.0];
+        for index in 0..2 {
+            assert_eq!(window.widths(index, 8), expected, "{kept:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn measured_rows_share_the_frame_s_row_work_with_their_splits() -> TestResult {
+    for kept in kinds().into_iter().filter(|kept| kept.measured) {
+        let mut app = TestAppContext::single();
+        // Two tiers give up, so a row takes three of the frame's 32 computations.
+        let panes = [
+            ranked(50.0, 100, 60.0),
+            ranked(50.0, 200, 60.0),
+            ranked(50.0, 300, OPEN),
+        ];
+        let mut config = kept.config(10.0);
+        config.extent = ListExtent::Estimated(EstimatedItemExtent::new(10.0)?);
+        let ops = kept.rows(config, 302.0, 20, &row_split(302.0, 10.0), &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        let mut before = 0;
+        for _ in 0..3 {
+            let spent = window.counters().split_computes;
+            let rows = window.read(|surface| surface.renderer.row_work().rows.len());
+            let rows = u64::try_from(rows)?;
+            assert!(rows + spent - before <= 32, "{kept:?}: {rows} rows");
+            before = spent;
+            window.step(0);
+        }
+        for index in 0..20 {
+            assert_eq!(window.widths(index, 3), [60.0, 60.0, 180.0], "{kept:?}");
+        }
+        assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_list_that_keeps_its_end_opens_there_with_a_split_in_its_last_row() -> TestResult {
+    for kept in kinds() {
+        for estimate in [4.0, 400.0] {
+            let context = format!("{kept:?}, {estimate}");
+            let mut app = TestAppContext::single();
+            let mut declared = split(Direction::Column, 301.0, 1.0);
+            declared.style.height = None;
+            let panes = [plain(30.0), ranked(20.0, 100, OPEN)];
+            let mut config = kept.config(51.0);
+            config.stick_to_end = true;
+            if kept.measured {
+                config.extent = ListExtent::Estimated(EstimatedItemExtent::new(estimate)?);
+            }
+            let ops = kept.rows(config, 301.0, 12, &declared, &panes);
+            let mut window = Window::new(&mut app, ops)?;
+            let last = [0, 1].map(|pane| window.painted(pane_in(11, pane)));
+            let expected = [rect(0.0, 149.0, 301.0, 30.0), rect(0.0, 180.0, 301.0, 20.0)];
+            assert_eq!(last, expected.map(Some), "{context}");
+            assert_eq!(window.step(0), 0, "{context}");
+            if !kept.measured {
+                continue;
+            }
+            // The row grows with its pane, upwards, in the same frame.
+            window.commit(vec![request(pane_in(11, 0), Some(60.0), None)?])?;
+            let last = [0, 1].map(|pane| window.painted(pane_in(11, pane)));
+            let expected = [rect(0.0, 119.0, 301.0, 60.0), rect(0.0, 180.0, 301.0, 20.0)];
+            assert_eq!(last, expected.map(Some), "{context}");
         }
     }
     Ok(())

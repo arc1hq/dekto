@@ -56,18 +56,23 @@ Panes without a stored size share remaining space equally. Otherwise the lowest
 holding priority absorbs a resize in proportion to stored sizes. Commands, revealed
 panes and dragged panes form the top tier (1000), keeping their size while siblings
 absorb the change. A tier that hits its limits is frozen at Taffy's result and the next
-is promoted. All splits, nested ones included, share `MAX_SPLIT_PASSES` (3) extra root
-computes per frame; remaining tiers continue next frame. Pinning every pane makes one
+is promoted. All splits outside list rows, nested ones included, share `MAX_SPLIT_PASSES`
+(3) extra root computes per frame; remaining tiers continue next frame. Pinning every pane makes one
 tier that Taffy scales together, so a reset requests all panes but one.
 
 Readback never changes the tree revision or rewrites Taffy bases in a steady frame, so
 equal inputs keep the cached result; input changes rebase before layout, so nested
 splits resize together.
 
-**A split in a list row** is not laid out as one yet. A split that is the row itself loses
-its direction and its divider thickness, because `layout_row` rebuilds the row's style
-without them. The panes of a split anywhere in a row are resolved against the row as the
-previous frame laid it out, and no frame is asked for, so they can keep unresolved sizes.
+**A split in a list row**, or one that is the row, is resolved by its row's own layout
+(`retained/split/rows.rs`), because lists lay their rows out after the rest of the window.
+Its panes have their sizes in the frame that draws the row, and a measured row is as long
+as its split came out. The limits are the row's: laying a row out computes it at most three
+times more for its splits, and in a measured list each of those computes takes one of the
+frame's 32 row computations. A split that needs more shows the sizes it has reached and goes
+on in the next frame, which is asked for. A pane command for a row that the list has not
+mounted holds when the row is. Sizes are stored once every list is laid out, so a table in a
+row moves its cells one frame after its header.
 
 ## Dividers
 

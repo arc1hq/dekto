@@ -755,6 +755,7 @@ impl Renderer {
         if !self.splits.containers.is_empty()
             || !self.splits.split_layouts.is_empty()
             || self.splits.released
+            || !changes.split_requests.is_empty()
         {
             self.commit_splits(tree, changes, &mut pending);
         }
@@ -1517,6 +1518,9 @@ impl Renderer {
             // Every window is ready, so nothing can move the revealed row any more.
             self.focus.revealed = None;
             self.release_settled_list_scrolls();
+        }
+        if !self.splits.containers.is_empty() {
+            self.settle_splits_in_rows(tree, bounds, scale, window);
         }
     }
 

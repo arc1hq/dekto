@@ -718,3 +718,41 @@ fn hidden_header_panes_shift_the_columns_and_unhiding_restores_them() -> TestRes
     window.aligned_three()?;
     Ok(())
 }
+
+#[test]
+fn a_table_in_a_list_row_takes_its_header_s_columns_one_frame_later() -> TestResult {
+    const OUTER: u64 = EXTRA;
+    let wide = |width: f64| Style {
+        width: Some(points(width)),
+        height: Some(points(300.0)),
+        ..Style::default()
+    };
+    let mut outer = list()?;
+    let Some(config) = outer.list.as_mut() else {
+        unreachable!("a list");
+    };
+    config.extent = ListExtent::Fixed(ItemExtent::new(300.0)?);
+    outer.style = wide(601.0).into();
+    let mut app = TestAppContext::single();
+    let shape = Shape {
+        width: None,
+        ..Shape::three(5)
+    };
+    let mut ops = shape.ops()?;
+    ops.extend([view(OUTER, outer), append(0, OUTER)]);
+    ops.extend([remove(0, TABLE), append(OUTER, TABLE)]);
+    let mut window = Window::new(&mut app, ops)?;
+    for width in [601.0, 701.0, 501.0] {
+        window.commit(vec![Op::Patch {
+            id: id(OUTER),
+            props: PropsPatch {
+                style: Patch::Set(wide(width).into()),
+                ..PropsPatch::default()
+            },
+        }])?;
+        window.step(0);
+        window.aligned_three()?;
+        assert_eq!(window.step(0), 0);
+    }
+    Ok(())
+}

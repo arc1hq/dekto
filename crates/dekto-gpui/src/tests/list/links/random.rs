@@ -384,23 +384,15 @@ fn brief(ops: &[Op]) -> String {
     words.collect::<Vec<_>>().join(", ")
 }
 
-/// Whether the box of `node` depends on more than the tree, as a split sizes it that is:
-/// - in a row of a list, as a table's header may be: layout sizes panes before lists lay out
-///   their rows, so a pane's box depends on the frames drawn since the row was realized;
-/// - holding a leaf: a pane keeps the size its last split gave it, and a command resets it
-///   only for a View.
+/// Whether the box of `node` depends on more than the tree: it is in a split that holds a
+/// leaf. A pane keeps the size its last split gave it, and a command resets it only for a
+/// View.
 fn sized_by_history(node: NodeRef<'_>) -> bool {
-    let above: Vec<_> = std::iter::successors(node.parent(), |node| node.parent())
-        .filter_map(|node| Some((node, crate::retained::props(node)?)))
-        .collect();
-    above.iter().enumerate().any(|(index, &(node, props))| {
-        let in_row = above[index + 1..]
-            .iter()
-            .any(|(_, props)| props.list.is_some());
-        let holds_leaf = node.children().any(|pane| {
-            crate::retained::props(pane).is_none_or(|props| props.split_pane.is_none())
-        });
-        (props.split.is_some() && (in_row || holds_leaf)) || (props.table.is_some() && in_row)
+    std::iter::successors(node.parent(), |node| node.parent()).any(|node| {
+        crate::retained::props(node).is_some_and(|props| props.split.is_some())
+            && node.children().any(|pane| {
+                crate::retained::props(pane).is_none_or(|props| props.split_pane.is_none())
+            })
     })
 }
 

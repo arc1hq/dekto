@@ -198,7 +198,11 @@ impl Window {
     }
 
     fn phase(&mut self) -> Option<&'static str> {
-        self.read(|surface| surface.renderer.split_phase(id(SPLIT)))
+        self.phase_of(SPLIT)
+    }
+
+    fn phase_of(&mut self, split: u64) -> Option<&'static str> {
+        self.read(|surface| surface.renderer.split_phase(id(split)))
     }
 
     /// Every `split_change` delivered since the last call; other events are dropped.

@@ -294,7 +294,13 @@ impl Renderer {
                 local.width
             };
             constrain_intrinsic_cross(&mut row_style, cross, horizontal);
-            return Some(self.measure_row(row, row_style, cross, horizontal, window));
+            self.layout.set_style(self.nodes.get(row).layout, row_style);
+            return Some(self.compute_row(
+                tree,
+                row,
+                Island::Intrinsic { cross, horizontal },
+                window,
+            ));
         }
         let layout::Placement { width, height, .. } = local;
         row_style.size = taffy::Size {
@@ -311,12 +317,13 @@ impl Renderer {
         // Taffy's cached layout even at large logical prefixes.
         row_style.position = taffy::Position::Relative;
         row_style.inset = taffy::Rect::auto();
-        self.place_row(row, row_style, local, geometry.estimated, window);
+        self.place_row(tree, row, row_style, local, geometry.estimated, window);
         None
     }
 
     fn place_row(
         &mut self,
+        tree: &Tree,
         row: Slot,
         row_style: taffy::Style,
         local: layout::Placement,
@@ -324,7 +331,6 @@ impl Renderer {
         window: &Window,
     ) {
         let node = self.nodes.get(row).layout;
-        let scale = window.scale_factor();
         // An accepted intrinsic compute already produced the descendants' geometry.
         // Preserve it instead of doing a second definite-size layout in this pass.
         if estimated && !self.layout.dirty(node) && {
@@ -339,44 +345,30 @@ impl Renderer {
         // The row's style fixes its available size, so a clean root's cached layout is
         // already the result: a new style, child list or text measure dirties it.
         if self.layout.dirty(node) {
-            self.counters.layout_writes += 1;
-            self.layout.compute_island(
-                node,
-                local.width,
-                local.height,
-                |TextLeaf(owner), known, available| {
-                    self.nodes.get_mut(owner).measure(
-                        known,
-                        available,
-                        scale,
-                        window.text_system(),
-                        &mut self.counters,
-                    )
-                },
-            );
-            self.row_laid_out(row);
+            let island = Island::Definite {
+                width: local.width,
+                height: local.height,
+                measured: estimated,
+            };
+            self.compute_row(tree, row, island, window);
         }
         self.layout.force_row_bounds(node, local);
     }
 
-    fn measure_row(
-        &mut self,
-        row: Slot,
-        row_style: taffy::Style,
-        cross: f32,
-        horizontal: bool,
-        window: &Window,
-    ) -> f64 {
+    /// Computes the island of `row`, whose style is set, and returns its intrinsic extent in
+    /// points, or zero for a definite one. A row with splits is computed again for each tier
+    /// its splits go on to, as `split::rows` describes.
+    fn compute_row(&mut self, tree: &Tree, row: Slot, island: Island, window: &Window) -> f64 {
         let node = self.nodes.get(row).layout;
-        self.layout.set_style(node, row_style);
-        self.counters.layout_writes += 1;
         let scale = window.scale_factor();
-        let extent = self.layout.compute_intrinsic_island(
-            node,
-            cross,
-            horizontal,
-            scale,
-            |TextLeaf(owner), known, available| {
+        let splits = self.start_row_layout(tree, row);
+        if !splits.is_empty() {
+            self.size_splits_in_row(tree, &splits, scale);
+        }
+        let mut passes = 0;
+        loop {
+            self.counters.layout_writes += 1;
+            let measure = |TextLeaf(owner), known, available| {
                 self.nodes.get_mut(owner).measure(
                     known,
                     available,
@@ -384,27 +376,67 @@ impl Renderer {
                     window.text_system(),
                     &mut self.counters,
                 )
-            },
-        );
-        self.row_laid_out(row);
-        extent
+            };
+            let (extent, measured) = match island {
+                Island::Definite {
+                    width,
+                    height,
+                    measured,
+                } => {
+                    self.layout.compute_island(node, width, height, measure);
+                    (0.0, measured)
+                }
+                Island::Intrinsic { cross, horizontal } => {
+                    let extent = self
+                        .layout
+                        .compute_intrinsic_island(node, cross, horizontal, scale, measure);
+                    (extent, true)
+                }
+            };
+            if splits.is_empty()
+                || !self.promote_splits_in_row(tree, &splits, passes, measured, scale)
+            {
+                return extent;
+            }
+            passes += 1;
+        }
     }
 
-    /// Records that the island of `row` was laid out, and drops the paint-order caches of
+    /// Records that the island of `row` is laid out, and drops the paint-order caches of
     /// the row and its realized descendants. They are keyed by the outer layout generation,
     /// which an island recompute leaves alone. Nested lists are islands of their own and
-    /// invalidate their rows themselves.
-    fn row_laid_out(&mut self, row: Slot) {
+    /// invalidate their rows themselves. Returns the shown splits the walk passes.
+    fn start_row_layout(&mut self, tree: &Tree, row: Slot) -> Vec<Slot> {
         self.layout.row_laid_out();
+        let may_split = self.rows_may_split();
+        let mut splits = Vec::new();
         let mut stack = vec![row];
         while let Some(slot) = stack.pop() {
             let state = self.nodes.get_mut(slot);
             state.order = None;
+            let id = state.id;
+            if may_split && self.splits.containers.contains(&slot) && self.shown(tree, id) {
+                splits.push(slot);
+            }
             if !self.is_list(slot) {
                 stack.extend_from_slice(&self.nodes.get(slot).children);
             }
         }
+        splits
     }
+}
+
+/// How the island of a row is computed, in device pixels.
+#[derive(Clone, Copy)]
+enum Island {
+    /// At the size its list gives it. `measured` says whether that is a measured list.
+    Definite {
+        width: f32,
+        height: f32,
+        measured: bool,
+    },
+    /// At the cross size of its list, as long as its content.
+    Intrinsic { cross: f32, horizontal: bool },
 }
 
 #[derive(Clone, Copy)]

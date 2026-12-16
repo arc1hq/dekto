@@ -70,7 +70,8 @@ impl RowWorkBudget {
         if self.sticky_phase { 4 } else { 3 }
     }
 
-    pub(super) fn take(&mut self) -> bool {
+    /// Takes one of the frame's row computations, if one is left.
+    pub(in crate::retained) fn take(&mut self) -> bool {
         if self.remaining == 0 {
             return false;
         }
