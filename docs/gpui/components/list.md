@@ -26,8 +26,9 @@ candidate-order cache key includes the phase policy and the held destination.
 
 The cursors that gather candidates seek by offset, and so step over a shown row that was
 measured at 0 points. `RowIndex` files those rows apart (`EmptyRows`) and notes which are
-owed a measurement: their content or style has changed, or the list has another width.
-Those in the layout window are candidates after all rows with an extent, at most 32 per list (`owed_empty_rows`). A list without such rows pays
+owed a measurement: their content or style has changed, a command has resized a pane in
+them, or the list has another width. Those in the layout window are candidates after all
+rows with an extent, at most 32 per list (`owed_empty_rows`). A list without such rows pays
 one test. A windowed list that measures its rows also asks JS to keep the empty rows mounted
 that come right before a range: an unmounted one could not get an extent.
 

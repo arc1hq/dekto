@@ -15,9 +15,9 @@ const SEEDS: std::ops::Range<u64> = 0..40;
 /// above what leaves for one (3135, 3165) and an offset judged by an estimate (2286).
 const FOUND: [u64; 6] = [193, 668, 1827, 2286, 3135, 3165];
 /// The seeds of `Wide` that found more: measured rows of no extent that get one (159, 427,
-/// 497), a View in a measured row that becomes a list (228) and a list that goes to its
-/// start while its measured row shrinks (6602).
-const FOUND_WIDE: [u64; 5] = [159, 228, 427, 497, 6602];
+/// 497), also by a command to a pane (1885), a View in a measured row that becomes a list
+/// (228) and a list that goes to its start while its measured row shrinks (6602).
+const FOUND_WIDE: [u64; 6] = [159, 228, 427, 497, 1885, 6602];
 const STEPS: u32 = 80;
 
 /// The changes a run draws from. Those of `Wide` came later, and would give every seed

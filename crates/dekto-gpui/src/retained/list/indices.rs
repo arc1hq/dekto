@@ -107,10 +107,14 @@ impl Renderer {
         self.list_indices.insert(node.id(), index);
     }
 
-    /// Follows only changed ancestry, including nodes without realized slots.
+    /// Follows only changed ancestry, including nodes without realized slots. `resized` are the
+    /// panes that a command gave a size: a split follows that by itself only while it has
+    /// derived state, which a row out of the window or of no extent does not give it.
     pub(in crate::retained) fn invalidate_measurements(
         &mut self,
+        tree: &Tree,
         changes: &[(&dekto_core::NodeChange, NodeRef<'_>)],
+        resized: &[NodeId],
     ) {
         if self.lists.estimated.is_empty() {
             return;
@@ -140,6 +144,9 @@ impl Renderer {
             {
                 self.invalidate_row_ancestry(node, &mut visited);
             }
+        }
+        for pane in resized.iter().filter_map(|&id| tree.get(id)) {
+            self.invalidate_row_ancestry(pane, &mut visited);
         }
     }
 

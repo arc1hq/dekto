@@ -3,7 +3,7 @@ use super::super::commit_requests::{list, scroll};
 use super::*;
 use dekto_core::{
     EstimatedItemExtent, ItemExtent, ListConfig, ListExtent, ListRowsRequest, ListRun, ListSplice,
-    Overscan, ScrollTarget, SplitPriority,
+    Overscan, ScrollOffset, ScrollTarget, SplitPriority,
 };
 
 const LIST: u64 = 66_000;
@@ -463,6 +463,47 @@ fn a_measured_row_is_as_long_as_the_panes_of_its_column_split() -> TestResult {
             [0.0, 81.0, 132.0].map(|top| Some(px(top)))
         );
         assert_eq!(window.step(0), 0, "{kept:?}");
+    }
+    Ok(())
+}
+
+/// A measured row is as long as its panes say, whether or not it is there when a command
+/// changes that: a row that takes no room is no more there than one that is scrolled away.
+#[test]
+fn a_command_reaches_the_pane_of_a_measured_row_that_is_not_there() -> TestResult {
+    for kept in kinds().into_iter().filter(|kept| kept.measured) {
+        let mut app = TestAppContext::single();
+        let mut declared = split(Direction::Column, 301.0, 1.0);
+        declared.style.height = None;
+        // A single pane has no divider.
+        let ops = kept.rows(kept.config(51.0), 301.0, 3, &declared, &[plain(0.0)]);
+        let mut window = Window::new(&mut app, ops)?;
+        settle(&mut window);
+        assert_eq!(
+            window.painted(split_in(1)),
+            None,
+            "{kept:?}: it has no room"
+        );
+        window.commit(vec![request(pane_in(1, 0), Some(40.0), None)?])?;
+        settle(&mut window);
+        let shown = window.painted(split_in(1));
+        let shown = shown.map(|bounds| (bounds.top(), bounds.size.height));
+        assert_eq!(shown, Some((px(0.0), px(40.0))), "{kept:?}: it got room");
+
+        let mut app = TestAppContext::single();
+        let panes = [plain(30.0), plain(20.0)];
+        let ops = kept.rows(kept.config(51.0), 301.0, 12, &declared, &panes);
+        let mut window = Window::new(&mut app, ops)?;
+        window.commit(vec![scroll(LIST, ScrollTarget::End, false)])?;
+        settle(&mut window);
+        assert_eq!(window.painted(split_in(0)), None, "{kept:?}: it is away");
+        window.commit(vec![request(pane_in(0, 0), Some(60.0), None)?])?;
+        let start = ScrollTarget::Offset(ScrollOffset::new(0.0).expect("the start"));
+        window.commit(vec![scroll(LIST, start, false)])?;
+        settle(&mut window);
+        let tops = [0, 1, 2].map(|index| window.painted(split_in(index)).map(|at| at.top()));
+        let expected = [0.0, 81.0, 132.0].map(|top| Some(px(top)));
+        assert_eq!(tops, expected, "{kept:?}: it came back");
     }
     Ok(())
 }

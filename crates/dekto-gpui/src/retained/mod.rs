@@ -680,7 +680,7 @@ impl Renderer {
         self.prepare_layers(tree, changes, &mut pending);
         self.track_resources(&live_changes, &changes.destroyed);
         self.prepare_lists(tree, changes, &live_changes, &mut pending);
-        self.invalidate_measurements(&live_changes);
+        self.invalidate_measurements(tree, &live_changes, &changes.split_requests);
         // Created nodes and changed parents can gain or lose derived state. Allocate
         // first, so child lists re-read below find every child they name.
         self.derive(tree, &live_changes, &mut pending);
