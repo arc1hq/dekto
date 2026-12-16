@@ -62,6 +62,8 @@ pub(super) struct PostedRange {
     range: dekto_core::ListRange,
     offset: f64,
     lead: f64,
+    /// What the rows of the range took up when it was posted.
+    length: f64,
 }
 
 impl Windowed {
@@ -188,19 +190,19 @@ impl Windowed {
         if !need {
             return None;
         }
-        let lead_row = if self.direction < 0 { start } else { end };
-        let lead = if lead_row < self.rows.count() {
-            row_start(&self.rows, LogicalRow(lead_row), geometry)
-        } else {
-            geometry.length
-        };
+        let lead = self.edge(if self.direction < 0 { start } else { end }, geometry);
         if let Some(last) = self.last_posted {
             if last.range == range {
                 return None;
             }
+            // Rows that turn out shorter than estimated use the reservoir up too, without any
+            // travel. It is a viewport long at least on either side, so that no row of the
+            // viewport is missing before they have taken one away.
+            let shrunk = last.length - self.length(&last.range, geometry) >= viewport;
             // Measure reservoir translation, so switching its directional margins
             // cannot manufacture a viewport of travel on a one-point reversal.
-            if last.range.revision() == range.revision()
+            if !shrunk
+                && last.range.revision() == range.revision()
                 && last.range.focus() == range.focus()
                 && last.range.drag() == range.drag()
                 && ((offset - last.offset).abs() < viewport || (lead - last.lead).abs() < viewport)
@@ -212,8 +214,23 @@ impl Windowed {
             range,
             offset,
             lead,
+            length: self.length(&range, geometry),
         });
         Some(range)
+    }
+
+    /// What the rows of `range` take up now.
+    fn length(&self, range: &dekto_core::ListRange, geometry: ListGeometry) -> f64 {
+        self.edge(range.end(), geometry) - self.edge(range.start(), geometry)
+    }
+
+    /// Where logical `row` starts, or the list ends if it has no such row.
+    fn edge(&self, row: u32, geometry: ListGeometry) -> f64 {
+        if row < self.rows.count() {
+            row_start(&self.rows, LogicalRow(row), geometry)
+        } else {
+            geometry.length
+        }
     }
 }
 

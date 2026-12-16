@@ -213,7 +213,9 @@ estimate patch and splices.
 - Nothing waits on JS; range requests are coarse and leave the frame through `App::defer`
   ([workarounds §14](../workarounds.md#14-windowed-list-range-requests-leave-the-frame-through-appdefer)).
 - Per surface frame at most 32 intrinsic computations; per list at most 512 admissions.
-- Range requests use a coarse travel threshold, and a `dekto-js` test (`windowed_heap`)
+- Range requests use a coarse travel threshold. Rows of a measured list that turn out
+  shorter than estimated use up what is mounted without any travel, so a request is also due
+  once the rows of the last one have shrunk by a viewport. A `dekto-js` test (`windowed_heap`)
   bounds the JS heap while a 100,000-row list scrolls; see
   [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
 - The list math (`retained::list_anchor`, `list_binding`, `list_index`, `list_logical`,

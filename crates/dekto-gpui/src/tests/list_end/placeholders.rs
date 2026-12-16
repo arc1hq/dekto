@@ -242,3 +242,26 @@ fn another_way_to_read_the_rows_keeps_the_flag(app: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn rows_far_shorter_than_estimated_fill_the_viewport_wherever_it_is(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        for sticks in [false, true] {
+            for (height, expected) in [(5.0, 50), (20.0, 13)] {
+                let mut feed = Feed::closed(app, reading);
+                let more = (!sticks).then(|| to_offset(0.0));
+                feed.open(&[height; 400], sticks, more.into_iter().collect());
+                feed.settle();
+                let shown = (0..400).filter(|&row| {
+                    let painted = feed.painted(row);
+                    painted.is_some_and(|(top, bottom)| bottom > 0.0 && top < 250.0)
+                });
+                assert_eq!(
+                    shown.count(),
+                    expected,
+                    "{reading:?}, sticks {sticks}, {height}"
+                );
+            }
+        }
+    }
+}
