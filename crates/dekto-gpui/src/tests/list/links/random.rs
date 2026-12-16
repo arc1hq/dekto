@@ -10,7 +10,23 @@ const FIRST_NODE: u64 = 65_536;
 /// Each panic that a test of `changes` reduces from a window move, a scroller that becomes a
 /// list or a split that leaves one was reached by several of these.
 const SEEDS: std::ops::Range<u64> = 0..40;
+/// The seeds of the first ten thousand that found more: a scroller that becomes a windowed
+/// list below what arrives from another window (193, 668, 1827), a View that becomes a list
+/// above what leaves for one (3135, 3165) and an offset judged by an estimate (2286).
+const FOUND: [u64; 6] = [193, 668, 1827, 2286, 3135, 3165];
+/// The seed of `Wide` that found a View in a measured row become a list.
+const FOUND_WIDE: u64 = 228;
 const STEPS: u32 = 80;
+
+/// The changes a run draws from. Those of `Wide` came later, and would give every seed
+/// above another meaning.
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    Narrow,
+    /// Lists and scrollers of either axis, windowed lists whose first row is a header that
+    /// sticks, and children that come before others.
+    Wide,
+}
 
 /// What a node is in the batch under construction. Only a View holds nodes the test moves,
 /// apart from text in text: a table keeps the header and the rows it is created with.
@@ -35,6 +51,7 @@ enum Use {
 
 /// The tree a bundle has built, and the batch it is building on it.
 struct Scene {
+    reach: Reach,
     tree: Tree,
     next: u64,
     contents: BTreeMap<u64, Content>,
@@ -49,8 +66,9 @@ struct Scene {
 }
 
 impl Scene {
-    fn new() -> Self {
+    fn new(reach: Reach) -> Self {
         let mut scene = Self {
+            reach,
             tree: rooted_tree(),
             next: FIRST_NODE,
             contents: BTreeMap::new(),
@@ -77,6 +95,9 @@ impl Scene {
         let props = styled(Style {
             width: Some(Length::Percent(number(80.0))),
             height: Some(points(45.0)),
+            // A percentage is nothing in a row measured along its width, and a list does not
+            // look again at a measured row of no extent.
+            min_width: (self.reach == Reach::Wide).then_some(points(20.0)),
             shrink: Some(number(0.0)),
             ..Style::default()
         });
@@ -103,9 +124,18 @@ impl Scene {
     }
 
     fn attach(&mut self, parent: u64, node: u64) {
+        let mut siblings = self.parents.iter().filter(|&(_, &other)| other == parent);
+        let before = siblings.next().map(|(&sibling, _)| id(sibling));
+        self.ops.push(match before {
+            Some(before) if self.reach == Reach::Wide && node.is_multiple_of(2) => Op::Insert {
+                parent: id(parent),
+                child: id(node),
+                before,
+            },
+            _ => append(parent, node),
+        });
         self.parents.insert(node, parent);
         self.parted.insert(parent);
-        self.ops.push(append(parent, node));
     }
 
     fn detach(&mut self, node: u64) {
@@ -184,13 +214,25 @@ impl Scene {
         let mut config = windowed(measured);
         config.windowed = used == Use::Windowed;
         config.stick_to_end = sticks;
+        let mut axes = Scroll::Vertical;
+        if self.reach == Reach::Wide {
+            if random.below(3) == 0 {
+                config.axis = ListAxis::Horizontal;
+                axes = Scroll::Horizontal;
+            }
+            if config.windowed && random.below(2) == 0 {
+                let header = ListRowMetadata::new(0, ListRowKind::Header, true);
+                config.row_metadata =
+                    ListMetadata::new(&[header.expect("a header")]).expect("one entry");
+            }
+        }
         self.ops.push(keep(
             node,
             match used {
                 Use::Plain => Kept::Plain,
                 Use::List | Use::Windowed => Kept::List(config),
                 Use::Split => Kept::Split,
-                Use::Scroller => Kept::Scroller(Scroll::Vertical),
+                Use::Scroller => Kept::Scroller(axes),
             },
         ));
     }
@@ -423,9 +465,9 @@ fn drawn(main: &mut TestWindow, tree: &Tree) -> [Drawn; 2] {
 }
 
 /// One seed's run. A failure names the seed, the step and the batch it happened in.
-fn run(seed: u64) {
+fn run(seed: u64, reach: Reach) {
     let mut random = Random(0x6c73_7431 + seed);
-    let mut scene = Scene::new();
+    let mut scene = Scene::new(reach);
     let first = scene.batch(&mut random);
     let mut main = TestWindow::committed(first).expect("accepted");
     for step in 0..STEPS {
@@ -468,7 +510,10 @@ fn run(seed: u64) {
 
 #[test]
 fn random_commits_leave_what_a_fresh_mount_builds() {
-    for seed in SEEDS {
-        run(seed);
+    for seed in SEEDS.chain(FOUND) {
+        run(seed, Reach::Narrow);
+    }
+    for seed in SEEDS.chain([FOUND_WIDE]) {
+        run(seed, Reach::Wide);
     }
 }

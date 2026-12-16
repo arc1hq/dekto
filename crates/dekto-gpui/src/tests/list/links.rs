@@ -5,9 +5,10 @@ use super::super::commit_requests::{list, scroll};
 use super::super::random::Random;
 use super::*;
 use dekto_core::{
-    EstimatedItemExtent, ListExtent, ListRowsRequest, ListRun, ListSplice, NonNegative, Scroll,
-    ScrollOffset, ScrollTarget, Split, SplitPane, SplitPaneRequest, StepperProps, Table, TableCell,
-    TextInputProps, ViewDeclarations, ViewPatch, WindowExtent, WindowSpec,
+    EstimatedItemExtent, ListAxis, ListExtent, ListMetadata, ListRowKind, ListRowMetadata,
+    ListRowsRequest, ListRun, ListSplice, NonNegative, Scroll, ScrollOffset, ScrollTarget, Split,
+    SplitPane, SplitPaneRequest, StepperProps, Table, TableCell, TextInputProps, ViewDeclarations,
+    ViewPatch, WindowExtent, WindowSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
