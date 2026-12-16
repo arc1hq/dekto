@@ -63,8 +63,6 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": "accent",
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
@@ -72,6 +70,9 @@
               },
               "focus_style": {
                 "border_color": "accent"
+              },
+              "inactive_style": {
+                "background": [0, 0, 0, 33, 255, 255, 255, 33]
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -93,6 +94,9 @@
               "style": {
                 "color": [255, 255, 255, 255],
                 "margin": [0, 4, 0, 4]
+              },
+              "inactive_style": {
+                "color": [34, 34, 34, 255, 255, 255, 255, 216]
               },
               "accessibility": {
                 "hidden": true
@@ -176,8 +180,6 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
@@ -289,8 +291,6 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
@@ -535,7 +535,8 @@
                 "color": [34, 34, 34, 255, 255, 255, 255, 216],
                 "margin": [0, 4, 0, 4]
               }
-            }
+            },
+            "inactive_style": "reset"
           }
         },
         {
@@ -554,14 +555,13 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
                 "border_radius": 5
               }
             },
+            "inactive_style": "reset",
             "accessibility": {
               "set": {
                 "role": "tab",
@@ -581,6 +581,11 @@
               "set": {
                 "color": [255, 255, 255, 255],
                 "margin": [0, 4, 0, 4]
+              }
+            },
+            "inactive_style": {
+              "set": {
+                "color": [34, 34, 34, 255, 255, 255, 255, 216]
               }
             }
           }
@@ -630,12 +635,15 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": "accent",
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
                 "border_radius": 5
+              }
+            },
+            "inactive_style": {
+              "set": {
+                "background": [0, 0, 0, 33, 255, 255, 255, 33]
               }
             },
             "accessibility": {
@@ -680,6 +688,11 @@
                 "color": [255, 255, 255, 255],
                 "margin": [0, 4, 0, 4]
               }
+            },
+            "inactive_style": {
+              "set": {
+                "color": [34, 34, 34, 255, 255, 255, 255, 216]
+              }
             }
           }
         },
@@ -699,12 +712,15 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": "accent",
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
                 "border_radius": 5
+              }
+            },
+            "inactive_style": {
+              "set": {
+                "background": [0, 0, 0, 33, 255, 255, 255, 33]
               }
             },
             "accessibility": {
@@ -727,7 +743,8 @@
                 "color": [34, 34, 34, 255, 255, 255, 255, 216],
                 "margin": [0, 4, 0, 4]
               }
-            }
+            },
+            "inactive_style": "reset"
           }
         },
         {
@@ -775,14 +792,13 @@
                 "justify": "center",
                 "border_color": [0, 0, 0, 0],
                 "cursor": "pointer",
-                "transition_duration": 150,
-                "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
                 "padding": [1.5, 4, 1.5, 4],
                 "border_width": 2,
                 "border_radius": 5
               }
             },
+            "inactive_style": "reset",
             "accessibility": {
               "set": {
                 "role": "tab",

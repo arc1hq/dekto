@@ -345,7 +345,7 @@ for (const props of [
     expect(runtime.batches).toHaveLength(0);
   });
 
-test("segment styling sizes segments from their labels, with native transitions and a stable focus border", () => {
+test("segment styling sizes segments from their labels, with a stable focus border", () => {
   const runtime = realm();
   runtime.segments({
     values: ["A", "B"],
@@ -362,7 +362,6 @@ test("segment styling sizes segments from their labels, with native transitions 
         grow: 1,
         basis: "auto",
         border_width: 2,
-        transition_duration: 150,
       },
       focus_style: { border_color: [255, 0, 0, 255] },
     });
@@ -775,6 +774,78 @@ test.each([
     expect(Math.round(over(ink, track, 0.2917)[0])).toBe(unselected);
   },
 );
+
+// A label's ink has no transition, so a fill that had one was behind it for some frames of
+// each change: white ink on the light track, dark ink on the accent (desk-21).
+test("a segment's fill has no transition, so a change of selection changes fill and ink in one frame", () => {
+  const runtime = realm();
+  runtime.segments({ values: ["A", "B"], selectedIndex: 0 });
+  const before = runtime.batches.length;
+  runtime.segments({ values: ["A", "B"], selectedIndex: 1 });
+  // One batch, which native applies whole.
+  expect(runtime.batches).toHaveLength(before + 1);
+  for (const segment of withRole(runtime.batches, "radio")) {
+    const style = currentStyles(runtime.batches).get(segment.id);
+    expect(style?.transition_duration).toBeUndefined();
+    expect(style?.transition_easing).toBeUndefined();
+  }
+});
+
+/** What each segment and each label declares for a window that is not key. */
+function inactiveLook(props: Record<string, unknown>) {
+  const runtime = realm();
+  runtime.segments(props);
+  expect(runtime.errors).toEqual([]);
+  return {
+    fills: withRole(runtime.batches, "radio").map(
+      (node) => node.props.inactive_style,
+    ),
+    labels: created(runtime.batches)
+      .filter((node) => node.props.style?.color !== undefined)
+      .map((node) => node.props.inactive_style),
+  };
+}
+
+// hue-5c's headless probe of NSSegmentedControl in a window that says whether it is key
+// (macOS 27.2, the four segment styles alike, with and without a tint of its own): the
+// selected segment is black or white at 50/255 in all, and 35/255 when disabled, and its
+// label has the ink of the others.
+test("the selected segment is grey in a window that is not key, whatever its tint, and its label has the others' ink", () => {
+  const grey = [0, 0, 0, 33, 255, 255, 255, 33];
+  const ink = [34, 34, 34, 255, 255, 255, 255, 216];
+  for (const tintColor of [undefined, "#ff0000"])
+    expect(inactiveLook({ ...three, tintColor })).toEqual({
+      fills: [{ background: grey }, undefined, undefined],
+      labels: [{ color: ink }, undefined, undefined],
+    });
+  const total = (alpha: number) =>
+    Math.round(255 * (1 - (1 - 20 / 255) * (1 - alpha / 255)));
+  expect(total(33)).toBe(50);
+
+  expect(inactiveLook({ ...three, enabled: false })).toEqual({
+    fills: [
+      { background: [0, 0, 0, 16, 255, 255, 255, 16] },
+      undefined,
+      undefined,
+    ],
+    labels: [{ color: ink, opacity: 0.2917 }, undefined, undefined],
+  });
+  expect(total(16)).toBe(35);
+  // Nothing is selected.
+  expect(inactiveLook({ values: ["A", "B"] })).toEqual({
+    fills: [undefined, undefined],
+    labels: [undefined, undefined],
+  });
+});
+
+test("an app's unselected ink is the selected label's too in a window that is not key, and only its colour", () => {
+  const { labels } = inactiveLook({
+    ...three,
+    fontStyle: [{ color: "#ffffff" }, [{ fontSize: 17 }, { color: "#ffff00" }]],
+    activeFontStyle: { color: "#000000", fontWeight: "bold" },
+  });
+  expect(labels[0]).toEqual({ color: [255, 255, 0, 255] });
+});
 
 test("a disabled selected segment draws an app tint at AppKit's dimmed alpha", () => {
   for (const scheme of ["light", "dark"] as const) {

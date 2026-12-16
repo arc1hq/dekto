@@ -55,7 +55,8 @@ export interface SegmentedControlProps
   accessibilityRole?: "radiogroup" | "tablist";
   /**
    * Selected fill and focus ring, in place of the accent colour; a disabled selected
-   * segment draws it at 111/255 of its alpha.
+   * segment draws it at 111/255 of its alpha. In a window that is not key the selected
+   * segment is grey, as on the Mac, whatever this is.
    */
   tintColor?: string;
   /** Track colour, in both appearances; defaults to black at 20/255 in Light, white at 20/255 in Dark. */
@@ -65,6 +66,10 @@ export interface SegmentedControlProps
    * 4 pt horizontal margins.
    */
   fontStyle?: StyleInput<TextStyle>;
+  /**
+   * Selected label style, over `fontStyle` and white ink. In a window that is not key,
+   * where the selected segment is grey, the label has the unselected ones' colour.
+   */
   activeFontStyle?: StyleInput<TextStyle>;
   /** Track style, over `maxWidth: "100%"` and `minWidth: 0`. */
   style?: StyleInput<ViewStyle>;
@@ -77,6 +82,13 @@ export interface SegmentedControlProps
 // alpha instead, as a disabled toggle draws an app colour. No system colour is that dimmed
 // accent, so it is the blue one's whatever the accent.
 const DISABLED_SELECTED: ColorPair = { light: "#91b8f1", dark: "#2b538b" };
+
+// In a window that is not key NSSegmentedControl's selected segment is grey, whatever the
+// accent or its own tint (hue-5c's offscreen probe, every segment style alike): black or
+// white at 50/255 in all, and 35/255 when disabled. These are what lands there over the
+// track's 20/255.
+const INACTIVE_SELECTED: ColorPair = { light: "#00000021", dark: "#ffffff21" };
+const INACTIVE_DISABLED: ColorPair = { light: "#00000010", dark: "#ffffff10" };
 
 // NSSegmentedControl drawn offscreen under aqua and darkAqua (DARK-2, look-5): a track
 // of black or white at 20/255, NSColor.separatorColor (black or white at 25/255) over
@@ -134,8 +146,9 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
     borderRadius: 5,
     cursor: "pointer",
-    transitionDuration: 150,
-    transitionEasing: "ease_out",
+    // No transition: a label's ink cannot fade, so over a fading fill the new label was
+    // white on the light track for the first frames, and the old one dark on the accent
+    // (desk-21). Without one, fill and ink change in the same frame.
   },
   // A disabled segment keeps its separator, as NSSegmentedControl does (look-4's
   // headless probe), and fades only its label: the selected one is white at 128/255
@@ -242,6 +255,11 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
   const entry = canFocus(segments[selected])
     ? selected
     : Math.max(0, segments.findIndex(canFocus));
+  // The unselected labels' ink, which the selected one has while its fill is grey.
+  const { color: ink = styles.text.color }: TextStyle = Object.assign(
+    {},
+    ...([props.fontStyle] as readonly unknown[]).flat(Infinity),
+  );
   return createElement(
     View,
     {
@@ -298,6 +316,10 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
           !enabled && styles.disabled,
         ],
       };
+      if (active)
+        row.inactiveStyle = {
+          backgroundColor: enabled ? INACTIVE_SELECTED : INACTIVE_DISABLED,
+        };
       if (props.ref)
         row.ref = (handle) => {
           focus.segments[index] = handle;
@@ -332,6 +354,11 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
               !enabled &&
                 (active ? styles.disabledActiveText : styles.disabledText),
             ],
+            ...(active && {
+              inactiveStyle: enabled
+                ? { color: ink }
+                : { color: ink, opacity: AppKitOpacity.DISABLED },
+            }),
           },
           segment.label,
         ),

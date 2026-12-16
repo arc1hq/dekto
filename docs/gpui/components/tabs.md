@@ -149,6 +149,9 @@ draws the focus ring in both.
 | Disabled selected fill, whatever the accent | `#91b8f1`       | `#2b538b`        |
 | Disabled label                              | opacity 0.2917  | same             |
 | Disabled selected label                     | opacity 128/255 | same             |
+| Selected fill, window not key               | black at 33/255 | white at 33/255  |
+| The same, disabled                          | black at 16/255 | white at 16/255  |
+| Selected label, window not key              | the unselected label's colour | same |
 
 The Dark column comes from an offscreen probe (DARK-2): an `NSSegmentedControl`
 (`.selectOne`, `.automatic` style, `fillEqually`, three segments, the first selected)
@@ -181,6 +184,23 @@ put on screen. look-5 ran the same probe under `aqua` for the Light track and se
   AppKit's shading of `controlAccentColor`, which is (0, 122, 255) for the blue one. Dekto draws
   the accent itself in both, so the fill and the focus ring are
   one colour. The selected label is white in both.
+
+**A window that is not key (hue-5c).** The selected segment turns grey, whatever the accent, a
+`tintColor` or an `activeFontStyle` colour, and its label takes the unselected ones' colour,
+`fontStyle`'s when it has one: an ink chosen for the fill could not be read on the grey. Both
+are `inactiveStyle`, so native applies them with no JS. The probe drew an `NSSegmentedControl`
+offscreen in a window that answers whether it is key, over black and over white, in all four
+segment styles (`.automatic`, `.rounded`, `.texturedRounded`, `.capsule`), which read alike, with
+and without a `selectedSegmentBezelColor`: the selected segment is black (Light) or white (Dark)
+at 50/255 in all, 35/255 when disabled, and its label is `labelColor` (66/255 when disabled, as an
+unselected one). Over the track's 20/255 that is 33/255 and 16/255. Track, separators and
+unselected labels do not change.
+
+**No transition (hue-5c).** The fill had one of 150 ms, and a label's ink has none, so for the first
+frames of a change the new label was white on the light track and the old one dark on the
+accent (desk-21). Native has no transition for a text's colour: it runs them for a fill, a
+border colour, an opacity and a margin only. Without the fill's, both change in the frame that
+applies the batch. The focus ring had the same transition and now also appears at once.
 
 A disabled segment (look-4) keeps full opacity, its separator and the track, as AppKit
 does (look-4's headless probe reads the track and separators at the same alpha enabled

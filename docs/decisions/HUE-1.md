@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 to hue-8b are in; the rest of this
+The stream is nine units, hue-1 to hue-9, and hue-5c. All but hue-9 are in; the rest of this
 record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -70,6 +70,11 @@ record is what was settled before they were built. A unit that learns otherwise 
   with `Button` and a list's selection. A focused `DateCalendar`'s selected day is `"selection"`:
   the blues it had were that colour read off a P3 display. `Table`, `Toolbar` and `SplitView` are
   on pairs. Only `DateCalendar` still reads the appearance, for its box's geometry.
+- A `SegmentedControl`'s selected segment, so a tab's too, is grey in a window that is not key,
+  whatever its tint, with the unselected labels' ink (hue-5c). Its fill has no transition any
+  more: a label's ink cannot have one, so the two were apart for the first frames of a change.
+  `Checkbox`, `Switch` and `RadioGroup` still keep the accent in such a window, which AppKit's
+  do not (DARK-3's probe, [button.md](../gpui/components/button.md#checkbox-switch-and-radiogroup-colours)).
 - Native's own default for a split's divider is a pair, and for a slider's fill the accent, so JS
   sends neither.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
@@ -175,7 +180,8 @@ needs.
 - Which button a key really presses has to be checked on a screen: no test presses one.
 
 Units: hue-1 (alerts, this record), hue-2 (colour pairs), hue-3 (colour names), hue-4 (a click
-keeps the focus), hue-5 (Button looks), hue-6 (the default button), hue-6b (Return is its key
-while another button has the focus), hue-7 (the field's frame),
+keeps the focus), hue-5 (Button looks), hue-5c (held, borderless and selected-row buttons and the
+segments of an inactive window, as AppKit draws them), hue-6 (the default button), hue-6b (Return
+is its key while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
 chat and the gallery).
