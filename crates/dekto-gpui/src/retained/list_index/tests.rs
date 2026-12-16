@@ -1,5 +1,22 @@
 use super::*;
 
+/// Indices that no mode gives: a native list's rows start with the extent of its mode.
+impl RowIndex {
+    /// Builds counts in O(n) with zero extents, for model tests of visibility, which need no
+    /// geometry.
+    pub(in crate::retained) fn build(rows: impl Iterator<Item = (NodeId, bool)>) -> Self {
+        Self::build_extents(rows.map(|(id, visible)| (id, visible, 0.0)))
+    }
+
+    /// Builds counts and validated finite, nonnegative extents in O(n).
+    pub(in crate::retained) fn build_extents(
+        rows: impl Iterator<Item = (NodeId, bool, f64)>,
+    ) -> Self {
+        let rows = rows.map(|(id, visible, extent)| Row::unknown(id, visible, extent));
+        Self::build_rows(rows, true)
+    }
+}
+
 fn id(position: usize) -> NodeId {
     NodeId::new(u64::try_from(position + 2).expect("bounded test value"))
         .expect("bounded test value")
