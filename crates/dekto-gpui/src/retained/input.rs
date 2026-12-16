@@ -40,9 +40,16 @@ mod multiline;
 pub(crate) use commands::{
     EditAvailability, KeyAction, Motion, is_secure, key_action, multiline_key_action,
 };
-use drawn::{Bullets, Drawn, LineOffset};
+use drawn::{Bullet, Bullets, Drawn, LineOffset};
 pub(super) use ime::PlatformText;
 use multiline::MultilineState;
+
+/// The character a secure input in `font` draws for each grapheme cluster, for checks on
+/// the platform's real fonts, which no unit test can load.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn secure_bullet(font: &Font, text: &WindowTextSystem) -> char {
+    Bullet::of(font, text).character()
+}
 
 /// Logical width of the caret bar.
 pub(super) const CARET_WIDTH: f32 = 1.0;
@@ -490,7 +497,7 @@ impl InputState {
                 self.look.placeholder_color,
             )
         } else if self.secure {
-            let bullets = Bullets::of(edit.text());
+            let bullets = Bullets::of(edit.text(), Bullet::of(&self.look.font, text));
             let line = bullets.line();
             (Drawn::Bullets(bullets), line, self.look.color)
         } else {

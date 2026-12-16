@@ -2,6 +2,7 @@
 //! grapheme cluster and measures as a plain input holding those bullets, keeps no shaped
 //! text, and neither the clipboard nor the platform's text reads get its text.
 use super::{
+    declared_fonts::{FIRA_FACE, GARAMOND_FACE, INTER_FACE, app_with_fonts, declared, give},
     fixtures::*,
     input::boundaries,
     random::Random,
@@ -11,11 +12,19 @@ use super::{
 };
 use crate::app_menu::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use dekto_core::editing::Utf16Offset;
-use dekto_core::{MAX_TEXT_BYTES, Patch, PropsPatch, TextInputPatch, TextInputProps};
+use dekto_core::{
+    FontFamily, FontStyle, FontWeight, GenericFontFamily, MAX_TEXT_BYTES, Patch, PropsPatch,
+    TextInputPatch, TextInputProps,
+};
 use gpui::{EntityInputHandler, GlyphId, Pixels, PlatformInput, UTF16Selection};
 use std::{ops::Range, sync::Arc};
 
-const BULLET: &str = "•";
+/// The system font's password bullet, which both fake text systems have a glyph for.
+pub(super) const BULLET: &str = if cfg!(target_os = "macos") {
+    "\u{f79a}"
+} else {
+    "\u{2022}"
+};
 
 /// Seven clusters of one to eighteen bytes: `Z`, `q`, a space, a combining cluster, a
 /// family, a Hebrew letter with its point, `x`.
@@ -490,7 +499,7 @@ fn assert_only_bullets(laid_out: &[String]) {
     assert!(
         laid_out
             .iter()
-            .all(|text| text.chars().all(|glyph| glyph == '•')),
+            .all(|text| text.chars().all(|glyph| BULLET.contains(glyph))),
         "{laid_out:?}"
     );
 }
@@ -504,7 +513,8 @@ fn assert_bullet_glyphs(line: &gpui::LineLayout, count: usize) {
         .iter()
         .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
         .collect();
-    assert_eq!(glyphs, vec![GlyphId(u32::from('•')); count]);
+    let bullet = BULLET.chars().map(|bullet| GlyphId(u32::from(bullet)));
+    assert_eq!(glyphs, bullet.cycle().take(count).collect::<Vec<_>>());
 }
 
 #[test]
@@ -686,6 +696,113 @@ fn the_platform_reads_ranges_and_bounds_but_no_text() -> TestResult {
     });
     field.set_secure(false)?;
     assert_eq!(read(&mut field), (Some(SECRET.into()), Some(0..length)));
+    Ok(())
+}
+
+/// A 14-point style in `family`, upright or italic.
+fn field_style(family: Option<FontFamily>, font_style: Option<FontStyle>) -> Style {
+    Style {
+        font_family: family,
+        font_style,
+        ..sized(200.0, 30.0)
+    }
+}
+
+/// `AppKit`'s order, asked of the field's own face: the system font's private bullet, then
+/// U+2981, U+2022 and an asterisk. An app font's private character is never drawn, and a
+/// mask of one byte places carets and clicks as one of three does. Off macOS no face is
+/// asked and every one draws U+2022.
+#[test]
+fn a_secure_input_draws_the_bullet_its_own_face_has() -> TestResult {
+    let monospace = FontFamily::Generic(GenericFontFamily::Monospace);
+    let mixed = declared("Mixed");
+    let italic = Some(FontStyle::Italic);
+    let edges = boundaries(SECRET);
+    for (family, style, weight, face, bullet) in [
+        (None, None, None, faces::SYSTEM, '\u{f79a}'),
+        (None, italic, None, faces::ITALIC, '\u{2981}'),
+        (Some(monospace), None, None, faces::MONOSPACE, '\u{2022}'),
+        (Some(declared("Inter")), None, None, INTER_FACE, '\u{2022}'),
+        (Some(mixed), None, Some(FontWeight::Bold), FIRA_FACE, '*'),
+        (Some(mixed), italic, None, GARAMOND_FACE, '\u{2981}'),
+        // Not registered, so it draws in the system font.
+        (
+            Some(declared("Absent")),
+            None,
+            None,
+            faces::SYSTEM,
+            '\u{f79a}',
+        ),
+    ] {
+        let context = format!("{face:?}");
+        let bullet = if cfg!(target_os = "macos") {
+            bullet
+        } else {
+            '\u{2022}'
+        };
+        let (mut app, fonts) = app_with_fonts();
+        let mut field = field(&mut app, SECRET, |props| {
+            *props.props.style = Style {
+                font_weight: weight,
+                ..field_style(family, style)
+            };
+            props.secure = true;
+        })?;
+        let entity = field.entity.clone();
+        give(&mut field.cx, &entity, &fonts);
+        field.redraw();
+        let painted = field.painted()?;
+        let expected = String::from(bullet).repeat(SECRET_CLUSTERS);
+        assert_eq!(painted.text.as_ref(), expected, "{context}");
+        let [run] = painted.line.runs.as_slice() else {
+            return Err(format!("{context}: one run expected").into());
+        };
+        assert_eq!(run.font_id, face);
+        let pitch = f32::from(painted.line.width) / 7.0;
+        for (index, edge) in edges.iter().enumerate() {
+            let x = px(f32::from(u8::try_from(index)?) * pitch + 1.0);
+            field
+                .cx
+                .simulate_click(point(x, px(15.0)), Modifiers::default());
+            assert_eq!(field.state().1, (*edge, *edge), "{context} bullet {index}");
+        }
+    }
+    Ok(())
+}
+
+/// The box and the line height come from the declared text style alone, so no bullet, not
+/// even another font's, and no toggle moves what is below the field.
+#[test]
+fn a_secure_input_is_as_tall_as_a_plain_one_full_empty_and_after_a_toggle() -> TestResult {
+    for size in [11.0, 13.0, 17.0, 24.0] {
+        for family in [None, Some(declared("Mixed"))] {
+            let mut heights = Vec::new();
+            for (secure, text) in [(false, SECRET), (true, SECRET), (false, ""), (true, "")] {
+                let (mut app, fonts) = app_with_fonts();
+                let mut field = field(&mut app, text, |props| {
+                    *props.props.style = Style {
+                        font_family: family,
+                        font_weight: Some(FontWeight::Bold),
+                        font_size: Some(NonNegative::new(size).expect("test number")),
+                        width: Some(points(200.0)),
+                        ..Style::default()
+                    };
+                    props.secure = secure;
+                })?;
+                let entity = field.entity.clone();
+                give(&mut field.cx, &entity, &fonts);
+                for toggled in [secure, !secure] {
+                    field.set_secure(toggled)?;
+                    field.redraw();
+                    let origin = field.painted()?.origin;
+                    let bounds = painted(&mut field.cx, &entity, id(INPUT)).ok_or("bounds")?;
+                    heights.push((bounds.size.height, origin.y));
+                }
+            }
+            heights.dedup();
+            assert_eq!(heights.len(), 1, "{size} pt, {family:?}: {heights:?}");
+        }
+    }
     Ok(())
 }
 

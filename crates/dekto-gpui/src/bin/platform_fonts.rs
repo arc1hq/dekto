@@ -6,8 +6,9 @@
 //! session does (`FontSet::from_directory`, which checks and renames every face), registers
 //! them with a headless window's text system, and checks that each face resolves under its
 //! `DektoFace-…` name and shapes with its own advances, that a mixed family draws the face
-//! the CSS rule picks, that registering never changes system or monospace text, and that a
-//! name GPUI does not know fails verification.
+//! the CSS rule picks, that registering never changes system or monospace text, that a
+//! name GPUI does not know fails verification, and that the bullets of a secure input are
+//! those of `NSSecureTextField`.
 //!
 //! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each that
 //! does not, and exits with failure if any failed.
@@ -204,6 +205,7 @@ fn run(root: &Path, gate: &mut Gate) {
         width(&mut headless, &monospace, SAMPLE, 14.0),
     ];
     check_claims(gate, &registered);
+    check_bullets(gate, &mut headless, &registered);
     gate.check(
         "system and monospace text are unchanged",
         if before.map(f32::to_bits) == after.map(f32::to_bits)
@@ -222,6 +224,99 @@ fn run(root: &Path, gate: &mut Gate) {
             Ok(())
         },
     );
+}
+
+/// A row of `NSSecureTextField`'s bullets in the system font, in points, read from the
+/// pixels of one drawn off screen at 8x (hue-5b, macOS 27.2).
+struct AppKitBullets {
+    size: f32,
+    pitch: f32,
+    diameter: f32,
+}
+
+const APPKIT_BULLETS: [AppKitBullets; 4] = [
+    AppKitBullets {
+        size: 11.0,
+        pitch: 6.96,
+        diameter: 4.81,
+    },
+    AppKitBullets {
+        size: 13.0,
+        pitch: 8.08,
+        diameter: 5.65,
+    },
+    AppKitBullets {
+        size: 17.0,
+        pitch: 10.25,
+        diameter: 7.35,
+    },
+    AppKitBullets {
+        size: 24.0,
+        pitch: 14.67,
+        diameter: 10.06,
+    },
+];
+
+/// How far a bullet may be from `AppKit`'s, in points: far less than between one character
+/// and the next that a font may have for it.
+const BULLET_TOLERANCE: f32 = 0.25;
+
+/// A secure input draws the character `NSSecureTextField` picks in each kind of font, and in
+/// the system font that is as wide, and as far from the next, as `AppKit`'s at every size.
+fn check_bullets(gate: &mut Gate, headless: &mut Headless, registered: &RegisteredFonts) {
+    let system = Font::default();
+    for (name, font, expected) in [
+        ("the system font", Some(system.clone()), '\u{f79a}'),
+        (
+            "the bold system font",
+            Some(system.clone().bold()),
+            '\u{f79a}',
+        ),
+        (
+            "the italic system font",
+            Some(system.clone().italic()),
+            '\u{2981}',
+        ),
+        (
+            "the monospaced system font",
+            Some(gpui::font(MONOSPACE)),
+            '\u{2022}',
+        ),
+        ("Inter", font(registered, "Inter", None, None), '\u{2022}'),
+    ] {
+        let bullet = font.map(|font| headless.secure_bullet(&font));
+        gate.check(
+            &format!("a secure input in {name} draws AppKit's character"),
+            if bullet == Some(expected) {
+                Ok(())
+            } else {
+                Err(format!("{bullet:?}, not {expected:?}"))
+            },
+        );
+    }
+    let bullet = headless.secure_bullet(&system);
+    for appkit in &APPKIT_BULLETS {
+        let row = String::from(bullet).repeat(8);
+        let pitch = width(headless, &system, &row, appkit.size) / 8.0;
+        let diameter = headless.read_window(|window| {
+            let text = window.text_system();
+            text.typographic_bounds(text.resolve_font(&system), px(appkit.size), bullet)
+                .map(|bounds| f32::from(bounds.size.width))
+        });
+        let near = |measured: f32, expected: f32| (measured - expected).abs() <= BULLET_TOLERANCE;
+        gate.check(
+            &format!("bullets at {} pt are AppKit's", appkit.size),
+            match diameter {
+                Ok(diameter) if near(pitch, appkit.pitch) && near(diameter, appkit.diameter) => {
+                    Ok(())
+                }
+                diameter => Err(format!(
+                    "pitch {pitch} and diameter {diameter:?}, not {} and {}",
+                    appkit.pitch, appkit.diameter
+                )),
+            },
+        );
+    }
 }
 
 /// The `Claims` face's own names claim Apple's private system font, so the system text

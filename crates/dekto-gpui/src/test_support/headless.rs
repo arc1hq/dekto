@@ -1850,6 +1850,12 @@ impl Headless {
         }
     }
 
+    /// The character a secure `TextInput` in `font` draws for each grapheme cluster of its
+    /// text in this window.
+    pub fn secure_bullet(&mut self, font: &gpui::Font) -> char {
+        self.read_window(|window| crate::retained::secure_bullet(font, window.text_system()))
+    }
+
     /// Whether this window's text system resolves `family` to a face of that family, the
     /// check a face passes before a session uses it.
     pub fn resolves_font(&mut self, family: &str) -> bool {

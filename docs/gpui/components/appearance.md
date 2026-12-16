@@ -59,7 +59,8 @@ reads it; no render, layout or paint path calls AppKit.
   because accent and contrast change in System Settings while another app is in front.
   The caret settings ride the same points ([text input](text-input.md#blink-settings)).
 - **Push.** The reader returns `WindowColors`: `SelectionColors`, which every paint copies,
-  and `SystemColors`, which only a style reads ([below](#colour-pairs-and-names)).
+  and `SystemColors`, which a style ([below](#colour-pairs-and-names)) and the
+  [scroll indicators](scroll-indicator.md#colour) read.
   `Renderer::set_selection_colors` compares both; only a change calls `cx.notify()`. A
   changed `SystemColors` runs `Renderer::recolor`; changed text inks alone run
   `Renderer::refresh_text`, which rebuilds each paragraph and input look. Each is one pass

@@ -492,7 +492,7 @@ fn indicator_tracks_the_offset_and_appears_only_on_overflow() -> TestResult {
     let viewport = bounds_of(cx, &entity, VIEWPORT)?;
     let scale = cx.update(|window, _| window.scale_factor());
     let bar = |cx: &mut VisualTestContext| -> Vec<Bounds<gpui::ScaledPixels>> {
-        let color = gpui::hsla(0.0, 0.0, 0.0, 0.35);
+        let color = super::scroll_indicators::KNOB_LIGHT;
         cx.update(|window, _| window.painted_quads())
             .iter()
             .filter(|quad| quad.background == color.into())
@@ -508,7 +508,7 @@ fn indicator_tracks_the_offset_and_appears_only_on_overflow() -> TestResult {
     assert_eq!(thumb.top(), (viewport.top() + px(2.0)).scale(scale));
     assert!((thumb.size.height.0 / scale - 39.2).abs() < 1.0);
     // The bar is drawn inside the container's own clip, its padding box.
-    let color = gpui::hsla(0.0, 0.0, 0.0, 0.35);
+    let color = super::scroll_indicators::KNOB_LIGHT;
     let masks: Vec<_> = cx
         .update(|window, _| window.painted_quads())
         .iter()

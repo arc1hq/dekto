@@ -87,6 +87,8 @@ mod split_tests;
 
 pub(crate) use at_end_change::ToldEnds;
 pub(crate) use element::{LastFrame, SurfaceElement};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use input::secure_bullet;
 pub(crate) use input::{KeyAction, is_secure, key_action, multiline_key_action};
 pub(crate) use input_caret::{BlinkPeriods, CaretSettings};
 pub(crate) use layout_events::ToldFrames;
@@ -412,7 +414,7 @@ pub(crate) struct Renderer {
     selection_look: SelectionLook,
     /// What declared colour pairs and system colour names draw as in this window, replaced
     /// with `selection_look.colors`. Beside them, not in them: every paint copies those, and
-    /// borrows this for its native recorders alone (HUE-1).
+    /// borrows this, for its native recorders and the scroll indicators alone (HUE-1, hue-5b).
     system_colors: crate::system_colors::SystemColors,
     /// The file drag from another app over this window, while one is.
     file_drag: Option<drag::FileDrag>,

@@ -2,11 +2,14 @@
 //! scroll indicator bars, and the text-field focus ring around a field box.
 
 use super::{ClipId, ClippedQuad, Scratch, Traversal, Visit};
-use crate::retained::{
-    nodes::{Decoration, Nodes, Slot},
-    scroll,
+use crate::{
+    retained::{
+        nodes::{Decoration, Nodes, Slot},
+        scroll,
+    },
+    system_colors::SystemColors,
 };
-use dekto_core::Tree;
+use dekto_core::{SystemColor, Tree};
 use gpui::{BorderStyle, Bounds, Corners, Edges, PaintQuad, Pixels, px, quad};
 
 /// How far the text-field focus ring reaches outside the field box's border box (TI-1).
@@ -76,9 +79,12 @@ fn strokes(decoration: &Decoration) -> bool {
     decoration.border_widths.any(|width| *width > Pixels::ZERO)
 }
 
+/// A scroll indicator bar, which its visibility and its ancestors fade to `opacity`. It is
+/// `secondaryLabelColor`, as `AppKit` fills an overlay scroller's knob: dark in Light and
+/// light in Dark (hue-5b).
 #[inline]
-pub(super) fn indicator(bounds: Bounds<Pixels>, opacity: f32) -> PaintQuad {
-    let color = scroll::indicator_color();
+pub(super) fn indicator(bounds: Bounds<Pixels>, system: &SystemColors, opacity: f32) -> PaintQuad {
+    let color = system.get(SystemColor::SecondaryLabel);
     let mut clear = color;
     clear.a = 0.0;
     quad(

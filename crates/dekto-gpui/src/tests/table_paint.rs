@@ -19,7 +19,7 @@ const HEADER: u64 = 65_537;
 
 const PANE: u64 = 65_538;
 
-const BODY: u64 = 65_600;
+pub(super) const BODY: u64 = 65_600;
 
 /// A View outside the table, for commits that touch nothing in it.
 const OTHER: u64 = 65_700;
@@ -62,7 +62,7 @@ fn palette(even: Hsla, odd: Hsla) -> SelectionColors {
 /// What the page holds: a table (or the same header and body under a plain View),
 /// and the body's rows.
 #[derive(Clone, Copy)]
-struct Shape {
+pub(super) struct Shape {
     /// `None` puts the header and body under a plain View, which is no table.
     alternating: Option<bool>,
     windowed: bool,
@@ -76,7 +76,7 @@ struct Shape {
 }
 
 impl Shape {
-    fn table(count: u32, mounted: u32) -> Self {
+    pub(super) fn table(count: u32, mounted: u32) -> Self {
         Self {
             alternating: Some(true),
             windowed: true,
@@ -125,7 +125,7 @@ impl Shape {
         })
     }
 
-    fn ops(self) -> Result<Vec<Op>, Box<dyn Error>> {
+    pub(super) fn ops(self) -> Result<Vec<Op>, Box<dyn Error>> {
         let table = self.alternating.map(|alternating| Table { alternating });
         let mut ops = vec![
             view(

@@ -417,11 +417,11 @@ crates/dekto-gpui/
                                  sends quit Apple Events, for dekto-gpui-platform-quit-event
   tests/*.rs                     integration test binaries (test-support feature); each
                                  root's inner attributes include #![cfg(test)]
-  src/bin/platform_fonts.rs      dekto-gpui-platform-fonts (test-support): app fonts on the
-                                 platform's real text system, checked in the process's own
-                                 main, since GPUI's macOS text system starts only on the
-                                 main thread; tests/platform_fonts.rs starts it and reads its
-                                 lines
+  src/bin/platform_fonts.rs      dekto-gpui-platform-fonts (test-support): app fonts and the
+                                 bullets of a secure input on the platform's real text
+                                 system, checked in the process's own main, since GPUI's
+                                 macOS text system starts only on the main thread;
+                                 tests/platform_fonts.rs starts it and reads its lines
   src/bin/platform_status_menu.rs  dekto-gpui-platform-status-menu (test-support): status menus,
                                  buttons and icon images built by the AppKit code and checked
                                  on the main thread without a status bar, and the keys and

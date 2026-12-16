@@ -8,7 +8,7 @@
 //! positions. No step calls into JS: wheel input changes state on the main thread and
 //! requests a repaint.
 use dekto_core::Scroll;
-use gpui::{Bounds, Hsla, Pixels, point, px, size};
+use gpui::{Bounds, Pixels, point, px, size};
 
 /// A per-axis amount in logical points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -413,11 +413,6 @@ const INDICATOR_INSET: f32 = 2.0;
 
 /// Shortest bar, so very long content keeps a visible thumb.
 const INDICATOR_MIN_LENGTH: f32 = 16.0;
-
-/// Translucent neutral that reads on light and dark content.
-pub(super) fn indicator_color() -> Hsla {
-    gpui::hsla(0.0, 0.0, 0.0, 0.35)
-}
 
 /// Start and length of a bar along an axis of `viewport` points whose content is
 /// `max` points longer than the viewport, at `offset`.

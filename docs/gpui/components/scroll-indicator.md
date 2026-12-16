@@ -19,6 +19,33 @@ drawn. `Preference` reads the style at startup and on every window activation, n
 frame. Dekto does not observe `NSPreferredScrollerStyleDidChangeNotification`, so a
 change made while Dekto stays active applies at the next activation.
 
+## Colour
+
+A bar is `secondaryLabelColor`, as AppKit fills the knob of a scroll view with it (hue-5b): dark in
+Light and light in Dark.
+
+| Appearance | Knob                          | On the window's background     |
+| ---------- | ----------------------------- | ------------------------------ |
+| Light      | black at 127/255 (0x0000007F) | (128,128,128) on (255,255,255) |
+| Dark       | white at 140/255 (0xFFFFFF8C) | (154,154,154) on (30,30,30)    |
+
+- **How it was read.** Off screen, on macOS 27.2: a window that was never ordered in held an
+  `NSScrollView`, `flashScrollers` showed its knob, whose layer fades in to an opacity of 1, and
+  that layer was read. It is a plain fill in this colour, 6 pt across, with no rim. A plain
+  scroll view, an `NSTextView` and an `NSTableView`, and both axes, all agree.
+- **Increase Contrast.** The two high-contrast appearances, asked for by name, gave the same knob.
+  The system setting itself was not turned on; a bar takes whatever it makes of the colour.
+- **Not `drawKnob`.** Called by hand into a bitmap, `-[NSScroller drawKnob]` draws an older look:
+  7 pt across, black or white at 128/255, with a 1 pt rim. A scroll view does not use it, and 6 pt
+  is what TB-0 and CUA-1 measured on screen.
+- **The appearance decides, not the content.** AppKit's knob stays black in a Light window over a
+  scroll view, text view or table with a nearly black background. Only its `scrollerKnobStyle`
+  changes that, and an app has to set it. Dekto's bar does the same and has no prop for it.
+- **A change of appearance** turns the bars that show at once, as AppKit turns its knob. They keep
+  their present alpha, their hold does not start again, and no commit takes part. The colour is one
+  of the window's system colours ([appearance](appearance.md)), read when those are, and
+  looked up only where a bar is recorded.
+
 ## Show, hold and fade
 
 An offscreen probe of `NSScrollerImpPair` measured AppKit: a scroll shows the knob at
@@ -60,7 +87,8 @@ are dropped at `end_frame`. How paint passes scroll state here is codegen-sensit
 ## Known differences from AppKit
 
 AppKit expands the knob and shows a track on hover, holds the knob while fingers rest
-mid-gesture, and lets the knob be dragged; Dekto does none of these. Not checked on
+mid-gesture, and lets the knob be dragged; Dekto does none of these. With "Always", AppKit draws
+its wider legacy scrollers in a track; Dekto keeps the bar above, in the same colour. Not checked on
 screen: a knob on content-size change, hover reveal of a hidden knob, and AppKit's
 Reduce Motion behaviour.
 
@@ -70,4 +98,4 @@ Reduce Motion behaviour.
   requests no frame.
 - Indicators run entirely in Rust, with no JS involvement.
 
-Stage IDs: SC-1, SC-2, CUA-5, TB-0, CUA-1
+Stage IDs: SC-1, SC-2, CUA-5, TB-0, CUA-1, hue-5b

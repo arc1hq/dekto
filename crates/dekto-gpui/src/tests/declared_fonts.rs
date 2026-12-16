@@ -24,13 +24,13 @@ use gpui::{FontId, TestAppContext, VisualTestContext};
 // `faces::mixed_and_inter` registers Inter first (family "Inter", byte order), so its
 // faces are: Inter, the 400 upright of both families; Fira Mono, Mixed's 500 upright; EB
 // Garamond, Mixed's 400 italic.
-const INTER_FACE: FontId = app_face(0);
-const FIRA_FACE: FontId = app_face(1);
-const GARAMOND_FACE: FontId = app_face(2);
+pub(super) const INTER_FACE: FontId = app_face(0);
+pub(super) const FIRA_FACE: FontId = app_face(1);
+pub(super) const GARAMOND_FACE: FontId = app_face(2);
 
 /// A fake-text-system app and the fonts a session registers there from
 /// `faces::mixed_and_inter`.
-fn app_with_fonts() -> (TestAppContext, SessionFonts) {
+pub(super) fn app_with_fonts() -> (TestAppContext, SessionFonts) {
     let app = faces::app();
     let set = faces::mixed_and_inter();
     let registration = app.update(|cx| register(cx, &set));
@@ -39,7 +39,11 @@ fn app_with_fonts() -> (TestAppContext, SessionFonts) {
 }
 
 /// Gives `entity`'s session `fonts`, as the runner does once it registers them, and draws.
-fn give(cx: &mut VisualTestContext, entity: &gpui::Entity<Surface>, fonts: &SessionFonts) {
+pub(super) fn give(
+    cx: &mut VisualTestContext,
+    entity: &gpui::Entity<Surface>,
+    fonts: &SessionFonts,
+) {
     let fonts = fonts.clone();
     cx.update(|_, cx| {
         entity.update(cx, |surface, cx| {

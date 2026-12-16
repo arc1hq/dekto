@@ -2,6 +2,7 @@
 //! ancestor opacity, records no regions, keeps an off-window source realised and draws
 //! input text at its offset.
 use super::*;
+use crate::tests::secure_input::BULLET;
 
 /// The placeholder a source without layout previews as: the selection fill at 0.75.
 fn placeholder_fill() -> Hsla {
@@ -609,7 +610,7 @@ fn the_preview_draws_a_secure_inputs_bullets() -> TestResult {
             ..PropsPatch::default()
         },
     }])?;
-    assert_eq!(texts(&mut window), ["•••••"]);
+    assert_eq!(texts(&mut window), [BULLET.repeat(5)]);
     window.release(end);
     assert!(texts(&mut window).is_empty());
     Ok(())

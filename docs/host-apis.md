@@ -1109,7 +1109,7 @@ history survive the change. The gallery's card 51, Password field
 
 | Where                                     | What happens                                                                                                                                                         |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| On screen                                 | One `•` per character, so the length shows. The `placeholder` is shown as written                                                                                    |
+| On screen                                 | One bullet per character, on a Mac the system's own for the field's font, so the length shows. The `placeholder` is shown as written                                 |
 | Copy and Cut                              | Do nothing, from the keys and the Edit menu. Paste, Select All, Undo and Redo work                                                                                   |
 | Option with an arrow, Backspace or Delete | Acts on one character, not a word, so no key shows where the words are                                                                                               |
 | VoiceOver                                 | A secure text field with an empty value, so give it an `accessibilityLabel`                                                                                          |

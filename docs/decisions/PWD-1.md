@@ -26,9 +26,11 @@ JS learns of it. A derived `Debug` on any type that holds that text also prints 
   and not a remount. Text, selection, undo history and edit revision survive a toggle.
 - **Single-line only.** `secure` with `multiline` or `combobox`, at create or after a
   patch, is the apply error `input_mode`. A field never falls back to showing its text.
-- **Native masks.** It paints one `•` per grapheme cluster, and computes the caret, the
-  selection, clicks and scrolling from the bullets. `onChangeText` still carries the real
-  text.
+- **Native masks.** It paints one bullet per grapheme cluster, the one `NSSecureTextField`
+  draws in the same font ([which](../gpui/components/text-input.md#the-bullet), hue-5b) and
+  off macOS U+2022, and
+  computes the caret, the selection, clicks and scrolling from the bullets. `onChangeText`
+  still carries the real text.
 - **Word commands act on one grapheme.** In a secure input a word move is the
   one-grapheme move and a word delete is the one-grapheme delete, undo grouping
   included. `Tree::edit_input` swaps the command, so keys, menus and platform text

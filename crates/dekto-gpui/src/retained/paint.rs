@@ -753,8 +753,10 @@ struct Traversal<'a> {
     /// the inactive one.
     emphasized: Option<dekto_core::NodeId>,
     selection_colors: crate::selection_colors::SelectionColors,
-    /// Resolves the colours the native recorders draw themselves (HUE-1); the loop over the
-    /// nodes never reads it.
+    /// Resolves the colours the native recorders draw themselves (HUE-1) and the scroll
+    /// indicators' (hue-5b); the loop over the nodes reads it only where a bar is recorded.
+    /// Not `selection_colors.secondary_label`: its fallback is one opaque grey for both
+    /// appearances, and this one's follows the window's.
     system_colors: &'a crate::system_colors::SystemColors,
     frame: u64,
     scale: f32,
@@ -1383,7 +1385,11 @@ fn record_input(
     if indicator_alpha > 0.0 {
         for bar in indicators.into_iter().flatten() {
             scratch.quad(ClippedQuad {
-                quad: indicator(bar, visited.opacity * indicator_alpha),
+                quad: indicator(
+                    bar,
+                    traversal.system_colors,
+                    visited.opacity * indicator_alpha,
+                ),
                 clip: visited.context.clip,
             });
         }
@@ -1467,7 +1473,7 @@ fn visit_clipping(
         if alpha > 0.0 {
             for bar in bars.into_iter().flatten() {
                 stack.push(scratch.defer(ClippedQuad {
-                    quad: indicator(bar, opacity * alpha),
+                    quad: indicator(bar, traversal.system_colors, opacity * alpha),
                     clip: Some(inner_id),
                 }));
             }

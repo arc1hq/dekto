@@ -1,9 +1,9 @@
 //! Overlay scroll indicators hide at rest (SC-1), from the first frame that draws an
 //! area (SC-2). Fake-clock tests drive the production surface: the hold is waited out by
 //! the surface timer and only fades draw frames.
-use super::{fixtures::*, *};
-use dekto_core::{Patch, PropsPatch, Scroll, ViewPatch};
-use gpui::{Background, ScaledPixels, ScrollDelta, ScrollEvent, VisualTestContext};
+use super::{color_pairs, fixtures::*, support::TestWindow, table_paint, *};
+use dekto_core::{ColorScheme, ListAxis, Patch, PropsPatch, Scroll, ViewPatch};
+use gpui::{Background, Hsla, ScaledPixels, ScrollDelta, ScrollEvent, VisualTestContext};
 use std::cell::Cell;
 
 const VIEWPORT: u64 = 65536;
@@ -59,6 +59,84 @@ fn rows_from(base: u64, focusable: bool) -> Vec<Op> {
     ops
 }
 
+/// A 200 pt square native list along `axis` holding 50 rows of 20 pt.
+fn native_list(axis: ListAxis) -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut ops = vec![
+        view(
+            VIEWPORT,
+            Props {
+                list: Some(Box::new(dekto_core::ListConfig {
+                    outline: false,
+                    row_metadata: dekto_core::ListMetadata::default(),
+                    reorder: false,
+                    selection: None,
+                    windowed: false,
+                    axis,
+                    extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
+                    overscan: None,
+                    stick_to_end: false,
+                })),
+                style: sized(200.0, 200.0).into(),
+                ..Props::default()
+            },
+        ),
+        append(0, VIEWPORT),
+    ];
+    for index in 0..50 {
+        ops.push(view(FIRST_ROW + index, Props::default()));
+        ops.push(append(VIEWPORT, FIRST_ROW + index));
+    }
+    Ok(ops)
+}
+
+/// A multiline input at [`VIEWPORT`], three 20 pt rows tall and ten lines long.
+fn multiline_input() -> Result<Vec<Op>, Box<dyn Error>> {
+    let mut field = dekto_core::TextInputProps {
+        multiline: Some(dekto_core::Multiline::new(
+            dekto_core::InputEnter::Newline,
+            1,
+            Some(3),
+        )?),
+        default_value: (0..10)
+            .map(|line| format!("l{line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ..dekto_core::TextInputProps::default()
+    };
+    field.props.style.width = Some(points(200.0));
+    field.props.style.line_height = Some(NonNegative::new(20.0)?);
+    field.props.style.shrink = Some(NonNegative::new(0.0)?);
+    Ok(vec![
+        Op::Create {
+            id: id(VIEWPORT),
+            kind: Kind::TextInput(Box::new(field)),
+        },
+        append(0, VIEWPORT),
+    ])
+}
+
+/// A 200 pt square that scrolls 1,000 pt square content both ways.
+fn both_ways() -> Vec<Op> {
+    vec![
+        view(
+            VIEWPORT,
+            Props {
+                scroll: Scroll::Both,
+                ..styled(sized(200.0, 200.0))
+            },
+        ),
+        view(
+            CONTENT,
+            styled(Style {
+                shrink: Some(number(0.0)),
+                ..sized(1000.0, 1000.0)
+            }),
+        ),
+        append(VIEWPORT, CONTENT),
+        append(0, VIEWPORT),
+    ]
+}
+
 /// Follows a scroller-style reader backed by `setting`, counting its reads.
 fn follow(
     cx: &mut VisualTestContext,
@@ -81,9 +159,17 @@ fn follow(
     });
 }
 
-/// The indicator colour at `alpha`, as paint composes it with an opaque ancestor chain.
+/// `AppKit`'s knob in a Light window, black at 127/255 (hue-5b), as native draws a bar that
+/// is fully shown.
+pub(super) const KNOB_LIGHT: Hsla = gpui::hsla(0.0, 0.0, 0.0, 127.0 / 255.0);
+
+/// The same in a Dark window: white at 140/255.
+const KNOB_DARK: Hsla = gpui::hsla(0.0, 0.0, 1.0, 140.0 / 255.0);
+
+/// The indicator colour at `alpha` in a Light window, as paint composes it with an opaque
+/// ancestor chain.
 fn shade(alpha: f32) -> Background {
-    gpui::hsla(0.0, 0.0, 0.0, 0.35).opacity(alpha).into()
+    KNOB_LIGHT.opacity(alpha).into()
 }
 
 /// The backgrounds of the drawn 6 pt vertical indicator bars.
@@ -181,32 +267,7 @@ fn a_first_drawn_overflowing_list_shows_nothing_and_requests_nothing() -> TestRe
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
-    let mut ops = vec![
-        super::fixtures::view(
-            VIEWPORT,
-            Props {
-                list: Some(Box::new(dekto_core::ListConfig {
-                    outline: false,
-                    row_metadata: dekto_core::ListMetadata::default(),
-                    reorder: false,
-                    selection: None,
-                    windowed: false,
-                    axis: dekto_core::ListAxis::Vertical,
-                    extent: dekto_core::ListExtent::Fixed(dekto_core::ItemExtent::new(20.0)?),
-                    overscan: None,
-                    stick_to_end: false,
-                })),
-                style: sized(200.0, 200.0).into(),
-                ..Props::default()
-            },
-        ),
-        append(0, VIEWPORT),
-    ];
-    for index in 0..50 {
-        ops.push(super::fixtures::view(FIRST_ROW + index, Props::default()));
-        ops.push(append(VIEWPORT, FIRST_ROW + index));
-    }
-    commit(cx, &view, ops)?;
+    commit(cx, &view, native_list(ListAxis::Vertical)?)?;
     assert_quiet(cx, &view);
     assert_at_rest(cx, &view);
     wheel(cx, &view, -100.0)?;
@@ -568,41 +629,14 @@ fn growing_content_at_rest_shows_nothing() -> TestResult {
 
 #[test]
 fn a_multiline_input_hides_its_bar_at_rest_and_shows_it_while_scrolling() -> TestResult {
-    const INPUT: u64 = 65536;
     let mut app = TestAppContext::single();
     let (view, cx) = app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
     let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
     follow(cx, &view, &setting, &reads);
-    // Three 20 pt rows tall, ten lines long.
-    let mut field = dekto_core::TextInputProps {
-        multiline: Some(dekto_core::Multiline::new(
-            dekto_core::InputEnter::Newline,
-            1,
-            Some(3),
-        )?),
-        default_value: (0..10)
-            .map(|line| format!("l{line}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        ..dekto_core::TextInputProps::default()
-    };
-    field.props.style.width = Some(points(200.0));
-    field.props.style.line_height = Some(NonNegative::new(20.0)?);
-    field.props.style.shrink = Some(NonNegative::new(0.0)?);
-    commit(
-        cx,
-        &view,
-        vec![
-            Op::Create {
-                id: id(INPUT),
-                kind: Kind::TextInput(Box::new(field)),
-            },
-            append(0, INPUT),
-        ],
-    )?;
+    commit(cx, &view, multiline_input()?)?;
     assert_quiet(cx, &view);
     assert_at_rest(cx, &view);
-    let field = painted(cx, &view, id(INPUT)).ok_or("input not painted")?;
+    let field = painted(cx, &view, id(VIEWPORT)).ok_or("input not painted")?;
     wheel_at(cx, field.center(), -20.0);
     assert_eq!(bars(cx), [shade(1.0)]);
     assert_eq!(next(cx), 0);
@@ -611,5 +645,80 @@ fn a_multiline_input_hides_its_bar_at_rest_and_shows_it_while_scrolling() -> Tes
     next(cx);
     assert!(bars(cx).is_empty());
     assert_at_rest(cx, &view);
+    Ok(())
+}
+
+/// The fills of every drawn bar, 6 pt across whichever way it runs and round at its ends.
+fn every_bar(window: &mut TestWindow) -> Vec<Background> {
+    window.cx.update(|window, _| {
+        let across = ScaledPixels(6.0 * window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.bounds.size.width.min(quad.bounds.size.height) == across)
+            .filter(|quad| quad.corner_radii == gpui::Corners::all(across / 2.0))
+            .map(|quad| quad.background)
+            .collect()
+    })
+}
+
+/// `AppKit` fills the knob with `secondaryLabelColor` of the scroller's appearance, whatever
+/// the content behind it, and turns it at once.
+#[test]
+fn every_bar_takes_the_windows_appearance_and_turns_while_it_shows() -> TestResult {
+    for (area, node, ops, count) in [
+        ("a scroll view", VIEWPORT, both_ways(), 2),
+        ("a list", VIEWPORT, native_list(ListAxis::Vertical)?, 1),
+        (
+            "a horizontal list",
+            VIEWPORT,
+            native_list(ListAxis::Horizontal)?,
+            1,
+        ),
+        ("a multiline input", VIEWPORT, multiline_input()?, 1),
+        (
+            "a table",
+            table_paint::BODY,
+            table_paint::Shape::table(100, 100).ops()?,
+            1,
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        let mut window = TestWindow::open(&mut app);
+        let entity = window.entity.clone();
+        let (setting, reads) = (Rc::new(Cell::new(Some(true))), Rc::new(Cell::new(0)));
+        follow(&mut window.cx, &entity, &setting, &reads);
+        window.commit(ops)?;
+        assert!(every_bar(&mut window).is_empty(), "{area} at rest");
+        let center = window.bounds(node)?.center();
+        window.cx.simulate_event(ScrollEvent {
+            position: center,
+            delta: ScrollDelta::Pixels(point(px(-40.0), px(-40.0))),
+            ..Default::default()
+        });
+        let bars = |knob: Hsla, alpha| vec![Background::from(knob.opacity(alpha)); count];
+        assert_eq!(every_bar(&mut window), bars(KNOB_LIGHT, 1.0), "{area}");
+        // Half way through its hold, with no commit: the bar is still the same one, so it
+        // fades when it would have.
+        window.advance(250);
+        color_pairs::flip(&mut window, ColorScheme::Dark);
+        assert_eq!(every_bar(&mut window), bars(KNOB_DARK, 1.0), "{area}");
+        window.advance(250);
+        window.advance(125);
+        window.step(0);
+        assert_eq!(every_bar(&mut window), bars(KNOB_DARK, 0.5), "{area}");
+        color_pairs::flip(&mut window, ColorScheme::Light);
+        assert_eq!(every_bar(&mut window), bars(KNOB_LIGHT, 0.5), "{area}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_window_that_opens_in_dark_draws_light_bars_from_the_first_one() -> TestResult {
+    let mut app = TestAppContext::single();
+    app.update(|cx| crate::appearance::force(cx, Some(gpui::WindowAppearance::Dark)));
+    // No scroller style is reported, so every overflowing bar is drawn at once.
+    let mut window = TestWindow::new(&mut app, both_ways())?;
+    assert_eq!(every_bar(&mut window), [KNOB_DARK.into(); 2]);
     Ok(())
 }

@@ -856,6 +856,24 @@ pub(crate) mod faces {
         }
     }
 
+    /// Whether `font` has no glyph of its own for `glyph`: each face has another choice of
+    /// the characters a password bullet can be, and every face has every other character.
+    /// The system and monospace faces lack what macOS's do. The first app face has Apple's
+    /// private character, as an icon font may, and the second has no bullet at all.
+    fn lacks(font: FontId, glyph: char) -> bool {
+        let lacked: &[char] = match font.0.checked_sub(FIRST_APP_FACE) {
+            Some(0) => &['\u{2981}'],
+            Some(1) => &['\u{f79a}', '\u{2981}', '\u{2022}'],
+            Some(_) => &['\u{f79a}'],
+            None => match FontId(font.0 % TABULAR_OFFSET) {
+                SYSTEM => &[],
+                ITALIC => &['\u{f79a}'],
+                _ => &['\u{f79a}', '\u{2981}'],
+            },
+        };
+        lacked.contains(&glyph)
+    }
+
     /// Every string [`FamilyAdvances`] laid out and no test has taken yet, in order.
     /// GPUI's line cache answers a string it still holds without asking again.
     #[derive(Clone, Default)]
@@ -930,8 +948,8 @@ pub(crate) mod faces {
             Ok(size(units(font, glyph), 0.0))
         }
 
-        fn glyph_for_char(&self, _font: FontId, glyph: char) -> Option<GlyphId> {
-            Some(GlyphId(u32::from(glyph)))
+        fn glyph_for_char(&self, font: FontId, glyph: char) -> Option<GlyphId> {
+            (!lacks(font, glyph)).then(|| GlyphId(u32::from(glyph)))
         }
 
         fn glyph_raster_bounds(

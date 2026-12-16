@@ -97,6 +97,12 @@ pub(crate) fn font(
     }
 }
 
+/// Whether `font` is in the system UI font's family, which [`font`] gives text that
+/// declares none.
+pub(crate) fn is_system_ui(font: &Font) -> bool {
+    font.family == Font::default().family
+}
+
 /// OpenType `tnum` on: every digit takes one advance. Built once, since `Font` is
 /// cloned per run and GPUI hashes the list's contents, not its address.
 static TABULAR: LazyLock<FontFeatures> =

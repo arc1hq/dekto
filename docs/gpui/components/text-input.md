@@ -95,7 +95,7 @@ input-method coordinates and edit routing follow focus, not emphasis.
 ## Secure input
 
 A single-line input declared `secure` (v69, [PWD-1](../../decisions/PWD-1.md), pwd-3)
-shapes a line of bullets instead of its text: one `•` (U+2022) per extended grapheme
+shapes a line of bullets instead of its text: one [bullet](#the-bullet) per extended grapheme
 cluster, in the field's own font and value ink. The code that shapes and paints it never
 keeps the text, so no shaped line, paint operation or cached layout holds it. The
 placeholder is not a secret and is drawn as written.
@@ -127,6 +127,41 @@ placeholder is not a secret and is drawn as written.
   once per text change, linear in the text; a frame finds its caret, selection and mark in
   the table by binary search. A caret move compares the table with the text, without
   allocating or shaping.
+
+### The bullet
+
+`NSSecureTextField` draws a character of the field's own font, at the field's size. It takes the
+first of these that the font has a glyph for, and `drawn::Bullet` does the same (hue-5b):
+
+| Character | Fonts that get it                                                                   |
+| --------- | ----------------------------------------------------------------------------------- |
+| U+F79A    | the system font, upright, every weight: Apple's private `mediumsmallblackcircle`    |
+| U+2981    | the system font's italic, SF Rounded, Apple's Korean fonts, an app font that has it |
+| U+2022    | the monospaced system font and most others                                          |
+| `*`       | a font without any of them; one that lacks `*` as well borrows it from another font |
+
+- **How it was read.** A program drew an `NSSecureTextField` off screen into a bitmap at 8x
+  (`cacheDisplayInRect:toBitmapImageRep:`), and asked its cell for `_bulletCharacter` in every
+  installed font, on macOS 27.2. All 513 fonts follow the order above. desk-21 saw the same bullet
+  on screen, about 6 pt wide at a pitch of 8.
+- **In the system font**, where U+2022 is under half as wide:
+
+  | Font size | Diameter | Pitch    | U+2022: diameter, pitch |
+  | --------- | -------- | -------- | ----------------------- |
+  | 11 pt     | 4.81 pt  | 6.96 pt  | 2.20 pt, 5.25 pt        |
+  | 13 pt     | 5.65 pt  | 8.08 pt  | 2.60 pt, 6.06 pt        |
+  | 17 pt     | 7.35 pt  | 10.25 pt | 3.40 pt, 7.59 pt        |
+  | 24 pt     | 10.06 pt | 14.67 pt | 4.63 pt, 10.55 pt       |
+
+- **One difference.** AppKit looks for U+F79A in every font. Dekto asks only the system font,
+  because the private character of an app's icon font can be any picture.
+- **Height.** The box and the line height come from the declared text style and the baseline from
+  the field's font, so no bullet moves them, a borrowed one included: a field is as tall with
+  bullets, with its text and empty.
+- **Other platforms** always draw U+2022, borrowed if the font lacks it, and ask no font. GPUI's
+  Windows text system reports the box for a missing character as a glyph the font has, so there every
+  font would seem to have U+F79A.
+- **Cost.** The font is asked when a line is shaped, so not on an unchanged frame.
 
 The accessibility node (pwd-4) is always a secure text field (`AXSecureTextField`) with an
 empty value, as `NSSecureTextField`'s is, whatever role or `checked` the app declares. The
@@ -417,4 +452,4 @@ source.
 - At most one caret timer per surface; no timer without a blinking caret.
 - A blink changes no geometry and no input-method coordinates.
 
-Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1
+Stage IDs: TI-1, CB-FIX-4, CUA-4, DARK-TEXT-3, CUA-6, CARET-1, CARET-1b, CUA-7, C7-2, MTI-5, MTI-6, PWD-1, pwd-3, pwd-4, pwd-5, api-1, hue-5b
