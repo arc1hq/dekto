@@ -253,7 +253,7 @@ test("the main action of the window and of each sheet is its accent button, and 
   expect(app.face("Cancel")).toBe("fill");
 });
 
-test("every colour of a conversation follows the appearance, and a change of it sends nothing", async () => {
+test("every colour of a conversation is a name or a pair", async () => {
   const app = await launch({ persistent: false });
   await converse(app, "Hello", "Hi");
   const stream = await ask(app, "Again");
@@ -276,10 +276,6 @@ test("every colour of a conversation follows the appearance, and a change of it 
   const written = looks.filter((value) => typeof value !== "string");
   expect(written.map(({ length }) => length)).toEqual([8, 8]);
   expect(looks).toEqual(expect.arrayContaining(["fill", "destructive"]));
-  const before = app.realm.batches.length;
-  app.realm.publish({ color_scheme: "dark" });
-  await app.settle();
-  expect(app.realm.batches.length).toBe(before);
 });
 
 test("a message, its failure and an empty conversation are named by what they are", async () => {

@@ -138,6 +138,7 @@ const styles = StyleSheet.create({
 <List
   data={mails}
   keyExtractor={(mail) => mail.id}
+  itemExtent={36}
   selectionMode="single"
   renderItem={({ item }) => (
     <View>
