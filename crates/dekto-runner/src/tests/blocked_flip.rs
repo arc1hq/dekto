@@ -3,7 +3,8 @@
 use super::{TestResult, stage::Stage, test_app};
 use crate::Outcome;
 use dekto_core::{
-    AccessibilityRole, AccessibilityText, Color, ColorScheme, Kind, NodeId, NodeKind, Tree,
+    AccessibilityRole, AccessibilityText, Color, ColorScheme, ColorValue, Kind, NodeId, NodeKind,
+    Tree,
 };
 
 /// What `blocked_flip.js` shows, found by the labels it gives.
@@ -22,7 +23,7 @@ struct Frozen {
     revision: u64,
     nodes: usize,
     /// The ink of the Picker's chevrons, a plain colour that JS chooses.
-    chevrons: Vec<Color>,
+    chevrons: Vec<ColorValue>,
 }
 
 fn find(tree: &Tree) -> Option<App> {
@@ -144,7 +145,7 @@ fn open_surfaces_turn_dark_while_js_is_blocked() -> TestResult {
     // JS asks for Dark as its last call before it stalls, so native turns the window while
     // the JS thread is held.
     let before = stage.native.inspect(frozen).ok_or("no window")?;
-    assert_eq!(before.chevrons, [gray(0, 216)]);
+    assert_eq!(before.chevrons, [ColorValue::from(gray(0, 216))]);
     assert!(stage.native.choose_menu_item("Turn dark"));
     held.wait();
     stage.native.settle();
@@ -167,7 +168,7 @@ fn open_surfaces_turn_dark_while_js_is_blocked() -> TestResult {
         Frozen {
             revision: before.revision + 1,
             nodes: before.nodes,
-            chevrons: vec![gray(255, 216)],
+            chevrons: vec![gray(255, 216).into()],
         }
     );
     assert_eq!(drawn(&mut stage, &app), dark);

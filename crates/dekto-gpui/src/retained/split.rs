@@ -27,10 +27,10 @@
 //! `SetValue` move it as a drag would, without collapsing either pane.
 use super::{Pending, Renderer, concealed, layout, live, nodes::Slot, props};
 use dekto_core::{
-    ChangeSet, Direction, DividerDrag, Event, EventKind, NodeId, NodeMap, NodeRef, NodeSet,
-    NonNegative, PaneState, Position, SplitChange, SplitPane, SplitPaneSnapshot, Tree,
+    ChangeSet, ColorValue, Direction, DividerDrag, Event, EventKind, NodeId, NodeMap, NodeRef,
+    NodeSet, NonNegative, PaneState, Position, SplitChange, SplitPane, SplitPaneSnapshot, Tree,
 };
-use gpui::{Bounds, CursorStyle, Hsla, Pixels, Point, Window};
+use gpui::{Bounds, CursorStyle, Pixels, Point, Window};
 use std::collections::{HashMap, HashSet};
 
 mod rows;
@@ -482,10 +482,9 @@ pub(super) struct Divider {
     pub(super) index: BandIndex,
     /// The divider's ordinal; none for a grip.
     pub(super) ordinal: Option<DividerIndex>,
-    /// The drawn divider and its colour, opacity not yet applied; none for a grip, a
-    /// zero thickness, a transparent colour, panes that overlap or an inset that leaves
-    /// no cross extent.
-    pub(super) fill: Option<(Bounds<Pixels>, Hsla)>,
+    /// The drawn divider and its declared colour, which the painter resolves; none for a
+    /// grip, a zero thickness, panes that overlap or an inset that leaves no cross extent.
+    pub(super) fill: Option<(Bounds<Pixels>, ColorValue)>,
     pub(super) band: Bounds<Pixels>,
 }
 
@@ -517,7 +516,6 @@ pub(super) fn dividers(
     };
     let thickness = crate::style::number(split.thickness.get()) * scale;
     let band = thickness.max(DIVIDER_BAND * scale);
-    let color = crate::style::color(split.divider_color);
     let extent = |id: NodeId| {
         let Some(pane) = cache.panes.get(&id) else {
             unreachable!("bands name in-flow panes beside dividers");
@@ -544,8 +542,13 @@ pub(super) fn dividers(
                 let middle = f32::midpoint(leading, trailing);
                 let half = (trailing - leading).max(band) / 2.0;
                 let drawn = drawn_frame
-                    .filter(|_| thickness > 0.0 && trailing > leading && !color.is_transparent())
-                    .map(|drawn| (drawn.rect(origin, row, leading, trailing, scale), color));
+                    .filter(|_| thickness > 0.0 && trailing > leading)
+                    .map(|drawn| {
+                        (
+                            drawn.rect(origin, row, leading, trailing, scale),
+                            split.divider_color,
+                        )
+                    });
                 (middle - half, middle + half, drawn)
             }
             BandKind::LeadingGrip => (frame.main_start, frame.main_start + band, None),

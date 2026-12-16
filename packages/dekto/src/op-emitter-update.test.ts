@@ -171,7 +171,7 @@ const MORE_VALUES: {
         split: {
           direction: "row",
           thickness: 1,
-          divider_color: [0, 0, 0, 38],
+          divider_color: [0, 0, 0, 38, 255, 255, 255, 38],
           split_change: false,
           drag: "adjacent",
           divider_inset: 0,

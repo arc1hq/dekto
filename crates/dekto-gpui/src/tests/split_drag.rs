@@ -1,12 +1,14 @@
 //! Split divider paint, pointer bands, cursors and drags through the production
 //! element in GPUI's scale-2 test window, with real pinned Taffy laying the panes out,
 //! and the `split_change` snapshots they, resizes, requests and visibility post (SV-5).
+use super::color_pairs::{flip, notice};
 use super::support::{TestWindow, logical, rgba8, test_window_harness};
+use super::system_colors::{ACCENT, PURPLE, open_with_accent};
 use super::{fixtures::*, *};
 use dekto_core::{
-    Color, Direction, DividerDrag, Layer, Patch, PopoverAlign, PopoverAnchor, PopoverInitialFocus,
-    PopoverLayer, PopoverNavigation, PopoverSide, Position, PropsPatch, Split, SplitPane,
-    SplitPaneRequest, SplitThickness, ViewDeclarations,
+    Color, ColorScheme, ColorValue, Direction, DividerDrag, Layer, Patch, PopoverAlign,
+    PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, Position,
+    PropsPatch, Split, SplitPane, SplitPaneRequest, SplitThickness, ViewDeclarations,
 };
 use gpui::{CursorStyle, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput};
 
@@ -41,7 +43,7 @@ fn ruled(direction: Direction, width: f64, height: f64, drag: DividerDrag, inset
             split: Some(Split {
                 direction,
                 thickness: SplitThickness::new(1.0).expect("fixture thickness"),
-                divider_color: DIVIDER,
+                divider_color: DIVIDER.into(),
                 split_change: true,
                 drag,
                 divider_inset: number(inset),
@@ -334,6 +336,69 @@ fn dividers_paint_only_between_shown_panes() -> TestResult {
     ])?;
     assert_eq!(window.painted(FIRST), Some(rect(0.0, 0.0, 450.0, 100.0)));
     assert_eq!(window.quads(DIVIDER), [rect(450.0, 0.0, 1.0, 100.0)]);
+    Ok(())
+}
+
+/// The default divider is black on a light window and white on a dark one, as macOS draws it.
+#[test]
+fn a_flip_and_a_new_accent_redraw_the_dividers_with_no_batch_no_event_and_no_layout() -> TestResult
+{
+    let drawn = [rect(200.0, 0.0, 1.0, 100.0)];
+    let (black, white) = (Color::from([0, 0, 0, 38]), Color::from([255, 255, 255, 38]));
+    let colored = |color: Option<ColorValue>| {
+        let mut split = Split {
+            thickness: SplitThickness::new(1.0).expect("fixture thickness"),
+            ..Split::default()
+        };
+        if let Some(color) = color {
+            split.divider_color = color;
+        }
+        split
+    };
+    let mut app = TestAppContext::single();
+    let (base, accent) = open_with_accent(&mut app);
+    let mut window = Window { base };
+    let props = Props {
+        view: ViewDeclarations {
+            split: Some(colored(None)),
+            ..ViewDeclarations::default()
+        }
+        .into(),
+        style: sized(401.0, 100.0).into(),
+        ..Props::default()
+    };
+    window.commit(mount(props, vec![plain(200.0), plain(200.0)]))?;
+    window.take_events();
+    assert_eq!(window.quads(black), drawn);
+
+    let before = window.counters();
+    flip(&mut window, ColorScheme::Dark);
+    assert_eq!(window.quads(white), drawn);
+    assert_eq!(window.quads(black), []);
+    let work = window.counters() - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.measures, 0);
+
+    window.commit(vec![Op::Patch {
+        id: id(SPLIT),
+        props: PropsPatch {
+            view: dekto_core::ViewPatch {
+                split: Patch::Set(colored(Some(ACCENT))),
+                ..dekto_core::ViewPatch::default()
+            }
+            .into(),
+            ..PropsPatch::default()
+        },
+    }])?;
+    let before = window.counters();
+    accent.set(Some(PURPLE));
+    notice(&mut window);
+    assert_eq!(window.quads(PURPLE), drawn);
+    let work = window.counters() - before;
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.measures, 0);
+    assert!(window.take_events().is_empty(), "JS is told nothing");
     Ok(())
 }
 
@@ -1291,7 +1356,7 @@ fn divider_inset_shortens_the_fill_but_not_the_band() -> TestResult {
             props: PropsPatch {
                 view: dekto_core::ViewPatch {
                     split: Patch::Set(Split {
-                        divider_color: DIVIDER,
+                        divider_color: DIVIDER.into(),
                         divider_inset: number(inset),
                         ..Split::default()
                     }),

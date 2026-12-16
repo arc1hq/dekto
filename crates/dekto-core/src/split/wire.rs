@@ -4,7 +4,7 @@ use super::{
     DEFAULT_DIVIDER_COLOR, DividerDrag, MAX_SPLIT_PANES, Split, SplitChange, SplitPane,
     SplitPaneRequest, SplitPaneSnapshot, SplitPriority, SplitThickness,
 };
-use crate::{Color, Direction, NodeId, NonNegative, ValueError};
+use crate::{ColorValue, Direction, NodeId, NonNegative, ValueError};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +14,7 @@ pub(super) struct SplitWire {
     #[serde(default = "default_thickness")]
     thickness: SplitThickness,
     #[serde(default = "default_divider_color")]
-    divider_color: Color,
+    divider_color: ColorValue,
     #[serde(default)]
     split_change: bool,
     #[serde(default)]
@@ -31,7 +31,7 @@ const fn default_thickness() -> SplitThickness {
     SplitThickness::DEFAULT
 }
 
-const fn default_divider_color() -> Color {
+const fn default_divider_color() -> ColorValue {
     DEFAULT_DIVIDER_COLOR
 }
 

@@ -368,7 +368,7 @@ fn a_bar_in_a_split_pane_holds_its_space_while_a_divider_drag_narrows_the_pane()
             split: Some(Split {
                 direction: Direction::Row,
                 thickness: SplitThickness::new(1.0).expect("a one-point divider"),
-                divider_color: Color::from([0, 0, 0, 255]),
+                divider_color: Color::from([0, 0, 0, 255]).into(),
                 split_change: false,
                 drag: DividerDrag::Adjacent,
                 divider_inset: number(0.0),

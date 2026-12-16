@@ -252,18 +252,20 @@ export function sameTableCell(
   return left.column === right.column;
 }
 
-/** Absent fields mean their native defaults, so canonical and full forms compare equal. */
+/**
+ * Absent fields mean their native defaults, so canonical and full forms compare equal. The
+ * divider's colour alone does not: its default is native's, and a patch to it is harmless.
+ */
 export function sameSplit(
   left: Split | undefined,
   right: Split | undefined,
 ): boolean {
   if (!left || !right) return !left === !right;
-  const leftColor = left.divider_color ?? DEFAULT_DIVIDER_COLOR;
-  const rightColor = right.divider_color ?? DEFAULT_DIVIDER_COLOR;
   return (
     (left.direction ?? "row") === (right.direction ?? "row") &&
     (left.thickness ?? 1) === (right.thickness ?? 1) &&
-    leftColor.every((channel, index) => channel === rightColor[index]) &&
+    // Four channels, eight or a name, and no two of them read alike.
+    String(left.divider_color) === String(right.divider_color) &&
     (left.split_change ?? false) === (right.split_change ?? false) &&
     (left.drag ?? "adjacent") === (right.drag ?? "adjacent") &&
     (left.divider_inset ?? 0) === (right.divider_inset ?? 0)
@@ -285,9 +287,6 @@ export function sameSplitPane(
     (left.default_collapsed ?? false) === (right.default_collapsed ?? false)
   );
 }
-
-/** The wire default of `split.divider_color`. */
-const DEFAULT_DIVIDER_COLOR: readonly number[] = [0, 0, 0, 38];
 
 /**
  * Rejects window drag, file drops, context menus, layout events and staying at the end on

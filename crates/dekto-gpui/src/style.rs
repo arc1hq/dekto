@@ -19,9 +19,10 @@ pub(crate) fn color(value: core::Color) -> Hsla {
     rgba(u32::from_be_bytes(value.into())).into()
 }
 
-/// The colour a declared `value` draws in the window whose colours `system` are. Called
-/// when a style is applied or those colours change, never from paint, which reads the
-/// result (HUE-1).
+/// The colour a declared `value` draws in the window whose colours `system` are. A style's
+/// is resolved when the style is applied or those colours change, so paint reads the
+/// result. Paint itself resolves only what its out-of-line recorders draw for a few nodes:
+/// a slider's parts, a split's dividers and a chevron's ink (HUE-1).
 pub(crate) fn resolve(value: core::ColorValue, system: &SystemColors) -> Hsla {
     match value {
         core::ColorValue::Rgba(value) => color(value),

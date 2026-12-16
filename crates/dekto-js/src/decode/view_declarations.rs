@@ -85,7 +85,7 @@ impl Decoder<'_> {
             split.thickness = thickness;
         }
         if let Some(color) =
-            object.optional(split::field::divider_color, |value| self.color(value))?
+            object.optional(split::field::divider_color, |value| self.color_value(value))?
         {
             split.divider_color = color;
         }
@@ -184,9 +184,10 @@ impl Decoder<'_> {
                 variant::<dekto_core::ChevronDirection, 32>,
             )?
             .unwrap_or(dekto_core::ChevronDirection::Down);
-        let color = object.required(chevron::field::color, |value| self.color(value))?;
-        let inactive_color =
-            object.optional(chevron::field::inactive_color, |value| self.color(value))?;
+        let color = object.required(chevron::field::color, |value| self.color_value(value))?;
+        let inactive_color = object.optional(chevron::field::inactive_color, |value| {
+            self.color_value(value)
+        })?;
         Ok(dekto_core::Chevron {
             direction,
             color,

@@ -1,4 +1,4 @@
-//! A style colour as JS declares it: one colour, a pair the window's appearance chooses
+//! A colour as JS declares it: one colour, a pair the window's appearance chooses
 //! from, or the name of a colour the system defines (HUE-1).
 use super::Color;
 
@@ -49,9 +49,10 @@ wire_enum! {
     }
 }
 
-/// A declared style colour that a renderer resolves for one window. Plain paint that
-/// nothing about a window changes (a shadow, a slider's parts) is a [`Color`] instead,
-/// so a signature says whether a colour still has to be resolved.
+/// A declared colour that a renderer resolves for one window: a style's, a slider's parts,
+/// a split's dividers and a chevron's ink. Paint that nothing about a window changes (a
+/// shadow) is a [`Color`] instead, so a signature says whether a colour still has to be
+/// resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ColorValue {
     /// The same colour in every appearance: four channels on the wire.

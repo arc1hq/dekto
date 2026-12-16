@@ -1,20 +1,20 @@
 //! Serde mirror of the `chevron` wire shapes, compiled only with the `serde` feature: the
 //! Rust test DSL and the oracle the production decoder is diffed against.
 use super::{Chevron, ChevronDirection};
-use crate::Color;
+use crate::ColorValue;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ChevronWire {
     #[serde(default)]
     direction: ChevronDirection,
-    color: Color,
+    color: ColorValue,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::protocol::wire::present"
     )]
-    inactive_color: Option<Color>,
+    inactive_color: Option<ColorValue>,
 }
 
 impl From<crate::protocol::wire::MapOnly<ChevronWire>> for Chevron {

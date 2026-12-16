@@ -2,10 +2,12 @@
 //! declared colours again, in one pass that no JS takes part in and no layout follows
 //! (HUE-1).
 //!
-//! A colour pair and a system colour's name are resolved when a style is applied, so paint,
-//! scrolling and hover read finished colours. No list of the nodes that declare one is kept,
-//! as every commit would pay for it; the pass visits all live nodes instead, and only a
-//! change of the window's colours runs it.
+//! A style's colour pair and system colour's name are resolved when the style is applied, so
+//! paint, scrolling and hover read finished colours. A slider's parts, a split's dividers
+//! and a chevron's ink are resolved where a frame records them, so the frame that follows a
+//! change is all they need. No list of the nodes that declare a style colour is kept, as
+//! every commit would pay for it; the pass visits all live nodes instead, and only a change
+//! of the window's colours runs it.
 use super::{
     Content, NodeId, NodeRef, Renderer, Slot, Style, Tree, field_frame, live, nodes::Decoration,
     props,

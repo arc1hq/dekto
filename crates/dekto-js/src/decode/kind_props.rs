@@ -367,17 +367,17 @@ impl Decoder<'_> {
             result.slide = slide;
         }
         if let Some(color) =
-            object.optional(slider::field::track_color, |value| self.color(value))?
+            object.optional(slider::field::track_color, |value| self.color_value(value))?
         {
             result.track_color = Some(color);
         }
         if let Some(color) =
-            object.optional(slider::field::fill_color, |value| self.color(value))?
+            object.optional(slider::field::fill_color, |value| self.color_value(value))?
         {
             result.fill_color = Some(color);
         }
         if let Some(color) =
-            object.optional(slider::field::thumb_color, |value| self.color(value))?
+            object.optional(slider::field::thumb_color, |value| self.color_value(value))?
         {
             result.thumb_color = Some(color);
         }

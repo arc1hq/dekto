@@ -11,6 +11,7 @@ import {
   MIN_ASPECT_RATIO,
   type Style,
   type TransitionEasing,
+  type ColorValue as WireColorValue,
   type SystemColor as WireSystemColor,
 } from "./protocol.js";
 
@@ -52,8 +53,8 @@ export interface ColorPair {
 /**
  * What `backgroundColor`, `borderColor`, `color` and `textDecorationColor` take, in a
  * style, in every overlay and in `StyleSheet.create`: a CSS hex, `rgb()` or `rgba()`
- * colour, `"transparent"`, a pair of them, or the name of a colour macOS defines. Every
- * other colour takes one plain string.
+ * colour, `"transparent"`, a pair of them, or the name of a colour macOS defines. So does
+ * `SplitView`'s `dividerColor`. Every other colour takes one plain string.
  */
 export type ColorValue =
   | SystemColor
@@ -689,26 +690,32 @@ handlers.flexBasis = (output, value, component, key) => {
   output.basis = length(value, component, key);
 };
 /**
- * The handler of a style key whose colour native resolves for its window: a name, or a
+ * Internal: a colour that native resolves for its window, as the wire has it: a name, or a
  * pair, which is sent as its light colour and then its dark one.
  */
+export function resolvedColor(
+  value: unknown,
+  component: string,
+  key: string,
+): WireColorValue {
+  if (!value || typeof value !== "object")
+    return systemColors.get(value) ?? parseColor(value, component, key);
+  const { light, dark } = value as ColorPair;
+  // Another key would be dropped in silence.
+  if (Object.keys(value).length > 2)
+    invalid(component, key, Object.keys(value));
+  return [
+    ...parseColor(light, component, `${key}.light`),
+    ...parseColor(dark, component, `${key}.dark`),
+  ];
+}
+/** The handler of a style key whose colour native resolves for its window. */
 const appearanceColor =
   (
     field: "background" | "border_color" | "color" | "text_decoration_color",
   ): Handler =>
   (output, value, component, key) => {
-    if (value && typeof value === "object") {
-      const { light, dark } = value as ColorPair;
-      // Another key would be dropped in silence.
-      if (Object.keys(value).length > 2)
-        invalid(component, key, Object.keys(value));
-      output[field] = [
-        ...parseColor(light, component, `${key}.light`),
-        ...parseColor(dark, component, `${key}.dark`),
-      ];
-    } else
-      output[field] =
-        systemColors.get(value) ?? parseColor(value, component, key);
+    output[field] = resolvedColor(value, component, key);
   };
 handlers.backgroundColor = appearanceColor("background");
 handlers.borderColor = appearanceColor("border_color");

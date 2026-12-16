@@ -246,34 +246,39 @@ test("a default split omits every wire default", () => {
   expect(splitNode(runtime).props.split).toEqual({});
 });
 
-test("the default divider colour follows the colour scheme", () => {
-  const dark = realm("dark");
-  dark.render({ panes: [{ id: "a" }] });
-  expect(splitNode(dark).props.split).toEqual({
-    divider_color: [255, 255, 255, 38],
-  });
-  const unknown = realm(null);
-  unknown.render({ panes: [{ id: "a" }] });
-  expect(splitNode(unknown).props.split).toEqual({});
-  // A live scheme change patches the default colour; returning restores it.
+test("the default divider is native's, and a change of the appearance sends nothing", () => {
+  for (const scheme of ["light", "dark", null] as const) {
+    const runtime = realm(scheme);
+    runtime.render({ panes: [{ id: "a" }] });
+    expect(splitNode(runtime).props.split).toEqual({});
+  }
   const live = realm("light");
   live.render({ panes: [{ id: "a" }] });
   live.scheme("dark");
-  expect(lastOps(live)).toEqual([
-    {
-      op: "patch",
-      id: splitNode(live).id,
-      props: { split: { set: { divider_color: [255, 255, 255, 38] } } },
-    },
-  ]);
   live.scheme("light");
-  expect(lastOps(live)).toEqual([
-    { op: "patch", id: splitNode(live).id, props: { split: { set: {} } } },
-  ]);
-  // An explicit colour wins over the scheme.
-  const explicit = realm("dark");
-  explicit.render({ dividerColor: "#00000026", panes: [{ id: "a" }] });
-  expect(splitNode(explicit).props.split).toEqual({});
+  expect(live.batches).toHaveLength(1);
+});
+
+test("a given divider colour is declared, a pair and a name included", () => {
+  const runtime = realm("dark");
+  const divider = (dividerColor: unknown) => {
+    runtime.render({ dividerColor, panes: [{ id: "a" }] });
+    return lastOps(runtime);
+  };
+  divider("#00000026");
+  const { id, props } = splitNode(runtime);
+  expect(props.split).toEqual({ divider_color: [0, 0, 0, 38] });
+  const patch = (set: object) => [
+    { op: "patch", id, props: { split: { set } } },
+  ];
+  expect(divider({ light: "#000000", dark: "#ffffff" })).toEqual(
+    patch({ divider_color: [0, 0, 0, 255, 255, 255, 255, 255] }),
+  );
+  expect(divider("separator")).toEqual(patch({ divider_color: "separator" }));
+  // The same colours written again are no change.
+  divider("separator");
+  expect(runtime.batches).toHaveLength(3);
+  expect(divider(undefined)).toEqual(patch({}));
 });
 
 test("drag and divider inset changes patch; their defaults compare equal", () => {

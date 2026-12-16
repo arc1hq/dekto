@@ -2,10 +2,16 @@
 //! GPUI's scale-2 test window: quad geometry from core's live value, snapping during a
 //! drag or a key step, and the events they post, in order, to the surface's real event
 //! callback.
+use super::color_pairs::{flip, notice};
 use super::support::{TestWindow, logical, rgba8, test_window_harness};
+use super::system_colors::{ACCENT, PURPLE, open_with_accent};
 use super::{fixtures::*, *};
+use crate::system_colors::SystemColors;
 use crate::tests::support::bounds;
-use dekto_core::{Color, Edges, Overlay, Patch, PropsPatch, SliderPatch, SliderProps};
+use dekto_core::{
+    Color, ColorScheme, ColorValue, Edges, Overlay, Patch, PropsPatch, SliderPatch, SliderProps,
+    SystemColor,
+};
 use gpui::Pixels;
 
 const SLIDER: u64 = 65_536;
@@ -59,9 +65,9 @@ fn declaration(style: Style, value: f64) -> SliderProps {
         default_value: Some(value),
         value_change: true,
         slide: true,
-        track_color: Some(TRACK),
-        fill_color: Some(FILL),
-        thumb_color: Some(THUMB),
+        track_color: Some(TRACK.into()),
+        fill_color: Some(FILL.into()),
+        thumb_color: Some(THUMB.into()),
         ..SliderProps::default()
     };
     *props.props.style = style;
@@ -930,12 +936,64 @@ fn the_ring_uses_the_default_fill_colour_and_carries_the_opacity() -> TestResult
     faded.fill_color = None;
     faded.props.style.opacity = Some(dekto_core::Opacity::new(0.5)?);
     let mut window = focused(&mut app, faded)?;
-    let half = Color {
-        a: 128,
-        ..SliderProps::DEFAULT_FILL_COLOR
-    };
+    let accent = rgba8(SystemColors::measured(ColorScheme::Light).get(SystemColor::Accent));
+    let half = Color { a: 128, ..accent };
     assert_eq!(window.rings(half), [ring_at_half()]);
-    assert_eq!(window.rings(SliderProps::DEFAULT_FILL_COLOR), []);
+    assert_eq!(window.rings(accent), []);
+    Ok(())
+}
+
+#[test]
+fn a_flip_and_a_new_accent_redraw_the_parts_with_no_batch_no_event_and_no_layout() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (base, accent) = open_with_accent(&mut app);
+    let mut window = Window { base };
+    let mut slider = declaration(padded()?, 50.0);
+    slider.track_color = Some(ColorValue::Pair {
+        light: TRACK,
+        dark: THUMB,
+    });
+    slider.fill_color = None;
+    slider.thumb_color = Some(ColorValue::System(SystemColor::Destructive));
+    window.commit(vec![create(SLIDER, slider), append(0, SLIDER)])?;
+    window.take_events();
+    let parts = |window: &mut Window, scheme, accent: Option<Color>| {
+        let system = SystemColors::measured(scheme);
+        let track = match scheme {
+            ColorScheme::Light => TRACK,
+            ColorScheme::Dark => THUMB,
+        };
+        let fill = accent.unwrap_or(rgba8(system.get(SystemColor::Accent)));
+        let thumb = rgba8(system.get(SystemColor::Destructive));
+        assert_eq!(window.quads(track).len(), 1, "track in {scheme:?}");
+        assert_eq!(window.quads(fill).len(), 1, "fill in {scheme:?}");
+        assert_eq!(window.quads(thumb).len(), 1, "thumb in {scheme:?}");
+    };
+    parts(&mut window, ColorScheme::Light, None);
+
+    let before = window.counters();
+    flip(&mut window, ColorScheme::Dark);
+    parts(&mut window, ColorScheme::Dark, None);
+    // A slider that declares no fill draws the person's accent.
+    accent.set(Some(PURPLE));
+    notice(&mut window);
+    parts(&mut window, ColorScheme::Dark, Some(PURPLE));
+    let work = window.counters() - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.measures, 0);
+    assert!(window.take_events().is_empty(), "JS is told nothing");
+
+    // The same name, declared: a patch from nothing to it changes no pixel.
+    let patched = patch(
+        SLIDER,
+        SliderPatch {
+            fill_color: Patch::Set(ACCENT),
+            ..SliderPatch::default()
+        },
+    );
+    window.commit(vec![patched])?;
+    parts(&mut window, ColorScheme::Dark, Some(PURPLE));
     Ok(())
 }
 

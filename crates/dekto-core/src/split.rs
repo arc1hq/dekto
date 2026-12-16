@@ -1,7 +1,7 @@
 //! Split View declarations, the `set_split_pane` command and the `split_change`
 //! snapshot (protocol v35), with native pane state stored outside the node arena.
 
-use crate::{Color, Direction, NodeId, NonNegative, ValueError};
+use crate::{Color, ColorValue, Direction, NodeId, NonNegative, ValueError};
 
 #[cfg(feature = "serde")]
 mod wire;
@@ -66,12 +66,21 @@ pub const MAX_SPLIT_PRIORITY: u16 = 999;
 /// Holding priority of a pane that declares none (`NSLayoutPriorityDefaultLow`).
 pub const DEFAULT_SPLIT_PRIORITY: u16 = 250;
 
-/// Divider colour of a split that declares none.
-pub const DEFAULT_DIVIDER_COLOR: Color = Color {
-    r: 0,
-    g: 0,
-    b: 0,
-    a: 38,
+/// Divider colour of a split that declares none: black in a light window and white in a
+/// dark one (HUE-1).
+pub const DEFAULT_DIVIDER_COLOR: ColorValue = ColorValue::Pair {
+    light: Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 38,
+    },
+    dark: Color {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 38,
+    },
 };
 
 /// Divider thickness: finite logical points in `0..=MAX_SPLIT_THICKNESS`.
@@ -198,8 +207,8 @@ pub struct Split {
     pub direction: Direction,
     /// Divider thickness in points, also the gap between panes.
     pub thickness: SplitThickness,
-    /// Divider paint colour.
-    pub divider_color: Color,
+    /// Divider paint colour, which a renderer resolves for its window.
+    pub divider_color: ColorValue,
     /// Whether JS subscribes to `split_change` snapshots.
     pub split_change: bool,
     /// Which panes a user divider drag resizes.

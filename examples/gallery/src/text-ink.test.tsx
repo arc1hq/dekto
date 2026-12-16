@@ -272,7 +272,10 @@ function openLayers(batches: Batch[], scheme: "light" | "dark") {
         panels.push(surface(op.id, native.window));
       if (view?.chevron) {
         const below = surface(op.id, native.window);
-        if (contrast(over(view.chevron.color, below), below) < 3)
+        if (
+          contrast(over(drawnColor(view.chevron.color, scheme), below), below) <
+          3
+        )
           chevrons.push(`chevron ${op.id}`);
       }
       const role = view?.accessibility?.role ?? "";

@@ -63,7 +63,8 @@ fn mounted(app: &mut TestAppContext) -> Result<TestWindow, Box<dyn Error>> {
             g: 60,
             b: 67,
             a: 255,
-        },
+        }
+        .into(),
         inactive_color: None,
     };
     let mut window = TestWindow::new(

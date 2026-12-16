@@ -126,38 +126,100 @@ fn a_malformed_style_colour_is_a_decode_error_naming_its_path() -> TestResult {
     Ok(())
 }
 
+/// The colours a control declares outside its style: a kind, its props in a create, its
+/// props in a patch, and where the colour is encoded in each.
+const CONTROL_COLORS: [(&str, &str, &str, &str, &str); 6] = [
+    (
+        "view",
+        "chevron:{color:COLOR}",
+        "chevron:{set:{color:COLOR}}",
+        "view/chevron/color",
+        "chevron/set/color",
+    ),
+    (
+        "view",
+        "chevron:{color:[1,2,3,4],inactive_color:COLOR}",
+        "chevron:{set:{color:[1,2,3,4],inactive_color:COLOR}}",
+        "view/chevron/inactive_color",
+        "chevron/set/inactive_color",
+    ),
+    (
+        "view",
+        "split:{direction:'column',thickness:1,divider_color:COLOR}",
+        "split:{set:{direction:'column',thickness:1,divider_color:COLOR}}",
+        "view/split/divider_color",
+        "split/set/divider_color",
+    ),
+    (
+        "slider",
+        "track_color:COLOR",
+        "track_color:{set:COLOR}",
+        "slider/track_color",
+        "track_color/set",
+    ),
+    (
+        "slider",
+        "fill_color:COLOR",
+        "fill_color:{set:COLOR}",
+        "slider/fill_color",
+        "fill_color/set",
+    ),
+    (
+        "slider",
+        "thumb_color:COLOR",
+        "thumb_color:{set:COLOR}",
+        "slider/thumb_color",
+        "thumb_color/set",
+    ),
+];
+
 #[test]
-fn a_colour_that_no_window_resolves_refuses_a_pair_and_a_name() -> TestResult {
-    for (kind, props, path) in [
-        (
-            "view",
-            "style:{shadow:{color:COLOR,offset_x:0,offset_y:0,blur:0}}",
-            "view.style.shadow.color: ",
-        ),
-        ("view", "chevron:{color:COLOR}", "view.chevron.color: "),
-        (
-            "view",
-            "split:{direction:'column',thickness:1,divider_color:COLOR}",
-            "view.split.divider_color: ",
-        ),
-        ("slider", "track_color:COLOR", "slider.track_color: "),
-        ("slider", "fill_color:COLOR", "slider.fill_color: "),
-        ("slider", "thumb_color:COLOR", "slider.thumb_color: "),
-    ] {
-        let plain = props.replace("COLOR", "[1,2,3,4]");
-        decoded_ops(&format!(
-            "{{op:'create',id:65536,kind:{{{kind}:{{{plain}}}}}}}"
-        ))?;
-        assert_create_rejected(
-            &format!("{kind}:{{"),
-            &props.replace("COLOR", PAIR),
-            &format!("ops[0].kind.{path}array entries budget exceeded"),
-        )?;
-        assert_create_rejected(
-            &format!("{kind}:{{"),
-            &props.replace("COLOR", "'accent'"),
-            &format!("ops[0].kind.{path}expected array"),
-        )?;
+fn a_control_colour_decodes_a_pair_and_a_name_in_a_create_and_in_a_patch() -> TestResult {
+    for (kind, props, patch, created, patched) in CONTROL_COLORS {
+        for (written, wire) in [
+            ("[1,2,3,4]", serde_json::json!([1, 2, 3, 4])),
+            (
+                PAIR,
+                serde_json::json!([255, 244, 206, 255, 74, 61, 18, 255]),
+            ),
+            ("'accent'", serde_json::json!("accent")),
+        ] {
+            let (props, patch) = (
+                props.replace("COLOR", written),
+                patch.replace("COLOR", written),
+            );
+            let encoded = serde_json::to_value(decoded_ops(&format!(
+                "{{op:'create',id:65536,kind:{{{kind}:{{{props}}}}}}},\
+                 {{op:'patch',id:65536,props:{{{patch}}}}}"
+            ))?)?;
+            for place in [
+                format!("/ops/0/kind/{created}"),
+                format!("/ops/1/props/{patched}"),
+            ] {
+                assert_eq!(encoded.pointer(&place), Some(&wire), "{place} of {written}");
+            }
+        }
     }
     Ok(())
+}
+
+#[test]
+fn a_shadow_colour_refuses_a_pair_and_a_name() -> TestResult {
+    let shadow =
+        |color: &str| format!("style:{{shadow:{{color:{color},offset_x:0,offset_y:0,blur:0}}}}");
+    let path = "ops[0].kind.view.style.shadow.color: ";
+    decoded_ops(&format!(
+        "{{op:'create',id:65536,kind:{{view:{{{}}}}}}}",
+        shadow("[1,2,3,4]")
+    ))?;
+    assert_create_rejected(
+        "view:{",
+        &shadow(PAIR),
+        &format!("{path}array entries budget exceeded"),
+    )?;
+    assert_create_rejected(
+        "view:{",
+        &shadow("'accent'"),
+        &format!("{path}expected array"),
+    )
 }

@@ -228,7 +228,6 @@ const COLOR_PROPS: [
     { values: ["A"] },
     (backgroundColor) => ({ backgroundColor }),
   ],
-  ["SplitView", "dividerColor", {}, (dividerColor) => ({ dividerColor })],
   ["Menu", "highlightColor", menu, (highlightColor) => ({ highlightColor })],
   // Refused while the list is closed, which is when an app would first see it.
   ["Picker", "highlightColor", {}, (highlightColor) => ({ highlightColor })],

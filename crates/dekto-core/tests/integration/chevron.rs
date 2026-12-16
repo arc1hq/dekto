@@ -50,7 +50,7 @@ fn a_new_inactive_ink_is_a_paint_only_style_change() {
     let changes = apply(&mut tree, set.clone()).unwrap();
     assert_eq!(
         chevron_of(&tree, 65536).unwrap().inactive_color,
-        Some(color(INACTIVE))
+        Some(color(INACTIVE).into())
     );
     let change = change_of(&changes, 65536);
     assert!(change.style, "{change:?}");
@@ -79,7 +79,7 @@ fn a_new_inactive_ink_is_a_paint_only_style_change() {
 fn serialization_writes_the_inactive_ink_only_when_declared() {
     let mark = Chevron {
         direction: dekto_core::ChevronDirection::Down,
-        color: color(INK),
+        color: color(INK).into(),
         inactive_color: None,
     };
     assert_eq!(
@@ -87,7 +87,7 @@ fn serialization_writes_the_inactive_ink_only_when_declared() {
         json!({"direction": "down", "color": INK})
     );
     let dimming = Chevron {
-        inactive_color: Some(color(INACTIVE)),
+        inactive_color: Some(color(INACTIVE).into()),
         ..mark
     };
     let written = serde_json::to_value(dimming).unwrap();

@@ -788,19 +788,6 @@ const rustNumber = (name: string, file = "split.rs") => {
   return value;
 };
 
-/** The Rust split divider default as `[r, g, b, a]`, and the colour one alpha step off. */
-function rustDividerColor() {
-  const color = readRustConstant(`${CORE}/split.rs`, "DEFAULT_DIVIDER_COLOR");
-  if (typeof color === "number") throw new Error("expected a Color literal");
-  const { r, g, b, a } = color;
-  if (r === undefined || g === undefined || b === undefined || a === undefined)
-    throw new Error("Color literal lacks a channel");
-  return { channels: [r, g, b, a], shifted: [r, g, b, a + 1] };
-}
-
-const hex = (channels: readonly number[]) =>
-  `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-
 describe("TypeScript wire defaults equal the Rust defaults they mirror", () => {
   for (const { component, type, file } of [
     { component: "slider", type: "SliderProps", file: "slider.rs" },
@@ -838,40 +825,29 @@ describe("TypeScript wire defaults equal the Rust defaults they mirror", () => {
     ]);
   });
 
-  test("a SplitView in the light scheme omits Rust's split defaults", () => {
-    const { channels, shifted } = rustDividerColor();
+  test("a SplitView omits Rust's split defaults", () => {
     const thickness = rustNumber("SplitThickness::DEFAULT");
     const splits = [
       {},
-      { dividerColor: hex(channels), dividerThickness: thickness },
-      { dividerColor: hex(shifted), dividerThickness: thickness + 1 },
+      { dividerThickness: thickness },
+      { dividerThickness: thickness + 1 },
     ].map((props) => {
       const runtime = realm();
       runtime.run((api) => api.split(props, {}));
       expect(runtime.errors).toEqual([]);
       return created(runtime.batches[0], "view", "split");
     });
-    expect(splits).toEqual([
-      {},
-      {},
-      { divider_color: shifted, thickness: thickness + 1 },
-    ]);
+    expect(splits).toEqual([{}, {}, { thickness: thickness + 1 }]);
   });
 
   test("an absent split field compares equal to its Rust default", () => {
-    const { channels, shifted } = rustDividerColor();
     const thickness = rustNumber("SplitThickness::DEFAULT");
-    for (const [same, different] of [
-      [{ divider_color: channels }, { divider_color: shifted }],
-      [{ thickness }, { thickness: thickness + 1 }],
-    ]) {
-      const runtime = realm();
-      runtime.run((api) => api.declared({}));
-      runtime.run((api) => api.declared({ ...same }));
-      expect(runtime.batches).toHaveLength(1);
-      runtime.run((api) => api.declared({ ...different }));
-      expect(runtime.batches).toHaveLength(2);
-    }
+    const runtime = realm();
+    runtime.run((api) => api.declared({}));
+    runtime.run((api) => api.declared({ thickness }));
+    expect(runtime.batches).toHaveLength(1);
+    runtime.run((api) => api.declared({ thickness: thickness + 1 }));
+    expect(runtime.batches).toHaveLength(2);
   });
 
   test("an absent split_pane priority compares equal to Rust's DEFAULT_SPLIT_PRIORITY", () => {

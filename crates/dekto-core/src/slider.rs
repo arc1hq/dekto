@@ -102,11 +102,11 @@ pub struct SliderProps {
     /// Retained `slide` declaration.
     pub slide: bool,
     /// Retained `track_color` declaration.
-    pub track_color: Option<crate::Color>,
+    pub track_color: Option<crate::ColorValue>,
     /// Retained `fill_color` declaration.
-    pub fill_color: Option<crate::Color>,
+    pub fill_color: Option<crate::ColorValue>,
     /// Retained `thumb_color` declaration.
-    pub thumb_color: Option<crate::Color>,
+    pub thumb_color: Option<crate::ColorValue>,
     /// Native state; Tree resets this at creation and owns all subsequent mutations.
     pub state: SliderState,
 }
@@ -136,28 +136,24 @@ impl Default for SliderProps {
 
 impl SliderProps {
     /// Native track colour when no colour is declared.
-    pub const DEFAULT_TRACK_COLOR: crate::Color = crate::Color {
+    pub const DEFAULT_TRACK_COLOR: crate::ColorValue = crate::ColorValue::Rgba(crate::Color {
         r: 200,
         g: 200,
         b: 200,
         a: 255,
-    };
+    });
 
-    /// Native filled-track colour when no colour is declared.
-    pub const DEFAULT_FILL_COLOR: crate::Color = crate::Color {
-        r: 0,
-        g: 122,
-        b: 255,
-        a: 255,
-    };
+    /// Native filled-track colour when no colour is declared: the person's accent (HUE-1).
+    pub const DEFAULT_FILL_COLOR: crate::ColorValue =
+        crate::ColorValue::System(crate::SystemColor::Accent);
 
     /// Native thumb colour when no colour is declared.
-    pub const DEFAULT_THUMB_COLOR: crate::Color = crate::Color {
+    pub const DEFAULT_THUMB_COLOR: crate::ColorValue = crate::ColorValue::Rgba(crate::Color {
         r: 255,
         g: 255,
         b: 255,
         a: 255,
-    };
+    });
 
     /// Clamps and snaps to the nearest step from min; ties round upward and an
     /// off-step maximum is unreachable. Continuous subnormal steps cannot overflow.
@@ -236,11 +232,11 @@ pub struct SliderPatch {
     /// Keep, reset or replace `slide`.
     pub slide: Patch<bool>,
     /// Keep, reset or replace `track_color`.
-    pub track_color: Patch<crate::Color>,
+    pub track_color: Patch<crate::ColorValue>,
     /// Keep, reset or replace `fill_color`.
-    pub fill_color: Patch<crate::Color>,
+    pub fill_color: Patch<crate::ColorValue>,
     /// Keep, reset or replace `thumb_color`.
-    pub thumb_color: Patch<crate::Color>,
+    pub thumb_color: Patch<crate::ColorValue>,
 }
 
 impl SliderPatch {

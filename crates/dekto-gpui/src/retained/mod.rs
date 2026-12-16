@@ -412,7 +412,7 @@ pub(crate) struct Renderer {
     selection_look: SelectionLook,
     /// What declared colour pairs and system colour names draw as in this window, replaced
     /// with `selection_look.colors`. Beside them, not in them: every paint copies those, and
-    /// no paint reads this (HUE-1).
+    /// borrows this for its native recorders alone (HUE-1).
     system_colors: crate::system_colors::SystemColors,
     /// The file drag from another app over this window, while one is.
     file_drag: Option<drag::FileDrag>,

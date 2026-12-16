@@ -28,11 +28,11 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     slide: Patch<bool>,
     #[serde(default)]
-    track_color: Patch<crate::Color>,
+    track_color: Patch<crate::ColorValue>,
     #[serde(default)]
-    fill_color: Patch<crate::Color>,
+    fill_color: Patch<crate::ColorValue>,
     #[serde(default)]
-    thumb_color: Patch<crate::Color>,
+    thumb_color: Patch<crate::ColorValue>,
 
     #[serde(default)]
     animating: Patch<bool>,

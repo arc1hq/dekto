@@ -364,8 +364,8 @@ fn toolbar_batch(root: NodeId) -> Result<dekto_core::Batch> {
                     toolbar: Some(Toolbar::Overflow),
                     chevron: Some(Chevron {
                         direction: ChevronDirection::DoubleRight,
-                        color: color(111, 111, 111, 255),
-                        inactive_color: Some(color(181, 181, 181, 255)),
+                        color: color(111, 111, 111, 255).into(),
+                        inactive_color: Some(color(181, 181, 181, 255).into()),
                     }),
                     ..ViewDeclarations::default()
                 }

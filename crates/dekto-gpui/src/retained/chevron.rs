@@ -8,6 +8,7 @@
 //! pop-up pair's chevrons sit 6 pt apart, centre to centre. `NSToolbar`'s overflow (»)
 //! button draws two right chevrons with the same 45 degree arms in about 15.5 x 14 pt of
 //! ink (desk-15, on screen at 2x), which the `DoubleRight` mark keeps with the same stroke.
+use crate::system_colors::SystemColors;
 use dekto_core::ChevronDirection;
 use gpui::{Bounds, ContentMask, Path, PathVertex, Pixels, Point, Size, point, px, size};
 use std::cmp;
@@ -144,15 +145,21 @@ pub(super) fn intrinsic(direction: ChevronDirection) -> gpui::Size<Pixels> {
     size(px(ink.width), px(ink.height))
 }
 
-/// The ink a declared mark draws: `inactive_color` while its window is not key, when
-/// declared (v59), else `color`. Activation notifies the surface, so the next frame
-/// repaints the mark with no commit and no JS, as it does the Stepper's arrows.
-pub(super) fn ink(chevron: dekto_core::Chevron, inactive: bool) -> gpui::Hsla {
-    crate::style::color(
+/// The ink a declared mark draws in the window whose colours `system` holds:
+/// `inactive_color` while that window is not key, when declared (v59), else `color`.
+/// Activation notifies the surface, so the next frame repaints the mark with no commit and
+/// no JS, as it does the Stepper's arrows.
+pub(super) fn ink(
+    chevron: dekto_core::Chevron,
+    inactive: bool,
+    system: &SystemColors,
+) -> gpui::Hsla {
+    crate::style::resolve(
         chevron
             .inactive_color
             .filter(|_| inactive)
             .unwrap_or(chevron.color),
+        system,
     )
 }
 

@@ -83,13 +83,13 @@ const MEASURED: [(SystemColor, [u8; 4], [u8; 4]); 17] = [
 ];
 
 /// Another accent than the measured one.
-const PURPLE: Color = Color {
+pub(super) const PURPLE: Color = Color {
     r: 150,
     g: 60,
     b: 170,
     a: 255,
 };
-const ACCENT: ColorValue = ColorValue::System(SystemColor::Accent);
+pub(super) const ACCENT: ColorValue = ColorValue::System(SystemColor::Accent);
 
 /// The measured colours with `accent` as the person's accent.
 fn accented(scheme: ColorScheme, accent: Option<Color>) -> SystemColors {
@@ -100,7 +100,7 @@ fn accented(scheme: ColorScheme, accent: Option<Color>) -> SystemColors {
 
 /// An active window that reads its accent from the returned cell, as a real one reads the
 /// person's setting. `None` is the measured accent.
-fn open_with_accent(app: &mut TestAppContext) -> (TestWindow, Rc<Cell<Option<Color>>>) {
+pub(super) fn open_with_accent(app: &mut TestAppContext) -> (TestWindow, Rc<Cell<Option<Color>>>) {
     let accent = Rc::new(Cell::new(None));
     let read = accent.clone();
     app.update(|cx| {

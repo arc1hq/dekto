@@ -576,6 +576,7 @@ impl Renderer {
             animation,
             list_indices,
             selection_look,
+            system_colors,
             splits: super::split::Splits { split_layouts, .. },
             date_fields,
             ..
@@ -630,6 +631,7 @@ impl Renderer {
                 stepper_pressed,
                 emphasized,
                 selection_colors: selection_look.colors,
+                system_colors,
                 frame: *frame,
                 scale,
                 reorder_line: reorder.and_then(|reorder| reorder.line),
@@ -751,6 +753,9 @@ struct Traversal<'a> {
     /// the inactive one.
     emphasized: Option<dekto_core::NodeId>,
     selection_colors: crate::selection_colors::SelectionColors,
+    /// Resolves the colours the native recorders draw themselves (HUE-1); the loop over the
+    /// nodes never reads it.
+    system_colors: &'a crate::system_colors::SystemColors,
     frame: u64,
     scale: f32,
     /// The list a reorder drag marks a gap in, and the gap.

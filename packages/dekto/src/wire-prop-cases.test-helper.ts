@@ -4,6 +4,7 @@ import type {
   AccessibilityValue,
   Chevron,
   Color,
+  ColorValue,
   Combobox,
   FocusGroup,
   ImageSource,
@@ -368,6 +369,8 @@ const DEFAULT_FOCUSABLE: WireCase = {
 
 const black: Color = [0, 0, 0, 255];
 const white: Color = [255, 255, 255, 255];
+/** Black in Light, white in Dark. */
+const BLACK_OR_WHITE: ColorValue = [0, 0, 0, 255, 255, 255, 255, 255];
 
 const IMAGE_SOURCE = { source: { bundle: "a.png" } };
 
@@ -392,8 +395,6 @@ const OUTLINE_ROW: OutlineRow = {
   expanded: false,
 };
 const MULTILINE: Multiline = { max_lines: 3 };
-// One channel off the default divider colour, so only the colour term sees it.
-const DIVIDER: Color = [0, 0, 0, 39];
 type ModalLayer = Extract<Layer, { modal: unknown }>["modal"];
 type SheetLayer = Extract<Layer, { sheet: unknown }>["sheet"];
 const MODAL: ModalLayer = { open: true };
@@ -581,7 +582,7 @@ export const CASES: {
       {
         direction: { direction: "column" },
         thickness: { thickness: 2 },
-        divider_color: { divider_color: DIVIDER },
+        divider_color: { divider_color: "separator" },
         split_change: { split_change: true },
         drag: { drag: "last" },
         divider_inset: { divider_inset: 4 },
@@ -615,8 +616,8 @@ export const CASES: {
       { color: black },
       {
         direction: { direction: "up_down", color: black },
-        color: { color: white },
-        inactive_color: { color: black, inactive_color: white },
+        color: { color: "label" },
+        inactive_color: { color: black, inactive_color: BLACK_OR_WHITE },
       },
     ),
     toolbar: compound<Toolbar>(
@@ -768,8 +769,8 @@ export const CASES: {
     disabled: slider("disabled", true, false),
     value_change: slider("value_change", true, false),
     slide: slider("slide", true, false),
-    track_color: slider("track_color", black, white),
-    fill_color: slider("fill_color", black, white),
+    track_color: slider("track_color", black, BLACK_OR_WHITE),
+    fill_color: slider("fill_color", black, "accent"),
     thumb_color: slider("thumb_color", black, white),
   },
   stepper: {

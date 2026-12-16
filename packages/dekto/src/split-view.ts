@@ -12,7 +12,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useColorScheme } from "./appearance.js";
 import { MAX_SPLIT_THICKNESS, type Split, type SplitPane } from "./protocol.js";
 import type {
   HostProps,
@@ -21,8 +20,9 @@ import type {
   SplitPaneState,
 } from "./shadow-tree.js";
 import {
+  type ColorValue,
   MAX_LAYOUT_POINTS,
-  parseColor,
+  resolvedColor,
   type StyleInput,
   StyleSheet,
   type ViewStyle,
@@ -45,8 +45,11 @@ export interface SplitViewProps {
   direction?: "row" | "column";
   /** Divider thickness in points, `0..=64`; defaults to 1. */
   dividerThickness?: number;
-  /** CSS hex colour; defaults to a 15% black or white line by colour scheme. */
-  dividerColor?: string;
+  /**
+   * One colour, a `ColorPair` or a `SystemColor`; defaults to a 15% line, black in Light
+   * and white in Dark.
+   */
+  dividerColor?: ColorValue;
   /**
    * Called for each native snapshot with every pane keyed by `id`. `active` is true
    * during a divider drag and false on its final snapshot: persist sizes then.
@@ -121,10 +124,6 @@ const styles = StyleSheet.create({
 
 const DEFAULT_PRIORITY = 250;
 
-const LIGHT_DIVIDER: [number, number, number, number] = [0, 0, 0, 38];
-
-const DARK_DIVIDER: [number, number, number, number] = [255, 255, 255, 38];
-
 function points(value: unknown, name: string): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isFinite(value))
@@ -189,13 +188,6 @@ function useSplitView(
     throw new RangeError(
       `SplitView dividerThickness must be from 0 to ${MAX_SPLIT_THICKNESS}`,
     );
-  const scheme = useColorScheme();
-  const color =
-    props.dividerColor === undefined
-      ? scheme === "dark"
-        ? DARK_DIVIDER
-        : LIGHT_DIVIDER
-      : parseColor(props.dividerColor, "SplitView", "dividerColor");
   const [paneInterest, interestChanged] = useState(false);
   const [registry] = useState<Registry>(() => ({
     panes: new Map(),
@@ -210,8 +202,12 @@ function useSplitView(
   if (direction === "column") split.direction = "column";
   if (thickness !== undefined && thickness !== 1)
     split.thickness = thickness === 0 ? 0 : thickness;
-  if (color.some((channel, index) => channel !== LIGHT_DIVIDER[index]))
-    split.divider_color = color;
+  if (props.dividerColor !== undefined)
+    split.divider_color = resolvedColor(
+      props.dividerColor,
+      "SplitView",
+      "dividerColor",
+    );
   if (subscribed) split.split_change = true;
   if (drag !== "adjacent") split.drag = drag;
   if (inset !== 0) split.divider_inset = inset;

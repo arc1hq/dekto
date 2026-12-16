@@ -504,8 +504,8 @@ export const table = z
   );
 export const chevron = z.strictObject({
   direction: z.enum(["down", "up_down", "double_right"]).optional(),
-  color,
-  inactive_color: color.optional(),
+  color: colorValue,
+  inactive_color: colorValue.optional(),
 });
 /** A toolbar role (v58): exactly one key, each body an object; only `item` has a field. */
 export const toolbar = z.union([
@@ -528,7 +528,7 @@ export const split = z
   .strictObject({
     direction,
     thickness: z.number().min(0).max(MAX_SPLIT_THICKNESS),
-    divider_color: color,
+    divider_color: colorValue,
     split_change: z.boolean(),
     drag: z.enum(["adjacent", "last"]),
     divider_inset: nonnegative,
@@ -729,9 +729,9 @@ export const sliderProps = leafProps
     disabled: z.boolean().optional(),
     value_change: z.boolean().optional(),
     slide: z.boolean().optional(),
-    track_color: color.optional(),
-    fill_color: color.optional(),
-    thumb_color: color.optional(),
+    track_color: colorValue.optional(),
+    fill_color: colorValue.optional(),
+    thumb_color: colorValue.optional(),
   })
   .refine((value) =>
     Object.values(value).every((field) => field !== undefined),
@@ -769,9 +769,9 @@ export const propsPatch = z
     disabled: patch(z.boolean()),
     value_change: patch(z.boolean()),
     slide: patch(z.boolean()),
-    track_color: patch(color),
-    fill_color: patch(color),
-    thumb_color: patch(color),
+    track_color: patch(colorValue),
+    fill_color: patch(colorValue),
+    thumb_color: patch(colorValue),
 
     animating: patch(z.boolean()),
     source: patch(imageRequest),

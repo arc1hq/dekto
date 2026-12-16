@@ -86,19 +86,19 @@ pub(super) struct Wire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    track_color: Option<crate::Color>,
+    track_color: Option<crate::ColorValue>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    fill_color: Option<crate::Color>,
+    fill_color: Option<crate::ColorValue>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    thumb_color: Option<crate::Color>,
+    thumb_color: Option<crate::ColorValue>,
 }
 
 fn focusable_default() -> crate::Focusable {

@@ -192,7 +192,7 @@ fn split() -> Result<Vec<Op>, Box<dyn Error>> {
                     split: Some(Split {
                         direction: Direction::Row,
                         thickness: SplitThickness::new(1.0)?,
-                        divider_color: dekto_core::Color::from([0, 0, 0, 255]),
+                        divider_color: dekto_core::Color::from([0, 0, 0, 255]).into(),
                         split_change: false,
                         drag: DividerDrag::Adjacent,
                         divider_inset: NonNegative::ZERO,

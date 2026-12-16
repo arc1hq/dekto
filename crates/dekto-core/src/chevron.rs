@@ -2,7 +2,7 @@
 //! `inactive_color` since v59): a native chevron mark, drawn by the renderer from a cached
 //! template in the declared ink, with an intrinsic size so layout needs no font. It
 //! replaces text glyphs that depended on font fallback.
-use crate::Color;
+use crate::ColorValue;
 
 #[cfg(feature = "serde")]
 mod wire;
@@ -39,9 +39,10 @@ wire_enum! {
 pub struct Chevron {
     /// The mark drawn.
     pub direction: ChevronDirection,
-    /// The mark's ink, multiplied by the View's inherited opacity.
-    pub color: Color,
+    /// The mark's ink, which a renderer resolves for its window (HUE-1), multiplied by the
+    /// View's inherited opacity.
+    pub color: ColorValue,
     /// The ink while the View's window is not key (v59), multiplied by the inherited
     /// opacity like `color`; `None` draws `color` in both states.
-    pub inactive_color: Option<Color>,
+    pub inactive_color: Option<ColorValue>,
 }

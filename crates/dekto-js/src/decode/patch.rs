@@ -306,21 +306,21 @@ impl Decoder<'_> {
         }
         if let Some(patch) =
             self.patch_field(object, props_patch::field::track_color, |decoder, value| {
-                decoder.color(value)
+                decoder.color_value(value)
             })?
         {
             slider.track_color = patch;
         }
         if let Some(patch) =
             self.patch_field(object, props_patch::field::fill_color, |decoder, value| {
-                decoder.color(value)
+                decoder.color_value(value)
             })?
         {
             slider.fill_color = patch;
         }
         if let Some(patch) =
             self.patch_field(object, props_patch::field::thumb_color, |decoder, value| {
-                decoder.color(value)
+                decoder.color_value(value)
             })?
         {
             slider.thumb_color = patch;

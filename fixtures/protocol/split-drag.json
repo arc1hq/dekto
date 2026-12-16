@@ -469,7 +469,7 @@
               "split": {
                 "direction": "row",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "last",
                 "divider_inset": 6.0
@@ -491,7 +491,7 @@
               "split": {
                 "direction": "row",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "adjacent",
                 "divider_inset": 0.0
@@ -513,7 +513,7 @@
               "split": {
                 "direction": "row",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "adjacent",
                 "divider_inset": 0.0
@@ -535,7 +535,7 @@
               "split": {
                 "direction": "column",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "last",
                 "divider_inset": 16777216.0
@@ -607,7 +607,7 @@
               "split": {
                 "direction": "row",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "adjacent",
                 "divider_inset": 0.5
@@ -629,7 +629,7 @@
               "split": {
                 "direction": "row",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "last",
                 "divider_inset": 0.0
@@ -651,7 +651,7 @@
               "split": {
                 "direction": "row",
                 "thickness": 1.0,
-                "divider_color": [0, 0, 0, 38],
+                "divider_color": [0, 0, 0, 38, 255, 255, 255, 38],
                 "split_change": false,
                 "drag": "adjacent",
                 "divider_inset": 0.0

@@ -8,7 +8,7 @@ fn empty_declarations_decode_to_defaults_and_serialize_every_field()
     assert_eq!(split, Split::default());
     assert_eq!(
         serde_json::to_value(split)?,
-        serde_json::json!({"direction":"row","thickness":1.0,"divider_color":[0,0,0,38],"split_change":false,"drag":"adjacent","divider_inset":0.0})
+        serde_json::json!({"direction":"row","thickness":1.0,"divider_color":[0,0,0,38,255,255,255,38],"split_change":false,"drag":"adjacent","divider_inset":0.0})
     );
     let pane: SplitPane = serde_json::from_str("{}")?;
     assert_eq!(pane, SplitPane::default());

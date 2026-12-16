@@ -76,7 +76,7 @@ fn header_split(subscribed: bool) -> Result<Split, Box<dyn Error>> {
     Ok(Split {
         direction: Direction::Row,
         thickness: SplitThickness::new(1.0)?,
-        divider_color: Color::from([0, 0, 0, 25]),
+        divider_color: Color::from([0, 0, 0, 25]).into(),
         split_change: subscribed,
         ..Split::default()
     })

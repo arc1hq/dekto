@@ -148,7 +148,7 @@ impl Shape {
                         split: Some(Split {
                             direction: Direction::Row,
                             thickness: SplitThickness::new(1.0)?,
-                            divider_color: Color::from([0, 0, 0, 25]),
+                            divider_color: Color::from([0, 0, 0, 25]).into(),
                             split_change: false,
                             ..Split::default()
                         }),

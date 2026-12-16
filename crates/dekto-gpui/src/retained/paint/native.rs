@@ -161,6 +161,7 @@ pub(super) fn record_dividers(
         .clips
         .bounds(clip)
         .unwrap_or(traversal.hits.viewport());
+    let system = traversal.system_colors;
     let hits = &mut *traversal.hits;
     super::super::split::dividers(
         traversal.splits,
@@ -170,7 +171,11 @@ pub(super) fn record_dividers(
         origin,
         traversal.scale,
         |divider| {
-            if let Some((bounds, color)) = divider.fill {
+            let fill = divider
+                .fill
+                .map(|(bounds, color)| (bounds, crate::style::resolve(color, system)))
+                .filter(|(_, color)| !color.is_transparent());
+            if let Some((bounds, color)) = fill {
                 let mut clear = color;
                 clear.a = 0.0;
                 scratch.quad(ClippedQuad {
@@ -212,7 +217,8 @@ fn record_slider(
         super::super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
     let ring =
         traversal.ring == Some(state.id) && !slider.disabled && slider.props.focus_style.is_empty();
-    for quad in super::super::slider::quads(slider, content, opacity, ring) {
+    let system = traversal.system_colors;
+    for quad in super::super::slider::quads(slider, content, opacity, ring, system) {
         scratch.quad(ClippedQuad { quad, clip });
     }
 }
@@ -312,7 +318,8 @@ fn record_chevron(
         .intersect(&viewport);
     scratch.ops.push(PaintOp::Path {
         path: super::super::chevron::path(chevron.direction, content, traversal.scale),
-        color: super::super::chevron::ink(chevron, traversal.inactive).opacity(opacity),
+        color: super::super::chevron::ink(chevron, traversal.inactive, traversal.system_colors)
+            .opacity(opacity),
         clip: visible,
     });
 }

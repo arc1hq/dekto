@@ -426,22 +426,25 @@ CoreText font fallback and line-box metrics.
 | Field                  | Value                                     | Default        |
 | ---------------------- | ----------------------------------------- | -------------- |
 | `direction`            | `"down"`, `"up_down"` or `"double_right"` | `down`         |
-| `color`                | Color: four integer channels in `0..=255` | none           |
-| `inactive_color` (v59) | Color, as `color`                         | `color` itself |
+| `color`                | ColorValue (v69; a Color before)          | none           |
+| `inactive_color` (v59) | ColorValue, as `color`                    | `color` itself |
 
 - **Decode.** `color` is required, `direction` and `inactive_color` optional;
   serialization writes `direction` and `color` always and `inactive_color` only when
   declared. Any other key (`inactiveColor` included), another direction (`"Down"`,
   `"up-down"`, `"left"`, a trailing space), `null` for the declaration or any field, a
-  non-object, and a `color` or `inactive_color` that is not exactly four integers in
-  `0..=255` fail decode, in create props and in a patch `set`. The patch is `"keep"`,
-  `"reset"` (no mark) or `{"set": …}`; a `set` without `inactive_color` removes it.
+  non-object, and a `color` or `inactive_color` that is no
+  [ColorValue](#style-values) fail decode, in create props and in a patch `set`. The
+  patch is `"keep"`, `"reset"` (no mark) or `{"set": …}`; a `set` without
+  `inactive_color` removes it.
 - **Kinds.** View only. Text props have no `chevron` key, so a Text create naming one
   fails decode; a patch that sets or resets it on any kind but View is an apply `kind`
   error, as for `table`. JS throws `Text cannot draw a chevron` before anything is sent.
 - **Paint.** The mark is centred in the View's content box (inside border and padding)
   after the View's background and before its children and border, in `color` times the
-  inherited opacity. While the View's window is not key (the state `inactive_style`
+  inherited opacity. Native resolves a pair and a name where it records the mark, so a
+  change of appearance, accent or contrast repaints it in the frame that restyles the
+  window, with no batch. While the View's window is not key (the state `inactive_style`
   follows, [Inactive-window overlay](#inactive-window-overlay)) a declared
   `inactive_color` replaces `color`, times the same opacity; without one the mark keeps
   `color`. When the window gains or loses key status the frame that activation change
@@ -863,7 +866,7 @@ is `undefined`, as an update resets it.
 
 - Every numeric style value has magnitude at most 16777216 (2^24), including percentages, edges and flex factors. Larger values fail construction and decode with the value and bound, before application. GPUI uses f32; this bound preserves exact whole-number conversion and leaves arithmetic headroom.
 - Measurements are logical points, independent of device scale.
-- A ColorValue (v69, [HUE-1](decisions/HUE-1.md)) is what `background`, `border_color`, `color` and `text_decoration_color` take, in a base style and in every overlay. Four channels are one colour, with the bytes it always had. Eight are a pair, and native draws the light or the dark one by the window's effective appearance, the one `useColorScheme` reports. A string is one of the [colour names](#colour-names), and native draws what macOS has for it in that window. It resolves a pair or a name when it applies the style, so paint reads finished colours. A change of appearance, and for a name also of the accent colour or of Increase Contrast, resolves every live node's colours again in one pass: no batch, no JS and no layout. The change snaps: it starts no transition, and a `background` or `border_color` in flight whose colour it moves stops and draws the new target, while an opacity, a margin and a colour it leaves alone run on. Any other number of channels fails decode (`ops[0].kind.view.style.background: expected four or eight tuple entries, got 5`; over eight, `array entries budget exceeded`), as does a channel that is no integer in 0..=255, with its index. A string that is no name fails with `unknown variant`, and one over 32 bytes with `string bytes budget exceeded`. Every other colour (`shadow.color`, a slider's three, a split's `divider_color`, a chevron's two) is a Color and refuses a pair and a name. JS sends a pair for `{ light, dark }` and a name for its camelCase spelling, and refuses either, naming the prop, where a plain colour belongs: `View style.shadowColor: invalid value accent`.
+- A ColorValue (v69, [HUE-1](decisions/HUE-1.md)) is what `background`, `border_color`, `color` and `text_decoration_color` take, in a base style and in every overlay, and what a slider's three colours, a split's `divider_color` and a chevron's two take. Four channels are one colour, with the bytes it always had. Eight are a pair, and native draws the light or the dark one by the window's effective appearance, the one `useColorScheme` reports. A string is one of the [colour names](#colour-names), and native draws what macOS has for it in that window. It resolves a style's pair or name when it applies the style, so paint reads finished colours, and a slider's, a split's or a chevron's where it records that part, out of the same table. A change of appearance, and for a name also of the accent colour or of Increase Contrast, resolves every live node's colours again in one pass: no batch, no JS and no layout. The change snaps: it starts no transition, and a `background` or `border_color` in flight whose colour it moves stops and draws the new target, while an opacity, a margin and a colour it leaves alone run on. Any other number of channels fails decode (`ops[0].kind.view.style.background: expected four or eight tuple entries, got 5`; over eight, `array entries budget exceeded`), as does a channel that is no integer in 0..=255, with its index. A string that is no name fails with `unknown variant`, and one over 32 bytes with `string bytes budget exceeded`. The one other colour, `shadow.color`, is a Color and refuses a pair and a name. JS sends a pair for `{ light, dark }` and a name for its camelCase spelling, and refuses either, naming the prop, where a plain colour belongs: `View style.shadowColor: invalid value accent`.
 - Percent units are percentage points, resolved against the containing block (flex basis uses its main axis).
 - Auto min/max denotes unconstrained intrinsic/default bounds.
 - JS parses color strings. Core accepts numeric channels and, in a ColorValue, a name; renderers normalize/premultiply as needed.
@@ -1891,13 +1894,15 @@ Every split object is exact and decodes from an object only: an array in its pla
 | --------------------- | ------------------------- | ------------ |
 | `direction`           | `"row"`, `"column"`       | `"row"`      |
 | `thickness`           | finite points in `0..=64` | 1            |
-| `divider_color`       | RGBA channels `0..=255`   | `[0,0,0,38]` |
+| `divider_color`       | ColorValue (v69)          | see below    |
 | `split_change`        | boolean                   | false        |
 | `drag` (v42)          | `"adjacent"`, `"last"`    | `"adjacent"` |
 | `divider_inset` (v42) | points in `0..=16777216`  | 0            |
 
 - `direction`: a row split places panes side by side with vertical dividers.
 - `thickness` is the divider thickness in points.
+- `divider_color` defaults to the pair `[0,0,0,38,255,255,255,38]`, black in Light and white
+  in Dark (before v69 to `[0,0,0,38]` in both). JS sends it only for a `dividerColor`.
 - `split_change` subscribes to `split_change`.
 - `drag` accepts only the two lowercase strings. It chooses which panes a user
   divider drag resizes (see [Dividers](#dividers)).
@@ -3428,7 +3433,8 @@ fails apply with `kind`. Real changes set `NodeChange::indicator`; no-ops and ch
 reverted within a batch do not. Failed batches restore the entire declaration.
 
 `style.color` is the arc colour, default `[153,153,153,255]`, never inherited from
-ancestors. State overlays can override it; accumulated opacity applies as usual.
+ancestors. Like any style's `color` it may be a pair or a name. State overlays can
+override it; accumulated opacity applies as usual.
 The kind has no intrinsic size; style and flex determine its box. The public JS
 `ActivityIndicator` supplies a square of 20 points (`size="small"`, the default),
 36 points (`size="large"`), or a numeric diameter. `style` overrides those dimensions;
@@ -3498,8 +3504,9 @@ is described after the event shapes below and in [slider](gpui/components/slider
 - `disabled`, `value_change` and `slide` are booleans, default false, patchable and
   resettable. Disabled refuses native edits, including unchanged values. Range
   patches still clamp and snap while disabled.
-- `track_color`, `fill_color`, `thumb_color` are optional RGBA tuples, resettable to
-  native defaults `[200,200,200,255]`, `[0,122,255,255]`, `[255,255,255,255]`.
+- `track_color`, `fill_color`, `thumb_color` are optional ColorValues (v69; Colors before),
+  resettable to native defaults `[200,200,200,255]`, `"accent"`, `[255,255,255,255]`. The
+  focus ring draws the fill's.
 - `Tree::slider_state(id)` exposes the native value and its revision (0..=2^53−1),
   including detached sliders. `Tree::set_slider_value(id, f64)` is native-only:
   clamps/snaps, refuses disabled changes and returns whether the value changed.
@@ -4412,4 +4419,4 @@ Invalid scalar/style values are decode/construction failures, never ApplyError.
 | 66      | Startup's `fonts`, the font families the app declares ([Startup](#startup))                                                                                                                                                                                                                                                                                                      | Yes: startup requires `fonts`                                                                 |
 | 67      | The `font_family` style field's declared family names, one of Startup's `fonts` ([Style values](#style-values))                                                                                                                                                                                                                                                                  | No                                                                                            |
 | 68      | The `status_items` op and the `status_items` apply error ([Status items](#status-items))                                                                                                                                                                                                                                                                                         | No                                                                                            |
-| 69      | `secure`, `frame` on [TextInput](#textinput); a `focus` op, `scroll_list` on Views, its `animated`, three props, a list field, `layout_change` and `at_end_change` events ([CTL-1](decisions/CTL-1.md)); `append_text`; colour pairs and [names](#colour-names) in the four style colours ([HUE-1](decisions/HUE-1.md)); `focusable`'s `"keyboard"` and `default_action` (HUE-1) | No                                                                                            |
+| 69      | `secure`, `frame` on [TextInput](#textinput); a `focus` op, `scroll_list` on Views, its `animated`, three props, a list field, `layout_change` and `at_end_change` events ([CTL-1](decisions/CTL-1.md)); `append_text`; colour pairs and [names](#colour-names) in all but shadow colours ([HUE-1](decisions/HUE-1.md)); `focusable`'s `"keyboard"` and `default_action` (HUE-1) | No                                                                                            |

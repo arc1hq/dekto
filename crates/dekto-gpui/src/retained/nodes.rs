@@ -812,7 +812,8 @@ mod tests {
                         g: 0,
                         b: 0,
                         a: 255,
-                    },
+                    }
+                    .into(),
                     inactive_color: None,
                 }),
                 ..dekto_core::ViewDeclarations::default()

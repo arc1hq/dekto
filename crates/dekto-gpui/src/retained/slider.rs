@@ -37,6 +37,7 @@
 //! accessibility values stale, because it moves neither the tree revision nor the
 //! layout generation that otherwise invalidate the cached snapshot.
 use super::{Renderer, layout::LayoutTree, nodes::Slot};
+use crate::system_colors::SystemColors;
 use dekto_core::{Event, EventKind, Modifiers, NodeId, SliderProps, Tree, ValueChange};
 use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, Point, px, quad};
 
@@ -276,7 +277,7 @@ pub(super) fn has_area(bounds: Bounds<Pixels>) -> bool {
 /// The track, fill and thumb quads, in paint order, of `slider` at its live value drawn
 /// in `content` with accumulated `opacity`, then the focus ring when `focus_ring`. A
 /// part with no area is left out, so a slider at its minimum draws no fill and a box
-/// with no area draws nothing, not even a ring.
+/// with no area draws nothing, not even a ring. Its colours are resolved out of `system`.
 // Called from the paint loop for sliders only. Never inlined: inlined into that loop, as
 // some codegen-unit groupings did, it made every node about 6% slower. Not `#[cold]`
 // (see `paint::record_node`).
@@ -286,10 +287,11 @@ pub(super) fn quads(
     content: Bounds<Pixels>,
     opacity: f32,
     focus_ring: bool,
+    system: &SystemColors,
 ) -> impl Iterator<Item = PaintQuad> {
     let parts = Track::new(content).parts(fraction(slider, slider.state.value()));
-    let color = |declared: Option<dekto_core::Color>, default| {
-        crate::style::color(declared.unwrap_or(default))
+    let color = |declared: Option<dekto_core::ColorValue>, default| {
+        crate::style::resolve(declared.unwrap_or(default), system)
     };
     let track = color(slider.track_color, SliderProps::DEFAULT_TRACK_COLOR);
     let fill = color(slider.fill_color, SliderProps::DEFAULT_FILL_COLOR);

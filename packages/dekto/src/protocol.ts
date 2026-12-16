@@ -207,7 +207,8 @@ export type SystemColor =
   | "destructive_pressed"
   | "focus_ring";
 /**
- * A style's colour: one colour, or the light one and then the dark one, which native
+ * A colour native resolves for its window (a style's, a slider's parts, a split's divider,
+ * a chevron's ink): one colour, or the light one and then the dark one, which native
  * chooses between by the window's appearance, or a colour macOS defines (HUE-1).
  */
 export type ColorValue =
@@ -481,9 +482,9 @@ export interface PropsPatch {
   disabled?: Patch<boolean>;
   value_change?: Patch<boolean>;
   slide?: Patch<boolean>;
-  track_color?: Patch<Color>;
-  fill_color?: Patch<Color>;
-  thumb_color?: Patch<Color>;
+  track_color?: Patch<ColorValue>;
+  fill_color?: Patch<ColorValue>;
+  thumb_color?: Patch<ColorValue>;
 
   animating?: Patch<boolean>;
   source?: Patch<ImageRequest>;
@@ -607,9 +608,10 @@ export interface SliderNodeProps extends LeafNodeProps {
   disabled?: boolean;
   value_change?: boolean;
   slide?: boolean;
-  track_color?: Color;
-  fill_color?: Color;
-  thumb_color?: Color;
+  track_color?: ColorValue;
+  /** Default `"accent"`. */
+  fill_color?: ColorValue;
+  thumb_color?: ColorValue;
 }
 /** Creation-fixed Gregorian date field configuration; arrows default true. */
 export interface DateMode {
@@ -1062,8 +1064,8 @@ export interface TableCell {
  */
 export interface Chevron {
   direction?: "down" | "up_down" | "double_right";
-  color: Color;
-  inactive_color?: Color;
+  color: ColorValue;
+  inactive_color?: ColorValue;
 }
 /** Most children of one toolbar `bar` View, checked at batch end (v58). */
 export const MAX_TOOLBAR_CHILDREN = 256;
@@ -1320,8 +1322,8 @@ export interface Split {
   direction?: "row" | "column";
   /** Points in `0..=64`, default 1. */
   thickness?: number;
-  /** Default `[0, 0, 0, 38]`. */
-  divider_color?: Color;
+  /** Default black at 38 in Light and white at 38 in Dark. */
+  divider_color?: ColorValue;
   /** Subscribe to `split_change`; default false. */
   split_change?: boolean;
   /**

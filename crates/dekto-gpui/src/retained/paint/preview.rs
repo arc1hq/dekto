@@ -65,6 +65,7 @@ impl Renderer {
             root,
             frame,
             selection_look,
+            system_colors,
             splits: super::super::split::Splits { split_layouts, .. },
             date_fields,
             ..
@@ -137,6 +138,7 @@ impl Renderer {
                     stepper_pressed: None,
                     emphasized: None,
                     selection_colors: selection_look.colors,
+                    system_colors,
                     frame: *frame,
                     scale,
                     reorder_line: None,

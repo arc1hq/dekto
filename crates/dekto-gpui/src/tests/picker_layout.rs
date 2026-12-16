@@ -77,7 +77,8 @@ fn tree(declared: Declared, value: &str) -> Vec<Op> {
                     g: 0,
                     b: 0,
                     a: 216,
-                },
+                }
+                .into(),
                 inactive_color: None,
             }),
             ..ViewDeclarations::default()

@@ -186,12 +186,12 @@ fn the_overflow_marks_inactive_ink_decodes_and_a_malformed_one_names_its_path() 
     };
     assert_eq!(
         created.chevron.and_then(|chevron| chevron.inactive_color),
-        Some(grey(181))
+        Some(grey(181).into())
     );
     let dekto_core::Patch::Set(dark) = dark.chevron else {
         return Err("the first patch sets the chevron".into());
     };
-    assert_eq!(dark.inactive_color, Some(grey(98)));
+    assert_eq!(dark.inactive_color, Some(grey(98).into()));
     let dekto_core::Patch::Set(plain) = plain.chevron else {
         return Err("the second patch sets the chevron".into());
     };

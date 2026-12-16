@@ -22,9 +22,10 @@ impl Decoder<'_> {
         self.tuple(value, channel).map(Color::from)
     }
 
-    /// A style colour that a window resolves: four channels, eight for a light and a dark
-    /// colour, or a system colour's name. Only the four style fields that resolve one read
-    /// it, so a pair or a name anywhere else is refused (HUE-1).
+    /// A colour that a window resolves: four channels, eight for a light and a dark colour,
+    /// or a system colour's name. Only the fields native resolves read it: the four style
+    /// colours, a slider's three, a split's dividers and a chevron's inks. A shadow reads
+    /// [`Self::color`], which refuses a pair and a name (HUE-1).
     pub(super) fn color_value(&self, value: Value<'_>) -> Result<ColorValue, DecodeError> {
         if value.is_string() {
             return variant::<SystemColor, 32>(value).map(ColorValue::System);

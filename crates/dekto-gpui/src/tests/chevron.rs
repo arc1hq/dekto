@@ -2,11 +2,17 @@
 //! GPUI's scale-2 test window: intrinsic size on auto axes, one cached path in the
 //! declared ink centred in the content box, patches that change or remove the mark,
 //! and accessibility that sees nothing of it.
-use super::{fixtures::*, support::TestWindow, *};
+use super::color_pairs::{flip, notice};
+use super::system_colors::{ACCENT, PURPLE, open_with_accent};
+use super::{
+    fixtures::*,
+    support::{TestWindow, hsla},
+    *,
+};
 use crate::tests::support::bounds;
 use dekto_core::{
-    Accessibility, AccessibilityRole, Align, Chevron, ChevronDirection, Color, Edges, Opacity,
-    Patch, PropsPatch, ViewDeclarations, ViewPatch,
+    Accessibility, AccessibilityRole, Align, Chevron, ChevronDirection, Color, ColorScheme,
+    ColorValue, Edges, Opacity, Patch, PropsPatch, ViewDeclarations, ViewPatch,
 };
 use gpui::accesskit;
 
@@ -28,7 +34,7 @@ const INK: Color = Color {
 fn chevron(direction: ChevronDirection, color: Color) -> Chevron {
     Chevron {
         direction,
-        color,
+        color: color.into(),
         inactive_color: None,
     }
 }
@@ -346,7 +352,7 @@ const INACTIVE: Color = Color {
 
 fn dimming(direction: ChevronDirection) -> Chevron {
     Chevron {
-        inactive_color: Some(INACTIVE),
+        inactive_color: Some(INACTIVE.into()),
         ..chevron(direction, INK)
     }
 }
@@ -433,5 +439,40 @@ fn patches_of_the_inactive_ink_repaint_an_inactive_window_under_inherited_opacit
         INK,
     )))])?;
     assert_eq!(inks(&mut window), half(INK));
+    Ok(())
+}
+
+#[test]
+fn a_flip_and_a_new_accent_redraw_both_inks_with_no_batch_no_event_and_no_layout() -> TestResult {
+    let mut app = TestAppContext::single();
+    let (mut window, accent) = open_with_accent(&mut app);
+    let mark = Chevron {
+        color: ColorValue::Pair {
+            light: INK,
+            dark: INACTIVE,
+        },
+        inactive_color: Some(ACCENT),
+        ..chevron(ChevronDirection::Down, INK)
+    };
+    window.commit(vec![
+        view(MARK, declaring(mark, Style::default())),
+        append(0, MARK),
+    ])?;
+    activate(&mut window);
+    assert_eq!(inks(&mut window), [hsla(INK)]);
+    window.take_events();
+
+    let before = window.counters();
+    flip(&mut window, ColorScheme::Dark);
+    assert_eq!(inks(&mut window), [hsla(INACTIVE)]);
+    deactivate(&mut window);
+    accent.set(Some(PURPLE));
+    notice(&mut window);
+    assert_eq!(inks(&mut window), [hsla(PURPLE)]);
+    let work = window.counters() - before;
+    assert_eq!(work.styled, 0);
+    assert_eq!(work.layout_writes, 0);
+    assert_eq!(work.measures, 0);
+    assert!(window.take_events().is_empty(), "JS is told nothing");
     Ok(())
 }
