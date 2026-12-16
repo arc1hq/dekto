@@ -23,8 +23,8 @@ inherited prototype setters cannot intercept their construction.
 - Host interface 10 adds the stream globals: `ReadableStream`, `WritableStream`,
   `TransformStream`, their reader, writer and controllers, `TextDecoderStream`,
   `TextEncoderStream`, `CountQueuingStrategy` and `ByteLengthQueuingStrategy`. It also adds
-  `crypto`, `Crypto`, `structuredClone`, `Blob`, `File` and `FormData`. All of them load on
-  their first use
+  `crypto`, `Crypto`, `structuredClone`, `Blob`, `File`, `FormData`, `WebSocket`,
+  `MessageEvent` and `CloseEvent`. All of them load on their first use
   ([Globals that load on first use](#globals-that-load-on-first-use-host-interface-10)).
   From it on, `fetch` resolves at a response's head, `response.body` streams, some network
   errors have a `cause` and `TextEncoder` has `encodeInto`.
@@ -1277,6 +1277,7 @@ nor the end of stdin.
 | `crypto`, `Crypto`                                                                                                                                                                             | `getRandomValues` and `randomUUID` only, from the operating system's random source; there is no `subtle`. Loaded on first use.                                                                  |
 | `Blob`, `File`, `FormData`                                                                                                                                                                     | The File API's and the XMLHttpRequest standard's, without `new FormData(form)`. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).   |
 | `structuredClone(value, { transfer? })`                                                                                                                                                        | The HTML standard's, for plain data. Loaded on first use. See [Globals that load on first use](#globals-that-load-on-first-use-host-interface-10).                                              |
+| `WebSocket`, `MessageEvent`, `CloseEvent`                                                                                                                                                      | The WebSocket standard's, on the runner's own client. Loaded on first use. See [What native guarantees for sockets](#what-native-guarantees-for-sockets).                                       |
 
 Non-function callbacks throw `TypeError`. String callbacks are not evaluated.
 
@@ -1541,8 +1542,15 @@ member read once with `[[Get]]` while no borrow is held, and every cap of
 
 ### What native guarantees for sockets
 
-No global opens a socket yet. This is what the engine holds to for the `WebSocket` that will.
+`WebSocket` (`crates/dekto-js/src/web/socket.js`) is built on private functions that only
+the prelude has. This is what the engine holds to for it
+([WEB-SOCKET](decisions/WEB-SOCKET.md)).
 
+- `open` judges its arguments before anything else, so a bad or repeated subprotocol is
+  `invalid_argument` even with no client or no place left. `send` returns the byte count of
+  its data, text or binary, whether or not the session still has that socket; nothing is
+  sent when it does not. The `message` of a socket's end, and of what its functions throw,
+  is `dekto_core::socket::failure_text`, not `HttpError`'s text.
 - A session has at most `MAX_SOCKETS` (16), connecting and closing ones included. One more is
   refused `busy`, as it is when the client can have no more. A socket's place is free when JS
   hears that it is over.
@@ -1567,8 +1575,9 @@ No global opens a socket yet. This is what the engine holds to for the `WebSocke
 
 The runner has one HTTP client per process, `dekto_net::Client`, and gives each session
 its own `dekto_net::Owner` of it, which the session's engine receives as
-`dekto_js::Options::http`. A runner that passes none (`NativeHttp::default()`) makes every
-request reject `unavailable`.
+`dekto_js::Options::http`, beside `dekto_js::Options::sockets` for `WebSocket`. A runner
+that passes none (`NativeHttp::default()`, `NativeSockets::default()`) makes every request
+reject and every socket fail `unavailable`.
 
 - The client runs at most `MAX_WORKERS` (6) requests at once, over all sessions and
   hosts. A body that waits for JS to ask for it is lent its thread and leaves the six
@@ -1591,13 +1600,15 @@ request reject `unavailable`.
 - A session that ends or is replaced (a `dekto dev` reload, an update replacement or
   rollback, a window close, a quit) has its owner closed in the main-thread turn that
   ends it, after its engine is interrupted and whether or not its JS thread ever ends:
-  queued requests never start and running ones have their connections closed. The ending
-  session's code never sees them settle. A session that fails while its engine keeps
-  running keeps `fetch` until it is replaced or the app quits.
+  queued requests never start and running ones have their connections closed, and the
+  server of each open socket is told 1001, if that can be written at once. The ending
+  session's code never sees any of them settle. A session that fails while its engine keeps
+  running keeps `fetch` and its open sockets until it is replaced or the app quits.
 - On quit, after the native modules, the client stops: queued requests are dropped,
-  running ones have their connections closed, later requests are refused `busy`, and the
-  quit waits for the workers at most `dekto_net::STOP_WAIT` (200 ms). A worker inside a
-  name lookup or TCP connect is left to end with the process.
+  running ones have their connections closed, open sockets end as above, later requests
+  and sockets are refused `busy`, and the quit waits for the workers at most
+  `dekto_net::STOP_WAIT` (200 ms). A worker inside a name lookup or TCP connect is left to
+  end with the process.
 
 ## Globals that load on first use (host interface 10)
 
@@ -1618,9 +1629,10 @@ of these globals as a configurable, non-enumerable accessor;
   through its own `constructor`.
 - **A load that fails** (out of heap or stack) throws the engine's error out of the read and
   changes nothing. The next read tries again.
-- **Seven files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
+- **Eight files.** `streams.js` holds the three `ReadableStream` globals, `transforms.js` the
   other nine of the streams, `random.js` the two of `crypto`, `blob.js` `Blob`, `File` and
-  `FormData`, and `clone.js` `structuredClone`.
+  `FormData`, `clone.js` `structuredClone`, and `socket.js` `WebSocket`, `MessageEvent` and
+  `CloseEvent`.
   Reading one of the nine runs `streams.js` too, but turns only the nine into plain properties. `body-streams.js` defines no
   global: it and `streams.js` run when the bundle first reads a response's `body`, or clones a
   response that is still coming, and no global is replaced by that. `multipart.js` defines none
@@ -1629,8 +1641,9 @@ of these globals as a configurable, non-enumerable accessor;
 - **Cost.** A session that uses none of them keeps about 30 KB of heap for them. `streams.js`
   keeps about 86 KB more, and `transforms.js` about 106 KB or `body-streams.js` about 19 KB on
   top of that; `random.js` keeps about 8 KB, `clone.js` about 47 KB and `blob.js` about 56 KB,
-  with about 12 KB more for `multipart.js`. The first `x instanceof FormData` of a session
-  compiles `blob.js`, which takes about 0.4 ms in an unoptimised build.
+  with about 12 KB more for `multipart.js`. `socket.js` keeps about 52 KB. The first `x
+  instanceof FormData` of a session compiles `blob.js`, which takes about 0.4 ms in an
+  unoptimised build.
 - **Streams.** `ReadableStream` has `start`, `pull`, `cancel`, a queuing strategy, `getReader`,
   `cancel`, `tee`, `pipeTo`, `pipeThrough`, `values`, async iteration and
   `ReadableStream.from`. A source with a `type` (byte streams), a reader with a `mode` (BYOB), a

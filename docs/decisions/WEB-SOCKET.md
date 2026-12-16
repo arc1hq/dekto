@@ -8,9 +8,10 @@ against the macOS trust store, and worker threads with a bounded stop
 ([APP-FETCH](APP-FETCH.md)). What is missing is the opening handshake, the framing, and a
 thread that keeps one connection going both ways.
 
-This record covers the types, the codec, the handshake and the socket's thread. No app can
-reach them yet: the engine's side (`dekto-js`, `socket.rs` and `session/socket_calls.rs`) is
-built on their types, and the runner's adapter and the `WebSocket` global come next.
+This record covers the types, the codec, the handshake and the socket's thread. The engine's
+side (`dekto-js`, `socket.rs` and `session/socket_calls.rs`) is built on their types. Apps
+reach it through the `WebSocket` global (`crates/dekto-js/src/web/socket.js`), and the
+runner's adapter (`crates/dekto-runner/src/net.rs`) joins the two.
 
 ## Decision
 

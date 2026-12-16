@@ -1893,6 +1893,29 @@ requested, so a `Location` with a user name or password is `denied`.
 `response.url` is the final URL, without a fragment, and `response.redirected` says
 whether a redirect was followed. The fragment is never sent.
 
+### WebSocket
+
+```ts
+const socket = new WebSocket("wss://chat.example.com/room");
+socket.binaryType = "arraybuffer";
+socket.onopen = () => socket.send("hello");
+socket.onmessage = (event) => console.log(event.data);
+socket.onclose = (event) => console.log(event.code, event.reason);
+```
+
+`WebSocket`, `MessageEvent` and `CloseEvent` are globals (needs host interface 10), as in a
+browser.
+
+- `wss:` goes anywhere, `ws:` only to this machine. The second argument is a subprotocol, a
+  list of them, or Dekto's own `{ protocols, headers }`; headers follow `fetch`'s rules.
+- A URL or subprotocol that is not valid throws a `SyntaxError` at once. Every other failure
+  is an `error` event, whose `code` and `message` are like those of `fetch`'s errors, and then
+  a `close` event with code 1006.
+- `binaryType` is `"blob"` until you set it, as the standard says.
+- A session has at most 16 sockets. A message over 16 MiB makes `send` throw.
+- `close(code, reason)` takes 1000 or 3000–4999 and a reason of at most 123 UTF-8 bytes.
+- A reload, an update and a quit close every socket. The old code sees no `close` event.
+
 ### What differs from a browser
 
 - **A response's body streams, a request's does not.** `response.body` is a `ReadableStream`
@@ -1928,8 +1951,8 @@ whether a redirect was followed. The fragment is never sent.
 - **Header values** may not hold a control character other than tab; native refuses one
   (`invalid_argument`) where browsers refuse only NUL, CR and LF.
 - **No proxy** (system or environment) and **HTTP/1.1 only**.
-- **No `XMLHttpRequest`, `WebSocket` or `EventSource`**, so a library that needs one of
-  them does not work. Server-Sent Events are read with `fetch`
+- **No `XMLHttpRequest` or `EventSource`**, so a library that needs one of them does not
+  work. Server-Sent Events are read with `fetch`
   ([Streaming a reply](#streaming-a-reply)).
 
 If your TypeScript configuration includes the DOM library, it types members Dekto does
