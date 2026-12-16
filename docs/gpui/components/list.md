@@ -30,7 +30,10 @@ owed a measurement: their content or style has changed, a command has resized a 
 them, or the list has another width. Those in the layout window are candidates after all
 rows with an extent, at most 32 per list (`owed_empty_rows`). A list without such rows pays
 one test. A windowed list that measures its rows also asks JS to keep the empty rows mounted
-that come right before or after a range: an unmounted one could not get an extent.
+that come right before or after a range: an unmounted one could not get an extent. Those come
+from its logical rows, not from `EmptyRows` (`windowed_candidates`), by the same rule: from
+the edge the list keeps. Where no row in view has an extent, that edge is the last row that
+has one, or the end of the list that it keeps.
 
 ## Placement memo
 

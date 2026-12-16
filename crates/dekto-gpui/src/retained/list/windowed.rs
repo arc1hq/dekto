@@ -214,6 +214,22 @@ impl Windowed {
     fn demand(&self, geometry: ListGeometry, offset: f64, keeps_end: bool) -> Demand {
         const ROOM: u32 = dekto_core::MAX_REQUEST_ROWS;
         let viewport = f64::from(geometry.viewport);
+        let count = self.rows.count();
+        if geometry.estimated && self.rows.last_positive().is_none() {
+            // No row has a place of its own, so the rows at the edge the list keeps are those
+            // that come into view once they have an extent.
+            let edge = |rows: u32| {
+                if keeps_end {
+                    count.saturating_sub(rows)..count
+                } else {
+                    0..count.min(rows)
+                }
+            };
+            return Demand {
+                wanted: edge(EMPTY_ROWS_WANTED),
+                core: edge(ROOM),
+            };
+        }
         let within = |points: f64, empty: u32| {
             let points = (offset - points, offset + viewport + points);
             self.wanted_range(geometry, points, empty)

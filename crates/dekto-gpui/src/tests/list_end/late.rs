@@ -4,6 +4,9 @@ use super::*;
 use dekto_core::ListRange;
 use std::collections::VecDeque;
 
+/// The rows JS mounts at first, and how many more a list at its end may gain at once.
+const INITIAL: usize = 10;
+
 /// How far from its place an edge may be drawn: at the next pixel of two a point.
 const SNAP: f64 = 0.51;
 
@@ -141,6 +144,11 @@ impl Late {
         self.hear();
     }
 
+    /// A commit of `ops`, which are about no row.
+    pub(super) fn send(&mut self, ops: Vec<Op>) {
+        self.sent.push_back(ops);
+    }
+
     /// New heights for `rows`. Native hears of those that are mounted.
     pub(super) fn resize(&mut self, rows: Range<usize>, height: impl Fn(usize) -> f64) {
         let mut ops = Vec::new();
@@ -158,6 +166,51 @@ impl Late {
         if !ops.is_empty() {
             self.sent.push_back(ops);
         }
+    }
+
+    /// Other rows. The window moves with those it holds, or keeps its length.
+    pub(super) fn edit(&mut self, at: usize, remove: usize, heights: &[f64]) {
+        let insert = heights.len();
+        let before = self.feed.rows.len();
+        let count = before - remove + insert;
+        let Range { start, end } = self.feed.mounted;
+        if before == 0 {
+            self.pins.clear();
+            self.mount(at, remove, heights, 0..count.min(INITIAL));
+            return;
+        }
+        let gone = at + remove;
+        let moved = |row: usize| row + insert - remove;
+        let mapped = if start >= gone {
+            moved(start)
+        } else if start >= at {
+            at + insert
+        } else {
+            start
+        };
+        let last = if end <= at {
+            end
+        } else if end >= gone {
+            moved(end)
+        } else {
+            at
+        };
+        let last = last.clamp(mapped, mapped + (end - start).max(512));
+        let length = (end - start).min(512).min(count);
+        let window = if last - mapped >= length {
+            mapped..last
+        } else {
+            let top = if start == 0 { 0 } else { mapped };
+            let start = top.min(count - length);
+            start..start + length
+        };
+        self.pins = self
+            .pins
+            .iter()
+            .filter(|&&pin| !(at..gone).contains(&pin))
+            .map(|&pin| if pin >= gone { moved(pin) } else { pin })
+            .collect();
+        self.mount(at, remove, heights, window);
     }
 
     /// Asserts that a list at rest shows its rows: every one in view is mounted, has its

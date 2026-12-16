@@ -17,6 +17,11 @@ fn opened(app: &mut TestAppContext, reading: Reading, heights: &[f64], sticks: b
     late
 }
 
+/// Heights of up to five lines.
+fn lines(row: usize) -> f64 {
+    f64::from(u32::try_from(row * 7 % 6).unwrap()) * 20.0
+}
+
 #[gpui::test]
 fn a_list_scrolled_away_from_an_end_and_back_shows_its_rows(app: &mut TestAppContext) {
     for reading in windowed() {
@@ -128,5 +133,54 @@ fn rows_that_shrink_ask_once_until_js_answers(app: &mut TestAppContext) {
         assert!(late.posted.len() <= 1, "{reading:?}: {:?}", late.posted);
         late.rest();
         late.assert_shown("rows that shrank");
+    }
+}
+
+#[gpui::test]
+fn a_long_list_emptied_and_filled_again_starts_with_its_first_row(app: &mut TestAppContext) {
+    for estimate in [10.0, 100.0] {
+        let reading = Reading {
+            windowed: true,
+            estimate: Some(estimate),
+        };
+        let mut late = opened(app, reading, &[], false);
+        let heights: Vec<_> = (0..1_500).map(lines).collect();
+        late.edit(0, 0, &heights);
+        late.rest();
+        late.assert_shown("filled");
+        late.resize(0..1_500, |_| 0.0);
+        late.rest();
+        late.assert_shown("emptied");
+        assert_eq!(late.feed.mounted, 0..512, "{reading:?}");
+        late.resize(0..1_500, lines);
+        late.rest();
+        late.assert_shown("filled again");
+        late.send(vec![to_offset(0.0)]);
+        late.rest();
+        assert_eq!(late.feed.offset().to_bits(), 0.0_f64.to_bits());
+        late.assert_shown("asked for its start");
+    }
+}
+
+#[gpui::test]
+fn a_long_list_emptied_at_its_end_takes_no_room(app: &mut TestAppContext) {
+    for estimate in [10.0, 100.0] {
+        let reading = Reading {
+            windowed: true,
+            estimate: Some(estimate),
+        };
+        let mut late = opened(app, reading, &[], true);
+        late.edit(0, 0, &[60.0; 1_500]);
+        late.rest();
+        late.assert_shown("filled");
+        late.resize(0..1_500, |_| 0.0);
+        late.rest();
+        late.assert_shown("emptied");
+        let room = late.feed.window.read(|surface| {
+            let row = |row| surface.renderer.logical_row(id(LIST), row).unwrap().extent;
+            (0..1_500).map(row).sum::<f64>()
+        });
+        assert_eq!(room.to_bits(), 0.0_f64.to_bits(), "{reading:?}");
+        assert_eq!(late.feed.mounted, 988..1_500, "{reading:?}");
     }
 }

@@ -1460,7 +1460,8 @@ nothing.
 What a list must not lack are the rows of its layout window: those in the viewport and
 `overscan` beyond it on either side. The range of a list that measures its rows also has
 the rows of no extent right before and after those, up to 64 at either edge, as an
-unmounted one could not get an extent. A request is needed when a row of the layout window is unmounted, when
+unmounted one could not get an extent; if all its rows are empty, it has the 64 at the
+edge the list keeps. A request is needed when a row of the layout window is unmounted, when
 the mounted rows fail to cover the viewport plus 1.5 viewports ahead in the scroll
 direction, or when a mounted run reaches more than a viewport past the reservoir. For
 this, the rows of the last request count as the mounted ones until JS has answered it:

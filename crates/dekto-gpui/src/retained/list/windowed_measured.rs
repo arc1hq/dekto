@@ -371,12 +371,17 @@ pub(super) fn windowed_candidates(
         row.0 + u32::from(row_start(rows, row, geometry) < upper)
     });
     let (anchor, leading) = if keeps_end {
-        (end.checked_sub(1).map(LogicalRow), end)
+        // Any number of empty rows may follow the last that has an extent. Those before that
+        // one are in view with it and come within the walk backward from here.
+        let shown = state.first_at((end < rows.count()).then_some(LogicalRow(end)));
+        let leading = if shown == 0 { end } else { shown };
+        (end.checked_sub(1).map(LogicalRow), leading)
     } else {
-        let anchor = rows
-            .seek(offset.max(0.0), gap, padding)
-            .filter(|row| row.0 < end);
-        (anchor, anchor.map_or(end, |row| row.0))
+        let found = rows.seek(offset.max(0.0), gap, padding);
+        // Without a row that has an extent there, those that may get one come after the last
+        // that has: in a list of empty rows alone, all of them from the first on.
+        let leading = found.map_or_else(|| state.first_at(None), |row| row.0);
+        (found.filter(|row| row.0 < end), leading)
     };
     let leading = leading.clamp(first.0, end);
     let reach = |row, id| Reach::of(state, index, geometry, offset, (row, id));
