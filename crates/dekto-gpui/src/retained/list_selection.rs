@@ -11,7 +11,7 @@ use dekto_core::{
     ChangeSet, Event, EventKind, ListConfig, NodeId, NodeMap, NodeRef, NodeSet, RowAction,
     SelectionMode, SelectionRange, Tree,
 };
-use gpui::{Pixels, Point};
+use gpui::{MouseDownEvent, Pixels, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -408,28 +408,33 @@ impl Renderer {
 
     /// Applies primary-press selection policy when this renderer has selectable lists.
     /// The press walk cancelled any earlier list-selection press before it began.
-    pub(super) fn press_list_selection(
-        &mut self,
-        tree: &mut Tree,
-        position: Point<Pixels>,
-        modifiers: gpui::Modifiers,
-        clicks: usize,
-    ) {
+    pub(super) fn press_list_selection(&mut self, tree: &mut Tree, press: &MouseDownEvent) {
         if self.pointer_selection.is_some() {
-            self.select_pointer(tree, position, modifiers, clicks);
+            self.select_pointer(tree, press);
         }
+    }
+
+    /// Whether the window is key by the time `press` arrives. `AppKit` makes a window behind
+    /// key before it gives it a first click, but GPUI passes the notice of that on in a task,
+    /// after the click. One with Command held leaves the window where it is.
+    pub(super) fn press_in_key_window(&self, press: &MouseDownEvent) -> bool {
+        !self.focus.inactive || (press.first_mouse && !press.modifiers.platform)
     }
 
     #[cold]
     #[inline(never)]
-    fn select_pointer(
-        &mut self,
-        tree: &mut Tree,
-        position: Point<Pixels>,
-        modifiers: gpui::Modifiers,
-        clicks: usize,
-    ) {
-        if modifiers.control || self.focus.inactive {
+    fn select_pointer(&mut self, tree: &mut Tree, press: &MouseDownEvent) {
+        let &MouseDownEvent {
+            position,
+            modifiers,
+            click_count: clicks,
+            ..
+        } = press;
+        if modifiers.control || (self.focus.inactive && !press.first_mouse) {
+            return;
+        }
+        if !self.press_in_key_window(press) {
+            self.select_behind(tree, position);
             return;
         }
         let Some((list, row)) = self.list_press_target(tree, position, true) else {
@@ -492,6 +497,28 @@ impl Renderer {
             modifiers,
             clicks,
         );
+    }
+
+    /// A Command-click at `position` in a window that stays behind. As in an `NSTableView`
+    /// there, it selects the row alone if that is not selected, and else changes nothing.
+    fn select_behind(&mut self, tree: &mut Tree, position: Point<Pixels>) {
+        let Some((list, Some(row))) = self.list_press_target(tree, position, true) else {
+            return;
+        };
+        let Some(index) = self.selection_item(tree, list, row) else {
+            return;
+        };
+        if tree
+            .list_selection(list)
+            .is_none_or(|selection| selection.contains(index))
+        {
+            return;
+        }
+        let only = SelectionRange {
+            start: index,
+            count: 1,
+        };
+        self.replace_selection(tree, list, vec![only], Some(index), Some(index));
     }
 
     /// Real moves track mounted item rows without requesting scroll reveal.
@@ -747,8 +774,9 @@ impl Renderer {
         else {
             return;
         };
+        // A window that stops being key cancelled it; one a first click has just brought
+        // forward may not have heard that it is key.
         if !primary
-            || self.focus.inactive
             || tree
                 .list_selection(deferred.list)
                 .is_none_or(|selection| selection.revision() != deferred.revision)

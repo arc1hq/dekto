@@ -7,8 +7,8 @@ use super::{fixtures::*, *};
 use crate::selection_colors::{SelectionColors, StripeColors, TestReader};
 use dekto_core::{
     Color, Direction, ItemExtent, ListAxis, ListConfig, ListExtent, ListMetadata, ListRowsRequest,
-    ListRun, ListSplice, Overscan, SelectionConfig, SelectionHighlight, SelectionMode, Split,
-    SplitPane, SplitPriority, SplitThickness, Table, ViewDeclarations,
+    ListRun, ListSplice, Overscan, SelectionConfig, SelectionHighlight, SelectionMode,
+    SelectionRange, Split, SplitPane, SplitPriority, SplitThickness, Table, ViewDeclarations,
 };
 use gpui::{Hsla, Quad, ScaledPixels};
 use std::cell::Cell;
@@ -341,6 +341,27 @@ fn expected(first_top: f32, first_odd: bool, count: u16) -> Vec<(f32, bool)> {
             )
         })
         .collect()
+}
+
+#[test]
+fn a_first_click_selects_a_table_row_in_a_window_behind() -> TestResult {
+    let mut window = Window::new(Shape {
+        selectable: true,
+        ..Shape::table(5, 5)
+    })?;
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    let at = (100.0, TOP + EXTENT * 3.5);
+    window.press_behind(at, Modifiers::default());
+    window.activate();
+    window.release(at);
+    let ranges = window.read_with(|surface, cx| {
+        let selection = surface.tree(cx).list_selection(id(BODY));
+        selection.expect("a selectable table").ranges().to_vec()
+    });
+    assert_eq!(ranges, [SelectionRange { start: 3, count: 1 }]);
+    assert_eq!(window.focus_target(), Some(id(BODY)));
+    Ok(())
 }
 
 #[test]

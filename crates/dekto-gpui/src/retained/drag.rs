@@ -251,18 +251,19 @@ impl Renderer {
         }
     }
 
-    /// After a primary press-down without Control at `position` did everything a
-    /// press does, arms a reorder gesture when the press landed in a row of a list
-    /// declaring `reorder` and no input, slider or text selection took the drag.
-    pub(crate) fn arm_reorder(&mut self, tree: &Tree, position: Point<Pixels>) {
+    /// After primary press-down `press`, without Control, did everything a press does, arms a
+    /// reorder gesture when it landed in a row of a list declaring `reorder` and no input,
+    /// slider or text selection took the drag.
+    pub(crate) fn arm_reorder(&mut self, tree: &Tree, press: &gpui::MouseDownEvent) {
         if !self.lists.is_empty() {
-            self.arm_reorder_in_list(tree, position);
+            self.arm_reorder_in_list(tree, press);
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn arm_reorder_in_list(&mut self, tree: &Tree, position: Point<Pixels>) {
+    fn arm_reorder_in_list(&mut self, tree: &Tree, press: &gpui::MouseDownEvent) {
+        let position = press.position;
         self.pointer.take::<ReorderSession>();
         if self.pointer.holds::<super::input_caret::InputDrag>()
             || self.pointer.holds::<super::slider::Drag>()
@@ -277,7 +278,7 @@ impl Renderer {
             row,
             blocking: self.layers.topmost_blocking,
         };
-        if self.reorder_from(tree, source).is_some() {
+        if self.press_in_key_window(press) && self.reorder_from(tree, source).is_some() {
             self.start_claim(
                 tree,
                 ReorderSession::Armed {
@@ -288,9 +289,11 @@ impl Renderer {
         }
     }
 
-    /// The source's logical index while the gesture may go on, else `None`.
+    /// The source's logical index while the gesture may go on, else `None`. It does not ask
+    /// whether the window is key: one that stops being key ends the gesture itself, and one a
+    /// first click has just brought forward may not have heard that it is.
     fn reorder_from(&self, tree: &Tree, source: ReorderSource) -> Option<u32> {
-        if self.focus.inactive || self.layers.topmost_blocking != source.blocking {
+        if self.layers.topmost_blocking != source.blocking {
             return None;
         }
         let config = tree

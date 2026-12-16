@@ -44,7 +44,7 @@ impl Late {
     }
 
     /// Takes in what native has posted. Returns the last of it.
-    fn hear(&mut self) -> Option<ListRange> {
+    pub(super) fn hear(&mut self) -> Option<ListRange> {
         let posted = ranges(&self.feed.window.take_events());
         let last = posted.last().copied();
         self.heard = last.or(self.heard);
@@ -156,6 +156,11 @@ impl Late {
     /// A commit of `ops`, which are about no row.
     pub(super) fn send(&mut self, ops: Vec<Op>) {
         self.sent.push_back(ops);
+    }
+
+    /// Puts `ops` into the commit that JS sent last.
+    pub(super) fn send_along(&mut self, ops: Vec<Op>) {
+        self.sent.back_mut().unwrap().extend(ops);
     }
 
     /// New heights for `rows`. Native hears of those that are mounted.
@@ -286,6 +291,31 @@ impl Late {
             let heights = self.known(&extents);
             self.misdrawn(&heights, viewport)
         })
+    }
+
+    /// What is wrong with the rows drawn if a list is at one edge of those from `rows.start` to
+    /// `rows.end`, which are the first and the last to take room: at their end if it `follows`
+    /// that. Either the row there is drawn at the viewport's edge, or JS has not mounted it, and
+    /// those that it has leave room for it.
+    pub(super) fn misplaced(&mut self, follows: bool, rows: Range<usize>) -> Option<String> {
+        let viewport = f64::from(self.feed.window.bounds(LIST).unwrap().size.height);
+        let (first, (top, _)) = self.feed.read_row()?;
+        let (edge, row, gap) = if follows {
+            let drawn = (first..=rows.end).rev().find_map(|row| {
+                let (top, bottom) = self.feed.painted(row)?;
+                (bottom > top && f64::from(top) < viewport).then_some((row, f64::from(bottom)))
+            });
+            let (row, bottom) = drawn?;
+            (rows.end, row, viewport - bottom)
+        } else {
+            (rows.start, first, f64::from(top))
+        };
+        let placed = if row == edge {
+            gap.abs() < SNAP
+        } else {
+            self.feed.rows[edge].node.is_none() && gap > SNAP
+        };
+        (!placed).then(|| format!("row {row} is drawn {gap} points from the edge of row {edge}"))
     }
 
     /// What native takes each row to have.

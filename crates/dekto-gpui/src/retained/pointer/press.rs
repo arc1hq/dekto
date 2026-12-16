@@ -221,17 +221,12 @@ impl Surface {
             }
             Claimant::ListSelection => {
                 self.lease(cx, |renderer, core, _| {
-                    renderer.press_list_selection(
-                        &mut core.tree,
-                        position,
-                        event.modifiers,
-                        event.click_count,
-                    );
+                    renderer.press_list_selection(&mut core.tree, event);
                 });
                 Step::Next
             }
             Claimant::Reorder => {
-                self.renderer.arm_reorder(self.tree(cx), position);
+                self.renderer.arm_reorder(self.tree(cx), event);
                 Step::Next
             }
         }

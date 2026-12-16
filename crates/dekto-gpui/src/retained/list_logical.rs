@@ -1158,7 +1158,6 @@ impl LogicalRows {
     }
 
     /// Extent of every row with no remembered measurement.
-    #[cfg(test)]
     pub(super) fn estimate(&self) -> f64 {
         self.estimate
     }

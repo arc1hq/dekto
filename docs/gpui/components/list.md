@@ -40,6 +40,38 @@ computations of a frame. A windowed pass ranks its rows once; it passes over the
 that are left as soon as those it measured fill the viewport, and they wait for a later
 phase. A mounted list ranks its rows anew after each measurement and needs no such rule.
 
+### Windowed lists that show nothing
+
+When every row of a long windowed list gets empty, native looks through them all for one that
+still takes room, a request at a time (`list/emptied.rs`). Rows that get their content back
+meanwhile may be anywhere in the list, and those it has been through are remembered as empty
+and no longer mounted, so nothing would tell native that they are not.
+
+`Windowed::showing` says what the list last showed, as of the end of each frame. It becomes
+`Nothing` when the row that it showed is measured as empty and no other mounted row takes
+room; a list that has shown no row yet counts too. A list that was scrolled to rows without
+content has not lost what it showed, so rows that load there do not move it. While a list
+shows `Nothing`:
+
+- The phases run again in a frame whose measurements all came out empty
+  (`Renderer::takes_another_turn`), until the 32 computations are spent.
+- Its place is worth nothing, so its moves do not count as travel: each request that follows
+  an answer is for as many rows as it can name.
+- If more of its empty mounted rows are owed a measurement than not, and one gets an extent,
+  the list goes to the edge it keeps in the same pass. `Windowed::forget_unheard` gives each
+  unmounted row its estimate again, and each mounted one that has not been measured since it
+  took no room. The frame shows the rows there, or their placeholders until JS has mounted
+  them, and never the rows that it had got to. A scroll that is held or a focus that is yet to
+  be revealed is resolved after that, and so decides.
+- If fewer are, as when one row of a filter comes back, the list stays with it.
+
+The majority is a guess: the wire has no word for a change of an unmounted row. If it is
+wrong, the list looks through its rows once more.
+
+In any windowed list the first row in view may turn out empty in the phase of the anchor, which
+makes the one after it the anchor when that phase is over. A later phase of the same frame
+measures it then (`is_beside_empty_row`), or the rows below it would be drawn without it.
+
 ## Placement memo
 
 `PlacementMemo` lets a later phase of one `layout_list_set` pass skip re-placing a list
@@ -252,9 +284,9 @@ request, ends that. The place is spent in the layout that knows the size.
   out shorter than estimated make a stream of them
   ([the rule](../../protocol.md#when-native-posts-list_range)). A list that stands still and
   lacks rows after an answer asks for twice as many as before (`widened`), so a long list whose
-  rows all come out empty takes a request for each 450 rows or so, and not one for every few. In
-  the middle or at the end of the list, its place moves while the rows empty. That counts as
-  travel, so it still takes hundreds of requests there. A `dekto-js` test
+  rows all come out empty takes a request for each 450 rows or so, and not one for every few.
+  That holds wherever the list was: while it shows nothing, its moves are no travel
+  ([how](#windowed-lists-that-show-nothing)). A `dekto-js` test
   (`windowed_heap`) bounds the JS heap while a 100,000-row list scrolls; see
   [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
 - The list math (`retained::list_anchor`, `list_binding`, `list_index`, `list_logical`,

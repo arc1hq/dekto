@@ -106,6 +106,21 @@ fn a_selectable_list_takes_keys_in_another_window() {
 }
 
 #[test]
+fn a_first_click_selects_an_outline_row_in_the_window_behind() {
+    let mut main = TestWindow::committed(selectable_list()).expect("accepted");
+    main.beside(WINDOW).activate();
+    main.take_events();
+    let at = (60.0, 50.0);
+    main.press_behind(at, Modifiers::default());
+    assert_cursor(&mut main, 2);
+    assert_eq!(main.focus_target(), Some(id(OUTER)));
+    main.activate();
+    main.release(at);
+    main.key("down");
+    assert_cursor(&mut main, 3);
+}
+
+#[test]
 fn an_outline_row_keeps_its_declaration_in_another_window() {
     let mut main = TestWindow::committed(selectable_list()).expect("accepted");
     main.commit(move_to(0, WINDOW, OUTER).to_vec())

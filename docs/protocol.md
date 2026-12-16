@@ -1478,24 +1478,30 @@ What a list must not lack are the rows of its layout window: those in the viewpo
 `overscan` beyond it on either side. The range of a list that measures its rows also has the
 rows of no extent right before and after those, up to 64 at either edge, as an unmounted one
 could not get an extent; if all its rows are empty, there is nowhere to scroll to, and it
-has the 512 at the edge the list keeps. A request is needed when a row of the layout window
-is unmounted, when the mounted rows fail to cover the viewport plus 1.5 viewports ahead in
-the scroll direction, or when a mounted run reaches more than a viewport past the reservoir.
-For this, the rows of the last request count as the mounted ones until JS has answered it:
-that is what JS will have, and it takes away every row the request does not name.
+has the 512 at the edge the list keeps. Until it has been through them all, a list that shows
+none of its rows asks for those that it does not know yet. If most of the rows that it found
+empty and has mounted change in one go meanwhile, and one gets an extent, all have: the list
+goes back to the edge it keeps, its start or the end it follows, takes every row that it has
+not measured since to be as long as estimated, and asks for the rows there at once.
+
+A request is needed when a row of the layout window is unmounted, when the mounted rows
+fail to cover the viewport plus 1.5 viewports ahead in the scroll direction, or when a
+mounted run reaches more than a viewport past the reservoir. For this, the rows of the last
+request count as the mounted ones until JS has answered it: that is what JS will have, and
+it takes away every row the request does not name.
 
 The request names the layout window and half a viewport more on either side first, then a
-reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)), or 2.25V on
-each side before any wheel input, at most 512 rows in all; V is the viewport length. Where
-512 rows are too few for the first part, the viewport takes the place of the layout window,
-with what there is room for on either side, half a viewport at most. Where they are too few
-for the viewport with the rows of no extent around it, it goes without those. Where the list
-still lacks a row once JS has answered, and has moved less than half a viewport since it
-asked, its rows are shorter than estimated, by how much it cannot know: the next request
-names at least twice as many rows as that one, up to 512, the additional ones on the side
-where that one fell short. When the mounted row holding focus lies outside that range, it is
-sent as `focus`. When the mounted source row of a reorder drag lies outside it, it is sent
-as `drag`.
+reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)), or 2.25V
+on each side before any wheel input, at most 512 rows in all; V is the viewport length.
+Where 512 rows are too few for the first part, the viewport takes the place of the layout
+window, with what there is room for on either side, half a viewport at most. Where they are
+too few for the viewport with the rows of no extent around it, it goes without those. Where
+the list still lacks a row once JS has answered, and shows none or has moved less than half
+a viewport since it asked, its rows are shorter than estimated, by how much it cannot know:
+the next request names at least twice as many rows as that one, up to 512, the additional
+ones on the side where that one fell short. When the mounted row holding focus lies outside
+that range, it is sent as `focus`. When the mounted source row of a reorder drag lies
+outside it, it is sent as `drag`.
 
 Requests are coarse. A request identical to the last one posted is never posted
 again. One with the same revision, focus pin and drag pin is posted only
@@ -1505,6 +1511,8 @@ again. One with the same revision, focus pin and drag pin is posted only
 - for a row that the list must not lack and that the last request does not name: after the
   offset has moved at least half a viewport since the last post, or once JS has answered
   that.
+
+The moves of a list that shows none of its rows count for neither: its rows make them.
 
 So travel makes at most one request per half viewport, and one per viewport as long as it
 goes one way. Rows that turn out shorter than estimated make at most one more per answer.

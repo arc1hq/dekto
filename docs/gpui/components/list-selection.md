@@ -33,6 +33,18 @@ Control-primary and secondary presses keep the context-menu route; editing contr
 declared control roles keep their presses. Headers, decorations, hidden rows and
 placeholders never become endpoints.
 
+The first click on a window behind makes it key, and selects, focuses and arms a reorder
+as in a key window: `AppKit` gives a table that click too. GPUI marks it
+(`MouseDownEvent::first_mouse`) and delivers it before the notice that the window is
+key, so the press goes by that mark (`Renderer::press_in_key_window`) and not by
+`focus.inactive` alone. The notice does not end what the press began; one that the
+window is behind again does. With Command held macOS leaves the window behind. There
+`NSTableView` selects the row alone, whatever was selected, and does nothing to a
+selected row or on no row (`select_behind`); no reorder is armed. Unlike there, the
+press gives the list the focus for when the window is key, as any press does.
+Control-primary and secondary presses select nothing there either. Behind an open sheet
+the press stops at the sheet's layer.
+
 `Renderer::list_press_target` is shared with [reorder](reorder-dnd.md): topmost hit and
 ancestor walk, then the scroll-container fallback, under the same modal and popover
 occluders. Selection adds control-role exclusion; reorder arms after selection on the

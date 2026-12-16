@@ -551,6 +551,18 @@ impl TestWindow {
         });
     }
 
+    /// The first primary press at `at` in a window behind, with `modifiers` held, as macOS
+    /// gives it to the window: before the notice that it is key now, if it is.
+    pub(crate) fn press_behind(&mut self, at: impl Position, modifiers: Modifiers) {
+        self.cx.simulate_event(gpui::MouseDownEvent {
+            position: at.position(),
+            modifiers,
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: true,
+        });
+    }
+
     /// A pointer move to `at` with the primary button held.
     pub(crate) fn drag(&mut self, at: impl Position) {
         self.cx

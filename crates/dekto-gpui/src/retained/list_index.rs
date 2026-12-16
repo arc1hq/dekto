@@ -539,6 +539,37 @@ impl RowIndex {
             .is_some_and(|rows| !rows.owed.is_empty())
     }
 
+    /// Whether any shown row takes no room. O(1).
+    pub(super) fn has_empty_rows(&self) -> bool {
+        self.empty.is_some()
+    }
+
+    /// Whether row `id` is here and shown, and takes no room, measured so as it is now.
+    pub(super) fn is_settled_empty(&self, id: NodeId) -> bool {
+        let rows = self.empty.as_ref().zip(self.positions.get(&id));
+        rows.is_some_and(|(rows, position)| rows.settled.contains(position))
+    }
+
+    /// Whether most of the shown rows that took no room have changed since: they all get their
+    /// content, and not one of them.
+    pub(super) fn owes_most_empty_rows(&self) -> bool {
+        self.empty
+            .as_ref()
+            .is_some_and(|rows| rows.owed.len() > rows.settled.len())
+    }
+
+    /// Whether some rows are measured as they are now and none of those takes room. O(1)
+    /// where each does, and as far as the first that does anywhere else.
+    pub(super) fn takes_no_room(&self) -> bool {
+        self.empty
+            .as_ref()
+            .is_some_and(|rows| !rows.settled.is_empty())
+            && !self
+                .rows
+                .iter()
+                .any(|row| row.visible && row.extent > 0.0 && self.is_measured(row))
+    }
+
     /// The shown rows of no extent that are owed a measurement, outwards from row `from`,
     /// or from the end without one: those at it and after it, or else those before it.
     pub(super) fn owed_empty_rows(

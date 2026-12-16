@@ -3,6 +3,7 @@
 //! `place_measured_rows` walk.
 
 use super::admission::MAX_ADMITTED_ROWS;
+use super::emptied::Showing;
 use super::geometry::{ListGeometry, list_cross, row_extent, row_start};
 use super::measured::{
     Candidate, Computed, Kept, MeasuredMode, outside_viewport, phase_priority, prioritize_pin,
@@ -159,12 +160,25 @@ impl Renderer {
             keeps_end,
             self.lists.row_work.sticky_phase,
         );
+        // Rows that all get their content may have been anywhere when the list showed none.
+        // A scroll that is held decides after that.
+        let returns =
+            state.showing == Showing::Nothing && self.list_indices.get(id).owes_most_empty_rows();
+        // A list that goes back to its edge has another anchor, after its phase.
+        let blank = !matches!(state.showing, Showing::Row(_));
+        let has_empty_rows = self.list_indices.get(id).has_empty_rows();
+        let mut filled = false;
         let mut measured = Vec::new();
         let mut gained = 0.0;
         let mut processed =
             NodeSet::with_capacity_and_hasher(candidates.len(), NodeIdState::default());
         for candidate in candidates {
-            if candidate.priority != self.lists.row_phase || !processed.insert(candidate.id) {
+            let phase = self.lists.row_phase;
+            let late = candidate.priority < phase
+                && (blank
+                    || (has_empty_rows && state.is_beside_empty_row(candidate.row, keeps_end)));
+            let due = candidate.priority == phase || late;
+            if !due || !processed.insert(candidate.id) {
                 continue;
             }
             // Any number of empty rows are in the viewport until those before them get an
@@ -195,6 +209,7 @@ impl Renderer {
                     accepted: true,
                 } => {
                     measured.push((candidate.row, extent));
+                    filled |= extent > 0.0;
                     if candidate.empty {
                         gained += extent;
                     }
@@ -226,7 +241,21 @@ impl Renderer {
             state.leading = leading.unwrap_or(LogicalRow(0));
             state.rows.enforce_cap(state.leading, state.remembered_cap);
             self.enforce_surface_cap(state.rows.remembered_bytes());
-            let corrected = kept.corrected(&state.rows);
+            state.unfinished = state.showing == Showing::Nothing && !filled;
+            let corrected = if returns && filled {
+                state.forget_unheard(self.list_indices.get(id));
+                state.showing = Showing::New;
+                // The rows at that edge are not on their way, whatever was asked for last.
+                state.last_posted = None;
+                Kept {
+                    held: None,
+                    offset: 0.0,
+                    ..kept
+                }
+                .corrected(&state.rows)
+            } else {
+                kept.corrected(&state.rows)
+            };
             self.place_windowed_offset(id, axis, &state.rows, anchor_geometry, corrected);
         }
         let length = state.rows.total(

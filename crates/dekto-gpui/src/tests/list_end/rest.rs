@@ -143,6 +143,100 @@ fn run(app: &mut TestAppContext, seed: u64, steps: u32) -> usize {
     rests
 }
 
+fn viewport(late: &mut Late) -> f64 {
+    f64::from(late.feed.window.bounds(LIST).unwrap().size.height)
+}
+
+/// The rows of a list all get empty wherever it is, and their content back at rest or while it
+/// looks through them. From the frame of that on, whatever it draws begins with its first row,
+/// or ends with its last if it follows its end. Returns whether it was at rest.
+fn refill(app: &mut TestAppContext, seed: u64) -> bool {
+    let mut random = Random(0x6c73_7439 + seed);
+    let mut case = Case::of(&mut random);
+    case.reading.estimate = Some([10.0, 40.0, 100.0, 300.0][random.below(4) as usize]);
+    case.headers = None;
+    case.rows = [5, 120, 700, 1_500][random.below(4) as usize];
+    let mut feed = Feed::closed(app, case.reading);
+    feed.overscan = case.overscan;
+    feed.open(&[], case.sticks, Vec::new());
+    let mut late = Late::new(feed);
+    late.sticks = case.sticks;
+    let heights: Vec<_> = (0..case.rows).map(|_| case.height(&mut random)).collect();
+    late.edit(0, 0, &heights);
+    let told: Vec<_> = (0..random.below(6))
+        .map(|_| {
+            late.rest();
+            act(&mut late, case, &mut random)
+        })
+        .collect();
+    late.rest();
+    let held = |surface: &Surface| surface.renderer.holds_scroll(id(LIST));
+    if late.feed.read_row().is_none() || late.feed.window.read(held) {
+        // A scroll that it was told before its rows had room still has to take it there.
+        return false;
+    }
+    let count = late.feed.rows.len();
+    late.resize(0..count, |_| 0.0);
+    late.deliver();
+    let rests = random.below(2) == 0;
+    if rests {
+        late.rest();
+    } else {
+        for _ in 0..random.below(60) {
+            late.feed.window.step(16);
+            if random.below(2) == 0 {
+                late.answer();
+                late.deliver();
+            }
+        }
+        while late.deliver() {}
+    }
+    let context = format!("seed {seed}, {case:?}, at rest {rests}, after {told:#?}");
+    let blank = late.feed.read_row().is_none();
+    let (_, follows) = late.feed.end();
+    let heights: Vec<_> = (0..count).map(|_| case.height(&mut random)).collect();
+    late.resize(0..count, |row| heights[row]);
+    let tall = |height: &f64| *height > 0.0;
+    let Some(first) = heights.iter().position(tall).filter(|_| blank) else {
+        return false;
+    };
+    let last = heights.iter().rposition(tall).unwrap_or(first);
+    let length: f64 = heights.iter().sum();
+    let mut filled = false;
+    while late.deliver() {
+        filled = true;
+    }
+    let mut drawn = false;
+    for _ in 0..400 {
+        let at_end = follows && length > viewport(&mut late);
+        if let Some(fault) = late.misplaced(at_end, first..last) {
+            panic!("{fault}: {context}");
+        }
+        drawn |= late.feed.read_row().is_some();
+        // Where every row it starts with was mounted, the frame of the fill has them.
+        assert!(drawn || !rests || !filled, "nothing is drawn: {context}");
+        let drew = late.feed.window.step(16) > 0;
+        if !(late.answer() | late.deliver() | drew) {
+            break;
+        }
+    }
+    assert!(drawn || !filled, "nothing is ever drawn: {context}");
+    late.rest();
+    late.assert_shown(&context);
+    rests
+}
+
+#[gpui::test]
+fn a_list_emptied_whole_and_filled_again_begins_at_the_edge_it_keeps(app: &mut TestAppContext) {
+    // Beside the first seeds, three of a longer sweep. In two, the first row stayed empty, and
+    // the one after it was drawn a frame later than those below it. In the last, the first rows
+    // were mounted again, and still taken to be as empty as before that.
+    const FOUND: [u64; 3] = [2_642, 9_108, 6_028];
+    let seeds = (0..48).chain(FOUND);
+    let rests = seeds.filter(|&seed| refill(app, seed)).count();
+    assert!(rests > 12, "{rests} cases were at rest");
+}
+
 #[gpui::test]
 fn a_list_at_rest_shows_its_rows_and_asks_for_nothing(app: &mut TestAppContext) {
     // Beside the first seeds, three of longer sweeps. In one, empty rows had taken the place of

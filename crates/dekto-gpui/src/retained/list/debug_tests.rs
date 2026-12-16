@@ -136,6 +136,11 @@ impl Renderer {
         }
     }
 
+    /// Whether list `id` is still held to a scroll that its rows have not let it finish.
+    pub(crate) fn holds_scroll(&self, id: NodeId) -> bool {
+        self.focus.scroll_holds.contains_key(&id)
+    }
+
     /// Current frame island computations and per-list admission, including retries.
     pub(crate) fn row_work(&self) -> RowWork {
         RowWork {

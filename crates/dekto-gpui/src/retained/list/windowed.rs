@@ -1,6 +1,7 @@
 //! Windowed lists' logical state: the row store and mounted binding, commit-time
 //! updates with keyed restore, and the coalesced range requests JS answers.
 
+use super::emptied::Showing;
 use super::geometry::{ListGeometry, list_cross, row_start};
 use super::{along, core_invariant, list_row_of, live_axis, main_axis, measured_extent};
 use crate::retained::list_anchor::{self as anchor, Position, Shape};
@@ -35,6 +36,10 @@ pub(in crate::retained) struct Windowed {
     /// The place the last frame showed, kept from a commit to the layout that knows the
     /// list's new size: the size the list had may cut its offset short.
     pub(super) held: Option<HeldPlace>,
+    pub(super) showing: Showing,
+    /// What it has just measured leaves rows to measure that no later phase of this frame
+    /// would: see `Renderer::takes_another_turn`.
+    pub(super) unfinished: bool,
     config: WindowedConfig,
     pub(super) direction: i8,
     shown: bool,
@@ -141,6 +146,8 @@ impl Windowed {
             identities: NodeMap::default(),
             geometry: None,
             held: None,
+            showing: Showing::New,
+            unfinished: false,
             config,
             direction: 0,
             shown: false,
@@ -300,12 +307,13 @@ impl Windowed {
         }
     }
 
-    /// The request to post for the frame that shows the list at `offset`, if one is due. All
+    /// The request to post for the frame that shows rows `visible` at `offset`, if one is due. All
     /// its work is in a few seeks and the mounted runs, and none is proportional to the rows.
     fn request(
         &mut self,
         geometry: ListGeometry,
         offset: f64,
+        visible: &std::ops::Range<u32>,
         declaration: &dekto_core::ListRowsState,
         inputs: RequestInputs<'_>,
     ) -> Option<dekto_core::ListRange> {
@@ -318,7 +326,6 @@ impl Windowed {
             -1 => (ahead, behind),
             _ => (2.25 * viewport, 2.25 * viewport),
         };
-        let visible = self.point_range(geometry, offset, offset + viewport);
         let Demand { wanted, core } = self.demand(geometry, offset, inputs.keeps_end);
         let last = self
             .last_posted
@@ -360,10 +367,13 @@ impl Windowed {
         if !(lacks || pins_differ || runs_low() || holds_too_many()) {
             return None;
         }
+        // Where a list shows nothing, the rows that it finds empty move it and the reader does
+        // not: it waits for each answer.
+        let moved = last
+            .filter(|_| self.showing != Showing::Nothing)
+            .map_or(0.0, |last| (offset - last.offset).abs());
         let core = match last {
-            Some(last)
-                if lacks && awaited.is_none() && (offset - last.offset).abs() < viewport / 2.0 =>
-            {
+            Some(last) if lacks && awaited.is_none() && moved < viewport / 2.0 => {
                 widened(core, &wanted, last.range, self.rows.count())
             }
             _ => core,
@@ -384,7 +394,6 @@ impl Windowed {
             if last.range == range {
                 return None;
             }
-            let moved = (offset - last.offset).abs();
             // Measure reservoir translation, so switching its directional margins
             // cannot manufacture a viewport of travel on a one-point reversal.
             let due = moved >= viewport && (lead - last.lead).abs() >= viewport;
@@ -585,6 +594,10 @@ impl Renderer {
             }
             state.shown = true;
             state.request_viewport = viewport;
+            let visible = state.point_range(geometry, offset, offset + viewport);
+            if geometry.estimated {
+                state.note_shown(self.list_indices.get(id), &visible);
+            }
             let pins = RequestPins {
                 focus: focus_row.and_then(|row| state.identities.get(&row).copied()),
                 drag: drag_row.and_then(|row| state.identities.get(&row).copied()),
@@ -608,7 +621,7 @@ impl Renderer {
                 sticky,
                 keeps_end,
             };
-            if let Some(range) = state.request(geometry, offset, declaration, inputs) {
+            if let Some(range) = state.request(geometry, offset, &visible, declaration, inputs) {
                 events.push(dekto_core::Event {
                     node: id,
                     kind: dekto_core::EventKind::ListRange(range),

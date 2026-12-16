@@ -2,6 +2,8 @@
 use super::*;
 use dekto_core::{SelectionConfig, SelectionHighlight, SelectionMode, SelectionRange};
 
+mod first_click;
+
 fn selectable(
     mode: SelectionMode,
     allow_empty: bool,
