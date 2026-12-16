@@ -145,9 +145,9 @@ fn run(app: &mut TestAppContext, seed: u64, steps: u32) -> usize {
 
 #[gpui::test]
 fn a_list_at_rest_shows_its_rows_and_asks_for_nothing(app: &mut TestAppContext) {
-    // Beside the first seeds, one of a longer sweep: its empty rows had taken the place of
-    // rows in view in a request.
-    const FOUND: u64 = 36_358;
-    let rests: usize = (0..48).chain([FOUND]).map(|seed| run(app, seed, 60)).sum();
+    // Beside the first seeds, two of longer sweeps. In one, empty rows had taken the place of
+    // rows in view in a request. In the other, a header is mounted beside the range.
+    const FOUND: [u64; 2] = [36_358, 59_698];
+    let rests: usize = (0..48).chain(FOUND).map(|seed| run(app, seed, 60)).sum();
     assert!(rests > 500, "{rests} cases came to rest");
 }

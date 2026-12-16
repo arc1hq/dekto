@@ -124,11 +124,13 @@ impl Late {
                 return;
             };
             let rows = range.start() as usize..range.end() as usize;
-            let mounted = &self.feed.mounted;
+            // A header that governs the range is mounted beside it.
+            let there = |row: usize| self.feed.rows[row].node.is_some();
             assert!(
-                mounted.start <= rows.start && rows.end <= mounted.end,
-                "{:?} stood without {rows:?}, with {mounted:?}",
-                self.feed.reading
+                rows.clone().all(there),
+                "{:?} stood without {rows:?}, with {:?}",
+                self.feed.reading,
+                self.feed.mounted
             );
         }
         let posted = &self.posted[self.posted.len().saturating_sub(6)..];
