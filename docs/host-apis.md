@@ -256,7 +256,7 @@ A `Button` is the Mac's grey push button. These props change what it says:
 | `variant="standard"`   | Grey, with the title in the label colour. The default   | Most buttons                                                  |
 | `variant="accent"`     | Filled with the accent colour chosen in System Settings | The one main action of a window or sheet                      |
 | `isDefault`            | `variant="accent"`, unless you give a `variant`         | The main action when Return should do it ([below](#return))   |
-| `variant="borderless"` | A title with no face until it is held                   | Small actions beside content                                  |
+| `variant="borderless"` | A grey title with no face, which darkens while held     | Small actions beside content                                  |
 | `destructive`          | A red title, or a red face with `variant="accent"`      | What deletes or discards something                            |
 | `color`                | A face in your own plain colour, with a white title     | A brand's button. It wins over the others and follows nothing |
 

@@ -78,8 +78,11 @@ record is what was settled before they were built. A unit that learns otherwise 
 
 - `Button` is the Mac's grey push button by default. `variant="accent"`, `"borderless"`,
   `destructive` and `isDefault` ask for the others. There is no hover look. A filled button
-  turns grey while its window is not key. `color` still gives a face of the app's own, which
-  wins over the others and keeps its hover and held shades.
+  turns grey while its window is not key. A borderless one is AppKit's `isBordered = false`
+  (hue-5c): a grey title and no face, and only the title darkens while it is held. For that a Text
+  directly in the View a press goes to is pressed with it, in native, so a press still runs no
+  JS. `color` still gives a face of the app's own, which wins over the others and keeps its hover
+  and held shades.
 - A destructive `Button` has a red title, or a red face when it is filled. AppKit draws no
   difference outside an alert; a prop that shows nothing would be useless. The red is the
   system's. An app that wants more contrast gives the button a `color`, or draws its own text

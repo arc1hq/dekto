@@ -322,7 +322,11 @@ export interface TextProps
   style?: StyleInput<TextStyle>;
   /** As `ViewProps.hoverStyle`; on a nested Text it applies to that span only. */
   hoverStyle?: StyleInput<TextStyle>;
-  /** As `ViewProps.pressedStyle`; on a nested Text it applies to that span only. */
+  /**
+   * As `ViewProps.pressedStyle`. It also applies while the View this Text sits directly in
+   * is held, unless the Text has an `onPress`: that is how a button darkens its title. On a
+   * nested Text it applies to that span only, and needs a press there.
+   */
   pressedStyle?: StyleInput<TextStyle>;
   /** As `ViewProps.selectedStyle`; on a nested Text it applies to that span only. */
   selectedStyle?: StyleInput<TextStyle>;

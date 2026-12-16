@@ -113,7 +113,7 @@ pub(super) fn ring(window: &mut TestWindow, node: u64) -> Option<Hsla> {
 }
 
 /// The colour of the one underline painted inside `node`.
-fn underline(window: &mut TestWindow, node: u64) -> Option<Hsla> {
+pub(super) fn underline(window: &mut TestWindow, node: u64) -> Option<Hsla> {
     let bounds = window.painted(node)?;
     window.cx.update(|window, _| {
         let bounds = bounds.scale(window.scale_factor());

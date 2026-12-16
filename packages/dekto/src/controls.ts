@@ -789,9 +789,9 @@ export interface ButtonProps
   onPress?: () => void;
   /**
    * `"standard"` (the default) is the grey push button, `"accent"` the one filled with the
-   * accent colour, for the main action of a window or sheet, and `"borderless"` a title
-   * with no face until it is held. The grey face is translucent, so a button that
-   * floats over other content needs `"accent"` or a `color`.
+   * accent colour, for the main action of a window or sheet, and `"borderless"` a grey
+   * title with no face, which darkens while it is held. The grey face is translucent, so a
+   * button that floats over other content needs `"accent"` or a `color`.
    */
   variant?: "standard" | "accent" | "borderless";
   /**
@@ -847,9 +847,16 @@ const buttonStyles = StyleSheet.create({
   },
   accentPressed: { backgroundColor: "accentPressed" },
   destructivePressed: { backgroundColor: "destructivePressed" },
-  // A borderless button while held, and a filled one in a window that is not key.
+  // A filled button in a window that is not key.
   grey: { backgroundColor: "fill" },
   title: { ...BUTTON_TITLE, color: "label" },
+  // An NSButton with no border (`isBordered = false`), by hue-5c's offscreen probe: the
+  // secondary label ink at rest, the label's while held, no face and no hover look. With
+  // `contentTintColor` red, which is what a destructive one is here, the held title is the
+  // red with AppKit's pressed effect. That is no colour name, and no accent changes it.
+  bareTitle: { ...BUTTON_TITLE, color: "secondaryLabel" },
+  bareTitlePressed: { color: "label" },
+  destructiveTitlePressed: { color: { light: "#d72023", dark: "#ff7073" } },
   destructiveTitle: { ...BUTTON_TITLE, color: "destructive" },
   filledTitle: { ...BUTTON_TITLE, color: "#ffffff" },
   inactiveTitle: { color: "label" },
@@ -905,7 +912,7 @@ export function Button(props: ButtonProps): ReactNode {
   };
   // Also while disabled: without a `press` beside it native lets Return press nothing.
   if (isDefault) button.defaultAction = true;
-  const title: Pick<TextProps, "style" | "inactiveStyle"> = {};
+  const title: Pick<TextProps, "style" | "inactiveStyle" | "pressedStyle"> = {};
   if (disabled) {
     button.style = bare ? buttonStyles.disabledBare : buttonStyles.disabled;
     title.style = buttonStyles.disabledTitle;
@@ -933,12 +940,17 @@ export function Button(props: ButtonProps): ReactNode {
       title.inactiveStyle = buttonStyles.inactiveTitle;
     } else {
       button.style = bare ? buttonStyles.bare : buttonStyles.standard;
-      button.pressedStyle = bare
-        ? buttonStyles.grey
-        : buttonStyles.standardPressed;
       title.style = destructive
         ? buttonStyles.destructiveTitle
-        : buttonStyles.title;
+        : bare
+          ? buttonStyles.bareTitle
+          : buttonStyles.title;
+      // Native presses the title with the button it is directly in.
+      if (bare)
+        title.pressedStyle = destructive
+          ? buttonStyles.destructiveTitlePressed
+          : buttonStyles.bareTitlePressed;
+      else button.pressedStyle = buttonStyles.standardPressed;
     }
   }
   if (props.ref !== undefined) button.ref = props.ref;

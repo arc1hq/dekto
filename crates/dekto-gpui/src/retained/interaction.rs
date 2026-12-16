@@ -6,6 +6,7 @@
 //! that node walks up from it only until it meets the current chain, so it costs the
 //! nodes entering and leaving hover. Pressed follows CSS `:active`: a primary press-down
 //! presses the node a release there would deliver to, and its ancestors, until release.
+//! The Texts directly in that node are pressed with it, so a button can darken its title.
 //!
 //! Each node entering or leaving a state is restyled by the overlay that state applies,
 //! and only as far as that overlay reaches (`overlay::reach`): paint-only fields update
@@ -147,6 +148,37 @@ impl Chain {
     }
 }
 
+/// The nodes a held press or Space key presses; empty when neither is held.
+#[derive(Default)]
+struct Pressed {
+    /// The node the press will deliver to, and its ancestors.
+    chain: Chain,
+    /// Its labels (see [`labels`]).
+    labels: NodeSet,
+}
+
+impl Pressed {
+    fn contains(&self, id: NodeId) -> bool {
+        self.chain.contains(id) || self.labels.contains(&id)
+    }
+
+    fn ids(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.chain.ids().chain(self.labels.iter().copied())
+    }
+}
+
+/// The labels of a View a press goes to: the Texts directly in it that take no press of
+/// their own. O(its children), once for each press.
+fn labels(target: NodeRef<'_>) -> impl Iterator<Item = NodeId> + '_ {
+    let view = matches!(target.kind(), NodeKind::Element(Kind::View(_)));
+    target
+        .children()
+        .filter(move |child| {
+            view && matches!(child.kind(), NodeKind::Element(Kind::Text(props)) if !props.press)
+        })
+        .map(NodeRef::id)
+}
+
 /// Pointer, hover and press state of one surface.
 #[derive(Default)]
 pub(super) struct Interaction {
@@ -157,8 +189,7 @@ pub(super) struct Interaction {
     /// stays on the same node costs only the hit query.
     target: Option<NodeId>,
     pub(super) hovered: Chain,
-    /// The node a held press will deliver to, and its ancestors; empty when no press.
-    pressed: Chain,
+    pressed: Pressed,
     /// A commit moved or destroyed a hovered node, so its chain may no longer be the
     /// path to the root: the next resolution rebuilds it in full.
     stale: bool,
@@ -478,7 +509,8 @@ impl Renderer {
         self.interaction.hovered.push(node.id(), own);
     }
 
-    /// Presses `target` and its ancestors, or releases when `None`. O(depth).
+    /// Presses `target`, its ancestors and its labels, or releases when `None`. O(depth +
+    /// the target's children).
     pub(super) fn set_pressed(
         &mut self,
         tree: &Tree,
@@ -487,7 +519,8 @@ impl Renderer {
         effect: &mut Effect,
     ) {
         let mut old = Vec::new();
-        self.interaction.pressed.truncate(0, &mut old);
+        self.interaction.pressed.chain.truncate(0, &mut old);
+        old.extend(self.interaction.pressed.labels.drain());
         let target = target.and_then(|id| tree.get(id));
         let space = self
             .focus
@@ -500,9 +533,12 @@ impl Renderer {
             .into_iter()
             .chain(space.map(path).unwrap_or_default())
         {
-            if !self.interaction.pressed.contains(node.id()) {
-                self.interaction.pressed.push(node.id(), None);
+            if !self.interaction.pressed.chain.contains(node.id()) {
+                self.interaction.pressed.chain.push(node.id(), None);
             }
+        }
+        for node in target.into_iter().chain(space) {
+            self.interaction.pressed.labels.extend(labels(node));
         }
         let pressed = &self.interaction.pressed;
         let mut changed: Vec<NodeId> = old
@@ -646,8 +682,9 @@ impl Renderer {
     /// Keeps hover and press state consistent with a commit already applied to derived
     /// state: a press ends when its target is destroyed, detached or hidden and follows
     /// it when it moves; a moved or destroyed hovered node makes the next resolution
-    /// rebuild the chain; changed styles along the chain re-derive the cursor. Free with
-    /// nothing hovered or pressed; otherwise two set lookups per changed node, plus
+    /// rebuild the chain; changed styles along the chain re-derive the cursor. A label that
+    /// comes or goes while its node is held is pressed or released with the commit. Free with
+    /// nothing hovered or pressed; otherwise a few set lookups per changed node, plus
     /// O(depth) while a press is held or when a chain is affected.
     pub(super) fn commit_interaction(&mut self, tree: &Tree, changes: &ChangeSet) {
         self.commit_window_drag(tree);
@@ -674,7 +711,8 @@ impl Renderer {
             self.interaction.stale = true;
             self.hide_tooltip(false);
         }
-        if self.interaction.hovered.is_empty() && self.interaction.pressed.is_empty() {
+        let held = !self.interaction.pressed.chain.is_empty();
+        if self.interaction.hovered.is_empty() && !held {
             return;
         }
         let mut press_moved = false;
@@ -686,6 +724,12 @@ impl Renderer {
                 self.interaction.stale |= hovered;
                 press_moved |= pressed;
             }
+            press_moved |= held
+                && (change.created || change.parent || change.press)
+                && tree
+                    .get(change.id)
+                    .and_then(NodeRef::parent)
+                    .is_some_and(|parent| self.interaction.pressed.chain.contains(parent.id()));
             cursors |= (hovered || pressed)
                 && (change.press
                     || change.style
@@ -701,7 +745,7 @@ impl Renderer {
         }
         let mut pending = Pending::default();
         let mut effect = Effect::default();
-        if let Some(target) = self.interaction.pressed.innermost() {
+        if let Some(target) = self.interaction.pressed.chain.innermost() {
             if !self.shown(tree, target) {
                 self.set_pressed(tree, None, &mut pending, &mut effect);
             } else if press_moved {
@@ -764,7 +808,7 @@ impl Renderer {
     /// Nodes in the pressed chain, root first.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn pressed(&self) -> Vec<NodeId> {
-        self.interaction.pressed.ids().collect()
+        self.interaction.pressed.chain.ids().collect()
     }
 }
 

@@ -630,7 +630,8 @@ test.each([
 // rest and in each state. Names and the pair are what native resolves per window, so the
 // "Increase Contrast" row is a look whose colours are names, or numbers with `color`.
 // look-d's offscreen probe of NSButton (macOS 27.2): the face black or white at 20/255,
-// which is "fill", and 43/255 while held; 24 pt high; no hover.
+// which is "fill", and 43/255 while held; 24 pt high; no hover. hue-5c's probe has the
+// borderless column.
 const FILL = "fill";
 const HELD = [0, 0, 0, 43, 255, 255, 255, 43];
 const DISABLED_FACE = [135, 135, 135, 21];
@@ -649,7 +650,7 @@ function buttonLook(props: Record<string, unknown>) {
   return {
     rest: [face?.style?.background, text?.style?.color],
     hover: [face?.hover_style, text?.hover_style],
-    pressed: [face?.pressed_style?.background, text?.pressed_style],
+    pressed: [face?.pressed_style?.background, text?.pressed_style?.color],
     focus: [face?.focus_style?.border_color, text?.focus_style],
     inactive: [face?.inactive_style?.background, text?.inactive_style?.color],
     titleOpacity: text?.style?.opacity,
@@ -665,8 +666,8 @@ const BUTTON_COLUMNS = {
     rest: [FILL, "label"],
     destructive: [FILL, "destructive"],
     hover: NONE,
-    pressed: HELD,
-    destructivePressed: HELD,
+    pressed: [HELD, undefined],
+    destructivePressed: [HELD, undefined],
     inactive: NONE,
     disabled: DISABLED_FACE,
   },
@@ -675,18 +676,19 @@ const BUTTON_COLUMNS = {
     rest: ["accent", WHITE],
     destructive: ["destructive", WHITE],
     hover: NONE,
-    pressed: "accent_pressed",
-    destructivePressed: "destructive_pressed",
+    pressed: ["accent_pressed", undefined],
+    destructivePressed: ["destructive_pressed", undefined],
     inactive: [FILL, "label"],
     disabled: DISABLED_FACE,
   },
   borderless: {
     props: { variant: "borderless" },
-    rest: [undefined, "label"],
+    rest: [undefined, "secondary_label"],
     destructive: [undefined, "destructive"],
     hover: NONE,
-    pressed: FILL,
-    destructivePressed: FILL,
+    // No face: the title alone, which native presses with the button.
+    pressed: [undefined, "label"],
+    destructivePressed: [undefined, [215, 32, 35, 255, 255, 112, 115, 255]],
     inactive: NONE,
     disabled: undefined,
   },
@@ -696,8 +698,8 @@ const BUTTON_COLUMNS = {
     rest: [RED, WHITE],
     destructive: [RED, WHITE],
     hover: [{ background: [230, 0, 0, 255] }, undefined],
-    pressed: [204, 0, 0, 255],
-    destructivePressed: [204, 0, 0, 255],
+    pressed: [[204, 0, 0, 255], undefined],
+    destructivePressed: [[204, 0, 0, 255], undefined],
     inactive: NONE,
     disabled: DISABLED_FACE,
   },
@@ -718,11 +720,10 @@ for (const [column, expected] of Object.entries(BUTTON_COLUMNS)) {
     expect(look({ destructive: true }).hover).toEqual(expected.hover);
   });
   test(`${column} Button while held`, () => {
-    expect(look().pressed).toEqual([expected.pressed, undefined]);
-    expect(look({ destructive: true }).pressed).toEqual([
+    expect(look().pressed).toEqual(expected.pressed);
+    expect(look({ destructive: true }).pressed).toEqual(
       expected.destructivePressed,
-      undefined,
-    ]);
+    );
   });
   test(`${column} Button, disabled`, () => {
     for (const destructive of [false, true]) {

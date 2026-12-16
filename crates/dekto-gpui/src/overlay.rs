@@ -27,7 +27,8 @@ pub(crate) struct Activity {
     /// `hover_style` applies.
     pub(crate) hovered: bool,
     /// A held primary-button press or Space key will deliver to the node or to one of
-    /// its descendants: `pressed_style` applies.
+    /// its descendants, or the node is a Text directly in the View it will deliver to and
+    /// takes no press itself: `pressed_style` applies.
     pub(crate) pressed: bool,
     /// The node is the resolved target of a file drag over the window.
     pub(crate) drop_target: bool,

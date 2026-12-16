@@ -17,20 +17,22 @@ declarations, replacement callbacks included, emit no batch.
 ([HUE-1](../../decisions/HUE-1.md)). The names are
 [system colours](../../protocol.md#colour-names):
 
-|                         | `"standard"` (default)      | `"accent"`                              | `"borderless"`          | with `color`            |
-| ----------------------- | --------------------------- | --------------------------------------- | ----------------------- | ----------------------- |
-| At rest                 | face `fill`, title `label`  | face `accent`, white title              | no face, title `label`  | the colour, white title |
-| `destructive`           | title `destructive`         | face `destructive`, white title         | title `destructive`     | no effect               |
-| Under the pointer       | no change                   | no change                               | no change               | RGB at 90%              |
-| Held                    | black or white at 43/255    | `accentPressed` or `destructivePressed` | face `fill`             | RGB at 80%              |
-| Disabled                | [grey face](#disabled-look) | the same                                | no face, the same title | the grey face           |
-| Keyboard focus          | 2 pt ring, `#99caff`        | the same                                | the same                | the same                |
-| Window not key          | no change                   | face `fill`, title `label`              | no change               | no change               |
-| Accent, contrast change | follows                     | follows                                 | follows                 | fixed                   |
+|                         | `"standard"` (default)        | `"accent"`                      | `"borderless"`                  | with `color`            |
+| ----------------------- | ----------------------------- | ------------------------------- | ------------------------------- | ----------------------- |
+| At rest                 | face `fill`, title `label`    | face `accent`, white title      | no face, title `secondaryLabel` | the colour, white title |
+| `destructive`           | title `destructive`           | face `destructive`, white title | title `destructive`             | no effect               |
+| Under the pointer       | no change                     | no change                       | no change                       | RGB at 90%              |
+| Held                    | black or white at 43/255      | `accentPressed`                 | no face, title `label`          | RGB at 80%              |
+| Held, `destructive`     | as above, title `destructive` | `destructivePressed`            | title `#d72023`, Dark `#ff7073` | no effect               |
+| Disabled                | [grey face](#disabled-look)   | the same                        | no face, the same title         | the grey face           |
+| Keyboard focus          | 2 pt ring, `#99caff`          | the same                        | the same                        | the same                |
+| Window not key          | no change                     | face `fill`, title `label`      | no change                       | no change               |
+| Accent, contrast change | follows                       | follows                         | follows                         | fixed                   |
 
-- **No JS for a state.** Each state is a native overlay, and its colours are names, or one
-  pair for the held grey face, which no system colour has. Button reads no appearance, so a
-  change of appearance, accent or contrast renders nothing and sends nothing.
+- **No JS for a state.** Each state is a native overlay, and its colours are names, or a
+  pair where no system colour has them: the held grey face and the held red title. Button
+  reads no appearance, so a change of appearance, accent or contrast renders nothing and sends
+  nothing.
 - **Size.** 24 pt high, as NSButton is: a 16 pt line of 13 pt text, 2 pt of padding and a
   reserved transparent 2 pt border on each side of it. The border becomes the focus ring
   without moving content. The sides are 12 pt, border included, and the radius is 6.
@@ -42,10 +44,26 @@ declarations, replacement callbacks included, emit no batch.
   2x sRGB bitmap over black and over white, and solved the pixels. The rule gives every one of
   them within two levels, and desk-21's four on-screen readings. `accentPressed` and
   `destructivePressed` are therefore made natively from the accent and the red of the window.
+- **Borderless is `NSButton` with `isBordered = false`**, the button AppKit apps put in a row or
+  beside a field. hue-5c's probe reads its title as `secondaryLabelColor` at rest and
+  `labelColor` while held, with no face in either state, no change for the pointer and none in a
+  window that is not key. `hasDestructiveAction` changes nothing there either, so the red title
+  is the one `contentTintColor` gives: while held it is `colorWithSystemEffect(.pressed)` of the
+  red, `#d72023` and `#ff7073`, which is no colour name and does not depend on the accent. The
+  bezels that also look borderless were measured and not followed: `.accessoryBar` and
+  `.accessoryBarAction` have a push button's face at rest (20/255, 43/255 held), which
+  `showsBorderOnlyWhileMouseInside` hides until the pointer is over them, `.toolbar` has a face at
+  26/255 while held, and `.inline` and `.badge` a grey one. Those are parts of a bar, and
+  `Toolbar` draws Dekto's.
+- **The title is pressed with its button.** A Text directly in the View that a press goes to takes
+  its own `pressed_style` for as long as the View is held
+  ([pressed](../../protocol.md#hover-pressed-and-cursor)), by the pointer or by Space. The ink is
+  paint only: a press lays out nothing and tells JS nothing (`tests::pressed_labels`).
 - **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
-  rest and 43/255 while held, and the height. NSButton has no look for the pointer, and its
-  default button turns grey in a window that is not key; both are from memory and not yet
-  compared on a screen.
+  rest and 43/255 while held, and the height. hue-5c's drew a push, a default and a borderless
+  button with the pointer over them and away: they do not change, and have no tracking area
+  that could tell them. The bezels of a bar with `showsBorderOnlyWhileMouseInside` did change in
+  the same run. The default button turns grey in a window that is not key.
 - **The red title is Dekto's choice.** NSButton draws `hasDestructiveAction` as any other
   button outside an alert.
 - **Translucent faces.** `fill` and the held grey take on what is behind them. A button that
