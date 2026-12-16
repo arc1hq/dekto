@@ -18,6 +18,7 @@ mod model;
 mod movers;
 mod placeholders;
 mod requests;
+mod rest;
 
 const LIST: u64 = 65_536;
 const FIRST_ROW: u64 = 65_600;
