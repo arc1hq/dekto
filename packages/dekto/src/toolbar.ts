@@ -7,7 +7,6 @@ import {
   useReducer,
   useState,
 } from "react";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import {
   Image,
@@ -20,7 +19,7 @@ import {
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
 import type { Chevron, Toolbar as ToolbarRole } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
-import type { StyleInput, ViewStyle } from "./style.js";
+import type { ColorPair, StyleInput, ViewStyle } from "./style.js";
 import { useTitlebar } from "./titlebar.js";
 
 /** A toolbar declaration, placed as the first child of the root column. */
@@ -135,14 +134,15 @@ function rowChanged(previous: ToolbarItemProps, next: ToolbarItemProps) {
 
 const increment = (count: number) => count + 1;
 
+/** The face of an item under the pointer, and of one that is selected. */
+const FACE: ColorPair = { light: "#e5e5ea", dark: "#303033" };
+
 /** An item's and the » button's native hover, pressed and focus looks. */
-function interaction(dark: boolean) {
-  return {
-    hoverStyle: { backgroundColor: dark ? "#303033" : "#e5e5ea" },
-    pressedStyle: { backgroundColor: dark ? "#555558" : "#c6c6c8" },
-    focusStyle: { borderColor: AppKitColor.FOCUS_RING },
-  };
-}
+const INTERACTION = {
+  hoverStyle: { backgroundColor: FACE },
+  pressedStyle: { backgroundColor: { light: "#c6c6c8", dark: "#555558" } },
+  focusStyle: { borderColor: AppKitColor.FOCUS_RING },
+} satisfies PressableProps;
 
 /**
  * Horizontal manual focus group with native dragging. Place first in the root
@@ -160,7 +160,6 @@ export function Toolbar({
   ...labels
 }: ToolbarProps): ReactNode {
   const titlebar = useTitlebar();
-  const dark = useColorScheme() === "dark";
   const unified = titlebar.height >= 52;
   const token = useAnchorToken();
   const [rows, setRows] = useState<readonly ToolbarItemHandle[] | null>(null);
@@ -198,10 +197,10 @@ export function Toolbar({
     // window is not key (desk-16), as its bordered items do.
     chevron: {
       direction: "double_right",
-      color: dark ? [141, 141, 141, 255] : [111, 111, 111, 255],
-      inactive_color: dark ? [98, 98, 98, 255] : [181, 181, 181, 255],
+      color: [111, 111, 111, 255, 141, 141, 141, 255],
+      inactive_color: [181, 181, 181, 255, 98, 98, 98, 255],
     } satisfies Chevron,
-    ...interaction(dark),
+    ...INTERACTION,
     style: {
       // NSToolbar's round 38 pt button where the 52 pt strip holds it; in the compact
       // 40 pt bar, the icon-only item size, so it does not dwarf the 24 pt items.
@@ -266,7 +265,7 @@ export function Toolbar({
           rows?.map(
             (handle, index) =>
               handle.mounted &&
-              createElement(OverflowRow, { key: index, handle, dark }),
+              createElement(OverflowRow, { key: index, handle }),
           ),
         ),
     ),
@@ -278,13 +277,7 @@ export function Toolbar({
  * no checkmark for a toggle's state (NSToolbar draws none). A press calls the item's
  * `onPress` as last committed.
  */
-function OverflowRow({
-  handle,
-  dark,
-}: {
-  handle: ToolbarItemHandle;
-  dark: boolean;
-}): ReactNode {
+function OverflowRow({ handle }: { handle: ToolbarItemHandle }): ReactNode {
   const item = handle.props;
   return createElement(
     Menu.Item,
@@ -306,7 +299,7 @@ function OverflowRow({
         Text,
         {
           key: "title",
-          style: { color: dark ? AppKitColor.LABEL_DARK : "#000000" },
+          style: { color: { light: "#000000", dark: AppKitColor.LABEL_DARK } },
         },
         item.label,
       ),
@@ -345,8 +338,6 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
       if (handle.bar?.open?.includes(handle)) handle.bar.refresh();
     };
   }, [handle]);
-  const dark = useColorScheme() === "dark";
-  const background = dark ? "#303033" : "#e5e5ea";
   const disabled = props.disabled === true;
   const showsLabel = !props.icon || props.showsLabel;
   const item: PressableProps &
@@ -361,7 +352,7 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
         : { checked: props.selected, disabled },
     focusable: !disabled && "keyboard",
     ...(!disabled && props.onPress ? { onPress: props.onPress } : {}),
-    ...(!disabled && interaction(dark)),
+    ...(!disabled && INTERACTION),
     style: {
       flexDirection: "row",
       alignItems: "center",
@@ -374,7 +365,7 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
       borderRadius: 6,
       borderWidth: 2,
       borderColor: "transparent",
-      backgroundColor: props.selected ? background : "transparent",
+      backgroundColor: props.selected ? FACE : "transparent",
       opacity: disabled ? AppKitOpacity.DISABLED : 1,
       // An overflowing bar hides an item whole instead of squeezing it.
       ...(bar ? { flexShrink: 0 } : {}),
@@ -406,13 +397,13 @@ export function ToolbarItem(props: ToolbarItemProps): ReactNode {
           // padding would leave 10 of 30 pt. Beside an icon no room is left.
           numberOfLines: 1,
           style: [
-            { fontSize: 13, color: dark ? "#f5f5f7" : "#1d1d1f" },
+            { fontSize: 13, color: { light: "#1d1d1f", dark: "#f5f5f7" } },
             props.icon
               ? { minWidth: 0 }
               : { marginHorizontal: 8, maxWidth: "100%", textAlign: "center" },
           ],
           // NSToolbar's item text ink while the window is not key (TL-5 measurement).
-          inactiveStyle: { color: dark ? "#6e6e6e" : "#b2b2b2" },
+          inactiveStyle: { color: { light: "#b2b2b2", dark: "#6e6e6e" } },
         },
         props.label,
       ),

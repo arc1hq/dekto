@@ -16,14 +16,14 @@
               },
               "style": {
                 "direction": "row",
-                "border_radius": 6,
                 "max_width": {
                   "percent": 100
                 },
                 "min_width": {
                   "points": 0
                 },
-                "background": [0, 0, 0, 20]
+                "background": "fill",
+                "border_radius": 6
               },
               "accessibility": {
                 "role": "radiogroup",
@@ -46,17 +46,17 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "border_radius": 5,
                 "cursor": "pointer",
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
-                "background": [0, 122, 255, 255],
-                "padding": [1.5, 4, 1.5, 4]
+                "background": "accent",
+                "padding": [1.5, 4, 1.5, 4],
+                "border_width": 2,
+                "border_radius": 5
               },
               "focus_style": {
-                "border_color": [0, 122, 255, 255]
+                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -113,9 +113,9 @@
                 "width": {
                   "points": 1
                 },
-                "border_radius": 0.5,
-                "background": [0, 0, 0, 25],
+                "background": [0, 0, 0, 25, 255, 255, 255, 25],
                 "opacity": 0,
+                "border_radius": 0.5,
                 "inset": [
                   {
                     "points": 3
@@ -159,17 +159,17 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "border_radius": 5,
                 "cursor": "pointer",
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 4, 1.5, 4]
+                "padding": [1.5, 4, 1.5, 4],
+                "border_width": 2,
+                "border_radius": 5
               },
               "focus_style": {
-                "border_color": [0, 122, 255, 255]
+                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -189,7 +189,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [34, 34, 34, 255],
+                "color": [34, 34, 34, 255, 255, 255, 255, 216],
                 "margin": [0, 4, 0, 4]
               },
               "accessibility": {
@@ -226,9 +226,9 @@
                 "width": {
                   "points": 1
                 },
-                "border_radius": 0.5,
-                "background": [0, 0, 0, 25],
+                "background": [0, 0, 0, 25, 255, 255, 255, 25],
                 "opacity": 1,
+                "border_radius": 0.5,
                 "inset": [
                   {
                     "points": 3
@@ -272,17 +272,17 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "border_radius": 5,
                 "cursor": "pointer",
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 4, 1.5, 4]
+                "padding": [1.5, 4, 1.5, 4],
+                "border_width": 2,
+                "border_radius": 5
               },
               "focus_style": {
-                "border_color": [0, 122, 255, 255]
+                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -302,7 +302,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [34, 34, 34, 255],
+                "color": [34, 34, 34, 255, 255, 255, 255, 216],
                 "margin": [0, 4, 0, 4]
               },
               "accessibility": {
@@ -349,7 +349,7 @@
           "props": {
             "style": {
               "set": {
-                "color": [34, 34, 34, 255],
+                "color": [34, 34, 34, 255, 255, 255, 255, 216],
                 "margin": [0, 4, 0, 4]
               }
             }
@@ -369,14 +369,14 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "border_radius": 5,
                 "cursor": "pointer",
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
                 "background": [0, 0, 0, 0],
-                "padding": [1.5, 4, 1.5, 4]
+                "padding": [1.5, 4, 1.5, 4],
+                "border_width": 2,
+                "border_radius": 5
               }
             },
             "accessibility": {
@@ -412,9 +412,9 @@
                 "width": {
                   "points": 1
                 },
-                "border_radius": 0.5,
-                "background": [0, 0, 0, 25],
+                "background": [0, 0, 0, 25, 255, 255, 255, 25],
                 "opacity": 0,
+                "border_radius": 0.5,
                 "inset": [
                   {
                     "points": 3
@@ -445,14 +445,14 @@
                 },
                 "align": "center",
                 "justify": "center",
-                "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "border_radius": 5,
                 "cursor": "pointer",
                 "transition_duration": 150,
                 "transition_easing": "ease_out",
-                "background": [0, 122, 255, 255],
-                "padding": [1.5, 4, 1.5, 4]
+                "background": "accent",
+                "padding": [1.5, 4, 1.5, 4],
+                "border_width": 2,
+                "border_radius": 5
               }
             },
             "accessibility": {

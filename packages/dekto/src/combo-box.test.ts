@@ -1339,7 +1339,7 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
   }
 });
 
-test("an appearance change of an open ComboBox sends its chevron alone", () => {
+test("an appearance change of an open ComboBox sends nothing", () => {
   const runtime = realm("light");
   runtime.page("plain", {});
   const input = inputOf(runtime);
@@ -1347,22 +1347,19 @@ test("an appearance change of an open ComboBox sends its chevron alone", () => {
   runtime.key(input.id, "down");
   const before = runtime.batches.length;
   runtime.publish("dark");
-  expect(runtime.batches).toHaveLength(before + 1);
-  expect(lastOps(runtime)).toEqual([
-    {
-      op: "patch",
-      id: buttonOf(runtime).id,
-      props: { chevron: { set: { color: [230, 230, 230, 255] } } },
-    },
-  ]);
-  // The field's text and each row's hold both inks already.
+  expect(runtime.batches).toHaveLength(before);
+  // The field's text, its button's chevron and each row's text hold both inks.
   if (!("text_input" in input.kind)) throw new Error("not an input");
   const rows = createdNodes(runtime.batches).filter(
     (node) => node.props.style?.line_height !== undefined,
   );
   expect(rows.length).toBeGreaterThan(0);
+  const { chevron } =
+    createdNodes(runtime.batches).find(({ id }) => id === buttonOf(runtime).id)
+      ?.props ?? {};
   for (const style of [
     input.kind.text_input.style,
+    chevron,
     ...rows.map((row) => row.props.style),
   ]) {
     expect(drawnIn(style, "light")?.color).toEqual([34, 34, 34, 255]);

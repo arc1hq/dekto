@@ -100,7 +100,7 @@
               },
               "chevron": {
                 "direction": "up_down",
-                "color": [0, 0, 0, 216]
+                "color": "label"
               }
             }
           }

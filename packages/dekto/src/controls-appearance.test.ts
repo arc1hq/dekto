@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
-import { created, currentStyles } from "./batch-styles.test-helper.js";
+import { created, currentStyles, drawnIn } from "./batch-styles.test-helper.js";
 import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import type { Batch } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 
 // Checkbox, Switch, ProgressBar and RadioGroup in both appearances (DARK-3), through the
-// real reconciler and emitter, as native would receive them.
+// real reconciler and emitter, as native would receive them, and then in the colours that
+// native draws for what it received (HUE-1).
 const source = `import React from 'react';
 import {createRoot, Button, Checkbox, ProgressBar, RadioGroup, Switch, Text, View} from './src/index.ts';
 const h = React.createElement;
@@ -28,7 +29,7 @@ globalThis.api = {
       h(Button, {title: 'Save', ...props.button})));
   },
   button(props) { root.render(h(Button, {title: 'Save', ...props})) },
-  // ProgressBar reads the appearance, so it is called inside a render to see its element.
+  // The element ProgressBar returns, before anything reads it.
   progressNow(value) {
     function Probe() {
       globalThis.progressNow = ProgressBar({value}).props.accessibilityValue.now;
@@ -48,7 +49,7 @@ type PanelProps = Partial<
 > & { label?: unknown };
 
 function realm(scheme: Scheme) {
-  // The controls read the appearance, which a version 3 host serves.
+  // A host that serves the appearance, so a control that read it would be seen to.
   const realm = createRealm(script, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -79,8 +80,6 @@ function realm(scheme: Scheme) {
     },
     /** A live appearance change, as native samples it, then its commits. */
     flip(next: Scheme) {
-      if (!realm.listensToEnvironment())
-        throw new Error("nothing listens to appearance");
       realm.publish({ color_scheme: next });
     },
   };
@@ -100,8 +99,9 @@ function childrenOf(batches: (Batch | undefined)[]): Map<number, number[]> {
   return children;
 }
 
-/** The colours the panel's controls draw after every batch so far. */
-function look(batches: (Batch | undefined)[]) {
+/** The colours a window in `scheme` draws the panel's controls in after `sent`. */
+function look(sent: (Batch | undefined)[], scheme: Scheme) {
+  const batches = drawnIn(sent, scheme);
   const styles = currentStyles(batches);
   const focus = new Map(
     created(batches).map((node) => [node.id, node.props.focus_style]),
@@ -219,25 +219,48 @@ test.each([
     runtime.panel();
     expect(runtime.errors).toEqual([]);
     expect(runtime.batches).toHaveLength(1);
-    expect(look(runtime.batches)).toEqual(expected);
+    expect(look(runtime.batches, scheme)).toEqual(expected);
   },
 );
 
-test("a live flip repaints every control in one patch batch each way", () => {
+test("no control reads the appearance, and a change of it sends nothing", () => {
+  for (const props of [
+    {},
+    {
+      checkbox: { disabled: true },
+      switch: { disabled: true },
+      radio: { enabled: false },
+    },
+  ]) {
+    const light = realm("light");
+    light.panel(props);
+    expect(light.listensToEnvironment()).toBe(false);
+    light.flip("dark");
+    light.panel(props);
+    expect(light.batches).toHaveLength(1);
+    expect(light.errors).toEqual([]);
+    // The same batch in a window that opens in Dark.
+    const dark = realm("dark");
+    dark.panel(props);
+    expect(dark.batches).toEqual(light.batches);
+  }
+});
+
+// "One accent everywhere" (HUE-1): the person's accent colour is a name, so Button,
+// Checkbox, Switch, RadioGroup and ProgressBar draw the one native reads.
+test("every default fill and focus ring of a control is the accent by its name", () => {
   const runtime = realm("light");
   runtime.panel();
-  runtime.flip("dark");
-  expect(runtime.batches).toHaveLength(2);
-  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
-  expect(look(runtime.batches)).toEqual(DARK_LOOK);
-  runtime.flip("light");
-  expect(runtime.batches).toHaveLength(3);
-  expect(runtime.batches[2]?.ops.every((op) => op.op === "patch")).toBe(true);
-  expect(look(runtime.batches)).toEqual(LIGHT_LOOK);
-  // A flip to the same appearance sends nothing.
-  runtime.flip("light");
-  expect(runtime.batches).toHaveLength(3);
   expect(runtime.errors).toEqual([]);
+  const ACCENT_BLUE = "[0,122,255,255]";
+  expect(JSON.stringify(runtime.batches)).not.toContain(ACCENT_BLUE);
+  const nodes = created(runtime.batches);
+  const rings = nodes.map((node) => node.props.focus_style?.border_color);
+  // Three checkboxes, two switches and two radios; Button's ring is its own pale blue.
+  expect(rings.filter((ring) => ring === "accent")).toHaveLength(7);
+  const fills = nodes.map((node) => node.props.style?.background);
+  // Two filled boxes, the on track, the bar, and each radio's dot, seen or not.
+  expect(fills.filter((fill) => fill === "accent")).toHaveLength(6);
 });
 
 // look-5's headless probe of an enabled off NSSwitch: one flat track of black (aqua) or
@@ -254,7 +277,8 @@ test.each([
     const runtime = realm(scheme);
     runtime.panel();
     expect(runtime.errors).toEqual([]);
-    const track = look(runtime.batches).switches[0]?.track as unknown as Rgba;
+    const track = look(runtime.batches, scheme).switches[0]
+      ?.track as unknown as Rgba;
     const ground = [window, window, window, 255] as const;
     expect(Math.round(over(track, ground)[0])).toBe(level);
   },
@@ -265,7 +289,7 @@ function lookOf(scheme: "light" | "dark", props: PanelProps) {
   const runtime = realm(scheme);
   runtime.panel(props);
   expect(runtime.errors).toEqual([]);
-  return look(runtime.batches);
+  return look(runtime.batches, scheme);
 }
 
 const RED = [255, 0, 0, 255];
@@ -511,7 +535,7 @@ test.each([
       radio: { enabled: false },
     });
     expect(runtime.errors).toEqual([]);
-    const drawn = look(runtime.batches);
+    const drawn = look(runtime.batches, scheme);
     expect(drawn).toEqual(expected);
     const ground = [window, window, window, 255] as const;
     const off = drawn.checkboxes[0]?.fill as unknown as Rgba;
@@ -559,7 +583,7 @@ test("disabling and enabling a toggle patches it in place both ways", () => {
   runtime.panel();
   expect(runtime.batches).toHaveLength(3);
   expect(runtime.batches[2]?.ops.every((op) => op.op === "patch")).toBe(true);
-  expect(look(runtime.batches)).toEqual(DARK_LOOK);
+  expect(look(runtime.batches, "dark")).toEqual(DARK_LOOK);
   expect(runtime.errors).toEqual([]);
 });
 
@@ -774,14 +798,13 @@ test.each([
 // (13 to 23 below the track), so the enabled edge is black at 39/255, 216, 14 below the
 // track (look-6). On the blue AppKit draws no grey ring (desk-5: the blue darkens
 // towards the thumb), so an on thumb's border is clear (look-5). Dark and the on state
-// keep the width with a clear colour, so a flip, a toggle or a disable never patches a
-// layout key.
+// keep the width with a clear colour, so a toggle or a disable never patches a layout key.
 test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
   const thumbs = (scheme: "light" | "dark", props: Record<string, unknown>) => {
     const runtime = realm(scheme);
     runtime.panel({ switch: props });
     expect(runtime.errors).toEqual([]);
-    const styles = currentStyles(runtime.batches);
+    const styles = currentStyles(drawnIn(runtime.batches, scheme));
     const tree = childrenOf(runtime.batches);
     const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
     return rows.slice(3, 5).map((row) => {
@@ -810,19 +833,6 @@ test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
   expect(
     Math.round(over(DISABLED_LIGHT_EDGE as unknown as Rgba, white)[0]),
   ).toBe(229);
-  // A flip changes the edge's colour and keeps its width.
-  const runtime = realm("light");
-  runtime.panel({ switch: { disabled: true } });
-  runtime.flip("dark");
-  const styles = currentStyles(runtime.batches);
-  const tree = childrenOf(runtime.batches);
-  const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
-  for (const row of rows.slice(3, 5)) {
-    const thumb = tree.get(tree.get(row)?.[0] ?? -1)?.[0] ?? -1;
-    expect(styles.get(thumb)?.border_width).toBe(1);
-    expect(styles.get(thumb)?.border_color).toEqual(CLEAR);
-  }
-  expect(runtime.errors).toEqual([]);
 });
 
 // desk-6: on look-5's 230 track the enabled off thumb's 229 edge sat one level below the
@@ -834,7 +844,7 @@ test("an enabled off Light thumb's edge stands 14 below its track; the disabled 
     const runtime = realm("light");
     runtime.panel({ switch: props });
     expect(runtime.errors).toEqual([]);
-    const styles = currentStyles(runtime.batches);
+    const styles = currentStyles(drawnIn(runtime.batches, "light"));
     const tree = childrenOf(runtime.batches);
     const row = (tree.get(tree.get(0)?.[0] ?? -1) ?? [])[3] ?? -1;
     const track = tree.get(row)?.[0] ?? -1;
@@ -865,7 +875,7 @@ test("an enabled off Light thumb's edge stands 14 below its track; the disabled 
   const row = (tree.get(tree.get(0)?.[0] ?? -1) ?? [])[3] ?? -1;
   const thumb = tree.get(tree.get(row)?.[0] ?? -1)?.[0] ?? -1;
   const edges: unknown[] = [];
-  for (const batch of runtime.batches.slice(1))
+  for (const batch of drawnIn(runtime.batches.slice(1), "light"))
     for (const op of batch?.ops ?? [])
       if (op.op === "patch" && op.id === thumb) {
         const style = op.props.style;

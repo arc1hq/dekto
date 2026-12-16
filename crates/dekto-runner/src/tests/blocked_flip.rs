@@ -1,10 +1,11 @@
 //! HUE-1 end to end: the window turns dark while JS is blocked, and an open sheet, popover,
-//! menu and Picker are drawn in their Dark colours in that frame, with no batch from JS.
+//! menu and Picker are drawn in their Dark colours in that frame, with no batch from JS, then
+//! or when it goes on.
 use super::{TestResult, stage::Stage, test_app};
 use crate::Outcome;
 use dekto_core::{
     AccessibilityRole, AccessibilityText, Color, ColorScheme, ColorValue, Kind, NodeId, NodeKind,
-    Tree,
+    SystemColor, Tree,
 };
 
 /// What `blocked_flip.js` shows, found by the labels it gives.
@@ -22,7 +23,7 @@ struct App {
 struct Frozen {
     revision: u64,
     nodes: usize,
-    /// The ink of the Picker's chevrons, a plain colour that JS chooses.
+    /// The declared ink of the Picker's chevrons.
     chevrons: Vec<ColorValue>,
 }
 
@@ -145,7 +146,7 @@ fn open_surfaces_turn_dark_while_js_is_blocked() -> TestResult {
     // JS asks for Dark as its last call before it stalls, so native turns the window while
     // the JS thread is held.
     let before = stage.native.inspect(frozen).ok_or("no window")?;
-    assert_eq!(before.chevrons, [ColorValue::from(gray(0, 216))]);
+    assert_eq!(before.chevrons, [ColorValue::System(SystemColor::Label)]);
     assert!(stage.native.choose_menu_item("Turn dark"));
     held.wait();
     stage.native.settle();
@@ -158,20 +159,15 @@ fn open_surfaces_turn_dark_while_js_is_blocked() -> TestResult {
     assert_eq!(stage.native.inspect(frozen).ok_or("no window")?, before);
     assert!(!held.gave_up(), "JS is still blocked");
 
-    // JS goes on and hears of it: the chevrons are all it has to send.
+    // JS goes on and hears of it, and has nothing to send: the next batch is the one that
+    // closes the layers.
     held.release();
-    stage.wait_tree("a batch", |tree| tree.revision() > before.revision);
-    stage.native.advance_clock(1_000);
+    stage.wait(session, "log: heard dark");
+    assert!(stage.native.choose_menu_item("Close"));
+    stage.wait_tree("closed layers", |tree| layers(tree) < 4);
     let after = stage.native.inspect(frozen).ok_or("no window")?;
-    assert_eq!(
-        after,
-        Frozen {
-            revision: before.revision + 1,
-            nodes: before.nodes,
-            chevrons: vec![gray(255, 216).into()],
-        }
-    );
-    assert_eq!(drawn(&mut stage, &app), dark);
+    assert_eq!(after.revision, before.revision + 1);
+    assert_eq!(after.chevrons, before.chevrons);
     assert_eq!(stage.quit(), Outcome::Success);
     Ok(())
 }

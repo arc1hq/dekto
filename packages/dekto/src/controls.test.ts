@@ -77,12 +77,13 @@ const width = (points: number) => (props: Props) =>
   JSON.stringify((props.style as { width?: unknown } | undefined)?.width) ===
   JSON.stringify({ points });
 
-const BLUE = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
 // A held grey Button: black at 43/255 in Light, white at 43/255 in Dark.
 const PRESSED_GREY = [0, 0, 0, 43, 255, 255, 255, 43];
-const BORDER = [140, 144, 150, 255];
-const OFF_TRACK = [0, 0, 0, 25];
+// An off box's face and edge, and a switch's thumb, in Light and then in Dark.
+const OFF_FACE = [255, 255, 255, 255, 255, 255, 255, 25];
+const OFF_EDGE = [140, 144, 150, 255, 0, 0, 0, 0];
+const THUMB = [255, 255, 255, 255, 255, 255, 255, 221];
 
 test("Checkbox declares its role and state on a focusable pressable row", () => {
   const runtime = realm();
@@ -97,7 +98,7 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
   expect(createdProps(batch).get(row)).toMatchObject({
     press: true,
     focusable: "keyboard",
-    focus_style: { border_color: BLUE },
+    focus_style: { border_color: "accent" },
     accessibility: {
       role: "checkbox",
       hint: "Selects all",
@@ -106,7 +107,7 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
   });
   const box = findCreated(batch, width(16));
   expect(createdProps(batch).get(box)).toMatchObject({
-    style: { background: BLUE, border_color: BLUE },
+    style: { background: "accent", border_color: "accent" },
   });
   // Mixed draws an 8x2 bar and no glyph; the label text is the only raw text.
   findCreated(batch, width(8));
@@ -191,8 +192,8 @@ test("Checkbox presses request the next state and each toggle is one patch batch
       props: {
         style: {
           set: expect.objectContaining({
-            background: WHITE,
-            border_color: BORDER,
+            background: OFF_FACE,
+            border_color: OFF_EDGE,
           }),
         },
       },
@@ -316,13 +317,13 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
   });
   expect(nodes.get(track)).toMatchObject({
     style: {
-      background: OFF_TRACK,
+      background: [0, 0, 0, 25, 255, 255, 255, 25],
       transition_duration: 150,
       transition_easing: "ease_out",
     },
   });
   expect(nodes.get(thumb)).toMatchObject({
-    style: { background: WHITE, margin: [0, 0, 0, 0] },
+    style: { background: THUMB, margin: [0, 0, 0, 0] },
   });
   runtime.press(row);
   expect(requests).toEqual([true]);
@@ -346,7 +347,7 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
       op: "patch",
       id: track,
       props: {
-        style: { set: expect.objectContaining({ background: BLUE }) },
+        style: { set: expect.objectContaining({ background: "accent" }) },
       },
     },
     {
@@ -1155,7 +1156,7 @@ test("range changes compare with new snapping and reconcile through a native ran
   expect(runtime.errors).toEqual([]);
 });
 
-const TRACK = [217, 220, 225, 255];
+const TRACK = [217, 220, 225, 255, 255, 255, 255, 20];
 
 /** The track and fill of the one ProgressBar the first batch creates. */
 function progressNodes(runtime: ReturnType<typeof realm>) {
@@ -1209,7 +1210,7 @@ test("ProgressBar is a progressbar track with a numeric value over a hidden fill
             height: { percent: 100 },
             shrink: 0,
             border_radius: 2,
-            background: BLUE,
+            background: "accent",
           },
           accessibility: { hidden: true },
         },

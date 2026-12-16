@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import { List, type ListHandle, type ListSelectionProps } from "./list.js";
 import { MAX_SPLIT_PANES, type Table as TableDeclaration } from "./protocol.js";
@@ -18,6 +17,7 @@ import {
   type SplitViewHandle,
 } from "./split-view.js";
 import {
+  type ColorPair,
   MAX_LAYOUT_POINTS,
   type StyleInput,
   StyleSheet,
@@ -148,32 +148,10 @@ export interface TableTextProps {
 }
 
 /**
- * Colours measured on NSTableView (TB-0, macOS 26.5) as RGBA hex. Header dividers
- * and the rule under the header differ in Dark, so each has its own entry.
- * `background` is `controlBackgroundColor` (Dark: RGB 30 under the header and
- * unstriped rows, TB-8) and `ink` is `labelColor`, 85% black or white: cell text
- * measured RGB 39 over white and RGB 221 over RGB 30 (TB-8).
+ * The header's dividers, measured on NSTableView (TB-0, macOS 26.5) as the colours in
+ * the styles below are. In Dark they differ from the rule under the header.
  */
-const TABLE_COLORS = {
-  light: {
-    divider: "#00000019",
-    rule: "#00000019",
-    pressed: "#0000000d",
-    title: "#000000d8",
-    indicator: "#7f7f7f",
-    background: "#ffffff",
-    ink: "#000000d8",
-  },
-  dark: {
-    divider: "#ffffff29",
-    rule: "#ffffff1d",
-    pressed: AppKitColor.CONTROL_FILL_DARK,
-    title: "#ffffff",
-    indicator: "#9e9e9e",
-    background: AppKitColor.BACKGROUND_DARK,
-    ink: AppKitColor.LABEL_DARK,
-  },
-} as const;
+const HEADER_DIVIDER: ColorPair = { light: "#00000019", dark: "#ffffff29" };
 
 /**
  * Every TableText and header title stays on one line and truncates natively at the
@@ -214,7 +192,13 @@ const ASCENDING_INDICATOR = "▲";
 const DESCENDING_INDICATOR = "▼";
 
 const styles = StyleSheet.create({
-  container: { flexDirection: "column", overflow: "hidden" },
+  // AppKit's controlBackgroundColor: RGB 30 in Dark, under the header and unstriped rows
+  // (TB-8).
+  container: {
+    flexDirection: "column",
+    overflow: "hidden",
+    backgroundColor: "controlBackground",
+  },
   // Side-specific keys, applied after the app's style, so no app padding moves
   // the rule or the scroller in from the table's edges.
   edges: { paddingLeft: 0, paddingRight: 0 },
@@ -241,36 +225,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     gap: 4,
   },
+  pressed: {
+    backgroundColor: {
+      light: "#0000000d",
+      dark: AppKitColor.CONTROL_FILL_DARK,
+    },
+  },
+  // The container has no side padding, so the rule spans the table.
+  rule: {
+    height: RULE_HEIGHT,
+    flexShrink: 0,
+    backgroundColor: { light: "#00000019", dark: "#ffffff1d" },
+  },
 });
 
 const textStyles = StyleSheet.create({
   primary: { fontWeight: "semibold" },
-  indicator: { flexShrink: 0, fontSize: 9 },
-  // No min-content floor, so a narrowing column constrains the line.
-  text: { fontSize: 13, minWidth: 0 },
+  indicator: {
+    flexShrink: 0,
+    fontSize: 9,
+    color: { light: "#7f7f7f", dark: "#9e9e9e" },
+  },
+  // No min-content floor, so a narrowing column constrains the line. The ink is AppKit's
+  // labelColor: cell text measured RGB 39 over white and RGB 221 over RGB 30 (TB-8).
+  text: { fontSize: 13, minWidth: 0, color: "label" },
   selected: { color: "#ffffff" },
 });
-
-function schemeStyles(colors: (typeof TABLE_COLORS)["light" | "dark"]) {
-  return StyleSheet.create({
-    // The container has no side padding, so the rule spans the table.
-    rule: {
-      height: RULE_HEIGHT,
-      flexShrink: 0,
-      backgroundColor: colors.rule,
-    },
-    background: { backgroundColor: colors.background },
-    pressed: { backgroundColor: colors.pressed },
-    title: { color: colors.title },
-    indicator: { color: colors.indicator },
-    ink: { color: colors.ink },
-  });
-}
-
-const SCHEMES = {
-  light: /* @__PURE__ */ schemeStyles(TABLE_COLORS.light),
-  dark: /* @__PURE__ */ schemeStyles(TABLE_COLORS.dark),
-};
 
 /** Cell and header title styles of one alignment, registered once. */
 function alignedStyles(align: "start" | "center" | "end") {
@@ -295,6 +275,7 @@ function alignedStyles(align: "start" | "center" | "end") {
       minWidth: 0,
       fontSize: 11,
       textAlign: align,
+      color: { light: "#000000d8", dark: "#ffffff" },
     },
   });
   return { cell, title };
@@ -478,8 +459,6 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     width(props.headerHeight, "headerHeight", true) ?? DEFAULT_HEADER_HEIGHT;
   const [windowed] = useState(props.windowed ?? true);
   if (windowed !== (props.windowed ?? true)) fail("windowed is fixed at mount");
-  const palette = useColorScheme() === "dark" ? "dark" : "light";
-  const scheme = SCHEMES[palette];
   const listRef = useRef<ListHandle>(null);
   const splitRef = useRef<SplitViewHandle>(null);
   useImperativeHandle(props.ref, () => {
@@ -525,7 +504,6 @@ export function Table<T>(props: TableProps<T>): ReactNode {
         ...TABLE_TEXT_LINE_PROPS,
         style: [
           ALIGNED[align].title,
-          scheme.title,
           sorted !== undefined && textStyles.primary,
         ],
       },
@@ -537,7 +515,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
         : createElement(
             "Text",
             {
-              style: [textStyles.indicator, scheme.indicator],
+              style: textStyles.indicator,
               accessibilityElementsHidden: true,
             },
             sorted.ascending ? ASCENDING_INDICATOR : DESCENDING_INDICATOR,
@@ -554,7 +532,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
         : "Sorted descending";
     if (press !== undefined) {
       cell.onPress = press;
-      cell.pressedStyle = scheme.pressed;
+      cell.pressedStyle = styles.pressed;
     }
     return createElement(
       SplitView.Pane,
@@ -580,7 +558,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
       drag: "last",
       dividerInset: HEADER_DIVIDER_INSET,
       dividerThickness: 1,
-      dividerColor: TABLE_COLORS[palette].divider,
+      dividerColor: HEADER_DIVIDER,
       // The header and the rule under it share `headerHeight`, as in AppKit.
       style: [
         styles.header,
@@ -603,7 +581,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     panes,
   );
   const rule =
-    headerHeight === 0 ? null : createElement("View", { style: scheme.rule });
+    headerHeight === 0 ? null : createElement("View", { style: styles.rule });
   const body = List<T>({
     ref: listRef,
     data: props.data,
@@ -660,7 +638,7 @@ export function Table<T>(props: TableProps<T>): ReactNode {
     : {};
   const container: HostProps = {
     table,
-    style: [styles.container, scheme.background, props.style, styles.edges],
+    style: [styles.container, props.style, styles.edges],
   };
   if (props.hidden !== undefined) container.hidden = props.hidden;
   // Positional children: the header, the rule and the body never reorder.
@@ -672,12 +650,11 @@ export function Table<T>(props: TableProps<T>): ReactNode {
  * appearance, white in an emphasized selected row.
  */
 export function TableText(props: TableTextProps): ReactNode {
-  const scheme = SCHEMES[useColorScheme() === "dark" ? "dark" : "light"];
   return createElement(
     "Text",
     {
       ...TABLE_TEXT_LINE_PROPS,
-      style: [textStyles.text, scheme.ink, props.style],
+      style: [textStyles.text, props.style],
       selectedStyle: textStyles.selected,
     },
     props.children,

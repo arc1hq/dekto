@@ -20,14 +20,14 @@
                 "direction": "row",
                 "align": "center",
                 "gap": 6,
-                "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "border_radius": 4,
                 "cursor": "pointer",
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "border_width": 2,
+                "border_radius": 4
               },
               "focus_style": {
-                "border_color": [0, 122, 255, 255]
+                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {

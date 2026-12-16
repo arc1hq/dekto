@@ -13,9 +13,6 @@
  * separator grey) stays a literal in its component.
  */
 export enum AppKitColor {
-  /** `NSColor.controlAccentColor`, the same in both appearances; native Slider's default fill too. */
-  ACCENT = "#007AFF",
-
   /** Button's pale blue focus ring (A7), which Toolbar items and DateCalendar cells copy. */
   FOCUS_RING = "#99caff",
 
@@ -26,17 +23,10 @@ export enum AppKitColor {
   SEPARATOR_DARK = "#ffffff19",
 
   /**
-   * Black at 20/255: a Light control face, as AppKit draws it offscreen under aqua (look-5):
-   * NSPopUpButton's face (Picker names it "fill") and NSSegmentedControl's track, 235 on
-   * white, where desk-5 read both at 236 on screen. The mirror of `CONTROL_FILL_DARK`.
-   */
-  CONTROL_FILL_LIGHT = "#00000014",
-
-  /**
    * White at 20/255: a Dark control face, as AppKit draws it offscreen under darkAqua.
-   * Measured as NSPopUpButton's face (PICKER-DARK), NSSegmentedControl's track
-   * (DARK-2), NSTableView's pressed header (Table, TB-0) and NSProgressIndicator's bar
-   * track (ProgressBar, DARK-3). It is also `NSColor.secondarySystemFill` in Dark.
+   * Measured as NSTableView's pressed header (Table, TB-0) and NSProgressIndicator's bar
+   * track (ProgressBar, DARK-3), whose Light colours are not the mirror of it. A face that
+   * is black at 20/255 in Light is `"fill"`: Picker's and SegmentedControl's.
    */
   CONTROL_FILL_DARK = "#ffffff14",
 
@@ -50,12 +40,6 @@ export enum AppKitColor {
 
   /** `NSColor.labelColor` in Dark: white at 216/255, AppKit's ink. */
   LABEL_DARK = "#ffffffd8",
-
-  /**
-   * RGB 30, the Dark value of `NSColor.windowBackgroundColor`,
-   * `controlBackgroundColor` and `textBackgroundColor` alike (DARK-TEXT-1, TB-8).
-   */
-  BACKGROUND_DARK = "#1e1e1e",
 
   /** The Light text-field bezel line as ComboBox measured it on screen (CUA-3): 243. */
   BEZEL_LINE_LIGHT = "#f3f3f3",

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { opsOf, texts, textWrites } from "./batch-ops.test-helper.js";
+import { drawnIn } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -9,6 +10,9 @@ import { expectGolden } from "./fixture.test-helper.js";
 import type { Batch, Event, Props } from "./protocol.js";
 import { compile, createRealm } from "./realm.test-helper.js";
 import { nextSortDescriptors, type SortDescriptor } from "./table.js";
+
+/** The header's dividers in Light and then in Dark (TB-0). */
+const HEADER_DIVIDER = [0, 0, 0, 25, 255, 255, 255, 41];
 
 // The real reconciler and emitter in a bare realm: these are the batches native
 // receives. Specs are plain data; the realm adds `renderCell`, which renders
@@ -237,7 +241,7 @@ test("mount emits the container, header, rule and body in one batch", () => {
       direction: "column",
       overflow: "hidden",
       padding: [0, 0, 0, 0],
-      background: [255, 255, 255, 255],
+      background: "control_background",
     },
     table: {},
   });
@@ -252,7 +256,7 @@ test("mount emits the container, header, rule and body in one batch", () => {
     style: {
       height: { points: 1 },
       shrink: 0,
-      background: [0, 0, 0, 25],
+      background: [0, 0, 0, 25, 255, 255, 255, 29],
     },
   });
   // Light divider colour, thickness 1 (the wire default), the widths subscription,
@@ -266,7 +270,7 @@ test("mount emits the container, header, rule and body in one batch", () => {
       height: { points: 27 },
     },
     split: {
-      divider_color: [0, 0, 0, 25],
+      divider_color: HEADER_DIVIDER,
       split_change: true,
       drag: "last",
       divider_inset: 6,
@@ -369,7 +373,7 @@ test("header cells are unfocusable buttons; only the primary column is emphasize
       gap: 4,
       padding: [0, 8, 0, 8],
     },
-    pressed_style: { background: [0, 0, 0, 13] },
+    pressed_style: { background: [0, 0, 0, 13, 255, 255, 255, 20] },
     accessibility: { role: "button", label: "Name" },
     press: true,
   });
@@ -643,7 +647,7 @@ test("without onColumnWidthsChange the header does not subscribe", () => {
   runtime.api.render({ ...files(), onColumnWidthsChange: undefined });
   runtime.post({ node: 0, kind: "press", priority: "discrete" });
   expect(headerNode(runtime).props.split).toEqual({
-    divider_color: [0, 0, 0, 25],
+    divider_color: HEADER_DIVIDER,
     drag: "last",
     divider_inset: 6,
   });
@@ -814,10 +818,9 @@ test("TableText is one truncating 13 pt line with white selected text", () => {
   const text = opsOf(runtime.batches[0], "create").find(
     (op) => "text" in op.kind && op.kind.text.style?.font_size === 13,
   );
-  // AppKit's labelColor in Light: black at 85%, measured RGB 39 over white.
   expect(text?.kind).toEqual({
     text: {
-      style: { font_size: 13, min_width: { points: 0 }, color: [0, 0, 0, 216] },
+      style: { font_size: 13, min_width: { points: 0 }, color: "label" },
       selected_style: { color: [255, 255, 255, 255] },
       number_of_lines: 1,
     },
@@ -848,40 +851,20 @@ function cellInks(runtime: Runtime): Map<number, unknown> {
   return inks;
 }
 
-test("Dark appearance gives the table its own background and cells light ink", () => {
-  const dark = realm("dark");
-  dark.render(files({ windowed: false }));
-  // controlBackgroundColor measured RGB 30 under the native Dark header and rows.
-  expect(tableNode(dark).props.style?.background).toEqual([30, 30, 30, 255]);
-  // labelColor: white at 85%, measured RGB 221 over RGB 30.
-  const inks = [...cellInks(dark).values()];
+test("Dark appearance gives the table its own background and cells light ink, with no batch", () => {
+  const runtime = realm("light");
+  runtime.render(files({ windowed: false }));
+  const background = tableNode(runtime).props.style?.background;
+  const inks = [...cellInks(runtime).values()];
   expect(inks).toHaveLength(12);
-  for (const ink of inks) expect(ink).toEqual([255, 255, 255, 216]);
-  // A live change re-inks every cell and repaints the background in one batch.
-  const light = realm("light");
-  light.render(files({ windowed: false }));
-  light.scheme("dark");
-  expect(light.batches).toHaveLength(2);
-  expect(opsOf(light.batches[1], "create")).toEqual([]);
-  expect([...cellInks(light).values()]).toEqual(
-    Array(12).fill([255, 255, 255, 216]),
-  );
-  expect(opsOf(light.batches[1], "patch")).toContainEqual({
-    op: "patch",
-    id: tableNode(light).id,
-    props: {
-      style: {
-        set: {
-          direction: "column",
-          overflow: "hidden",
-          padding: [0, 0, 0, 0],
-          background: [30, 30, 30, 255],
-        },
-      },
-    },
-  });
-  light.scheme("light");
-  expect([...cellInks(light).values()]).toEqual(Array(12).fill([0, 0, 0, 216]));
+  // controlBackgroundColor measured RGB 30 under the native Dark header and rows, and
+  // labelColor, black or white at 85%, RGB 39 over white and RGB 221 over RGB 30.
+  expect(background).toBe("control_background");
+  expect(drawnIn({ background }, "dark").background).toEqual([30, 30, 30, 255]);
+  expect(new Set(inks)).toEqual(new Set(["label"]));
+  runtime.scheme("dark");
+  runtime.scheme("light");
+  expect(runtime.batches).toHaveLength(1);
 });
 
 test("the app's own cell colour and table background win over the defaults", () => {
@@ -944,7 +927,7 @@ test("the inset style: equal 10-point gutters on header and body, edge-to-edge r
   expect(tableNode(runtime).props.style).toEqual({
     direction: "column",
     overflow: "hidden",
-    background: [255, 255, 255, 255],
+    background: "control_background",
     height: { points: 200 },
     padding: [4, 0, 4, 0],
   });
@@ -1017,70 +1000,34 @@ test("headerHeight 0 keeps the header split but drops its rule", () => {
   ]);
 });
 
-test("dark appearance picks the dark separator, rule, title and pressed colours", () => {
-  const runtime = realm("dark");
+test("dark appearance picks the dark separator, rule, title and pressed colours, with no batch", () => {
+  const runtime = realm("light");
   runtime.render(
     files({ sortDescriptors: [{ column: "name", ascending: true }] }),
   );
-  expect(headerNode(runtime).props.split?.divider_color).toEqual([
-    255, 255, 255, 41,
-  ]);
+  const inks = opsOf(runtime.batches[0], "create").flatMap((op) =>
+    "text" in op.kind && [9, 11].includes(op.kind.text.style?.font_size ?? 0)
+      ? [op.kind.text.style?.color]
+      : [],
+  );
+  // Four titles, and the arrow beside the sorted one.
+  const title = [0, 0, 0, 216, 255, 255, 255, 255];
+  const arrow = [127, 127, 127, 255, 158, 158, 158, 255];
+  expect(inks.filter((ink) => `${ink}` === `${title}`)).toHaveLength(4);
+  expect(inks.filter((ink) => `${ink}` === `${arrow}`)).toHaveLength(1);
+  expect(inks).toHaveLength(5);
+  expect(headerNode(runtime).props.split?.divider_color).toEqual(
+    HEADER_DIVIDER,
+  );
   expect(ruleNode(runtime).props.style?.background).toEqual([
-    255, 255, 255, 29,
+    0, 0, 0, 25, 255, 255, 255, 29,
   ]);
   expect(headerCell(runtime, 0).props.pressed_style).toEqual({
-    background: [255, 255, 255, 20],
+    background: [0, 0, 0, 13, 255, 255, 255, 20],
   });
-  // A live change patches the colours in one batch and creates nothing.
-  const light = realm("light");
-  light.render(
-    files({ sortDescriptors: [{ column: "name", ascending: true }] }),
-  );
-  light.scheme("dark");
-  expect(light.batches).toHaveLength(2);
-  expect(opsOf(light.batches[1], "create")).toEqual([]);
-  expect(opsOf(light.batches[1], "patch")).toContainEqual({
-    op: "patch",
-    id: headerNode(light).id,
-    props: {
-      split: {
-        set: {
-          divider_color: [255, 255, 255, 41],
-          split_change: true,
-          drag: "last",
-          divider_inset: 6,
-        },
-      },
-    },
-  });
-  expect(opsOf(light.batches[1], "patch")).toContainEqual({
-    op: "patch",
-    id: ruleNode(light).id,
-    props: {
-      style: {
-        set: {
-          height: { points: 1 },
-          shrink: 0,
-          background: [255, 255, 255, 29],
-        },
-      },
-    },
-  });
-  light.scheme("light");
-  expect(opsOf(light.batches[2], "patch")).toContainEqual({
-    op: "patch",
-    id: headerNode(light).id,
-    props: {
-      split: {
-        set: {
-          divider_color: [0, 0, 0, 25],
-          split_change: true,
-          drag: "last",
-          divider_inset: 6,
-        },
-      },
-    },
-  });
+  runtime.scheme("dark");
+  runtime.scheme("light");
+  expect(runtime.batches).toHaveLength(1);
 });
 
 test("the ref scrolls the body and the production build emits the same batches", () => {

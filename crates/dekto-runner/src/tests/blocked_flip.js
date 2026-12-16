@@ -1,7 +1,7 @@
 // The surfaces whose colours native turns itself: a Picker, whose list a press opens, and a
 // Popover, a Menu and a Sheet, which the menu bar's "Open" opens over it. Its "Turn dark"
 // asks for Dark and then stalls inside a console call that the Rust test holds, so nothing
-// here runs while the window changes its appearance.
+// here runs while the window changes its appearance. "Close" is the commit that follows.
 import { createElement as h, useState } from "react";
 import {
   Appearance,
@@ -23,6 +23,7 @@ function App() {
         label: "Test",
         items: [
           { label: "Open", onSelect: () => setOpen(true) },
+          { label: "Close", onSelect: () => setOpen(false) },
           {
             label: "Turn dark",
             onSelect: () => {
@@ -67,4 +68,7 @@ function App() {
   );
 }
 
+Appearance.addChangeListener(({ colorScheme }) =>
+  console.log(`heard ${colorScheme}`),
+);
 render(h(App));

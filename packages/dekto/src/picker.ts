@@ -9,7 +9,6 @@ import {
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import {
   Pressable,
@@ -21,7 +20,7 @@ import {
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
 import type { FocusTargetProps } from "./focus-props.js";
 import { AnchoredMenu, anchorProps, Menu, useAnchorToken } from "./menu.js";
-import type { Chevron, Color, ColorValue, SystemColor } from "./protocol.js";
+import type { Chevron } from "./protocol.js";
 import {
   normalizeStyle,
   plainColor,
@@ -57,8 +56,7 @@ export interface PickerProps
   /**
    * Text style shared by item titles and the trigger's value; its colour wins, and the
    * trigger's chevrons take it too, so a Picker on the app's own surface reads in
-   * either appearance. The chevrons follow a `ColorPair` with the next render. They
-   * draw one plain colour, so a `SystemColor` is refused as the colour here.
+   * either appearance.
    */
   itemStyle?: StyleInput<TextStyle>;
   /** The open list's highlighted-item fill; see `Menu`'s `highlightColor`. */
@@ -226,30 +224,6 @@ const styles = StyleSheet.create({
   placeholder: { color: { light: "#808080", dark: "#ffffff8c" } },
 });
 
-// NSPopUpButton's up-and-down pair in the value's ink, as the styles above have it.
-const LIGHT_CHEVRON = {
-  direction: "up_down",
-  color: [0, 0, 0, 216],
-} as const satisfies Chevron;
-const DISABLED_LIGHT_CHEVRON = {
-  direction: "up_down",
-  color: [0, 0, 0, 230],
-} as const satisfies Chevron;
-const DARK_CHEVRON = {
-  direction: "up_down",
-  color: [255, 255, 255, 216],
-} as const satisfies Chevron;
-
-/** The member of a declared colour that one appearance draws. */
-function colorMember(
-  color: Exclude<ColorValue, SystemColor>,
-  dark: boolean,
-): Color {
-  if (color.length === 4) return color;
-  const [red, green, blue, alpha, ...darkMember] = color;
-  return dark ? darkMember : [red, green, blue, alpha];
-}
-
 /** A controlled, single-choice Picker; opening and navigation reuse Menu's native layer. */
 export function Picker(props: PickerProps): ReactNode {
   const [open, setOpen] = useState(false);
@@ -272,18 +246,16 @@ export function Picker(props: PickerProps): ReactNode {
   const text = items[selected]?.label ?? props.placeholder ?? "";
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const enabled = props.enabled !== false;
-  // For the chevrons alone, which take one plain colour (HUE-1): native turns the rest.
-  const dark = useColorScheme() === "dark";
-  // An app's value colour, never the placeholder's, also draws the chevrons: the
-  // default chevron ink is chosen for the default face only. `style` is a ViewStyle
-  // and has no colour, so `itemStyle` is the one source.
-  const appColor = normalizeStyle(props.itemStyle, "Text").color;
-  // A chevron takes one colour, so a pair's member is chosen here, not natively. No
-  // script knows what a name draws, and chevrons in another ink would be a silent miss
-  // (HUE-1).
-  if (typeof appColor === "string")
-    throw new TypeError("Picker itemStyle.color: unsupported system colour");
-  const appInk = appColor && colorMember(appColor, dark);
+  // NSPopUpButton's up-and-down pair in the value's ink. An app's value colour, never the
+  // placeholder's, also draws it: the default ink is chosen for the default face only.
+  // `style` is a ViewStyle and has no colour, so `itemStyle` is the one source.
+  const chevron: Chevron = {
+    direction: "up_down",
+    color:
+      normalizeStyle(props.itemStyle, "Text").color ??
+      // As `value` and `disabledValue` above have it.
+      (enabled ? "label" : [0, 0, 0, 230, 255, 255, 255, 216]),
+  };
   // Checked while the list is closed too, under this component's name.
   plainColor(props.highlightColor, "Picker", "highlightColor");
   // A closed pop-up button: the label names it, the value is the shown text, and its
@@ -401,14 +373,7 @@ export function Picker(props: PickerProps): ReactNode {
         ),
         createElement("View", {
           style: styles.chevron,
-          chevron:
-            appInk === undefined
-              ? dark
-                ? DARK_CHEVRON
-                : enabled
-                  ? LIGHT_CHEVRON
-                  : DISABLED_LIGHT_CHEVRON
-              : { direction: "up_down", color: appInk },
+          chevron,
         }),
       ),
     ),

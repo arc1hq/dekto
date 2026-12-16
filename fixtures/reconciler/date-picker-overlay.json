@@ -118,11 +118,11 @@
                 "height": {
                   "points": 147.5
                 },
-                "border_width": 0.5,
-                "background": [255, 255, 255, 255],
-                "border_color": [232, 232, 232, 255],
+                "border_color": [232, 232, 232, 255, 56, 56, 56, 255],
+                "background": [255, 255, 255, 255, 41, 41, 41, 255],
                 "padding": [0, 2, 0, 2],
-                "margin": [0.5, 0.5, 0, 0.5]
+                "margin": [0.5, 0.5, 0, 0.5],
+                "border_width": 0.5
               }
             }
           }
@@ -155,7 +155,7 @@
                 },
                 "font_size": 13,
                 "font_weight": "bold",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "grow": 1,
                 "shrink": 1,
                 "basis": {
@@ -197,7 +197,7 @@
                   "points": 14.5
                 },
                 "text_align": "center",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "font_size": 10
               },
               "accessibility": {
@@ -235,7 +235,7 @@
                   "points": 14.5
                 },
                 "text_align": "center",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "font_size": 9
               },
               "accessibility": {
@@ -273,7 +273,7 @@
                   "points": 14.5
                 },
                 "text_align": "center",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "font_size": 10
               },
               "accessibility": {
@@ -335,7 +335,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -371,7 +371,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -407,7 +407,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -443,7 +443,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -479,7 +479,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -515,7 +515,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -551,7 +551,7 @@
                 },
                 "font_size": 11,
                 "text_align": "end",
-                "color": [127, 127, 127, 255],
+                "color": [127, 127, 127, 255, 159, 159, 159, 255],
                 "margin": [0, 1.25, 0, -1.25]
               },
               "number_of_lines": 1,
@@ -590,7 +590,7 @@
                 "height": {
                   "points": 1
                 },
-                "background": [230, 230, 230, 255],
+                "background": [230, 230, 230, 255, 61, 61, 61, 255],
                 "margin": [0.5, 0, 0.5, 0]
               }
             }
@@ -637,8 +637,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -678,7 +678,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -733,8 +733,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -774,7 +774,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -829,8 +829,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -870,7 +870,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -925,8 +925,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -966,7 +966,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1021,8 +1021,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1062,7 +1062,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1117,8 +1117,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1158,7 +1158,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1213,8 +1213,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1254,7 +1254,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1309,8 +1309,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1350,7 +1350,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1405,8 +1405,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1446,7 +1446,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1501,8 +1501,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1542,7 +1542,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1597,8 +1597,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1638,7 +1638,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1693,8 +1693,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1734,7 +1734,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1789,8 +1789,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1830,7 +1830,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1885,8 +1885,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -1926,7 +1926,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -1981,8 +1981,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2022,7 +2022,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2077,8 +2077,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2118,7 +2118,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2173,10 +2173,10 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "background": [220, 220, 220, 255, 70, 70, 70, 255],
+                "border_width": 1,
                 "border_radius": 3,
-                "background": [220, 220, 220, 255],
                 "inset": [
                   {
                     "points": 36
@@ -2192,7 +2192,7 @@
                 "border_color": [153, 202, 255, 255]
               },
               "selected_style": {
-                "background": [41, 98, 217, 255]
+                "background": "selection"
               },
               "accessibility": {
                 "role": "button",
@@ -2221,7 +2221,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [41, 98, 217, 255],
+                "color": [41, 98, 217, 255, 79, 158, 248, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2279,8 +2279,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2320,7 +2320,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2375,8 +2375,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2416,7 +2416,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2471,8 +2471,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2512,7 +2512,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2567,8 +2567,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2608,7 +2608,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2663,8 +2663,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2704,7 +2704,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2759,8 +2759,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2800,7 +2800,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2855,8 +2855,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2896,7 +2896,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -2951,8 +2951,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -2992,7 +2992,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3047,8 +3047,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3088,7 +3088,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3143,8 +3143,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3184,7 +3184,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3239,8 +3239,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3280,7 +3280,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3335,8 +3335,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3376,7 +3376,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3431,8 +3431,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3472,7 +3472,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [38, 38, 38, 255],
+                "color": [38, 38, 38, 255, 223, 223, 223, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3527,8 +3527,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3568,7 +3568,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3623,8 +3623,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3664,7 +3664,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3719,8 +3719,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3760,7 +3760,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3815,8 +3815,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3856,7 +3856,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -3911,8 +3911,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -3952,7 +3952,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4007,8 +4007,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4048,7 +4048,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4103,8 +4103,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4144,7 +4144,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4199,8 +4199,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4240,7 +4240,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4295,8 +4295,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4336,7 +4336,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4391,8 +4391,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4432,7 +4432,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4487,8 +4487,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4528,7 +4528,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4583,8 +4583,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4624,7 +4624,7 @@
                 "font_size": 11,
                 "line_height": 14,
                 "text_align": "end",
-                "color": [189, 189, 189, 255],
+                "color": [189, 189, 189, 255, 94, 94, 94, 255],
                 "padding": [4, 1.75, 0, 0],
                 "inset": [
                   {
@@ -4681,7 +4681,7 @@
                 "height": {
                   "points": 0.5
                 },
-                "background": [189, 189, 189, 255],
+                "background": [189, 189, 189, 255, 94, 94, 94, 255],
                 "inset": [
                   "auto",
                   {
@@ -4748,8 +4748,8 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "border_width": 1,
                 "border_radius": 3,
                 "inset": [
                   {
@@ -4796,10 +4796,10 @@
                 "height": {
                   "points": 16
                 },
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
+                "background": [220, 220, 220, 255, 70, 70, 70, 255],
+                "border_width": 1,
                 "border_radius": 3,
-                "background": [220, 220, 220, 255],
                 "inset": [
                   {
                     "points": 54
@@ -4814,7 +4814,7 @@
             },
             "selected_style": {
               "set": {
-                "background": [41, 98, 217, 255]
+                "background": "selection"
               }
             },
             "accessibility": {

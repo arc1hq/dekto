@@ -3,6 +3,7 @@ import {
   created,
   createdViews,
   currentStyles,
+  drawnIn,
   withRole,
 } from "./batch-styles.test-helper.js";
 import { over, type Rgba } from "./contrast.test-helper.js";
@@ -29,7 +30,7 @@ interface Api {
 }
 function realm(code = script, scheme: "light" | "dark" | null = null) {
   let now = 0;
-  // SegmentedControl reads the appearance, which a version 3 host serves.
+  // A host that serves the appearance, so a control that read it would be seen to.
   const realm = createRealm(code, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -47,6 +48,8 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
       now += milliseconds;
     },
     batches: realm.batches,
+    scheme,
+    listensToEnvironment: realm.listensToEnvironment,
     errors: realm.errors,
     warnings: realm.warnings,
     segments: run(api.segments),
@@ -57,8 +60,6 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     },
     /** A live appearance change, as native samples it, then its commits. */
     flip(next: "light" | "dark" | null) {
-      if (!realm.listensToEnvironment())
-        throw new Error("nothing listens to appearance");
       realm.publish({ color_scheme: next });
     },
     press(node: number) {
@@ -536,9 +537,9 @@ test("segmented-control reconciler golden", () => {
   expectGolden("segmented-control", runtime.batches);
 });
 
-/** The colours a three-segment control with the first selected draws. */
+/** The colours a three-segment control with the first selected draws in its scheme. */
 function look(runtime: ReturnType<typeof realm>) {
-  const current = currentStyles(runtime.batches);
+  const current = currentStyles(drawnIn(runtime.batches, runtime.scheme));
   const style = (id: number | undefined) =>
     id === undefined ? undefined : current.get(id);
   const texts: number[] = [];
@@ -604,9 +605,11 @@ test.each([
     const runtime = realm(script, scheme);
     runtime.segments(three);
     expect(look(runtime)).toEqual(expected);
-    // The focus ring is the accent border in both appearances.
-    for (const radio of withRole(runtime.batches, "radio"))
-      expect(radio.props.focus_style).toEqual({ border_color: ACCENT });
+    // The focus ring and the selected fill are the person's accent in both appearances.
+    const radios = withRole(runtime.batches, "radio");
+    for (const radio of radios)
+      expect(radio.props.focus_style).toEqual({ border_color: "accent" });
+    expect(radios[0]?.props.style?.background).toBe("accent");
     expect(runtime.errors).toEqual([]);
   },
 );
@@ -681,21 +684,20 @@ test("a SegmentedControl declares NSSegmentedControl's 24 pt face and 14 pt sepa
   }
 });
 
-test("a live flip repaints the control in one patch batch each way", () => {
-  const runtime = realm(script, "light");
-  runtime.segments(three);
-  runtime.flip("dark");
-  expect(runtime.batches).toHaveLength(2);
-  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
-  expect(look(runtime)).toEqual(DARK_LOOK);
-  runtime.flip("light");
-  expect(runtime.batches).toHaveLength(3);
-  expect(runtime.batches[2]?.ops.every((op) => op.op === "patch")).toBe(true);
-  expect(look(runtime)).toEqual(LIGHT_LOOK);
-  // A flip to the same appearance sends nothing.
-  runtime.flip("light");
-  expect(runtime.batches).toHaveLength(3);
-  expect(runtime.errors).toEqual([]);
+test("a SegmentedControl never reads the appearance, and a change of it sends nothing", () => {
+  for (const enabled of [true, false]) {
+    const light = realm(script, "light");
+    light.segments({ ...three, enabled });
+    expect(light.listensToEnvironment()).toBe(false);
+    light.flip("dark");
+    light.segments({ ...three, enabled });
+    expect(light.batches).toHaveLength(1);
+    expect(light.errors).toEqual([]);
+    // The same batch in a window that opens in Dark.
+    const dark = realm(script, "dark");
+    dark.segments({ ...three, enabled });
+    expect(dark.batches).toEqual(light.batches);
+  }
 });
 
 test.each(["light", "dark"] as const)(

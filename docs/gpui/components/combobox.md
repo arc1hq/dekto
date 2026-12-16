@@ -216,8 +216,8 @@ natively).
 
 ### Appearance
 
-Every colour is a pair (the field's fill is the name `"textBackground"`), which native turns.
-Only the chevron's ink is chosen by `useColorScheme()`, until hue-8b; `null` counts as Light.
+Every colour is a pair (the field's fill is the name `"textBackground"`), which native turns,
+the chevron's ink included.
 
 | Part                 | Light               | Dark  |
 | -------------------- | ------------------- | ----- |

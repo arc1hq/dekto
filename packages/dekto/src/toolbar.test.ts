@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Plugin } from "esbuild";
 import { expect, test } from "vitest";
-import { created, withRole } from "./batch-styles.test-helper.js";
+import { created, drawnIn, withRole } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -102,6 +102,9 @@ function realm(
     },
   };
 }
+
+/** The face of a selected item, in Light and then in Dark. */
+const FACE = [229, 229, 234, 255, 48, 48, 51, 255];
 
 for (const style of ["standard", "transparent"] as const)
   for (const height of [40, 52])
@@ -219,7 +222,7 @@ test("checked action activates; disabling removes press, focus and interaction o
     press: true,
     focusable: "keyboard",
     accessibility: { label: "Bold", state: { checked: true } },
-    style: { background: [229, 229, 234, 255] },
+    style: { background: FACE },
   });
   runtime.press(item?.id ?? -1);
   expect(calls).toBe(1);
@@ -251,6 +254,15 @@ test("checked action activates; disabling removes press, focus and interaction o
   expect(calls).toBe(1);
 });
 
+test("a change of the appearance renders neither the bar nor an item and sends nothing", () => {
+  const runtime = realm();
+  runtime.page({}, { label: "Share", showsLabel: true, selected: true }, true);
+  const renderCounts = { ...runtime.renderCounts };
+  runtime.environment({ color_scheme: "dark" });
+  expect(runtime.renderCounts).toEqual(renderCounts);
+  expect(runtime.batches).toHaveLength(1);
+});
+
 for (const scheme of ["light", "dark"] as const)
   test(`${scheme} palette, optional labels, and fixed/flexible space`, () => {
     const runtime = realm(undefined, scheme);
@@ -266,7 +278,7 @@ for (const scheme of ["light", "dark"] as const)
       true,
     );
     const item = withRole(runtime.batches, "button")[0];
-    expect(item?.props).toMatchObject({
+    expect(drawnIn(item?.props, scheme)).toMatchObject({
       accessibility: { label: "Share document" },
       style: {
         background:
@@ -314,7 +326,7 @@ for (const scheme of ["light", "dark"] as const)
     const label = created(runtime.batches).find(
       (node) => node.props.style?.font_size === 13,
     );
-    expect(label?.props.inactive_style).toEqual({
+    expect(drawnIn(label?.props.inactive_style, scheme)).toEqual({
       color: scheme === "dark" ? [110, 110, 110, 255] : [178, 178, 178, 255],
     });
     const icon = runtime.batches
@@ -398,8 +410,8 @@ test("toolbar reconciler golden", () => {
 
 // overflow={false} emits exactly what Toolbar emitted before overflow existed:
 // toolbar-squeeze.json holds the pre-overflow toolbar.json's batches (a887104d), but for
-// the items' `focusable`, edited by hand to `"keyboard"` (HUE-1), and this test never
-// rewrites it.
+// the items' `focusable`, edited by hand to `"keyboard"`, and the colours, edited by hand
+// to the pairs whose Light member they were (HUE-1), and this test never rewrites it.
 test("overflow={false} emits the pre-overflow toolbar batches unchanged", () => {
   const runtime = realm({ style: "transparent", height: 52, leading: 78 });
   runtime.page(
@@ -461,7 +473,7 @@ for (const [titlebar, unified] of [
         scheme === "dark" ? [48, 48, 51, 255] : [229, 229, 234, 255];
       const pressed =
         scheme === "dark" ? [85, 85, 88, 255] : [198, 198, 200, 255];
-      expect(nodes.get(button ?? -1)).toEqual({
+      expect(drawnIn(nodes.get(button ?? -1), scheme)).toEqual({
         toolbar: { overflow: {} },
         press: true,
         focusable: "keyboard",

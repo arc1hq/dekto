@@ -23,6 +23,7 @@ import { RootPortalContext } from "./modal.js";
 import type { KeyEvent, Locale } from "./protocol.js";
 import { type HostProps, newAnchorToken } from "./shadow-tree.js";
 import {
+  type ColorPair,
   type StyleInput,
   StyleSheet,
   type TextStyle,
@@ -92,52 +93,16 @@ interface Swap {
   date: string;
 }
 
-/**
- * Box fill, box border, ink, dim ink (also the box's heavier bottom edge), accent,
- * unemphasized selection fill, the secondary grey of the weekday row and header
- * controls, the weekday hairline, and today's digit ink.
- */
-type Palette = readonly [
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-];
-
-// The accent is A7's rendered system accent. The rest is measured from
-// NSDatePicker (CUA-2): box fill and border (N8), the day ink 38 / 223 and the
+// Measured from NSDatePicker (CUA-2) in each appearance, which native chooses between
+// (HUE-1): box fill and border (N8, in the styles), the day ink 38 / 223 and the
 // adjacent-month ink 189 / 94 (AppKit's label and tertiary label colours), whose
-// 189 / 94 also stands for the bottom edge's 193 / 88, the selected-day grey (N9),
-// the 127 / 159 of the weekday row, arrows and today dot, and the hairline under the
-// weekday row (N6). Today's digit is the accent in Light; in Dark NSDatePicker draws
-// it lighter than the selection accent, 79 158 248 on the box's 41 (CUA-7).
-const LIGHT: Palette = [
-  "#ffffff",
-  "#e8e8e8",
-  "#262626",
-  "#bdbdbd",
-  "#2962d9",
-  "#dcdcdc",
-  "#7f7f7f",
-  "#e6e6e6",
-  "#2962d9",
-];
-const DARK: Palette = [
-  "#292929",
-  "#383838",
-  "#dfdfdf",
-  "#5e5e5e",
-  "#2458ca",
-  "#464646",
-  "#9f9f9f",
-  "#3d3d3d",
-  "#4f9ef8",
-];
+// 189 / 94 also stands for the bottom edge's 193 / 88, and the 127 / 159 of the weekday
+// row, arrows and today dot. Today's digit is the accent in Light; in Dark NSDatePicker
+// draws it lighter than the selection accent, 79 158 248 on the box's 41 (CUA-7).
+const INK: ColorPair = { light: "#262626", dark: "#dfdfdf" };
+const DIM: ColorPair = { light: "#bdbdbd", dark: "#5e5e5e" };
+const SECONDARY: ColorPair = { light: "#7f7f7f", dark: "#9f9f9f" };
+const TODAY: ColorPair = { light: "#2962d9", dark: "#4f9ef8" };
 
 // Positions are NSDatePicker's (CUA-2 to CUA-4 captures, in points from its
 // 138.5 × 148 frame): a 0.5 pt border drawn 0.5 pt inside the frame on the left, top
@@ -158,6 +123,8 @@ const styles = StyleSheet.create({
     marginHorizontal: 0.5,
     paddingHorizontal: 2,
     borderWidth: 0.5,
+    borderColor: { light: "#e8e8e8", dark: "#383838" },
+    backgroundColor: { light: "#ffffff", dark: "#292929" },
   },
   // Dark's box, 0.5 pt further in on the left, top and right and 1 pt at the bottom;
   // the padding and the header's margin keep every row and column where Light has it.
@@ -176,6 +143,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: 0.5,
+    backgroundColor: DIM,
   },
   row: { flexDirection: "row", alignItems: "center" },
   header: {
@@ -188,8 +156,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 13,
     fontWeight: "bold",
+    color: INK,
   },
-  button: { width: 14.5, textAlign: "center" },
+  button: { width: 14.5, textAlign: "center", color: SECONDARY },
   // One row of up to 18.5 pt; a wider name is clipped rather than wrapped. The box
   // is shifted left so its end is the digits' and a name gets the full pitch.
   label: {
@@ -198,8 +167,14 @@ const styles = StyleSheet.create({
     marginRight: 1.25,
     fontSize: 11,
     textAlign: "end",
+    color: SECONDARY,
   },
-  hairline: { height: 1, marginVertical: 0.5 },
+  // Under the weekday row (N6).
+  hairline: {
+    height: 1,
+    marginVertical: 0.5,
+    backgroundColor: { light: "#e6e6e6", dark: "#3d3d3d" },
+  },
   grid: { height: 108 },
   // A cell is the selected fill. A reserved transparent border becomes Button's
   // pale blue focus ring (A7).
@@ -211,38 +186,40 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
     borderRadius: 3,
   },
-  // The cell's digits also take its presses on an 18.5 × 18 tile, from the fill's
-  // left edge and 2 pt above it to the fill's bottom: each row owns the whole 2 pt
-  // band above it and nothing below the last row picks a day, as AppKit's (C4-4).
-  // Placed inside the cell's 1 pt border. A 14 pt line 1 pt below the fill's top
-  // centres the digits where a 16 pt line at its top did (GPUI splits the leading
-  // evenly), and fits the tile; the right padding keeps the digits' end.
-  digits: {
-    position: "absolute",
-    left: -1,
-    top: -3,
-    width: 18.5,
-    height: 18,
-    paddingTop: 4,
-    paddingRight: 1.75,
-    fontSize: 11,
-    lineHeight: 14,
-    textAlign: "end",
-  },
   ring: { borderColor: AppKitColor.FOCUS_RING },
+  // The selected day: grey (N9), and while the grid holds the focus the selection colour,
+  // which is what A7 and CUA-2 read as #2962d9 and #2458ca off a P3 display.
+  selected: { backgroundColor: { light: "#dcdcdc", dark: "#464646" } },
+  emphasized: { backgroundColor: "selection" },
+  emphasizedDigits: { color: "#ffffff" },
   dimmed: { opacity: 0.5 },
 });
 
-const digitStyles = new Map<string, TextStyle>();
-/** A day's style in `ink`, one of the palettes': registered, so all its days share it. */
-function digitStyle(ink: string): TextStyle {
-  let style = digitStyles.get(ink);
-  if (!style) {
-    style = { ...styles.digits, color: ink };
-    digitStyles.set(ink, StyleSheet.create({ style }).style);
-  }
-  return style;
-}
+// The cell's digits also take its presses on an 18.5 × 18 tile, from the fill's
+// left edge and 2 pt above it to the fill's bottom: each row owns the whole 2 pt
+// band above it and nothing below the last row picks a day, as AppKit's (C4-4).
+// Placed inside the cell's 1 pt border. A 14 pt line 1 pt below the fill's top
+// centres the digits where a 16 pt line at its top did (GPUI splits the leading
+// evenly), and fits the tile; the right padding keeps the digits' end.
+const DIGITS = {
+  position: "absolute",
+  left: -1,
+  top: -3,
+  width: 18.5,
+  height: 18,
+  paddingTop: 4,
+  paddingRight: 1.75,
+  fontSize: 11,
+  lineHeight: 14,
+  textAlign: "end",
+} as const satisfies TextStyle;
+
+/** Each ink's whole digit style, registered, so every day in it shares one. */
+const digitStyles = StyleSheet.create({
+  ink: { ...DIGITS, color: INK },
+  dim: { ...DIGITS, color: DIM },
+  today: { ...DIGITS, color: TODAY },
+});
 
 /** `value` written with the locale's digits, zero-padded to `width`. */
 function digits(locale: Locale, value: number, width = 1): string {
@@ -350,9 +327,8 @@ function dayIn(index: number, day: number): number {
 function Calendar(spec: CalendarSpec): ReactNode {
   const { days, min, max, disabled, focusable } = spec;
   const locale = useLocale();
+  // For the box's geometry alone, which native does not resolve: its colours turn at once.
   const dark = useColorScheme() === "dark";
-  const [box, border, ink, dim, accent, grey, secondary, hairline, todayInk] =
-    dark ? DARK : LIGHT;
   const today = useToday();
   const [swap, setSwap] = useState<Swap | null>(null);
   /** The key of the cell that shows `date`: the swapped pair trades keys. */
@@ -449,7 +425,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
         }),
         // SF's ◀ ▶ at 10 pt are 6.25 pt (AppKit 6 × 7) and its ● at 9 pt is AppKit's
         // 7 pt dot.
-        style: [styles.button, { color: secondary, fontSize: delta ? 10 : 9 }],
+        style: [styles.button, { fontSize: delta ? 10 : 9 }],
       },
       glyph,
     );
@@ -481,25 +457,26 @@ function Calendar(spec: CalendarSpec): ReactNode {
         styles.cell,
         { left: 0.5 + (index % 7) * 18.5, top: Math.floor(index / 7) * 18 },
         // Unemphasized: AppKit's grey with the ink it would have anyway.
-        selected && { backgroundColor: grey },
+        selected && styles.selected,
       ],
     };
     const text: HostProps = {
       accessibilityElementsHidden: true,
-      style: digitStyle(
-        !enabled || civil.month !== month
-          ? dim
-          : day === today
-            ? todayInk
-            : ink,
-      ),
+      style:
+        digitStyles[
+          !enabled || civil.month !== month
+            ? "dim"
+            : day === today
+              ? "today"
+              : "ink"
+        ],
     };
     // Accent and white only while the grid holds focus in the key window; native
     // applies both on focus and activation changes with no JS (protocol v49): the
     // cell owns its digits' overlay too.
     if (selected) {
-      props.selectedStyle = { backgroundColor: accent };
-      text.selectedStyle = { color: "#ffffff" };
+      props.selectedStyle = styles.emphasized;
+      text.selectedStyle = styles.emphasizedDigits;
     }
     if (enabled) {
       // A click presses the digits: their tile covers the cell, all but 0.5 pt at the end
@@ -568,7 +545,6 @@ function Calendar(spec: CalendarSpec): ReactNode {
     {
       style: [
         styles.box,
-        { backgroundColor: box, borderColor: border },
         dark && styles.darkBox,
         disabled && styles.dimmed,
         spec.style,
@@ -583,7 +559,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
           accessibilityRole: "header",
           accessibilityLabel: spoken,
           numberOfLines: 1,
-          style: [styles.title, { color: ink }],
+          style: styles.title,
         },
         title,
       ),
@@ -604,14 +580,14 @@ function Calendar(spec: CalendarSpec): ReactNode {
             key: column,
             numberOfLines: 1,
             ellipsizeMode: "clip",
-            style: [styles.label, { color: secondary }],
+            style: styles.label,
           },
           weekdays[(locale.first_weekday - 1 + column) % 7],
         ),
       ),
     ),
     createElement("View", {
-      style: [styles.hairline, { backgroundColor: hairline }],
+      style: styles.hairline,
     }),
     createElement(
       "View",
@@ -630,7 +606,7 @@ function Calendar(spec: CalendarSpec): ReactNode {
       cells,
     ),
     createElement("View", {
-      style: [styles.bottom, { backgroundColor: dim }],
+      style: styles.bottom,
     }),
   );
 }

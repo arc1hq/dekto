@@ -5,11 +5,11 @@ import {
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import { type PressableProps, View } from "./components.js";
 import type { FocusTargetProps, ViewHandle } from "./focus-props.js";
 import {
+  type ColorPair,
   plainColor,
   type StyleInput,
   StyleSheet,
@@ -53,7 +53,10 @@ export interface SegmentedControlProps
   /** Arrow navigation also selects the focused segment; defaults to false. */
   selectionFollowsFocus?: boolean;
   accessibilityRole?: "radiogroup" | "tablist";
-  /** Selected fill and focus ring; a disabled selected segment draws it at 111/255 of its alpha. */
+  /**
+   * Selected fill and focus ring, in place of the accent colour; a disabled selected
+   * segment draws it at 111/255 of its alpha.
+   */
   tintColor?: string;
   /** Track colour, in both appearances; defaults to black at 20/255 in Light, white at 20/255 in Dark. */
   backgroundColor?: string;
@@ -71,18 +74,16 @@ export interface SegmentedControlProps
 // so a disabled selected segment takes desk-2's on-screen reading of it over the track,
 // converted from the capture's display profile to sRGB (the same transform returns
 // Dekto's on-screen accent as exactly #007AFF). An app tintColor draws at 111/255 of its
-// alpha instead, as a disabled toggle draws an app colour.
-const DISABLED_SELECTED = "#91b8f1";
-const DISABLED_SELECTED_DARK = "#2b538b";
-
-// NSColor.separatorColor under aqua, the Light mirror of AppKitColor.SEPARATOR_DARK.
-const SEPARATOR = "#00000019";
+// alpha instead, as a disabled toggle draws an app colour. No system colour is that dimmed
+// accent, so it is the blue one's whatever the accent.
+const DISABLED_SELECTED: ColorPair = { light: "#91b8f1", dark: "#2b538b" };
 
 // NSSegmentedControl drawn offscreen under aqua and darkAqua (DARK-2, look-5): a track
 // of black or white at 20/255, NSColor.separatorColor (black or white at 25/255) over
 // it, and labelColor ink in Dark. AppKit fills the selected segment with its own shade
-// of the accent in each appearance; Dekto keeps the nominal accent in both, so the fill
-// and the focus ring stay one colour. The selected label is white in both.
+// of the accent in each appearance; Dekto draws the person's accent itself in both, so the
+// fill and the focus ring stay one colour. The selected label is white in both. Native
+// resolves the pairs and the names (HUE-1).
 //
 // Geometry (look-5's probe): the control is 24 pt tall, the selected fill covers the
 // whole face, and a separator is 14 pt long, 5 pt from the top and bottom. So the track
@@ -118,6 +119,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     maxWidth: "100%",
     minWidth: 0,
+    backgroundColor: "fill",
   },
   segment: {
     flexGrow: 1,
@@ -144,8 +146,7 @@ const styles = StyleSheet.create({
   disabledText: { opacity: AppKitOpacity.DISABLED },
   disabledActiveText: { opacity: 128 / 255 },
   label: { marginHorizontal: 4 },
-  text: { color: "#222222" },
-  darkText: { color: AppKitColor.LABEL_DARK },
+  text: { color: { light: "#222222", dark: AppKitColor.LABEL_DARK } },
   activeText: { color: "#ffffff" },
   // AppKit's separator ends fade over one device pixel (the probe's end rows solve to
   // 78 % of the line); a half-point radius rounds each end of the 1 pt line over the
@@ -157,9 +158,9 @@ const styles = StyleSheet.create({
     bottom: 3,
     width: 1,
     borderRadius: 0.5,
-    backgroundColor: SEPARATOR,
+    // Not "separator", whose measured Light value is one level darker.
+    backgroundColor: { light: "#00000019", dark: AppKitColor.SEPARATOR_DARK },
   },
-  darkSeparator: { backgroundColor: AppKitColor.SEPARATOR_DARK },
 });
 
 /**
@@ -184,7 +185,6 @@ function segmentFocus() {
 
 /** Declares radio or tab semantics without keeping a second copy of app selection. */
 export function SegmentedControl(props: SegmentedControlProps): ReactNode {
-  const dark = useColorScheme() === "dark";
   const [focus] = useState(segmentFocus);
   useImperativeHandle(props.ref, () => focus.handle, [focus]);
   if (!Array.isArray(props.values) || props.values.length === 0)
@@ -234,8 +234,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
       "SegmentedControl selectionFollowsFocus must be a boolean",
     );
   const tint =
-    plainColor(props.tintColor, "SegmentedControl", "tintColor") ??
-    AppKitColor.ACCENT;
+    plainColor(props.tintColor, "SegmentedControl", "tintColor") ?? "accent";
   const canFocus = (segment: SegmentedControlSegment | undefined) =>
     segment !== undefined &&
     props.enabled !== false &&
@@ -258,16 +257,12 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
         : { accessibilityHint: props.accessibilityHint }),
       style: [
         styles.track,
-        {
-          backgroundColor:
-            plainColor(
-              props.backgroundColor,
-              "SegmentedControl",
-              "backgroundColor",
-            ) ??
-            (dark
-              ? AppKitColor.CONTROL_FILL_DARK
-              : AppKitColor.CONTROL_FILL_LIGHT),
+        props.backgroundColor != null && {
+          backgroundColor: plainColor(
+            props.backgroundColor,
+            "SegmentedControl",
+            "backgroundColor",
+          ),
         },
         props.style,
       ],
@@ -291,9 +286,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
               : enabled
                 ? tint
                 : props.tintColor === undefined
-                  ? dark
-                    ? DISABLED_SELECTED_DARK
-                    : DISABLED_SELECTED
+                  ? DISABLED_SELECTED
                   : shade(
                       props.tintColor,
                       1,
@@ -332,7 +325,7 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
             numberOfLines: 1,
             style: [
               styles.label,
-              dark ? styles.darkText : styles.text,
+              styles.text,
               props.fontStyle,
               active && styles.activeText,
               active && props.activeFontStyle,
@@ -347,7 +340,6 @@ export function SegmentedControl(props: SegmentedControlProps): ReactNode {
             accessibilityElementsHidden: true,
             style: [
               styles.separator,
-              dark && styles.darkSeparator,
               { opacity: active || selected === index + 1 ? 0 : 1 },
             ],
           }),

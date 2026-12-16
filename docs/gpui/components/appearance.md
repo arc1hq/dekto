@@ -225,18 +225,21 @@ on-screen points where they exist.
 
 Full ink tables are in each component's doc; this is the reasoning from the table above.
 
-Modal, Sheet, Popover, Menu, SearchField, ComboBox and Picker declare these colours as
-[pairs and names](#colour-pairs-and-names), so native turns them, open or not, and JS sends
+Every component declares these colours as [pairs and names](#colour-pairs-and-names), chevrons,
+split dividers and slider parts included, so native turns them, open or not, and JS sends
 nothing. A name stands only where what it draws is the component's colour in both appearances:
-`"windowBackground"`, `"textBackground"` (the field fills), `"fill"`, `"label"` and `"accent"`
-(Picker's face, value and focus border). Every other colour is a pair of the measured values.
-Two things in them are not such a colour:
+`"windowBackground"`, `"controlBackground"` (Table), `"textBackground"` (the field fills),
+`"fill"` (the face of Picker, the track of SegmentedControl), `"label"`, `"selection"`
+(DateCalendar's focused day) and `"accent"`. Every other colour is a pair of the measured values.
 
-- **Chevrons.** A chevron takes one plain colour until hue-8b, so Picker and ComboBox still read
-  `useColorScheme`, and a change of appearance sends one patch with the chevron in it.
+- **One accent.** `"accent"` is the fill of Checkbox, Switch, RadioGroup, SegmentedControl, Tabs,
+  ProgressBar and Slider and the default focus ring of each that has one, so they agree with
+  Button and with a list's selection whatever accent the person chose. The faces of a disabled
+  filled control are AppKit's dimmed blue: no system colour is that shade of another accent.
 - **Layout and opacity** never change with the appearance, as native changes colours alone. So a
   Sheet has its 1 pt border and padding 19 in Light too, where the border is clear, and a disabled
-  Picker fades by one opacity.
+  Picker fades by one opacity. DateCalendar's box has another geometry in Dark, and is the one
+  component that still reads `useColorScheme`.
 
 - **[Popover](popover.md) and [Menu](menu.md).** A real NSPopover and a real
   NSPopUpButton menu, captured on screen in Dark over the 30 window (desk-1, macOS 26.5,
@@ -305,9 +308,9 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
   enabled off Light thumb's edge is black at 39/255, 216, 14 below its 230 track
   ([button](button.md#disabled-faces)).
 - **Kept from Dekto's design:** 14 pt segment labels (AppKit 13 pt), the Picker's 100 pt
-  minimum width, its 8 pt value-to-chevron gap and 9 pt value inset, the nominal accent
-  for selected fills, a round 20 pt thumb on a 40 pt track (NSSwitch is 54 × 24), and no
-  drop shadow under the thumb ([button](button.md#disabled-faces)).
+  minimum width, its 8 pt value-to-chevron gap and 9 pt value inset, the accent
+  itself and not AppKit's shade of it for selected fills, a round 20 pt thumb on a 40 pt
+  track (NSSwitch is 54 × 24), and no drop shadow under the thumb ([button](button.md#disabled-faces)).
 - **Shared with the disabled looks.** The track and separators are the same enabled and
   disabled, as look-4's probe read them, so the disabled SegmentedControl draws the new
   track too; its segment styles are unchanged. A disabled Picker's face, a
@@ -368,6 +371,6 @@ does. A disabled DateCalendar keeps opacity 0.5 over its own measured day inks.
 - A refresh that changes nothing repaints nothing.
 - An open Sheet, Popover, Menu and Picker are drawn in the new appearance's colours while JS is
   blocked (dekto-runner's `tests/blocked_flip.rs`), and each component's test holds that it sends
-  the same batch in both appearances, but for the two chevrons.
+  the same batch in both appearances. After the release the app has nothing to send.
 
 Stage IDs: SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3, DARK-2, DARK-3

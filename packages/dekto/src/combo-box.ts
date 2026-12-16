@@ -7,7 +7,6 @@ import {
   useState,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import {
   Pressable,
@@ -23,7 +22,7 @@ import { arrayRowSource } from "./list-diff.js";
 import type { ListSelection } from "./list-selection.js";
 import { anchorProps, usePopoverLayer } from "./menu.js";
 import { splitPlacement } from "./placement.js";
-import type { TextSelection } from "./protocol.js";
+import type { Chevron, TextSelection } from "./protocol.js";
 import { type HostProps, newAnchorToken } from "./shadow-tree.js";
 import {
   MAX_LAYOUT_POINTS,
@@ -117,6 +116,8 @@ const NONE: readonly string[] = [];
 
 /** The ink of the field and of the popup's rows. */
 const INK = { light: "#222222", dark: "#e6e6e6" };
+/** The same ink as the wire has a pair. */
+const CHEVRON: Chevron = { color: [34, 34, 34, 255, 230, 230, 230, 255] };
 
 // Measured on NSComboBox (CB-0, CUA-2, CUA-3, CUA-4): the popup's fill, text, border
 // and 5 pt row inset, the field's bezel and chevron button. The highlight is the
@@ -258,8 +259,6 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
   // Whether the last key was Enter on the shown popup. Native posts the `key_down`
   // before every `submit`, so `submit` reads the key that caused it.
   const entered = useRef(false);
-  // For the chevron alone, which takes one plain colour (HUE-1): native turns the rest.
-  const dark = useColorScheme() === "dark";
   const open = openProp ?? popup.open;
   // An uncontrolled popup closes when the app filters every item away.
   if (openProp === undefined && popup.open && !items.length) {
@@ -491,9 +490,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
                   style: styles.button,
                   // AppKit's 7.5 x 4.5 pt chevron, drawn natively centred in the
                   // button in the field's ink.
-                  chevron: {
-                    color: dark ? [230, 230, 230, 255] : [34, 34, 34, 255],
-                  },
+                  chevron: CHEVRON,
                 },
                 tokens.button,
               ),

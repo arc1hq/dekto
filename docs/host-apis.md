@@ -228,14 +228,17 @@ measured grey before it.
 `rgb()`, `rgba()` or `"transparent"`. A name, a missing member or a third key throws at commit
 with its name: `View style.backgroundColor.dark: invalid value accent`.
 
-Only those four keys take a name or a pair. `shadowColor` and the colour props of components
-(`Button`'s `color`, `Switch`'s `trackColor`, `Menu`'s `highlightColor` and the others) take one
-plain colour and refuse both, naming the prop. `useColorScheme()` remains the way to choose
+Besides those four keys, `Slider`'s three tints, `SplitView`'s `dividerColor` and
+`ActivityIndicator`'s `color` take a name or a pair. `shadowColor` and the other colour props of
+components (`Button`'s `color`, `Switch`'s `trackColor`, `Menu`'s `highlightColor` and the rest)
+take one plain colour and refuse both, naming the prop. `useColorScheme()` remains the way to choose
 those, and anything that is not a colour. It answers a render later than native does, so in
 one view a colour chosen with the hook can change a moment after a name or a pair.
 
-A `Picker` draws its chevrons in the `color` of its `itemStyle`, and they take one plain colour.
-A pair there works, with chevrons that follow at the next render; a name throws.
+Dekto's own controls draw the accent colour by its name, so they follow what the person chose in
+System Settings: the filled `Checkbox`, `Switch`, `RadioGroup`, `SegmentedControl`, `Tabs`,
+`ProgressBar` and `Slider`, and their focus rings. A `color` of your own replaces it. A `Picker`
+draws its chevrons in the `color` of its `itemStyle`, whichever form that has.
 
 ### Buttons
 

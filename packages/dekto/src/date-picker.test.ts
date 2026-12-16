@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import { opsOf } from "./batch-ops.test-helper.js";
+import { drawnIn } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -590,9 +591,13 @@ test("the overlay opens on Return and on a press on the field, never on Alt or C
   const today = runtime.cell(spoken("2026-11-17"));
   const selected = runtime.node(today).props;
   const digits = runtime.node(runtime.digits(today)).props;
-  expect(selected.style).toMatchObject({ background: [220, 220, 220, 255] });
-  expect(digits.style).toMatchObject({ color: [41, 98, 217, 255] });
-  expect(selected.selected_style).toEqual({ background: [41, 98, 217, 255] });
+  expect(drawnIn(selected.style, "light")).toMatchObject({
+    background: [220, 220, 220, 255],
+  });
+  expect(drawnIn(digits.style, "light")).toMatchObject({
+    color: [41, 98, 217, 255],
+  });
+  expect(selected.selected_style).toEqual({ background: "selection" });
   expect(digits.selected_style).toEqual({ color: [255, 255, 255, 255] });
   // A second press keeps it open; Return toggles it, as AppKit's does (C3-6).
   runtime.press(anchor);

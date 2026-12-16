@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 to hue-8a are in; the rest of this
+The stream is nine units, hue-1 to hue-9. hue-1 to hue-8b are in; the rest of this
 record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -41,8 +41,9 @@ record is what was settled before they were built. A unit that learns otherwise 
 - A colour can be a name macOS defines (`"secondaryLabel"`), which an editor completes, or a
   pair `{ light, dark }` of two plain colours. No names inside a pair. The type keeps plain
   strings for hex and `rgb()`, so it cannot catch a misspelt name; the commit refuses one.
-- Rust resolves them per window when a style is applied, never in paint. A change of
-  appearance, accent or contrast is one pass over the live nodes. It runs no JS, lays
+- Rust resolves them per window, a style's when it is applied. A slider's parts, a split's
+  dividers and a chevron's ink are no style, so they are resolved where a frame records them. A
+  change of appearance, accent or contrast is one pass over the live nodes. It runs no JS, lays
   nothing out, and snaps: a colour transition in flight whose target moves is dropped, and
   opacity, margins and other colours run on.
 - There are seventeen names, each one `NSColor`. They are read with the window's selection
@@ -50,16 +51,23 @@ record is what was settled before they were built. A unit that learns otherwise 
   the window becomes active, since the accent and Increase Contrast change in System Settings.
   Pressed is `colorWithSystemEffect`, so no shade of the accent is computed.
 - dekto-core keeps `Color` and adds `ColorValue` for the four style fields that take one.
-  Slider, split, chevron and spinner colours, which paint reads itself, follow in hue-8b.
-  Until then a name or a pair there is refused, never ignored. So is one in every colour
-  prop of a component, by the component's and the prop's name. A spinner's arc already
-  resolves both natively, as its colour is a style field; only its prop refuses them.
+  Since hue-8b a slider's three colours, a split's divider and a chevron's two take one too, and
+  with them `Slider`'s tints, `SplitView`'s `dividerColor`, `ActivityIndicator`'s `color` and a
+  `Picker`'s `itemStyle.color`. A shadow's colour and every other colour prop of a component
+  refuse a name and a pair, by the component's and the prop's name, and never ignore one.
 - Dekto's panels, menus and fields declare their own colours this way (hue-8a), so an open one
   turns with the window while JS is busy. They name a colour only where the name draws what they
   drew, and are a pair otherwise: `"separator"`, for one, is not the line a menu has. What is not
   a colour has to be the same in both appearances. A `Sheet` therefore keeps the point of its Dark
   rim in Light, with a clear border and one point less padding, and a disabled `Picker` fades by
   one opacity with a darker ink in Light.
+- The controls draw the person's accent by its name (hue-8b): `Checkbox`, `Switch`,
+  `RadioGroup`, `SegmentedControl`, `Tabs`, `ProgressBar`, `Slider` and `DisclosureGroup` agree
+  with `Button` and a list's selection. A focused `DateCalendar`'s selected day is `"selection"`:
+  the blues it had were that colour read off a P3 display. `Table`, `Toolbar` and `SplitView` are
+  on pairs. Only `DateCalendar` still reads the appearance, for its box's geometry.
+- Native's own default for a split's divider is a pair, and for a slider's fill the accent, so JS
+  sends neither.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
@@ -135,11 +143,9 @@ needs.
 - GPUI sets no appearance per window, so `NSApplication`'s counts for all of them: two windows of
   one app differ only between one window's notice of a change and the next one's.
 - An input's text is shaped again when its colour changes, as it has been since v51.
-- `Picker` draws its chevrons in its value's colour, and a chevron takes one plain colour. For
-  a pair it therefore sends the member `useColorScheme` names, so the chevrons follow a
-  change with a commit, until hue-8b. So do the default chevrons of `Picker` and `ComboBox`, the
-  one thing for which these two still read the appearance. No script knows what a name draws, so a
-  name in `itemStyle.color` is refused until then.
+- No name stands for AppKit's dimmed accent, so a checked box, an on switch and a selected
+  segment that are disabled keep the blue accent's measured faces whatever the accent is. The
+  digit of today in a `DateCalendar` stays blue for the same reason.
 - macOS has the colour of `"fill"` from version 14, so before it that one name draws a measured
   value. Off macOS and on GPUI's test window all of them do: there they follow Light and Dark,
   but not the accent.

@@ -93,9 +93,9 @@ an editable text field, publishes `EditableComboBox` instead.
 
 ## Appearance
 
-Face, value, placeholder and focus border are names and pairs, which native turns. Only the
-chevrons need JS, until hue-8b: the trigger reads `useColorScheme()` for them (`null` counts as
-Light), and a live flip sends one patch with the chevron in it.
+Face, value, placeholder, focus border and chevrons are names and pairs, which native turns: a
+live flip sends nothing, also while the list is open. An `itemStyle` colour, a pair or a name
+included, inks the value and the chevrons alike.
 The open list follows the [menu](menu.md#appearance) inks. Trigger geometry in both
 appearances: height 24, horizontal padding 8, radius 5, a 1 pt border, at least 100 pt
 wide. The content View fills the trigger (`flexGrow: 1`, `justifyContent:
@@ -110,7 +110,7 @@ face's right edge.
 | Focus border (`"accent"`) | the person's accent, `#007aff` at first   | the same (`controlAccentColor`)                    |
 | Value text (`"label"`)    | black at 216/255 (`labelColor`)           | white at 216/255 (`labelColor`)                    |
 | Placeholder               | `#808080`                                 | white at 140/255 (`secondaryLabelColor`)           |
-| Chevron                   | black at 216/255                          | white at 216/255                                   |
+| Chevron (`"label"`)       | black at 216/255                          | white at 216/255                                   |
 | Disabled                  | see below                                 | see below                                          |
 
 The chevron is the native `chevron` mark, direction `up_down` (NSPopUpButton's pair), on
@@ -132,9 +132,9 @@ probe resolves it under aqua to black at exactly 216/255, 36 on the 235 face, wh
 desk-6 read NSPopUpButton's ink at 36 and Dekto's opaque black at 0. App colours win while enabled: `style` merges over the face, and `itemStyle`
 styles both the trigger's value and the item titles, its colour also drawing the chevron,
 so a Picker on an app's own surface reads in either appearance. With a
-[colour pair](appearance.md#colour-pairs-and-names) there, native swaps the value's colour at a change of
-appearance and the chevrons follow with the next commit, as a chevron takes one colour. A
-[colour name](../../protocol.md#colour-names) there is refused, as no script knows what it draws.
+[colour pair](appearance.md#colour-pairs-and-names) or a
+[colour name](../../protocol.md#colour-names) there, native swaps the colour of both at a change of
+appearance.
 
 **Chevron position (look-6).** NSPopUpButton right-aligns its chevrons: look-6's headless
 probe, at `sizeToFit` for "A", "Medium" and "A much longer title" (57, 97 and 163 pt

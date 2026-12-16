@@ -53,8 +53,9 @@ export interface ColorPair {
 /**
  * What `backgroundColor`, `borderColor`, `color` and `textDecorationColor` take, in a
  * style, in every overlay and in `StyleSheet.create`: a CSS hex, `rgb()` or `rgba()`
- * colour, `"transparent"`, a pair of them, or the name of a colour macOS defines. So does
- * `SplitView`'s `dividerColor`. Every other colour takes one plain string.
+ * colour, `"transparent"`, a pair of them, or the name of a colour macOS defines. So do
+ * `Slider`'s tints, `SplitView`'s `dividerColor` and `ActivityIndicator`'s `color`. Every
+ * other colour takes one plain string.
  */
 export type ColorValue =
   | SystemColor

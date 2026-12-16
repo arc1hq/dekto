@@ -7,11 +7,16 @@ import {
   useMemo,
 } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
 import { Text, View } from "./components.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
-import { disabledOff, fadedLabel, toggle, toggleFill } from "./controls.js";
+import {
+  DISABLED_OFF,
+  fadedLabel,
+  OFF_EDGE,
+  OFF_FACE,
+  toggle,
+  toggleFill,
+} from "./controls.js";
 import {
   plainColor,
   type StyleInput,
@@ -41,10 +46,11 @@ export interface RadioGroupProps
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
   /**
-   * Ring and dot of the selected item, and the focus ring; a disabled item draws it at
-   * 111/255 of its alpha. Each circle is white in Light, with a #8c9096 ring when
-   * unselected; in Dark it is white at 25/255, with no ring when unselected. A disabled
-   * circle is AppKit's disabled off face, black or white at 13/255, and its label fades.
+   * Ring and dot of the selected item, and the focus ring, in place of the accent colour;
+   * a disabled item draws it at 111/255 of its alpha. Each circle is white in Light, with
+   * a #8c9096 ring when unselected; in Dark it is white at 25/255, with no ring when
+   * unselected. A disabled circle is AppKit's disabled off face, black or white at 13/255,
+   * and its label fades.
    */
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -117,9 +123,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ffffff",
+    borderColor: OFF_EDGE,
+    backgroundColor: OFF_FACE,
   },
-  darkCircle: { backgroundColor: AppKitColor.TOGGLE_OFF_DARK },
+  disabledCircle: { borderColor: "transparent", backgroundColor: DISABLED_OFF },
   dot: { width: 8, height: 8, borderRadius: 4 },
   // No min-content floor, so a long label wraps inside a narrow group.
   label: { minWidth: 0 },
@@ -127,7 +134,6 @@ const styles = StyleSheet.create({
 
 /** Uses native Pressable activation and focus; selection always comes from value. */
 export function RadioGroup(props: RadioGroupProps): ReactNode {
-  const dark = useColorScheme() === "dark";
   if (props.value !== undefined) validateItemValue(props.value, "RadioGroup");
   if (props.enabled !== undefined && typeof props.enabled !== "boolean")
     throw new TypeError("RadioGroup enabled must be a boolean");
@@ -138,8 +144,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
       "RadioGroup orientation must be horizontal or vertical",
     );
   const items = useMemo(() => parseItems(props.children), [props.children]);
-  const color =
-    plainColor(props.color, "RadioGroup", "color") ?? AppKitColor.ACCENT;
+  const color = plainColor(props.color, "RadioGroup", "color") ?? "accent";
   return createElement(
     View,
     {
@@ -158,7 +163,7 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
     items.map((item, index) => {
       const checked = item.value === props.value;
       const enabled = props.enabled !== false && item.enabled !== false;
-      const fill = toggleFill(props.color, !enabled, dark, "RadioGroup");
+      const fill = toggleFill(props.color, !enabled, "RadioGroup");
       return createElement(
         Fragment,
         { key: index },
@@ -182,15 +187,8 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
               accessibilityElementsHidden: true,
               style: [
                 styles.circle,
-                dark && styles.darkCircle,
-                !enabled && { backgroundColor: disabledOff(dark) },
-                {
-                  borderColor: checked
-                    ? fill
-                    : dark || !enabled
-                      ? "transparent"
-                      : "#8c9096",
-                },
+                !enabled && styles.disabledCircle,
+                checked && { borderColor: fill },
               ],
             },
             createElement(View, {

@@ -66,7 +66,7 @@ interface Api {
 function realm(code = script, scheme: "light" | "dark" | null = null) {
   let now = 0;
   let shown = scheme;
-  // Picker reads the appearance for its chevrons, which a version 3 host serves.
+  // A host that serves the appearance, so a Picker that read it would be seen to.
   const realm = createRealm(code, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -101,8 +101,6 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     },
     /** A live appearance change, as native samples it, then its commits. */
     flip(next: "light" | "dark" | null) {
-      if (!realm.listensToEnvironment())
-        throw new Error("nothing listens to appearance");
       shown = next;
       realm.publish({ color_scheme: next });
     },
@@ -372,7 +370,7 @@ test("the trigger draws NSPopUpButton's native up-and-down chevrons, not a glyph
     (node) => node.props.chevron !== undefined,
   );
   expect(marks.map((node) => node.props.chevron)).toEqual([
-    { direction: "up_down", color: [0, 0, 0, 216] },
+    { direction: "up_down", color: "label" },
   ]);
   // The mark is a childless View with no accessibility declaration of its own.
   expect(marks[0]?.props.accessibility).toBeUndefined();
@@ -1316,30 +1314,20 @@ test("the trigger's content fills it, so its chevrons end 10 pt from the face's 
   expect(trigger?.min_width).toEqual({ points: 100 });
 });
 
-test("a live flip sends the chevrons alone, for a closed and an open Picker, both ways", () => {
+test("a live flip sends nothing, for a closed and an open Picker, both ways", () => {
   const runtime = realm(script, "light");
   runtime.page(spec);
-  const mark = created(runtime.batches).find((node) => node.props.chevron)?.id;
-  const chevronPatch = (look: typeof LIGHT_PICKER) => [
-    { op: "patch", id: mark, props: { chevron: { set: look.chevron } } },
-  ];
   runtime.flip("dark");
-  expect(runtime.batches).toHaveLength(2);
-  expect(runtime.batches[1]?.ops).toEqual(chevronPatch(DARK_PICKER));
+  expect(runtime.batches).toHaveLength(1);
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...closedLook });
   open(runtime);
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...DARK_OPEN });
   const before = runtime.batches.length;
   runtime.flip("light");
-  expect(runtime.batches).toHaveLength(before + 1);
-  expect(runtime.batches.at(-1)?.ops).toEqual(chevronPatch(LIGHT_PICKER));
   expect(pickerLook(runtime)).toEqual({ ...LIGHT_PICKER, ...LIGHT_OPEN });
   runtime.flip("dark");
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...DARK_OPEN });
-  // A flip to the same appearance sends nothing.
-  const settled = runtime.batches.length;
-  runtime.flip("dark");
-  expect(runtime.batches).toHaveLength(settled);
+  expect(runtime.batches).toHaveLength(before);
   expect(runtime.errors).toEqual([]);
 });
 
@@ -1499,23 +1487,15 @@ test.each([
   },
 );
 
-test("disabling a Picker and flipping it patch the trigger in place", () => {
+test("disabling a Picker patches the trigger in place, and flipping it sends nothing", () => {
   const runtime = realm(script, "light");
   runtime.page(spec);
   runtime.page({ ...spec, enabled: false });
   runtime.flip("dark");
   runtime.page(spec);
-  expect(runtime.batches).toHaveLength(4);
+  expect(runtime.batches).toHaveLength(3);
   for (const batch of runtime.batches.slice(1))
     expect(batch?.ops.every((op) => op.op === "patch")).toBe(true);
-  // The flip of the disabled Picker sent its chevrons' ink and nothing else.
-  expect(runtime.batches[2]?.ops).toEqual([
-    {
-      op: "patch",
-      id: created(runtime.batches).find((node) => node.props.chevron)?.id,
-      props: { chevron: { set: DARK_PICKER.chevron } },
-    },
-  ]);
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...closedLook });
   const value = textOf(runtime.batches, "Medium");
   expect(

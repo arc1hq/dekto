@@ -77,7 +77,7 @@ test("the AppKit palette inlines at every use and puts no bytes in the package b
   expect(full.code).toContain('"#99caff"');
 });
 
-test("an app with a Modal, Sheet, Popover, Menu or SearchField carries no appearance hook", async () => {
+test("an app whose components are all but the date pickers carries no appearance hook", async () => {
   // Their colours are pairs and names that native turns itself (HUE-1), so the hook and
   // the environment store behind it must not come back through one of them.
   const withHook = await measure(
@@ -85,11 +85,24 @@ test("an app with a Modal, Sheet, Popover, Menu or SearchField carries no appear
   );
   expect(withHook.bytesFrom("appearance.ts")).toBeGreaterThan(0);
   for (const [component, module] of [
-    ["Modal", "modal.ts"],
-    ["Sheet", "sheet.ts"],
-    ["Popover", "popover.ts"],
+    ["Button", "controls.ts"],
+    ["Checkbox", "controls.ts"],
+    ["ComboBox", "combo-box.ts"],
+    ["DisclosureGroup", "disclosure.ts"],
     ["Menu", "menu.ts"],
+    ["Modal", "modal.ts"],
+    ["Picker", "picker.ts"],
+    ["Popover", "popover.ts"],
+    ["RadioGroup", "radio-group.ts"],
     ["SearchField", "search-field.ts"],
+    ["SegmentedControl", "segmented-control.ts"],
+    ["Sheet", "sheet.ts"],
+    ["Slider", "controls.ts"],
+    ["SplitView", "split-view.ts"],
+    ["Switch", "controls.ts"],
+    ["Table", "table.ts"],
+    ["Tabs", "tabs.ts"],
+    ["Toolbar", "toolbar.ts"],
   ] as const) {
     const app = await measure(
       `export { render, ${component} } from './index.ts'`,

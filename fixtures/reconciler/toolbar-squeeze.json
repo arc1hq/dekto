@@ -50,18 +50,18 @@
                 "border_radius": 6,
                 "border_width": 2,
                 "border_color": [0, 0, 0, 0],
-                "background": [229, 229, 234, 255],
+                "background": [229, 229, 234, 255, 48, 48, 51, 255],
                 "opacity": 1,
                 "padding": [0, 0, 0, 0]
               },
               "hover_style": {
-                "background": [229, 229, 234, 255]
+                "background": [229, 229, 234, 255, 48, 48, 51, 255]
               },
               "focus_style": {
                 "border_color": [153, 202, 255, 255]
               },
               "pressed_style": {
-                "background": [198, 198, 200, 255]
+                "background": [198, 198, 200, 255, 85, 85, 88, 255]
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -81,7 +81,7 @@
             "text": {
               "style": {
                 "font_size": 13,
-                "color": [29, 29, 31, 255],
+                "color": [29, 29, 31, 255, 245, 245, 247, 255],
                 "max_width": {
                   "percent": 100
                 },
@@ -89,7 +89,7 @@
                 "margin": [0, 8, 0, 8]
               },
               "inactive_style": {
-                "color": [178, 178, 178, 255]
+                "color": [178, 178, 178, 255, 110, 110, 110, 255]
               },
               "accessibility": {
                 "hidden": true

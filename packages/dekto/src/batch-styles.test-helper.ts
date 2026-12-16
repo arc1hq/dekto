@@ -15,21 +15,25 @@ import type { Batch, ColorValue, Props, SystemColor } from "./protocol.js";
 const NAMED: Record<"light" | "dark", Partial<Record<SystemColor, Rgba>>> = {
   light: {
     accent: [0, 122, 255, 255],
+    control_background: [255, 255, 255, 255],
     fill: [0, 0, 0, 20],
     label: [0, 0, 0, 216],
+    selection: [0, 100, 225, 255],
     text_background: [255, 255, 255, 255],
     window_background: [255, 255, 255, 255],
   },
   dark: {
     accent: [0, 122, 255, 255],
+    control_background: [30, 30, 30, 255],
     fill: [255, 255, 255, 20],
     label: [255, 255, 255, 216],
+    selection: [0, 89, 209, 255],
     text_background: [30, 30, 30, 255],
     window_background: [30, 30, 30, 255],
   },
 };
 
-/** The one colour a window in `scheme` draws for a style's `color`; no scheme is Light. */
+/** The one colour a window in `scheme` draws for a declared `color`; no scheme is Light. */
 export function drawnColor(
   color: ColorValue,
   scheme: "light" | "dark" | null,
@@ -51,16 +55,18 @@ export function drawnColor(
   return [red, green, blue, alpha];
 }
 
-/** The style properties that take a {@link ColorValue} on the wire. */
+/** The properties of a style, a chevron and a split that take a {@link ColorValue}. */
 const COLOR_KEYS: ReadonlySet<string> = new Set([
   "background",
   "border_color",
   "color",
+  "divider_color",
+  "inactive_color",
   "text_decoration_color",
 ]);
 
 /**
- * `value`, props or a style or any object of them, with every style colour replaced by
+ * `value`, props or a style or any object of them, with every such colour replaced by
  * the one a window in `scheme` draws, so a test states what a reader sees there.
  */
 export function drawnIn<Value>(

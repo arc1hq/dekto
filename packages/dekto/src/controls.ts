@@ -1,6 +1,5 @@
 import { createElement, type ReactNode, useReducer } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor, AppKitOpacity } from "./appkit-palette.js";
 import {
   Pressable,
@@ -13,8 +12,11 @@ import {
 import type { FocusProps, FocusTargetProps } from "./focus-props.js";
 import type { HostProps } from "./shadow-tree.js";
 import {
+  type ColorPair,
+  type ColorValue,
   parseColor,
   plainColor,
+  resolvedColor,
   type StyleInput,
   StyleSheet,
   shade,
@@ -50,9 +52,9 @@ export interface CheckboxProps extends ToggleProps {
   /** Called on press with the requested state: `true` from `false` or `"mixed"`. */
   onValueChange?: (value: boolean) => void;
   /**
-   * Fill and border of a checked or mixed box, and the focus ring; a disabled box draws
-   * it at 111/255 of its alpha. An off box is white with a #8c9096 border in Light, and
-   * white at 25/255 with no border in Dark.
+   * Fill and border of a checked or mixed box, and the focus ring, in place of the accent
+   * colour; a disabled box draws it at 111/255 of its alpha. An off box is white with a
+   * #8c9096 border in Light, and white at 25/255 with no border in Dark.
    */
   color?: string;
 }
@@ -64,7 +66,7 @@ export interface SwitchProps extends ToggleProps {
   onValueChange?: (value: boolean) => void;
   /**
    * Track fill for each state; the `true` fill also colours the focus ring. Off
-   * defaults to black at 25/255 in Light and white at 25/255 in Dark, on to #007AFF in both.
+   * defaults to black at 25/255 in Light and white at 25/255 in Dark, on to the accent colour.
    * A disabled switch draws an app track at 111/255 of its alpha.
    */
   trackColor?: { false?: string; true?: string };
@@ -77,15 +79,18 @@ export interface SwitchProps extends ToggleProps {
 }
 
 // An enabled off NSSwitch track under aqua (look-5's headless probe): black at 25/255,
-// 230 on white, the mirror of Dark's AppKitColor.TOGGLE_OFF_DARK.
-const TRACK_OFF = "#00000019";
-const THUMB = "#ffffff";
+// 230 on white, the mirror of Dark's.
+const TRACK_OFF: ColorPair = {
+  light: "#00000019",
+  dark: AppKitColor.TOGGLE_OFF_DARK,
+};
 // Dark is AppKit drawn offscreen under darkAqua (DARK-3). An off NSButton checkbox or
 // radio and an off NSSwitch track are one flat face of white at 25/255 with no stroke,
 // and the NSSwitch thumb is white at 221/255 in both states. AppKit fills a checked box
-// with its own shade of the accent; Dekto keeps the nominal accent in both appearances,
-// so the fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
-const THUMB_DARK = "#ffffffdd";
+// with its own shade of the accent; Dekto draws the person's accent itself in both
+// appearances, so the fill and the focus ring stay one colour, as SegmentedControl does
+// (DARK-2). Native resolves every one of these (HUE-1), so no toggle reads the appearance.
+const THUMB: ColorPair = { light: "#ffffff", dark: "#ffffffdd" };
 
 // Disabled faces (docs/gpui/components/button.md, "Disabled faces"). look-2's offscreen
 // probe of disabled NSButton checkboxes and radios and NSSwitch (cacheDisplay over black
@@ -94,13 +99,11 @@ const THUMB_DARK = "#ffffffdd";
 // stays white and the Dark one is white at 219/255. Filled states need a key window,
 // which the probe cannot draw, so they are desk-2's on-screen readings of AppKit's dimmed
 // accent over the window colour, converted from the capture's display profile to sRGB,
-// with a mark of white at 129/255 over the Dark fill (desk-2: (145,165,193)).
-const DISABLED_FILL = "#9ec2fc";
-const DISABLED_FILL_DARK = "#204a81";
-const DISABLED_OFF = "#0000000d";
-const DISABLED_OFF_DARK = "#ffffff0d";
-const DISABLED_THUMB_DARK = "#ffffffdb";
-const DISABLED_MARK_DARK = "#ffffff81";
+// with a mark of white at 129/255 over the Dark fill (desk-2: (145,165,193)). No system
+// colour is that dimmed accent, so the fill is the blue one's whatever the accent.
+const DISABLED_FILL: ColorPair = { light: "#9ec2fc", dark: "#204a81" };
+const DISABLED_THUMB: ColorPair = { light: "#ffffff", dark: "#ffffffdb" };
+const DISABLED_MARK: ColorPair = { light: "#ffffff", dark: "#ffffff81" };
 
 /**
  * Internal: an off face, track or ring colour of a toggle. A disabled one with an app
@@ -109,11 +112,11 @@ const DISABLED_MARK_DARK = "#ffffff81";
  */
 export function toggleInk(
   color: string | undefined,
-  fallback: string,
+  fallback: ColorValue,
   disabled: boolean,
   component: string,
   key: string,
-): string {
+): ColorValue {
   if (color === undefined) return fallback;
   return disabled ? shade(color, 1, 111 / 255, component, key) : color;
 }
@@ -122,21 +125,29 @@ export function toggleInk(
 export function toggleFill(
   color: string | undefined,
   disabled: boolean,
-  dark: boolean,
   component: string,
-): string {
+): ColorValue {
   return toggleInk(
     color,
-    disabled ? (dark ? DISABLED_FILL_DARK : DISABLED_FILL) : AppKitColor.ACCENT,
+    disabled ? DISABLED_FILL : "accent",
     disabled,
     component,
     "color",
   );
 }
 
-/** Internal: the disabled off face of a toggle in Light or Dark. */
-export const disabledOff = (dark: boolean): string =>
-  dark ? DISABLED_OFF_DARK : DISABLED_OFF;
+/** Internal: the off face of a checkbox or radio, and the edge Light draws around it. */
+export const OFF_FACE: ColorPair = {
+  light: "#ffffff",
+  dark: AppKitColor.TOGGLE_OFF_DARK,
+};
+export const OFF_EDGE: ColorPair = { light: "#8c9096", dark: "transparent" };
+
+/** Internal: the disabled off face of a toggle. */
+export const DISABLED_OFF: ColorPair = {
+  light: "#0000000d",
+  dark: "#ffffff0d",
+};
 
 const styles = StyleSheet.create({
   // The ring is a border that is always present, so focus changes only its colour
@@ -161,18 +172,18 @@ const styles = StyleSheet.create({
     height: 16,
     flexShrink: 0,
     borderWidth: 1,
-    borderColor: "#8c9096",
+    borderColor: OFF_EDGE,
     borderRadius: 3,
-    backgroundColor: "#ffffff",
+    backgroundColor: OFF_FACE,
     alignItems: "center",
     justifyContent: "center",
   },
-  darkBox: {
-    borderColor: "transparent",
-    backgroundColor: AppKitColor.TOGGLE_OFF_DARK,
-  },
+  disabledBox: { borderColor: "transparent", backgroundColor: DISABLED_OFF },
   check: { color: "#ffffff", fontSize: 12, fontWeight: "bold", lineHeight: 14 },
   dash: { width: 8, height: 2, backgroundColor: "#ffffff" },
+  // Light marks stay white; a disabled Dark mark is AppKit's dimmed white.
+  disabledCheck: { color: DISABLED_MARK },
+  disabledDash: { backgroundColor: DISABLED_MARK },
   track: {
     width: 40,
     height: 24,
@@ -192,19 +203,18 @@ const styles = StyleSheet.create({
   // AppKit's ring reads at the sides (226 to 234 beside a disabled 240 track). On the
   // blue AppKit draws no grey ring (desk-5), so an on thumb's border is clear (look-5).
   // The width stays in Dark and in the on state, where the thumb already stands off its
-  // track, so a flip, a toggle or a disable patches only the colour.
+  // track, so a toggle or a disable patches only the colour.
   thumb: {
     width: 20,
     height: 20,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#00000027",
+    borderColor: { light: "#00000027", dark: "transparent" },
     marginLeft: 0,
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  disabledThumb: { borderColor: "#0000001a" },
-  darkThumb: { borderColor: "transparent" },
+  disabledThumb: { borderColor: { light: "#0000001a", dark: "transparent" } },
   thumbOn: { marginLeft: 16, borderColor: "transparent" },
 });
 
@@ -268,34 +278,29 @@ export function toggle(
  * and Enter press it while it has focus, as they press any focused Pressable.
  */
 export function Checkbox(props: CheckboxProps): ReactNode {
-  const dark = useColorScheme() === "dark";
   const { value } = props;
   if (value !== true && value !== false && value !== "mixed")
     throw new TypeError(
       `Checkbox value must be true, false or "mixed": ${String(value)}`,
     );
   const disabled = props.disabled === true;
-  const color =
-    plainColor(props.color, "Checkbox", "color") ?? AppKitColor.ACCENT;
+  const color = plainColor(props.color, "Checkbox", "color") ?? "accent";
   // Only a filled box draws its colour, so only a filled one checks it.
-  const fill =
-    value !== false && toggleFill(props.color, disabled, dark, "Checkbox");
-  // Light marks stay white; a disabled Dark mark is AppKit's dimmed white.
-  const markInk = disabled && dark && { color: DISABLED_MARK_DARK };
+  const fill = value !== false && toggleFill(props.color, disabled, "Checkbox");
   // The mark is decoration: the checked state is declared on the row.
   const mark =
     value === true
       ? createElement(
           Text,
-          { style: [styles.check, markInk], accessibilityElementsHidden: true },
+          {
+            style: [styles.check, disabled && styles.disabledCheck],
+            accessibilityElementsHidden: true,
+          },
           "✓",
         )
       : value === "mixed"
         ? createElement(View, {
-            style: [
-              styles.dash,
-              markInk && { backgroundColor: DISABLED_MARK_DARK },
-            ],
+            style: [styles.dash, disabled && styles.disabledDash],
           })
         : null;
   const box = createElement(
@@ -303,11 +308,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     {
       style: [
         styles.box,
-        dark && styles.darkBox,
-        disabled && {
-          backgroundColor: disabledOff(dark),
-          borderColor: "transparent",
-        },
+        disabled && styles.disabledBox,
         fill !== false && { backgroundColor: fill, borderColor: fill },
       ],
     },
@@ -330,25 +331,19 @@ export function Checkbox(props: CheckboxProps): ReactNode {
  * natively animates the track fill and thumb margin; reduce motion snaps both.
  */
 export function Switch(props: SwitchProps): ReactNode {
-  const dark = useColorScheme() === "dark";
   const { value } = props;
   if (typeof value !== "boolean")
     throw new TypeError(`Switch value must be a boolean: ${String(value)}`);
   const disabled = props.disabled === true;
   const ring =
-    plainColor(props.trackColor?.true, "Switch", "trackColor.true") ??
-    AppKitColor.ACCENT;
+    plainColor(props.trackColor?.true, "Switch", "trackColor.true") ?? "accent";
   plainColor(props.trackColor?.false, "Switch", "trackColor.false");
   // Only the drawn state's track colour is read, as before.
   const fill = value
-    ? toggleFill(props.trackColor?.true, disabled, dark, "Switch")
+    ? toggleFill(props.trackColor?.true, disabled, "Switch")
     : toggleInk(
         props.trackColor?.false,
-        disabled
-          ? disabledOff(dark)
-          : dark
-            ? AppKitColor.TOGGLE_OFF_DARK
-            : TRACK_OFF,
+        disabled ? DISABLED_OFF : TRACK_OFF,
         disabled,
         "Switch",
         "trackColor",
@@ -357,12 +352,11 @@ export function Switch(props: SwitchProps): ReactNode {
     style: [
       styles.thumb,
       disabled && styles.disabledThumb,
-      dark && styles.darkThumb,
       value && styles.thumbOn,
       {
         backgroundColor:
           plainColor(props.thumbColor, "Switch", "thumbColor") ??
-          (dark ? (disabled ? DISABLED_THUMB_DARK : THUMB_DARK) : THUMB),
+          (disabled ? DISABLED_THUMB : THUMB),
       },
     ],
   });
@@ -389,8 +383,11 @@ export interface ActivityIndicatorProps extends AccessibilityProps {
   animating?: boolean;
   /** Diameter in points: small is 20 (default), large is 36. */
   size?: "small" | "large" | number;
-  /** Arc colour; defaults natively to #999999 and is never inherited. */
-  color?: string;
+  /**
+   * Arc colour: one colour, a `ColorPair` or a `SystemColor`. Defaults natively to #999999
+   * and is never inherited.
+   */
+  color?: ColorValue;
   /** Box style, applied after the size defaults. */
   style?: StyleInput<ViewStyle>;
 }
@@ -419,9 +416,7 @@ export function ActivityIndicator(props: ActivityIndicatorProps): ReactNode {
     style: [
       { width: diameter, height: diameter },
       style,
-      color === undefined
-        ? false
-        : { color: plainColor(color, "ActivityIndicator", "color") },
+      color === undefined ? false : { color },
     ],
   });
 }
@@ -438,9 +433,13 @@ interface SliderOptions
   /** Step anchored at minimumValue; default 0 means continuous. */
   step?: number;
   disabled?: boolean;
-  minimumTrackTintColor?: string;
-  maximumTrackTintColor?: string;
-  thumbTintColor?: string;
+  /**
+   * The filled part and the focus ring; defaults to the accent colour. Each tint is one
+   * colour, a `ColorPair` or a `SystemColor`.
+   */
+  minimumTrackTintColor?: ColorValue;
+  maximumTrackTintColor?: ColorValue;
+  thumbTintColor?: ColorValue;
   style?: StyleInput<ViewStyle>;
   hoverStyle?: StyleInput<ViewStyle>;
   pressedStyle?: StyleInput<ViewStyle>;
@@ -546,7 +545,7 @@ export function Slider(props: SliderProps): ReactNode {
       ...(minimumTrackTintColor === undefined
         ? {}
         : {
-            fill_color: parseColor(
+            fill_color: resolvedColor(
               minimumTrackTintColor,
               "Slider",
               "minimumTrackTintColor",
@@ -555,7 +554,7 @@ export function Slider(props: SliderProps): ReactNode {
       ...(maximumTrackTintColor === undefined
         ? {}
         : {
-            track_color: parseColor(
+            track_color: resolvedColor(
               maximumTrackTintColor,
               "Slider",
               "maximumTrackTintColor",
@@ -564,7 +563,11 @@ export function Slider(props: SliderProps): ReactNode {
       ...(thumbTintColor === undefined
         ? {}
         : {
-            thumb_color: parseColor(thumbTintColor, "Slider", "thumbTintColor"),
+            thumb_color: resolvedColor(
+              thumbTintColor,
+              "Slider",
+              "thumbTintColor",
+            ),
           }),
     },
   });
@@ -687,7 +690,7 @@ export interface ProgressBarProps
    * infinities and non-numbers throw a TypeError during render.
    */
   value: number;
-  /** Fill colour; defaults to #007AFF in both appearances. */
+  /** Fill colour; defaults to the accent colour. */
   color?: string;
   /**
    * Track colour; defaults to #d9dce1 in Light and white at 20/255 in Dark. When set it
@@ -706,10 +709,13 @@ export interface ProgressBarProps
 
 // Dark is NSProgressIndicator's bar drawn offscreen under darkAqua (DARK-3): a track of
 // white at 20/255 and a fill of the nominal accent, as in Light.
-const PROGRESS_TRACK = "#d9dce1";
-
 const progressStyles = StyleSheet.create({
-  track: { width: 160, height: 4, borderRadius: 2 },
+  track: {
+    width: 160,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: { light: "#d9dce1", dark: AppKitColor.CONTROL_FILL_DARK },
+  },
   fill: { height: "100%", flexShrink: 0, borderRadius: 2 },
 });
 
@@ -720,7 +726,6 @@ const progressStyles = StyleSheet.create({
  * no native transition. The bar has no default name; give it a label.
  */
 export function ProgressBar(props: ProgressBarProps): ReactNode {
-  const dark = useColorScheme() === "dark";
   const { value, color, trackColor } = props;
   if (typeof value !== "number" || !Number.isFinite(value))
     throw new TypeError(
@@ -734,8 +739,7 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
       progressStyles.fill,
       {
         width: `${fraction * 100}%`,
-        backgroundColor:
-          plainColor(color, "ProgressBar", "color") ?? AppKitColor.ACCENT,
+        backgroundColor: plainColor(color, "ProgressBar", "color") ?? "accent",
       },
     ],
   });
@@ -745,9 +749,6 @@ export function ProgressBar(props: ProgressBarProps): ReactNode {
     accessibilityValue: { now: fraction, min: 0, max: 1 },
     style: [
       progressStyles.track,
-      {
-        backgroundColor: dark ? AppKitColor.CONTROL_FILL_DARK : PROGRESS_TRACK,
-      },
       props.style,
       trackColor === undefined
         ? false

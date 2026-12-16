@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { opsOf } from "./batch-ops.test-helper.js";
+import { drawnIn } from "./batch-styles.test-helper.js";
 import {
   accessibility,
   expectClean,
@@ -491,7 +492,7 @@ test("a new value, a pick or a click on the shown selected day shows the value's
   const shownValue = runtime.cell(spoken("2026-11-30"));
   expect(runtime.state(shownValue)).toEqual({ selected: true });
   expect(runtime.node(shownValue).props.style).toMatchObject({
-    background: [220, 220, 220, 255],
+    background: [220, 220, 220, 255, 70, 70, 70, 255],
   });
   expect(runtime.node(shownValue).props).toHaveProperty("selected_style");
   expect(runtime.state(runtime.cell(spoken("2026-12-01")))).toBeUndefined();
@@ -937,7 +938,8 @@ test("after header paging, an arrow the range refuses shows the value's month wi
   runtime.press(headerButton(runtime, "Previous month"));
   expect(runtime.label(focused)).toBe(spoken("2026-11-30"));
   const grey = runtime.cell(spoken("2026-12-01"));
-  const ink = (id: number) => runtime.node(runtime.digits(id)).props.style;
+  const ink = (id: number) =>
+    drawnIn(runtime.node(runtime.digits(id)).props.style, "light");
   expect(ink(grey)).toMatchObject({ color: [189, 189, 189, 255] });
   const before = runtime.batches.length;
   runtime.key(focused, "right");
@@ -1136,7 +1138,9 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
   const runtime = realm();
   runtime.render("calendar", { value: "2026-11-10" });
   type Look = Record<string, unknown>;
-  const style = (id: number) => runtime.node(id).props.style as Look;
+  let scheme: "light" | "dark" = "light";
+  const style = (id: number) =>
+    drawnIn(runtime.node(id).props.style, scheme) as Look;
   const grid = runtime.grid();
   const box = runtime.node(grid).parent ?? 0;
   const [header, weekdays, hairline, , bottom] = runtime.node(box).children;
@@ -1260,13 +1264,25 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     };
   };
   const light = frame();
+  // Native turns the colours by itself (HUE-1), before JS hears of the change and moves
+  // the box.
+  scheme = "dark";
+  expect(style(box)).toMatchObject({
+    width: { points: 137.5 },
+    background: [41, 41, 41, 255],
+  });
   expect(light).toEqual({ width: 138.5, height: 148, x: 3, y: 1 });
   // Dark: background 41, border ≈56, arrows and weekday names 159, hairline ≈61,
   // day ink 223, adjacent-month ink and the bottom line 94. AppKit draws Dark's box
   // 1 pt inside the frame on every side, 273 × 292 px at 2× (CUA-4, C4-5): 0.5 pt
   // inside Light's on the left, top and right and 1 pt at the bottom, with the
   // content unmoved, so the frame and the content's start stay Light's.
+  const sent = runtime.batches.length;
   runtime.publish({ color_scheme: "dark" });
+  expect(runtime.batches).toHaveLength(sent + 1);
+  expect(
+    runtime.batches.at(-1)?.ops.map((op) => op.op === "patch" && op.id),
+  ).toEqual([header, box]);
   expect(style(box)).toMatchObject({
     width: { points: 136.5 },
     height: { points: 146 },
@@ -1288,6 +1304,7 @@ test("the box, header, weekday row, hairline and cells take NSDatePicker's measu
     159, 159, 159, 255,
   ]);
   // Back in Light the box is Light's again.
+  scheme = "light";
   runtime.publish({ color_scheme: "light" });
   expect(style(box)).toMatchObject({
     width: { points: 137.5 },
@@ -1383,12 +1400,13 @@ test("names and digits come from the locale", () => {
 test("the selected day is grey with its own ink, and declares accent and white for native emphasis", () => {
   const runtime = realm();
   type Look = { background?: number[]; color?: number[] };
+  let scheme: "light" | "dark" = "light";
   // The fill is the cell's and the ink its digits'; each declares its own half of
   // the emphasis, which the cell owns natively (v49 overlays nested in a cell).
   const look = (iso: string) => {
     const cell = runtime.cell(spoken(iso));
-    const fill = runtime.node(cell).props;
-    const ink = runtime.node(runtime.digits(cell)).props;
+    const fill = drawnIn(runtime.node(cell).props, scheme);
+    const ink = drawnIn(runtime.node(runtime.digits(cell)).props, scheme);
     const style = {
       ...(fill.style as Look | undefined),
       ...(ink.style as Look | undefined),
@@ -1412,9 +1430,13 @@ test("the selected day is grey with its own ink, and declares accent and white f
     color: [38, 38, 38, 255],
   });
   expect(look("2026-11-10").selected).toEqual({
-    background: [41, 98, 217, 255],
+    background: [0, 100, 225, 255],
     color: [255, 255, 255, 255],
   });
+  // The emphasis is the system's selection, so it follows the person's accent.
+  expect(
+    runtime.node(runtime.cell(spoken("2026-11-10"))).props.selected_style,
+  ).toEqual({ background: "selection" });
   // Unselected days declare neither the grey nor the overlay; today keeps accent ink.
   expect(look("2026-11-17").style?.background).toBeUndefined();
   expect(look("2026-11-17").style?.color).toEqual([41, 98, 217, 255]);
@@ -1431,18 +1453,18 @@ test("the selected day is grey with its own ink, and declares accent and white f
     color: [41, 98, 217, 255],
   });
   expect(look("2026-11-17").selected).toEqual({
-    background: [41, 98, 217, 255],
+    background: [0, 100, 225, 255],
     color: [255, 255, 255, 255],
   });
   // Dark: grey 70 with light ink, and the dark accent for emphasis.
-  runtime.publish({ color_scheme: "dark" });
+  scheme = "dark";
   runtime.render("calendar", { value: "2026-11-10" });
   expect(look("2026-11-10").style).toMatchObject({
     background: [70, 70, 70, 255],
     color: [223, 223, 223, 255],
   });
   expect(look("2026-11-10").selected).toEqual({
-    background: [36, 88, 202, 255],
+    background: [0, 89, 209, 255],
     color: [255, 255, 255, 255],
   });
   // Dark today: NSDatePicker's lighter today ink, not the selection accent (CUA-7).
@@ -1454,7 +1476,10 @@ test("today refreshes at local midnight and on an environment delivery, with one
   const runtime = realm();
   runtime.render("calendar", { value: "2026-11-10" });
   const style = (iso: string) =>
-    runtime.node(runtime.digits(runtime.cell(spoken(iso)))).props.style;
+    drawnIn(
+      runtime.node(runtime.digits(runtime.cell(spoken(iso)))).props.style,
+      "light",
+    );
   // Today is the accent-inked day; AppKit draws it at the regular weight.
   const accent = [41, 98, 217, 255];
   const today = (iso: string) => {

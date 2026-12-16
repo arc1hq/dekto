@@ -202,20 +202,6 @@ const COLOR_PROPS: [
     { value: 0.5 },
     (trackColor) => ({ trackColor }),
   ],
-  ["ActivityIndicator", "color", {}, (color) => ({ color })],
-  [
-    "Slider",
-    "minimumTrackTintColor",
-    {},
-    (color) => ({ minimumTrackTintColor: color }),
-  ],
-  [
-    "Slider",
-    "maximumTrackTintColor",
-    {},
-    (color) => ({ maximumTrackTintColor: color }),
-  ],
-  ["Slider", "thumbTintColor", {}, (color) => ({ thumbTintColor: color })],
   [
     "SegmentedControl",
     "tintColor",
@@ -329,41 +315,124 @@ test("a pair that differs from the last colour in its dark half alone is sent", 
   expect(realm.errors).toEqual([]);
 });
 
-test.each([
-  ["light", [255, 244, 206, 255]],
-  ["dark", [74, 61, 18, 128]],
-] as const)(
-  "a Picker whose itemStyle colour is a pair draws its %s member in the chevrons",
-  (scheme, member) => {
-    const { realm } = mounted(
-      "Picker",
-      { selectedValue: "a", itemStyle: { color: pair } },
-      scheme,
-    );
-    const nodes = created(realm.batches);
-    expect(realm.errors).toEqual([]);
-    expect(nodes.find((node) => node.props.chevron)?.props.chevron).toEqual({
-      direction: "up_down",
-      color: member,
+// The colours a control declares outside its style, which native resolves as it does a
+// style's: where the host node carries each.
+const RESOLVED: readonly [
+  component: string,
+  name: string,
+  error: string,
+  base: Record<string, unknown>,
+  path: readonly string[],
+][] = [
+  [
+    "Slider",
+    "minimumTrackTintColor",
+    "Slider minimumTrackTintColor",
+    {},
+    ["slider", "fill_color"],
+  ],
+  [
+    "Slider",
+    "maximumTrackTintColor",
+    "Slider maximumTrackTintColor",
+    {},
+    ["slider", "track_color"],
+  ],
+  [
+    "Slider",
+    "thumbTintColor",
+    "Slider thumbTintColor",
+    {},
+    ["slider", "thumb_color"],
+  ],
+  [
+    "SplitView",
+    "dividerColor",
+    "SplitView dividerColor",
+    {},
+    ["view", "split", "divider_color"],
+  ],
+  [
+    "ActivityIndicator",
+    "color",
+    "ActivityIndicator style.color",
+    {},
+    ["activity_indicator", "style", "color"],
+  ],
+  [
+    "Picker",
+    "itemStyle",
+    "Text style.color",
+    { selectedValue: "a" },
+    ["view", "chevron", "color"],
+  ],
+];
+
+test.each(RESOLVED)(
+  "%s %s takes a pair and a system colour, and a change of appearance sends nothing",
+  (component, name, error, base, path) => {
+    const prop = (color: unknown) => ({
+      ...base,
+      [name]: name === "itemStyle" ? { color } : color,
     });
-    expect(
-      nodes
-        .filter((node) => node.props.style?.color)
-        .map((node) => node.props.style?.color),
-    ).toEqual([wire]);
+    /** The colour in the last create or patch of `batch` that carries one at `path`. */
+    const sent = (batch: unknown) => {
+      let found: unknown;
+      const { ops } = batch as { ops: Record<string, unknown>[] };
+      for (const op of ops) {
+        const keys = op.op === "create" ? ["kind", ...path] : patchPath(path);
+        const value = keys.reduce<unknown>(
+          (at, key) => (at as Record<string, unknown> | undefined)?.[key],
+          op,
+        );
+        if (value !== undefined) found = value;
+      }
+      return found;
+    };
+    const { realm, render } = mounted(component, prop(pair.light));
+    expect(realm.errors).toEqual([]);
+    expect(sent(realm.batches[0])).toEqual(wire.slice(0, 4));
+    // Each step alone changes the colour: only a pair's dark half, all of it, and back.
+    for (const [index, [color, written]] of [
+      [pair, wire],
+      [{ ...pair, dark: "#000" }, [...wire.slice(0, 4), 0, 0, 0, 255]],
+      ["secondaryLabel", "secondary_label"],
+      ["accent", "accent"],
+      [pair, wire],
+      [pair.light, wire.slice(0, 4)],
+    ].entries()) {
+      render(prop(color));
+      expect(realm.batches).toHaveLength(index + 2);
+      expect(sent(realm.batches[index + 1])).toEqual(written);
+      // An equal colour in a new object.
+      render(
+        prop(typeof color === "string" ? color : { ...(color as object) }),
+      );
+      expect(realm.batches).toHaveLength(index + 2);
+    }
+    render(prop(pair));
+    const settled = realm.batches.length;
+    expect(realm.listensToEnvironment()).toBe(false);
+    realm.publish({ color_scheme: "dark" });
+    expect(realm.batches).toHaveLength(settled);
+    expect(realm.errors).toEqual([]);
+
+    for (const [color, wrong] of [
+      ["lable", `${error}: invalid value lable`],
+      [{ light: "#fff", dark: "label" }, `${error}.dark: invalid value label`],
+      [{ light: "#fff" }, `${error}.dark: invalid value undefined`],
+    ]) {
+      const refused = mounted(component, prop(color));
+      expect(String(refused.realm.errors[0]?.[1])).toContain(
+        `TypeError: ${wrong}`,
+      );
+      expect(refused.realm.batches).toEqual([]);
+    }
   },
 );
 
-// Its chevrons draw one plain colour, and only native knows what a name draws.
-test("a Picker refuses a system colour as its itemStyle colour", () => {
-  for (const enabled of [true, false]) {
-    const { realm } = mounted("Picker", {
-      enabled,
-      itemStyle: { color: "link" },
-    });
-    expect(String(realm.errors[0]?.[1])).toContain(
-      "TypeError: Picker itemStyle.color: unsupported system colour",
-    );
-    expect(realm.batches).toEqual([]);
-  }
-});
+/** Where a patch carries what a create carries at `path` under its kind. */
+function patchPath(path: readonly string[]): readonly string[] {
+  const [, field = "", ...rest] = path;
+  return ["props", field, "set", ...rest];
+}

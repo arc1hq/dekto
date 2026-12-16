@@ -158,7 +158,7 @@ test("card 40 ends the right column with a four-column, inset, windowed file tab
     style: {
       height: { points: 320 },
       padding: [0, 0, 0, 0],
-      background: [255, 255, 255, 255],
+      background: "control_background",
     },
   });
   expect(current.get(current.body).props.style?.padding).toEqual([

@@ -309,7 +309,9 @@ test("Pin toggles its checked state and selected background in one batch", () =>
       accessibility: {
         set: { state: { checked: true } },
       },
-      style: { set: { background: [229, 229, 234, 255] } },
+      style: {
+        set: { background: [229, 229, 234, 255, 48, 48, 51, 255] },
+      },
     },
   });
   expect(runtime.errors).toEqual([]);
