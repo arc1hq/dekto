@@ -1063,3 +1063,45 @@ fn multiline_bounds_accept_the_named_limit_and_reject_one_past_it() {
         "multiline bounds must satisfy 1 <= min_lines <= max_lines <= 10000"
     );
 }
+
+#[test]
+fn the_frame_is_declared_patched_and_reset_and_marks_the_input_changed() -> TestResult {
+    let mut tree = Tree::new();
+    let id = NodeId::new(FIRST_NODE_ID)?;
+    tree.apply(batch(vec![input_with(id, "text", |props| {
+        assert!(!props.frame, "off unless declared");
+        props.frame = true;
+    })]))?;
+    let framed = |tree: &Tree| match tree.get(id).map(NodeRef::kind) {
+        Some(NodeKind::Element(Kind::TextInput(input))) => input.frame,
+        _ => panic!("an input"),
+    };
+    let patch = |frame| {
+        batch(vec![Op::Patch {
+            id,
+            props: PropsPatch {
+                input: Some(Box::new(TextInputPatch {
+                    frame,
+                    ..TextInputPatch::default()
+                })),
+                ..PropsPatch::default()
+            },
+        }])
+    };
+    assert!(framed(&tree));
+    for (change, frame) in [
+        (Patch::Set(false), false),
+        (Patch::Set(true), true),
+        (Patch::Reset, false),
+    ] {
+        let changes = tree.apply(patch(change))?;
+        assert_eq!(framed(&tree), frame);
+        // The style did not change: the renderer learns of the frame from `input` alone.
+        let [node] = changes.live.as_slice() else {
+            panic!("one changed node: {changes:?}");
+        };
+        assert!(node.id == id && node.input && !node.style, "{node:?}");
+    }
+    assert!(tree.apply(patch(Patch::Set(false)))?.live.is_empty());
+    Ok(())
+}

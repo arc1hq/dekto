@@ -243,6 +243,7 @@ impl Tree {
         }
         patch_optional(&mut next.combobox, update.combobox.clone());
         patch(&mut next.secure, update.secure.clone());
+        patch(&mut next.frame, update.frame.clone());
         // Checked on what the patch leaves behind, so one patch may trade modes.
         if input_modes_conflict(&next) {
             return Err(Reason::InputMode { id });

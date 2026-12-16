@@ -163,6 +163,12 @@ interface TextInputCommonProps
    * the limit, typing is refused and deleting allowed until the text fits.
    */
   maxLength?: number;
+  /**
+   * Without a background, border or corner radius here, the field draws the Mac's
+   * text-field frame: its line and fill, 13-point text and room around it. Any one of those
+   * keys takes the whole frame off, and `borderWidth: 0` leaves a bare input. A font size,
+   * line height or padding replaces the frame's own; one padding key replaces all four sides.
+   */
   style?: StyleInput<TextStyle>;
   hoverStyle?: StyleInput<TextStyle>;
   pressedStyle?: StyleInput<TextStyle>;

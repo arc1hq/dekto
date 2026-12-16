@@ -1,7 +1,8 @@
 //! The text-field focus ring (TI-1) through the production element in GPUI's scale-2
 //! test window: an editable single-line input rings its visible field box after a click
 //! as well as after Tab, as `NSTextField`, `NSSearchField` and `NSComboBox` do, while
-//! a button, a read-only input and a multiline input keep the keyboard-only rule.
+//! a button and a read-only input keep the keyboard-only rule. A multiline input has no
+//! ring, as a text view has none, but a focus style it declares applies after a click too.
 use super::support::{TestWindow, logical, rgba8, test_window_harness};
 use super::{fixtures::*, *};
 use crate::selection_colors::SelectionColors;
@@ -413,8 +414,29 @@ fn a_window_opened_inactive_draws_no_ring_until_its_first_activation() -> TestRe
     Ok(())
 }
 
+/// The declaration of `PLAIN` in a `scene`.
+fn plain(ops: &mut [Op]) -> &mut TextInputProps {
+    let Some(Op::Create {
+        kind: Kind::TextInput(plain),
+        ..
+    }) = ops
+        .iter_mut()
+        .find(|op| matches!(op, Op::Create { id: created, .. } if *created == id(PLAIN)))
+    else {
+        unreachable!("the scene creates PLAIN as a TextInput");
+    };
+    plain
+}
+
+fn red_border() -> Overlay {
+    Overlay::new(Style {
+        border_color: Some(RED.into()),
+        ..Style::default()
+    })
+}
+
 #[test]
-fn read_only_and_multiline_inputs_take_no_ring_from_a_click() -> TestResult {
+fn a_read_only_input_takes_no_ring_from_a_click() -> TestResult {
     let mut app = TestAppContext::single();
     let mut window = Window::new(&mut app, scene(bezel(200.0, 22.0, 5.0)))?;
     window.commit(vec![patch_input(
@@ -446,26 +468,95 @@ fn read_only_and_multiline_inputs_take_no_ring_from_a_click() -> TestResult {
     )])?;
     assert_eq!(window.rings(), []);
     assert!(window.focus_events().is_empty());
+    Ok(())
+}
 
+#[test]
+fn a_multiline_input_has_no_ring_but_its_focus_style_applies_after_a_click() -> TestResult {
+    let multiline = || {
+        dekto_core::Multiline::new(dekto_core::InputEnter::Newline, 1, None).expect("test config")
+    };
     let mut app = TestAppContext::single();
     let mut ops = scene(bezel(200.0, 22.0, 5.0));
-    let Some(Op::Create {
-        kind: Kind::TextInput(plain),
-        ..
-    }) = ops
-        .iter_mut()
-        .find(|op| matches!(op, Op::Create { id: created, .. } if *created == id(PLAIN)))
-    else {
-        unreachable!("the scene creates PLAIN as a TextInput");
-    };
-    plain.multiline = Some(
-        dekto_core::Multiline::new(dekto_core::InputEnter::Newline, 1, None).expect("test config"),
-    );
+    plain(&mut ops).multiline = Some(multiline());
     let mut window = Window::new(&mut app, ops)?;
     window.click(50.0, 53.0);
     assert_eq!(window.focus_events(), ["focus:65540"]);
-    assert!(!window.focus_ring_on(PLAIN));
+    assert_eq!(window.rings(), [], "after a click");
+    // Back to the field by the keyboard, which shows focus on every control.
+    window.key("tab");
+    window.key("shift-tab");
+    assert_eq!(window.rings(), [], "after Tab");
+
+    let mut app = TestAppContext::single();
+    let mut ops = scene(bezel(200.0, 22.0, 5.0));
+    let field = plain(&mut ops);
+    field.multiline = Some(multiline());
+    field.props.focus_style = red_border();
+    let mut window = Window::new(&mut app, ops)?;
+    window.click(50.0, 53.0);
+    assert_eq!(window.bordered(RED), [bounds(10.0, 42.0, 200.0, 22.0)]);
     assert_eq!(window.rings(), []);
+    // As on a single-line field, it leaves with the window's activation and with focus,
+    // and a read-only field has it from the keyboard alone.
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(window.bordered(RED), []);
+    window.cx.update(|window, _| window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(window.bordered(RED), [bounds(10.0, 42.0, 200.0, 22.0)]);
+    window.commit(vec![patch_input(
+        PLAIN,
+        TextInputPatch {
+            editable: Patch::Set(false),
+            ..TextInputPatch::default()
+        },
+    )])?;
+    assert_eq!(window.bordered(RED), []);
+    Ok(())
+}
+
+type Configure = fn(&mut TextInputProps);
+
+/// `PLAIN` with the native frame and no style but its size: 200 × 24 at (10, 42).
+fn framed_scene(configure: impl FnOnce(&mut TextInputProps)) -> Vec<Op> {
+    let mut ops = scene(sized(200.0, 24.0));
+    let field = plain(&mut ops);
+    field.frame = true;
+    configure(field);
+    ops
+}
+
+#[test]
+fn a_framed_input_is_ringed_at_its_frame_as_any_bezel_is() -> TestResult {
+    let mut app = TestAppContext::single();
+    let mut window = Window::new(&mut app, framed_scene(|_| {}))?;
+    assert_eq!(window.rings(), []);
+    window.click(50.0, 53.0);
+    let ring = ring_around(10.0, 42.0, 200.0, 24.0, 6.375);
+    assert_eq!(window.rings(), [ring]);
+    window.cx.deactivate_window();
+    window.cx.run_until_parked();
+    assert_eq!(window.rings(), []);
+    window.cx.update(|window, _| window.activate_window());
+    window.cx.run_until_parked();
+    assert_eq!(window.rings(), [ring]);
+
+    let configure: [(&str, Configure); 3] = [
+        ("read-only", |field| field.editable = false),
+        ("disabled", |field| {
+            field.props.accessibility = Some(Box::new(disabled_state(true)));
+        }),
+        ("with a focus style", |field| {
+            field.props.focus_style = red_border();
+        }),
+    ];
+    for (name, configure) in configure {
+        let mut app = TestAppContext::single();
+        let mut window = Window::new(&mut app, framed_scene(configure))?;
+        window.click(50.0, 53.0);
+        assert_eq!(window.rings(), [], "{name}");
+    }
     Ok(())
 }
 
@@ -498,19 +589,7 @@ fn a_declared_disabled_input_takes_no_ring_until_it_is_enabled() -> TestResult {
 fn a_declared_focus_style_applies_after_a_click_instead_of_the_ring() -> TestResult {
     let mut app = TestAppContext::single();
     let mut ops = scene(bezel(200.0, 22.0, 5.0));
-    let Some(Op::Create {
-        kind: Kind::TextInput(plain),
-        ..
-    }) = ops
-        .iter_mut()
-        .find(|op| matches!(op, Op::Create { id: created, .. } if *created == id(PLAIN)))
-    else {
-        unreachable!("the scene creates PLAIN as a TextInput");
-    };
-    plain.props.focus_style = Overlay::new(Style {
-        border_color: Some(RED.into()),
-        ..Style::default()
-    });
+    plain(&mut ops).props.focus_style = red_border();
     let mut window = Window::new(&mut app, ops)?;
     assert_eq!(window.bordered(RED), []);
     window.click(50.0, 53.0);

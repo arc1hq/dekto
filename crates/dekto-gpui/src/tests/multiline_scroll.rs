@@ -6,7 +6,7 @@ use crate::application::Surface;
 use crate::tests::support::{TestWindow, test_window_harness};
 use crate::tests::{id, points};
 use dekto_core::{
-    InputEnter, Kind, Multiline, NonNegative, Op, Scroll, Style, TextInputProps,
+    InputEnter, Kind, Multiline, NonNegative, Op, Props, Scroll, Style, TextInputProps,
     editing::EditCommand,
 };
 use gpui::{EntityInputHandler, TestAppContext};
@@ -628,8 +628,7 @@ fn a_scrolled_paint_shapes_only_the_rows_in_its_window() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
@@ -678,8 +677,7 @@ fn an_idle_empty_field_wraps_and_shapes_its_placeholder_once() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "p0\np1\np2\np3\np4\np5",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),

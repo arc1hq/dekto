@@ -147,6 +147,7 @@ test.each([
   expect(runtime.batches).toHaveLength(1);
   expect(createdInput(runtime.batches[0])).toEqual({
     focusable: true,
+    frame: true,
     multiline,
   });
   expect(runtime.caught).toEqual([]);
@@ -161,7 +162,10 @@ test("a single-line input ignores multiline-only props and sends no config", () 
     maxNumberOfLines: 1.5,
     submitBehavior: "newline",
   });
-  expect(createdInput(runtime.batches[0])).toEqual({ focusable: true });
+  expect(createdInput(runtime.batches[0])).toEqual({
+    focusable: true,
+    frame: true,
+  });
   runtime.input({ numberOfLines: 4, submitBehavior: "newline" });
   expect(runtime.batches).toHaveLength(1);
   expect(runtime.caught).toEqual([]);
@@ -201,7 +205,9 @@ test("toggling multiline remounts the input in one batch, restarting from defaul
       {
         op: "create",
         id: 65540,
-        kind: { text_input: { focusable: true, default_value: "a b" } },
+        kind: {
+          text_input: { focusable: true, frame: true, default_value: "a b" },
+        },
       },
       { op: "insert", parent: 65536, child: 65540, before: 65538 },
     ],
@@ -217,6 +223,7 @@ test("toggling multiline remounts the input in one batch, restarting from defaul
         kind: {
           text_input: {
             focusable: true,
+            frame: true,
             default_value: "a b",
             multiline: { enter: "newline", min_lines: 1 },
           },
@@ -248,6 +255,7 @@ test("multiline defaultValue and placeholder store LF as the only separator", ()
   });
   expect(createdInput(runtime.batches[0])).toEqual({
     focusable: true,
+    frame: true,
     default_value: "a\nb\nc\nd\ne\n\n",
     placeholder: "one\ntwo",
     multiline: { enter: "newline", min_lines: 1 },
@@ -266,6 +274,7 @@ test("single-line text turns each line break into one space, as native typing do
   });
   expect(createdInput(runtime.batches[0])).toEqual({
     focusable: true,
+    frame: true,
     default_value: "a b c d",
     placeholder: "c d   ",
   });
@@ -333,6 +342,7 @@ test("a CRLF value sends one normalized request and never loops on acks", () => 
   runtime.controlled("a\r\nb");
   expect(createdInput(runtime.batches[0])).toEqual({
     focusable: true,
+    frame: true,
     value: "a\nb",
     change_text: true,
     multiline: { enter: "newline", min_lines: 1 },

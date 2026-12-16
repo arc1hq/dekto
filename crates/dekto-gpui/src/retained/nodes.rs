@@ -540,6 +540,14 @@ impl NodeState {
         }
     }
 
+    /// Records that layout now reads the style `node` declares, an input's frame included.
+    pub(super) fn begin_restyle(&mut self, node: dekto_core::NodeRef<'_>) {
+        self.marks.style = false;
+        if let Some(input) = self.input_mut() {
+            input.lay_out_frame(node);
+        }
+    }
+
     pub(super) fn input_mut(&mut self) -> Option<&mut InputState> {
         match &mut self.content {
             Content::Input(input) => Some(input),

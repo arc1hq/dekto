@@ -416,6 +416,14 @@ test("magnifier, text and cancel sit at NSSearchField's insets (SF-1)", () => {
   expect(runtime.errors).toEqual([]);
 });
 
+test("the input inside the bezel never asks for the native text-field frame, whatever inputStyle sets (HUE-1)", () => {
+  for (const props of [{}, { inputStyle: { fontSize: 15 } }]) {
+    const runtime = realm();
+    runtime.page(props);
+    expect(input(runtime).props.frame).toBeUndefined();
+  }
+});
+
 test("placement keys size the frame, every other key styles the bezel, hidden hides the frame", () => {
   const runtime = realm();
   runtime.page({

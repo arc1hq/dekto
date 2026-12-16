@@ -573,8 +573,7 @@ fn a_vertical_move_in_ten_thousand_paragraphs_shapes_two_rows_at_most() -> TestR
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),

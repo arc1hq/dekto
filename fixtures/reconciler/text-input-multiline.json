@@ -23,7 +23,8 @@
                 "enter": "newline",
                 "min_lines": 1,
                 "max_lines": 5
-              }
+              },
+              "frame": true
             }
           }
         },
@@ -97,7 +98,8 @@
           "kind": {
             "text_input": {
               "focusable": true,
-              "default_value": "single"
+              "default_value": "single",
+              "frame": true
             }
           }
         },

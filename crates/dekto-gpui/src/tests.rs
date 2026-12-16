@@ -368,6 +368,8 @@ mod chevron;
 
 mod field_ring;
 
+mod field_frame;
+
 mod date_field;
 
 mod date_keys;

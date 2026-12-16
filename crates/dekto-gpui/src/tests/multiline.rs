@@ -2,7 +2,7 @@
 use super::multiline::row_origin;
 use super::*;
 use crate::tests::OpenActive;
-use dekto_core::editing::EditCommand;
+use dekto_core::{Props, editing::EditCommand};
 use gpui::TestAppContext;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -37,8 +37,7 @@ fn caret_affinity_and_selection_fragments() -> TestResult {
     let text_system = WindowTextSystem::new(app.text_system().clone());
     let text = &text_system;
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
@@ -130,8 +129,7 @@ fn height_clamps_and_two_widths_reuse_the_wrap_index() -> TestResult {
     let app = TestAppContext::single();
     let text_system = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
@@ -165,8 +163,7 @@ fn typing_ten_thousand_paragraphs_rewraps_locally_and_retains_shapes() -> TestRe
     let app = TestAppContext::single();
     let text_system = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
@@ -475,8 +472,7 @@ fn placeholder_wraps_at_the_top_and_disappears_on_typing() -> TestResult {
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "one two three four five\nlast",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),
@@ -507,8 +503,7 @@ fn incremental_damage_matches_full_rebuild_after_native_ime_and_undo() -> TestRe
     let app = TestAppContext::single();
     let text = WindowTextSystem::new(app.text_system().clone());
     let look = Look::of(
-        &Props::default(),
-        Activity::IDLE,
+        &Style::default(),
         "",
         crate::selection_colors::TextInks::LIGHT,
         &crate::system_colors::SystemColors::measured(dekto_core::ColorScheme::Light),

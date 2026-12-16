@@ -103,7 +103,8 @@
                 "font_numeric_spacing": "tabular"
               },
               "focusable": true,
-              "default_value": "1,101"
+              "default_value": "1,101",
+              "frame": true
             }
           }
         },

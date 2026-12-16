@@ -203,6 +203,17 @@ describe.for(BUNDLES)("every wire prop of every kind, $mode", ({ script }) => {
 
       if (wire.sends === "nothing") {
         expect(summary(render(wire.changed)), `${name} change`).toEqual([]);
+      } else if (wire.sends === "derived") {
+        const both = [`patch ${[key, wire.from].sort().join(",")}`];
+        for (const [props, set] of [
+          [wire.changed, false],
+          [wire.declared, true],
+        ] as const) {
+          const batch = render(props);
+          expect(summary(batch), name).toEqual(both);
+          expect(patchValue(batch, key), name).toEqual({ set });
+          expect(createdBy(props) === true, `${name} create`).toBe(set);
+        }
       } else if (wire.sends !== "patch") {
         expect(summary(render(wire.changed)), `${name} change`).toEqual([
           wire.sends,

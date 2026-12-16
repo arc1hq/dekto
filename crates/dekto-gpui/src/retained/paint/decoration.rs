@@ -116,10 +116,10 @@ pub(super) fn image_radii(decoration: &Decoration) -> Corners<Pixels> {
 }
 
 /// The box whose border box the text-field focus ring surrounds this frame: `None`
-/// unless the focus target is a text field (`focus::is_text_field`) showing its focus
-/// style, and declares no focus style of its own, which is then its indicator, as for
-/// Slider and Stepper. The box is the field's own when it paints a border (any side
-/// wider than zero in a visible colour) or a fill;
+/// unless the focus target is a single-line text field (`focus::is_text_field`) showing its
+/// focus style, and declares no focus style of its own, which is then its indicator, as for
+/// Slider and Stepper. `AppKit` draws no ring around a text view. The box is the field's own
+/// when it paints a border (any side wider than zero in a visible colour) or a fill;
 /// otherwise its parent's when that paints a border, the bezel a `SearchField` or a
 /// `ComboBox` draws around a borderless input and its glyphs or chevron; otherwise its
 /// own again. Two slot reads a frame, and nothing at all without a focused field.
@@ -131,10 +131,12 @@ pub(super) fn field_ring(
     let id = focus
         .target
         .filter(|&id| focus.text_field && focus.shows_ring_on(id))?;
-    let Some(props) = tree.get(id).and_then(super::super::props) else {
-        unreachable!("a focus target is a live element");
+    let Some(dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(input))) =
+        tree.get(id).map(dekto_core::NodeRef::kind)
+    else {
+        unreachable!("a text field is a live TextInput");
     };
-    if !props.focus_style.is_empty() {
+    if input.multiline.is_some() || !input.props.focus_style.is_empty() {
         return None;
     }
     // A live focus target can lack derived state: the outline headless fixture's row

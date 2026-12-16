@@ -265,8 +265,11 @@ impl Renderer {
         let id = self.nodes.get(row).id;
         let row_state = self.nodes.get(row);
         let row_props = row_props(tree, id);
-        let effective =
-            crate::retained::overlay::effective(row_props, self.activity(id, row_props));
+        let effective = crate::retained::field_frame::effective(
+            live(tree, id),
+            row_props,
+            self.activity(id, row_props),
+        );
         let mut row_style = layout::container_style(
             &effective,
             layout::Flow::of(row_state, crate::retained::scroll_axes(row_props)),

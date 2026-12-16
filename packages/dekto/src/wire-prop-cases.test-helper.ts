@@ -81,6 +81,15 @@ type Outcome =
       >;
       readonly changed: HostProps;
     }
+  /**
+   * The emitter derives the flag from another wire key: declared it is true, and a change
+   * patches both keys at once, this one to false, and back.
+   */
+  | {
+      readonly sends: "derived";
+      readonly from: string;
+      readonly changed: HostProps;
+    }
   /** A change sends nothing, for the reason given. */
   | {
       readonly sends: "nothing";
@@ -677,6 +686,12 @@ export const CASES: {
       changed: { editable: true },
     },
     secure: flag("secure", true),
+    frame: {
+      declared: { style: { fontSize: 13 } },
+      sends: "derived",
+      from: "style",
+      changed: { style: { fontSize: 13, borderWidth: 0 } },
+    },
     max_length_utf16: {
       declared: { maxLength: 4 },
       sends: "patch",

@@ -29,6 +29,7 @@ mod context_menu;
 pub(crate) mod date_field;
 mod drag;
 mod element;
+mod field_frame;
 mod focus;
 mod focus_request;
 mod hit;
@@ -119,10 +120,11 @@ pub(crate) use table::TableCounters;
 use text::{ParagraphState, Rebuild};
 
 /// Whether a commit changed nothing about a node but its accessibility declaration.
-/// The declaration affects neither layout nor paint, and the accessibility snapshot is
+/// The declaration affects no layout, and the accessibility snapshot is
 /// invalidated by the commit while an adapter is active, so such a change
 /// needs no derived-state work, not even the paragraph re-read an inline span's
-/// changes otherwise cause, beyond the disabled interest flag (`refresh_disabled`).
+/// changes otherwise cause, beyond the disabled interest flag and the ink of a disabled
+/// input with the native frame (`refresh_disabled`).
 fn accessibility_only(change: &dekto_core::NodeChange) -> bool {
     let dekto_core::NodeChange {
         id: _,
@@ -706,7 +708,7 @@ impl Renderer {
             } else {
                 Activity::IDLE
             };
-            let restyled = change.style || applied_overlay_changed(change, activity);
+            let restyled = self.restyled(change, activity, slot, node);
             self.restyle_changed_arrows(change.slider, slot, node);
             if restyled
                 || overlays
@@ -772,6 +774,19 @@ impl Renderer {
         if let Some(popup) = previous_popup {
             self.focus.order_combobox_blur(event_boundary, popup);
         }
+    }
+
+    /// Whether a commit changed the style the node at `slot` is drawn with.
+    fn restyled(
+        &self,
+        change: &dekto_core::NodeChange,
+        activity: Activity,
+        slot: Slot,
+        node: NodeRef<'_>,
+    ) -> bool {
+        change.style
+            || applied_overlay_changed(change, activity)
+            || (change.input && self.frame_changed(slot, node))
     }
 
     /// Moves focus where the commit puts it, then records its scroll requests: the reveal
@@ -1003,8 +1018,8 @@ impl Renderer {
         }
     }
 
-    /// Re-reads the disabled interest of `node` after a commit changed its
-    /// accessibility declaration, which skips `refresh_props` unless something else
+    /// Re-reads the disabled interest of `node`, and an input's inks, after a commit changed
+    /// its accessibility declaration, which skips `refresh_props` unless something else
     /// changed too. One slot lookup per such change. Inline text has no derived state
     /// and is never recorded in the hit index, so it has nothing to refresh.
     fn refresh_disabled(&mut self, node: NodeRef<'_>) {
@@ -1016,6 +1031,10 @@ impl Renderer {
         };
         let state = self.nodes.get_mut(slot);
         state.interest = state.interest.with_disabled_from(props);
+        // A framed input greys its text.
+        if matches!(state.content, Content::Input(_)) {
+            self.refresh_input(slot, node);
+        }
     }
 
     /// Copies paint style and clipping of the effective style, press interest,
@@ -1138,7 +1157,7 @@ impl Renderer {
         let Some(props) = props(node) else {
             unreachable!("only views and paragraphs have paint style");
         };
-        let style = overlay::effective(props, self.activity(node.id(), props));
+        let style = field_frame::effective(node, props, self.activity(node.id(), props));
         let (previous, next) = self.decorate(slot, node.id(), &style);
         let state = self.nodes.get_mut(slot);
         if let NodeKind::Element(Kind::Image(props)) = node.kind() {
@@ -1627,8 +1646,8 @@ impl Renderer {
             let node = live(tree, id);
             let activity = props(node).map_or(Activity::IDLE, |props| self.activity(id, props));
             let state = self.nodes.get_mut(slot);
-            state.marks.style = false;
-            let effective = props(node).map(|props| overlay::effective(props, activity));
+            state.begin_restyle(node);
+            let effective = props(node).map(|props| field_frame::effective(node, props, activity));
             let timing = effective
                 .as_ref()
                 .and_then(|style| animation::Timing::of(style));

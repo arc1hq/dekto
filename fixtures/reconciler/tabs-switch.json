@@ -413,7 +413,8 @@
               "accessibility": {
                 "label": "Draft"
               },
-              "default_value": "retained"
+              "default_value": "retained",
+              "frame": true
             }
           }
         },

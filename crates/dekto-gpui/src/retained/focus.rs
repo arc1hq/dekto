@@ -30,16 +30,16 @@ fn is_editing_control(node: NodeRef<'_>) -> bool {
     super::nodes::native_leaf(node).is_some()
 }
 
-/// Whether `node` is an editable single-line `TextInput` that does not declare itself
-/// disabled. `AppKit` rings such a field while it is first responder of the key window,
-/// after a click as well as after Tab; a read-only or disabled field never becomes
-/// first responder, and a text view has no ring.
+/// Whether `node` is an editable `TextInput`, single-line or multiline, that does not
+/// declare itself disabled. Such a field shows its focus style after a click as well as
+/// after Tab, as an `AppKit` field is ringed while it is first responder of the key window;
+/// a read-only or disabled field never becomes first responder. A multiline one, like a
+/// text view, has no ring of its own (`paint::decoration::field_ring`).
 pub(super) fn is_text_field(node: NodeRef<'_>) -> bool {
     matches!(
         node.kind(),
         dekto_core::NodeKind::Element(dekto_core::Kind::TextInput(input))
             if input.editable
-                && input.multiline.is_none()
                 && !super::nodes::declares_disabled(&input.props)
     )
 }

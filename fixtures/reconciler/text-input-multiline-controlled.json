@@ -22,7 +22,8 @@
                 "enter": "newline",
                 "min_lines": 1
               },
-              "change_text": true
+              "change_text": true,
+              "frame": true
             }
           }
         },

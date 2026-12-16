@@ -109,7 +109,8 @@
                 "font_style": "italic"
               },
               "focusable": true,
-              "default_value": "x"
+              "default_value": "x",
+              "frame": true
             }
           }
         },

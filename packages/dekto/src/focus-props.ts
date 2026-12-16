@@ -28,8 +28,8 @@ export interface FocusProps<
   onKeyUp?: (event: KeyUpEvent) => void;
   /**
    * Applied while focus-visible, before hover and pressed overlays. An editable
-   * single-line TextInput also shows it after a click while it holds focus in an
-   * active window, as AppKit rings a text field.
+   * TextInput also shows it after a click while it holds focus in an active window, as
+   * AppKit rings a text field.
    */
   focusStyle?: StyleInput<Style>;
 }

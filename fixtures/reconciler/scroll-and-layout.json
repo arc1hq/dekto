@@ -89,7 +89,8 @@
           "kind": {
             "text_input": {
               "focusable": true,
-              "layout_change": true
+              "layout_change": true,
+              "frame": true
             }
           }
         },

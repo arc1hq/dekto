@@ -228,6 +228,8 @@ pub struct TextInputPatch {
     /// Whether the text is hidden (v69); reset restores false. Application rejects a
     /// patch that leaves it on beside `multiline` or `combobox`.
     pub secure: Patch<bool>,
+    /// Whether native draws the Mac's text-field frame (HUE-1); reset restores false.
+    pub frame: Patch<bool>,
     /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`, on later insertions;
     /// live text already over a lowered limit is kept.
     pub max_length_utf16: Patch<usize>,
@@ -335,6 +337,9 @@ pub struct TextInputProps {
     /// Whether the text is hidden (v69, PWD-1); excludes `multiline` and `combobox`.
     /// Word commands then act on one grapheme ([`crate::Tree::edit_input`]).
     pub secure: bool,
+    /// Whether native draws the Mac's text-field frame and fills the metrics `style` leaves
+    /// unset (HUE-1). JS sets it where `style` has no box of its own.
+    pub frame: bool,
     /// Optional inclusive UTF-16 limit, at most `MAX_TEXT_BYTES`, on later insertions;
     /// live text already over a lowered limit is kept.
     pub max_length_utf16: Option<usize>,
@@ -362,6 +367,7 @@ impl Default for TextInputProps {
             placeholder: String::new(),
             editable: true,
             secure: false,
+            frame: false,
             max_length_utf16: None,
             value: None,
             change_text: false,

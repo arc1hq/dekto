@@ -63,7 +63,12 @@ scenario("text-input-controlled", (runtime) => {
     op: "create",
     id: CONTROLLED,
     kind: {
-      text_input: { focusable: true, value: "hey", change_text: true },
+      text_input: {
+        focusable: true,
+        frame: true,
+        value: "hey",
+        change_text: true,
+      },
     },
   });
   expect(runtime.warnings).toHaveLength(1);

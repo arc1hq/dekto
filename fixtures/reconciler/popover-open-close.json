@@ -137,7 +137,8 @@
               "focusable": true,
               "accessibility": {
                 "label": "Name"
-              }
+              },
+              "frame": true
             }
           }
         },

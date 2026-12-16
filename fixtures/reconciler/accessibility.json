@@ -125,7 +125,8 @@
                 "state": {
                   "disabled": true
                 }
-              }
+              },
+              "frame": true
             }
           }
         },

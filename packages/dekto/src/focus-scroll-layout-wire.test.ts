@@ -34,6 +34,7 @@ test.each([
   ["view", "layout_change", {}],
   ["text", "layout_change", {}],
   ["text_input", "layout_change", {}],
+  ["text_input", "frame", {}],
   ["image", "layout_change", image],
 ])("an undefined %s %s is malformed, not absent", (tag, prop, required) => {
   expect(created(tag, { ...required, [prop]: true })).toBe(true);

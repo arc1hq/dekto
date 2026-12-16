@@ -19,16 +19,10 @@
 //! A multiline input scrolls vertically through its node's ordinary scroll state, so
 //! wheel routing and indicators are the containers' own; its extent comes from the
 //! text model, and only rows inside the scrolled viewport are shaped and painted.
-use super::{Counters, Renderer, layout, text::Metrics};
-use crate::{
-    fonts::SessionFonts,
-    overlay::{self, Activity},
-    selection_colors::TextInks,
-    style,
-    system_colors::SystemColors,
-};
+use super::{Counters, Renderer, field_frame, layout, text::Metrics};
+use crate::{fonts::SessionFonts, selection_colors::TextInks, style, system_colors::SystemColors};
 use dekto_core::{
-    NodeId, Props, Tree,
+    NodeId, Style, Tree,
     editing::{self, ByteOffset, EditState, Utf16Offset},
 };
 use gpui::{
@@ -81,27 +75,25 @@ struct Look {
 }
 
 impl Look {
-    /// The input's look in its effective style. A style with no colour takes the
+    /// The input's look in its effective `style`. A style with no colour takes the
     /// window's label ink for the value and its placeholder ink for the placeholder, as
     /// an editable `NSTextField` draws them; an explicit colour always wins, with its
     /// placeholder at [`PLACEHOLDER_ALPHA`], and a pair or a name draws as `system` has it. A
     /// declared family's face comes from `fonts`.
     fn of(
-        props: &Props,
-        activity: Activity,
+        style: &Style,
         placeholder: &str,
         ink: TextInks,
         system: &SystemColors,
         fonts: &SessionFonts,
     ) -> Self {
-        let style = overlay::effective(props, activity);
         let explicit = style.color.map(|color| style::resolve(color, system));
         Self {
-            metrics: Metrics::of(&style),
+            metrics: Metrics::of(style),
             color: explicit.unwrap_or(ink.label),
             placeholder_color: explicit
                 .map_or(ink.placeholder, |color| color.opacity(PLACEHOLDER_ALPHA)),
-            font: style::font_of(fonts, &style),
+            font: style::font_of(fonts, style),
             placeholder: SharedString::from(placeholder.to_owned()),
         }
     }
@@ -234,6 +226,8 @@ pub(super) struct InputState {
     look: Look,
     /// Declared `secure`: the line is bullets, and only ever made from them.
     secure: bool,
+    /// Declared `frame`, as layout last read it.
+    frame: bool,
     shaped: Option<Shaped>,
     generations: u64,
     shape_dirty: bool,
@@ -253,14 +247,14 @@ impl InputState {
         Self {
             multiline: None,
             look: Look::of(
-                &Props::default(),
-                Activity::IDLE,
+                &Style::default(),
                 "",
                 TextInks::LIGHT,
                 &SystemColors::measured(dekto_core::ColorScheme::Light),
                 &SessionFonts::default(),
             ),
             secure: false,
+            frame: false,
             shaped: None,
             generations: 0,
             shape_dirty: true,
@@ -275,19 +269,18 @@ impl InputState {
         }
     }
 
-    /// Re-reads the effective text style, its colour out of `system`, the placeholder, the
+    /// Re-reads the effective text `style`, its colour out of `system`, the placeholder, the
     /// default `ink` and the session's `fonts`. Invalidates the shaping when they changed;
     /// returns whether the line height changed, which changes the measure.
     pub(super) fn refresh(
         &mut self,
-        props: &Props,
-        activity: Activity,
+        style: &Style,
         placeholder: &str,
         ink: TextInks,
         system: &SystemColors,
         fonts: &SessionFonts,
     ) -> bool {
-        let look = Look::of(props, activity, placeholder, ink, system, fonts);
+        let look = Look::of(style, placeholder, ink, system, fonts);
         if look == self.look {
             return false;
         }
@@ -315,6 +308,11 @@ impl InputState {
             self.shaped = None;
             self.placement = None;
         }
+    }
+
+    /// Records the declared `frame` that layout now reads.
+    pub(super) fn lay_out_frame(&mut self, node: dekto_core::NodeRef<'_>) {
+        self.frame = field_frame::framed(node);
     }
 
     /// Invalidates shaping for a scale change, retaining the last geometry for IME queries.
@@ -991,7 +989,8 @@ impl Renderer {
             unreachable!("input state belongs to a TextInput");
         };
         let activity = self.activity(node.id(), &input.props);
-        let ink = self.selection_look.colors.ink;
+        let style = field_frame::effective(node, &input.props, activity);
+        let ink = field_frame::inks(node, &input.props, self.selection_look.colors.ink);
         let state = self.nodes.get_mut(slot);
         let layout = state.layout;
         let Some(input_state) = state.input_mut() else {
@@ -1007,8 +1006,7 @@ impl Renderer {
         }
         input_state.set_secure(input.secure);
         if input_state.refresh(
-            &input.props,
-            activity,
+            &style,
             &input.placeholder,
             ink,
             &self.system_colors,
@@ -1017,6 +1015,15 @@ impl Renderer {
         {
             self.counters.layout_writes += 1;
         }
+    }
+
+    /// Whether layout has yet to read the declared frame of the input at `slot`, whose
+    /// padding and border it changes: a commit may change it without the style.
+    pub(super) fn frame_changed(&self, slot: super::Slot, node: dekto_core::NodeRef<'_>) -> bool {
+        self.nodes
+            .get(slot)
+            .input_ref()
+            .is_some_and(|state| state.frame != field_frame::framed(node))
     }
 
     /// The focus target when it is a live, shown `TextInput`: the only node the shared

@@ -14,7 +14,8 @@
               "placeholder": "Type here",
               "max_length_utf16": 30,
               "change_text": true,
-              "submit": true
+              "submit": true,
+              "frame": true
             }
           }
         },

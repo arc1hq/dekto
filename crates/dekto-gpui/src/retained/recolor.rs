@@ -7,9 +7,10 @@
 //! as every commit would pay for it; the pass visits all live nodes instead, and only a
 //! change of the window's colours runs it.
 use super::{
-    Content, NodeId, NodeRef, Renderer, Slot, Style, Tree, live, nodes::Decoration, props,
+    Content, NodeId, NodeRef, Renderer, Slot, Style, Tree, field_frame, live, nodes::Decoration,
+    props,
 };
-use crate::{overlay, selection_colors::WindowColors};
+use crate::selection_colors::WindowColors;
 use dekto_core::{ActivityIndicatorProps, ColorValue};
 
 impl Renderer {
@@ -69,7 +70,7 @@ impl Renderer {
             return;
         };
         let id = node.id();
-        let style = overlay::effective(props, self.activity(id, props));
+        let style = field_frame::effective(node, props, self.activity(id, props));
         let (previous, next) = self.decorate(slot, id, &style);
         self.animation.snap_colors(id, &previous, &next);
         // A date leaf copies its colour at style conversion, which belongs to layout.

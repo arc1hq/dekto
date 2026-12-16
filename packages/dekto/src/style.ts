@@ -974,6 +974,16 @@ export type StyleProp =
   | "dropStyle"
   | "selectedStyle"
   | "inactiveStyle";
+/**
+ * Whether a TextInput in `style`, a `normalizeStyle` result, draws the Mac's text-field
+ * frame (HUE-1): it has no box of its own. One of these fields takes the whole frame off at
+ * any value, so `borderWidth: 0` leaves a bare input.
+ */
+export function framed(style: Style): boolean {
+  return !(
+    ["background", "border_color", "border_width", "border_radius"] as const
+  ).some((field) => style[field] !== undefined);
+}
 /** Inline objects take one own-key pass; registered objects reuse per-kind results. */
 export function normalizeStyle(
   input: StyleInput<ViewStyle | TextStyle>,

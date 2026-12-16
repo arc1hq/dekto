@@ -184,8 +184,8 @@ fn stacked_layers_opened_at_once_focus_the_upper_request(app: &mut TestAppContex
     assert_eq!(window.focus_and_closes(), ["blur:65600", "focus:65651"]);
 }
 
-/// The keyboard look in a layer: the opener's, as the layer's own choice would have, and
-/// a text area a sheet opens on always shows it, whoever chose it.
+/// The keyboard look in a layer: the opener's, as the layer's own choice would have. A
+/// text area shows it however it got the focus, as a text field does.
 #[gpui::test]
 fn a_requested_focus_in_a_layer_looks_as_the_layer_s_own_choice_would(app: &mut TestAppContext) {
     let ring =
@@ -208,7 +208,7 @@ fn a_requested_focus_in_a_layer_looks_as_the_layer_s_own_choice_would(app: &mut 
         (modal(true), true, view(WANTED, control()), true),
         (sheet(true), false, view(WANTED, control()), false),
         (sheet(true), true, view(WANTED, control()), true),
-        (modal(true), false, text_area(), false),
+        (modal(true), false, text_area(), true),
         (sheet(true), false, text_area(), true),
     ] {
         let case = format!("{keyboard} {wanted:?}");

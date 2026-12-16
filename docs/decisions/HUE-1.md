@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 to hue-6 are in; the rest of this
+The stream is nine units, hue-1 to hue-9. hue-1 to hue-7 are in; the rest of this
 record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -89,7 +89,15 @@ record is what was settled before they were built. A unit that learns otherwise 
   frame. One of those keys takes the whole frame off, and `borderWidth: 0` is the plain way.
 - JS decides it and sends `frame: true`, so that a raw wire input and an old batch keep their
   meaning.
-- A multiline field has the frame and no default ring, as AppKit rings no text view.
+- The frame is not one look but a filling of the style fields the app left unset, so each metric
+  and each overlay of the app's own wins by itself. An app's font size keeps the line height that
+  follows it, not the frame's 16 points.
+- The bezel is the date field's, whose colours are measured per appearance, so it does not follow
+  Increase Contrast.
+- A multiline field has the frame and no default ring, as AppKit rings no text view. Its
+  `focusStyle` applies after a click too, as a single-line field's does.
+- `accessibilityState.disabled` greys the text of a framed field only. A field with a box of the
+  app's own is the app's to grey.
 
 **For all.** The wire stays 69 and the host interface 10, which no release carried before
 these fields. `minimalApp` may rise to 64,170 bytes in three steps, each unit only as far as it

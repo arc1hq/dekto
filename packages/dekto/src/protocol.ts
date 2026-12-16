@@ -457,6 +457,11 @@ export interface TextInputNodeProps extends LeafNodeProps {
   editable?: boolean;
   /** Hides the text (v69); never beside `multiline` or `combobox`. Absent is `false`. */
   secure?: boolean;
+  /**
+   * Draws the Mac's text-field frame and takes its metrics for the ones `style` leaves unset
+   * (v69, HUE-1). Absent is `false`.
+   */
+  frame?: boolean;
   max_length_utf16?: number;
   value?: string;
   change_text?: boolean;
@@ -489,6 +494,8 @@ export interface PropsPatch {
   placeholder?: Patch<string>;
   editable?: Patch<boolean>;
   secure?: Patch<boolean>;
+  /** Anything but "keep" on a target that is no TextInput is an apply `kind` error (v69). */
+  frame?: Patch<boolean>;
   max_length_utf16?: Patch<number>;
   value?: Patch<string | number>;
   change_text?: Patch<boolean>;

@@ -140,6 +140,7 @@ scenario("text-input", (runtime) => {
         placeholder: "Type here",
         max_length_utf16: 30,
         focusable: true,
+        frame: true,
         change_text: true,
         submit: true,
       },
@@ -1615,7 +1616,7 @@ test("literal combobox links emit create, set, reset and no equal patch", () => 
   expect(runtime.batches[0]?.ops).toContainEqual(
     expect.objectContaining({
       op: "create",
-      kind: { text_input: { combobox: {}, focusable: true } },
+      kind: { text_input: { combobox: {}, focusable: true, frame: true } },
     }),
   );
   runtime.api.input({ combobox: {} });

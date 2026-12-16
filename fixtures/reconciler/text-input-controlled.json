@@ -18,7 +18,8 @@
             "text_input": {
               "focusable": true,
               "value": "hey",
-              "change_text": true
+              "change_text": true,
+              "frame": true
             }
           }
         },

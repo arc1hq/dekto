@@ -8,8 +8,38 @@ commands live in `dekto_core::editing`. Shaping, look and paint are `retained::i
 grapheme carets, candidate bounds, retained shaping, and multiline scrolling (the caret
 row kept flush with the content box bottom), keys and their benchmarks are in
 [workarounds](../workarounds.md) §1, §3, §6, §11, §15 and §16. This file holds the
-field's look: inks, selection emphasis, the bullets of a secure input, single-line
+field's look: its frame, inks, selection emphasis, the bullets of a secure input, single-line
 horizontal scroll, focus ring and caret.
+
+## The frame
+
+An input that declares `frame` draws the Mac's text-field frame (HUE-1). JS sends it when the
+app's style sets no background, border or corner radius ([protocol](../../protocol.md#textinput)).
+`retained::field_frame` fills the style fields the effective style leaves unset, and layout,
+decoration and `Look` all read the filled style. So paint, hit testing, scrolling and the
+focus ring have no case for it.
+
+| Field                      | Value                                 | From                                                       |
+| -------------------------- | ------------------------------------- | ---------------------------------------------------------- |
+| `background`               | Light 255, Dark 30                    | The date field's bezel, `StepperColors::bezel`             |
+| `border_color`             | Light 243, Dark 40                    | The date field's bezel line, `StepperColors::bezel_border` |
+| `border_width`             | 1                                     | The same                                                   |
+| `border_radius`            | 6.375                                 | The bezel corner under [Focus ring](#focus-ring)           |
+| `padding`                  | 3 above and below, 5 at the sides     | With the line, text 4 pt from the top and 6 from the side  |
+| `font_size`, `line_height` | 13 and 16, when no `font_size` is set | 24 pt in all for one line                                  |
+
+- The two colours are pairs, resolved like any pair an app declares, so a change of
+  appearance repaints the frame with no batch and no layout. They do not follow Increase Contrast.
+- The fill comes after the overlays, so a `focus_style` that sets only `border_color` keeps the
+  rest of the frame.
+- An app's `font_size` without a `line_height` keeps the usual 1.2 times that size.
+- `field_frame::inks` gives a framed input that declares `accessibilityState.disabled` the label
+  ink at 63/255 for its value and its placeholder: a disabled `NSTextField` keeps its frame and
+  greys its text. Only the value was measured. A commit that changes nothing but the
+  accessibility declaration re-reads the inks (`refresh_disabled`). An input with no `frame`
+  keeps its ink, since its box is the app's too.
+- A `frame` patch with no style change lays the input out again (`Renderer::frame_changed`).
+- A multiline input is framed the same way and grows with its lines.
 
 ## Value and placeholder inks
 
@@ -178,8 +208,8 @@ AppKit rings an editable `NSTextField`, `NSSearchField` or `NSComboBox` while it
 responder of the key window, after a click as well as after Tab, and an inactive window
 hides it. Dekto matches that.
 
-- `focus::is_text_field` is an editable single-line TextInput whose accessibility state
-  does not declare it disabled. `Focus::text_field` caches the answer for the focus
+- `focus::is_text_field` is an editable TextInput, single-line or multiline, whose
+  accessibility state does not declare it disabled. `Focus::text_field` caches the answer for the focus
   target. `move_focus` sets it and `refresh_text_field` re-reads it after every commit
   (one tree read), so an `editable` or accessibility patch takes effect in that commit.
 - `Focus::shows_ring_on` is true for the focus target of an active window while focus is
@@ -190,13 +220,14 @@ hides it. Dekto matches that.
 - `Focus::visible`, the keyboard modality, is unchanged: a click never sets it. A modal or
   menu opened after a click in a field still focuses its first control without
   focus-visible.
-- So a declared `focus_style` on an editable single-line TextInput applies after pointer
-  focus too, as Chromium's `:focus-visible` does for text inputs.
-- Read-only inputs, multiline inputs (a text view has no ring) and inputs that declare
-  `accessibilityState.disabled` keep the keyboard-only rule, as do buttons, sliders,
-  steppers and lists. The date field keeps its own ([date picker](date-picker.md)).
+- So a declared `focus_style` on an editable TextInput applies after pointer focus too, as
+  Chromium's `:focus-visible` does for text inputs.
+- A multiline input has no ring (a text view has none), so without a `focus_style` nothing but
+  its caret shows the focus.
+- Read-only inputs and inputs that declare `accessibilityState.disabled` keep the
+  keyboard-only rule, as do buttons, sliders, steppers and lists. The date field keeps its own ([date picker](date-picker.md)).
 
-While a focused text field shows its focus style and declares no `focus_style` of its own,
+While a focused single-line text field shows its focus style and declares no `focus_style` of its own,
 paint rings one box. A declared overlay is the field's indicator instead, as for Slider
 and Stepper.
 

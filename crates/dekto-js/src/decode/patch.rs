@@ -393,6 +393,7 @@ impl Decoder<'_> {
         const INPUT_KEYS: Presence = props_patch::placeholder
             .union(props_patch::editable)
             .union(props_patch::secure)
+            .union(props_patch::frame)
             .union(props_patch::max_length_utf16)
             .union(props_patch::change_text)
             .union(props_patch::submit)
@@ -419,6 +420,9 @@ impl Decoder<'_> {
                 .patch_field(object, props_patch::field::secure, |_, value| {
                     boolean(value)
                 })?
+                .unwrap_or_default(),
+            frame: self
+                .patch_field(object, props_patch::field::frame, |_, value| boolean(value))?
                 .unwrap_or_default(),
             max_length_utf16: self
                 .patch_field(object, props_patch::field::max_length_utf16, |_, value| {

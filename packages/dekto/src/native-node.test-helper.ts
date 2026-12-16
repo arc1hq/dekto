@@ -50,6 +50,7 @@ const DEFAULTS: Declaration = {
   chevron: { direction: "down" },
   ellipsize_mode: "tail",
   error: false,
+  frame: false,
   hidden: false,
   layout_change: false,
   layer: {

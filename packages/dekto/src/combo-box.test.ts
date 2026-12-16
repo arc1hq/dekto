@@ -256,6 +256,16 @@ test("without a button the input links nothing until the list exists", () => {
   expect(() => buttonOf(runtime)).toThrow("Missing node");
 });
 
+test("the input inside the bezel never asks for the native text-field frame, whatever inputStyle sets (HUE-1)", () => {
+  for (const props of [{}, { inputStyle: { fontSize: 15 } }]) {
+    const runtime = realm();
+    runtime.page("plain", props);
+    const input = inputOf(runtime);
+    if (!("text_input" in input.kind)) throw new Error("not an input");
+    expect(input.kind.text_input.frame).toBeUndefined();
+  }
+});
+
 test("plain Down opens one passive popup batch whose list the input links", () => {
   const { runtime, input } = mounted();
   for (const modifiers of [{ shift: true }, { alt: true }, { platform: true }])

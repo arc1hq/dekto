@@ -100,7 +100,7 @@ pub(super) fn flip(window: &mut TestWindow, scheme: ColorScheme) {
 }
 
 /// The border colour of the quad painted over `node`.
-fn ring(window: &mut TestWindow, node: u64) -> Option<Hsla> {
+pub(super) fn ring(window: &mut TestWindow, node: u64) -> Option<Hsla> {
     let bounds = window.painted(node)?;
     window.cx.update(|window, _| {
         let scaled = bounds.scale(window.scale_factor());

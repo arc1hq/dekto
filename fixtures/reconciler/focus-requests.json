@@ -25,7 +25,8 @@
               "accessibility": {
                 "label": "a"
               },
-              "placeholder": "a"
+              "placeholder": "a",
+              "frame": true
             }
           }
         },
@@ -42,7 +43,8 @@
               "focusable": true,
               "accessibility": {
                 "label": "b"
-              }
+              },
+              "frame": true
             }
           }
         },
@@ -170,7 +172,8 @@
               "focusable": true,
               "accessibility": {
                 "label": "before"
-              }
+              },
+              "frame": true
             }
           }
         },
@@ -187,7 +190,8 @@
               "focusable": true,
               "accessibility": {
                 "label": "auto"
-              }
+              },
+              "frame": true
             }
           }
         },

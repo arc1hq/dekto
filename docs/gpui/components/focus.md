@@ -176,9 +176,9 @@ the ancestor path, which `eligible` does not see because Tab never descends into
   layer saved its return target before that, so closing it restores focus as ever. A
   request in the closing commit replaces the returned focus.
 - **Focus-visible.** The new target keeps the look of the focus it replaces. With nothing
-  focused, it shows only if the last input was a key. A text field shows its ring anyway,
-  and a text area that a sheet opens on shows it as the sheet's own choice would. Asking
-  for the element that focus was going to anyway changes nothing about its look.
+  focused, it shows only if the last input was a key. A text field shows its ring, and a
+  text area its `focusStyle`, anyway. Asking for the element that focus was going to anyway
+  changes nothing about its look.
 - **Reveal.** The target scrolls into view in every scroll ancestor, also when it had
   focus already. An ancestor View that the same commit asks to scroll stays where that
   request puts it ([scroll-view.md](scroll-view.md#requests-and-reveals)).

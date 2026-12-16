@@ -102,6 +102,7 @@ test.each([
     session.show({ defaultValue: "hunter2", secureTextEntry: value });
     expect(field(session.batches).declared).toEqual({
       focusable: true,
+      frame: true,
       default_value: "hunter2",
       ...(secure === undefined ? {} : { secure }),
     });
@@ -191,6 +192,7 @@ test("a multiline field may say secureTextEntry false", () => {
   session.show({ multiline: true, secureTextEntry: false });
   expect(field(session.batches).declared).toEqual({
     focusable: true,
+    frame: true,
     multiline: { enter: "newline", min_lines: 1 },
   });
   expect(session.caught).toEqual([]);

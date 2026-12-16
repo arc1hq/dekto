@@ -79,7 +79,7 @@ import {
   unlink,
   validateImageProps,
 } from "./shadow-tree.js";
-import { normalizeStyle } from "./style.js";
+import { framed, normalizeStyle } from "./style.js";
 import { stylesEqual } from "./style-equality.js";
 import { boundedText, fieldText } from "./wire-text.js";
 
@@ -652,6 +652,7 @@ export function createEmitter(
           if (current.props.secure) props.secure = true;
           if (current.props.maxLength !== undefined)
             props.max_length_utf16 = current.props.maxLength;
+          if (framed(current.style)) props.frame = true;
           if (current.props.onChangeText) props.change_text = true;
           if (current.props.onSubmit) props.submit = true;
         }
@@ -1169,6 +1170,8 @@ export function createEmitter(
           props.editable === undefined ? "reset" : { set: props.editable };
       if (Boolean(props.secure) !== Boolean(instance.props.secure))
         inputPatch.secure = { set: Boolean(props.secure) };
+      if (framed(style) !== framed(instance.style))
+        inputPatch.frame = { set: !framed(instance.style) };
       if (props.maxLength !== instance.props.maxLength)
         inputPatch.max_length_utf16 =
           props.maxLength === undefined ? "reset" : { set: props.maxLength };

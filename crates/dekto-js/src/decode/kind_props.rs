@@ -565,6 +565,7 @@ impl Decoder<'_> {
                 placeholder,
                 editable,
                 secure,
+                frame,
                 max_length_utf16,
                 value,
                 change_text,
@@ -597,6 +598,9 @@ impl Decoder<'_> {
         }
         if let Some(secure) = object.optional(input::field::secure, boolean)? {
             result.secure = secure;
+        }
+        if let Some(frame) = object.optional(input::field::frame, boolean)? {
+            result.frame = frame;
         }
         if let Some(length) = object.optional(input::field::max_length_utf16, |value| {
             usize::try_from(integer(value)?).map_err(|_| fail(Reason::Integer))

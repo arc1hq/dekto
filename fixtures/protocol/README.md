@@ -112,6 +112,11 @@ beside `multiline` or `combobox` at creation and by patch; `kind` on a View; and
 patch that trades `combobox` for `secure` and back. What word commands do in a secure
 input is covered by `crates/dekto-core/tests/integration/secure_input.rs`.
 
+`text-input-frame.json` covers the v69 `frame` field: decode errors for every value that
+is no boolean, for other spellings of the name and for other kinds; creation beside
+`multiline`, `secure` and a style with a box of its own, which core accepts; every patch
+form on one live input; and `kind`, with rollback of an earlier op, on a View.
+
 `accessibility.json` covers the v12 `accessibility` prop on View, Text, inline spans,
 TextInput and Image: every role and state field, canonical storage (empty strings,
 false flags and empty objects equal absence), whole-object keep/reset/set patches,

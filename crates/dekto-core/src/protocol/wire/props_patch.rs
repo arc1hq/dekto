@@ -56,6 +56,8 @@ pub(in crate::protocol) struct Wire {
     #[serde(default)]
     secure: Patch<bool>,
     #[serde(default)]
+    frame: Patch<bool>,
+    #[serde(default)]
     max_length_utf16: Patch<usize>,
     #[serde(default)]
     value: Patch<DefaultValue>,
@@ -192,6 +194,7 @@ impl From<super::MapOnly<Wire>> for PropsPatch {
             placeholder: wire.placeholder,
             editable: wire.editable,
             secure: wire.secure,
+            frame: wire.frame,
             max_length_utf16: wire.max_length_utf16,
             value,
             change_text: wire.change_text,
@@ -284,6 +287,7 @@ impl From<PropsPatch> for Wire {
             placeholder: input.placeholder,
             editable: input.editable,
             secure: input.secure,
+            frame: input.frame,
             max_length_utf16: input.max_length_utf16,
             value: join_value(slider.value, input.value),
             change_text: input.change_text,

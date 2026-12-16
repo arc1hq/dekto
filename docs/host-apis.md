@@ -299,6 +299,34 @@ is never pressed. These keep Return for themselves while they have the focus:
 - A View's own `onKeyDown` hears the key but cannot keep it from the button. Give that View an
   `onPress` instead.
 
+### Text fields
+
+A `TextInput` with no box of its own draws the Mac's text-field frame: the line and fill that
+follow the appearance, 13-point text, and 24 points of height for one line.
+
+```tsx
+<TextInput placeholder="Name" value={name} onChangeText={setName} />
+<TextInput multiline numberOfLines={3} value={note} onChangeText={setNote} />
+<TextInput style={{ borderWidth: 0 }} value={query} onChangeText={setQuery} />
+```
+
+| The field's own `style` has                                         | What is drawn                                                              |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| No background, border width, border colour or corner radius         | The frame                                                                  |
+| Any one of them, on any side or corner, also `0` or `"transparent"` | What the app wrote and none of the frame. `borderWidth: 0` is a bare field |
+| `fontSize`, `lineHeight`, `padding`, a size                         | The frame, with that metric. One padding key replaces all four sides       |
+
+- A single-line field gets the focus ring while it has the focus in the front window, and a
+  `focusStyle` replaces the ring. A multiline one has no ring, as a text view has none, so give it
+  a `focusStyle` when it should show the focus. It applies after a click and after Tab.
+- The hover, pressed, focus and inactive styles change the frame's parts one by one and never take
+  it off.
+- `accessibilityState={{ disabled: true }}` greys the text, unless the field has a `color`.
+  `editable={false}` looks like an editable field and takes no ring.
+- `SearchField` and `ComboBox` draw a frame of their own around their input.
+
+The numbers are in [text-input.md](gpui/components/text-input.md#the-frame).
+
 ## Windows
 
 `<Window>` opens a native window beside the main window while it is mounted and renders
