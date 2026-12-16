@@ -354,7 +354,10 @@ impl RowIndex {
         let capacity = rows.len().max(1).next_power_of_two();
         let mut nodes = vec![TreeNode::default(); capacity * 2];
         let mut positions = NodeMap::with_capacity_and_hasher(rows.len(), NodeIdState::default());
+        // Noted on the way: a walk of its own would cost a rebuild a thirtieth of its time.
+        let mut any_empty = false;
         for (position, row) in rows.iter().enumerate() {
+            any_empty |= row.is_empty();
             let previous = positions.insert(row.id, RowPosition(position));
             debug_assert!(previous.is_none(), "core child identities are unique");
             nodes[capacity + position] = TreeNode {
@@ -366,22 +369,18 @@ impl RowIndex {
             nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
         }
         let mode = ExtentMode::Fixed(rows.first().map_or(0.0, |row| row.extent));
-        let owed: BTreeSet<_> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| row.is_empty())
-            .map(|(position, _)| RowPosition(position))
-            .collect();
+        let empty = any_empty.then(|| {
+            let rows = rows.iter().enumerate().filter(|(_, row)| row.is_empty());
+            Box::new(EmptyRows {
+                settled: BTreeSet::new(),
+                owed: rows.map(|(position, _)| RowPosition(position)).collect(),
+            })
+        });
         Self {
             mode,
             diagnostics: None,
             window: None,
-            empty: (!owed.is_empty()).then(|| {
-                Box::new(EmptyRows {
-                    settled: BTreeSet::new(),
-                    owed,
-                })
-            }),
+            empty,
             sticky: None,
             revision: 0,
             intrinsic_layouts: 0,
