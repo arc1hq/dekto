@@ -1707,6 +1707,19 @@ of these globals as a configurable, non-enumerable accessor;
   the standard: a `Proxy` is read through its traps instead of refused, and a view that ends
   where its resizable buffer ends follows the copy's length. Many small objects take about 15
   times as long as a JSON round trip, because each is asked for its type.
+- **`WebSocket`.** The standard's class, on the [private functions](#what-native-guarantees-for-sockets)
+  above. An argument that is wrong throws in the constructor. Every other failure is an `error`
+  event and a `close` event with code 1006 in a later task, when the code that made the socket has
+  set its handlers. Differences from the standard: the second argument can also be an object that
+  is not iterable, `{ protocols, headers }`, whose headers are read as `new Headers(headers)` reads
+  them; the `error` event has an own `code` and `message`; a message over `MAX_MESSAGE_BYTES`
+  (16 MiB) makes `send` throw a `TypeError` with `code: "too_large"` and leaves the socket open; and
+  a `SharedArrayBuffer`, or a view of one, is a `TypeError`. `extensions` is always `""`. While the
+  code that reads `bufferedAmount` runs, only its own `send` changes it. The session holds a
+  socket until its `close` event, so one that the bundle no longer holds still gets its events.
+- **`MessageEvent` and `CloseEvent`.** Their constructors convert their arguments as Web IDL says,
+  so a library can make its own. There is no `MessagePort`: `source` is always `null` and `ports`
+  empty, and an init with any other value for them is a `TypeError`.
 
 ## Tasks and ordering
 

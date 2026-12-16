@@ -1899,22 +1899,229 @@ whether a redirect was followed. The fragment is never sent.
 const socket = new WebSocket("wss://chat.example.com/room");
 socket.binaryType = "arraybuffer";
 socket.onopen = () => socket.send("hello");
-socket.onmessage = (event) => console.log(event.data);
+socket.onmessage = (event) => {
+  const data: string | ArrayBuffer = event.data;
+  console.log(typeof data === "string" ? data : data.byteLength);
+};
+socket.onerror = (event) => {
+  if ("code" in event) console.error(event.code);
+};
 socket.onclose = (event) => console.log(event.code, event.reason);
 ```
 
 `WebSocket`, `MessageEvent` and `CloseEvent` are globals (needs host interface 10), as in a
-browser.
+browser. Use a WebSocket when both sides send at any time. For a reply that only comes in,
+`fetch` is enough ([Streaming a reply](#streaming-a-reply)).
 
-- `wss:` goes anywhere, `ws:` only to this machine. The second argument is a subprotocol, a
-  list of them, or Dekto's own `{ protocols, headers }`; headers follow `fetch`'s rules.
-- A URL or subprotocol that is not valid throws a `SyntaxError` at once. Every other failure
-  is an `error` event, whose `code` and `message` are like those of `fetch`'s errors, and then
-  a `close` event with code 1006.
-- `binaryType` is `"blob"` until you set it, as the standard says.
-- A session has at most 16 sockets. A message over 16 MiB makes `send` throw.
-- `close(code, reason)` takes 1000 or 3000–4999 and a reason of at most 123 UTF-8 bytes.
-- A reload, an update and a quit close every socket. The old code sees no `close` event.
+- **Where it may go.** `wss:` to any host, `ws:` only to this machine, by `fetch`'s rules
+  ([Where requests may go](#where-requests-may-go)). `https:` and `http:` mean the same two.
+- **Set `binaryType`.** A text message is a string. A binary one is a `Blob` until you set
+  `"arraybuffer"`, as the standard says, and most code wants the buffer.
+- **`send`** takes a string, an `ArrayBuffer`, a view or a `Blob`, and returns at once. Before
+  the `open` event it throws an `InvalidStateError`. Once the socket closes it sends nothing
+  and does not throw.
+- **`close(code, reason)`** takes 1000 or 3000–4999 and a reason of at most 123 UTF-8 bytes, or
+  nothing. What you sent before still goes out first. No `message` event follows.
+- **Close what you open.** A socket stays open when no variable holds it any more.
+- **Catch what a handler can throw**, such as `JSON.parse` on a message. An uncaught exception
+  stops the app, as anywhere else.
+
+The gallery's card 53, WebSocket (`examples/gallery/src/cards/web-socket.tsx`), connects to an
+address you type, sends text and shows the last 20 messages and the close code. To have a server
+for it, run `node examples/gallery/echo-server.mjs`.
+
+**When it fails.** A URL or a subprotocol that is not valid throws a `SyntaxError` at once. Every
+other failure is an `error` event and then a `close` event with code 1006, also when it never
+connected. So react to `close`, and read the reason from `error`. Its `code` is one of these, and
+its `message` says the same in words, without the URL or a header:
+
+| Code                     | Meaning for a WebSocket                                                                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect`                | The host name did not resolve, the connection was refused, or it broke later without a close.                                                                          |
+| `timeout`                | Connecting took too long, or the server fell silent or did not answer `close()` ([Limits of a WebSocket](#limits-of-a-websocket)).                                     |
+| `tls`, `certificate`     | As for [`fetch`](#errors).                                                                                                                                             |
+| `protocol`               | The server did not agree to a WebSocket, or broke its rules. A 401, a 404 and a redirect are this too: the app does not learn the status, and no redirect is followed. |
+| `too_large`              | A received message is over 16 MiB, too much waits to be sent, or the headers are over their limit.                                                                     |
+| `denied`                 | The URL is not allowed, or has a user name or password.                                                                                                                |
+| `busy`                   | The session has its 16 sockets, or the app is quitting.                                                                                                                |
+| `stopped`                | Your code called `close()` before the socket was open.                                                                                                                 |
+| `crashed`, `unavailable` | The runner's client failed, or the runner has none.                                                                                                                    |
+
+A `close` event with another code is the server's, with `wasClean` true. 1005 says that the
+server gave none.
+
+**Headers and subprotocols.** A browser cannot send a header with a WebSocket. In Dekto the second
+argument can be an object with both:
+
+```ts
+function openRoom(token: string): WebSocket {
+  const init = {
+    protocols: ["chat.v2", "chat.v1"],
+    headers: { authorization: `Bearer ${token}` },
+  };
+  // The DOM library knows only the standard's second argument, so this needs a cast.
+  const socket = new WebSocket(
+    "wss://chat.example.com/room",
+    init as unknown as string[],
+  );
+  socket.binaryType = "arraybuffer";
+  return socket;
+}
+```
+
+- Both are optional, and a string or a list of subprotocols works as in a browser. A third
+  argument, where React Native takes headers, is ignored.
+- Headers follow `fetch`'s rules. `Host`, `Connection`, `Upgrade` and every `Sec-WebSocket-…`
+  name are left out without an error. No `Origin` and no cookies are sent unless you set them.
+- If you offer subprotocols, the server has to choose one of them, which is then
+  `socket.protocol`. A server that names none, or sends its choice twice, fails the socket with
+  `protocol`. A Bun server does the second if it sets `Sec-WebSocket-Protocol` in
+  `server.upgrade`, because Bun adds its own.
+
+**Reconnecting.** Dekto never reconnects by itself. This keeps a socket open, waits longer after
+each failure and gives up after ten in a row:
+
+```ts
+const FIRST_DELAY = 1_000;
+const LONGEST_DELAY = 30_000;
+const MOST_FAILURES = 10;
+/** A socket that was open for this long worked, so the count starts again. */
+const WORKED_AFTER = 60_000;
+
+function stayConnected(
+  url: string,
+  receive: (data: string | ArrayBuffer) => void,
+  giveUp: () => void,
+): () => void {
+  let socket: WebSocket | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let stopped = false;
+  const connect = () => {
+    let openedAt: number | undefined;
+    socket = new WebSocket(url);
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => {
+      openedAt = Date.now();
+    };
+    socket.onmessage = (event) => receive(event.data);
+    socket.onclose = () => {
+      if (stopped) return;
+      if (openedAt !== undefined && Date.now() - openedAt > WORKED_AFTER)
+        failures = 0;
+      failures += 1;
+      if (failures >= MOST_FAILURES) return giveUp();
+      const delay = Math.min(FIRST_DELAY * 2 ** (failures - 1), LONGEST_DELAY);
+      // Not all at the same moment after a server's restart.
+      timer = setTimeout(connect, delay * (0.5 + Math.random() / 2));
+    };
+  };
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    socket?.close();
+  };
+}
+```
+
+It returns the function that ends it, so an effect can start it and clean it up:
+
+```tsx
+function Room(): ReactNode {
+  const [latest, setLatest] = useState("");
+  const [offline, setOffline] = useState(false);
+  useEffect(
+    () =>
+      stayConnected(
+        "wss://chat.example.com/room",
+        (data) => {
+          if (typeof data === "string") setLatest(data);
+        },
+        () => setOffline(true),
+      ),
+    [],
+  );
+  return <Text>{offline ? "Offline" : latest}</Text>;
+}
+```
+
+- The count starts again only after a minute, not at `open`: a server that accepts and then
+  closes at once would otherwise be called for ever.
+- Stop at once when another try cannot help: for `denied`, or for a close code with which your
+  server says that the login has ended.
+- A new socket knows nothing of the old one. Ask the server for what you missed.
+
+**A connection that dies.** You need no ping of your own. After 30 s without a byte from the
+server Dekto sends a ping, and after 30 s more it fails the socket with `timeout`. A server that
+is slowly taking a long message from you is not silent. An idle socket whose server answers stays
+open.
+
+**Sleep.** The time that the Mac sleeps does not count as silence. The other end may have given
+the connection up meanwhile, so after a wake it can take the whole minute until the `close` event
+comes. To know sooner, send a message that your server answers, and call `close()` when no answer
+comes. The `close` event then follows after about 5 s.
+
+**Sending a lot.** `bufferedAmount` is the bytes that still wait to be sent. More than 16 MiB of
+them, or more than 262,144 messages, fail the socket with `too_large`, and what waited is not
+sent. So wait before you send more:
+
+```ts
+async function sendAll(
+  socket: WebSocket,
+  chunks: Iterable<Uint8Array<ArrayBuffer>>,
+): Promise<void> {
+  for (const chunk of chunks) {
+    // This leaves room for a chunk of 15 MiB.
+    while (
+      socket.readyState === WebSocket.OPEN &&
+      socket.bufferedAmount > 1_048_576
+    )
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    if (socket.readyState !== WebSocket.OPEN)
+      throw new Error("The socket closed before everything was sent");
+    socket.send(chunk);
+  }
+}
+```
+
+**Receiving a lot.** No message is dropped. While your code is busy and 256 messages or 1 MiB wait
+for it, Dekto reads no further and the server has to wait. Its pings go unanswered meanwhile, and
+a server that expects an answer may close the connection.
+
+**Reloads, updates and quit.** Each closes every socket and tells the server 1001, if that can be
+sent at once. The old code sees no `close` event. A save that Fast Refresh applies closes none, so
+open a socket in an effect, which cleans up, and not at the top of a module
+([Code outside components](dev.md#code-outside-components)).
+
+**Other differences from a browser.** There is no compression, so `extensions` is always `""`. A
+relative URL is a `SyntaxError`, because an app has no page. `send` of a message over 16 MiB throws
+and the socket goes on. A `MessageEvent` has no `source`, and its `ports` is empty.
+
+**TypeScript.** The DOM library types the standard only: the object with `headers` needs the cast
+above, and `"code" in event` is how to read the code of an `error` without one. With `@types/node`
+and no DOM library, the object needs no cast.
+
+### Limits of a WebSocket
+
+| Limit                                                | Value                                                                | Past it                                                                  |
+| ---------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Sockets per session, connecting and closing ones too | 16                                                                   | `busy`                                                                   |
+| One message to send                                  | 16 MiB                                                               | `send` throws a `TypeError` with `code: "too_large"`; the socket goes on |
+| One received message                                 | 16 MiB                                                               | `too_large`                                                              |
+| Waiting to be sent, per socket                       | 16 MiB and 262,144 messages                                          | `too_large`                                                              |
+| Received and not yet taken by JavaScript, per socket | 256 messages or 1 MiB                                                | the server waits                                                         |
+| Subprotocols                                         | 16 names, 1,024 bytes in all                                         | `SyntaxError`                                                            |
+| Close reason                                         | 123 UTF-8 bytes                                                      | `SyntaxError`                                                            |
+| URL                                                  | 32,768 UTF-8 bytes                                                   | `SyntaxError`                                                            |
+| Headers                                              | 128, and 65,536 bytes of names and values                            | `too_large`                                                              |
+| The server's answer                                  | 65,536 bytes and 128 headers                                         | `protocol`                                                               |
+| Connecting                                           | 15 s each for the name lookup, the connection, TLS and the agreement | `timeout`                                                                |
+| Silence of the server                                | 30 s, then a ping and 30 s more                                      | `timeout`                                                                |
+| The server's answer to `close()`                     | 5 s after the last message went out                                  | `timeout`                                                                |
+
+They are Rust constants in `dekto_core::socket` and `dekto_core::http`; the count of 262,144 is
+`dekto-net`'s own.
 
 ### What differs from a browser
 
