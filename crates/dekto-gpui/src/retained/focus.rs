@@ -3,8 +3,8 @@
 //! This file holds the focus state, focus changes, modal scopes and the tree walks the
 //! parts share. Each child module is one part: `keys`, the one ordered key router every
 //! keystroke passes through; `menu`, menu navigation and type-ahead; `group`, group and
-//! grid navigation; `traversal`, Tab; `default_button`, what Enter presses when no focused
-//! node takes it; `reveal`, reveal geometry; and `reorder`, keyboard reorder.
+//! grid navigation; `traversal`, Tab; `default_button`, the button Enter presses for
+//! its whole window or layer; `reveal`, reveal geometry; and `reorder`, keyboard reorder.
 use super::{Pending, Renderer, interaction::Effect, props, role};
 use crate::overlay::State;
 use crate::secure_input::Claim;

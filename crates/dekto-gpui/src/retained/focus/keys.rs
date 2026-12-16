@@ -76,14 +76,16 @@ enum Handler {
     /// Tab and Shift-Tab traverse the focus scope; a menu keeps focus inside itself, so
     /// there Tab does nothing. Never consumes the key.
     Tab,
+    /// Enter presses the scope's default button (HUE-1), unless the focused node does more
+    /// with it than be pressed. After every handler that consumes an Enter of its own (a
+    /// combobox popup), and before Activation, because on the Mac Return is the default
+    /// button's also while another button has the focus. Consumes the key it presses with,
+    /// so that Activation never presses a second control for it.
+    DefaultButton,
     /// Enter, or Space on its release, presses the focused pressable control. After
     /// every handler that may give Enter or Space another meaning (combobox Enter, menu
-    /// type-ahead Space, a date field). Never consumes the key.
+    /// type-ahead Space, a date field, the default button). Never consumes the key.
     Activation,
-    /// Enter that no focused node takes presses the scope's default button (HUE-1). Last,
-    /// because everything above has a better claim to the key. Consumes the key it
-    /// presses with.
-    DefaultButton,
     /// Arrows, page keys, Home and End adjust a focused Slider. In [`VALUE`]: it sees a
     /// key only when no navigation handler consumed it, so a key that moved focus onto a
     /// slider never also adjusts it, and JS sees `key_down` before the value it caused.
@@ -109,8 +111,8 @@ const NAVIGATION: [Handler; 12] = [
     Handler::ListSelection,
     Handler::Group,
     Handler::Tab,
-    Handler::Activation,
     Handler::DefaultButton,
+    Handler::Activation,
 ];
 
 /// Value handlers, in order, for a key-down no navigation handler consumed. They run
@@ -317,12 +319,12 @@ impl Renderer {
                 }
                 false
             }
+            Handler::DefaultButton => {
+                self.default_button_key(tree, name, modifiers, repeat, target)
+            }
             Handler::Activation => {
                 self.activation_key(tree, name, repeat, target);
                 false
-            }
-            Handler::DefaultButton => {
-                self.default_button_key(tree, name, modifiers, repeat, target)
             }
             Handler::Slider => {
                 self.slider_key(tree, name, modifiers);

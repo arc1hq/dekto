@@ -264,9 +264,9 @@ take a `color` when it must stay opaque in every window. Numbers and states are 
 
 #### Return
 
-`isDefault` makes Return press the button, wherever the focus is in its sheet or window. Give it
-to one button there. A disabled one does not answer, and of several the first in the tree that can
-be pressed does.
+`isDefault` makes Return press the button, wherever the focus is in its sheet or window, as on
+the Mac. Space presses the control that has the focus. Give `isDefault` to one button there. A
+disabled one does not answer, and of several the first in the tree that can be pressed does.
 
 ```tsx
 <Sheet visible={open} onRequestClose={close}>
@@ -277,27 +277,33 @@ be pressed does.
 ```
 
 Only the topmost open sheet, modal, menu or popover counts, so the button of the window behind it
-is never pressed. These keep Return for themselves while they have the focus:
+is never pressed. Return goes to the button also while another Button, a Checkbox, a Switch, a
+radio button, a segment, a Picker or anything else with `onPress` has the focus. Only these keep
+Return for themselves while they have the focus:
 
 | Focused                                        | What Return does                            |
 | ---------------------------------------------- | ------------------------------------------- |
-| A Button, Checkbox or anything with `onPress`  | Presses it                                  |
 | A field with `onSubmit`                        | Submits                                     |
 | A SearchField or ComboBox, `onSubmit` or not   | Submits, or takes the row of an open popup  |
 | A multiline field                              | Starts a new line, or submits               |
 | A field that is composing text (Japanese, say) | Ends the composition                        |
 | A list with a current row                      | Calls `onRowAction`, or nothing without one |
 | A DatePicker                                   | Opens or closes its calendar, if it has one |
+| A day of a DateCalendar                        | Nothing                                     |
+| An item of an open menu                        | Takes the item                              |
+| Anything with `onPress` and the role `link`    | Presses it                                  |
 
-- A sheet starts with the focus on its first control. In one with only buttons that is the first
-  button, so Return presses that one, not the one with `isDefault`.
+- A sheet starts with the focus on its first control. In one with only buttons, such as Cancel and
+  OK, that is Cancel: Return still presses OK when OK has `isDefault`, and Space presses Cancel.
+- Without a default button that can be pressed, Return presses the focused control, as Space does.
+  So while OK is disabled, Return on a focused Cancel cancels.
 - Use `onSubmit` or `isDefault` for a form, not both for the same action: the field's
   `onSubmit` comes first and the button is not pressed. In a SearchField or ComboBox, `onSubmit`
   is the only way.
-- Return with Shift, Command, Control or Option does not press it, and holding the key presses it
-  once.
-- A View's own `onKeyDown` hears the key but cannot keep it from the button. Give that View an
-  `onPress` instead.
+- Return with Shift, Command, Control or Option does not press it, but still presses a focused
+  control. Holding the key presses once.
+- A View's own `onKeyDown` hears the key but cannot keep it from the button, and neither does its
+  `onPress`. Leave `isDefault` out where Return has to reach that View.
 
 ### Text fields
 

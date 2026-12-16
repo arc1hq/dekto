@@ -2411,8 +2411,8 @@ rules under [Layers](#layers).
 Sheets stack by root child order, without native queueing. A sheet has implicit
 Dialog role and modal flag; declared roles, including `alertdialog`, win. Its
 accessibility bounds are the placed panel. The pinned AccessKit adapter exposes
-a dialog, not the native AXSheet role. Native routes no Return key to a default
-button.
+a dialog, not the native AXSheet role. Return in a sheet presses its
+[default button](#default-button), if it has one.
 
 ### Popover
 
@@ -2625,12 +2625,11 @@ Native focus and keyboard behavior follows these rules.
   through the return chain; a menu above a dialog returns focus scope to that dialog.
   All navigation works while JS is blocked.
 - **Activation:** on a focused node with `press`, Enter delivers press
-  on a non-repeat key-down.
+  on a non-repeat key-down, unless it goes to the [default button](#default-button).
   Space applies pressed state on key-down and delivers press on key-up only if
   focus has not moved. A focused TextInput is never activated by keys: Enter
   submits and Space types a space, with no press and no pressed state. A pointer
   press on a TextInput with `press` is delivered as for any node.
-  Enter that no focused node takes goes to the [default button](#default-button).
 - **Focus-visible:** keyboard focus applies `focus_style`; any key press on a node
   with pointer focus also makes it focus-visible. Pointer focus alone does not, except
   that an editable, not disabled TextInput shows its `focus_style` (or, when it is
@@ -2688,21 +2687,29 @@ committed handler and discards absent handlers and unmounted targets.
 
 `default_action` (v69, [HUE-1](decisions/HUE-1.md)) is a View-only boolean, default false,
 retained and patchable like `press`. JS declares it from an enabled Button's `isDefault`. It
-makes the View a candidate for an Enter that nothing with a better claim takes. Native decides,
+makes the View a candidate for Enter, also while another node has the focus. Native decides,
 in this order, for each Enter key-down:
 
 1. With any modifier, Shift included, or on a repeat, no default button is pressed.
-2. What is focused comes first:
+2. These keep the key while they have the focus:
    - an input that is composing, is multiline or declares `submit`;
    - an open combobox popup with a cursor row;
-   - a node with `press`, which [activation](#focus-and-keyboard) presses;
    - a selectable list with a cursor row, and a date field. Native takes no Enter for these
      two. `List` and `DatePicker` act on the `key_down` in JS, and whether the app asked them to
-     is not on the wire, so the key stays theirs in any case.
+     is not on the wire, so the key stays theirs in any case;
+   - a node with `press` that is in the topmost `"menu"` popover, declares the accessibility
+     role `link`, or is a child of a View whose `focus_group` has `columns` and
+     `activation: "automatic"`. [Activation](#focus-and-keyboard) presses it.
 3. Otherwise native posts one ordinary `press` for the first View in tree order that declares
    both `default_action` and `press`, has no hidden ancestor and is not hidden itself. Only the
    topmost blocking layer is searched, or, with none open, the window outside its layers. A
-   layer without such a View presses nothing, and never one behind it.
+   default button behind that layer is never pressed.
+4. With no such View, and in the cases of points 1 and 2, the key does what it does in a window
+   without a default button. So Enter then presses a focused node with `press`, also with a
+   modifier.
+
+A focused node with `press` that loses the key to the default button gets no `press` and no
+pressed state. Space presses it as ever.
 
 The focused node has its `key_down` before that press, and the focus does not move. An app's own
 `onKeyDown` cannot hold the key back, because native never waits for JS. The View needs no

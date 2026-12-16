@@ -267,18 +267,28 @@ wire prop for this.
 
 ## The default button
 
-Enter presses a Button with `isDefault` when nothing with a better claim takes the key; the
-order is in [protocol](../../protocol.md#default-button) ([HUE-1](../../decisions/HUE-1.md)).
-`Handler::DefaultButton` is the last navigation handler of the key router. It has to ask about
-some claims itself (`keeps_enter`), because the handlers before it consume no such Enter:
+Enter presses a Button with `isDefault` also while another control has the focus, and Space
+presses the focused one, as AppKit has it; the order is in
+[protocol](../../protocol.md#default-button) ([HUE-1](../../decisions/HUE-1.md)).
+`Handler::DefaultButton` comes right before `Handler::Activation` in the key router and consumes
+the key it presses with, so the focused control gets no press. When no button can answer, the key
+goes on to Activation. The handler has to ask about some claims itself (`keeps_enter`), because
+the handlers before it consume no such Enter:
 
 | Claim                            | Why the router does not show it                                  |
 | -------------------------------- | ---------------------------------------------------------------- |
-| The focused control's own press  | `Handler::Activation` posts it and consumes nothing              |
 | A field's line break or `submit` | The surface edits after the router ([text input](text-input.md)) |
 | A composition                    | The input method ends it outside the router                      |
 | A list's `onRowAction`           | JS calls it on the `key_down`                                    |
 | A date field's calendar          | JS opens it on the `key_down`                                    |
+| A menu item, a link, a grid cell | Activation, which comes later, presses it                        |
+
+Of the controls that Enter only presses, the last row names those that keep it
+(`keeps_its_press`). Enter takes a menu's highlighted item, and Space there may belong to
+type-ahead. Enter is the key of a declared `link`. The grid cell is `DateCalendar`'s: the parent's
+group has `columns` and automatic activation, so the arrows have pressed the cell already. Its JS
+records Return's `key_down` and ignores the press that follows
+([date picker](date-picker.md)). Without that press it would ignore the next click on the cell.
 
 So a focused list keeps Enter once it has a cursor, also when it has no `onRowAction`, and a
 focused date field always does. A list without a cursor has nothing to act on, and the button is
@@ -294,7 +304,7 @@ The tests are in `tests/default_button.rs`.
 
 ## Invariants
 
-- An Enter is read by the default button last, and presses at most one node.
+- An Enter presses at most one node: the default button, or else the focused one.
 - No focus-group key, entry or activation waits on JS or reads unmounted List rows.
 - Entry is linear in the mounted subtree; a declared entry is linear in its position.
 - A grid key costs O(`columns`) visits, never a scan of the group.
@@ -305,7 +315,7 @@ The tests are in `tests/default_button.rs`.
 Not verified on screen: VoiceOver and Accessibility Inspector acceptance of group
 roles, orientation and labels (SEG-6), and a real VoiceOver AXPress (the tests drive
 `application::accessibility_action`). Focus requests with VoiceOver, with a real input
-method and in a second window (CTL-1). Return in an AppKit sheet whose focused field has no
-action, beside the same Dekto sheet (HUE-1).
+method and in a second window (CTL-1). Return in a Dekto sheet while another button
+than the default one has the focus (HUE-1).
 
 Stage IDs: AX-PRESS-FOCUS, CTL-1, HUE-1, SEG-2, SEG-3, SEG-4, SEG-6, CAL-ENTRY, DP-0, DP-7, MENU-S10

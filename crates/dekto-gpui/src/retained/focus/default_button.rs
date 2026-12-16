@@ -1,8 +1,12 @@
-//! The default button (HUE-1): the Enter that nothing with a better claim takes presses
-//! the first View of the key's scope that declares `default_action` and `press`.
+//! The default button (HUE-1): an Enter presses the first View of the key's scope that
+//! declares `default_action` and `press`, also while another control has the focus, unless
+//! the focused node does more with the key than be pressed.
 use super::{Walk, activates, descends, next};
 use crate::retained::{Renderer, live, props};
-use dekto_core::{Event, Kind, Modifiers, NodeChange, NodeId, NodeKind, NodeRef, Tree};
+use dekto_core::{
+    AccessibilityRole, Event, FocusGroupActivation, Kind, Modifiers, NodeChange, NodeId, NodeKind,
+    NodeRef, Tree,
+};
 
 impl Renderer {
     /// Keeps `Focus::default_actions` equal to this window's live nodes that declare
@@ -31,8 +35,8 @@ impl Renderer {
     }
 
     /// Posts one ordinary press of the default button for a first, unmodified Enter that
-    /// the focused node leaves alone. Returns whether it did. One emptiness test in a
-    /// window without a default button.
+    /// the focused node does not keep. Returns whether it did; if not, the key goes on to
+    /// `Activation`. One emptiness test in a window without a default button.
     pub(super) fn default_button_key(
         &mut self,
         tree: &Tree,
@@ -59,12 +63,13 @@ impl Renderer {
         true
     }
 
-    /// Whether Enter already means something to the focused node `id`. No handler before
-    /// this one consumes such an Enter: `Activation` posts a press without consuming it,
-    /// an input acts in the surface's later editing stage, and for the last two JS acts on
-    /// the `key_down`: a `List` runs `onRowAction` for its cursor's row (api-1) and a
-    /// `DatePicker` opens its calendar. Whether the app asked for either is not on the
-    /// wire, so a list with a cursor and a date field keep the key in any case.
+    /// Whether Enter does more to the focused node `id` than press it, which Space does
+    /// too. No handler before this one consumes such an Enter: an input acts in the
+    /// surface's later editing stage, `Activation` presses what `keeps_its_press` names,
+    /// and for the last two JS acts on the `key_down`: a `List` runs `onRowAction` for its
+    /// cursor's row (api-1) and a `DatePicker` opens its calendar. Whether the app asked for
+    /// either is not on the wire, so a list with a cursor and a date field keep the key in
+    /// any case.
     fn keeps_enter(&self, tree: &Tree, id: NodeId) -> bool {
         let node = live(tree, id);
         if let NodeKind::Element(Kind::TextInput(input)) = node.kind() {
@@ -74,11 +79,33 @@ impl Renderer {
                     .edit_state(id)
                     .is_some_and(|edit| edit.marked_range().is_some());
         }
-        activates(node)
+        (activates(node) && self.keeps_its_press(node))
             || tree
                 .list_selection(id)
                 .is_some_and(|selection| selection.cursor().is_some())
             || self.focused_date() == Some(id)
+    }
+
+    /// Whether Enter, and not only Space, stays the key that presses the pressable `node`:
+    ///
+    /// - A menu's highlighted item. Enter takes it, and Space may belong to type-ahead.
+    /// - A declared link, whose key Enter is on the Mac and on the web.
+    /// - A cell of a grid that presses its cells as the arrows move. `DateCalendar` records
+    ///   Enter's `key_down` and ignores the one press that follows it, so without that press
+    ///   it would ignore the next click on the cell.
+    fn keeps_its_press(&self, node: NodeRef<'_>) -> bool {
+        self.menu_scope().is_some()
+            || props(node)
+                .and_then(|props| props.accessibility.as_deref())
+                .is_some_and(|declared| declared.role == Some(AccessibilityRole::Link))
+            || node
+                .parent()
+                .and_then(props)
+                .and_then(|props| props.focus_group)
+                .is_some_and(|group| {
+                    group.columns().is_some()
+                        && group.activation() == FocusGroupActivation::Automatic
+                })
     }
 
     /// The first pressable default button, in tree order, of the topmost blocking layer,

@@ -1,11 +1,12 @@
-//! The default button (HUE-1) through the production surface: which Enter presses it, what
-//! has a better claim to the key, which of several buttons answers, and the window's index
+//! The default button (HUE-1) through the production surface: which Enter presses it, which
+//! focused nodes keep the key, which of several buttons answers, and the window's index
 //! of the declarations. The index of a subtree that moves between windows is tested beside
 //! the other moves, in `support/tests.rs`.
 use super::{fixtures::*, support::TestWindow, *};
 use dekto_core::{
-    Combobox, DateMode, Focusable, InputEnter, ItemExtent, Layer, ListAxis, ListConfig, ListExtent,
-    ListMetadata, ListRowsRequest, ListRun, ListSplice, Multiline, Patch, PopoverAlign,
+    Accessibility, AccessibilityRole, Combobox, DateMode, FocusGroup, FocusGroupActivation,
+    FocusGroupOrientation, Focusable, InputEnter, ItemExtent, Layer, ListAxis, ListConfig,
+    ListExtent, ListMetadata, ListRowsRequest, ListRun, ListSplice, Multiline, Patch, PopoverAlign,
     PopoverAnchor, PopoverInitialFocus, PopoverLayer, PopoverNavigation, PopoverSide, PropsPatch,
     SelectionConfig, SelectionHighlight, SelectionMode, StepperProps, TextInputProps,
     ViewDeclarations, ViewPatch,
@@ -70,6 +71,62 @@ fn window(kind: Option<Kind>) -> Result<TestWindow, Box<dyn Error>> {
         ]);
     }
     TestWindow::committed(ops)
+}
+
+/// What a Button declares while it is not the default one.
+fn button() -> Props {
+    Props {
+        focusable: Focusable::Keyboard,
+        ..pressable(sized(80.0, 24.0))
+    }
+}
+
+fn with_role(role: AccessibilityRole, props: Props) -> Props {
+    Props {
+        accessibility: Some(Box::new(Accessibility {
+            role: Some(role),
+            ..Accessibility::default()
+        })),
+        ..props
+    }
+}
+
+/// Gives `node` its `press` or takes it, as Button does when it is disabled.
+fn can_press(node: u64, value: bool) -> Op {
+    patch(
+        node,
+        PropsPatch {
+            press: Patch::Set(value),
+            ..PropsPatch::default()
+        },
+    )
+}
+
+/// One half of an Enter, which [`TestWindow::typed`] sends whole.
+fn half_enter(window: &mut TestWindow, down: bool, held: bool) {
+    let keystroke = gpui::Keystroke {
+        key: "enter".to_owned(),
+        ..gpui::Keystroke::default()
+    };
+    if down {
+        window.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke,
+            is_held: held,
+            prefer_character_input: false,
+        });
+    } else {
+        window.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+}
+
+/// The presses among the events since the last take.
+fn presses(window: &TestWindow) -> Vec<NodeId> {
+    window
+        .take_events()
+        .into_iter()
+        .filter(|event| event.kind == EventKind::Press)
+        .map(|event| event.node)
+        .collect()
 }
 
 /// Every event but keys and focus that one Enter posts, in order.
@@ -186,62 +243,236 @@ fn a_modifier_or_a_repeat_presses_nothing() -> TestResult {
     Ok(())
 }
 
+/// A group as `RadioGroup` (automatic) or a toolbar (manual) declares, or with `columns` a grid.
+fn group(activation: FocusGroupActivation, columns: Option<u16>) -> Result<Props, Box<dyn Error>> {
+    let group = FocusGroup::new(FocusGroupOrientation::Both, true, activation);
+    Ok(Props {
+        focus_group: Some(match columns {
+            Some(columns) => group.with_columns(columns)?,
+            None => group,
+        }),
+        ..Props::default()
+    })
+}
+
+/// [`window`] with `props` on a View that has the focus inside a `group`.
+fn window_with_member(group: Props, props: Props) -> Result<TestWindow, Box<dyn Error>> {
+    let mut window = window(None)?;
+    window.commit(vec![
+        view(FOCUSED, props),
+        view(OTHER, group),
+        append(0, OTHER),
+        append(OTHER, FOCUSED),
+        focus(FOCUSED, true),
+    ])?;
+    Ok(window)
+}
+
+/// Return is the default button's while a control that it would only press has the focus.
+/// Space still presses that control, and so does Return once no button can answer.
 #[test]
-fn a_focused_control_presses_itself() -> TestResult {
-    let mut window = window(Some(Kind::View(control())))?;
-    assert_eq!(enter(&mut window), press_of(FOCUSED));
-    assert!(!consumed(&mut window));
-    // A focused default button answers once, not twice.
-    window.commit(vec![focus(DEFAULT, true)])?;
-    assert_eq!(enter(&mut window), press_of(DEFAULT));
+fn a_focused_control_leaves_enter_to_the_button_and_keeps_space() -> TestResult {
+    use AccessibilityRole as Role;
+    use FocusGroupActivation::{Automatic, Manual};
+    let mut windows = vec![
+        ("View", window(Some(Kind::View(control())))?),
+        ("Text", window(Some(Kind::Text(control())))?),
+    ];
+    for (case, role) in [
+        ("Button", Role::Button),
+        ("Checkbox", Role::CheckBox),
+        ("Switch", Role::Switch),
+        ("Picker", Role::ComboBox),
+    ] {
+        let kind = Kind::View(with_role(role, button()));
+        windows.push((case, window(Some(kind))?));
+    }
+    for (case, role, group) in [
+        ("RadioGroup", Role::Radio, group(Automatic, None)?),
+        ("SegmentedControl", Role::Radio, group(Manual, None)?),
+        ("Tabs", Role::Tab, group(Automatic, None)?),
+        ("a manual grid", Role::Button, group(Manual, Some(7))?),
+    ] {
+        windows.push((case, window_with_member(group, with_role(role, button()))?));
+    }
+    for (case, mut window) in windows {
+        assert_eq!(window.focus_target(), Some(id(FOCUSED)), "{case}");
+        window.take_events();
+        half_enter(&mut window, true, false);
+        assert_eq!(window.pressed(), [], "{case}");
+        half_enter(&mut window, false, false);
+        // The control hears the key, and nothing presses it, at the release either.
+        let events = window.take_events();
+        assert!(
+            matches!(
+                &events[..],
+                [down, press, up] if down.node == id(FOCUSED)
+                    && matches!(down.kind, EventKind::KeyDown { .. })
+                    && (press.node, &press.kind) == (id(DEFAULT), &EventKind::Press)
+                    && up.node == id(FOCUSED)
+                    && matches!(up.kind, EventKind::KeyUp { .. })
+            ),
+            "{case}: {events:?}"
+        );
+        assert!(consumed(&mut window), "{case}");
+        assert_eq!(window.focus_target(), Some(id(FOCUSED)), "{case}");
+        window.take_events();
+        window.key("space");
+        assert_eq!(presses(&window), [id(FOCUSED)], "{case}");
+
+        window.commit(vec![can_press(DEFAULT, false)])?;
+        assert_eq!(enter(&mut window), press_of(FOCUSED), "{case}");
+        assert!(!consumed(&mut window), "{case}");
+        window.commit(destroy(DEFAULT))?;
+        assert_eq!(enter(&mut window), press_of(FOCUSED), "{case}");
+    }
+    Ok(())
+}
+
+/// `Activation` reads no modifier, so such an Enter is not the button's and presses the
+/// focused control, as it does in a window without a default button.
+#[test]
+fn an_enter_the_button_does_not_take_presses_the_focused_control() -> TestResult {
+    let mut window = window(Some(Kind::View(button())))?;
+    for modifiers in [Modifiers::shift(), Modifiers::command()] {
+        assert_eq!(enter_with(&mut window, modifiers, false), press_of(FOCUSED));
+    }
+    assert_eq!(enter_with(&mut window, Modifiers::default(), true), []);
     Ok(())
 }
 
 #[test]
+fn a_focused_default_button_is_pressed_once() -> TestResult {
+    let mut window = window(Some(Kind::View(button())))?;
+    window.commit(vec![focus(DEFAULT, true)])?;
+    assert_eq!(enter(&mut window), press_of(DEFAULT));
+    // Of several, the first that can be pressed answers also when a later one has the focus.
+    window.commit(vec![
+        set_default(FOCUSED, Patch::Set(true)),
+        focus(FOCUSED, true),
+    ])?;
+    assert_eq!(enter(&mut window), press_of(DEFAULT));
+    window.commit(vec![can_press(DEFAULT, false)])?;
+    assert_eq!(enter(&mut window), press_of(FOCUSED));
+    Ok(())
+}
+
+/// Return is the key of a link on the Mac and on the web.
+#[test]
+fn a_focused_link_keeps_enter() -> TestResult {
+    let link = || with_role(AccessibilityRole::Link, control());
+    for kind in [Kind::View(link()), Kind::Text(link())] {
+        let mut window = window(Some(kind))?;
+        for button_answers in [true, false] {
+            window.commit(vec![can_press(DEFAULT, button_answers)])?;
+            assert_eq!(enter(&mut window), press_of(FOCUSED));
+            assert!(!consumed(&mut window));
+        }
+    }
+    // One without `press` has nothing to do with the key.
+    let dead = Props {
+        press: false,
+        ..link()
+    };
+    let mut window = window(Some(Kind::View(dead)))?;
+    assert_eq!(enter(&mut window), press_of(DEFAULT));
+    Ok(())
+}
+
+/// `DateCalendar` ignores the press that follows a Return on its cell, and would ignore the
+/// next click instead if that press went elsewhere.
+#[test]
+fn a_cell_of_a_calendar_keeps_enter() -> TestResult {
+    let days = group(FocusGroupActivation::Automatic, Some(7))?;
+    let mut window = window_with_member(days, with_role(AccessibilityRole::Button, control()))?;
+    for button_answers in [true, false] {
+        window.commit(vec![can_press(DEFAULT, button_answers)])?;
+        assert_eq!(enter(&mut window), press_of(FOCUSED));
+    }
+    Ok(())
+}
+
+/// The highlight of an open menu is what Return takes, also beside a default button in the
+/// menu. A popover that is no menu is a scope like a sheet.
+#[test]
+fn a_menu_item_keeps_enter_and_a_popovers_control_does_not() -> TestResult {
+    for (navigation, answers) in [
+        (PopoverNavigation::Menu, INSIDE),
+        (PopoverNavigation::Tab, INSIDE_OTHER),
+    ] {
+        let mut window = window(Some(Kind::View(button())))?;
+        window.commit(vec![
+            view(LAYER, popover(navigation)),
+            append(0, LAYER),
+            view(INSIDE, button()),
+            append(LAYER, INSIDE),
+        ])?;
+        window.commit(vec![focus(INSIDE, true)])?;
+        assert_eq!(window.focus_target(), Some(id(INSIDE)));
+        // The window's button is out of reach behind the layer.
+        assert_eq!(enter(&mut window), press_of(INSIDE));
+        window.commit(vec![
+            view(INSIDE_OTHER, default_button()),
+            append(LAYER, INSIDE_OTHER),
+        ])?;
+        assert_eq!(enter(&mut window), press_of(answers), "{navigation:?}");
+    }
+    Ok(())
+}
+
+/// [`window`] with a focused `kind`, whose default button can be pressed or not.
+fn window_where(button_answers: bool, kind: Kind) -> Result<TestWindow, Box<dyn Error>> {
+    let mut window = window(Some(kind))?;
+    window.commit(vec![can_press(DEFAULT, button_answers)])?;
+    Ok(window)
+}
+
+#[test]
 fn a_field_keeps_enter_when_it_breaks_a_line_submits_or_composes() -> TestResult {
-    for (enter_key, submits) in [(InputEnter::Newline, false), (InputEnter::Submit, true)] {
-        let mut multiline = window(Some(input(TextInputProps {
-            multiline: Some(Multiline::new(enter_key, 1, None)?),
-            change_text: true,
-            submit: submits,
+    for button_answers in [true, false] {
+        for (enter_key, submits) in [(InputEnter::Newline, false), (InputEnter::Submit, true)] {
+            let field = input(TextInputProps {
+                multiline: Some(Multiline::new(enter_key, 1, None)?),
+                change_text: true,
+                submit: submits,
+                ..TextInputProps::default()
+            });
+            let events = enter(&mut window_where(button_answers, field)?);
+            assert!(
+                matches!(
+                    &events[..],
+                    [(node, EventKind::ChangeText(_) | EventKind::Submit)] if *node == id(FOCUSED)
+                ),
+                "{events:?}"
+            );
+        }
+
+        let field = input(TextInputProps {
+            submit: true,
             ..TextInputProps::default()
-        })))?;
-        let events = enter(&mut multiline);
+        });
+        let events = enter(&mut window_where(button_answers, field)?);
         assert!(
-            matches!(
-                &events[..],
-                [(node, EventKind::ChangeText(_) | EventKind::Submit)] if *node == id(FOCUSED)
-            ),
+            matches!(&events[..], [(node, EventKind::Submit)] if *node == id(FOCUSED)),
             "{events:?}"
         );
+
+        // The input method's Enter ends the composition; the one after it is the button's.
+        let field = input(TextInputProps::default());
+        let mut composing = window_where(button_answers, field)?;
+        composing.handler(|surface, window, cx| {
+            surface.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx);
+        });
+        assert!(!consumed(&mut composing));
+        assert_eq!(presses(&composing), []);
+        composing.handler(EntityInputHandler::unmark_text);
+        let after = if button_answers {
+            press_of(DEFAULT)
+        } else {
+            vec![]
+        };
+        assert_eq!(enter(&mut composing), after);
     }
-
-    let mut submitting = window(Some(input(TextInputProps {
-        submit: true,
-        ..TextInputProps::default()
-    })))?;
-    let events = enter(&mut submitting);
-    assert!(
-        matches!(&events[..], [(node, EventKind::Submit)] if *node == id(FOCUSED)),
-        "{events:?}"
-    );
-
-    // The input method's Enter ends the composition; the one after it is the button's.
-    let mut composing = window(Some(input(TextInputProps::default())))?;
-    composing.handler(|surface, window, cx| {
-        surface.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx);
-    });
-    assert!(!consumed(&mut composing));
-    assert_eq!(
-        composing
-            .take_events()
-            .iter()
-            .filter(|event| event.kind == EventKind::Press)
-            .count(),
-        0
-    );
-    composing.handler(EntityInputHandler::unmark_text);
-    assert_eq!(enter(&mut composing), press_of(DEFAULT));
     Ok(())
 }
 
@@ -300,6 +531,9 @@ fn a_list_keeps_enter_for_its_cursor_row() -> TestResult {
     window.key("down");
     assert_eq!(enter(&mut window), []);
     assert!(!consumed(&mut window));
+    window.commit(vec![can_press(DEFAULT, false)])?;
+    assert_eq!(enter(&mut window), []);
+    window.commit(vec![can_press(DEFAULT, true)])?;
     // Without the focus the list has no claim, whatever its cursor.
     window.commit(vec![focus(LIST, false)])?;
     assert_eq!(enter(&mut window), press_of(DEFAULT));
@@ -316,6 +550,8 @@ fn a_date_field_keeps_enter() -> TestResult {
         ..StepperProps::default()
     }))))?;
     assert_eq!(window.focus_target(), Some(id(FOCUSED)));
+    assert_eq!(enter(&mut window), []);
+    window.commit(vec![can_press(DEFAULT, false)])?;
     assert_eq!(enter(&mut window), []);
     Ok(())
 }
@@ -340,34 +576,36 @@ fn popover(navigation: PopoverNavigation) -> Props {
 /// and the window's default button is not pressed either way.
 #[test]
 fn an_open_combobox_popup_comes_first() -> TestResult {
-    let field = input(TextInputProps {
-        combobox: Some(Box::new(Combobox {
-            list: Some(id(LIST)),
-            button: None,
-        })),
-        submit: true,
-        ..TextInputProps::default()
-    });
-    let mut window = window(Some(field))?;
-    let mut ops = vec![
-        view(LAYER, popover(PopoverNavigation::None)),
-        append(0, LAYER),
-    ];
-    ops.extend(list_ops(LAYER)?);
-    window.commit(ops)?;
     let has_press =
         |events: &[(NodeId, EventKind)]| events.iter().any(|(_, kind)| *kind == EventKind::Press);
-    window.key("down");
-    let events = enter(&mut window);
-    assert!(!events.is_empty() && !has_press(&events), "{events:?}");
-    let events = enter(&mut window);
-    assert!(
-        !has_press(&events)
-            && events
-                .iter()
-                .any(|(node, kind)| *node == id(FOCUSED) && matches!(kind, EventKind::Submit)),
-        "{events:?}"
-    );
+    for button_answers in [true, false] {
+        let field = input(TextInputProps {
+            combobox: Some(Box::new(Combobox {
+                list: Some(id(LIST)),
+                button: None,
+            })),
+            submit: true,
+            ..TextInputProps::default()
+        });
+        let mut window = window_where(button_answers, field)?;
+        let mut ops = vec![
+            view(LAYER, popover(PopoverNavigation::None)),
+            append(0, LAYER),
+        ];
+        ops.extend(list_ops(LAYER)?);
+        window.commit(ops)?;
+        window.key("down");
+        let events = enter(&mut window);
+        assert!(!events.is_empty() && !has_press(&events), "{events:?}");
+        let events = enter(&mut window);
+        assert!(
+            !has_press(&events)
+                && events
+                    .iter()
+                    .any(|(node, kind)| *node == id(FOCUSED) && matches!(kind, EventKind::Submit)),
+            "{events:?}"
+        );
+    }
     Ok(())
 }
 
@@ -384,20 +622,11 @@ fn the_first_button_that_can_be_pressed_answers() -> TestResult {
     ])?;
     assert_eq!(enter(&mut window), press_of(DEFAULT));
     // Without `press`, as Button sends while it has no `onPress`, the next one answers.
-    let press = |value| {
-        patch(
-            DEFAULT,
-            PropsPatch {
-                press: Patch::Set(value),
-                ..PropsPatch::default()
-            },
-        )
-    };
-    window.commit(vec![press(false)])?;
+    window.commit(vec![can_press(DEFAULT, false)])?;
     assert_eq!(enter(&mut window), press_of(INSIDE));
     // Tree order decides, not the order of declaration or of creation.
     window.commit(vec![
-        press(true),
+        can_press(DEFAULT, true),
         remove(0, DEFAULT),
         append(0, DEFAULT),
         hide(OTHER, true),
@@ -450,27 +679,81 @@ fn an_open_layer_is_the_whole_scope_until_it_closes() -> TestResult {
     Ok(())
 }
 
-/// A sheet starts the focus on its first focusable node. When that is a button, Enter is that
-/// button's, as for any focused control, and not the default one's.
-#[test]
-fn in_a_sheet_of_buttons_only_the_first_one_has_the_focus_and_the_key() -> TestResult {
-    let cancel = Props {
-        focusable: Focusable::Keyboard,
-        ..pressable(sized(80.0, 24.0))
-    };
-    let mut window = window(None)?;
+/// A window with a default button under a sheet of Cancel, which has the focus as the first
+/// node of the sheet that can, and the sheet's own default button.
+fn sheet_of_buttons() -> Result<TestWindow, Box<dyn Error>> {
+    let mut window = window(Some(Kind::View(button())))?;
     window.commit(vec![
         view(LAYER, sheet(true)),
         append(0, LAYER),
-        view(INSIDE, cancel),
+        view(INSIDE, button()),
         append(LAYER, INSIDE),
         view(INSIDE_OTHER, default_button()),
         append(LAYER, INSIDE_OTHER),
     ])?;
     assert_eq!(window.focus_target(), Some(id(INSIDE)));
-    assert_eq!(enter(&mut window), press_of(INSIDE));
+    Ok(window)
+}
+
+/// As in a sheet of `AppKit`'s: Return is OK's while Cancel has the focus ring.
+#[test]
+fn in_a_sheet_of_buttons_the_first_one_has_the_focus_and_the_default_one_the_key() -> TestResult {
+    let mut window = sheet_of_buttons()?;
+    assert_eq!(enter(&mut window), press_of(INSIDE_OTHER));
+    window.key("space");
+    assert_eq!(presses(&window), [id(INSIDE)]);
     window.commit(vec![focus(INSIDE, false)])?;
     assert_eq!(enter(&mut window), press_of(INSIDE_OTHER));
+    // With its own button disabled the sheet is as one without: never the window's button.
+    window.commit(vec![
+        focus(INSIDE, true),
+        can_press(INSIDE_OTHER, false),
+        set_default(INSIDE_OTHER, Patch::Reset),
+    ])?;
+    assert_eq!(enter(&mut window), press_of(INSIDE));
+    Ok(())
+}
+
+/// The button answers at the key-down. What JS then does to it, or to the sheet, makes
+/// neither the repeats nor the release of that key press anything else.
+#[test]
+fn a_held_enter_presses_nothing_more_when_its_button_is_disabled_or_gone() -> TestResult {
+    let disabled = vec![
+        can_press(INSIDE_OTHER, false),
+        set_default(INSIDE_OTHER, Patch::Reset),
+    ];
+    for (reply, focused, next) in [
+        (disabled, INSIDE, INSIDE),
+        (destroy(LAYER), FOCUSED, DEFAULT),
+    ] {
+        let mut window = sheet_of_buttons()?;
+        window.take_events();
+        half_enter(&mut window, true, false);
+        assert_eq!(presses(&window), [id(INSIDE_OTHER)]);
+        window.commit(reply)?;
+        assert_eq!(window.focus_target(), Some(id(focused)));
+        half_enter(&mut window, true, true);
+        half_enter(&mut window, false, false);
+        assert_eq!(presses(&window), []);
+        assert_eq!(window.pressed(), []);
+        // The next Return is a key of its own.
+        assert_eq!(enter(&mut window), press_of(next));
+    }
+    Ok(())
+}
+
+/// Native decides alone. Nothing answers the events here, as while the JS thread is blocked:
+/// every Return still goes to the button, and the focus stays where it is.
+#[test]
+fn enter_finds_the_button_while_js_is_blocked() -> TestResult {
+    let mut window = sheet_of_buttons()?;
+    window.take_events();
+    for _ in 0..3 {
+        window.key("enter");
+        assert_eq!(window.blocking_focus_target(), Some(id(INSIDE)));
+        assert_eq!(window.pressed(), []);
+    }
+    assert_eq!(presses(&window), [id(INSIDE_OTHER); 3]);
     Ok(())
 }
 

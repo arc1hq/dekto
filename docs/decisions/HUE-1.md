@@ -79,9 +79,16 @@ record is what was settled before they were built. A unit that learns otherwise 
 - VoiceOver's press still focuses such a control before pressing it. A menu it opens has to
   return the focus to its own button, and the cursor is there already. Selecting Text
   inside such a node still clears the focus, or Command-C would copy from the field.
-- `isDefault` answers Return after everything with a better claim to the key. A field's own
-  `onSubmit` wins, so that a form never fires twice. The docs do not call this the Mac's
-  behaviour before it has been compared on a screen.
+- `isDefault` answers Return also while another button has the focus, and Space presses the
+  focused one. Compared on a screen (desk-21), Return in an AppKit sheet of Cancel and a default OK
+  pressed OK with the focus ring on Cancel, and Space pressed Cancel. The same Dekto sheet
+  answered Return with Cancel, which hue-6b changed. With no default button that can be pressed,
+  Return presses the focused control.
+- A focused element keeps Return when the key does more to it than press it, or is the key it is
+  known by. A field's own `onSubmit` wins, so that a form never fires twice. So does the
+  highlighted item of an open menu, and a declared link, as on the Mac and on the web. A day of
+  `DateCalendar` keeps Return because the calendar's JS waits for the press that follows the key,
+  and would drop the next click without it.
 - A focused list with a current row and a focused date field keep Return, whether or not the
   app gave them something to do with it. Both act on the key in JS, so native cannot see the
   difference; pressing the button as well would do two things for one key.
@@ -151,6 +158,7 @@ needs.
 - Which button a key really presses has to be checked on a screen: no test presses one.
 
 Units: hue-1 (alerts, this record), hue-2 (colour pairs), hue-3 (colour names), hue-4 (a click
-keeps the focus), hue-5 (Button looks), hue-6 (the default button), hue-7 (the field's frame),
+keeps the focus), hue-5 (Button looks), hue-6 (the default button), hue-6b (Return is its key
+while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
 chat and the gallery).
