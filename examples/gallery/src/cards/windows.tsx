@@ -174,12 +174,12 @@ function DiscardDialog(props: {
         >
           <Text>{`Discard changes to ${props.name}?`}</Text>
           <View style={[styles.row, { justifyContent: "flex-end" }]}>
+            <NativeButton title="Keep editing" onPress={props.onKeep} />
             <NativeButton
-              title="Keep editing"
-              color="#868e96"
-              onPress={props.onKeep}
+              title="Discard"
+              destructive
+              onPress={props.onDiscard}
             />
-            <NativeButton title="Discard" onPress={props.onDiscard} />
           </View>
         </View>
       </View>
@@ -266,11 +266,7 @@ function DocumentWindow(props: {
         style={{ width: 280, gap: 10 }}
       >
         <Text>{`A sheet on ${props.name}'s window.`}</Text>
-        <NativeButton
-          title="Done"
-          variant="accent"
-          onPress={() => setNote(false)}
-        />
+        <NativeButton title="Done" isDefault onPress={() => setNote(false)} />
       </Sheet>
       {asking && (
         <DiscardDialog

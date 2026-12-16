@@ -70,7 +70,8 @@ export function SplitViewSection(): ReactNode {
           maxSize={120}
           holdingPriority={270}
         >
-          <Text>Inspector</Text>
+          {/* At the pane's least 50 pt it would break inside the word. */}
+          <Text numberOfLines={1}>Inspector</Text>
         </SplitView.Pane>
       </SplitView>
       <Text style={styles.caption}>{status(inner)}</Text>

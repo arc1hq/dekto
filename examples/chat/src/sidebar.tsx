@@ -1,7 +1,28 @@
-import { Button, List, Menu, type MenuPoint, Text, View } from "dekto";
+import {
+  Button,
+  List,
+  Menu,
+  type MenuPoint,
+  StyleSheet,
+  Text,
+  View,
+} from "dekto";
 import { memo, type ReactNode, useState } from "react";
 import type { Chat } from "./state.js";
-import { useStyles } from "./theme.js";
+
+const styles = StyleSheet.create({
+  sidebar: {
+    flex: 1,
+    padding: 8,
+    gap: 8,
+    // macOS has no plain colour for a sidebar.
+    backgroundColor: { light: "#f3f3f5", dark: "#28282a" },
+  },
+  list: { flex: 1, minWidth: 0, minHeight: 0 },
+  row: { height: 32, paddingHorizontal: 8, justifyContent: "center" },
+  title: { fontSize: 13 },
+  selectedTitle: { color: "selectedLabel" },
+});
 
 interface SidebarProps {
   readonly chats: readonly Chat[];
@@ -14,7 +35,6 @@ interface SidebarProps {
 /** The conversations. Enter or a double-click renames one, and a right click offers both commands. */
 export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactNode {
   const { chats, selected, onSelect, onRename, onDelete } = props;
-  const styles = useStyles();
   const [menu, setMenu] = useState<
     { readonly chat: string; readonly at: MenuPoint } | undefined
   >();
@@ -22,7 +42,7 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactNode {
     <View style={styles.sidebar}>
       <Button title="New Chat" onPress={() => onSelect("")} />
       <List
-        style={styles.fill}
+        style={styles.list}
         accessibilityLabel="Conversations"
         data={chats}
         keyExtractor={(chat) => chat.id}
@@ -37,12 +57,16 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactNode {
         onRowAction={({ item }) => onRename(item.id)}
         renderItem={({ item }) => (
           <View
-            style={styles.chatRow}
+            style={styles.row}
             onContextMenu={({ nativeEvent: { pageX, pageY } }) =>
               setMenu({ chat: item.id, at: { x: pageX, y: pageY } })
             }
           >
-            <Text numberOfLines={1} style={styles.chatTitle}>
+            <Text
+              numberOfLines={1}
+              style={styles.title}
+              selectedStyle={styles.selectedTitle}
+            >
               {item.title}
             </Text>
           </View>

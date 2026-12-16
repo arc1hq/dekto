@@ -87,7 +87,8 @@ function contrast(first: Rgba, second: Rgba): number {
 function tree(batches: Batch[], scheme: "light" | "dark") {
   const parents = new Map<number, number>();
   const kinds = new Map<number, string>();
-  const backgrounds = new Map<number, Rgba>();
+  // As declared: card 54 also fills swatches with names no test here reads a value of.
+  const backgrounds = new Map<number, ColorValue>();
   const colors = new Map<number, Rgba>();
   const raws = new Map<number, string>();
   const removed = new Set<number>();
@@ -95,8 +96,7 @@ function tree(batches: Batch[], scheme: "light" | "dark") {
     id: number,
     style: { background?: ColorValue; color?: ColorValue },
   ) => {
-    if (style.background)
-      backgrounds.set(id, drawnColor(style.background, scheme));
+    if (style.background) backgrounds.set(id, style.background);
     else backgrounds.delete(id);
     if (style.color) colors.set(id, drawnColor(style.color, scheme));
     else colors.delete(id);
@@ -156,7 +156,7 @@ function tree(batches: Batch[], scheme: "light" | "dark") {
       chain.unshift(at);
     return chain.reduce((below, at) => {
       const fill = backgrounds.get(at);
-      return fill ? over(fill, below) : below;
+      return fill ? over(drawnColor(fill, scheme), below) : below;
     }, window);
   };
   return { parents, kinds, colors, firstRaw, surface };

@@ -1,6 +1,17 @@
-import { Button, TextInput, View, type ViewHandle } from "dekto";
+import { Button, StyleSheet, TextInput, View, type ViewHandle } from "dekto";
 import type { ReactNode, Ref } from "react";
-import { PLAIN_BUTTON, useStyles } from "./theme.js";
+
+const styles = StyleSheet.create({
+  composer: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 16,
+    paddingTop: 8,
+  },
+  field: { flex: 1, minWidth: 0 },
+});
 
 interface ComposerProps {
   readonly draft: string;
@@ -15,7 +26,6 @@ interface ComposerProps {
 /** Enter sends and Shift+Enter breaks the line. */
 export function Composer(props: ComposerProps): ReactNode {
   const { draft, replying, onDraft, onSend, onStop, ref } = props;
-  const styles = useStyles();
   return (
     <View style={styles.composer}>
       <TextInput
@@ -29,11 +39,10 @@ export function Composer(props: ComposerProps): ReactNode {
         onSubmit={onSend}
         placeholder="Message"
         accessibilityLabel="Message"
-        style={[styles.field, styles.fill]}
-        focusStyle={styles.fieldFocus}
+        style={styles.field}
       />
       {replying ? (
-        <Button title="Stop" color={PLAIN_BUTTON} onPress={onStop} />
+        <Button title="Stop" onPress={onStop} />
       ) : (
         <Button
           title="Send"

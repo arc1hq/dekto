@@ -14,7 +14,7 @@ const script = await compileGallery();
 
 const TITLE = "51 · Password field";
 
-test("card 51 hides the key from the first frame, and Show and Hide flip the field and focus it", () => {
+test("card 51 hides the key from the first frame, and Show and Hide flip the field and ask for no focus", () => {
   const realm = createGalleryRealm(script);
   const field = textInputNamed(realm.batches, "API key");
   const created = opsOf(realm.batches[0], "create").find(
@@ -30,20 +30,15 @@ test("card 51 hides the key from the first frame, and Show and Hide flip the fie
     realm.event({ node: button, kind: "press", priority: "discrete" });
   press();
   press();
+  const ops = realm.batches.slice(before).map((batch) => batch.ops);
   expect(
-    realm.batches
-      .slice(before)
-      .map(({ ops }) => ops.filter((op) => "id" in op && op.id === field)),
+    ops.map((batch) => batch.filter((op) => "id" in op && op.id === field)),
   ).toEqual([
-    [
-      { op: "patch", id: field, props: { secure: { set: false } } },
-      { op: "focus", id: field, focused: true },
-    ],
-    [
-      { op: "patch", id: field, props: { secure: { set: true } } },
-      { op: "focus", id: field, focused: true },
-    ],
+    [{ op: "patch", id: field, props: { secure: { set: false } } }],
+    [{ op: "patch", id: field, props: { secure: { set: true } } }],
   ]);
+  // The click left the focus where it was, so nothing has to move it back.
+  expect(ops.flat().filter(({ op }) => op === "focus")).toEqual([]);
   expectQuiet(realm);
 });
 

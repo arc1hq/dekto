@@ -83,14 +83,15 @@ test("every TextInput of the examples, with whether native frames it", () => {
   const apps = readdirSync(examples).filter((name) =>
     existsSync(`${examples}${name}/tsconfig.json`),
   );
-  // Each has a border of its own, so the frame changes no example. A field added without
-  // one belongs here as `framed`.
+  // The chat leaves every field to native. The gallery's have boxes of their own, but for
+  // the one that shows the frame.
   expect(apps.flatMap(fields)).toEqual([
-    'own box: chat/src/composer.tsx "Message"',
-    'own box: chat/src/rename.tsx "Name"',
-    'own box: chat/src/settings.tsx "API key"',
-    'own box: chat/src/settings.tsx "Address"',
-    'own box: chat/src/settings.tsx "Model"',
+    'framed: chat/src/composer.tsx "Message"',
+    'framed: chat/src/rename.tsx "Name"',
+    'framed: chat/src/settings.tsx "API key"',
+    'framed: chat/src/settings.tsx "Address"',
+    'framed: chat/src/settings.tsx "Model"',
+    'framed: gallery/src/cards/looks.tsx "Framed field"',
     'own box: gallery/src/cards/disclosure.tsx "Disclosure draft"',
     'own box: gallery/src/cards/fonts.tsx "Inter field"',
     'own box: gallery/src/cards/multiline.tsx "Disabled field"',

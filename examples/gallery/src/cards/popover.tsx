@@ -20,8 +20,8 @@ export function PopoverSection(): ReactNode {
     <Card number={31} title="Popover" accent={accents.controls}>
       <Text style={styles.caption}>
         Rename opens a short form in a popover. Tab moves between its controls
-        and wraps inside it; Escape or a press outside closes it and focus
-        returns to the button.
+        and wraps inside it; Return saves; Escape or a press outside closes it
+        and focus returns to the button.
       </Text>
       <View style={styles.row}>
         <Popover
@@ -44,18 +44,13 @@ export function PopoverSection(): ReactNode {
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            onSubmit={save}
             accessibilityLabel="Name"
             style={styles.field}
             focusStyle={styles.fieldFocus}
           />
           <View style={[styles.row, { justifyContent: "flex-end" }]}>
-            <NativeButton
-              title="Cancel"
-              color="#868e96"
-              onPress={() => close("cancelled")}
-            />
-            <NativeButton title="Save" variant="accent" onPress={save} />
+            <NativeButton title="Cancel" onPress={() => close("cancelled")} />
+            <NativeButton title="Save" isDefault onPress={save} />
           </View>
         </Popover>
       </View>

@@ -1,6 +1,11 @@
-import { Button, Sheet, Text, TextInput, View } from "dekto";
+import { Button, Sheet, StyleSheet, Text, TextInput, View } from "dekto";
 import type { ReactNode } from "react";
-import { PLAIN_BUTTON, useStyles } from "./theme.js";
+
+const styles = StyleSheet.create({
+  sheet: { width: 400, gap: 12 },
+  title: { fontSize: 13, fontWeight: "bold" },
+  buttons: { flexDirection: "row", gap: 8, justifyContent: "flex-end" },
+});
 
 interface RenameSheetProps {
   readonly visible: boolean;
@@ -13,7 +18,6 @@ interface RenameSheetProps {
 /** Asks for a conversation's name. An alert has no text field, so this is a sheet. */
 export function RenameSheet(props: RenameSheetProps): ReactNode {
   const { visible, title, onTitle, onRename, onClose } = props;
-  const styles = useStyles();
   return (
     <Sheet
       visible={visible}
@@ -21,21 +25,18 @@ export function RenameSheet(props: RenameSheetProps): ReactNode {
       accessibilityLabel="Rename Conversation"
       style={styles.sheet}
     >
-      <Text style={styles.sheetTitle}>Rename Conversation</Text>
+      <Text style={styles.title}>Rename Conversation</Text>
       <TextInput
         autoFocus
         value={title}
         onChangeText={onTitle}
-        onSubmit={onRename}
         accessibilityLabel="Name"
-        style={styles.field}
-        focusStyle={styles.fieldFocus}
       />
       <View style={styles.buttons}>
-        <Button title="Cancel" color={PLAIN_BUTTON} onPress={onClose} />
+        <Button title="Cancel" onPress={onClose} />
         <Button
           title="Rename"
-          variant="accent"
+          isDefault
           disabled={title.trim() === ""}
           onPress={onRename}
         />

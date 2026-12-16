@@ -38,14 +38,12 @@ function RenameSheetBody(props: {
         Rename document
       </Text>
       <Text style={muted}>
-        Return in the field or Done renames; Cancel, Escape or Cmd+. keep the
-        old name.
+        Return or Done renames; Cancel, Escape or Cmd+. keep the old name.
       </Text>
       {/* The first focusable node in the sheet, so modal initial focus lands here. */}
       <TextInput
         value={props.draft}
         onChangeText={props.onDraftChange}
-        onSubmit={props.onDone}
         accessibilityLabel="Document name"
         style={styles.field}
         focusStyle={styles.fieldFocus}
@@ -92,8 +90,8 @@ function RenameSheetBody(props: {
         </ScrollView>
       )}
       <View style={[styles.row, { justifyContent: "flex-end" }]}>
-        <NativeButton title="Cancel" color="#868e96" onPress={props.onCancel} />
-        <NativeButton title="Done" variant="accent" onPress={props.onDone} />
+        <NativeButton title="Cancel" onPress={props.onCancel} />
+        <NativeButton title="Done" isDefault onPress={props.onDone} />
       </View>
     </>
   );

@@ -121,6 +121,12 @@ export interface HeldRequest {
   fail(error: unknown): void;
 }
 
+/** What Dekto's `fetch` fails with when there is no connection, or no longer one. */
+export const refusedConnection = () =>
+  Object.assign(new TypeError("Network request failed: no connection"), {
+    code: "connect",
+  });
+
 /** Writes a reply's events as the Messages API does. */
 export interface ScriptedReply {
   /** One event of this type; `fields` are the rest of its JSON. */
@@ -131,6 +137,8 @@ export interface ScriptedReply {
   finish(stopReason?: string): void;
   /** Ends the body, as a server that goes away does. */
   close(): void;
+  /** Breaks the connection, which fails the body as Dekto's `fetch` does. */
+  break(): void;
 }
 
 function held(
@@ -180,6 +188,7 @@ function held(
           event("message_stop");
         },
         close: () => void body.close().catch(ignore),
+        break: () => void body.abort(refusedConnection()).catch(ignore),
       };
     },
   };
@@ -297,6 +306,13 @@ export async function launch(options: LaunchOptions = {}) {
     /** The face the button with this label draws in the key window. */
     face: (label: string) =>
       page().kinds.get(labelled(label))?.view?.style?.background,
+    /** The colours drawn right behind what has this label. */
+    behind(label: string) {
+      const { nodes, kinds, children } = page();
+      const node = labelled(label);
+      const parent = nodes.find((id) => children(id).includes(node));
+      return kinds.get(parent ?? -1)?.view?.style;
+    },
     /** The newest request; throws when the app made none. */
     request(): HeldRequest {
       const request = requests.at(-1);
@@ -310,10 +326,23 @@ export async function launch(options: LaunchOptions = {}) {
       realm.event(typed(labelled(field), text, ++revision));
       await settle();
     },
-    /** Presses Enter in a field. */
+    /**
+     * Presses Enter in a field, as native answers it: the field submits, or the default
+     * button is pressed. Throws when neither is declared, and while that button is disabled.
+     */
     async enter(field: string) {
-      const node = labelled(field);
-      realm.event({ node, kind: "submit", priority: "discrete" });
+      const { nodes, kinds } = page();
+      const input = labelled(field);
+      const submits = kinds.get(input)?.text_input?.submit === true;
+      // The last one is in the sheet on top: one that fades out is still mounted.
+      const button = nodes
+        .filter((id) => kinds.get(id)?.view?.default_action === true)
+        .at(-1);
+      const node = submits ? input : button;
+      if (node === undefined || !(submits || kinds.get(node)?.view?.press))
+        throw new Error(`Enter does nothing in ${field}`);
+      const kind = submits ? "submit" : "press";
+      realm.event({ node, kind, priority: "discrete" });
       await settle();
     },
     /** Presses what has this label, or says this and nothing else. */

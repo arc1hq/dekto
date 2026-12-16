@@ -1,7 +1,21 @@
-import { ActivityIndicator, Button, Text, View } from "dekto";
+import { ActivityIndicator, Button, StyleSheet, Text, View } from "dekto";
 import { memo, type ReactNode } from "react";
 import type { Message } from "./state.js";
-import { PLAIN_BUTTON, useStyles } from "./theme.js";
+
+const styles = StyleSheet.create({
+  question: {
+    alignSelf: "flex-end",
+    maxWidth: "80%",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: "fill",
+  },
+  reply: { gap: 6, alignItems: "flex-start" },
+  text: { fontSize: 14, lineHeight: 21 },
+  note: { fontSize: 12, color: "secondaryLabel" },
+  failed: { fontSize: 12, color: "destructive" },
+});
 
 interface MessageViewProps {
   readonly message: Message;
@@ -15,7 +29,6 @@ export const MessageView = memo(function MessageView({
   onRetry,
 }: MessageViewProps): ReactNode {
   const { role, text, status, note } = message;
-  const styles = useStyles();
   if (role === "user")
     return (
       <View style={styles.question} accessibilityLabel="You">
@@ -44,9 +57,7 @@ export const MessageView = memo(function MessageView({
           {ended}
         </Text>
       )}
-      {onRetry && (
-        <Button title="Retry" color={PLAIN_BUTTON} onPress={onRetry} />
-      )}
+      {onRetry && <Button title="Retry" onPress={onRetry} />}
     </View>
   );
 });

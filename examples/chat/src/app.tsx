@@ -3,6 +3,7 @@ import {
   type ListHandle,
   SplitView,
   Storage,
+  StyleSheet,
   Text,
   useMenuBar,
   useQuitRequest,
@@ -33,7 +34,6 @@ import {
   withoutLastReply,
 } from "./state.js";
 import { load, Saver } from "./store.js";
-import { useStyles } from "./theme.js";
 import { Transcript } from "./transcript.js";
 
 const NOT_KEPT =
@@ -46,8 +46,18 @@ const NOT_KEPT =
 const DELETE = 1;
 const QUIT = 0;
 
+const styles = StyleSheet.create({
+  window: { flex: 1 },
+  split: { flex: 1, minWidth: 0, minHeight: 0 },
+  notice: {
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    fontSize: 12,
+    backgroundColor: { light: "#fff4ce", dark: "#4a3d12" },
+  },
+});
+
 export function App(): ReactNode {
-  const styles = useStyles();
   const [state, dispatch] = useReducer(reduce, undefined, load);
   const [saver] = useState(() => new Saver(state));
   const [problem, setProblem] = useState("");
@@ -82,7 +92,6 @@ export function App(): ReactNode {
     });
 
   const send = () => {
-    composer.current?.focus();
     const text = draft.trim();
     if (text === "" || reply) return;
     const question: Message = {
@@ -100,6 +109,7 @@ export function App(): ReactNode {
   };
 
   const retry = () => {
+    // Retry goes away, and with it a focus that Tab gave it.
     composer.current?.focus();
     const id = crypto.randomUUID();
     dispatch({ type: "retry", chat: selected, reply: id });
@@ -107,6 +117,7 @@ export function App(): ReactNode {
   };
 
   const stop = () => {
+    // Stop goes away as Retry does.
     composer.current?.focus();
     if (!reply) return;
     replies.stop(selected);
@@ -221,7 +232,7 @@ export function App(): ReactNode {
   const notice = problem || (persistent ? "" : NOT_KEPT);
   return (
     <View style={styles.window}>
-      <SplitView style={styles.fill}>
+      <SplitView style={styles.split}>
         <SplitView.Pane
           id="sidebar"
           defaultSize={220}

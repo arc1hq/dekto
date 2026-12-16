@@ -1,8 +1,28 @@
-import { Button, List, type ListHandle, Text, View } from "dekto";
+import { Button, List, type ListHandle, StyleSheet, Text, View } from "dekto";
 import { type ReactNode, type RefObject, useState } from "react";
 import { MessageView } from "./message.js";
 import type { Message } from "./state.js";
-import { useStyles } from "./theme.js";
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, minWidth: 0, minHeight: 0 },
+  empty: {
+    margin: 20,
+    fontSize: 14,
+    color: "secondaryLabel",
+    textAlign: "center",
+  },
+  message: { paddingHorizontal: 20, paddingVertical: 8 },
+  jump: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 12,
+    alignItems: "center",
+  },
+  // The button floats over text, and its face is translucent while the window is not key.
+  // The radius is the button's own.
+  backing: { borderRadius: 6, backgroundColor: "windowBackground" },
+});
 
 interface TranscriptProps {
   readonly messages: readonly Message[];
@@ -14,7 +34,6 @@ interface TranscriptProps {
 /** One conversation. The app gives it a key, so each conversation opens at its end. */
 export function Transcript(props: TranscriptProps): ReactNode {
   const { messages, onRetry, scroll } = props;
-  const styles = useStyles();
   const [atEnd, setAtEnd] = useState(true);
   const last = messages.at(-1);
   const retried =
@@ -46,12 +65,13 @@ export function Transcript(props: TranscriptProps): ReactNode {
       )}
       {!atEnd && (
         <View style={styles.jump}>
-          <Button
-            title="Jump to latest"
-            // It floats over the text, which the grey face would let through.
-            variant="accent"
-            onPress={() => scroll.current?.scrollToEnd()}
-          />
+          <View style={styles.backing}>
+            <Button
+              title="Jump to latest"
+              variant="accent"
+              onPress={() => scroll.current?.scrollToEnd()}
+            />
+          </View>
         </View>
       )}
     </View>

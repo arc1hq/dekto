@@ -36,6 +36,15 @@ test("SplitView card mounts nested splits and toggles the sidebar in one batch",
     max: 140,
     default_size: 90,
   });
+  // "Inspector" is wider than its pane's least 50 pt.
+  const inspector = opsOf(first, "append").find(
+    ({ child }) =>
+      child ===
+      opsOf(first, "create").find(({ kind }) => kind.raw === "Inspector")?.id,
+  )?.parent;
+  expect(
+    opsOf(first, "create").find(({ id }) => id === inspector)?.kind.text,
+  ).toMatchObject({ number_of_lines: 1 });
   const before = runtime.batches.length;
   runtime.event({
     node: labelled(first, "Toggle sidebar"),

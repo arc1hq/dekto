@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { expectQuiet } from "../../gallery/src/gallery.test-helper.js";
-import { type ChatApp, launch } from "./chat.test-helper.js";
+import { type ChatApp, launch, refusedConnection } from "./chat.test-helper.js";
 
 /** Asks `question` and gives the stream that answers it. */
 async function ask(app: ChatApp, question: string) {
@@ -26,7 +26,6 @@ test("Enter sends, the reply is drawn as it arrives, and the field is empty and 
   await app.type("Message", "Hello");
   const ops = await app.during(() => app.enter("Message"));
   const id = app.labelled("Message");
-  expect(ops).toContainEqual({ op: "focus", id, focused: true });
   expect(ops).toContainEqual(
     expect.objectContaining({ op: "set_input_state", id, text: "" }),
   );
@@ -65,7 +64,7 @@ test("what native does by itself is declared: Enter, following the end, selectin
     expect(app.menuItem(label).shortcut).toEqual({ key, mods: ["cmd"] });
 });
 
-test("the next question carries the conversation, and Send does what Enter does", async () => {
+test("the next question carries the conversation, and Send does what Enter does and asks for no focus", async () => {
   const app = await launch();
   await converse(app, "One", "First");
   await app.type("Message", "Two");
@@ -75,11 +74,8 @@ test("the next question carries the conversation, and Send does what Enter does"
     { role: "assistant", content: "First" },
     { role: "user", content: "Two" },
   ]);
-  expect(ops).toContainEqual({
-    op: "focus",
-    id: app.labelled("Message"),
-    focused: true,
-  });
+  // The field keeps the focus by itself: a click on a Button takes it from nothing.
+  expect(ops.filter(({ op }) => op === "focus")).toEqual([]);
 });
 
 test("nothing is sent for blank text or while a reply arrives", async () => {
@@ -170,7 +166,12 @@ test("a failure says why, and Retry asks the same again in its place", async () 
     "Retry",
   ]);
   const { body } = app.request();
-  await app.press("Retry");
+  const ops = await app.during(() => app.press("Retry"));
+  expect(ops).toContainEqual({
+    op: "focus",
+    id: app.labelled("Message"),
+    focused: true,
+  });
   expect(app.requests).toHaveLength(2);
   expect(app.request().body).toEqual(body);
   expect(app.texts("Transcript")).toEqual(["Hello"]);
@@ -186,23 +187,25 @@ test("a server that is not there and a connection that breaks are failures too",
   const app = await launch();
   await app.type("Message", "Hello");
   await app.enter("Message");
-  app.request().fail(
-    Object.assign(new TypeError("Network request failed: refused"), {
-      code: "connect",
-    }),
-  );
+  app.request().fail(refusedConnection());
   await app.settle();
   expect(app.texts("Transcript")).toContain(
     "There is no connection to http://127.0.0.1:4117. Is the demo server running?",
   );
-  await app.press("Retry");
-  const stream = app.request().stream();
-  stream.piece("Half");
-  stream.close();
-  await app.settle();
-  expect(app.texts("Transcript")).toContain(
-    "The connection closed before the reply was complete.",
-  );
+  for (const end of ["close", "break"] as const) {
+    await app.press("Retry");
+    const stream = app.request().stream();
+    stream.piece("Half");
+    await app.settle();
+    stream[end]();
+    await app.settle();
+    expect(app.texts("Transcript")).toEqual([
+      "Hello",
+      "Half",
+      "The reply was cut off: the connection closed before it was complete.",
+      "Retry",
+    ]);
+  }
 });
 
 test("a reply goes on in its conversation while another one is on screen", async () => {
@@ -231,17 +234,118 @@ test("a reply goes on in its conversation while another one is on screen", async
   expect(app.texts("Transcript")).toEqual(["One", "First"]);
 });
 
-test("the main action of the window and of each sheet is its accent button", async () => {
+test("the main action of the window and of each sheet is its accent button, and the others are the Mac's grey", async () => {
   const app = await launch();
   await app.type("Message", "Hello");
   expect(app.face("Send")).toBe("accent");
   expect(app.face("New Chat")).toBe("fill");
   await app.press("Send");
+  expect(app.face("Stop")).toBe("fill");
+  await app.press("Stop");
+  expect(app.face("Retry")).toBe("fill");
   await app.choose("Settings…");
   expect(app.face("Done")).toBe("accent");
+  expect(app.face("Show API key")).toBe("fill");
   await app.press("Done");
+  await app.dismissed("Settings");
   await app.doubleClick("Hello");
   expect(app.face("Rename")).toBe("accent");
+  expect(app.face("Cancel")).toBe("fill");
+});
+
+test("every colour of a conversation follows the appearance, and a change of it sends nothing", async () => {
+  const app = await launch({ persistent: false });
+  await converse(app, "Hello", "Hi");
+  const stream = await ask(app, "Again");
+  stream.event("error", { error: { message: "Overloaded" } });
+  await app.settle();
+  const { kinds, nodes, under } = app.page();
+  // What a Button draws in each state is its own matter.
+  const buttons = new Set(
+    nodes
+      .filter((id) => kinds.get(id)?.view?.accessibility?.role === "button")
+      .flatMap(under),
+  );
+  const looks = nodes.flatMap((id) => {
+    if (buttons.has(id)) return [];
+    const kind = kinds.get(id);
+    const { background, color } = kind?.view?.style ?? kind?.text?.style ?? {};
+    return [background, color].filter((value) => value !== undefined);
+  });
+  // A pair has eight members and a plain colour four: the sidebar's and the notice's.
+  const written = looks.filter((value) => typeof value !== "string");
+  expect(written.map(({ length }) => length)).toEqual([8, 8]);
+  expect(looks).toEqual(expect.arrayContaining(["fill", "destructive"]));
+  const before = app.realm.batches.length;
+  app.realm.publish({ color_scheme: "dark" });
+  await app.settle();
+  expect(app.realm.batches.length).toBe(before);
+});
+
+test("a message, its failure and an empty conversation are named by what they are", async () => {
+  const app = await launch();
+  const style = (text: string) => {
+    const { kinds, nodes, children } = app.page();
+    const raw = nodes.find((id) => kinds.get(id)?.raw === text);
+    const found = nodes.find((id) => raw && children(id).includes(raw));
+    return kinds.get(found ?? -1)?.text?.style;
+  };
+  expect(style("Ask something to start.")?.color).toBe("secondary_label");
+  const stream = await ask(app, "Hello");
+  expect(app.page().kinds.get(app.labelled("You"))?.view?.style).toMatchObject({
+    background: "fill",
+  });
+  stream.event("error", { error: { message: "Overloaded" } });
+  await app.settle();
+  expect(style("Overloaded")?.color).toBe("destructive");
+  await app.press("Retry");
+  await app.press("Stop");
+  expect(style("Stopped.")?.color).toBe("secondary_label");
+});
+
+test("Return closes the settings from each of their fields, and does nothing while a name is blank", async () => {
+  const app = await launch();
+  await converse(app, "Hello", "Hi");
+  for (const field of ["Address", "Model", "API key"]) {
+    await app.choose("Settings…");
+    await app.enter(field);
+    // Throws unless the sheet has closed.
+    await app.choose("Rename…");
+    await app.press("Cancel");
+  }
+  await app.choose("Rename…");
+  await app.type("Name", " ");
+  await expect(app.enter("Name")).rejects.toThrow("Enter does nothing in Name");
+  // Declared also while disabled, so that Return presses no other button instead.
+  expect(
+    app.page().kinds.get(app.labelled("Rename"))?.view?.default_action,
+  ).toBe(true);
+});
+
+test("every field draws the Mac's frame and has no box of its own", async () => {
+  const app = await launch();
+  await converse(app, "Hello", "Hi");
+  const framed = (label: string) =>
+    app.page().kinds.get(app.labelled(label))?.text_input?.frame;
+  expect(framed("Message")).toBe(true);
+  await app.choose("Settings…");
+  for (const label of ["Address", "Model", "API key"])
+    expect(framed(label)).toBe(true);
+  await app.press("Done");
+  await app.choose("Rename…");
+  expect(framed("Name")).toBe(true);
+});
+
+test("the title of the selected conversation is white on its blue row", async () => {
+  const app = await launch();
+  await converse(app, "Hello", "Hi");
+  const { kinds, under } = app.page();
+  const titles = under(app.labelled("Conversations")).flatMap(
+    (id) => kinds.get(id)?.text ?? [],
+  );
+  expect(titles.map(({ selected_style }) => selected_style)).toEqual([
+    { color: "selected_label" },
+  ]);
 });
 
 test("away from the end, Jump to latest appears and goes there", async () => {
@@ -259,6 +363,11 @@ test("away from the end, Jump to latest appears and goes there", async () => {
   };
   await atEnd(false);
   expect(app.face("Jump to latest")).toBe("accent");
+  // That face is translucent while the window is not key, and it floats over text.
+  expect(app.behind("Jump to latest")).toEqual({
+    background: "window_background",
+    border_radius: 6,
+  });
   await app.press("Jump to latest");
   expect(app.realm.batches.at(-1)?.ops).toEqual([
     { op: "scroll_list", id: app.labelled("Transcript"), end: true },
@@ -485,27 +594,29 @@ test("the key is hidden until Show, and hidden again when the sheet opens next",
     app.page().kinds.get(app.labelled("API key"))?.text_input?.secure === true;
   await app.choose("Settings…");
   expect(secure()).toBe(true);
-  await app.press("Show API key");
+  const ops = await app.during(() => app.press("Show API key"));
   expect(secure()).toBe(false);
+  // The click left the focus in the field, so the app asks for none.
+  expect(ops.filter(({ op }) => op === "focus")).toEqual([]);
   await app.press("Done");
   await app.dismissed("Settings");
   await app.choose("Settings…");
   expect(secure()).toBe(true);
 });
 
-test("Dark and Light are two palettes of one app", async () => {
-  const app = await launch();
-  const fills = () => {
-    const { kinds, nodes } = app.page();
-    return nodes.flatMap((id) => {
-      const fill = kinds.get(id)?.view?.style?.background;
-      return fill === undefined ? [] : [JSON.stringify(fill)];
-    });
-  };
-  const light = fills();
-  app.realm.publish({ color_scheme: "dark" });
+test("a change between Light and Dark is native's alone: the app sends nothing", async () => {
+  const app = await launch({ persistent: false });
+  const stream = await ask(app, "Hello");
+  stream.piece("Half");
+  stream.close();
   await app.settle();
-  expect(fills()).toHaveLength(light.length);
-  expect(fills()[0]).not.toBe(light[0]);
+  await app.choose("Settings…");
+  const ops = await app.during(async () => {
+    app.realm.publish({ color_scheme: "dark" });
+    await app.settle();
+    app.realm.publish({ color_scheme: "light" });
+    await app.settle();
+  });
+  expect(ops).toEqual([]);
   expectQuiet(app.realm);
 });

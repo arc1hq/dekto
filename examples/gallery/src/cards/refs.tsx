@@ -11,14 +11,22 @@ import {
   type ViewHandle,
 } from "dekto";
 import { type ReactNode, useRef, useState } from "react";
-import { accents, Card, useStyles } from "../kit.js";
+import { accents, CARD_FILL, Card, useStyles } from "../kit.js";
 
 const refStyles = StyleSheet.create({
   heading: { fontSize: 15, fontWeight: "bold" },
   transcript: { height: 120, borderWidth: 1, borderColor: accents.scroll },
   lines: { padding: 6 },
-  // Only as wide as its button, so the wheel beside it still reaches the transcript.
-  jump: { position: "absolute", right: 8, bottom: 8 },
+  // Only as wide as its button, so the wheel beside it still reaches the transcript. The
+  // button floats over text, and its face is translucent while the window is not key, so
+  // the card's fill goes behind it, with the button's own radius.
+  jump: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    borderRadius: 6,
+    backgroundColor: CARD_FILL,
+  },
   // The height is fixed and the width is the card's: what the box says cannot resize it.
   measured: {
     height: 40,
@@ -136,7 +144,6 @@ function TranscriptDemo(): ReactNode {
           <View style={refStyles.jump}>
             <NativeButton
               title="Jump to latest"
-              // It floats over the text, which the grey face would let through.
               variant="accent"
               onPress={() => view.current?.scrollToEnd({ animated: true })}
             />

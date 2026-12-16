@@ -95,9 +95,9 @@ test.skipIf(missing)(
         // What had arrived but was not read yet may go with the connection.
         expect.stringMatching(/^(This (reply (loses (its)?)?)?)?$/),
         [
-          "TypeError",
-          "Network request failed: the connection broke before the whole response had arrived",
-          "connect",
+          "Error",
+          "The reply was cut off: the connection closed before it was complete.",
+          "",
         ],
       ],
       // Pieces that came in one chunk with the second are given before the stop is heard.

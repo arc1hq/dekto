@@ -9,7 +9,11 @@ import type {
   AlertResult,
 } from "../../../packages/dekto/src/host.js";
 import type { Batch } from "../../../packages/dekto/src/protocol.js";
-import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
+import {
+  buttonLooks,
+  compileGallery,
+  createGalleryRealm,
+} from "./gallery.test-helper.js";
 
 const script = await compileGallery();
 
@@ -235,20 +239,23 @@ test("Done renames, closes, and reopening clears the dismissed mark", () => {
   expect(runtime.caught).toEqual([]);
 });
 
-test("Return in the name field activates Done through onSubmit", () => {
+test("the name field submits nothing, so that Return in it is the default button's", () => {
   const runtime = realm();
-  const layer = openSheet(runtime);
-  runtime.event({
-    node: labelled(runtime, "Document name"),
-    kind: "submit",
-    priority: "discrete",
+  openSheet(runtime);
+  const field = allCreates(runtime).find(
+    ({ id }) => id === labelled(runtime, "Document name"),
+  );
+  expect(field?.kind.text_input).toBeDefined();
+  expect(field?.kind.text_input).not.toHaveProperty("submit");
+});
+
+test("Cancel is the Mac's grey button beside the accent Done, which answers Return", () => {
+  const runtime = realm();
+  openSheet(runtime);
+  expect(buttonLooks(runtime.batches.at(-1))).toMatchObject({
+    Cancel: { face: "fill", title: "label", isDefault: false },
+    Done: { face: "accent", isDefault: true },
   });
-  expect(opsOf(runtime.batches.at(-1), "patch")).toContainEqual({
-    op: "patch",
-    id: layer,
-    props: { layer: { set: { sheet: { open: false } } } },
-  });
-  expect(JSON.stringify(runtime.batches.at(-1))).toContain(`${STATUS}Done`);
 });
 
 test("request_close from Escape or Cmd+. closes the sheet and records the key path", () => {

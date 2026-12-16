@@ -19,6 +19,7 @@ import { HostApisSection } from "./cards/host-apis.js";
 import { HoverSection } from "./cards/hover.js";
 import { ListSection } from "./cards/list.js";
 import { ListScrollingSection } from "./cards/list-scrolling.js";
+import { LooksSection } from "./cards/looks.js";
 import { MenuBarSection } from "./cards/menu-bar.js";
 import { MenusSection } from "./cards/menus.js";
 import { MultilineSection } from "./cards/multiline.js";
@@ -122,6 +123,7 @@ function GalleryPage(): ReactNode {
             <StatusItemSection />
             <PasswordSection />
             <WebSocketSection />
+            <LooksSection />
           </>
         }
         middle={

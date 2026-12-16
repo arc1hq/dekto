@@ -31,8 +31,8 @@ export const FIELD_BORDER = 1;
 const DISABLED_FIELD_TEXT = "#bebebe";
 const DARK_DISABLED_FIELD_TEXT = "#565656";
 
-/** NSBox's Dark fill over the Dark window, read offscreen: 40 on 30. */
-const DARK_CARD = "#282828";
+/** A card's fill. Dark is NSBox's over the Dark window, read offscreen: 40 on 30. */
+export const CARD_FILL = { light: "#ffffff", dark: "#282828" } as const;
 /** Secondary text on Dark cards, the gallery header's Dark muted grey. */
 const DARK_SECONDARY = "#a8a59c";
 /**
@@ -59,7 +59,7 @@ export const lightStyles = StyleSheet.create({
   card: {
     padding: 10,
     gap: 6,
-    backgroundColor: "#ffffff",
+    backgroundColor: CARD_FILL.light,
     borderWidth: 1,
     borderColor: "#d8d2c4",
     borderRadius: 8,
@@ -189,7 +189,7 @@ export const darkStyles = StyleSheet.create({
   page: { flexGrow: 1, padding: 12, gap: 10 },
   title: { fontSize: 20, fontWeight: "bold" },
   subtitle: { fontSize: 12, color: DARK_SECONDARY },
-  card: { ...lightStyles.card, backgroundColor: DARK_CARD },
+  card: { ...lightStyles.card, backgroundColor: CARD_FILL.dark },
   // An NSPanel's content fill, the Dark window colour (30), drawn offscreen.
   dialog: { backgroundColor: "#1e1e1e" },
   caption: { fontSize: 11, color: DARK_SECONDARY },

@@ -172,6 +172,15 @@ test("the transcript sticks to its end, and Jump to latest shows only away from 
     ({ id }) => id === app.button("Jump to latest"),
   );
   expect(jump?.kind.view?.style?.background).toBe("accent");
+  // Not even while the window is not key, when that face turns translucent.
+  const placed = app.realm.batches
+    .flatMap((batch) => opsOf(batch, "append"))
+    .find(({ child }) => child === jump?.id);
+  const backing = creates(app.realm).find(({ id }) => id === placed?.parent);
+  expect(backing?.kind.view?.style).toMatchObject({
+    background: [255, 255, 255, 255, 40, 40, 40, 255],
+    border_radius: 6,
+  });
   expect(app.during(() => app.press("Jump to latest"))).toEqual([
     [{ op: "scroll_list", id: app.transcript.id, end: true, animated: true }],
   ]);

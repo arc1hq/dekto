@@ -6,6 +6,7 @@ import {
 } from "../../../packages/dekto/src/batch-ops.test-helper.js";
 import type {
   Batch,
+  ColorValue,
   Event,
   Kind,
   Op,
@@ -227,6 +228,40 @@ export function galleryCard(
     button: (label) =>
       order.find((id) => kinds.get(id)?.view?.accessibility?.label === label),
   };
+}
+
+/** What a button says by its look in the key window, and whether Return presses it. */
+interface ButtonLook {
+  readonly face: ColorValue | undefined;
+  readonly title: ColorValue | undefined;
+  readonly isDefault: boolean;
+}
+
+/** Every button that `batch` creates, by accessibility label. */
+export function buttonLooks(
+  batch: Batch | undefined,
+): Record<string, ButtonLook> {
+  const created = opsOf(batch, "create");
+  const appended = opsOf(batch, "append");
+  return Object.fromEntries(
+    created.flatMap(({ id, kind }) => {
+      const { accessibility, style, default_action } = kind.view ?? {};
+      const label = accessibility?.label;
+      if (accessibility?.role !== "button" || label === undefined) return [];
+      const child = appended.find(({ parent }) => parent === id)?.child;
+      const title = created.find((op) => op.id === child)?.kind.text;
+      return [
+        [
+          label,
+          {
+            face: style?.background,
+            title: title?.style?.color,
+            isDefault: default_action === true,
+          },
+        ],
+      ];
+    }),
+  );
 }
 
 /** The `open_window` and `close_window` ops of `batches`, in commit order. */

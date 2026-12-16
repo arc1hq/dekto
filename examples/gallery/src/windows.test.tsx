@@ -9,6 +9,7 @@ import type {
 } from "../../../packages/dekto/src/protocol.js";
 import { startupEnvironment } from "../../../packages/dekto/src/realm.test-helper.js";
 import {
+  buttonLooks,
   compileGallery,
   createGalleryRealm,
   typed,
@@ -407,6 +408,11 @@ test("a close request on an edited document keeps it open and asks in a Modal in
     parent: 1,
     child: dialog,
   });
+  // No default button: Return presses the focused one, which is Keep editing at first.
+  expect(buttonLooks(asking[0])).toEqual({
+    "Keep editing": { face: "fill", title: "label", isDefault: false },
+    Discard: { face: "fill", title: "destructive", isDefault: false },
+  });
   // Keep editing withdraws the dialog; the window stays.
   const kept = committed(runtime, () => runtime.press("Keep editing", 1));
   expect(windowOps(...kept)).toEqual([]);
@@ -454,6 +460,9 @@ test("a document's Popover and Sheet open as layers in its own window", () => {
     op: "append",
     parent: 2,
     child: note,
+  });
+  expect(buttonLooks(sheet)).toMatchObject({
+    Done: { face: "accent", isDefault: true },
   });
   expect(runtime.errors).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { isDektoError } from "dekto";
 import { at, textAt } from "./json.js";
 import { serverSentEvents } from "./sse.js";
 
@@ -18,6 +19,9 @@ export interface ReplyRequest {
 
 /** The most the model may write, its thinking included. A stream has no deadline to fit in. */
 const MAX_TOKENS = 64_000;
+
+const CUT_OFF =
+  "The reply was cut off: the connection closed before it was complete.";
 
 /** What a server said is wrong, from the JSON the Messages API sends or whatever came. */
 async function refusal(response: Response): Promise<Error> {
@@ -58,7 +62,22 @@ export async function readReply(
     }),
     signal,
   });
-  if (!response.ok) throw await refusal(response);
+  try {
+    if (!response.ok) throw await refusal(response);
+    return await readStream(response, onText);
+  } catch (error) {
+    // The server had answered, so this is not the "connect" of one that is not there.
+    if (isDektoError(error) && error.code === "connect")
+      throw new Error(CUT_OFF, { cause: error });
+    throw error;
+  }
+}
+
+/** Reads the events of a reply whose head has arrived, as `readReply` says. */
+async function readStream(
+  response: Response,
+  onText: (piece: string) => void,
+): Promise<string> {
   let stopReason = "";
   for await (const data of serverSentEvents(response)) {
     const event: unknown = JSON.parse(data);
@@ -84,5 +103,5 @@ export async function readReply(
           : "";
     }
   }
-  throw new Error("The connection closed before the reply was complete.");
+  throw new Error(CUT_OFF);
 }

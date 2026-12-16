@@ -101,10 +101,33 @@ test("a refusal, an error event and an early end are failures", async () => {
     [stream(text("One"), error), "Overloaded"],
     [
       stream(text("One"), ended("end_turn")),
-      "The connection closed before the reply was complete.",
+      "The reply was cut off: the connection closed before it was complete.",
     ],
   ] as const)
     expect((await read(response)).end).toEqual(new Error(message));
+});
+
+test("a connection that breaks once the server has answered cuts the reply off, and other failures stay as they are", async () => {
+  const broken = (error: Error) =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          controller.error(error);
+        },
+      }),
+    );
+  const coded = (code: string) =>
+    Object.assign(new TypeError("Network request failed: gone"), { code });
+  expect((await read(broken(coded("connect")))).end).toEqual(
+    new Error(
+      "The reply was cut off: the connection closed before it was complete.",
+    ),
+  );
+  for (const error of [
+    coded("timeout"),
+    new DOMException("Stopped", "AbortError"),
+  ])
+    expect((await read(broken(error))).end).toBe(error);
 });
 
 test("a refused request says what the server said, or its status", async () => {
