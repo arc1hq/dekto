@@ -1415,9 +1415,11 @@ It counts as one op and carries no text bytes.
 owns nonempty accepted splice arrays in op order, at most one per list per batch;
 a mode reset discards that list's earlier splice arrays in the batch.
 Mode resets also invalidate the declaration through `list` and `list_rows`, even
-when final props are unchanged. A surviving windowed list marked by both `list` and
-`retired_channels` has reset: consumers discard the old logical index and reset the
-offset before reading the final declaration.
+when final props are unchanged. `ChangeSet.list_resets` names the lists that were there
+before the batch and whose logical declaration began, started over or ended in it:
+consumers discard the old logical index and reset the offset before reading the final
+declaration. A list that only starts another selection, or none, is in `retired_channels`
+and not in `list_resets`: it keeps its rows, what is known of them and its place.
 
 Native requests rows through the exact event
 `{"node":65536,"kind":"list_range","revision":0,"start":0,"end":512,"focus":null,"drag":null,"priority":"continuous"}`.
@@ -1472,23 +1474,27 @@ itself or an ancestor, or with an empty viewport or zero cross size, posts
 nothing.
 
 What a list must not lack are the rows of its layout window: those in the viewport and
-`overscan` beyond it on either side. The range of a list that measures its rows also has
-the rows of no extent right before and after those, up to 64 at either edge, as an
-unmounted one could not get an extent; if all its rows are empty, it has the 64 at the
-edge the list keeps. A request is needed when a row of the layout window is unmounted, when
-the mounted rows fail to cover the viewport plus 1.5 viewports ahead in the scroll
-direction, or when a mounted run reaches more than a viewport past the reservoir. For
-this, the rows of the last request count as the mounted ones until JS has answered it:
+`overscan` beyond it on either side. The range of a list that measures its rows also has the
+rows of no extent right before and after those, up to 64 at either edge, as an unmounted one
+could not get an extent; if all its rows are empty, there is nowhere to scroll to, and it
+has the 512 at the edge the list keeps. A request is needed when a row of the layout window
+is unmounted, when the mounted rows fail to cover the viewport plus 1.5 viewports ahead in
+the scroll direction, or when a mounted run reaches more than a viewport past the reservoir.
+For this, the rows of the last request count as the mounted ones until JS has answered it:
 that is what JS will have, and it takes away every row the request does not name.
 
 The request names the layout window and half a viewport more on either side first, then a
-reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)), or 2.25V
-on each side before any wheel input, at most 512 rows in all; V is the viewport length.
-Where 512 rows are too few for the first part, the viewport takes the place of the layout
-window, with what there is room for on either side, half a viewport at most. Where they are
-too few for the viewport with the rows of no extent around it, it goes without those. When the
-mounted row holding focus lies outside that range, it is sent as `focus`. When the
-mounted source row of a reorder drag lies outside it, it is sent as `drag`.
+reservoir ahead (max(3V, overscan + V)) and behind (max(1.5V, overscan + 0.5V)), or 2.25V on
+each side before any wheel input, at most 512 rows in all; V is the viewport length. Where
+512 rows are too few for the first part, the viewport takes the place of the layout window,
+with what there is room for on either side, half a viewport at most. Where they are too few
+for the viewport with the rows of no extent around it, it goes without those. Where the list
+still lacks a row once JS has answered, and has moved less than half a viewport since it
+asked, its rows are shorter than estimated, by how much it cannot know: the next request
+names at least twice as many rows as that one, up to 512, the additional ones on the side
+where that one fell short. When the mounted row holding focus lies outside that range, it is
+sent as `focus`. When the mounted source row of a reorder drag lies outside it, it is sent
+as `drag`.
 
 Requests are coarse. A request identical to the last one posted is never posted
 again. One with the same revision, focus pin and drag pin is posted only
@@ -1504,8 +1510,9 @@ goes one way. Rows that turn out shorter than estimated make at most one more pe
 Once an answer brings all that the list must not lack, a list that stands still makes none.
 A step to and fro makes none, and a stalled JS thread receives only the newest. A request
 with a new rows revision, focus pin or drag pin skips this travel rule. Showing the list
-again, a viewport change of more than half, a config patch, a `scroll_list` and the start of
-a pending Tab traversal clear this history. JS answers with `list_rows` that declares the
+again, a viewport change of more than half, a config patch that changes the axis, the extent or
+the overscan, a reset of the selection, which drops a request that JS has not read, a
+`scroll_list` and the start of a pending Tab traversal clear this history. JS answers with `list_rows` that declares the
 range as a run of its own, or not at all if it has exactly those rows mounted, and native
 never waits for a reply: a declined or identical request produces no batch, and native posts
 again when its need changes. A request computed before a data edit names the old revision and

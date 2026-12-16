@@ -52,6 +52,13 @@ impl Late {
         last
     }
 
+    /// The requests that JS has not read are dropped, as a commit that retires the list's
+    /// channels drops them.
+    pub(super) fn forget(&mut self) {
+        self.hear();
+        assert!(self.heard.take().is_some(), "a request was waiting");
+    }
+
     /// JS mounts `window` and its pins, after an edit of its rows.
     fn mount(&mut self, at: usize, remove: usize, heights: &[f64], window: Range<usize>) {
         // Which header JS mounts follows from the rows as they are after the edit.

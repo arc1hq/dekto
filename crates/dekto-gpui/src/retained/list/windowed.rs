@@ -90,6 +90,27 @@ impl PostedRange {
     }
 }
 
+/// What a request begins with if JS has answered the `last` one and the list lacks some of the
+/// `wanted` rows without having moved, its rows being shorter than it took them to be: twice
+/// as many rows as that one named, if `core` is not as many, up to what a request can name.
+/// They are added where `last` falls short. The list cannot know how short the next rows are,
+/// and to name only those that fill it at their estimate would take a request for every few.
+fn widened(
+    core: std::ops::Range<u32>,
+    wanted: &std::ops::Range<u32>,
+    last: dekto_core::ListRange,
+    count: u32,
+) -> std::ops::Range<u32> {
+    let rows = (2 * (last.end() - last.start())).min(dekto_core::MAX_REQUEST_ROWS);
+    let more = rows.saturating_sub(core.end - core.start);
+    let before = match (wanted.start < last.start(), wanted.end > last.end()) {
+        (true, true) => more / 2,
+        (true, false) => more,
+        (false, _) => 0,
+    };
+    core.start.saturating_sub(before)..core.end.saturating_add(more - before).min(count)
+}
+
 /// The rows a list needs and what a request for them begins with.
 struct Demand {
     /// Rows that must be mounted, or on their way, wherever the list comes to rest: those of
@@ -217,17 +238,16 @@ impl Windowed {
         let count = self.rows.count();
         if geometry.estimated && self.rows.last_positive().is_none() {
             // No row has a place of its own, so the rows at the edge the list keeps are those
-            // that come into view once they have an extent.
-            let edge = |rows: u32| {
-                if keeps_end {
-                    count.saturating_sub(rows)..count
-                } else {
-                    0..count.min(rows)
-                }
+            // that come into view once they have an extent. Native hears of that only while
+            // the row is mounted, and there is nowhere to scroll to, so it wants all it can.
+            let rows = if keeps_end {
+                count.saturating_sub(ROOM)..count
+            } else {
+                0..count.min(ROOM)
             };
             return Demand {
-                wanted: edge(EMPTY_ROWS_WANTED),
-                core: edge(ROOM),
+                wanted: rows.clone(),
+                core: rows,
             };
         }
         let within = |points: f64, empty: u32| {
@@ -340,6 +360,14 @@ impl Windowed {
         if !(lacks || pins_differ || runs_low() || holds_too_many()) {
             return None;
         }
+        let core = match last {
+            Some(last)
+                if lacks && awaited.is_none() && (offset - last.offset).abs() < viewport / 2.0 =>
+            {
+                widened(core, &wanted, last.range, self.rows.count())
+            }
+            _ => core,
+        };
         let reservoir = self.mounted_range(geometry, offset - before, offset + viewport + after);
         let std::ops::Range { start, end } = include_destination(
             self.requested(core, &reservoir),
@@ -745,3 +773,6 @@ impl Renderer {
         self.pull_list(id);
     }
 }
+
+#[cfg(test)]
+mod tests;

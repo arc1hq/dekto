@@ -167,8 +167,12 @@ list's row counts its own factors as any node does (`style::bounded_percentages`
 call its own layout makes), so its ratio, which derives its extent, multiplies its
 subtree's growth; its overridden percentages and insets count too, conservatively.
 `Lists::fixed` reads the mode from `Lists::estimated`, the mode the rows are laid out in.
-A mode change is a `list` change, which releases the list's rows
+A change of the axis, of the mode or of `windowed` releases the list's rows
 (`release_former_children`); each takes its growth again when it is realized.
+
+Any other change of a list's declaration leaves its rows as they are laid out
+(`relays_rows`). A measured list would otherwise compute each row in view again, and only 32
+of them in the first frame: the rows after those would be blank in it.
 
 ## Logical-row store
 
@@ -246,7 +250,11 @@ request, ends that. The place is spent in the layout that knows the size.
   for half a viewport of travel or for the answer to the last one, and every request names
   half a viewport more than the layout window, so that neither a reversal nor rows that turn
   out shorter than estimated make a stream of them
-  ([the rule](../../protocol.md#when-native-posts-list_range)). A `dekto-js` test
+  ([the rule](../../protocol.md#when-native-posts-list_range)). A list that stands still and
+  lacks rows after an answer asks for twice as many as before (`widened`), so a long list whose
+  rows all come out empty takes a request for each 450 rows or so, and not one for every few. In
+  the middle or at the end of the list, its place moves while the rows empty. That counts as
+  travel, so it still takes hundreds of requests there. A `dekto-js` test
   (`windowed_heap`) bounds the JS heap while a 100,000-row list scrolls; see
   [LIST-WINDOW](../../decisions/LIST-WINDOW.md).
 - The list math (`retained::list_anchor`, `list_binding`, `list_index`, `list_logical`,

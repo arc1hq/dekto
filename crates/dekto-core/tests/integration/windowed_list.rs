@@ -471,6 +471,7 @@ fn in_batch_resets_invalidate_equal_props_and_discard_only_earlier_splices() {
         assert!(change.list);
         assert!(change.list_rows);
         assert_eq!(changes.retired_channels, [id(65536)]);
+        assert_eq!(changes.list_resets, [id(65536)]);
         if declaration_before_reset {
             assert!(changes.list_splices.is_empty());
             assert_eq!(tree.list_rows(id(65536)).unwrap().count(), 0);
@@ -544,4 +545,27 @@ fn cached_counts_track_children_edited_while_mode_is_disabled_and_rollback() {
     ])))
     .unwrap();
     assert_eq!(tree.get(id(65536)).unwrap().children().count(), 0);
+}
+
+/// What native knows of a list's rows ends where their declaration does, and only there.
+#[test]
+fn a_list_is_reset_where_its_row_declaration_begins_starts_over_or_ends() {
+    let mut tree = initial();
+    let row_edit = || {
+        let splices = json!([{"at":0,"remove":0,"insert":9}]);
+        rows(65536, 1, 9, json!([]), splices)
+    };
+    let mut resets = |ops: Value| tree.apply(batch(ops)).unwrap().list_resets;
+    assert!(resets(json!([mode_patch(true)])).is_empty(), "the same one");
+    assert!(resets(json!([row_edit()])).is_empty(), "an edit");
+    assert_eq!(resets(json!([mode_patch(false)])), [id(65536)], "it ends");
+    assert_eq!(resets(json!([mode_patch(true)])), [id(65536)], "it begins");
+    let twice = json!([mode_patch(false), mode_patch(true)]);
+    assert_eq!(resets(twice), [id(65536)], "it starts over");
+    let destroyed = json!([mode_patch(false), {"op":"destroy","id":65536}]);
+    assert!(resets(destroyed).is_empty(), "nothing is left to reset");
+    // Native knows nothing of a list that this commit creates.
+    let created = json!([create(65536, true), mode_patch(false), mode_patch(true)]);
+    let changes = Tree::new().apply(batch(created)).unwrap();
+    assert!(changes.list_resets.is_empty());
 }

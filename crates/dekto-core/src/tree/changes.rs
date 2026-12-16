@@ -48,6 +48,11 @@ pub struct ChangeSet {
     pub focuses: Vec<crate::FocusRequest>,
     /// Accepted logical edits after the last mode reset, in op order, at most one per list.
     pub list_splices: Vec<(NodeId, Box<[crate::ListSplice]>)>,
+    /// Lists that were there before this commit and whose logical row declaration began or
+    /// started over in it, or ended, once each: nothing known of such a list's earlier rows
+    /// holds. A list that only starts another selection is not among them, though
+    /// `retired_channels` names it too.
+    pub list_resets: Vec<NodeId>,
     /// Structural edge invalidations recorded only for selectable-list children.
     pub selection_edges: Vec<SelectionEdge>,
     /// Final live nodes requiring initialization or refresh, once per identity.
@@ -130,7 +135,7 @@ pub struct NodeChange {
     /// share the flag because the record has no spare bit.
     pub scroll: bool,
     /// List configuration changed or windowed mode reset within this batch.
-    /// A surviving windowed list also in `retired_channels` needs a fresh logical index.
+    /// A surviving windowed list also in `list_resets` needs a fresh logical index.
     pub list: bool,
     /// Logical row declaration changed.
     pub list_rows: bool,
@@ -369,6 +374,7 @@ impl Tree {
                 selection_events: Vec::new(),
                 created_images: false,
                 list_splices: Vec::new(),
+                list_resets: Vec::new(),
                 selection_edges: Vec::new(),
                 list_scrolls: Vec::new(),
                 focuses: Vec::new(),
@@ -560,6 +566,9 @@ impl Tree {
             if last_reset.contains_key(&change.id) {
                 change.list = true;
                 change.list_rows = true;
+                if !change.created {
+                    changes.list_resets.push(change.id);
+                }
             }
         }
         for (position, undo) in journal.iter().enumerate() {

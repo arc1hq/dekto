@@ -43,13 +43,21 @@ const ROW_FOCUS: dekto_core::Color = dekto_core::Color {
     a: 255,
 };
 
+/// After which commit `windowed_list.js` blocks the JS thread on its own.
+#[derive(Clone, Copy)]
+enum Stall {
+    Never,
+    OnMount,
+    OnSelect,
+}
+
 /// What `windowed_list.js` reads from `globalThis.windowedTest`.
 struct Config {
     count: u32,
     row_height: f64,
     measured: bool,
     initial: u32,
-    stall_on_mount: bool,
+    stall: Stall,
     scroll_target: Option<u32>,
     stick_to_end: bool,
 }
@@ -61,7 +69,7 @@ impl Config {
             row_height: 20.0,
             measured: false,
             initial: 10,
-            stall_on_mount: false,
+            stall: Stall::Never,
             scroll_target: None,
             stick_to_end: false,
         }
@@ -69,12 +77,16 @@ impl Config {
 
     fn prelude(&self) -> String {
         format!(
-            "globalThis.windowedTest={{count:{},rowHeight:{},measured:{},initial:{},stallOnMount:{},scrollTarget:{},stickToEnd:{}}};",
+            "globalThis.windowedTest={{count:{},rowHeight:{},measured:{},initial:{},stall:\"{}\",scrollTarget:{},stickToEnd:{}}};",
             self.count,
             self.row_height,
             self.measured,
             self.initial,
-            self.stall_on_mount,
+            match self.stall {
+                Stall::Never => "never",
+                Stall::OnMount => "mount",
+                Stall::OnSelect => "select",
+            },
             self.scroll_target
                 .map_or_else(|| "undefined".into(), |target| target.to_string()),
             self.stick_to_end
@@ -130,12 +142,14 @@ struct App {
     edit: NodeId,
     probe: NodeId,
     list: NodeId,
+    select: NodeId,
 }
 
 fn find(tree: &Tree) -> Option<App> {
     let column = tree.roots().next()?.children().next()?;
     let mut children = column.children().map(NodeRef::id);
-    let (hold, edit, probe, list) = (
+    let (hold, edit, probe, list, select) = (
+        children.next()?,
         children.next()?,
         children.next()?,
         children.next()?,
@@ -150,11 +164,12 @@ fn find(tree: &Tree) -> Option<App> {
         edit,
         probe,
         list,
+        select,
     })
 }
 
 /// A mounted row: its keyed wrapper and the focusable content `renderItem` returned.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Mounted {
     wrapper: NodeId,
     content: NodeId,
@@ -648,7 +663,7 @@ fn tab_at_the_mounted_edge_waits_for_the_next_row_and_focuses_it_once_mounted() 
     let started = Instant::now();
     let config = Config {
         initial: 5,
-        stall_on_mount: true,
+        stall: Stall::OnMount,
         ..Config::fixed()
     };
     let mut harness = Harness::start(&config)?;
@@ -934,6 +949,82 @@ fn a_conversation_scrolled_up_and_back_has_its_last_rows() -> Result {
         assert!(!harness.mounted()?.contains_key(&last));
         travel(&mut harness, &[2_300.0, 700.0], held)?;
         assert_end_mounted(&mut harness, &config)?;
+        harness.finish();
+    }
+    Ok(())
+}
+
+/// lst-8. A list of the same rows that starts another selection, or none, shows what it did:
+/// its nodes stay, and native asks for nothing.
+#[expect(
+    clippy::float_cmp,
+    reason = "a list that nothing moves keeps its offset to the bit"
+)]
+#[test]
+fn a_list_given_another_selection_mode_stays_where_it_is() -> Result {
+    for measured in [false, true] {
+        let config = Config {
+            measured,
+            ..Config::fixed()
+        };
+        let mut harness = settled(&config)?;
+        let app = harness.app()?;
+        travel(&mut harness, &[1_500.0, 1_510.0], false)?;
+        let (offset, rows) = (harness.offset()?, harness.mounted()?);
+        for mode in ["multiple", "single", "none", "multiple", "none again"] {
+            if mode == "none again" {
+                // "single" comes between, and is not looked at twice.
+                assert!(harness.native.click_node(app.select));
+                let batch = harness.next_batch()?;
+                harness.apply(batch)?;
+            }
+            assert!(harness.native.click_node(app.select));
+            let batch = harness.next_batch()?;
+            assert_eq!(harness.apply(batch)?, [], "{mode}, measured {measured}");
+            assert_eq!(harness.offset()?, offset, "{mode}, measured {measured}");
+            assert_eq!(harness.mounted()?, rows, "{mode}, measured {measured}");
+            harness.assert_viewport_mounted(config.row_height)?;
+        }
+        harness.finish();
+    }
+    Ok(())
+}
+
+/// lst-8. A list that starts another selection loses the request JS has not read, so native
+/// posts it again.
+#[test]
+fn a_request_dropped_by_another_selection_mode_is_posted_again() -> Result {
+    for measured in [false, true] {
+        let config = Config {
+            measured,
+            stall: Stall::OnSelect,
+            ..Config::fixed()
+        };
+        let mut harness = settled(&config)?;
+        let app = harness.app()?;
+        for mode in ["multiple", "single", "none"] {
+            // JS is held once it has sent the mode, before it reads what is posted next.
+            assert!(harness.native.click_node(app.select));
+            let batch = harness.next_batch()?;
+            harness.stalled.recv_timeout(WATCHDOG)?;
+            assert!(!harness.fling(4, -1_000.0)?.is_empty(), "{mode}");
+            if mode != "multiple" {
+                // As the session does for a batch that ends a selection.
+                harness.session.borrow_mut().retired(&[app.list]);
+            }
+            let posted = harness.apply(batch)?;
+            assert_eq!(posted.is_empty(), mode == "multiple", "{mode}");
+            harness.release.send(())?;
+            let posted = match posted {
+                posted if posted.is_empty() => {
+                    let answer = harness.next_batch()?;
+                    harness.apply(answer)?
+                }
+                posted => posted,
+            };
+            harness.settle(posted)?;
+            harness.assert_viewport_mounted(config.row_height)?;
+        }
         harness.finish();
     }
     Ok(())

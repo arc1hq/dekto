@@ -12,6 +12,7 @@ use dekto_core::{
 };
 use std::ops::Range;
 
+mod declaration;
 mod empty;
 mod late;
 mod model;

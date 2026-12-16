@@ -1,14 +1,16 @@
-// The List C acceptance app: a windowed List over many logical rows and three buttons
-// above it. "hold" and "edit" block the JS thread inside a console call that the Rust
+// The List C acceptance app: a windowed List over many logical rows, three buttons
+// above it and one below. "hold" and "edit" block the JS thread inside a console call that the Rust
 // test controls; "edit" then prepends rows, so its commit lands before JS reads any
 // range request queued during the hold. "probe" logs a marker the test waits for, so
-// it can tell which batches JS sent before that marker. The test sets
+// it can tell which batches JS sent before that marker. "select" gives the list its next
+// selection mode, and may block JS once that is committed. The test sets
 // `globalThis.windowedTest` before this bundle runs.
 import { createElement as h, useEffect, useRef, useState } from "react";
 import { List, Pressable, render, Text, View } from "./src/index.ts";
 
 const config = globalThis.windowedTest;
 const PREPENDED = 5;
+const MODES = [undefined, "multiple", "single"];
 
 const styles = {
   button: { width: 160, height: 40, backgroundColor: "#3b5bdb" },
@@ -40,9 +42,13 @@ function App() {
   const [data, setData] = useState(() =>
     Array.from({ length: config.count }, (_, id) => ({ id })),
   );
+  const [selects, setSelects] = useState(0);
   useEffect(() => {
-    if (config.stallOnMount) console.log("stall");
+    if (config.stall === "mount") console.log("stall");
   }, []);
+  useEffect(() => {
+    if (config.stall === "select" && selects > 0) console.log("stall");
+  }, [selects]);
   const extent = config.measured
     ? { estimatedItemExtent: 20 }
     : { itemExtent: config.rowHeight };
@@ -80,11 +86,16 @@ function App() {
       windowed: true,
       initialNumToRender: config.initial,
       stickToEnd: config.stickToEnd,
+      selectionMode: MODES[selects % MODES.length],
       data,
       keyExtractor: (item) => String(item.id),
       style: styles.list,
       ...extent,
       renderItem: ({ index }) => h(Row, { index }),
+    }),
+    h(Pressable, {
+      style: styles.button,
+      onPress: () => setSelects((count) => count + 1),
     }),
   );
 }

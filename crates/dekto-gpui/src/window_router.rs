@@ -198,6 +198,10 @@ impl WindowRouter {
             let target = self.target(tree, pass, splice.0);
             pass.slice(target).changes.list_splices.push(splice);
         }
+        for id in std::mem::take(&mut changes.list_resets) {
+            let target = self.target(tree, pass, id);
+            pass.slice(target).changes.list_resets.push(id);
+        }
         for edge in std::mem::take(&mut changes.selection_edges) {
             let target = self.target(tree, pass, edge.list);
             pass.slice(target).changes.selection_edges.push(edge);

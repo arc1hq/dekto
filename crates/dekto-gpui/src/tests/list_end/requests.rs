@@ -136,6 +136,45 @@ fn rows_that_shrink_ask_once_until_js_answers(app: &mut TestAppContext) {
     }
 }
 
+/// A list of 3,000 rows at its start, with an estimate of 100 points, whose rows all get
+/// `height`. Returns how many rows each request named until it rested.
+fn shortened(app: &mut TestAppContext, height: f64) -> (Late, Vec<u32>) {
+    let reading = Reading {
+        windowed: true,
+        estimate: Some(100.0),
+    };
+    let mut late = opened(app, reading, &[], false);
+    late.edit(0, 0, &vec![100.0; 3_000]);
+    late.rest();
+    late.posted.clear();
+    late.resize(0..3_000, |_| height);
+    late.rest();
+    let named = late.posted.iter().map(|range| range.end() - range.start());
+    let named = named.collect();
+    (late, named)
+}
+
+/// lst-8. It took 500 requests, one for each six rows or so.
+#[gpui::test]
+fn a_long_list_is_emptied_with_few_requests(app: &mut TestAppContext) {
+    let (mut late, named) = shortened(app, 0.0);
+    late.assert_shown("emptied");
+    assert!(named.len() <= 16, "{named:?}");
+}
+
+#[gpui::test]
+fn rows_shorter_than_estimated_are_not_asked_for_by_the_hundred(app: &mut TestAppContext) {
+    for (height, requests, rows) in [(50.0, 2, 40), (20.0, 2, 80), (5.0, 4, 320)] {
+        let (mut late, named) = shortened(app, height);
+        late.assert_shown("shortened");
+        assert!(named.len() <= requests, "{height} points: {named:?}");
+        assert!(
+            named.iter().all(|&count| count <= rows),
+            "{height} points: {named:?}"
+        );
+    }
+}
+
 #[gpui::test]
 fn a_long_list_emptied_and_filled_again_starts_with_its_first_row(app: &mut TestAppContext) {
     for estimate in [10.0, 100.0] {
@@ -182,5 +221,40 @@ fn a_long_list_emptied_at_its_end_takes_no_room(app: &mut TestAppContext) {
         });
         assert_eq!(room.to_bits(), 0.0_f64.to_bits(), "{reading:?}");
         assert_eq!(late.feed.mounted, 988..1_500, "{reading:?}");
+    }
+}
+
+/// lst-8. Native hears of a row that gets content only while that is mounted, and a list
+/// without any has nowhere to scroll to, so nothing else would bring the row into view. The
+/// request that JS answers here is for the rows as they were before the last one emptied.
+#[gpui::test]
+fn a_list_emptied_before_js_answers_shows_a_row_that_comes_back(app: &mut TestAppContext) {
+    for estimate in [10.0, 100.0] {
+        let reading = Reading {
+            windowed: true,
+            estimate: Some(estimate),
+        };
+        let mut late = opened(app, reading, &[0.0; 300], false);
+        late.resize(0..200, |_| 10.0);
+        // Down to the last of them, so that each gets its height.
+        for _ in 0..8 {
+            late.deliver();
+            late.wheel(-300.0);
+            while late.feed.window.step(0) > 0 {}
+        }
+        assert_eq!(late.feed.offset().to_bits(), 1_750.0_f64.to_bits());
+        late.posted.clear();
+        late.send(vec![to_offset(0.0)]);
+        assert!(late.deliver());
+        while late.feed.window.step(0) > 0 {}
+        late.resize(0..200, |_| 0.0);
+        assert!(late.deliver());
+        late.rest();
+        assert!(!late.posted.is_empty(), "it asked for fewer rows");
+        assert_eq!(late.feed.mounted, 0..300, "{reading:?}");
+        late.resize(150..151, |_| 80.0);
+        late.rest();
+        late.assert_shown("a row that came back");
+        assert!(late.feed.painted(150).is_some(), "{reading:?}");
     }
 }

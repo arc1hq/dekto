@@ -3,7 +3,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { expect, test } from "vitest";
-import { opsOf, textWrites } from "./batch-ops.test-helper.js";
+import { ops, opsOf, textWrites } from "./batch-ops.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import { List } from "./list.js";
 import { remapRanges, remapRow } from "./list-diff.js";
@@ -43,6 +43,7 @@ globalThis.api = {
     h(List, {itemExtent: 20, renderItem, selectionMode: 'multiple', ...props, keyExtractor, onSelectionChange: props.recordFirst}),
     h(List, {itemExtent: 20, renderItem, selectionMode: 'multiple', ...props, keyExtractor: reverseKey, onSelectionChange: props.recordSecond}))); },
   list(props) { root.render(h(List, {itemExtent: 20, keyExtractor, renderItem, ...props})); },
+  sized(props) { root.render(h(List, {keyExtractor, renderItem, ...props})); },
   marked(props) { root.render(h(List, {itemExtent: 20, keyExtractor, renderItem: markItem, ...props})); },
   sections(props) { root.render(h(SectionList, {itemExtent: 20, keyExtractor, renderItem,
     renderSectionHeader: header, ...props})); },
@@ -57,6 +58,8 @@ type Props = Record<string, unknown>;
 interface Api {
   pair(props: Props): void;
   list(props: Props): void;
+  /** A List whose props name the extent of its rows. */
+  sized(props: Props): void;
   marked(props: Props): void;
   sections(props: Props): void;
   controlled(props: Props): void;
@@ -268,6 +271,48 @@ test("a selection mode change starts a new epoch and requests the default again"
       cursor: 0,
     },
   ]);
+});
+
+test("a list declared anew keeps its node and its rows, whatever has changed", () => {
+  const data = Array.from({ length: 40 }, (_, row) => String(row));
+  const single = { selectionMode: "single" };
+  const multiple = { selectionMode: "multiple" };
+  const declarations: Props[] = [
+    single,
+    multiple,
+    { ...multiple, allowsEmptySelection: false, selectionHighlight: "none" },
+    {},
+    { onReorder: () => {} },
+    { stickyHeaderIndices: [0, 7] },
+    { overscan: 400 },
+    { stickToEnd: true },
+    { style: { gap: 8, padding: 30 } },
+    {},
+  ];
+  for (const windowed of [false, true])
+    for (const extent of ["itemExtent", "estimatedItemExtent"]) {
+      const runtime = realm();
+      const list = { data, windowed, [extent]: 20 };
+      runtime.render("sized", list);
+      const mounted = runtime.batches.length;
+      const created = new Set(
+        ops(runtime.batches).flatMap((op) =>
+          op.op === "create" ? [op.id] : [],
+        ),
+      );
+      for (const declaration of declarations)
+        runtime.render("sized", { ...list, ...declaration });
+      runtime.render("sized", { ...list, [extent]: 30 });
+      const changes = runtime.batches.slice(mounted);
+      expect(changes).toHaveLength(declarations.length + 1);
+      // A list that can be reordered has an announcement beside it. The rest stays.
+      const moved = ops(changes).filter(
+        (op) =>
+          ("parent" in op && op.parent === LIST) ||
+          (op.op === "destroy" && created.has(op.id)),
+      );
+      expect(moved).toEqual([]);
+    }
 });
 
 test("policy props patch the list config without a new epoch", () => {

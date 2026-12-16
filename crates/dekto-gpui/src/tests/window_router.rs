@@ -204,6 +204,7 @@ fn requests_events_and_channels_go_to_the_window_of_their_node() {
         }])
     };
     changes.list_splices = vec![(n(10), splice()), (n(21), splice())];
+    changes.list_resets = vec![n(10), n(21)];
     changes.selection_edges = vec![
         SelectionEdge {
             list: n(10),
@@ -239,6 +240,8 @@ fn requests_events_and_channels_go_to_the_window_of_their_node() {
     assert_eq!(main.list_splices.len(), 1);
     assert_eq!(main.list_splices[0].0, n(21));
     assert_eq!(other.list_splices[0].0, n(10));
+    assert_eq!(main.list_resets, [n(21)]);
+    assert_eq!(other.list_resets, [n(10)]);
     assert_eq!(main.selection_edges[0].list, n(20));
     assert_eq!(other.selection_edges[0].list, n(10));
     assert_eq!(main.slider_events, [event(21)]);

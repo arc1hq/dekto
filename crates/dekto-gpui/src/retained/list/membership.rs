@@ -2,8 +2,8 @@
 //! of their indices, and realizing and releasing rows.
 
 use super::geometry::ModeRows;
-use super::{list_config, list_mode};
-use crate::retained::list_anchor::Change;
+use super::{list_config, list_mode, measured_extent};
+use crate::retained::list_anchor::{Change, Configuration, Mode};
 use crate::retained::list_index::ExtentMode;
 use crate::retained::list_logical::Splice;
 use crate::retained::nodes::{Content, Slot};
@@ -221,9 +221,11 @@ impl Renderer {
         for &(change, node) in switched {
             if let Some(declared) = props(node).filter(|props| props.list.is_some()) {
                 let new = self.lists.declared.insert(change.id);
+                let relaid = new || self.relays_rows(node);
                 self.start_list_scroll(change.id, scroll_axes(declared));
                 self.declare_list_end(node, new);
-                if !change.created
+                if relaid
+                    && !change.created
                     && let Some(slot) = self.nodes.slot(change.id)
                 {
                     self.release_former_children(tree, slot, node);
@@ -310,7 +312,16 @@ impl Renderer {
             .filter_map(|(_, node)| node.parent().map(NodeRef::id))
             .filter(|id| self.lists.windowed.contains_key(id))
             .collect();
-        let retired: NodeSet = changes.retired_channels.iter().copied().collect();
+        for id in &changes.list_resets {
+            self.lists.windowed.remove(id);
+        }
+        // A request that JS has not read is dropped with the list's channels, also when only
+        // its selection starts over. Waiting for the answer would leave rows out for good.
+        for id in &changes.retired_channels {
+            if let Some(state) = self.lists.windowed.get_mut(id) {
+                state.last_posted = None;
+            }
+        }
         let mut updated = NodeSet::default();
         for &(change, node) in live_changes {
             if !self.lists.contains(change.id) {
@@ -323,9 +334,6 @@ impl Renderer {
                 || hidden_parents.contains(&change.id)
             {
                 let splices = splice_sets.get(&change.id).map_or(&[][..], Vec::as_slice);
-                if change.list && retired.contains(&change.id) {
-                    self.lists.windowed.remove(&change.id);
-                }
                 self.update_windowed(tree, node, splices);
                 updated.insert(change.id);
             }
@@ -335,11 +343,31 @@ impl Renderer {
         }
     }
 
-    /// A View that becomes a list drops the derived state of every former child,
-    /// including hidden children that own slots but are absent from the stored
-    /// child list. The list's window realizes rows afresh; without this, hidden
-    /// children would keep slots no list window or release walk can reach.
-    /// Linear in the children of the switched View, once per mode switch.
+    /// Whether list `node`'s declaration lays its rows out in another way than the latest
+    /// layout did, or in other sizes: along the other axis, at declared extents instead of
+    /// measured ones or the reverse, or mounted by a window or not. Rows laid out for any
+    /// other declaration stay as they are, and a measured list need not spend the row
+    /// computations of a frame on them, which would leave all rows after those blank in it.
+    fn relays_rows(&self, node: NodeRef<'_>) -> bool {
+        let config = list_config(node);
+        let declared = Configuration {
+            axis: config.axis,
+            mode: if measured_extent(config.extent) {
+                Mode::Measured
+            } else {
+                Mode::Fixed
+            },
+        };
+        let presented = self.lists.presented.get(&node.id());
+        presented.is_none_or(|presented| presented.configuration != declared)
+            || self.lists.windowed_configs.contains(&node.id()) != config.windowed
+    }
+
+    /// A View that becomes a list, or a list that lays its rows out in another way
+    /// (`relays_rows`), drops the derived state of every former child, including hidden
+    /// children that own slots but are absent from the stored child list. The list's window
+    /// realizes rows afresh; without this, hidden children of a former View would keep slots
+    /// no list window or release walk can reach. Linear in the children, once per switch.
     fn release_former_children(&mut self, tree: &Tree, list: Slot, node: NodeRef<'_>) {
         let former: Vec<Slot> = node
             .children()
