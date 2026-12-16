@@ -103,7 +103,10 @@ asks for no frames. With nothing waiting, layout checks two empty maps per list;
 An `offset` is held only while it is at the end, which rows estimated too short can put
 before the place that was asked for: each pass that measures rows goes there again, until
 it is not at the end or the last row is mounted and every window is ready. From there the
-anchor of the leading row keeps what the list shows.
+anchor of the leading row keeps what the list shows. An offset that the list could reach
+only if its rows were 16 times as long as they are taken to be (`Renderer::outruns_list`)
+stands for the end, as `scrollTo` with a huge number does: the rows there are measured
+first, so the list gets there in as many frames as with `scrollToEnd`.
 
 Where a request lands also decides whether a list with `stick_to_end` follows its end, and
 each of these passes decides again. One that stopped short of the end is judged once more

@@ -32,6 +32,12 @@ thread_local! {
     static SCROLL_PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// How many times longer than estimated the rows of a list may turn out before an offset that
+/// was asked for is found where it is, and not from the end (`Renderer::outruns_list`). It
+/// only decides which rows are measured first, so a worse estimate costs frames or moves the
+/// place, and the list still settles.
+const OUT_OF_REACH: f64 = 16.0;
+
 // Each waiting request is one map value; keep it to core's target and its flag.
 const _: () = assert!(size_of::<WaitingScroll>() <= 32);
 
@@ -363,6 +369,22 @@ impl Renderer {
         if let Some(hold) = self.focus.scroll_holds.get(&id).copied() {
             self.place_list_scroll(tree, slot, geometry, hold.target());
         }
+    }
+
+    /// Whether the offset `asked` that list `id` is held to is one only its end can answer,
+    /// as in `scrollTo` with a huge number: the rows would have to be `OUT_OF_REACH` times as
+    /// long as they are taken to be to reach it. The rows at the end are then measured first,
+    /// as for a `scrollToEnd`. Any nearer offset may be a place between the rows, which is
+    /// found by measuring from the leading one.
+    pub(in crate::retained) fn outruns_list(
+        &self,
+        id: NodeId,
+        asked: dekto_core::ScrollOffset,
+    ) -> bool {
+        self.lists.presented.get(&id).is_some_and(|presented| {
+            let offset = main_axis(self.list_offset(id), presented.configuration.axis);
+            asked.get() >= OUT_OF_REACH * (offset + presented.geometry.viewport)
+        })
     }
 
     /// Ends the holds whose target is mounted, called once every window is ready: a

@@ -614,6 +614,28 @@ fn an_offset_decides_by_where_the_rows_put_it_and_not_by_too_small_an_estimate(
 }
 
 #[gpui::test]
+fn an_offset_out_of_reach_takes_the_frames_that_the_end_takes(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        for heights in [vec![100.0; 60], vec![20.0; 400]] {
+            let [end, offset] = [to_end(), to_offset(1.0e9)].map(|request| {
+                let mut feed = Feed::closed(app, reading);
+                feed.open(&heights, true, vec![to_offset(0.0)]);
+                feed.settle();
+                let before = feed.window.frames();
+                feed.window.commit(vec![request]).unwrap();
+                if !reading.windowed {
+                    feed.assert_filled("its first frame");
+                }
+                feed.settle();
+                feed.assert_at_end("asked");
+                feed.window.frames() - before
+            });
+            assert_eq!(offset, end, "{reading:?}: {} rows", heights.len());
+        }
+    }
+}
+
+#[gpui::test]
 #[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
 fn a_list_asked_for_its_start_shows_that_in_its_first_frame(app: &mut TestAppContext) {
     for reading in mounted_readings() {
