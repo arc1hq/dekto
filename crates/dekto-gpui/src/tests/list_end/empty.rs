@@ -131,3 +131,83 @@ fn the_rows_at_the_edge_a_list_keeps_come_back_first(app: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn lists_filled_in_one_frame_leave_one_another_rows_to_measure(app: &mut TestAppContext) {
+    const ROWS: u32 = 40;
+    let height = |row: u32| 24.0 + 16.0 * f64::from(row % 4);
+    // Every row mounted, windowed, and windowed at its end.
+    let lists = [(71_000, 24.0), (72_000, 60.0), (73_000, 100.0)];
+    let node = |list: u64, row: u32| list + 1 + u64::from(row);
+    let mut ops = vec![
+        view(
+            LIST,
+            styled(Style {
+                direction: Some(dekto_core::Direction::Row),
+                ..fixed(300.0, VIEWPORT)
+            }),
+        ),
+        append(0, LIST),
+    ];
+    for (list, estimate) in lists {
+        let config = ListConfig {
+            windowed: list > 71_000,
+            stick_to_end: list == 73_000,
+            extent: ListExtent::Estimated(EstimatedItemExtent::new(estimate).unwrap()),
+            ..super::super::commit_requests::list()
+        };
+        let props = Props {
+            list: Some(Box::new(config)),
+            ..styled(fixed(100.0, VIEWPORT))
+        };
+        ops.extend([view(list, props), append(LIST, list)]);
+        for row in 0..ROWS {
+            ops.push(view(node(list, row), styled(fixed(100.0, 0.0))));
+            ops.push(append(list, node(list, row)));
+        }
+        if list > 71_000 {
+            let all = ListRun {
+                start: 0,
+                count: ROWS,
+            };
+            let splice = ListSplice {
+                at: 0,
+                remove: 0,
+                insert: ROWS,
+            };
+            let rows = ListRowsRequest::new(id(list), 1, ROWS, [all].into(), [splice].into());
+            ops.push(Op::ListRows(Box::new(rows.unwrap())));
+        }
+    }
+    let mut window = TestWindow::open(app);
+    window.commit(ops).unwrap();
+    while window.step(0) > 0 {}
+    let resize = super::super::scroll_requests::resize;
+    let rows = lists
+        .iter()
+        .flat_map(|&(list, _)| (0..ROWS).map(move |row| (list, row)));
+    let filled = rows.map(|(list, row)| resize(node(list, row), 100.0, height(row)));
+    window.commit(filled.collect()).unwrap();
+    for (list, _) in lists {
+        let viewport = window.bounds(list).unwrap();
+        let end = list == 73_000;
+        let mut filled = 0.0;
+        for nth in 0..ROWS {
+            let row = if end { ROWS - 1 - nth } else { nth };
+            let top = if end {
+                VIEWPORT - filled - height(row)
+            } else {
+                filled
+            };
+            let painted = window.painted(node(list, row)).map(|painted| {
+                let place = (painted.top() - viewport.top(), painted.size.height);
+                (f64::from(place.0), f64::from(place.1))
+            });
+            assert_eq!(painted, Some((top, height(row))), "{list}: row {row}");
+            filled += height(row);
+            if filled >= VIEWPORT {
+                break;
+            }
+        }
+    }
+}

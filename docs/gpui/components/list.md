@@ -35,6 +35,11 @@ from its logical rows, not from `EmptyRows` (`windowed_candidates`), by the same
 the edge the list keeps. Where no row in view has an extent, that edge is the last row that
 has one, or the end of the list that it keeps.
 
+Any number of empty rows are in the viewport at once, so one such list could take all 32
+computations of a frame. A windowed pass ranks its rows once; it passes over the empty ones
+that are left as soon as those it measured fill the viewport, and they wait for a later
+phase. A mounted list ranks its rows anew after each measurement and needs no such rule.
+
 ## Placement memo
 
 `PlacementMemo` lets a later phase of one `layout_list_set` pass skip re-placing a list

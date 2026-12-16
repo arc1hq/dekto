@@ -160,10 +160,17 @@ impl Renderer {
             self.lists.row_work.sticky_phase,
         );
         let mut measured = Vec::new();
+        let mut gained = 0.0;
         let mut processed =
             NodeSet::with_capacity_and_hasher(candidates.len(), NodeIdState::default());
         for candidate in candidates {
             if candidate.priority != self.lists.row_phase || !processed.insert(candidate.id) {
+                continue;
+            }
+            // Any number of empty rows are in the viewport until those before them get an
+            // extent. The rest wait for a later phase, and leave the frame's row
+            // computations to the viewports of other lists.
+            if candidate.empty && gained >= anchor_geometry.viewport {
                 continue;
             }
             if !self.lists.row_work.admit(id, candidate.id) {
@@ -188,6 +195,9 @@ impl Renderer {
                     accepted: true,
                 } => {
                     measured.push((candidate.row, extent));
+                    if candidate.empty {
+                        gained += extent;
+                    }
                     row
                 }
                 Computed::Measured {
@@ -293,6 +303,8 @@ impl Renderer {
 pub(super) struct WindowedCandidate {
     pub(super) id: NodeId,
     pub(super) row: LogicalRow,
+    /// It takes no room as yet.
+    empty: bool,
     /// The layout phase that measures it, as in `candidate_order`: 0 holds the focus
     /// reveal, 1 is the sticky pin, 2 is the anchor row, 3 intersects the viewport, and 4
     /// is overscan.
@@ -431,6 +443,7 @@ pub(super) fn windowed_candidates(
         .map(|(reach, row, id)| WindowedCandidate {
             id,
             row,
+            empty: reach.empty,
             priority: priority(row, reach, id),
         })
         .collect();
@@ -447,6 +460,7 @@ pub(super) fn windowed_candidates(
             WindowedCandidate {
                 id,
                 row,
+                empty: false,
                 priority: 0,
             },
         );
@@ -470,6 +484,7 @@ fn windowed_pin(state: &Windowed, id: NodeId) -> Option<WindowedCandidate> {
     (info.visible && info.extent > 0.0).then_some(WindowedCandidate {
         id,
         row,
+        empty: false,
         priority: 0,
     })
 }
