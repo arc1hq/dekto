@@ -11,7 +11,7 @@ infinities and non-numbers throw during render. The fill's width is the fraction
 track's content box as a percent length. Tiny fractions print in exponent form
 (`"5e-7%"`), which `"N%"` lengths accept (STYLE-EXP). Defaults: track 160 × 4 pt, radius
 2, #d9dce1 in Light and white at 20/255 in Dark (`trackColor` wins over a `style`
-background); fill #007AFF in both. The fill keeps
+background); fill `"accent"`. The fill keeps
 radius 2 whatever the track's, and the overflow clip is rectangular, so a custom track
 radius is not traced. Fill changes snap (no native width transition), a static bar
 requests no frames, and an update is one batch: a style patch for the fill and an
@@ -31,12 +31,12 @@ Live AX attributes, VoiceOver speech and update announcements have not been chec
 
 ## Appearance
 
-ProgressBar reads `useColorScheme()`, so a live appearance change repaints the default
-track in one patch-only batch. The Dark track is NSProgressIndicator's bar (determinate)
+ProgressBar declares its track as a pair and its fill as `"accent"`, so native turns both and
+no batch is sent (HUE-1). The Dark track is NSProgressIndicator's bar (determinate)
 drawn offscreen under darkAqua, solved over black and white as for the
 [toggles](button.md#checkbox-switch-and-radiogroup-colours) (DARK-3). Its interior is white
-at 20/255 (`AppKitColor.CONTROL_FILL_DARK`, the Dark face SegmentedControl also draws, and
-Picker's `"fill"`), and its fill is the nominal accent (0,122,255) in both appearances. AppKit also
+at 20/255 (`AppKitColor.CONTROL_FILL_DARK`, the Dark value of the `"fill"` that SegmentedControl and
+Picker draw), and its fill is the accent. AppKit also
 strokes the track with a 0.5 pt edge (white at 29/255 in Dark, black at 32/255 in Light),
 which Dekto does not draw. Its Light interior is black at 15/255, 240 on white, where Dekto
 keeps #d9dce1. In a non-key window the fill turns grey 170, and Dekto keeps the accent.

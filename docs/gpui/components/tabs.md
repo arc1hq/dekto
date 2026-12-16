@@ -110,8 +110,8 @@ minimum, which still fits a row but not those columns.
 
 ## SegmentedControl colours
 
-SegmentedControl (`packages/dekto/src/segmented-control.ts`) takes its inks from
-`useColorScheme()`, so a live appearance change repaints it in one patch batch.
+SegmentedControl (`packages/dekto/src/segmented-control.ts`) declares its colours as pairs and names, so native turns it when the appearance or the accent
+colour changes, and no batch is sent (HUE-1).
 `backgroundColor` and a `style` background set the track, and `fontStyle` and
 `activeFontStyle` colours the labels, in both appearances.
 
@@ -136,7 +136,7 @@ and the parent (desk-9). Margins and a row sibling behave as in [sizing](#sizing
 outside a centring or start column, and beside a 200 pt sibling in a 220 pt row the
 track is 117.5 pt and the sibling 102.5 pt. `maxWidth` and `minWidth` both `"auto"` lift
 the bound, and the control overflows a narrower parent at its labels again (229 pt).
-`tintColor` (default `controlAccentColor`, `#007AFF`) fills the selected segment and
+`tintColor` (default `"accent"`, `controlAccentColor`) fills the selected segment and
 draws the focus ring in both.
 
 | Part                                        | Light           | Dark             |
@@ -146,7 +146,7 @@ draws the focus ring in both.
 | Unselected label                            | `#222222`       | white at 216/255 |
 | Selected fill                               | `tintColor`     | same             |
 | Selected label                              | white           | same             |
-| Disabled selected fill                      | `#91b8f1`       | `#2b538b`        |
+| Disabled selected fill, whatever the accent | `#91b8f1`       | `#2b538b`        |
 | Disabled label                              | opacity 0.2917  | same             |
 | Disabled selected label                     | opacity 128/255 | same             |
 
@@ -178,8 +178,8 @@ put on screen. look-5 ran the same probe under `aqua` for the Light track and se
   fixed, so an app `fontStyle` still sizes the control (a 20 pt label makes it 31 pt).
   Labels stay at Dekto's 14 pt where AppKit draws 13 pt.
 - Selected segment: the fill is (6, 125, 255) in Dark and (0, 119, 249) in Light,
-  AppKit's shading of `controlAccentColor`, which is (0, 122, 255) in both. Dekto keeps
-  the nominal accent in both, as Light already did, so the fill and the focus ring are
+  AppKit's shading of `controlAccentColor`, which is (0, 122, 255) for the blue one. Dekto draws
+  the accent itself in both, so the fill and the focus ring are
   one colour. The selected label is white in both.
 
 A disabled segment (look-4) keeps full opacity, its separator and the track, as AppKit

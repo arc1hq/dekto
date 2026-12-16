@@ -14,7 +14,7 @@ styles the ▸/▾ mark Text, named like RadioGroup's `labelStyle`; unset, the m
 style and follows the system label colour, so an app that draws its own light surface in
 Dark sets a colour there, as on its title.
 
-The header is one button with `focusable: "keyboard"`, an accessibility-hidden text mark and declared
+The header's focus border is `"accent"`. It is one button with `focusable: "keyboard"`, an accessibility-hidden text mark and declared
 `accessibilityState.expanded`; pointer, Space, Enter and assistive activation use the
 native press path ([button](button.md#activation-keys)). Children always mount, even
 when initially collapsed, and only the content wrapper's `hidden` changes, so React

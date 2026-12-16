@@ -71,13 +71,14 @@ triangles through DP-FIX-7's 4x MSAA emulator against AppKit's coverage maps.
 
 `Interest::CHEVRON` is a bit of the `NATIVE` mask, so Views without a chevron take no new
 branch ([paint loop](paint-loop.md#native-content)). The out-of-line `record_chevron`
-pushes one `PaintOp::Path` in the declared colour times the inherited opacity, after the
+pushes one `PaintOp::Path` in the declared colour, resolved for the window there (HUE-1),
+times the inherited opacity, after the
 background and before children and border, under the clip in effect, and nothing at zero
 opacity. While the window is not key, a declared `inactive_color` (v59) replaces the
 colour (`chevron::ink`): paint reads the traversal's `inactive` flag, which the Stepper
 and date arrows already read, and the surface's activation change notifies, so the next
 frame repaints the mark with no commit and no JS. A mark without one keeps its colour
-in both states. `Toolbar`'s » declares one ([toolbar](toolbar.md#inactive-dimming));
+in both states. Both take one colour, a pair or a system colour's name. `Toolbar`'s » declares one ([toolbar](toolbar.md#inactive-dimming));
 ComboBox and Picker do not, since no inactive ink of theirs has been measured. The mark adds nothing to accessibility. Still to check on screen: antialiasing
 of the 1.5 pt stroke against AppKit at 1x and 2x (GPUI uses 4x MSAA for paths), the Dark
 inks, and whether the active pop-up's accent box and white chevrons should be built.

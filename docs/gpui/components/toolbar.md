@@ -23,7 +23,7 @@ make it a checkbox. A `selected` that is neither a boolean nor null (only untype
 passes one) throws `TypeError: selected must be a boolean` at render. Icon-only items are 36×36 points in a unified bar (strip height at
 least 52) and 30×24 in a compact one, with radius 6 and a reserved 2 point transparent
 border that becomes the `#99caff` focus ring. Hover, pressed and selected backgrounds
-follow the colour scheme. A disabled item has the shared disabled opacity, 0.2917
+are colour pairs, as its label's inks are, so native turns them with the appearance. A disabled item has the shared disabled opacity, 0.2917
 ([appearance](appearance.md#disabled-controls)), no `onPress`, no focus and no
 interaction overlays. Its `#1d1d1f` label then reads 189 on white, where desk-1 measured
 AppKit's disabled toolbar label at 191 (it was 142 at 0.5).
@@ -91,8 +91,7 @@ With `overflow` on (the default), `toolbar.ts` emits:
   pressed and focus-ring looks, and the native `double_right` [chevron](chevron.md),
   two stroked chevrons in a 15.5 x 14 pt ink box as desk-15 measured. Its ink is grey
   111 in Light and 141 in Dark, desk-15's on-screen values as opaque greys: no colour
-  in `appkit-palette.ts` is near either, and a chevron colour is a wire channel tuple,
-  not a palette hex. While the window is not key it draws the chevron's
+  in `appkit-palette.ts` is near either. They are one pair, which native resolves. While the window is not key it draws the chevron's
   `inactive_color`, 181 (`#b5b5b5`) in Light and 98 (`#626262`) in Dark, the inks
   desk-16 measured on AppKit's » ([Inactive dimming](#inactive-dimming)). In a
   unified bar (strip at least 52 points) it is AppKit's
@@ -383,8 +382,7 @@ region in Light, brightest in Dark, as 8-bit grey (bar background 255 Light, 30 
 
 Another key window of the same app and an inactive app gave byte-identical inks, so the
 signal is "window not key". Contrast against the bar falls to 0.40–0.43 of the key
-value in Light and 0.28–0.40 in Dark; it is not one alpha, so text declares a colour per
-scheme, not an opacity. The bar background and the unbordered symbol do not change; the
+value in Light and 0.28–0.40 in Dark; it is not one alpha, so text declares a colour pair, not an opacity. The bar background and the unbordered symbol do not change; the
 bordered symbol dims like text.
 
 `ToolbarItem` declares `inactiveStyle.color` `#b2b2b2` (178) in Light and `#6e6e6e`
@@ -396,7 +394,7 @@ about 232 Light and 53 Dark against AppKit's 218 and 66: the shared disabled opa
 matches AppKit's active disabled label and is lighter than its inactive one. The item box and the bar declare
 nothing; the bezel change belongs to AppKit's glass bezel, which Dekto's items do not
 draw. Title text is app-owned and dims only when the app declares it, for example
-`inactiveStyle: { color: dark ? "#565656" : "#b7b7b7" }` (AppKit's 86 and 183).
+`inactiveStyle: { color: { light: "#b7b7b7", dark: "#565656" } }` (AppKit's 183 and 86).
 
 The » dims too. desk-16 measured AppKit's overflow button, a bordered button that dims
 like the bordered symbol: its chevrons go from 111 to 181 in Light (on a 242 face) and

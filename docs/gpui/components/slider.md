@@ -14,6 +14,10 @@ a frame but no layout or restyle. A part with no area is not recorded (a slider 
 minimum draws no fill), since the scene drops a quad whose clipped, device-snapped bounds
 are empty (crates/gpui/src/window.rs:4934; crates/gpui/src/scene.rs:87).
 
+The track, fill and thumb colours each take one colour, a pair or a system colour's name,
+resolved for the window while the quads are recorded (HUE-1). An undeclared fill, and with
+it the focus ring, is `"accent"` (`SliderProps::DEFAULT_FILL_COLOR`).
+
 ## Pointer drag
 
 A primary press on an enabled slider starts a drag, posts `slide_start` when subscribed

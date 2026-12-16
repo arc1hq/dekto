@@ -92,8 +92,9 @@ These hold for every focused pressable (`Renderer::route_key` in `retained::focu
 ## Checkbox, Switch and RadioGroup colours
 
 Checkbox and Switch (`packages/dekto/src/controls.ts`) and RadioGroup
-(`packages/dekto/src/radio-group.ts`) are Views on a pressable row, like Button. Each reads
-`useColorScheme()`, so a live appearance change repaints them in one patch-only batch.
+(`packages/dekto/src/radio-group.ts`) are Views on a pressable row, like Button. Their
+colours are pairs and the name `"accent"`, so native turns them when the appearance or the
+accent colour changes, and no batch is sent (HUE-1).
 Light is unchanged by DARK-3, except the off Switch track and the on thumb (look-5).
 
 | Default ink                                           | Light                     | Dark                                         |
@@ -102,7 +103,7 @@ Light is unchanged by DARK-3, except the off Switch track and the on thumb (look
 | Selected radio circle                                 | white, accent ring        | white at 25/255, accent ring                 |
 | Off Switch track                                      | black at 25/255           | white at 25/255 (`TOGGLE_OFF_DARK`)          |
 | Switch thumb                                          | white, 1 pt edge when off | white at 221/255                             |
-| Checked or mixed box, on track, radio dot, focus ring | #007AFF                   | #007AFF                                      |
+| Checked or mixed box, on track, radio dot, focus ring | `"accent"`                | `"accent"`                                   |
 | Check mark and dash                                   | white                     | white                                        |
 
 The Dark ring is transparent, not the face colour: the quad shader composites the border
@@ -120,8 +121,8 @@ each in sRGB. Readings on macOS 26:
 - An off checkbox or radio is one flat ink with no stroke: black at 25/255 in Light, white
   at 25/255 in Dark. An off NSSwitch track is the same ink.
 - On and mixed fill with AppKit's own shade of the accent, (0,119,249) in Light and
-  (6,125,255) in Dark, with white marks. Dekto keeps the nominal accent in both, so the
-  fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
+  (6,125,255) in Dark, with white marks. Dekto draws the accent itself in both, so
+  the fill and the focus ring stay one colour, as SegmentedControl does (DARK-2).
 - The NSSwitch thumb is white in Light and white at 221/255 in Dark, in both states; over
   the Dark on track it composites to (218,236,255). Dekto draws it over its track too, so
   over the Dark off track the thumb reads about 3 levels above AppKit's.

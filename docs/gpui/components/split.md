@@ -15,11 +15,13 @@ wire is in [protocol](../../protocol.md#split-views). A [table](table.md) header
 (wire defaults omitted, so the default split is `{}` and an equal render sends
 nothing). `defaultSize` and `defaultCollapsed` (or an initial `collapsed`) are read on
 mount only. A changed range, priority or flag patches the whole `split_pane` with the
-mount-time initial state. The default divider is 15% black, or 15% white when
-`useColorScheme()` is dark, so a scheme change patches `split`.
+mount-time initial state. The default divider is native's
+own pair, 15% black in Light and 15% white in Dark, so JS sends no colour for it and a
+change of appearance sends nothing. `dividerColor` takes one colour, a `ColorPair` or a
+`SystemColor`.
 
 Render-time validation throws before a batch exists: direction, thickness `0..=64`
-(default 1), hex colour, sizes `0..=2^24`, `maxSize >= minSize`, integer priority
+(default 1), colour, sizes `0..=2^24`, `maxSize >= minSize`, integer priority
 `1..=999`, booleans, a nonempty `id`, not both `collapsed` and `defaultCollapsed`.
 Development builds warn on duplicate ids and on main-axis sizing styles native
 overrides (`width`/`height` along the split, their min and max, flex keys). The
@@ -74,11 +76,16 @@ on in the next frame, which is asked for. A pane command for a row that the list
 mounted holds when the row is. Sizes are stored once every list is laid out, so a table in a
 row moves its cells one frame after its header.
 
+Dragged sizes live as long as the row is mounted. A windowed row that left the window and
+comes back starts at its `defaultSize` again (desk-21), so an app that wants to keep them
+stores the sizes from `onPanesChange` and passes them back.
+
 ## Dividers
 
 Each frame paints one divider per gap between consecutive in-flow panes, after the
 panes, in `divider_color` at the split's accumulated opacity under its children's
-clip. Zero thickness or a transparent colour paints nothing. `divider_inset` points are
+clip. The colour is resolved for the window where the divider is recorded (HUE-1). Zero
+thickness or a transparent colour paints nothing. `divider_inset` points are
 removed from both cross-axis ends of the fill (nothing paints once twice the inset
 reaches the extent).
 

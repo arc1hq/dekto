@@ -444,22 +444,27 @@ frame's edge. The frame is 138.5 × 148.
 
 ### Colours
 
-Chosen per appearance with `useColorScheme`.
+Pairs and names, which native turns (HUE-1). `useColorScheme` is read for the geometry of
+the Dark box only.
 
-| Role                              | Light            | Dark                 | Source                                           |
-| --------------------------------- | ---------------- | -------------------- | ------------------------------------------------ |
-| Box fill, border                  | #ffffff, #e8e8e8 | #292929, #383838     | NSDatePicker box                                 |
-| Day and title ink (label)         | #262626 (38)     | #dfdfdf (223)        | AppKit label colour                              |
-| Grey and out-of-range days        | #bdbdbd (189)    | #5e5e5e (94)         | tertiary label; also the bottom line             |
-| Selected accent fill              | #2962d9          | #2458ca              | rendered system accent                           |
-| Selected unemphasised fill        | #dcdcdc (220)    | #464646 (70)         | AppKit's unemphasised selection                  |
-| Weekdays, arrows, dot (secondary) | #7f7f7f (127)    | #9f9f9f (159)        | AppKit secondary label                           |
-| Hairline                          | #e6e6e6          | #3d3d3d              | NSDatePicker hairline                            |
-| Today's digit                     | #2962d9          | #4f9ef8 (79 158 248) | Dark is NSDatePicker's lighter today ink (CUA-7) |
-| Focus ring                        | #99caff          | #99caff              | Button's pale focus blue                         |
+| Role                              | Light                           | Dark                            | Source                                           |
+| --------------------------------- | ------------------------------- | ------------------------------- | ------------------------------------------------ |
+| Box fill, border                  | #ffffff, #e8e8e8                | #292929, #383838                | NSDatePicker box                                 |
+| Day and title ink (label)         | #262626 (38)                    | #dfdfdf (223)                   | AppKit label colour                              |
+| Grey and out-of-range days        | #bdbdbd (189)                   | #5e5e5e (94)                    | tertiary label; also the bottom line             |
+| Selected accent fill              | `"selection"`, #0064e1 for blue | `"selection"`, #0059d1 for blue | `selectedContentBackgroundColor`                 |
+| Selected unemphasised fill        | #dcdcdc (220)                   | #464646 (70)                    | AppKit's unemphasised selection                  |
+| Weekdays, arrows, dot (secondary) | #7f7f7f (127)                   | #9f9f9f (159)                   | AppKit secondary label                           |
+| Hairline                          | #e6e6e6                         | #3d3d3d                         | NSDatePicker hairline                            |
+| Today's digit                     | #2962d9                         | #4f9ef8 (79 158 248)            | Dark is NSDatePicker's lighter today ink (CUA-7) |
+| Focus ring                        | #99caff                         | #99caff                         | Button's pale focus blue                         |
+
+Until hue-8b the selected fill was #2962d9 and #2458ca, which look like the blue accent's own
+values read off a P3 display; nobody has compared the new ones with NSDatePicker on screen yet.
 
 The selected day's base look is the unemphasised grey fill, keeping the ink it would
-otherwise have, so today stays accent-coloured. It declares `selectedStyle` with the
+otherwise have, so today stays blue: its digit is a pair and does not
+follow the accent. It declares `selectedStyle` with the
 accent fill and white ink, split as the fill on the cell and the ink on its digits. The
 cell owns both overlays, because an overlay's row is the nearest node at or above it
 whose parent declares `focus_group`. Protocol v49 applies that natively only while the

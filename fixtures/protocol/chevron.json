@@ -1,5 +1,5 @@
 {
-  "description": "v50 View declaration chevron: {direction?: \"down\" | \"up_down\" (default down), color: Color, inactive_color?: Color (v59)}. Accepted on View create and patch set/reset/keep; a set without inactive_color clears it and serialization omits it when absent; a patch on Text is an apply kind error; unknown directions, other casings, a missing or malformed color or inactive_color (null included), extra keys (inactiveColor among them), null and non-objects fail decode in create and in patch set; Text creates have no chevron field. Rust serde, QuickJS and TypeScript run it.",
+  "description": "v50 View declaration chevron: {direction?: \"down\" | \"up_down\" (default down), color: ColorValue, inactive_color?: ColorValue (v59; pairs and names since v69, in colors.json)}. Accepted on View create and patch set/reset/keep; a set without inactive_color clears it and serialization omits it when absent; a patch on Text is an apply kind error; unknown directions, other casings, a missing or malformed color or inactive_color (null included), extra keys (inactiveColor among them), null and non-objects fail decode in create and in patch set; Text creates have no chevron field. Rust serde, QuickJS and TypeScript run it.",
   "roots": [0],
   "steps": [
     {

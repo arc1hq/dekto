@@ -3,8 +3,7 @@
 A table is a View declaring `table` whose only split child is its column header and
 whose only list child is its vertical, fixed-extent body. Column widths are the
 header's pane sizes, so drags, priorities, `split_change` and `set_split_pane` are the
-[SplitView](split.md)'s. JS is `packages/dekto/src/table.ts` (`Table`, `TableText`,
-`TABLE_COLORS`). Native, the body follows the header in the same frame with no JS:
+[SplitView](split.md)'s. JS is `packages/dekto/src/table.ts` (`Table`, `TableText`). Native, the body follows the header in the same frame with no JS:
 `dekto_gpui::retained::table` (`mirror_tables`, `prepare_table_stripes`), the cell
 override `retained::layout::table_cell_style`, stripe colours
 `selection_colors::StripeColors`, and row naming
@@ -66,10 +65,11 @@ The JS Table draws only the macOS inset style, measured on `NSTableView` (macOS 
 - `headerHeight` (default 28) includes a 1-point rule, so the body starts 28 points
   below the header top; 0 drops both. Header separators stop 6 points short of each end
   (`RuledSplitView` with `divider_inset: 6`).
-- The table paints `controlBackgroundColor` (Light white, Dark RGB 30) unless the app
-  sets `backgroundColor`. `TableText` is one line, truncated, in `labelColor` (85%
+- The table paints `"controlBackground"` (Light white, Dark RGB 30) unless the app
+  sets `backgroundColor`. `TableText` is one line, truncated, in `"label"` (85%
   black or white: RGB 39 over white, RGB 221 over RGB 30) under the app's `color`.
-  Header colours are `TABLE_COLORS`.
+  The header's colours are pairs
+  in the styles of `table.ts` (its dividers `HEADER_DIVIDER`), so native turns them all.
 - A header title is one line with no minimum width, cut with a tail ellipsis to its
   cell's content box (the pane less 8 points of padding on each side) as
   `NSTableHeaderCell` cuts its title; the sort indicator never shrinks and keeps its
