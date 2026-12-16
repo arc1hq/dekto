@@ -89,8 +89,14 @@ user; a `focus` request ends only the holds of the lists around its target, also
 the same commit would start, so the focused row stays in view), a newer request, a
 splice, a `list` change, a mounted-list child change or destruction. A commit that only
 mounts rows keeps it. A hold whose target never mounts asks for no frames. With nothing
-waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes. Where a
-request lands decides whether a list with `stick_to_end` follows its end.
+waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes.
+
+Where a request lands decides whether a list with `stick_to_end` follows its end. Rows
+estimated too short can make any place look like the end, so a measured list of that kind
+holds an `offset` too, while it is at its end: each pass that measures rows puts it back
+there and decides again, until it is not at the end or the last row is mounted and every
+window is ready. An `offset` in another list is not held, since the anchor of the leading
+row keeps what it shows.
 
 `render_timing --list-scroll-only` runs the scroll-design shapes (index jumps on fixed,
 measured and sticky lists up to 1M rows, mounted scrolling, append-then-end) and fails on

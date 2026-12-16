@@ -53,13 +53,18 @@ pub(super) struct PendingTraversal {
 }
 
 /// A programmatic list scroll that a measured list keeps re-solving while its rows
-/// settle. An absolute offset needs no hold, so it has no variant here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// settle.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ScrollHold {
     /// Keep this logical row at its requested alignment.
     Index(dekto_core::IndexTarget),
     /// Keep the list at its content end.
     End,
+    /// Keep a list that declares `stick_to_end` at this offset while that is at its end.
+    /// Rows estimated too short end before the place that was asked for, or in view of it,
+    /// and the list would follow an end that its rows do not have there. Any other list
+    /// needs no hold for an offset: the anchor of its leading row keeps what it shows.
+    Offset(dekto_core::ScrollOffset),
 }
 
 const _: () = assert!(size_of::<ScrollHold>() <= 24);

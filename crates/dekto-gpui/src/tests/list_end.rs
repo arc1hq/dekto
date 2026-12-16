@@ -565,6 +565,66 @@ fn a_viewport_that_changes_keeps_the_end_in_view(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
+fn an_offset_decides_by_where_the_rows_put_it_and_not_by_too_small_an_estimate(
+    app: &mut TestAppContext,
+) {
+    // By an estimate of 10 they fit the viewport, so that every place in them would be the end.
+    let rows = [100.0; 20];
+    for reading in readings() {
+        let mut opened = |heights: &[f64], offset| {
+            let mut feed = Feed::closed(app, reading);
+            feed.open(heights, true, vec![to_offset(offset)]);
+            feed
+        };
+        let mut feed = opened(&rows, 0.0);
+        feed.settle();
+        assert_eq!(
+            (feed.offset(), feed.end()),
+            (0.0, (false, false)),
+            "{reading:?}"
+        );
+        feed.push(&[100.0]);
+        feed.settle();
+        assert_eq!(feed.offset(), 0.0, "{reading:?}: a row came");
+
+        // One that no row reaches is the end.
+        let mut feed = opened(&rows, 1.0e9);
+        feed.settle();
+        feed.assert_at_end("past the end");
+
+        if reading.estimate.is_some_and(|estimate| estimate > 100.0) {
+            continue;
+        }
+        let mut feed = opened(&rows, 300.0);
+        feed.settle();
+        assert_eq!(feed.end(), (false, false), "{reading:?}");
+        // What JS mounts above it later moves the offset and not the rows in view.
+        assert!(reading.windowed || feed.offset() == 300.0, "{reading:?}");
+        // Rows that do fit are at their end at any offset.
+        let mut feed = opened(&[100.0; 2], 0.0);
+        feed.settle();
+        feed.push(&[100.0; 8]);
+        feed.settle();
+        feed.assert_at_end("it had fitted");
+    }
+}
+
+#[gpui::test]
+#[expect(clippy::float_cmp, reason = "tests use exact whole-point geometry")]
+fn a_list_asked_for_its_start_shows_that_in_its_first_frame(app: &mut TestAppContext) {
+    for reading in mounted_readings() {
+        let mut feed = Feed::closed(app, reading);
+        feed.open(&[100.0; 20], true, vec![to_offset(0.0)]);
+        assert_eq!(feed.offset(), 0.0, "{reading:?}");
+        for (row, top) in [0.0, 100.0, 200.0].into_iter().enumerate() {
+            let painted = Some((top, top + 100.0));
+            assert_eq!(feed.painted(row), painted, "{reading:?}: row {row}");
+        }
+    }
+}
+
+#[gpui::test]
 fn rows_smaller_than_a_frame_admits_fill_the_viewport_from_its_end(app: &mut TestAppContext) {
     for windowed in [false, true] {
         let reading = Reading {

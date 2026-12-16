@@ -152,7 +152,10 @@ impl Renderer {
                     )
                 })
             }
-            Some(crate::retained::focus::ScrollHold::End) => None,
+            Some(
+                crate::retained::focus::ScrollHold::End
+                | crate::retained::focus::ScrollHold::Offset(_),
+            ) => None,
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
                 let index = self.list_indices.get(id);
                 debug_assert!(

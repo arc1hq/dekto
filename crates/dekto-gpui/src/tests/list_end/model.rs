@@ -19,8 +19,9 @@ fn heights(random: &mut Random, most: u32) -> Vec<f64> {
 }
 
 /// One thing that happens, and whether the list follows its end after it. `None` where the
-/// rules say it by the offset, which the caller reads.
-fn act(feed: &mut Feed, random: &mut Random) -> (String, Option<bool>) {
+/// rules say it by the offset, which the caller reads. Sets `settling` where they say it
+/// again of an offset that was asked for, until its rows are measured and mounted.
+fn act(feed: &mut Feed, random: &mut Random, settling: &mut bool) -> (String, Option<bool>) {
     let following = feed.end().1;
     let count = feed.rows.len();
     match random.below(14) {
@@ -76,6 +77,8 @@ fn act(feed: &mut Feed, random: &mut Random) -> (String, Option<bool>) {
                 _ => to_end(),
             };
             let shown = format!("{target:?}");
+            *settling = matches!(&target, Op::ScrollList(request)
+                if matches!(request.target, ScrollTarget::Offset(_)));
             feed.window.commit(vec![target]).unwrap();
             (shown, None)
         }
@@ -98,17 +101,22 @@ fn random_edits_input_and_requests_do_what_the_rules_say(app: &mut TestAppContex
         let mut random = Random(0x6c73_7434 + seed);
         let mut feed = Feed::new(app, reading, &[]);
         let (mut followed, mut free) = (0, 0);
+        let mut settling = false;
         for step in 0..400 {
             // The extent is the same for all rows of a list that does not measure them.
-            let (action, expected) = act(&mut feed, &mut random);
+            let (action, expected) = act(&mut feed, &mut random, &mut settling);
             let context = format!("{reading:?}, step {step}: {action}");
             let (at_end, follows) = feed.end();
-            assert_eq!(follows, expected.unwrap_or(at_end), "{context}");
+            let says = |said: bool, at_end: bool| said && (at_end || !settling);
+            let expected = says(expected.unwrap_or(at_end), at_end);
+            assert_eq!(follows, expected, "{context}");
             assert!(at_end || !follows, "{context}");
             if random.below(3) == 0 {
                 feed.settle();
                 let rested = feed.end();
-                assert_eq!(rested.1, follows, "{context}, at rest");
+                assert_eq!(rested.1, says(follows, rested.0), "{context}, at rest");
+                let follows = rested.1;
+                settling = false;
                 let all_mounted = feed.mounted.end == feed.rows.len();
                 if follows && all_mounted && !feed.rows.is_empty() && reading.estimate.is_some() {
                     feed.assert_at_end(&context);

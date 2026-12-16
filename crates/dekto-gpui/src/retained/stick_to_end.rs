@@ -163,10 +163,14 @@ impl Renderer {
     }
 
     /// Whether a layout of list `id` keeps its end in view while rows are measured: a
-    /// settling `scrollToEnd` asks for that, or the list follows its end.
+    /// settling `scrollToEnd` asks for that, or the list follows its end and no settling
+    /// offset may still take it away from there.
     pub(super) fn keeps_end(&self, id: NodeId) -> bool {
-        self.animation.followers.follows(id)
-            || self.focus.scroll_holds.get(&id) == Some(&ScrollHold::End)
+        match self.focus.scroll_holds.get(&id) {
+            Some(ScrollHold::End) => true,
+            Some(ScrollHold::Offset(_)) => false,
+            Some(ScrollHold::Index(_)) | None => self.animation.followers.follows(id),
+        }
     }
 
     /// Records whether container `slot`, which has just moved or been asked to, follows its

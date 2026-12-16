@@ -118,7 +118,10 @@ impl Renderer {
                     (logical, row_start(&state.rows, logical, geometry) - offset)
                 })
             }
-            Some(crate::retained::focus::ScrollHold::End) => None,
+            Some(
+                crate::retained::focus::ScrollHold::End
+                | crate::retained::focus::ScrollHold::Offset(_),
+            ) => None,
             None => list_row_of(tree, id, self.focus.reveal.or(self.focus.revealed)).map(|row| {
                 let logical = bound_row(&state, row);
                 debug_assert!(

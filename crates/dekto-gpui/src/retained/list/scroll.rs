@@ -40,6 +40,7 @@ impl crate::retained::focus::ScrollHold {
         match self {
             Self::Index(target) => dekto_core::ScrollTarget::Index(target),
             Self::End => dekto_core::ScrollTarget::End,
+            Self::Offset(offset) => dekto_core::ScrollTarget::Offset(offset),
         }
     }
 }
@@ -125,9 +126,12 @@ impl Renderer {
                         Some(crate::retained::focus::ScrollHold::Index(index))
                     }
                     dekto_core::ScrollTarget::End => Some(crate::retained::focus::ScrollHold::End),
-                    // The leading keyed anchor already keeps the content near an
-                    // absolute offset still while it is measured.
-                    dekto_core::ScrollTarget::Offset(_) => None,
+                    dekto_core::ScrollTarget::Offset(offset) => self
+                        .animation
+                        .followers
+                        .views
+                        .contains_key(&id)
+                        .then_some(crate::retained::focus::ScrollHold::Offset(offset)),
                 };
                 if let Some(hold) = hold {
                     self.focus.scroll_holds.insert(id, hold);
@@ -161,7 +165,11 @@ impl Renderer {
             self.animation.indicator_scrolled(id);
         }
         // As a View's request does (`landed`), whether or not it moved anything.
-        self.settle_following(slot, self.at_end(slot));
+        let at_end = self.at_end(slot);
+        self.settle_following(slot, at_end);
+        if !at_end && matches!(target, dekto_core::ScrollTarget::Offset(_)) {
+            self.focus.scroll_holds.remove(&self.nodes.get(slot).id);
+        }
         moved
     }
 
@@ -336,6 +344,7 @@ impl Renderer {
             let row = LogicalRow(match hold {
                 crate::retained::focus::ScrollHold::Index(target) => target.row().min(last),
                 crate::retained::focus::ScrollHold::End => last,
+                crate::retained::focus::ScrollHold::Offset(_) => return None,
             });
             match rows {
                 ModeRows::Mounted(index) => Some(mounted_node(index, row)),
@@ -371,7 +380,9 @@ impl Renderer {
             windowed_lists.get(id).is_some_and(|state| {
                 let row = match hold {
                     crate::retained::focus::ScrollHold::Index(target) => target.row(),
-                    crate::retained::focus::ScrollHold::End => u32::MAX,
+                    // An offset is held only while its end, and so the last row, is in view.
+                    crate::retained::focus::ScrollHold::End
+                    | crate::retained::focus::ScrollHold::Offset(_) => u32::MAX,
                 };
                 state
                     .rows
