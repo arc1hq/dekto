@@ -1,14 +1,15 @@
 //! Which derived nodes link to which after commits that release some of them: a list
 //! releases rows and whole subtrees while the commit is under way, and no node that stays
 //! may keep a link to what was released.
+use super::super::animation::restyle;
 use super::super::commit_requests::{list, scroll};
 use super::super::random::Random;
 use super::*;
 use dekto_core::{
-    EstimatedItemExtent, ListAxis, ListExtent, ListMetadata, ListRowKind, ListRowMetadata,
-    ListRowsRequest, ListRun, ListSplice, NonNegative, Scroll, ScrollOffset, ScrollTarget, Split,
-    SplitPane, SplitPaneRequest, StepperProps, Table, TableCell, TextInputProps, ViewDeclarations,
-    ViewPatch, WindowExtent, WindowSpec,
+    EstimatedItemExtent, IndexTarget, ListAxis, ListExtent, ListMetadata, ListRowKind,
+    ListRowMetadata, ListRowsRequest, ListRun, ListSplice, NonNegative, Scroll, ScrollOffset,
+    ScrollTarget, Split, SplitPane, SplitPaneRequest, StepperProps, Table, TableCell,
+    TextInputProps, ViewDeclarations, ViewPatch, WindowExtent, WindowSpec,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

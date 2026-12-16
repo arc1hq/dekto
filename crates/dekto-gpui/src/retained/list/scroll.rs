@@ -112,30 +112,26 @@ impl Renderer {
     /// absolute offset clamped into the content. Runs after keyed anchoring, so the
     /// request wins over the anchor, and before the focus reveal, which only a reveal
     /// started after the request was recorded can still hold. A windowed list posts its
-    /// next range without travel hysteresis; a measured list holds an index or end
-    /// request, unless a focus request in the list has ended that.
+    /// next range without travel hysteresis. The request is held while rows are measured,
+    /// in this list or around it, unless a focus request in the list has ended that.
     pub(super) fn apply_list_scroll(&mut self, tree: &Tree, slot: Slot, geometry: ListGeometry) {
         let id = self.nodes.get(slot).id;
         let target = if let Some(WaitingScroll { target, holds }) = self.lists.scrolls.remove(&id) {
             if let Some(state) = self.lists.windowed.get_mut(&id) {
                 state.last_posted = None;
             }
-            if geometry.estimated && holds {
+            // A fixed list in a measured row may get its size only in a later phase.
+            if holds && !self.lists.estimated.is_empty() {
                 let hold = match target {
                     dekto_core::ScrollTarget::Index(index) => {
-                        Some(crate::retained::focus::ScrollHold::Index(index))
+                        crate::retained::focus::ScrollHold::Index(index)
                     }
-                    dekto_core::ScrollTarget::End => Some(crate::retained::focus::ScrollHold::End),
-                    dekto_core::ScrollTarget::Offset(offset) => self
-                        .animation
-                        .followers
-                        .views
-                        .contains_key(&id)
-                        .then_some(crate::retained::focus::ScrollHold::Offset(offset)),
+                    dekto_core::ScrollTarget::End => crate::retained::focus::ScrollHold::End,
+                    dekto_core::ScrollTarget::Offset(offset) => {
+                        crate::retained::focus::ScrollHold::Offset(offset)
+                    }
                 };
-                if let Some(hold) = hold {
-                    self.focus.scroll_holds.insert(id, hold);
-                }
+                self.focus.scroll_holds.insert(id, hold);
             }
             target
         } else if let Some(hold) = self.focus.scroll_holds.get(&id) {
@@ -370,14 +366,17 @@ impl Renderer {
 
     /// Ends the holds whose target is mounted, called once every window is ready: a
     /// mounted list's rows are all mounted, and a windowed list keeps waiting, without
-    /// asking for frames, until JS mounts the target row (the last row for an end).
+    /// asking for frames, until JS mounts the target row (the last row for an end). Fixed
+    /// rows are where they are going to be, mounted or not.
     pub(in crate::retained) fn release_settled_list_scrolls(&mut self) {
         if self.focus.scroll_holds.is_empty() {
             return;
         }
         let windowed_lists = &self.lists.windowed;
+        let estimated = &self.lists.estimated;
         self.focus.scroll_holds.retain(|id, hold| {
-            windowed_lists.get(id).is_some_and(|state| {
+            let measured = windowed_lists.get(id).filter(|_| estimated.contains(id));
+            measured.is_some_and(|state| {
                 let row = match hold {
                     crate::retained::focus::ScrollHold::Index(target) => target.row(),
                     // An offset is held only while its end, and so the last row, is in view.

@@ -52,18 +52,19 @@ pub(super) struct PendingTraversal {
     pub(super) reverse: bool,
 }
 
-/// A programmatic list scroll that a measured list keeps re-solving while its rows
-/// settle.
+/// A programmatic list scroll that a list keeps re-solving while its rows settle, or the
+/// measured row that it is in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ScrollHold {
     /// Keep this logical row at its requested alignment.
     Index(dekto_core::IndexTarget),
     /// Keep the list at its content end.
     End,
-    /// Keep a list that declares `stick_to_end` at this offset while that is at its end.
-    /// Rows estimated too short end before the place that was asked for, or in view of it,
-    /// and the list would follow an end that its rows do not have there. Any other list
-    /// needs no hold for an offset: the anchor of its leading row keeps what it shows.
+    /// Keep a list at this offset while that is at its end. Rows estimated too short, or a
+    /// viewport that its measured row is still to shrink, end before the place that was
+    /// asked for, or in view of it: the list would stop short of it, and one that declares
+    /// `stick_to_end` would follow an end that is not there. Anywhere else the anchor of the
+    /// leading row keeps what the list shows.
     Offset(dekto_core::ScrollOffset),
 }
 

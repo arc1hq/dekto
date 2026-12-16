@@ -558,3 +558,75 @@ fn a_measured_row_takes_the_height_of_what_a_view_in_it_becomes() {
         }
     }
 }
+
+#[test]
+fn a_list_goes_where_it_is_asked_to_in_the_commit_that_resizes_its_measured_row() {
+    const INNER: u64 = INSIDE + 10;
+    let offset = |offset| ScrollTarget::Offset(ScrollOffset::new(offset).expect("an offset"));
+    let last = ScrollTarget::Index(IndexTarget::new(9, 0.0, 0.0).expect("a row"));
+    // Ten rows of 20 points: they fit the list that the last frame drew and not the next one.
+    for (what, sticks, target, expected) in [
+        ("its start", true, offset(0.0), 0.0),
+        ("an offset", false, offset(50.0), 50.0),
+        ("a row", false, last, 140.0),
+        ("its end", false, ScrollTarget::End, 140.0),
+    ] {
+        for kind in 0..8 {
+            let [outer, inner, measured] = [1, 2, 4].map(|bit| kind & bit != 0);
+            let context = format!(
+                "{what}, outer windowed {outer}, inner windowed {inner}, measured {measured}"
+            );
+            let mut config = windowed(true);
+            config.windowed = outer;
+            let mut ops = vec![
+                view(
+                    OUTER,
+                    Props {
+                        list: Some(Box::new(config)),
+                        ..styled(sized(200.0, 300.0))
+                    },
+                ),
+                append(0, OUTER),
+                view(CONTENT, Props::default()),
+                append(OUTER, CONTENT),
+                view(
+                    CONTROL,
+                    Props {
+                        list: Some(Box::new(ListConfig {
+                            stick_to_end: sticks,
+                            windowed: inner,
+                            ..windowed(measured)
+                        })),
+                        ..styled(sized(100.0, 200.0))
+                    },
+                ),
+                append(CONTENT, CONTROL),
+            ];
+            for row in 0..10 {
+                ops.extend([
+                    view(INNER + row, percent(100.0)),
+                    append(CONTROL, INNER + row),
+                ]);
+            }
+            if outer {
+                ops.push(rows(OUTER, 1, 1, 0, 1));
+            }
+            if inner {
+                ops.push(rows(CONTROL, 1, 10, 0, 10));
+            }
+            let mut window = TestWindow::committed(ops).expect("accepted");
+            settle(&mut window.cx);
+            let commit = vec![
+                restyle(CONTROL, sized(100.0, 60.0)),
+                scroll(CONTROL, target, false),
+            ];
+            window.commit(commit).expect("accepted");
+            for frame in ["first", "settled"] {
+                let landed =
+                    window.read(|surface| surface.renderer.logical_scroll_offset(id(CONTROL)));
+                assert_eq!(landed.map(|at| at.y), Some(expected), "{context}, {frame}");
+                settle(&mut window.cx);
+            }
+        }
+    }
+}

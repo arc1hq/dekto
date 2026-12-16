@@ -77,26 +77,30 @@ plus one prefix walk (mounted). A windowed request clears `last_posted`, so the 
 `list_range` posts without travel hysteresis; unmounted rows show as placeholders until
 JS answers.
 
-Measured lists hold `index` and `end` targets (`Focus::scroll_holds`, one `ScrollHold`
-per list, at most 24 bytes). While held, the two measured correction sites keep the
-target's screen position (or the end) instead of the leading row's; the mounted target
-joins focus-destination admission under the same budgets, while an unmounted one costs no
-tokens; and every pass that accepts measurements re-solves the target, including its own
-`view_position * delta_extent`, before placing rows. The hold ends
-(`Renderer::release_settled_list_scrolls`) when every window is ready and the target is
-mounted, and on `cancel_reveal` (wheel, primary press, a focus change by the
-user; a `focus` request ends only the holds of the lists around its target, also one that
-the same commit would start, so the focused row stays in view), a newer request, a
-splice, a `list` change, a mounted-list child change or destruction. A commit that only
-mounts rows keeps it. A hold whose target never mounts asks for no frames. With nothing
-waiting, layout checks two empty maps per list; `NodeState` stays 200 bytes.
+While a window has a measured list, its lists hold their targets (`Focus::scroll_holds`,
+one `ScrollHold` per list, at most 24 bytes). For `index` and `end` the two measured
+correction sites then keep the target's screen position (or the end) instead of the
+leading row's; the mounted target joins focus-destination admission under the same
+budgets, while an unmounted one costs no tokens; and every pass that accepts
+measurements re-solves the target, including its own `view_position * delta_extent`,
+before placing rows. The hold ends (`Renderer::release_settled_list_scrolls`) when every
+window is ready and the target is mounted, and on `cancel_reveal` (wheel, primary press,
+a focus change by the user; a `focus` request ends only the holds of the lists around
+its target, also one that the same commit would start, so the focused row stays in
+view), a newer request, a splice, a `list` change, a mounted-list child change or
+destruction. A commit that only mounts rows keeps it. A hold whose target never mounts
+asks for no frames. With nothing waiting, layout checks two empty maps per list;
+`NodeState` stays 200 bytes.
 
-Where a request lands decides whether a list with `stick_to_end` follows its end. Rows
-estimated too short can make any place look like the end, so a measured list of that kind
-holds an `offset` too, while it is at its end: each pass that measures rows puts it back
-there and decides again, until it is not at the end or the last row is mounted and every
-window is ready. An `offset` in another list is not held, since the anchor of the leading
-row keeps what it shows.
+An `offset` is held only while it is at the end, which rows estimated too short can put
+before the place that was asked for: each pass that measures rows goes there again, until
+it is not at the end or the last row is mounted and every window is ready. From there the
+anchor of the leading row keeps what the list shows. Where a request lands also decides
+whether a list with `stick_to_end` follows its end, and each of these passes decides again.
+
+A fixed list holds its target for the same reason when it is in a measured row: the first
+phase of a pass can lay it out at the size its row had before the commit. Its hold ends
+once every window is ready, whether or not the target is mounted.
 
 `render_timing --list-scroll-only` runs the scroll-design shapes (index jumps on fixed,
 measured and sticky lists up to 1M rows, mounted scrolling, append-then-end) and fails on

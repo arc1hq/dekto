@@ -14,8 +14,9 @@ const SEEDS: std::ops::Range<u64> = 0..40;
 /// list below what arrives from another window (193, 668, 1827), a View that becomes a list
 /// above what leaves for one (3135, 3165) and an offset judged by an estimate (2286).
 const FOUND: [u64; 6] = [193, 668, 1827, 2286, 3135, 3165];
-/// The seed of `Wide` that found a View in a measured row become a list.
-const FOUND_WIDE: u64 = 228;
+/// The seeds of `Wide` that found more: a View in a measured row that becomes a list (228)
+/// and a list that goes to its start while its measured row shrinks (6602).
+const FOUND_WIDE: [u64; 2] = [228, 6602];
 const STEPS: u32 = 80;
 
 /// The changes a run draws from. Those of `Wide` came later, and would give every seed
@@ -513,7 +514,7 @@ fn random_commits_leave_what_a_fresh_mount_builds() {
     for seed in SEEDS.chain(FOUND) {
         run(seed, Reach::Narrow);
     }
-    for seed in SEEDS.chain([FOUND_WIDE]) {
+    for seed in SEEDS.chain(FOUND_WIDE) {
         run(seed, Reach::Wide);
     }
 }
