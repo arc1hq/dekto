@@ -1,6 +1,5 @@
 import { createElement, type ReactNode } from "react";
 import type { AccessibilityProps } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import {
   type MenuPlacement,
@@ -53,29 +52,22 @@ export interface PopoverProps extends PopoverOptions {
 // does). Text with no colour follows the system label colour (v51), near-white in
 // Dark, so the panel keeps its text readable. The Light border is the Light separator,
 // as Menu's and Picker's.
-const box = {
-  borderWidth: 1,
-  borderRadius: 8,
-  padding: 12,
-} as const;
-
 const styles = StyleSheet.create({
-  light: {
-    ...box,
-    borderColor: AppKitColor.SEPARATOR_LIGHT,
-    backgroundColor: "#ffffff",
-  },
-  dark: {
-    ...box,
-    borderColor: AppKitColor.POPUP_RIM_DARK,
-    backgroundColor: AppKitColor.POPUP_PANEL_DARK,
+  box: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    borderColor: {
+      light: AppKitColor.SEPARATOR_LIGHT,
+      dark: AppKitColor.POPUP_RIM_DARK,
+    },
+    backgroundColor: { light: "#ffffff", dark: AppKitColor.POPUP_PANEL_DARK },
   },
 });
 
 function AnchoredPopover(
   props: PopoverOptions & { anchor: AnchorToken | MenuPoint },
 ): ReactNode {
-  const dark = useColorScheme() === "dark";
   return usePopoverLayer({
     component: "Popover",
     anchor: props.anchor,
@@ -86,7 +78,7 @@ function AnchoredPopover(
     // layer the Dialog role.
     navigation: "tab",
     initialFocus: undefined,
-    style: [dark ? styles.dark : styles.light, props.style],
+    style: [styles.box, props.style],
     // Not focusable itself, so native's modal initial focus lands on the first control.
     focusable: false,
     visible: props.visible,

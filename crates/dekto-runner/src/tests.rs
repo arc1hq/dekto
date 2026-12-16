@@ -510,6 +510,8 @@ mod alert;
 
 mod appearance;
 
+mod blocked_flip;
+
 mod counter;
 
 mod dialogs;

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { drawnIn } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -54,6 +55,7 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     publish(scheme: "light" | "dark") {
       realm.publish({ color_scheme: scheme });
     },
+    listensToEnvironment: realm.listensToEnvironment,
     errors: realm.errors,
     warnings: realm.warnings,
     page(sheets: Spec[], options?: { activity?: "visible" | "hidden" }) {
@@ -242,28 +244,22 @@ test.each(["light", "dark", null] as const)(
   (scheme) => {
     const runtime = realm(script, scheme);
     runtime.page([{ key: "a", accessibilityLabel: "A" }]);
-    expect(onlyLayer(runtime.batches[0]).props).toEqual({
+    const drawn = drawnIn(onlyLayer(runtime.batches[0]).props, scheme);
+    expect(drawn).toEqual({
       layer: { sheet: { open: true } },
       accessibility: { role: "dialog", label: "A" },
-      style:
-        scheme === "dark"
-          ? {
-              background: [30, 30, 30, 255],
-              // desk-2: AppKit's Dark sheet has a 1 pt rim at 75 inside its edge. The
-              // padding gives up that point, so content sits 20 in from the edge in
-              // both appearances.
-              border_width: 1,
-              border_color: [75, 75, 75, 255],
-              border_radius: 26,
-              padding: [19, 19, 19, 19],
-              direction: "column",
-            }
-          : {
-              background: [255, 255, 255, 255],
-              border_radius: 26,
-              padding: [20, 20, 20, 20],
-              direction: "column",
-            },
+      style: {
+        background:
+          scheme === "dark" ? [30, 30, 30, 255] : [255, 255, 255, 255],
+        // desk-2: AppKit's Dark sheet has a 1 pt rim at 75 inside its edge, and Light
+        // shows none. The point is there in both, since native changes no layout with
+        // the appearance, and the padding gives it up: content sits 20 in from the edge.
+        border_width: 1,
+        border_color: scheme === "dark" ? [75, 75, 75, 255] : [0, 0, 0, 0],
+        border_radius: 26,
+        padding: [19, 19, 19, 19],
+        direction: "column",
+      },
     });
     // v51: content Text sends no colour, so native draws it in the system label
     // colour, near-white on the Dark panel and near-black on the Light one.
@@ -274,9 +270,7 @@ test.each(["light", "dark", null] as const)(
     for (const text of texts) expect(text.style?.color).toBeUndefined();
     // That label colour (black or white at 216/255) reads well over either panel:
     // desk-1 saw 221 on the AppKit sheet's 30 in Dark.
-    const panel = (onlyLayer(runtime.batches[0]).props.style?.background ?? [
-      0, 0, 0, 0,
-    ]) as Rgba;
+    const panel = (drawn.style?.background ?? [0, 0, 0, 0]) as Rgba;
     const label = scheme === "dark" ? WHITE_LABEL : BLACK_LABEL;
     expect(contrast(over(label, panel), panel)).toBeGreaterThan(7);
     expect(runtime.errors).toEqual([]);
@@ -427,33 +421,17 @@ test("public package gzip delta and unused Sheet leaves 0 B", async () => {
   await expectUnused(full, ["sheet.ts"], "Sheet must be rendered");
 });
 
-test("appearance changes patch the panel background without reopening it", () => {
+test("an open sheet changes appearance with no batch from JS", () => {
+  const sheet = { key: "a", accessibilityLabel: "A", style: { width: 420 } };
   const runtime = realm(script, "light");
-  runtime.page([{ key: "a", accessibilityLabel: "A", style: { width: 420 } }]);
-  const layer = onlyLayer(runtime.batches[0]);
+  runtime.page([sheet]);
   runtime.publish("dark");
-  expect(runtime.batches).toHaveLength(2);
-  expect(runtime.batches[1]?.ops).toEqual([
-    {
-      op: "patch",
-      id: layer.id,
-      props: {
-        style: {
-          set: {
-            background: [30, 30, 30, 255],
-            border_width: 1,
-            border_color: [75, 75, 75, 255],
-            border_radius: 26,
-            padding: [19, 19, 19, 19],
-            direction: "column",
-            width: { points: 420 },
-          },
-        },
-      },
-    },
-  ]);
-  runtime.publish("dark");
-  expect(runtime.batches).toHaveLength(2);
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.listensToEnvironment()).toBe(false);
+  // What it sent holds both appearances' colours, so a Dark window gets the same batch.
+  const dark = realm(script, "dark");
+  dark.page([sheet]);
+  expect(dark.batches).toEqual(runtime.batches);
   expect(runtime.warnings).toEqual([]);
   expect(runtime.errors).toEqual([]);
 });

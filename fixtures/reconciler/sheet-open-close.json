@@ -50,10 +50,12 @@
           "kind": {
             "view": {
               "style": {
-                "background": [255, 255, 255, 255],
-                "border_radius": 26,
+                "background": "window_background",
+                "border_color": [0, 0, 0, 0, 75, 75, 75, 255],
                 "direction": "column",
-                "padding": [20, 20, 20, 20]
+                "padding": [19, 19, 19, 19],
+                "border_width": 1,
+                "border_radius": 26
               },
               "accessibility": {
                 "role": "dialog",

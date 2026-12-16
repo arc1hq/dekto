@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { parentOf } from "./batch-ops.test-helper.js";
-import { created, withRole } from "./batch-styles.test-helper.js";
+import { created, drawnIn, withRole } from "./batch-styles.test-helper.js";
 import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import { anchorNode, onlyLayer } from "./layer.test-helper.js";
@@ -65,7 +65,8 @@ interface Api {
 }
 function realm(code = script, scheme: "light" | "dark" | null = null) {
   let now = 0;
-  // Menu and Picker read the appearance, which a version 3 host serves.
+  let shown = scheme;
+  // Picker reads the appearance for its chevrons, which a version 3 host serves.
   const realm = createRealm(code, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -102,8 +103,11 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     flip(next: "light" | "dark" | null) {
       if (!realm.listensToEnvironment())
         throw new Error("nothing listens to appearance");
+      shown = next;
       realm.publish({ color_scheme: next });
     },
+    /** The appearance the window has now. */
+    scheme: () => shown,
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });
     },
@@ -394,7 +398,8 @@ test.each([undefined, "missing"])(
     expect(rawId(runtime.batches, "Choose")).toBeGreaterThan(0);
     expect(
       created(runtime.batches).some(
-        (node) => String(node.props.style?.color) === "128,128,128,255",
+        (node) =>
+          String(drawnIn(node.props.style, null)?.color) === "128,128,128,255",
       ),
     ).toBe(true);
     open(runtime);
@@ -1124,10 +1129,18 @@ function textOf(
   throw new Error(`no text ${text}`);
 }
 
-/** What the trigger and, when open, its menu paint, after replaying the batches. */
+/**
+ * What the trigger and, when open, its menu paint in the window's appearance, after
+ * replaying the batches.
+ */
 function pickerLook(runtime: ReturnType<typeof realm>) {
   const { batches } = runtime;
-  const nodes = replayed(batches);
+  const nodes = new Map(
+    [...replayed(batches)].map(([id, props]) => [
+      id,
+      drawnIn(props, runtime.scheme()),
+    ]),
+  );
   const trigger = nodes.get(triggerOf(runtime).id)?.style;
   const mark = created(batches).find((node) => node.props.chevron)?.id;
   const layer = created(batches)
@@ -1202,15 +1215,17 @@ test.each([
     open(runtime);
     expect(pickerLook(runtime)).toEqual({ ...closed, ...opened });
     // The focus ring is the accent border in both appearances.
-    expect(triggerOf(runtime).props.focus_style).toEqual({
+    expect(drawnIn(triggerOf(runtime).props.focus_style, scheme)).toEqual({
       border_color: [0, 122, 255, 255],
     });
     const empty = realm(script, scheme);
     const { selectedValue: _selected, ...withoutSelection } = spec;
     empty.page({ ...withoutSelection, placeholder: "Choose" });
     expect(
-      replayed(empty.batches).get(textOf(empty.batches, "Choose"))?.style
-        ?.color,
+      drawnIn(
+        replayed(empty.batches).get(textOf(empty.batches, "Choose"))?.style,
+        scheme,
+      )?.color,
     ).toEqual(placeholder);
     expect(runtime.errors).toEqual([]);
   },
@@ -1230,14 +1245,17 @@ test.each([
     const runtime = realm(script, scheme);
     runtime.page(spec);
     expect(runtime.errors).toEqual([]);
-    const trigger = replayed(runtime.batches).get(triggerOf(runtime).id)?.style;
+    const trigger = drawnIn(
+      replayed(runtime.batches).get(triggerOf(runtime).id)?.style,
+      scheme,
+    );
     const ground = [window, window, window, 255] as const;
     const drawn = over(trigger?.background as unknown as Rgba, ground);
     expect(drawn[0]).toBeCloseTo(face, 0);
     expect(trigger?.border_color).toEqual([0, 0, 0, 0]);
     expect(trigger?.border_width).toBe(1);
     expect(trigger?.height).toEqual({ points: 24 });
-    expect(triggerOf(runtime).props.focus_style).toEqual({
+    expect(drawnIn(triggerOf(runtime).props.focus_style, scheme)).toEqual({
       border_color: [0, 122, 255, 255],
     });
   },
@@ -1246,7 +1264,7 @@ test.each([
 // NSColor.labelColor resolved under aqua and darkAqua (look-6's headless probe): black or
 // white at 216/255. NSPopUpButton draws its value and chevrons in it: 36 on its 235
 // Light face, where desk-6 read AppKit's at 36 and Dekto's black at 0, and 223 on the
-// 47.6 Dark face, unchanged. A disabled Picker keeps its opaque black at 67/255 (181).
+// 47.6 Dark face, unchanged. A disabled Picker's Light ink is darker (181 once faded).
 test.each([
   ["light", 255, 36],
   ["dark", 30, 223],
@@ -1298,21 +1316,23 @@ test("the trigger's content fills it, so its chevrons end 10 pt from the face's 
   expect(trigger?.min_width).toEqual({ points: 100 });
 });
 
-test("a live flip repaints the closed and the open Picker in one batch each, both ways", () => {
+test("a live flip sends the chevrons alone, for a closed and an open Picker, both ways", () => {
   const runtime = realm(script, "light");
   runtime.page(spec);
+  const mark = created(runtime.batches).find((node) => node.props.chevron)?.id;
+  const chevronPatch = (look: typeof LIGHT_PICKER) => [
+    { op: "patch", id: mark, props: { chevron: { set: look.chevron } } },
+  ];
   runtime.flip("dark");
   expect(runtime.batches).toHaveLength(2);
-  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
+  expect(runtime.batches[1]?.ops).toEqual(chevronPatch(DARK_PICKER));
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...closedLook });
   open(runtime);
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...DARK_OPEN });
   const before = runtime.batches.length;
   runtime.flip("light");
   expect(runtime.batches).toHaveLength(before + 1);
-  expect(runtime.batches.at(-1)?.ops.every((op) => op.op === "patch")).toBe(
-    true,
-  );
+  expect(runtime.batches.at(-1)?.ops).toEqual(chevronPatch(LIGHT_PICKER));
   expect(pickerLook(runtime)).toEqual({ ...LIGHT_PICKER, ...LIGHT_OPEN });
   runtime.flip("dark");
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...DARK_OPEN });
@@ -1372,8 +1392,10 @@ test.each(["light", "dark", null] as const)(
     const empty = realm(script, scheme);
     empty.page({ ...placeholderSpec, itemStyle: { color: "#202020" } });
     expect(
-      replayed(empty.batches).get(textOf(empty.batches, "Choose"))?.style
-        ?.color,
+      drawnIn(
+        replayed(empty.batches).get(textOf(empty.batches, "Choose"))?.style,
+        scheme,
+      )?.color,
     ).toEqual(scheme === "dark" ? [255, 255, 255, 140] : [128, 128, 128, 255]);
     expect(
       created(empty.batches).find((node) => node.props.chevron)?.props.chevron,
@@ -1392,6 +1414,7 @@ test("an app-coloured chevron keeps its ink across a flip, and changing the colo
   const runtime = realm(script, "dark");
   runtime.page({ ...spec, itemStyle: { color: "#202020" } });
   runtime.flip("light");
+  expect(runtime.batches).toHaveLength(1);
   expect(pickerLook(runtime).chevron).toEqual({
     direction: "up_down",
     color: [32, 32, 32, 255],
@@ -1436,11 +1459,13 @@ test.each(["light", "dark"] as const)(
 // at 181 in Light and 92 in Dark (desk-2). The face replaces an app's colours while
 // disabled; only the value and chevrons fade, in one content View.
 test.each([
-  ["light", 255, 245.1, 67 / 255, [0, 0, 0, 255], 181],
-  ["dark", 30, 38.65, 0.2917, [255, 255, 255, 216], 92],
+  ["light", 255, 245.1, [0, 0, 0, 230], 181],
+  ["dark", 30, 38.65, [255, 255, 255, 216], 92],
 ] as const)(
   "a disabled %s Picker draws NSPopUpButton's disabled face and fades only its content",
-  (scheme, window, face, opacity, ink, title) => {
+  (scheme, window, face, ink, title) => {
+    // One opacity in both appearances: it is no colour, so native could not change it.
+    const opacity = 0.2917;
     for (const style of [
       undefined,
       { backgroundColor: "#fafafa", borderColor: "#123456" },
@@ -1460,7 +1485,7 @@ test.each([
       const value = textOf(runtime.batches, "Medium");
       const content = parentOf(runtime.batches, value);
       expect(nodes.get(content)?.style?.opacity).toBe(opacity);
-      expect(nodes.get(value)?.style?.color).toEqual(ink);
+      expect(drawnIn(nodes.get(value)?.style, scheme)?.color).toEqual(ink);
       const ground = [window, window, window, 255] as const;
       const drawnFace = over(trigger?.background as unknown as Rgba, ground);
       expect(drawnFace[0]).toBeCloseTo(face, 1);
@@ -1483,14 +1508,14 @@ test("disabling a Picker and flipping it patch the trigger in place", () => {
   expect(runtime.batches).toHaveLength(4);
   for (const batch of runtime.batches.slice(1))
     expect(batch?.ops.every((op) => op.op === "patch")).toBe(true);
-  // A disabled face is the same in both appearances, so the flip patched no trigger
-  // style; only the content's opacity and the value and chevron inks.
-  const trigger = triggerOf(runtime).id;
-  expect(
-    runtime.batches[2]?.ops.some(
-      (op) => op.op === "patch" && op.id === trigger,
-    ),
-  ).toBe(false);
+  // The flip of the disabled Picker sent its chevrons' ink and nothing else.
+  expect(runtime.batches[2]?.ops).toEqual([
+    {
+      op: "patch",
+      id: created(runtime.batches).find((node) => node.props.chevron)?.id,
+      props: { chevron: { set: DARK_PICKER.chevron } },
+    },
+  ]);
   expect(pickerLook(runtime)).toEqual({ ...DARK_PICKER, ...closedLook });
   const value = textOf(runtime.batches, "Medium");
   expect(

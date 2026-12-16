@@ -1,25 +1,42 @@
 import { createElement, type ReactNode, useContext, useRef } from "react";
-import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
 import { type ModalProps, RootPortalContext, useLayerStatus } from "./modal.js";
 import type { HostProps } from "./shadow-tree.js";
-import type { StyleInput, ViewStyle } from "./style.js";
+import { type StyleInput, StyleSheet, type ViewStyle } from "./style.js";
 
 /** A content-sized dialog panel whose placement and motion belong to native. */
 export interface SheetProps
   extends Omit<ModalProps, "transparent" | "animationType"> {
-  /** Panel style, merged over the appearance-aware defaults. */
+  /**
+   * Panel style, merged over the defaults, which follow the window's appearance: a
+   * border of 1 point, drawn in Dark alone, and a `padding` of 19 inside it.
+   */
   style?: StyleInput<ViewStyle>;
   /** Called when the user requests closing with Escape or Command-period. */
   onRequestClose?: () => void;
 }
+
+// desk-1 measured an AppKit sheet on screen in Dark (macOS 26.5, 2x): its panel is 30
+// over a 30 window, the Dark window colour, and Light is 255. desk-2 read a 1 pt rim at
+// 75 inside the Dark panel's edge (a 1 px line of 2 outside it is not drawn); no Light
+// capture shows one. Light keeps the rim's point clear, since native changes colours
+// and no layout with the appearance, and the padding gives that point up, so content
+// sits 20 in from the edge in both (HUE-1).
+const styles = StyleSheet.create({
+  panel: {
+    backgroundColor: "windowBackground",
+    borderWidth: 1,
+    borderColor: { light: "transparent", dark: "#4b4b4b" },
+    borderRadius: 26,
+    padding: 19,
+    flexDirection: "column",
+  },
+});
 
 /** Opens a root-portalled panel; closing retains it until native reports dismissal. */
 export function Sheet(props: SheetProps): ReactNode {
   const portal = useContext(RootPortalContext);
   if (!portal)
     throw new Error("Sheet must be rendered inside a Dekto createRoot tree");
-  const scheme = useColorScheme();
   const visible = props.visible ?? true;
   const status = useLayerStatus(visible, props.onDismiss);
   const warned = useRef(false);
@@ -45,29 +62,7 @@ export function Sheet(props: SheetProps): ReactNode {
   const host: HostProps = {
     layer: { sheet: { open: visible } },
     accessibilityRole: props.accessibilityRole ?? "dialog",
-    style: [
-      // desk-1 measured an AppKit sheet on screen in Dark (macOS 26.5, 2x): its panel
-      // is 30 over a 30 window, the Dark window colour, and Light is 255. desk-2 read a
-      // 1 pt rim at 75 inside the Dark panel's edge (a 1 px line of 2 outside it is not
-      // drawn); no Light capture shows one. The Dark padding gives up that point, so
-      // content sits 20 in from the edge in both appearances.
-      scheme === "dark"
-        ? {
-            backgroundColor: AppKitColor.BACKGROUND_DARK,
-            borderWidth: 1,
-            borderColor: "#4b4b4b",
-            borderRadius: 26,
-            padding: 19,
-            flexDirection: "column",
-          }
-        : {
-            backgroundColor: "#ffffff",
-            borderRadius: 26,
-            padding: 20,
-            flexDirection: "column",
-          },
-      props.style,
-    ],
+    style: [styles.panel, props.style],
     onDismiss: status.onDismiss,
   };
   if (props.accessibilityLabel !== undefined)

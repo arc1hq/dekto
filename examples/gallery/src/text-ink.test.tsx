@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { textAfter } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import { drawnColor } from "../../../packages/dekto/src/batch-styles.test-helper.js";
 import type {
   Batch,
   ColorValue,
-  SystemColor,
 } from "../../../packages/dekto/src/protocol.js";
 import { compileGallery, createGalleryRealm } from "./gallery.test-helper.js";
 
@@ -55,30 +55,6 @@ const NATIVE = {
   dark: { window: [30, 30, 30, 255], label: [255, 255, 255, 216] },
 } as const satisfies Record<string, { window: Rgba; label: Rgba }>;
 
-/**
- * The system colours the gallery's Buttons name, as native draws them where AppKit cannot
- * be asked (dekto-gpui `system_colors::measured`).
- */
-const NAMED: Record<"light" | "dark", Partial<Record<SystemColor, Rgba>>> = {
-  light: {
-    accent: [0, 122, 255, 255],
-    fill: [0, 0, 0, 20],
-    label: NATIVE.light.label,
-  },
-  dark: {
-    accent: [0, 122, 255, 255],
-    fill: [255, 255, 255, 20],
-    label: NATIVE.dark.label,
-  },
-};
-
-/** A style's colour as a window in `scheme` paints it. The gallery declares no pair at rest. */
-function painted(color: ColorValue, scheme: "light" | "dark"): Rgba {
-  const plain = typeof color === "string" ? NAMED[scheme][color] : color;
-  if (plain?.length !== 4) throw new Error(`Not a known colour: ${color}`);
-  return plain;
-}
-
 /** `top` over the opaque `bottom`, in 8-bit sRGB. */
 function over(top: Rgba, bottom: Rgba): Rgba {
   const alpha = top[3] / 255;
@@ -120,9 +96,9 @@ function tree(batches: Batch[], scheme: "light" | "dark") {
     style: { background?: ColorValue; color?: ColorValue },
   ) => {
     if (style.background)
-      backgrounds.set(id, painted(style.background, scheme));
+      backgrounds.set(id, drawnColor(style.background, scheme));
     else backgrounds.delete(id);
-    if (style.color) colors.set(id, painted(style.color, scheme));
+    if (style.color) colors.set(id, drawnColor(style.color, scheme));
     else colors.delete(id);
   };
   for (const batch of batches)
@@ -302,7 +278,7 @@ function openLayers(batches: Batch[], scheme: "light" | "dark") {
       const role = view?.accessibility?.role ?? "";
       const fill = view?.focus_style?.background;
       if (!role.startsWith("menuitem") || !fill) continue;
-      const lit = over(painted(fill, scheme), surface(op.id, native.window));
+      const lit = over(drawnColor(fill, scheme), surface(op.id, native.window));
       for (const [node, kind] of kinds) {
         if (kind !== "text" || kinds.get(parents.get(node) ?? -1) === "text")
           continue;
@@ -433,7 +409,8 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
     ]);
     expect([scheme, surface(dialog, window)]).toEqual([scheme, look.dialog]);
     expect([scheme, surface(field.id, window)]).toEqual([scheme, look.field]);
-    expect([scheme, field.kind.text_input?.style?.border_color]).toEqual([
+    const line = field.kind.text_input?.style?.border_color;
+    expect([scheme, line && drawnColor(line, scheme)]).toEqual([
       scheme,
       look.border,
     ]);
@@ -482,11 +459,12 @@ test("the open Popover and a dialog take AppKit's panel fills and their fields r
       scheme,
       fill,
     ]);
-    expect([
+    const drawn = createdNode(batches, (op) => op.id === bezel).kind.view?.style
+      ?.border_color;
+    expect([scheme, drawn && drawnColor(drawn, scheme)]).toEqual([
       scheme,
-      createdNode(batches, (op) => op.id === bezel).kind.view?.style
-        ?.border_color,
-    ]).toEqual([scheme, line]);
+      line,
+    ]);
   }
   // Every text and field in the open layers reads at least 3:1; Dark adds no miss.
   const remaining = illegible(opened.light, "light");

@@ -223,6 +223,24 @@ impl Sessions {
         true
     }
 
+    /// Runs the callbacks the main window queued for its next native frame, as
+    /// [`super::Headless::next_frame`] does, and returns how many ran.
+    pub fn next_frame(&mut self) -> usize {
+        self.context.update(gpui::Window::simulate_next_frame)
+    }
+
+    /// The solid background the main window's latest frame draws for `node`, as
+    /// [`super::Headless::painted_background`] reads it. Draws no frame of its own.
+    pub fn painted_background(&mut self, node: NodeId) -> Option<dekto_core::Color> {
+        self.process
+            .window
+            .update(&mut self.context.cx, |surface, window, _| {
+                super::background(surface, node, window)
+            })
+            .ok()
+            .flatten()
+    }
+
     /// Draws a frame, then returns where it drew the notice that the running session's
     /// app stopped ([`crate::Handle::show_stopped`]); `None` when it drew none, or the
     /// window shows no session's own surface.

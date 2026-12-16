@@ -115,6 +115,9 @@ interface Intent {
 
 const NONE: readonly string[] = [];
 
+/** The ink of the field and of the popup's rows. */
+const INK = { light: "#222222", dark: "#e6e6e6" };
+
 // Measured on NSComboBox (CB-0, CUA-2, CUA-3, CUA-4): the popup's fill, text, border
 // and 5 pt row inset, the field's bezel and chevron button. The highlight is the
 // native selection fill (system accent).
@@ -140,13 +143,9 @@ const styles = StyleSheet.create({
     borderRadius: 6.375,
     borderWidth: 1,
     // AppKit's bezel line (CUA-3); Dark is the date field's bezel pair.
-    borderColor: AppKitColor.BEZEL_LINE_LIGHT,
-    backgroundColor: "#ffffff",
+    borderColor: { light: AppKitColor.BEZEL_LINE_LIGHT, dark: "#282828" },
+    backgroundColor: "textBackground",
     paddingLeft: 6,
-  },
-  darkField: {
-    borderColor: "#282828",
-    backgroundColor: AppKitColor.BACKGROUND_DARK,
   },
   overflow: { marginRight: -3, marginVertical: -2 },
   input: {
@@ -157,11 +156,10 @@ const styles = StyleSheet.create({
     top: 0.5,
     borderWidth: 0,
     backgroundColor: "transparent",
-    color: "#222222",
+    color: INK,
     fontSize: 13,
   },
-  ink: { color: "#222222", fontSize: 13 },
-  darkInk: { color: "#e6e6e6" },
+  ink: { color: INK, fontSize: 13 },
   white: { color: "#ffffff" },
   // NSComboBox's chevron sits in a grey 23.5 x 17.5 pt rounded button 4 pt inside the
   // bezel line on the right, 3 pt below it at the top and 3.5 pt above it at the
@@ -172,20 +170,18 @@ const styles = StyleSheet.create({
     marginRight: 4,
     marginBottom: 0.5,
     borderRadius: 5,
-    backgroundColor: "#ececec",
+    backgroundColor: { light: "#ececec", dark: "#2f2f2f" },
     alignItems: "center",
     justifyContent: "center",
   },
-  darkButton: { backgroundColor: "#2f2f2f" },
   // 1 pt border + 4 pt padding keeps the rows 5 pt inside the popup's edge.
   popup: {
     padding: 4,
     borderWidth: 1,
-    borderColor: "#a8a8a8",
+    borderColor: { light: "#a8a8a8", dark: "#6b6b6b" },
     borderRadius: 13,
-    backgroundColor: "#e6e7e6",
+    backgroundColor: { light: "#e6e7e6", dark: "#555555" },
   },
-  darkPopup: { borderColor: "#6b6b6b", backgroundColor: "#555555" },
 });
 
 /**
@@ -262,8 +258,8 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
   // Whether the last key was Enter on the shown popup. Native posts the `key_down`
   // before every `submit`, so `submit` reads the key that caused it.
   const entered = useRef(false);
+  // For the chevron alone, which takes one plain colour (HUE-1): native turns the rest.
   const dark = useColorScheme() === "dark";
-  const ink = [styles.ink, dark && styles.darkInk];
   const open = openProp ?? popup.open;
   // An uncontrolled popup closes when the app filters every item away.
   if (openProp === undefined && popup.open && !items.length) {
@@ -384,7 +380,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       setFocused(false);
       setOpen(false);
     },
-    style: [styles.input, dark && styles.darkInk, inputStyle],
+    style: [styles.input, inputStyle],
   };
   if (live) input.inputSelection = live.selection;
 
@@ -399,7 +395,6 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
     initialFocus: undefined,
     style: [
       styles.popup,
-      dark && styles.darkPopup,
       { height: Math.min(items.length, rows) * extent + 10 },
     ],
     focusable: false,
@@ -459,7 +454,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
           Text,
           {
             numberOfLines: 1,
-            style: [ink, { lineHeight: extent, paddingHorizontal: 5 }],
+            style: [styles.ink, { lineHeight: extent, paddingHorizontal: 5 }],
             selectedStyle: styles.white,
           },
           itemText(item),
@@ -480,7 +475,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
       createElement(
         View,
         {
-          style: [styles.field, dark && styles.darkField, own, styles.overflow],
+          style: [styles.field, own, styles.overflow],
         },
         createElement(TextInput, input),
         showButton === false
@@ -493,7 +488,7 @@ export function ComboBox<Item>(props: ComboBoxProps<Item>): ReactNode {
                   accessibilityLabel: "Show suggestions",
                   focusable: false,
                   onPress: () => setOpen(!shown),
-                  style: [styles.button, dark && styles.darkButton],
+                  style: styles.button,
                   // AppKit's 7.5 x 4.5 pt chevron, drawn natively centred in the
                   // button in the field's ink.
                   chevron: {

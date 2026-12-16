@@ -1,11 +1,78 @@
-import type { Batch, Props } from "./protocol.js";
+import type { Rgba } from "./contrast.test-helper.js";
+import type { Batch, ColorValue, Props, SystemColor } from "./protocol.js";
 
 /**
- * Readers of the Views and Texts a sequence of batches creates and the style each holds
- * after them, for tests that check which nodes a component creates and which colours
- * it draws. Dev-only: nothing
- * in the package entry reaches this file.
+ * Readers of the Views and Texts a sequence of batches creates, the style each holds
+ * after them and the colours a window draws for it, for tests that check which nodes a
+ * component creates and which colours it draws. Dev-only: nothing in the package entry
+ * reaches this file.
  */
+
+/**
+ * The system colours Dekto's own components name, as native draws them where AppKit
+ * cannot be asked (dekto-gpui `system_colors::measured`).
+ */
+const NAMED: Record<"light" | "dark", Partial<Record<SystemColor, Rgba>>> = {
+  light: {
+    accent: [0, 122, 255, 255],
+    fill: [0, 0, 0, 20],
+    label: [0, 0, 0, 216],
+    text_background: [255, 255, 255, 255],
+    window_background: [255, 255, 255, 255],
+  },
+  dark: {
+    accent: [0, 122, 255, 255],
+    fill: [255, 255, 255, 20],
+    label: [255, 255, 255, 216],
+    text_background: [30, 30, 30, 255],
+    window_background: [30, 30, 30, 255],
+  },
+};
+
+/** The one colour a window in `scheme` draws for a style's `color`; no scheme is Light. */
+export function drawnColor(
+  color: ColorValue,
+  scheme: "light" | "dark" | null,
+): Rgba {
+  if (typeof color === "string") {
+    const named = NAMED[scheme ?? "light"][color];
+    if (!named) throw new Error(`no value is written here for ${color}`);
+    return named;
+  }
+  const [red, green, blue, alpha] =
+    color.length === 8 && scheme === "dark" ? color.slice(4) : color;
+  if (
+    red === undefined ||
+    green === undefined ||
+    blue === undefined ||
+    alpha === undefined
+  )
+    throw new Error(`not a colour: ${color}`);
+  return [red, green, blue, alpha];
+}
+
+/** The style properties that take a {@link ColorValue} on the wire. */
+const COLOR_KEYS: ReadonlySet<string> = new Set([
+  "background",
+  "border_color",
+  "color",
+  "text_decoration_color",
+]);
+
+/**
+ * `value`, props or a style or any object of them, with every style colour replaced by
+ * the one a window in `scheme` draws, so a test states what a reader sees there.
+ */
+export function drawnIn<Value>(
+  value: Value,
+  scheme: "light" | "dark" | null,
+): Value {
+  return JSON.parse(JSON.stringify(value), (key, member) =>
+    COLOR_KEYS.has(key) && member !== null
+      ? drawnColor(member, scheme)
+      : member,
+  );
+}
 
 /** A created View or Text and the props it was created with. */
 export type Creation = { id: number; props: Props };

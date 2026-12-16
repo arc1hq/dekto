@@ -3,6 +3,7 @@ import {
   opsOf,
   textWrites,
 } from "../../../packages/dekto/src/batch-ops.test-helper.js";
+import { drawnIn } from "../../../packages/dekto/src/batch-styles.test-helper.js";
 import type {
   AlertRequest,
   AlertResult,
@@ -142,7 +143,8 @@ test("Show sheet sends one batch with a labelled root sheet layer and its contro
     accessibility: { role: "dialog", label: "Rename document" },
     style: {
       border_radius: 26,
-      padding: [20, 20, 20, 20],
+      border_width: 1,
+      padding: [19, 19, 19, 19],
       width: { points: 360 },
     },
   });
@@ -326,7 +328,7 @@ test.each([
     const batch = runtime.batches.at(-1);
     const created = opsOf(batch, "create");
     expect(
-      created.find((op) => op.id === layer)?.kind.view?.style,
+      drawnIn(created.find((op) => op.id === layer)?.kind.view?.style, scheme),
     ).toMatchObject({ background: panel });
     const heading = created.find((op) => op.kind.text?.style?.font_size === 15);
     expect(heading?.kind.text?.style?.color).toEqual(ink);

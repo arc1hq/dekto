@@ -7,8 +7,6 @@ import {
   useState,
 } from "react";
 import { unknownValue } from "./accessibility.js";
-import { useColorScheme } from "./appearance.js";
-import { AppKitColor } from "./appkit-palette.js";
 import type { LayerAnimation } from "./protocol.js";
 import type { HostProps } from "./shadow-tree.js";
 import { StyleSheet } from "./style.js";
@@ -59,13 +57,12 @@ export interface ModalProps {
   "aria-label"?: string;
 }
 
-// `NSColor.windowBackgroundColor` as DARK-TEXT-1 probed it offscreen: 255 in Light
-// (React Native's default too) and 30 in Dark. Text with no colour follows the system
-// label colour (v51), near-white in Dark, so the Dark fill keeps a modal's own text
-// readable with no app colour.
+// 255 in Light (React Native's default too) and 30 in Dark, as DARK-TEXT-1 probed it
+// offscreen. Text with no colour follows the system label colour (v51), near-white in
+// Dark, and native changes both at once, so a modal's own text stays readable with no app
+// colour.
 const layerStyles = StyleSheet.create({
-  light: { backgroundColor: "#ffffff" },
-  dark: { backgroundColor: AppKitColor.BACKGROUND_DARK },
+  opaque: { backgroundColor: "windowBackground" },
 });
 
 /**
@@ -113,7 +110,6 @@ export function Modal(props: ModalProps): ReactNode {
     throw new Error("Modal must be rendered inside a Dekto createRoot tree");
   const visible = props.visible ?? true;
   const status = useLayerStatus(visible, props.onDismiss);
-  const dark = useColorScheme() === "dark";
   const animation = props.animationType ?? "none";
   if (animation !== "none" && animation !== "fade" && animation !== "slide") {
     // Only untyped code reaches here. A `LayerAnimation` member this compare forgets
@@ -126,8 +122,7 @@ export function Modal(props: ModalProps): ReactNode {
     layer: { modal: { animation, open: visible } },
     accessibilityRole: props.accessibilityRole ?? "dialog",
   };
-  if (!props.transparent)
-    host.style = dark ? layerStyles.dark : layerStyles.light;
+  if (!props.transparent) host.style = layerStyles.opaque;
   if (props.accessibilityLabel !== undefined)
     host.accessibilityLabel = props.accessibilityLabel;
   if (props["aria-label"] !== undefined)

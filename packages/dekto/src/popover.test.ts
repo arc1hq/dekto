@@ -1,6 +1,10 @@
 import { expect, test } from "vitest";
 import { lastParentOf } from "./batch-ops.test-helper.js";
-import { type Creation, createdViews } from "./batch-styles.test-helper.js";
+import {
+  type Creation,
+  createdViews,
+  drawnIn,
+} from "./batch-styles.test-helper.js";
 import { contrast, over } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
@@ -78,7 +82,6 @@ interface Api {
 }
 
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  // Modal and Popover read the appearance, which a version 3 host serves.
   const realm = createRealm(code, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -88,6 +91,10 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     batches: realm.batches,
     errors: realm.errors,
     warnings: realm.warnings,
+    publish(scheme: "light" | "dark") {
+      realm.publish({ color_scheme: scheme });
+    },
+    listensToEnvironment: realm.listensToEnvironment,
     page(spec: PopoverSpec | null) {
       api.page(spec);
       realm.drain();
@@ -122,11 +129,12 @@ function hasTextInput(batch: Batch | undefined): boolean {
   );
 }
 
+/** The default panel, whose colours are Light's and then Dark's. */
 const DEFAULT_STYLE = {
   padding: [12, 12, 12, 12],
-  background: [255, 255, 255, 255],
+  background: [255, 255, 255, 255, 25, 25, 25, 255],
   border_width: 1,
-  border_color: [198, 198, 200, 255],
+  border_color: [198, 198, 200, 255, 87, 87, 87, 255],
   border_radius: 8,
 };
 
@@ -191,7 +199,7 @@ test.each(["light", "dark", null] as const)(
     const border = scheme === "dark" ? [87, 87, 87, 255] : [198, 198, 200, 255];
     const runtime = realm(script, scheme);
     runtime.page({ visible: true, accessibilityLabel: "Rename" });
-    expect(onlyLayer(runtime.batches[0]).props.style).toEqual({
+    expect(drawnIn(onlyLayer(runtime.batches[0]).props.style, scheme)).toEqual({
       ...DEFAULT_STYLE,
       background: panel,
       border_color: border,
@@ -208,7 +216,7 @@ test.each(["light", "dark", null] as const)(
       accessibilityLabel: "Rename",
       style: { width: 240 },
     });
-    expect(onlyLayer(sized.batches[0]).props.style).toEqual({
+    expect(drawnIn(onlyLayer(sized.batches[0]).props.style, scheme)).toEqual({
       ...DEFAULT_STYLE,
       background: panel,
       border_color: border,
@@ -220,7 +228,7 @@ test.each(["light", "dark", null] as const)(
       accessibilityLabel: "Rename",
       style: { backgroundColor: "#fafafa" },
     });
-    expect(onlyLayer(own.batches[0]).props.style).toEqual({
+    expect(drawnIn(onlyLayer(own.batches[0]).props.style, scheme)).toEqual({
       ...DEFAULT_STYLE,
       background: [250, 250, 250, 255],
       border_color: border,
@@ -232,14 +240,30 @@ test.each(["light", "dark", null] as const)(
       accessibilityLabel: "Rename",
       style: { borderColor: "#123456" },
     });
-    expect(onlyLayer(bordered.batches[0]).props.style).toEqual({
-      ...DEFAULT_STYLE,
-      background: panel,
-      border_color: [18, 52, 86, 255],
-    });
+    expect(drawnIn(onlyLayer(bordered.batches[0]).props.style, scheme)).toEqual(
+      {
+        ...DEFAULT_STYLE,
+        background: panel,
+        border_color: [18, 52, 86, 255],
+      },
+    );
     expect(runtime.errors).toEqual([]);
   },
 );
+
+test("an open popover changes appearance with no batch from JS", () => {
+  const open = { visible: true, accessibilityLabel: "Rename" };
+  const runtime = realm(script, "light");
+  runtime.page(open);
+  runtime.publish("dark");
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.listensToEnvironment()).toBe(false);
+  // What it sent holds both appearances' colours, so a Dark window gets the same batch.
+  const dark = realm(script, "dark");
+  dark.page(open);
+  expect(dark.batches).toEqual(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
 
 test("a point anchor mounts only the layer, with every option on the wire", () => {
   const runtime = realm();

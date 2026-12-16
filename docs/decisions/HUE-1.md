@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is nine units, hue-1 to hue-9. hue-1 to hue-7 are in; the rest of this
+The stream is nine units, hue-1 to hue-9. hue-1 to hue-8a are in; the rest of this
 record is what was settled before they were built. A unit that learns otherwise changes it here.
 
 ## Decision
@@ -54,6 +54,12 @@ record is what was settled before they were built. A unit that learns otherwise 
   Until then a name or a pair there is refused, never ignored. So is one in every colour
   prop of a component, by the component's and the prop's name. A spinner's arc already
   resolves both natively, as its colour is a style field; only its prop refuses them.
+- Dekto's panels, menus and fields declare their own colours this way (hue-8a), so an open one
+  turns with the window while JS is busy. They name a colour only where the name draws what they
+  drew, and are a pair otherwise: `"separator"`, for one, is not the line a menu has. What is not
+  a colour has to be the same in both appearances. A `Sheet` therefore keeps the point of its Dark
+  rim in Light, with a clear border and one point less padding, and a disabled `Picker` fades by
+  one opacity with a darker ink in Light.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
@@ -122,8 +128,9 @@ needs.
 - An input's text is shaped again when its colour changes, as it has been since v51.
 - `Picker` draws its chevrons in its value's colour, and a chevron takes one plain colour. For
   a pair it therefore sends the member `useColorScheme` names, so the chevrons follow a
-  change with a commit, until hue-8b. No script knows what a name draws, so a name in
-  `itemStyle.color` is refused until then.
+  change with a commit, until hue-8b. So do the default chevrons of `Picker` and `ComboBox`, the
+  one thing for which these two still read the appearance. No script knows what a name draws, so a
+  name in `itemStyle.color` is refused until then.
 - macOS has the colour of `"fill"` from version 14, so before it that one name draws a measured
   value. Off macOS and on GPUI's test window all of them do: there they follow Light and Dark,
   but not the accent.

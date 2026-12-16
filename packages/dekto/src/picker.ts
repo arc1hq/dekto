@@ -169,10 +169,12 @@ function parseItems(children: ReactNode): ParsedItems {
   return visited;
 }
 
-// NSColor.labelColor under aqua: black at 216/255.
-const LABEL_LIGHT = "#000000d8";
-
 const styles = StyleSheet.create({
+  // NSPopUpButton's face, measured offscreen (PICKER-DARK, look-5): black (aqua) or white
+  // (darkAqua) at 20/255 with no stroke, which is the system's "fill": 235 on white and 47
+  // on the 30 window, where desk-5 read 236 and 47 on screen. Its frame is 24 pt tall at
+  // sizeToFit, as the trigger is. The 1 pt border keeps its width for the focus ring and is
+  // clear otherwise, and the shader blends the border over the face, so the face fills it.
   trigger: {
     flexDirection: "row",
     alignItems: "center",
@@ -182,16 +184,10 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     borderWidth: 1,
     borderColor: "transparent",
-    backgroundColor: AppKitColor.CONTROL_FILL_LIGHT,
+    backgroundColor: "fill",
     cursor: "pointer",
     minWidth: 100,
   },
-  // NSPopUpButton's face, measured offscreen (PICKER-DARK, look-5): black (aqua) or white
-  // (darkAqua) at 20/255 with no stroke, 235 on white and 47 on the 30 window, where
-  // desk-5 read 236 and 47 on screen. Its frame is 24 pt tall at sizeToFit, as the
-  // trigger is. The 1 pt border keeps its width for the focus ring and is clear
-  // otherwise, and the shader blends the border over the face, so the face fills it.
-  darkTrigger: { backgroundColor: AppKitColor.CONTROL_FILL_DARK },
   // NSPopUpButton keeps its value at the left and right-aligns its chevrons, whose ink
   // ends 10 pt from the face's right edge at every width (look-6's probe). The content
   // fills the trigger and spreads the two apart, at least 8 pt. The chevron View is its
@@ -206,41 +202,38 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chevron: { marginRight: 1 },
-  // NSColor.controlAccentColor is the same in both appearances.
-  focus: { borderColor: AppKitColor.ACCENT },
+  focus: { borderColor: "accent" },
   // A disabled NSPopUpButton (look-4's headless probe): the same face as a disabled push
   // button and no stroke, so the border is transparent and the face fills it. Only the
-  // value and chevron fade: Light's opaque black at 67/255 over that face lands on 181,
-  // as desk-2 read AppKit's disabled title; Dark's labelColor at the shared opacity is
-  // disabledControlTextColor, 92 over the face, as AppKit's.
+  // value and chevron fade, by the one opacity a change of appearance leaves alone.
   disabled: {
     backgroundColor: AppKitColor.DISABLED_FACE,
     borderColor: "transparent",
     cursor: "default",
   },
-  fadedContent: { opacity: 67 / 255 },
-  darkFadedContent: { opacity: AppKitOpacity.DISABLED },
-  // NSColor.labelColor (look-6's headless probe: black at 216/255 under aqua, white at
-  // 216/255 under darkAqua): 36 on the 235 Light face and 223 on the 47 Dark one,
-  // AppKit's inks. Explicit colours, so the face, text and chevron flip in one batch. A
-  // disabled Light trigger keeps opaque black, which its 67/255 fade lands on 181.
-  value: { color: LABEL_LIGHT },
-  disabledValue: { color: "#000000" },
-  darkValue: { color: AppKitColor.LABEL_DARK },
+  fadedContent: { opacity: AppKitOpacity.DISABLED },
+  // look-6's headless probe: 36 on the 235 Light face and 223 on the 47 Dark one,
+  // AppKit's inks.
+  value: { color: "label" },
+  // Black at 230/255 is 67/255 under the fade and lands on 181 over the disabled face, as
+  // desk-2 read AppKit's disabled title. Dark's labelColor fades to
+  // disabledControlTextColor, 92 over the face, as AppKit's.
+  disabledValue: {
+    color: { light: "#000000e6", dark: AppKitColor.LABEL_DARK },
+  },
   // NSColor.secondaryLabelColor: black at 127/255 is #808080 on white; white at
   // 140/255 in Dark.
-  placeholder: { color: "#808080" },
-  darkPlaceholder: { color: "#ffffff8c" },
+  placeholder: { color: { light: "#808080", dark: "#ffffff8c" } },
 });
 
-// NSPopUpButton's up-and-down pair in the value's ink.
+// NSPopUpButton's up-and-down pair in the value's ink, as the styles above have it.
 const LIGHT_CHEVRON = {
   direction: "up_down",
   color: [0, 0, 0, 216],
 } as const satisfies Chevron;
 const DISABLED_LIGHT_CHEVRON = {
   direction: "up_down",
-  color: [0, 0, 0, 255],
+  color: [0, 0, 0, 230],
 } as const satisfies Chevron;
 const DARK_CHEVRON = {
   direction: "up_down",
@@ -279,6 +272,7 @@ export function Picker(props: PickerProps): ReactNode {
   const text = items[selected]?.label ?? props.placeholder ?? "";
   const label = props["aria-label"] ?? props.accessibilityLabel;
   const enabled = props.enabled !== false;
+  // For the chevrons alone, which take one plain colour (HUE-1): native turns the rest.
   const dark = useColorScheme() === "dark";
   // An app's value colour, never the placeholder's, also draws the chevrons: the
   // default chevron ink is chosen for the default face only. `style` is a ViewStyle
@@ -295,12 +289,7 @@ export function Picker(props: PickerProps): ReactNode {
   // A closed pop-up button: the label names it, the value is the shown text, and its
   // content is hidden below so the published node is childless.
   const trigger: PressableProps = {
-    style: [
-      styles.trigger,
-      dark && styles.darkTrigger,
-      props.style,
-      !enabled && styles.disabled,
-    ],
+    style: [styles.trigger, props.style, !enabled && styles.disabled],
     focusable: enabled && "keyboard",
     accessibilityRole: "combobox",
     // Cut to the wire's limit by the declaration; the visible text is never cut.
@@ -397,23 +386,15 @@ export function Picker(props: PickerProps): ReactNode {
         View,
         {
           accessibilityElementsHidden: true,
-          style: [
-            styles.content,
-            !enabled && (dark ? styles.darkFadedContent : styles.fadedContent),
-          ],
+          style: [styles.content, !enabled && styles.fadedContent],
         },
         createElement(
           Text,
           {
             style: [
-              dark
-                ? styles.darkValue
-                : enabled
-                  ? styles.value
-                  : styles.disabledValue,
+              enabled ? styles.value : styles.disabledValue,
               props.itemStyle,
-              selected < 0 &&
-                (dark ? styles.darkPlaceholder : styles.placeholder),
+              selected < 0 && styles.placeholder,
             ],
           },
           text,

@@ -449,9 +449,14 @@ impl Stage {
         source: &str,
         assets: Option<PathBuf>,
     ) -> Result<u64, LoadError> {
+        self.request_bundle(&format!("{HELLO}{source}"), assets)
+    }
+
+    /// Writes `source` as it is and requests its session, unsettled.
+    fn request_bundle(&mut self, source: &str, assets: Option<PathBuf>) -> Result<u64, LoadError> {
         let session = self.number();
         let bundle = self.path("app.js");
-        std::fs::write(&bundle, format!("{HELLO}{source}")).expect("a writable test directory");
+        std::fs::write(&bundle, source).expect("a writable test directory");
         self.loader.load(Load {
             session,
             bundle,
@@ -463,6 +468,16 @@ impl Stage {
     /// Requests a session of `source` and gives the main thread the turn that starts it.
     pub(super) fn load(&mut self, source: &str) -> u64 {
         let session = self.request(source).expect("the window is open");
+        self.native.settle();
+        session
+    }
+
+    /// [`Stage::load`] of a whole React app ([`super::test_app::bundle`]), which acknowledges
+    /// the protocol itself.
+    pub(super) fn load_app(&mut self, bundle: &str) -> u64 {
+        let session = self
+            .request_bundle(bundle, None)
+            .expect("the window is open");
         self.native.settle();
         session
     }
@@ -528,6 +543,24 @@ impl Stage {
             assert!(
                 self.nudged.recv_timeout(WATCHDOG).is_ok(),
                 "session {session} never reported {wanted:?}: {:?}",
+                self.all()
+            );
+        }
+    }
+
+    /// Waits for the window's tree to satisfy `found`, giving the main thread its turns;
+    /// `wanted` says what for a failure.
+    pub(super) fn wait_tree(&mut self, wanted: &str, found: impl Fn(&dekto_core::Tree) -> bool) {
+        loop {
+            // Taken first, so a batch after the check is still signalled.
+            let _ = self.nudged.try_recv();
+            self.native.settle();
+            if self.native.inspect(&found) == Some(true) {
+                return;
+            }
+            assert!(
+                self.nudged.recv_timeout(WATCHDOG).is_ok(),
+                "the tree never had {wanted}: {:?}",
                 self.all()
             );
         }

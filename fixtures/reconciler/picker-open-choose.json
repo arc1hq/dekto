@@ -16,18 +16,18 @@
                 "height": {
                   "points": 24
                 },
-                "border_radius": 5,
-                "border_width": 1,
                 "border_color": [0, 0, 0, 0],
-                "background": [0, 0, 0, 20],
+                "background": "fill",
                 "cursor": "pointer",
                 "min_width": {
                   "points": 100
                 },
-                "padding": [0, 8, 0, 8]
+                "padding": [0, 8, 0, 8],
+                "border_width": 1,
+                "border_radius": 5
               },
               "focus_style": {
-                "border_color": [0, 122, 255, 255]
+                "border_color": "accent"
               },
               "focusable": "keyboard",
               "accessibility": {
@@ -68,7 +68,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [0, 0, 0, 216]
+                "color": "label"
               }
             }
           }
@@ -148,14 +148,14 @@
           "kind": {
             "view": {
               "style": {
-                "background": [255, 255, 255, 255],
-                "border_width": 1,
-                "border_color": [198, 198, 200, 255],
-                "border_radius": 6,
+                "background": [255, 255, 255, 255, 25, 25, 25, 255],
+                "border_color": [198, 198, 200, 255, 87, 87, 87, 255],
                 "min_width": {
                   "points": 160
                 },
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "border_width": 1,
+                "border_radius": 6
               },
               "focusable": true,
               "accessibility": {
@@ -208,11 +208,11 @@
               "style": {
                 "direction": "row",
                 "align": "center",
-                "border_radius": 4,
-                "padding": [3, 12, 3, 0]
+                "padding": [3, 12, 3, 0],
+                "border_radius": 4
               },
               "focus_style": {
-                "background": [213, 227, 251, 255]
+                "background": [213, 227, 251, 255, 20, 85, 185, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -253,7 +253,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [0, 0, 0, 255]
+                "color": [0, 0, 0, 255, 255, 255, 255, 216]
               }
             }
           }
@@ -288,11 +288,11 @@
               "style": {
                 "direction": "row",
                 "align": "center",
-                "border_radius": 4,
-                "padding": [3, 12, 3, 0]
+                "padding": [3, 12, 3, 0],
+                "border_radius": 4
               },
               "focus_style": {
-                "background": [213, 227, 251, 255]
+                "background": [213, 227, 251, 255, 20, 85, 185, 255]
               },
               "focusable": true,
               "accessibility": {
@@ -328,7 +328,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [0, 0, 0, 255]
+                "color": [0, 0, 0, 255, 255, 255, 255, 216]
               }
             }
           }
@@ -361,7 +361,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [0, 0, 0, 255]
+                "color": [0, 0, 0, 255, 255, 255, 255, 216]
               }
             }
           }
@@ -396,9 +396,9 @@
               "style": {
                 "direction": "row",
                 "align": "center",
-                "border_radius": 4,
                 "opacity": 0.2917,
-                "padding": [3, 12, 3, 0]
+                "padding": [3, 12, 3, 0],
+                "border_radius": 4
               },
               "accessibility": {
                 "role": "menuitemradio",
@@ -438,7 +438,7 @@
           "kind": {
             "text": {
               "style": {
-                "color": [0, 0, 0, 255]
+                "color": [0, 0, 0, 255, 255, 255, 255, 216]
               }
             }
           }

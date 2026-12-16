@@ -1,5 +1,4 @@
 import { createElement, type ReactNode, useRef, useState } from "react";
-import { useColorScheme } from "./appearance.js";
 import { AppKitColor } from "./appkit-palette.js";
 import {
   Pressable,
@@ -10,6 +9,9 @@ import {
 } from "./components.js";
 import { splitPlacement } from "./placement.js";
 import type { StyleInput, ViewStyle } from "./style.js";
+
+/** The ink of the magnifier and of the clear button. */
+const SECONDARY = { light: "#737378", dark: "#a0a0a5" };
 
 /** A single-line search input with native editing and a decorative magnifier. */
 export interface SearchFieldProps
@@ -62,13 +64,11 @@ export function SearchField(props: SearchFieldProps): ReactNode {
   } = props;
   const [controlled] = useState(value !== undefined);
   const [localText, setLocalText] = useState(defaultValue ?? "");
-  const dark = useColorScheme() === "dark";
   if (controlled !== (value !== undefined))
     throw new TypeError("SearchField mode is fixed at mount");
   if (value !== undefined && defaultValue !== undefined)
     throw new TypeError("SearchField cannot combine value and defaultValue");
   const text = value ?? localText;
-  const secondary = dark ? "#a0a0a5" : "#737378";
   // Escape during IME composition cancels the marked text, not the query.
   const composing = useRef(false);
   const change = (next: string) => {
@@ -106,8 +106,11 @@ export function SearchField(props: SearchFieldProps): ReactNode {
             // AppKit's text-field bezel corner (CUA-4), as ComboBox's.
             borderRadius: 6.375,
             borderWidth: 1,
-            borderColor: dark ? "#313131" : AppKitColor.BEZEL_LINE_LIGHT,
-            backgroundColor: dark ? AppKitColor.BACKGROUND_DARK : "#ffffff",
+            borderColor: {
+              light: AppKitColor.BEZEL_LINE_LIGHT,
+              dark: "#313131",
+            },
+            backgroundColor: "textBackground",
             paddingLeft: 6.75,
             paddingRight: 4,
           },
@@ -121,7 +124,7 @@ export function SearchField(props: SearchFieldProps): ReactNode {
           accessibilityElementsHidden: true,
           // The emoji's 12.5 pt ink (CoreText) is AppKit's magnifier; it starts 0.75
           // into a 14 pt advance, so the text pen lands 25 pt in.
-          style: { color: secondary, fontSize: 10 },
+          style: { color: SECONDARY, fontSize: 10 },
         },
         "🔍︎",
       ),
@@ -178,7 +181,7 @@ export function SearchField(props: SearchFieldProps): ReactNode {
                 accessibilityElementsHidden: true,
                 // 12.75 pt of ink ending 1.5 pt inside the button, 6.5 pt inside the
                 // drawn edge: AppKit's 13 pt cancel button.
-                style: { color: secondary, fontSize: 16 },
+                style: { color: SECONDARY, fontSize: 16 },
               },
               "⊗",
             ),

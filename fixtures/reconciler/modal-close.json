@@ -10,7 +10,7 @@
           "kind": {
             "view": {
               "style": {
-                "background": [255, 255, 255, 255]
+                "background": "window_background"
               },
               "accessibility": {
                 "role": "dialog",

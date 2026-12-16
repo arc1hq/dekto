@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
+import { drawnIn } from "./batch-styles.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
-import type { Host, ServiceHost } from "./host.js";
+import type { Host } from "./host.js";
 import { createHostConfig } from "./host-config.js";
 import { onlyLayer } from "./layer.test-helper.js";
 import { createEmitter } from "./op-emitter.js";
@@ -61,7 +62,6 @@ interface Api {
 }
 
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  // Modal reads the appearance, which a version 3 host serves.
   const realm = createRealm(code, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -71,6 +71,10 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     batches: realm.batches,
     errors: realm.errors,
     warnings: realm.warnings,
+    publish(scheme: "light" | "dark") {
+      realm.publish({ color_scheme: scheme });
+    },
+    listensToEnvironment: realm.listensToEnvironment,
     page(modals: Spec[], options?: { activity?: "visible" | "hidden" }) {
       api.page(modals, options);
       realm.drain();
@@ -113,7 +117,6 @@ function attachments(batch: Batch | undefined, child: number): Op[] {
   );
 }
 
-const WHITE = [255, 255, 255, 255];
 const closedPatch = (id: number, animation = "none") => ({
   op: "patch",
   id,
@@ -130,7 +133,7 @@ test("opening sends one batch that creates the layer and appends it to the root"
   const opening = runtime.batches[1];
   const layer = onlyLayer(opening);
   expect(layer.props).toEqual({
-    style: { background: WHITE },
+    style: { background: "window_background" },
     accessibility: { role: "dialog", label: "A" },
     layer: { modal: { animation: "none", open: true } },
   });
@@ -153,8 +156,8 @@ test.each(["light", "dark", null] as const)(
     const runtime = realm(script, scheme);
     runtime.page([{ key: "a", accessibilityLabel: "A" }]);
     const opening = runtime.batches[0];
-    expect(onlyLayer(opening).props.style).toEqual({
-      background: scheme === "dark" ? [30, 30, 30, 255] : WHITE,
+    expect(drawnIn(onlyLayer(opening).props.style, scheme)).toEqual({
+      background: scheme === "dark" ? [30, 30, 30, 255] : [255, 255, 255, 255],
     });
     const texts = (opening?.ops ?? []).flatMap((op) =>
       op.op === "create" && op.kind.text !== undefined ? [op.kind.text] : [],
@@ -168,6 +171,20 @@ test.each(["light", "dark", null] as const)(
     expect(onlyLayer(transparent.batches[0]).props.style).toBeUndefined();
   },
 );
+
+test("an open modal changes appearance with no batch from JS", () => {
+  const modal = { key: "a", accessibilityLabel: "A" };
+  const runtime = realm(script, "light");
+  runtime.page([modal]);
+  runtime.publish("dark");
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.listensToEnvironment()).toBe(false);
+  // The fill is the window's own colour by name, so a Dark window gets the same batch.
+  const dark = realm(script, "dark");
+  dark.page([modal]);
+  expect(dark.batches).toEqual(runtime.batches);
+  expect(runtime.errors).toEqual([]);
+});
 
 test("a modal open on the first render joins the application's first batch", () => {
   const runtime = realm();
@@ -431,22 +448,18 @@ test("the missing-label warning is stripped from production bundles", async () =
 });
 
 function hostConfig() {
-  // Modal reads the appearance, which a version 3 host serves.
-  const host: Host & Pick<ServiceHost, "getEnvironment" | "listenEnvironment"> =
-    {
-      getEnvironment: () => host.startup.environment,
-      listenEnvironment() {},
-      startup: {
-        environment: startupEnvironment(),
-        version: PROTOCOL_VERSION,
-        roots: [0],
-        fonts: [],
-      },
-      acknowledge() {},
-      caught() {},
-      commit() {},
-      listen() {},
-    };
+  const host: Host = {
+    startup: {
+      environment: startupEnvironment(),
+      version: PROTOCOL_VERSION,
+      roots: [0],
+      fonts: [],
+    },
+    acknowledge() {},
+    caught() {},
+    commit() {},
+    listen() {},
+  };
   const emitter = createEmitter(
     host,
     (error) => {

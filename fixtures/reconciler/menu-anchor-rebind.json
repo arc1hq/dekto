@@ -10,14 +10,14 @@
           "kind": {
             "view": {
               "style": {
-                "background": [255, 255, 255, 255],
-                "border_width": 1,
-                "border_color": [198, 198, 200, 255],
-                "border_radius": 6,
+                "background": [255, 255, 255, 255, 25, 25, 25, 255],
+                "border_color": [198, 198, 200, 255, 87, 87, 87, 255],
                 "min_width": {
                   "points": 160
                 },
-                "padding": [4, 4, 4, 4]
+                "padding": [4, 4, 4, 4],
+                "border_width": 1,
+                "border_radius": 6
               },
               "focusable": true,
               "accessibility": {

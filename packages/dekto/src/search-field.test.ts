@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { drawnIn } from "./batch-styles.test-helper.js";
 import {
   expectUnused,
   expectWithinBudget,
@@ -28,6 +29,10 @@ function realm(colorScheme: "light" | "dark" | null = null) {
   return {
     batches: realm.batches,
     errors: realm.errors,
+    publish(scheme: "light" | "dark") {
+      realm.publish({ color_scheme: scheme });
+    },
+    listensToEnvironment: realm.listensToEnvironment,
     page(spec: import("./search-field.js").SearchFieldProps) {
       api.page(spec);
       realm.drain();
@@ -276,7 +281,7 @@ test.each([
           "view" in op.kind &&
           op.kind.view.style?.border_width === 1,
       );
-    expect(bezels).toEqual([
+    expect(drawnIn(bezels, scheme)).toEqual([
       expect.objectContaining({
         kind: {
           view: expect.objectContaining({
@@ -291,6 +296,26 @@ test.each([
     expect(runtime.errors).toEqual([]);
   },
 );
+
+test("a mounted SearchField changes appearance with no batch from JS", () => {
+  // With a query, so the clear button is there too.
+  const runtime = realm("light");
+  runtime.page({ defaultValue: "query" });
+  runtime.publish("dark");
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.listensToEnvironment()).toBe(false);
+  // What it sent holds both appearances' colours, so a Dark window gets the same batch.
+  const dark = realm("dark");
+  dark.page({ defaultValue: "query" });
+  expect(dark.batches).toEqual(runtime.batches);
+  const { textStyle, textWith } = tree(runtime);
+  for (const glyph of ["🔍︎", "⊗"]) {
+    const style = textStyle(textWith(glyph));
+    expect(drawnIn(style, "light").color).toEqual([115, 115, 120, 255]);
+    expect(drawnIn(style, "dark").color).toEqual([160, 160, 165, 255]);
+  }
+  expect(runtime.errors).toEqual([]);
+});
 
 test("an app's text colour and bezel colours still win in both appearances", () => {
   for (const scheme of ["light", "dark"] as const) {

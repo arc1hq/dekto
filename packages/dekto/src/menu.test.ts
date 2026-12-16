@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { parentOf } from "./batch-ops.test-helper.js";
-import { created, withRole } from "./batch-styles.test-helper.js";
+import { created, drawnIn, withRole } from "./batch-styles.test-helper.js";
 import { contrast, over, type Rgba } from "./contrast.test-helper.js";
 import { expectGolden } from "./fixture.test-helper.js";
 import type { Host } from "./host.js";
@@ -105,7 +105,6 @@ interface Api {
 }
 
 function realm(code = script, scheme: "light" | "dark" | null = null) {
-  // Menu and Picker read the appearance, which a version 3 host serves.
   const realm = createRealm(code, {
     environment: { color_scheme: scheme },
     environmentService: true,
@@ -131,10 +130,9 @@ function realm(code = script, scheme: "light" | "dark" | null = null) {
     },
     /** A live appearance change, as native samples it, then its commits. */
     flip(next: "light" | "dark" | null) {
-      if (!realm.listensToEnvironment())
-        throw new Error("nothing listens to appearance");
       realm.publish({ color_scheme: next });
     },
+    listensToEnvironment: realm.listensToEnvironment,
     press(node: number) {
       this.post({ node, kind: "press", priority: "discrete" });
     },
@@ -187,9 +185,9 @@ test("opening sends one batch with the layer's creates and its root append", () 
     style: {
       padding: [4, 4, 4, 4],
       min_width: { points: 160 },
-      background: [255, 255, 255, 255],
+      background: [255, 255, 255, 255, 25, 25, 25, 255],
       border_width: 1,
-      border_color: [198, 198, 200, 255],
+      border_color: [198, 198, 200, 255, 87, 87, 87, 255],
       border_radius: 6,
     },
     focusable: true,
@@ -474,7 +472,7 @@ test("pressing an enabled item calls its onPress, then the menu's onRequestClose
       padding: [3, 12, 3, 0],
       border_radius: 4,
     },
-    focus_style: { background: [213, 227, 251, 255] },
+    focus_style: { background: [213, 227, 251, 255, 20, 85, 185, 255] },
     focusable: true,
     accessibility: { role: "menuitem" },
     press: true,
@@ -552,7 +550,7 @@ test("checked and radio items declare their role and state; separators are role 
     style: {
       margin: [4, 0, 4, 0],
       height: { points: 1 },
-      background: [198, 198, 200, 255],
+      background: [198, 198, 200, 255, 57, 57, 57, 255],
     },
     accessibility: { role: "none" },
   });
@@ -856,11 +854,14 @@ function textOf(batches: (Batch | undefined)[], text: string): number {
   return parentOf(batches, rawId(batches, text));
 }
 
-/** What an open default menu paints, by part, after replaying `batches`. */
-function menuLook(batches: (Batch | undefined)[]) {
+/** What an open default menu paints in `scheme`, by part, after replaying `batches`. */
+function menuLook(
+  batches: (Batch | undefined)[],
+  scheme: "light" | "dark" | null,
+) {
   const nodes = replayed(batches);
   const props = (id: number | undefined) =>
-    id === undefined ? undefined : nodes.get(id);
+    id === undefined ? undefined : drawnIn(nodes.get(id), scheme);
   const layers = created(batches).filter((node) => node.props.layer);
   const layer = layers.at(-1)?.id;
   const items = [
@@ -953,7 +954,7 @@ test("the Dark menu's ink reads at least 4.5:1 on its panel and on its highlight
   // The default menu sends exactly these colours.
   const runtime = realm(script, "dark");
   runtime.page(lookMenu);
-  expect(menuLook(runtime.batches)).toEqual(DARK_MENU);
+  expect(menuLook(runtime.batches, "dark")).toEqual(DARK_MENU);
 });
 
 test.each([
@@ -964,28 +965,29 @@ test.each([
   const runtime = realm(script, scheme);
   runtime.page(lookMenu);
   expect(runtime.batches).toHaveLength(1);
-  expect(menuLook(runtime.batches)).toEqual(look);
+  expect(menuLook(runtime.batches, scheme)).toEqual(look);
   expect(runtime.errors).toEqual([]);
 });
 
-test("a live flip repaints an open menu in one batch, both ways, and a closed one sends nothing", () => {
+test("a live flip of an open or a closed menu sends nothing: one batch holds both looks", () => {
   const runtime = realm(script, "light");
   runtime.page(lookMenu);
+  expect(menuLook(runtime.batches, "light")).toEqual(LIGHT_MENU);
+  expect(menuLook(runtime.batches, "dark")).toEqual(DARK_MENU);
   runtime.flip("dark");
-  expect(runtime.batches).toHaveLength(2);
-  // Only patches: no node is created or rebuilt for a new appearance.
-  expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
-  expect(menuLook(runtime.batches)).toEqual(DARK_MENU);
   runtime.flip("light");
-  expect(runtime.batches).toHaveLength(3);
-  expect(menuLook(runtime.batches)).toEqual(LIGHT_MENU);
-  // A closed menu has no layer to repaint.
+  expect(runtime.batches).toHaveLength(1);
+  expect(runtime.listensToEnvironment()).toBe(false);
+  // A menu opened in Dark sends what it sends in Light.
+  const dark = realm(script, "dark");
+  dark.page(lookMenu);
+  expect(dark.batches).toEqual(runtime.batches);
   const closed = realm(script, "light");
   closed.page({ ...lookMenu, visible: false });
   closed.flip("dark");
   expect(closed.batches).toHaveLength(1);
   closed.page(lookMenu);
-  expect(menuLook(closed.batches)).toEqual(DARK_MENU);
+  expect(menuLook(closed.batches, "dark")).toEqual(DARK_MENU);
   expect(runtime.errors).toEqual([]);
 });
 
@@ -1028,26 +1030,26 @@ test.each(["light", "dark"] as const)(
   (scheme) => {
     const runtime = realm(script, scheme);
     runtime.page({ ...lookMenu, highlightColor: "#cfe0ff" });
-    expect(menuLook(runtime.batches).highlights).toEqual([
+    expect(menuLook(runtime.batches, scheme).highlights).toEqual([
       { background: [207, 224, 255, 255] },
       { background: [207, 224, 255, 255] },
     ]);
     // Everything else keeps the appearance's default look.
     const look = scheme === "dark" ? DARK_MENU : LIGHT_MENU;
-    expect({ ...menuLook(runtime.batches), highlights: [] }).toEqual({
+    expect({ ...menuLook(runtime.batches, scheme), highlights: [] }).toEqual({
       ...look,
       highlights: [],
     });
     runtime.page({ ...lookMenu, highlightColor: "rgb(10, 20, 30)" });
     expect(runtime.batches).toHaveLength(2);
     expect(runtime.batches[1]?.ops.every((op) => op.op === "patch")).toBe(true);
-    expect(menuLook(runtime.batches).highlights).toEqual([
+    expect(menuLook(runtime.batches, scheme).highlights).toEqual([
       { background: [10, 20, 30, 255] },
       { background: [10, 20, 30, 255] },
     ]);
     // Removing it restores the default highlight.
     runtime.page(lookMenu);
-    expect(menuLook(runtime.batches)).toEqual(look);
+    expect(menuLook(runtime.batches, scheme)).toEqual(look);
     expect(runtime.errors).toEqual([]);
   },
 );
@@ -1056,7 +1058,8 @@ test("highlightColor survives a live flip and an invalid one fails before any ba
   const runtime = realm(script, "light");
   runtime.page({ ...lookMenu, highlightColor: "#cfe0ff" });
   runtime.flip("dark");
-  expect(menuLook(runtime.batches)).toEqual({
+  expect(runtime.batches).toHaveLength(1);
+  expect(menuLook(runtime.batches, "dark")).toEqual({
     ...DARK_MENU,
     highlights: [
       { background: [207, 224, 255, 255] },

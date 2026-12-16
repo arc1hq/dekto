@@ -162,9 +162,9 @@ appearance too.
   no paragraph.
 - An explicit `Some(colour)`, white included, never reads the palette.
 
-Modal's opaque fill follows the same values in JS: `#ffffff` in Light or an unknown
-appearance, `#1e1e1e` (30) in Dark (`packages/dekto/src/modal.ts`), which NSPanel's
-offscreen frame matches.
+Modal's opaque fill and Sheet's panel are the same colour by name, `"windowBackground"`
+(`packages/dekto/src/modal.ts`, `sheet.ts`), so they turn in the pass that turns the window
+fill. NSPanel's offscreen frame matches: 255 and 30.
 
 ## Reduce motion
 
@@ -225,6 +225,19 @@ on-screen points where they exist.
 
 Full ink tables are in each component's doc; this is the reasoning from the table above.
 
+Modal, Sheet, Popover, Menu, SearchField, ComboBox and Picker declare these colours as
+[pairs and names](#colour-pairs-and-names), so native turns them, open or not, and JS sends
+nothing. A name stands only where what it draws is the component's colour in both appearances:
+`"windowBackground"`, `"textBackground"` (the field fills), `"fill"`, `"label"` and `"accent"`
+(Picker's face, value and focus border). Every other colour is a pair of the measured values.
+Two things in them are not such a colour:
+
+- **Chevrons.** A chevron takes one plain colour until hue-8b, so Picker and ComboBox still read
+  `useColorScheme`, and a change of appearance sends one patch with the chevron in it.
+- **Layout and opacity** never change with the appearance, as native changes colours alone. So a
+  Sheet has its 1 pt border and padding 19 in Light too, where the border is clear, and a disabled
+  Picker fades by one opacity.
+
 - **[Popover](popover.md) and [Menu](menu.md).** A real NSPopover and a real
   NSPopUpButton menu, captured on screen in Dark over the 30 window (desk-1, macOS 26.5,
   2x), are both 25, so the Dark panels are `#191919`, with an opaque 1 pt rim of
@@ -237,10 +250,10 @@ Full ink tables are in each component's doc; this is the reasoning from the tabl
   ([Tabs](tabs.md#segmentedcontrol-colours)), Checkbox, Switch and RadioGroup
   ([Button](button.md#checkbox-switch-and-radiogroup-colours)) and
   [ProgressBar](progress-bar.md#appearance) state their own choices.
-- **[Sheet](sheet.md).** The Dark panel is `#1e1e1e` (30) in `packages/dekto/src/sheet.ts`:
+- **[Sheet](sheet.md).** The panel is the window colour, 30 in Dark:
   an AppKit sheet captured on screen in Dark over a 30 window is 30 (desk-1), as the
   offscreen `.sheet` material read, with a 1 pt rim at 75 inside its edge (desk-2), which
-  Dekto draws as a `#4b4b4b` border. Unset text draws at 221 on it, about 12:1.
+  Dekto draws as a `#4b4b4b` border, clear in Light. Unset text draws at 221 on it, about 12:1.
 
 ## Gallery
 
@@ -263,16 +276,16 @@ pixel for colour and alpha (look-2's method; macOS 26.5, no window on screen). G
 convert 1:1 between the probe and desk-5's on-screen readings within about one level;
 desk-5's chromatic values went to sRGB through each capture's ICC profile.
 
-| Control (enabled)        | AppKit, probed                                         | Dekto                                             | AppKit on screen (desk-5, desk-6) |
-| ------------------------ | ------------------------------------------------------ | ------------------------------------------------- | --------------------------------- |
-| Picker trigger face      | black / white at 20/255, no stroke, 24 pt tall         | `CONTROL_FILL_LIGHT` / `_DARK`, clear 1 pt border | 236 / 47, 26 pt AX frame          |
-| SegmentedControl track   | black / white at 20/255, 24 pt tall                    | the same; no track padding                        | 236 / 47                          |
-| Its separator            | 43/255 over the track, 14 pt, 5 pt from top and bottom | `separatorColor`, 25/255, over the track          | 213 / 67                          |
-| Off Switch track         | black / white at 25/255                                | the same                                          | 227–229 / 52                      |
-| Off Switch thumb (Light) | a soft shadow: 221 beside the thumb on a 230 track     | white, 1 pt edge of black at 39/255: 216          | 216–218 at the sides              |
-| On Switch thumb (Light)  | no grey ring; the blue darkens towards the thumb       | white, clear 1 pt border                          | no ring                           |
-| Picker value, chevrons   | `labelColor`: black / white at 216/255                 | the same                                          | 36 / 223                          |
-| Picker chevron position  | ink ends 10 pt from the right edge at any width        | the same (desk-6: 23.5 pt before)                 | 10 pt                             |
+| Control (enabled)        | AppKit, probed                                         | Dekto                                        | AppKit on screen (desk-5, desk-6) |
+| ------------------------ | ------------------------------------------------------ | -------------------------------------------- | --------------------------------- |
+| Picker trigger face      | black / white at 20/255, no stroke, 24 pt tall         | the name `fill`, the same; clear 1 pt border | 236 / 47, 26 pt AX frame          |
+| SegmentedControl track   | black / white at 20/255, 24 pt tall                    | the same; no track padding                   | 236 / 47                          |
+| Its separator            | 43/255 over the track, 14 pt, 5 pt from top and bottom | `separatorColor`, 25/255, over the track     | 213 / 67                          |
+| Off Switch track         | black / white at 25/255                                | the same                                     | 227–229 / 52                      |
+| Off Switch thumb (Light) | a soft shadow: 221 beside the thumb on a 230 track     | white, 1 pt edge of black at 39/255: 216     | 216–218 at the sides              |
+| On Switch thumb (Light)  | no grey ring; the blue darkens towards the thumb       | white, clear 1 pt border                     | no ring                           |
+| Picker value, chevrons   | `labelColor`: black / white at 216/255                 | the same                                     | 36 / 223                          |
+| Picker chevron position  | ink ends 10 pt from the right edge at any width        | the same (desk-6: 23.5 pt before)            | 10 pt                             |
 
 - **Height.** NSPopUpButton and NSSegmentedControl are both 24 pt at `sizeToFit`, filled
   edge to edge; their accessibility frames add 1 pt on each side, the 26 pt desk-5 read
@@ -297,7 +310,7 @@ desk-5's chromatic values went to sRGB through each capture's ICC profile.
   drop shadow under the thumb ([button](button.md#disabled-faces)).
 - **Shared with the disabled looks.** The track and separators are the same enabled and
   disabled, as look-4's probe read them, so the disabled SegmentedControl draws the new
-  track too; its segment styles are unchanged. A disabled Picker's face and black ink, a
+  track too; its segment styles are unchanged. A disabled Picker's face, a
   disabled off Switch track and the disabled off thumb's 229 edge are unchanged.
 
 ## Disabled controls
@@ -325,8 +338,11 @@ Dekto's disabled text read 147 on white and 131 on a 40 card.
 - A **Picker trigger** (look-4) keeps full opacity and draws a disabled NSPopUpButton's
   face, the disabled push button's (`AppKitColor.DISABLED_FACE`, 245 on white and 38.65
   on the 30 window; desk-2 read AppKit's at 245 and 38), with no border. Only its content
-  View fades: by 67/255 in Light, so the black value lands on 181 as before (AppKit 181),
-  and by this opacity in Dark, 92 (AppKit 92; before 89) ([picker](picker.md)).
+  View fades, by this opacity in both appearances, since an opacity cannot turn with the
+  window (hue-8a). Dark's `labelColor` lands on 92 (AppKit 92). Light's value is black at 230/255
+  there, darker than `labelColor`, and lands on 181 (AppKit 181), where opaque black at 67/255
+  did before. An app's own `itemStyle` colour and the placeholder therefore fade a little less in
+  Light than they did, 0.29 against 0.26 ([picker](picker.md)).
 - A **SegmentedControl segment** (look-4) keeps full opacity, its separator and the track
   (look-4's headless probe draws both unchanged when disabled), and fades only its label
   Text: an unselected label by this opacity, 176 on the Light track (172 on the opaque
@@ -350,5 +366,8 @@ does. A disabled DateCalendar keeps opacity 0.5 over its own measured day inks.
   happen at install, on appearance change, on activation and at layer boundaries.
 - An appearance change never runs JS, relays out or sends a batch on the native side.
 - A refresh that changes nothing repaints nothing.
+- An open Sheet, Popover, Menu and Picker are drawn in the new appearance's colours while JS is
+  blocked (dekto-runner's `tests/blocked_flip.rs`), and each component's test holds that it sends
+  the same batch in both appearances, but for the two chevrons.
 
 Stage IDs: SEL-COLOR, DARK-TEXT-1, DARK-TEXT-2, DARK-TEXT-3, DARK-POLISH, RM-1, CUA-6, C6-3, C7-3, DARK-2, DARK-3

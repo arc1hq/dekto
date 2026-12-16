@@ -32,6 +32,31 @@ pub(crate) fn activate(context: &mut VisualTestContext) {
     }
 }
 
+/// [`Headless::painted_background`] of `node` in the frame `window` drew last for `surface`.
+fn background(surface: &Surface, node: NodeId, window: &gpui::Window) -> Option<dekto_core::Color> {
+    let bounds = surface
+        .renderer
+        .painted_bounds(node)?
+        .scale(window.scale_factor());
+    let quad = window
+        .painted_quads()
+        .into_iter()
+        .find(|quad| quad.bounds == bounds && quad.border_widths == gpui::Edges::default())?;
+    let rgba = gpui::Rgba::from(quad.background.as_solid()?);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "channels are in 0..=1, so the rounded products fit in u8"
+    )]
+    let channel = |value: f32| (value * 255.0).round() as u8;
+    Some(dekto_core::Color::from([
+        channel(rgba.r),
+        channel(rgba.g),
+        channel(rgba.b),
+        channel(rgba.a),
+    ]))
+}
+
 /// Why a headless session could not take or select one of its windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum WindowError {
@@ -1382,29 +1407,8 @@ impl Headless {
     /// painted or draws no background. Channels are rounded to 8 bits.
     pub fn painted_background(&mut self, node: NodeId) -> Option<dekto_core::Color> {
         let view = &self.view;
-        self.context.update(|window, cx| {
-            let bounds = view
-                .read(cx)
-                .renderer
-                .painted_bounds(node)?
-                .scale(window.scale_factor());
-            let quad = window.painted_quads().into_iter().find(|quad| {
-                quad.bounds == bounds && quad.border_widths == gpui::Edges::default()
-            })?;
-            let rgba = gpui::Rgba::from(quad.background.as_solid()?);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "channels are in 0..=1, so the rounded products fit in u8"
-            )]
-            let channel = |value: f32| (value * 255.0).round() as u8;
-            Some(dekto_core::Color::from([
-                channel(rgba.r),
-                channel(rgba.g),
-                channel(rgba.b),
-                channel(rgba.a),
-            ]))
-        })
+        self.context
+            .update(|window, cx| background(view.read(cx), node, window))
     }
 
     /// The hovered nodes, root first: the node under the pointer and its ancestors.

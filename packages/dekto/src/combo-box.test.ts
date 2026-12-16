@@ -3,6 +3,10 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, test } from "vitest";
 import {
+  created as createdNodes,
+  drawnIn,
+} from "./batch-styles.test-helper.js";
+import {
   expectUnused,
   expectWithinBudget,
   measure,
@@ -80,6 +84,9 @@ function realm(colorScheme: "light" | "dark" | null = null) {
     batches: realm.batches,
     errors: realm.errors,
     warnings: realm.warnings,
+    publish(scheme: "light" | "dark") {
+      realm.publish({ color_scheme: scheme });
+    },
     page(kind: Kind, props: Props) {
       api.page(kind, { items: FRUITS, ...props });
       realm.drain();
@@ -1280,7 +1287,7 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
       runtime,
       (op) => "view" in op.kind && op.kind.view.style?.direction === "row",
     );
-    expect(box.kind).toMatchObject({
+    expect(drawnIn(box.kind, scheme)).toMatchObject({
       view: {
         style: { border_width: 1, border_color: bezel, background: field },
       },
@@ -1302,7 +1309,7 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
         .flatMap((batch) => batch.ops)
         .filter((op) => op.op === "append" && op.parent === buttonId),
     ).toEqual([]);
-    expect(buttonOf(runtime).kind).toMatchObject({
+    expect(drawnIn(buttonOf(runtime).kind, scheme)).toMatchObject({
       view: {
         style: {
           width: { points: 23.5 },
@@ -1318,7 +1325,7 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
       },
     });
     // Border and padding still inset the rows 5 pt, and the height stays 5 x 18 + 10.
-    expect(layerOf(runtime).kind).toMatchObject({
+    expect(drawnIn(layerOf(runtime).kind, scheme)).toMatchObject({
       view: {
         style: {
           padding: [4, 4, 4, 4],
@@ -1330,6 +1337,38 @@ test("the chevron sits in a grey button and the popup has a 1 pt border (N10)", 
       },
     });
   }
+});
+
+test("an appearance change of an open ComboBox sends its chevron alone", () => {
+  const runtime = realm("light");
+  runtime.page("plain", {});
+  const input = inputOf(runtime);
+  runtime.signal(input.id, "focus");
+  runtime.key(input.id, "down");
+  const before = runtime.batches.length;
+  runtime.publish("dark");
+  expect(runtime.batches).toHaveLength(before + 1);
+  expect(lastOps(runtime)).toEqual([
+    {
+      op: "patch",
+      id: buttonOf(runtime).id,
+      props: { chevron: { set: { color: [230, 230, 230, 255] } } },
+    },
+  ]);
+  // The field's text and each row's hold both inks already.
+  if (!("text_input" in input.kind)) throw new Error("not an input");
+  const rows = createdNodes(runtime.batches).filter(
+    (node) => node.props.style?.line_height !== undefined,
+  );
+  expect(rows.length).toBeGreaterThan(0);
+  for (const style of [
+    input.kind.text_input.style,
+    ...rows.map((row) => row.props.style),
+  ]) {
+    expect(drawnIn(style, "light")?.color).toEqual([34, 34, 34, 255]);
+    expect(drawnIn(style, "dark")?.color).toEqual([230, 230, 230, 255]);
+  }
+  expect(runtime.errors).toEqual([]);
 });
 
 test("the bezel is AppKit's: drawn 26 pt, 1 pt outside a 24 pt frame, radius 6.375 (C4-7, C4-8)", () => {
