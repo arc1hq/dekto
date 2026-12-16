@@ -83,6 +83,8 @@ record is what was settled before they were built. A unit that learns otherwise 
   directly in the View a press goes to is pressed with it, in native, so a press still runs no
   JS. `color` still gives a face of the app's own, which wins over the others and keeps its hover
   and held shades.
+- In a selected row of the focused list, the title of every button that is not filled is white,
+  the red one too, as AppKit's is (hue-5c). It is the `selectedStyle` any row's text has.
 - A destructive `Button` has a red title, or a red face when it is filled. AppKit draws no
   difference outside an alert; a prop that shows nothing would be useless. The red is the
   system's. An app that wants more contrast gives the button a `color`, or draws its own text

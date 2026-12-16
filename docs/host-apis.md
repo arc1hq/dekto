@@ -241,6 +241,41 @@ System Settings: the filled `Checkbox`, `Switch`, `RadioGroup`, `SegmentedContro
 `ProgressBar` and `Slider`, and their focus rings. A `color` of your own replaces it. A `Picker`
 draws its chevrons in the `color` of its `itemStyle`, whichever form that has.
 
+#### Text in a selected row
+
+A selected row of a `List`, `OutlineList` or `Table` is drawn in the accent colour while the list
+has the focus, and dark or grey text on it is hard to read. The titles of Dekto's `Button`s and
+a `TableText` turn white there. Every other Text you put in a row needs a `selectedStyle`, which
+native applies in the same frame, without a render:
+
+```tsx
+<List
+  data={mails}
+  keyExtractor={(mail) => mail.id}
+  itemExtent={36}
+  selectionMode="single"
+  renderItem={({ item }) => (
+    <View style={styles.row}>
+      <Text selectedStyle={styles.onSelection}>{item.sender}</Text>
+      <Text style={styles.date} selectedStyle={styles.onSelection}>
+        {item.date}
+      </Text>
+      <Button title="Reply" variant="borderless" onPress={() => reply(item)} />
+    </View>
+  )}
+/>;
+
+const styles = StyleSheet.create({
+  row: { flexDirection: "row", gap: 8, padding: 6 },
+  date: { color: "secondaryLabel" },
+  onSelection: { color: "selectedLabel" },
+});
+```
+
+When the list loses the focus or its window is no longer the key one, the selection turns grey
+and `selectedStyle` stops applying, so the text has its own colour again. The `selected` that
+`renderItem` receives stays true then: text made white with it could not be read on the grey.
+
 ### Buttons
 
 A `Button` is the Mac's grey push button. These props change what it says:

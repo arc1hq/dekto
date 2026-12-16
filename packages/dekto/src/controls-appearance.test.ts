@@ -653,6 +653,7 @@ function buttonLook(props: Record<string, unknown>) {
     pressed: [face?.pressed_style?.background, text?.pressed_style?.color],
     focus: [face?.focus_style?.border_color, text?.focus_style],
     inactive: [face?.inactive_style?.background, text?.inactive_style?.color],
+    selected: [face?.selected_style, text?.selected_style],
     titleOpacity: text?.style?.opacity,
     box: face?.style,
     line: text?.style?.line_height,
@@ -660,6 +661,8 @@ function buttonLook(props: Record<string, unknown>) {
 }
 
 const NONE = [undefined, undefined];
+// The title alone; the face stays as it is.
+const SELECTED = [undefined, { color: "selected_label" }];
 const BUTTON_COLUMNS = {
   standard: {
     props: {},
@@ -669,6 +672,7 @@ const BUTTON_COLUMNS = {
     pressed: [HELD, undefined],
     destructivePressed: [HELD, undefined],
     inactive: NONE,
+    selected: SELECTED,
     disabled: DISABLED_FACE,
   },
   accent: {
@@ -679,6 +683,7 @@ const BUTTON_COLUMNS = {
     pressed: ["accent_pressed", undefined],
     destructivePressed: ["destructive_pressed", undefined],
     inactive: [FILL, "label"],
+    selected: NONE,
     disabled: DISABLED_FACE,
   },
   borderless: {
@@ -690,6 +695,7 @@ const BUTTON_COLUMNS = {
     pressed: [undefined, "label"],
     destructivePressed: [undefined, [215, 32, 35, 255, 255, 112, 115, 255]],
     inactive: NONE,
+    selected: SELECTED,
     disabled: undefined,
   },
   // `color` wins over a variant, and `destructive` has no effect beside it.
@@ -701,6 +707,7 @@ const BUTTON_COLUMNS = {
     pressed: [[204, 0, 0, 255], undefined],
     destructivePressed: [[204, 0, 0, 255], undefined],
     inactive: NONE,
+    selected: NONE,
     disabled: DISABLED_FACE,
   },
 };
@@ -741,6 +748,12 @@ for (const [column, expected] of Object.entries(BUTTON_COLUMNS)) {
   test(`${column} Button in a window that is not key`, () => {
     expect(look().inactive).toEqual(expected.inactive);
     expect(look({ destructive: true }).inactive).toEqual(expected.inactive);
+  });
+  test(`${column} Button in a selected row of a list that has the focus`, () => {
+    expect(look().selected).toEqual(expected.selected);
+    expect(look({ destructive: true }).selected).toEqual(expected.selected);
+    // Every disabled button has the grey title, whatever its variant.
+    expect(look({ disabled: true }).selected).toEqual(SELECTED);
   });
   test(`${column} Button is 24 pt high with 12 pt at each side`, () => {
     for (const disabled of [false, true]) {

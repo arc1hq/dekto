@@ -860,6 +860,10 @@ const buttonStyles = StyleSheet.create({
   destructiveTitle: { ...BUTTON_TITLE, color: "destructive" },
   filledTitle: { ...BUTTON_TITLE, color: "#ffffff" },
   inactiveTitle: { color: "label" },
+  // In a selected row whose list has the focus, every title AppKit draws is white, the red
+  // and the grey one too, at rest and held (hue-5c's probe, `backgroundStyle = .emphasized`).
+  // A filled button's is white already.
+  selectedTitle: { color: "selectedLabel" },
   // AppKit's disabled push button (look-2's offscreen probe of a disabled NSButton, both
   // appearances): a face of black or white at 10/255, 245 on white and 39 on the 30
   // window (desk-1 and desk-2 read 245 and 38 on screen), and the title in
@@ -912,10 +916,14 @@ export function Button(props: ButtonProps): ReactNode {
   };
   // Also while disabled: without a `press` beside it native lets Return press nothing.
   if (isDefault) button.defaultAction = true;
-  const title: Pick<TextProps, "style" | "inactiveStyle" | "pressedStyle"> = {};
+  const title: Pick<
+    TextProps,
+    "style" | "inactiveStyle" | "pressedStyle" | "selectedStyle"
+  > = {};
   if (disabled) {
     button.style = bare ? buttonStyles.disabledBare : buttonStyles.disabled;
     title.style = buttonStyles.disabledTitle;
+    title.selectedStyle = buttonStyles.selectedTitle;
   } else {
     if (props.onPress !== undefined) button.onPress = props.onPress;
     button.focusStyle = buttonStyles.focus;
@@ -945,6 +953,7 @@ export function Button(props: ButtonProps): ReactNode {
         : bare
           ? buttonStyles.bareTitle
           : buttonStyles.title;
+      title.selectedStyle = buttonStyles.selectedTitle;
       // Native presses the title with the button it is directly in.
       if (bare)
         title.pressedStyle = destructive

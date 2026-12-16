@@ -1608,6 +1608,7 @@ test("Button changes its look in place, and an equal look sends nothing", () => 
       props: {
         style: styled({ color: "destructive" }),
         inactive_style: "reset",
+        selected_style: { set: { color: "selected_label" } },
       },
     },
     {

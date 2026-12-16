@@ -27,6 +27,7 @@ declarations, replacement callbacks included, emit no batch.
 | Disabled                | [grey face](#disabled-look)   | the same                        | no face, the same title         | the grey face           |
 | Keyboard focus          | 2 pt ring, `#99caff`          | the same                        | the same                        | the same                |
 | Window not key          | no change                     | face `fill`, title `label`      | no change                       | no change               |
+| In a selected row       | title `selectedLabel`         | no change                       | the same as standard            | no change               |
 | Accent, contrast change | follows                       | follows                         | follows                         | fixed                   |
 
 - **No JS for a state.** Each state is a native overlay, and its colours are names, or a
@@ -59,6 +60,14 @@ declarations, replacement callbacks included, emit no batch.
   its own `pressed_style` for as long as the View is held
   ([pressed](../../protocol.md#hover-pressed-and-cursor)), by the pointer or by Space. The ink is
   paint only: a press lays out nothing and tells JS nothing (`tests::pressed_labels`).
+- **In a selected row** of a list that has the focus the title is white, through the Text's
+  `selectedStyle` as any row's text ([colours](../../host-apis.md#text-in-a-selected-row)), so
+  native changes it with the selection. hue-5c's probe set the cell's `backgroundStyle` to
+  `.emphasized`, as `NSTableRowView` does: the title of a push, a borderless, a red-tinted and a
+  destructive button is white at 255 of 255, at rest and held, in both appearances. The face is
+  still Dekto's own there, black at 20/255 in Light, where AppKit's push button has white at
+  33/255 and 77/255 held. A disabled title is white at 74/255, by the shared disabled opacity, and
+  AppKit's at 89/255.
 - **Measured** by look-d's offscreen probe of NSButton on macOS 27.2: the faces at 20/255 at
   rest and 43/255 while held, and the height. hue-5c's drew a push, a default and a borderless
   button with the pointer over them and away: they do not change, and have no tracking area
