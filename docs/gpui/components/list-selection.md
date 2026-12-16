@@ -49,7 +49,8 @@ and hidden rows are never selected. Home/End and PageUp/PageDown only scroll. Fo
 content keeps these keys, and menu routing and Option-arrow reorder take precedence.
 KeyDown and KeyUp are still delivered, and the snapshot queues after KeyDown. Enter
 (numpad Enter too, which GPUI names the same) does nothing natively; the JS `List` handles that
-`key_down` when it has an `onRowAction` and calls it for the cursor's row (api-1). Cursor
+`key_down` when it has an `onRowAction` and calls it for the cursor's row (api-1). A focused list with a cursor keeps Enter from a
+[default button](focus.md#the-default-button), also without an `onRowAction`. Cursor
 reveal uses the
 [sticky reveal rule](sticky.md#focus-reveal), including for an unmounted cursor; focus
 stays on the list and the next range request covers the placeholder.

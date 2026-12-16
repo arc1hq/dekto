@@ -348,6 +348,11 @@ edit, and so does Dekto (`application::accessibility_request::set_text`):
   reads `AXValue` back gets the new text. The accessibility cache key follows only the
   focus target's edit revision, which an unfocused set does not move.
 
+## Enter in a field that does not submit
+
+On a single-line field without `submit`, Enter goes to the
+[default button](focus.md#the-default-button) of its sheet or window, if there is one.
+
 ## Submitting while an input method composes
 
 An app needs no check of its own in `onSubmit`. While there is marked text, GPUI offers every

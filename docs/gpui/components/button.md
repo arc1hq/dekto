@@ -9,7 +9,7 @@ per-frame callback is involved and interaction stays live while JS is busy.
 The required string `title` is the visible text and default accessible name;
 `aria-label` wins over `accessibilityLabel`, which wins over the title. Hint and tooltip
 pass through. Role is fixed to `button`; the other props are `onPress`, `disabled`,
-`variant`, `destructive` and `color`. A value of the wrong type, an unknown `variant` and a
+`variant`, `isDefault`, `destructive` and `color`. A value of the wrong type, an unknown `variant` and a
 `color` that does not parse throw, whether or not the button is disabled. Equal
 declarations, replacement callbacks included, emit no batch.
 
@@ -44,6 +44,9 @@ declarations, replacement callbacks included, emit no batch.
   floats over other content should be `"accent"`, and even that one is `fill` while its window
   is not key. A `color` is as opaque as it says, always.
 - **`color`** is one plain colour and wins over `variant` and `destructive`.
+- **`isDefault`** draws as `variant="accent"` unless a `variant` or a `color` is given, and
+  Return presses the button ([the default button](focus.md#the-default-button)). A disabled
+  Button declares neither `press` nor `default_action`.
 
 ### Disabled look
 

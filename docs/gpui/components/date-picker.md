@@ -197,7 +197,8 @@ only when the focus target is one (one hash lookup); `date_key` is `#[cold]`.
 Up and Down with Alt, Cmd or both (no Shift, Control or Fn) step exactly as Up and Down
 do, as `NSDatePicker` does (`is_step_chord`; C3-4), and never open a `calendarOverlay`,
 whose JS opens only on an unmodified Return. Every other chord with Control, Alt, Cmd or
-Fn has no field meaning.
+Fn has no field meaning. A focused date field keeps Enter from a
+[default button](focus.md#the-default-button), also without a calendar to open.
 
 | Key                                                                    | Behaviour                                                                                                                                                                   | Consumed            |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |

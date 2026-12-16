@@ -149,7 +149,8 @@ pushes it before the input acts); each `key_down` sets a marker to whether it wa
 while shown, and `submit` reads it. A stale marker from an Enter native consumed without
 a commit is overwritten by the next key. A repeated Enter, which native leaves to the
 input, submits with the popup open and changes no selection. Shift+Enter acts as Enter;
-Control, Option, Command or Fn+Enter neither commits nor submits. The prior selection is
+Control, Option, Command or Fn+Enter neither commits nor submits. The input always declares
+`submit`, so Enter in it never reaches a [default button](focus.md#the-default-button). The prior selection is
 the field's as JS last saw it in a `change_text` snapshot or last requested it.
 
 ### Completion

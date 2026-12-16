@@ -9,7 +9,8 @@ and inks are the native [text input](text-input.md)'s.
 
 It is controlled with `value` or uncontrolled with `defaultValue`; the mode is fixed at
 mount, and changing it or passing both throws a `TypeError`. `placeholder` defaults to
-"Search". Enter calls `onSubmit(text)` and does not change the text. Escape clears
+"Search". Enter calls `onSubmit(text)` and does not change the text; the field always declares
+`submit`, so it never reaches a [default button](focus.md#the-default-button). Escape clears
 non-empty text, except while an input method is composing, when it cancels the marked
 text instead. A clear calls `onChangeText("")`, then `onClear()`; empty or non-editable
 fields do not clear. The clear button shows while the text is non-empty and the field is
