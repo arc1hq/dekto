@@ -152,14 +152,11 @@ impl Renderer {
         };
         let candidates = windowed_candidates(
             &state,
+            self.list_indices.get(id),
             geometry,
             offset,
             self.measurement_destination(tree, id, Some(&state)),
             keeps_end,
-            self.list_indices
-                .find(id)
-                .and_then(RowIndex::sticky_placement)
-                .and_then(|placement| placement.node),
             self.lists.row_work.sticky_phase,
         );
         let mut measured = Vec::new();
@@ -302,21 +299,62 @@ pub(super) struct WindowedCandidate {
     priority: u8,
 }
 
+/// Where a row of the layout window is, as `windowed_candidates` ranks it.
+#[derive(Clone, Copy)]
+struct Reach {
+    /// It takes no room.
+    empty: bool,
+    /// How far outside the viewport it is.
+    distance: f64,
+}
+
+impl Reach {
+    /// The reach of shown `row`, whose node is `id`, if it starts inside the layout window of
+    /// `state` at `offset`. One of no extent may do so at either edge of that, and only counts
+    /// while it is owed a measurement.
+    fn of(
+        state: &Windowed,
+        index: &RowIndex,
+        geometry: ListGeometry,
+        offset: f64,
+        (row, id): (LogicalRow, NodeId),
+    ) -> Option<Self> {
+        let info = core_invariant(state.rows.row_info(row));
+        let empty = info.extent <= 0.0;
+        if !info.visible || (empty && index.measured(id)) {
+            return None;
+        }
+        let viewport = f64::from(geometry.viewport);
+        let upper = offset + viewport + geometry.overscan;
+        let start = row_start(&state.rows, row, geometry);
+        let inside = if empty {
+            ((offset - geometry.overscan).max(0.0)..=upper).contains(&start)
+        } else {
+            start < upper && start < geometry.length
+        };
+        inside.then(|| Self {
+            empty,
+            distance: outside_viewport(start, info.extent, offset, viewport),
+        })
+    }
+}
+
 /// Measurement and placement order of a measured windowed list at `offset`: at most
-/// `MAX_ADMITTED_ROWS` of its mounted, shown, positive rows inside the layout window,
-/// by phase priority, then viewport distance, then logical order, which a list that
-/// `keeps_end` reverses: its anchor is its last row. Mounted spans are
+/// `MAX_ADMITTED_ROWS` of its mounted, shown rows inside the layout window that have an
+/// extent, or none that `index` has measured as they are now. They come by phase priority,
+/// then those with an extent first, then by viewport distance, then in logical order, which
+/// a list that `keeps_end` reverses: its anchor is its last row. Mounted spans are
 /// walked from the leading row forward until the cap, and backward over at most
 /// `MAX_ADMITTED_ROWS` logical rows before it, so the cost is bounded by the cap,
 /// never by the mounted rows of the window. Overscan rows farther above that stretch
 /// wait until they come nearer. A list that keeps its end is walked backward from it.
 pub(super) fn windowed_candidates(
     state: &Windowed,
+    index: &RowIndex,
     geometry: ListGeometry,
     offset: f64,
     focus: Option<NodeId>,
     keeps_end: bool,
-    pin: Option<NodeId>,
     sticky_phase: bool,
 ) -> Vec<WindowedCandidate> {
     let rows = &state.rows;
@@ -328,9 +366,7 @@ pub(super) fn windowed_candidates(
     let viewport = f64::from(geometry.viewport);
     let lower = (offset - geometry.overscan).max(0.0);
     let upper = offset + viewport + geometry.overscan;
-    let first = rows
-        .seek(lower, gap, padding)
-        .unwrap_or(LogicalRow(rows.count()));
+    let first = LogicalRow(state.first_at(rows.seek(lower, gap, padding)));
     let end = rows.seek(upper, gap, padding).map_or(rows.count(), |row| {
         row.0 + u32::from(row_start(rows, row, geometry) < upper)
     });
@@ -343,13 +379,7 @@ pub(super) fn windowed_candidates(
         (anchor, anchor.map_or(end, |row| row.0))
     };
     let leading = leading.clamp(first.0, end);
-    // A shown, positive row starting inside the window, with its viewport distance.
-    let distance = |row: LogicalRow| {
-        let info = core_invariant(rows.row_info(row));
-        let start = row_start(rows, row, geometry);
-        (info.visible && info.extent > 0.0 && start < upper && start < geometry.length)
-            .then(|| outside_viewport(start, info.extent, offset, viewport))
-    };
+    let reach = |row, id| Reach::of(state, index, geometry, offset, (row, id));
     let mut keyed = Vec::new();
     let walk = |from: u32, to: u32, limit: usize, keyed: &mut Vec<_>| {
         let spans = core_invariant(rows.spans(&state.binding, LogicalRow(from)..LogicalRow(to)));
@@ -364,8 +394,8 @@ pub(super) fn windowed_candidates(
                 .binding
                 .node(slot)
                 .unwrap_or_else(|| unreachable!("mounted spans name bound slots"));
-            if let Some(distance) = distance(row) {
-                keyed.push((distance, row, id));
+            if let Some(reach) = reach(row, id) {
+                keyed.push((reach, row, id));
             }
         }
     };
@@ -374,13 +404,14 @@ pub(super) fn windowed_candidates(
         .saturating_sub(u32::try_from(MAX_ADMITTED_ROWS).unwrap_or(u32::MAX))
         .max(first.0);
     walk(before, leading, usize::MAX, &mut keyed);
-    let priority = |row: LogicalRow, distance: f64, id: NodeId| {
-        phase_priority(Some(id) == focus, Some(row) == anchor, distance)
+    let priority = |row: LogicalRow, reach: Reach, id: NodeId| {
+        phase_priority(Some(id) == focus, Some(row) == anchor, reach.distance)
     };
     keyed.sort_by(|left, right| {
         priority(left.1, left.0, left.2)
             .cmp(&priority(right.1, right.0, right.2))
-            .then_with(|| left.0.total_cmp(&right.0))
+            .then_with(|| left.0.empty.cmp(&right.0.empty))
+            .then_with(|| left.0.distance.total_cmp(&right.0.distance))
             .then_with(|| {
                 if keeps_end {
                     right.1.cmp(&left.1)
@@ -392,10 +423,10 @@ pub(super) fn windowed_candidates(
     let mut candidates: Vec<_> = keyed
         .into_iter()
         .take(MAX_ADMITTED_ROWS)
-        .map(|(distance, row, id)| WindowedCandidate {
+        .map(|(reach, row, id)| WindowedCandidate {
             id,
             row,
-            priority: priority(row, distance, id),
+            priority: priority(row, reach, id),
         })
         .collect();
     // A focus reveal outside both walks still leads, as `candidate_order` puts it.
@@ -403,7 +434,7 @@ pub(super) fn windowed_candidates(
         && let Some(&row) = state.identities.get(&id)
         && (first.0..end).contains(&row.0)
         && !candidates.iter().any(|candidate| candidate.id == id)
-        && distance(row).is_some()
+        && reach(row, id).is_some()
     {
         candidates.truncate(MAX_ADMITTED_ROWS - 1);
         candidates.insert(
@@ -417,7 +448,10 @@ pub(super) fn windowed_candidates(
     }
     prioritize_pin(
         candidates,
-        pin.and_then(|id| windowed_pin(state, id)),
+        index
+            .sticky_placement()
+            .and_then(|placement| placement.node)
+            .and_then(|id| windowed_pin(state, id)),
         focus,
         sticky_phase,
     )

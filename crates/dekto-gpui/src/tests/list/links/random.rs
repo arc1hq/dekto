@@ -14,9 +14,10 @@ const SEEDS: std::ops::Range<u64> = 0..40;
 /// list below what arrives from another window (193, 668, 1827), a View that becomes a list
 /// above what leaves for one (3135, 3165) and an offset judged by an estimate (2286).
 const FOUND: [u64; 6] = [193, 668, 1827, 2286, 3135, 3165];
-/// The seeds of `Wide` that found more: a View in a measured row that becomes a list (228)
-/// and a list that goes to its start while its measured row shrinks (6602).
-const FOUND_WIDE: [u64; 2] = [228, 6602];
+/// The seeds of `Wide` that found more: measured rows of no extent that get one (159, 427,
+/// 497), a View in a measured row that becomes a list (228) and a list that goes to its
+/// start while its measured row shrinks (6602).
+const FOUND_WIDE: [u64; 5] = [159, 228, 427, 497, 6602];
 const STEPS: u32 = 80;
 
 /// The changes a run draws from. Those of `Wide` came later, and would give every seed
@@ -96,9 +97,6 @@ impl Scene {
         let props = styled(Style {
             width: Some(Length::Percent(number(80.0))),
             height: Some(points(45.0)),
-            // A percentage is nothing in a row measured along its width, and a list does not
-            // look again at a measured row of no extent.
-            min_width: (self.reach == Reach::Wide).then_some(points(20.0)),
             shrink: Some(number(0.0)),
             ..Style::default()
         });

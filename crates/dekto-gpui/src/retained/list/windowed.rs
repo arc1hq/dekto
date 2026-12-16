@@ -106,6 +106,34 @@ impl Windowed {
         first..end.max(first)
     }
 
+    /// The first row at the place of `found`, the first row with an extent there, or of the
+    /// list's end without one: shown rows of no extent may come right before it, which no
+    /// seek finds and which have to be mounted to get one.
+    pub(super) fn first_at(&self, found: Option<LogicalRow>) -> u32 {
+        let before = match found {
+            Some(row) => core_invariant(self.rows.positive_neighbor(row, false)),
+            None => self.rows.last_positive(),
+        };
+        before.map_or(0, |row| row.0 + 1)
+    }
+
+    /// [`Self::point_range`] with the measured rows of no extent right before it, as far as a
+    /// request has room for them.
+    fn mounted_range(
+        &self,
+        geometry: ListGeometry,
+        lower: f64,
+        upper: f64,
+    ) -> std::ops::Range<u32> {
+        let range = self.point_range(geometry, lower, upper);
+        if !geometry.estimated {
+            return range;
+        }
+        let found = (range.start < self.rows.count()).then_some(LogicalRow(range.start));
+        let first = self.first_at(found);
+        first.max(range.start.saturating_sub(dekto_core::MAX_REQUEST_ROWS))..range.end
+    }
+
     fn request(
         &mut self,
         geometry: ListGeometry,
@@ -123,7 +151,7 @@ impl Windowed {
             -1 => (ahead, behind),
             _ => (2.25 * viewport, 2.25 * viewport),
         };
-        let target = self.point_range(geometry, offset - before, offset + viewport + after);
+        let target = self.mounted_range(geometry, offset - before, offset + viewport + after);
         let visible = self.point_range(geometry, offset, offset + viewport);
         let governing = sticky.and_then(|index| index.active(LogicalRow(visible.start)));
         let mut start = visible.start;
@@ -151,12 +179,12 @@ impl Windowed {
             1 => (geometry.overscan, 1.5 * viewport),
             _ => (1.5 * viewport, 1.5 * viewport),
         };
-        let coverage = self.point_range(
+        let coverage = self.mounted_range(
             geometry,
             offset - trigger_before,
             offset + viewport + trigger_after,
         );
-        let layout = self.point_range(
+        let layout = self.mounted_range(
             geometry,
             offset - geometry.overscan,
             offset + viewport + geometry.overscan,
@@ -175,7 +203,7 @@ impl Windowed {
             }
             covered < range.end
         };
-        let trim = self.point_range(
+        let trim = self.mounted_range(
             geometry,
             offset - before - viewport,
             offset + viewport + after + viewport,

@@ -24,6 +24,13 @@ keeps its end (`Renderer::keeps_end`) goes the other way: its anchor is its last
 the viewport's rows follow from there upwards ([how](scroll-view.md#lists)). The
 candidate-order cache key includes the phase policy and the held destination.
 
+The cursors that gather candidates seek by offset, and so step over a shown row that was
+measured at 0 points. `RowIndex` files those rows apart (`EmptyRows`) and notes which are
+owed a measurement: their content or style has changed, or the list has another width.
+Those in the layout window are candidates after all rows with an extent, at most 32 per list (`owed_empty_rows`). A list without such rows pays
+one test. A windowed list that measures its rows also asks JS to keep the empty rows mounted
+that come right before a range: an unmounted one could not get an extent.
+
 ## Placement memo
 
 `PlacementMemo` lets a later phase of one `layout_list_set` pass skip re-placing a list

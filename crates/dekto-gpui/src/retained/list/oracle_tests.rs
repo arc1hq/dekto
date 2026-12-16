@@ -1,8 +1,8 @@
 //! Test-build oracles for list layout: reference implementations and no-op checks
 //! that production paths call under `cfg(test)`, one line at each call site.
 
-use super::admission::{CandidateOrderWork, MAX_ADMITTED_ROWS};
-use super::geometry::{ListGeometry, measured_bounds, row_extent, row_start};
+use super::admission::{CandidateOrderWork, MAX_ADMITTED_ROWS, ROW_COMPUTATIONS_PER_FRAME};
+use super::geometry::{ListGeometry, list_cross, measured_bounds, row_extent, row_start};
 use super::measured::MeasuredMode;
 use super::*;
 use crate::retained::Renderer;
@@ -29,6 +29,52 @@ fn rank_order_reference(
     if from_end { order.reverse() } else { order }
 }
 
+/// The owed rows of no extent of a candidate order, from a walk over every row.
+fn owed_empty_rows_reference(
+    index: &RowIndex,
+    geometry: ListGeometry,
+    offset: f64,
+    keeps_end: bool,
+) -> Vec<(NodeId, u8)> {
+    let viewport = f64::from(geometry.viewport);
+    if viewport <= 0.0 || list_cross(geometry) <= 0.0 {
+        return Vec::new();
+    }
+    let edge = if keeps_end { offset + viewport } else { offset };
+    let from = index.seek(edge, geometry.gap, f64::from(geometry.start));
+    let mut sides = [Vec::new(), Vec::new()];
+    let mut after = false;
+    for row in index.identities() {
+        after |= Some(row) == from;
+        let start = row_start(index, row, geometry);
+        let window = (offset - geometry.overscan).max(0.0)..=offset + viewport + geometry.overscan;
+        let owed = index.row_info(row) == Some((true, 0.0)) && !index.measured(row);
+        // Only the far bound of each side cuts it off.
+        if owed
+            && (if after {
+                start <= *window.end()
+            } else {
+                start >= *window.start()
+            })
+        {
+            let shown = (offset..=offset + viewport).contains(&start);
+            sides[usize::from(after)].push((row, if shown { 2 } else { 3 }));
+        }
+    }
+    sides[0].reverse();
+    let [before, after] = sides;
+    let (first, second) = if keeps_end {
+        (before, after)
+    } else {
+        (after, before)
+    };
+    first
+        .into_iter()
+        .chain(second)
+        .take(ROW_COMPUTATIONS_PER_FRAME)
+        .collect()
+}
+
 impl Renderer {
     /// `measured_candidates` as first written, querying the index for both cursors
     /// on every step and for both rows on every comparison; test builds check every
@@ -42,13 +88,14 @@ impl Renderer {
     ) -> Vec<(NodeId, u8)> {
         let index = self.list_indices.find(id).expect("list index");
         let bounds = measured_bounds(index, geometry, offset);
+        let keeps_end = self.keeps_end(id);
+        let empty = owed_empty_rows_reference(index, geometry, offset, keeps_end);
         if bounds.is_empty() {
-            return Vec::new();
+            return empty;
         }
         let mut candidates = Vec::new();
         let mut selected = HashSet::new();
         let focus_row = self.measurement_destination(tree, id, None);
-        let keeps_end = self.keeps_end(id);
         let anchor = if keeps_end {
             last_positive_reference(index, bounds.end)
         } else {
@@ -69,9 +116,8 @@ impl Renderer {
         let distance = |row| {
             let start = row_start(index, row, geometry);
             let end = start + row_extent(index, row, geometry);
-            (offset - end)
-                .max(start - offset - f64::from(geometry.viewport))
-                .max(0.0)
+            let below = start - offset - f64::from(geometry.viewport);
+            (offset - end).max(below).max(0.0)
         };
         if let Some(admitted) = self
             .lists
@@ -110,11 +156,12 @@ impl Renderer {
                     .then_with(|| distance(left).total_cmp(&distance(right)))
                     .then_with(|| rank_order_reference(index, left, right, keeps_end))
             });
+            bounded.extend(empty.iter().filter(|(row, _)| admitted.contains(row)));
             return bounded;
         }
         let mut right = center;
         let mut left = center.and_then(|row| index.positive_neighbor(row, false));
-        while candidates.len() < MAX_ADMITTED_ROWS {
+        while candidates.len() < MAX_ADMITTED_ROWS - empty.len() {
             right = right.filter(|&row| bounds.contains(&index.rank(row)));
             left = left.filter(|&row| bounds.contains(&index.rank(row)));
             let row = match (left, right) {
@@ -137,6 +184,7 @@ impl Renderer {
                 candidates.push((row, priority));
             }
         }
+        candidates.extend(empty.into_iter().filter(|(row, _)| selected.insert(*row)));
         candidates
     }
 

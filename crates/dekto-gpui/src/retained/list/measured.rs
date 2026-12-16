@@ -2,7 +2,7 @@
 //! per-candidate step and offset correction both modes share, the mounted candidate
 //! order, and placement of ready rows in either mode.
 
-use super::admission::{MAX_ADMITTED_ROWS, Placed, window_key};
+use super::admission::{MAX_ADMITTED_ROWS, Placed, ROW_COMPUTATIONS_PER_FRAME, window_key};
 use super::geometry::{
     ListGeometry, count_points, device_position, list_cross, measured_bounds, row_cross,
     row_extent, row_start,
@@ -416,10 +416,11 @@ impl Renderer {
         candidates
     }
 
-    /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work. It
-    /// starts at the leading row, or at the last one of a list that keeps its end, whose
-    /// rows grow upwards: there a leading row that takes more than its estimate only leaves
-    /// the viewport, and measuring it first would spend the frame's budget on such rows.
+    /// A bounded viewport-first cursor skips zero-extent subtrees in logarithmic work; the
+    /// rows of those that are owed a measurement follow (`owed_empty_rows`). It starts at
+    /// the leading row, or at the last one of a list that keeps its end, whose rows grow
+    /// upwards: there a leading row that takes more than its estimate only leaves the
+    /// viewport, and measuring it first would spend the frame's budget on such rows.
     /// Each row costs one metrics query when its cursor reaches it, so an order of k
     /// rows makes O(k) index queries; a full admission is ranked by `admitted_order`.
     pub(super) fn measured_candidates(
@@ -455,14 +456,15 @@ impl Renderer {
         geometry: ListGeometry,
         offset: f64,
     ) -> Vec<(NodeId, u8)> {
+        let keeps_end = self.keeps_end(id);
+        let empty = owed_empty_rows(index, geometry, offset, keeps_end);
         let bounds = measured_bounds(index, geometry, offset);
         if bounds.is_empty() {
-            return Vec::new();
+            return empty;
         }
         let mut candidates = Vec::new();
         let mut selected = NodeSet::default();
         let focus_row = self.measurement_destination(tree, id, None);
-        let keeps_end = self.keeps_end(id);
         let anchor = if keeps_end {
             index.select(bounds.end - 1).and_then(|last| {
                 let positive = index.row_info(last).is_some_and(|(_, extent)| extent > 0.0);
@@ -483,7 +485,7 @@ impl Renderer {
             .get(&id)
             .filter(|rows| rows.len() == MAX_ADMITTED_ROWS)
         {
-            return admitted_order(
+            let mut candidates = admitted_order(
                 index,
                 admitted,
                 &AdmittedWindow {
@@ -495,6 +497,8 @@ impl Renderer {
                     keeps_end,
                 },
             );
+            candidates.extend(empty.iter().filter(|(row, _)| admitted.contains(row)));
+            return candidates;
         }
         let mut append = |row, priority| {
             if bounds.contains(&index.rank(row)) && selected.insert(row) {
@@ -521,7 +525,7 @@ impl Renderer {
         };
         let mut right = reach(center);
         let mut left = reach(center.and_then(|row| index.positive_neighbor(row, false)));
-        while candidates.len() < MAX_ADMITTED_ROWS {
+        while candidates.len() < MAX_ADMITTED_ROWS - empty.len() {
             let (row, distance) = match (left, right) {
                 (None, None) => break,
                 (Some(before), Some(after)) if before.1 < after.1 => {
@@ -542,6 +546,7 @@ impl Renderer {
                 candidates.push((row, priority));
             }
         }
+        candidates.extend(empty.into_iter().filter(|(row, _)| selected.insert(*row)));
         candidates
     }
 
@@ -630,13 +635,11 @@ impl Renderer {
                 let index = self.list_indices.get(id);
                 let candidates = windowed_candidates(
                     state,
+                    index,
                     geometry,
                     offset,
                     self.measurement_destination(tree, id, Some(state)),
                     self.keeps_end(id),
-                    index
-                        .sticky_placement()
-                        .and_then(|placement| placement.node),
                     self.lists.row_work.sticky_phase,
                 );
                 for candidate in candidates {
@@ -772,6 +775,57 @@ impl Renderer {
         }
         settled
     }
+}
+
+/// The shown rows of no extent in the layout window that are owed a measurement, with
+/// their phase priority: the candidates that the cursors of `candidate_order` pass over.
+/// They come after the rows that have an extent, from the leading edge of the viewport
+/// outwards, or from its trailing edge in a list that `keeps_end`, and no more of them than
+/// one frame can measure. Each costs one metrics query, and a list without any nothing.
+fn owed_empty_rows(
+    index: &RowIndex,
+    geometry: ListGeometry,
+    offset: f64,
+    keeps_end: bool,
+) -> Vec<(NodeId, u8)> {
+    if !index.owes_empty_rows() || geometry.viewport <= 0.0 || list_cross(geometry) <= 0.0 {
+        return Vec::new();
+    }
+    let padding = f64::from(geometry.start);
+    let viewport = f64::from(geometry.viewport);
+    let lower = (offset - geometry.overscan).max(0.0);
+    let upper = offset + viewport + geometry.overscan;
+    let edge = if keeps_end { offset + viewport } else { offset };
+    let from = index.seek(edge, geometry.gap, padding);
+    // Such a row is in the window while it is at either edge of it: there it has no less of
+    // a place in the list than one between two others.
+    let start = |row: NodeId| {
+        index
+            .row_metrics(row, geometry.gap, padding)
+            .unwrap_or_else(|| unreachable!("owed rows are indexed"))
+            .start
+    };
+    let side = |after: bool| {
+        index
+            .owed_empty_rows(from, after)
+            .map(|row| (row, start(row)))
+            .take_while(move |&(_, start)| {
+                if after {
+                    start <= upper
+                } else {
+                    start >= lower
+                }
+            })
+    };
+    let (first, second) = (side(!keeps_end), side(keeps_end));
+    first
+        .chain(second)
+        .take(ROW_COMPUTATIONS_PER_FRAME)
+        .map(|(row, start)| {
+            let distance = outside_viewport(start, 0.0, offset, viewport);
+            (row, phase_priority(false, false, distance))
+        })
+        .collect()
 }
 
 /// What `admitted_order` ranks admitted rows against.

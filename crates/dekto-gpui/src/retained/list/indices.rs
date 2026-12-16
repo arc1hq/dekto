@@ -250,13 +250,11 @@ impl Renderer {
             match self.lists.windowed.get(&id) {
                 Some(state) => windowed_candidates(
                     state,
+                    index,
                     geometry,
                     offset,
                     list_row_of(tree, id, self.focus.reveal),
                     self.keeps_end(id),
-                    index
-                        .sticky_placement()
-                        .and_then(|placement| placement.node),
                     self.lists.row_work.sticky_phase,
                 )
                 .len(),

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod arrivals;
 mod changes;
+mod empty;
 mod random;
 mod selection;
 

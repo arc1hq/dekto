@@ -137,6 +137,71 @@ fn deterministic_edit_stream_matches_naive() {
 }
 
 #[test]
+fn the_empty_rows_owed_a_measurement_are_those_a_walk_finds() {
+    let mut random = 0x6c73_7436_u64;
+    let mut below = |limit: usize| {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        usize::try_from(random >> 33).expect("bounded test value") % limit
+    };
+    let mode = ExtentMode::Estimated(20.0);
+    let mut order: Vec<_> = (0..40).map(id).collect();
+    let mut index = RowIndex::rebuild(order.iter().map(|&row| (row, true)), mode, None);
+    let mut owed_most = 0;
+    for edit in 0..2_000 {
+        let row = order[below(order.len())];
+        match below(12) {
+            0..4 => assert!(index.accept_measurement(row, 0.0)),
+            4 => assert!(index.accept_measurement(row, 30.0)),
+            5 => assert!(!index.accept_measurement(row, f64::NAN)),
+            6..8 => index.invalidate(row),
+            8 | 9 => index.set_visible(row, below(3) > 0),
+            10 => index.constrain(Constraints {
+                scale: u32::try_from(below(2)).expect("a bit"),
+                ..Constraints::default()
+            }),
+            _ => {
+                let at = below(order.len());
+                order.swap(0, at);
+                order[at] = id(100 + edit);
+                let hidden = below(order.len());
+                let rows = order.iter().copied().enumerate();
+                index = RowIndex::rebuild(
+                    rows.map(|(at, row)| (row, at != hidden)),
+                    mode,
+                    Some(&index),
+                );
+            }
+        }
+        let empty = |row: &NodeId| index.row_info(*row) == Some((true, 0.0));
+        assert_eq!(
+            index.empty.is_some(),
+            order.iter().any(empty),
+            "edit {edit}"
+        );
+        let owed = |row: &NodeId| empty(row) && !index.measured(*row);
+        assert_eq!(
+            index.owes_empty_rows(),
+            order.iter().any(owed),
+            "edit {edit}"
+        );
+        let from = below(order.len() + 1);
+        let (before, after) = order.split_at(from);
+        let walk = [after.iter().copied().filter(owed).collect::<Vec<_>>(), {
+            before.iter().rev().copied().filter(owed).collect()
+        }];
+        let found = [true, false].map(|after| {
+            let rows = index.owed_empty_rows(order.get(from).copied(), after);
+            rows.collect::<Vec<_>>()
+        });
+        assert_eq!(found, walk, "edit {edit}");
+        owed_most = owed_most.max(found.iter().map(Vec::len).sum());
+    }
+    assert!(owed_most > 10, "{owed_most} at most");
+}
+
+#[test]
 fn empty_zero_hidden_boundary_and_gap_cases() {
     for length in [0, 1, 2, 3, 8, 97] {
         for mask in 0..16 {

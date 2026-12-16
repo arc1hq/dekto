@@ -94,11 +94,11 @@ impl Renderer {
         WINDOW_SPANS.with(|work| work.replace(0))
     }
 
-    /// Seeds a retained zero run without realizing its rows for cursor tests.
+    /// Records `rows` as measured and of no extent, without realizing them, for cursor tests.
     pub(crate) fn zero_row_hints(&mut self, list: NodeId, rows: impl Iterator<Item = NodeId>) {
         let index = self.list_indices.find_mut(list).expect("test list exists");
         for row in rows {
-            assert!(index.set_extent(row, 0.0));
+            assert!(index.accept_measurement(row, 0.0));
         }
     }
 

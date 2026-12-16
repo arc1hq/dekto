@@ -1,6 +1,6 @@
 //! Core-order row summaries. Fixed lists use counts; measured geometry uses f64 sums.
 use dekto_core::{ListAxis, MAX_MAGNITUDE, NodeId, NodeIdState, NodeMap, Style};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// Native extent interpretation selected by the exclusive wire config.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,8 +59,19 @@ impl ExtentDiagnostics {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RowPosition(usize);
+
+/// The shown rows of an estimated list that take no room, which no extent query finds:
+/// seeks and neighbours pass over them. A list without any holds nothing, so that rows
+/// with an extent pay one comparison when theirs changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct EmptyRows {
+    /// Measured so, under the constraints and with the content they have now.
+    settled: BTreeSet<RowPosition>,
+    /// Owed a measurement, which may give them room.
+    owed: BTreeSet<RowPosition>,
+}
 
 #[derive(Clone, Copy)]
 struct VisibleRank(usize);
@@ -144,6 +155,11 @@ impl Row {
             attempted_frame: None,
         }
     }
+
+    /// Whether it is shown and takes no room.
+    fn is_empty(&self) -> bool {
+        self.visible && self.extent <= 0.0
+    }
 }
 
 /// Everything outside the index that an estimated window's candidate order reads:
@@ -210,6 +226,8 @@ pub(super) struct RowIndex {
     // through `update`, which drops this; a rebuilt index starts without one.
     // Boxed so that indices held inline (restore snapshots) stay small.
     window: Option<Box<CachedWindow>>,
+    // Present while a shown row takes no room. `track_empty` keeps it.
+    empty: Option<Box<EmptyRows>>,
     pub(super) sticky: Option<Box<super::list_sticky::StickyState>>,
     // Bumped by every change to what a window placement reads from the index: row
     // visibility, extents and measurement validity. Never reset, so equal revisions
@@ -239,6 +257,7 @@ impl Clone for RowIndex {
             mode: self.mode,
             diagnostics: self.diagnostics.clone(),
             window: self.window.clone(),
+            empty: self.empty.clone(),
             sticky: None,
             revision: self.revision,
             constraints: self.constraints.clone(),
@@ -347,10 +366,22 @@ impl RowIndex {
             nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
         }
         let mode = ExtentMode::Fixed(rows.first().map_or(0.0, |row| row.extent));
+        let owed: BTreeSet<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.is_empty())
+            .map(|(position, _)| RowPosition(position))
+            .collect();
         Self {
             mode,
             diagnostics: None,
             window: None,
+            empty: (!owed.is_empty()).then(|| {
+                Box::new(EmptyRows {
+                    settled: BTreeSet::new(),
+                    owed,
+                })
+            }),
             sticky: None,
             revision: 0,
             intrinsic_layouts: 0,
@@ -461,6 +492,58 @@ impl RowIndex {
                 Self::parent(cursor, self.nodes[cursor * 2], self.nodes[cursor * 2 + 1]);
             test_count!(self.recomputations);
         }
+        self.track_empty(position);
+    }
+
+    /// Files the row at `position` after a change of its extent, its visibility or the
+    /// validity of its measurement.
+    fn track_empty(&mut self, position: RowPosition) {
+        let row = self.row(position);
+        let empty = row.is_empty();
+        if !empty && self.empty.is_none() {
+            return;
+        }
+        let owed = empty && !self.is_measured(row);
+        let rows = self.empty.get_or_insert_default();
+        rows.settled.remove(&position);
+        let was_owed = rows.owed.remove(&position);
+        if owed {
+            rows.owed.insert(position);
+        } else if empty {
+            rows.settled.insert(position);
+        }
+        if rows.settled.is_empty() && rows.owed.is_empty() {
+            self.empty = None;
+        }
+        // The owed rows are candidates too (`owed_empty_rows`).
+        if was_owed != owed {
+            self.window = None;
+        }
+    }
+
+    /// Whether [`Self::owed_empty_rows`] has any.
+    pub(super) fn owes_empty_rows(&self) -> bool {
+        self.empty
+            .as_ref()
+            .is_some_and(|rows| !rows.owed.is_empty())
+    }
+
+    /// The shown rows of no extent that are owed a measurement, outwards from row `from`,
+    /// or from the end without one: those at it and after it, or else those before it.
+    pub(super) fn owed_empty_rows(
+        &self,
+        from: Option<NodeId>,
+        after: bool,
+    ) -> impl Iterator<Item = NodeId> + '_ {
+        let from = from.map_or(RowPosition(self.rows.len()), |row| self.position(row));
+        let owed = self.empty.as_deref().map(|rows| &rows.owed);
+        let forwards = owed.filter(|_| after).map(|rows| rows.range(from..));
+        let backwards = owed.filter(|_| !after).map(|rows| rows.range(..from).rev());
+        forwards
+            .into_iter()
+            .flatten()
+            .chain(backwards.into_iter().flatten())
+            .map(|&position| self.row(position).id)
     }
 
     /// Updates visibility in O(log n), retaining hidden rows' extent hints.
@@ -706,6 +789,14 @@ impl RowIndex {
             .diagnostics
             .as_ref()
             .and_then(|diagnostics| diagnostics.surviving(&self.positions));
+        // Whether a measurement holds could not be told before the generation was known.
+        for position in self
+            .empty
+            .take()
+            .map_or_else(BTreeSet::new, |rows| rows.owed)
+        {
+            self.track_empty(position);
+        }
     }
 
     /// Changes list-wide validity in constant row work, retaining all extent hints.
@@ -714,16 +805,24 @@ impl RowIndex {
             self.touch();
             self.constraints = constraints;
             self.generation = self.generation.wrapping_add(1);
+            if let Some(rows) = self.empty.as_deref_mut()
+                && !rows.settled.is_empty()
+            {
+                rows.owed.append(&mut rows.settled);
+                self.window = None;
+            }
         }
     }
 
     /// Invalidates one known row without touching its provisional extent.
     pub(super) fn invalidate(&mut self, id: NodeId) {
         self.touch();
-        let row = self.row_mut(self.position(id));
+        let position = self.position(id);
+        let row = self.row_mut(position);
         if let Measurement::Valid(signature) = row.measurement {
             row.measurement = Measurement::Stale(signature);
         }
+        self.track_empty(position);
     }
 
     /// Applies the row's effective cross constraint and prevents same-frame retries.
@@ -752,7 +851,11 @@ impl RowIndex {
 
     /// Lazy generation mismatches are stale even for evicted or hidden rows.
     pub(super) fn measured(&self, id: NodeId) -> bool {
-        matches!(self.row(self.position(id)).measurement,
+        self.is_measured(self.row(self.position(id)))
+    }
+
+    fn is_measured(&self, row: &Row) -> bool {
+        matches!(row.measurement,
             Measurement::Valid(signature) if signature.generation == self.generation)
     }
 
@@ -762,14 +865,16 @@ impl RowIndex {
     /// again. The queue holds at most [`MAX_EXTENT_DIAGNOSTICS`], dropping the oldest.
     pub(super) fn accept_measurement(&mut self, id: NodeId, extent: f64) -> bool {
         self.touch();
+        let position = self.position(id);
         let signature = Signature {
             generation: self.generation,
-            cross: self.row(self.position(id)).cross,
+            cross: self.row(position).cross,
         };
-        self.row_mut(self.position(id)).measurement = Measurement::Valid(signature);
+        self.row_mut(position).measurement = Measurement::Valid(signature);
         if self.set_extent(id, extent) {
             true
         } else {
+            self.track_empty(position);
             self.diagnostics
                 .get_or_insert_default()
                 .reject(id, signature);

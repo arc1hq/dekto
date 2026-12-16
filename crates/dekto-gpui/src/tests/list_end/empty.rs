@@ -1,0 +1,104 @@
+//! Rows that take no room until later, in a list whose rows JS mounts as it is asked to: JS
+//! keeps them mounted while they are where the viewport is, and they come into view where
+//! the rules put any other row that grows.
+use super::*;
+
+/// A list of `heights` opened at its end or at its start, at rest.
+fn opened(app: &mut TestAppContext, reading: Reading, heights: &[f64], sticks: bool) -> Feed {
+    let mut feed = Feed::closed(app, reading);
+    let more = if sticks {
+        Vec::new()
+    } else {
+        vec![to_offset(0.0)]
+    };
+    feed.open(heights, sticks, more);
+    feed.settle();
+    feed
+}
+
+#[gpui::test]
+fn rows_that_are_all_empty_stay_mounted_and_come_into_view(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        for (count, sticks) in [(1, true), (3, false), (3, true), (30, false), (30, true)] {
+            let context = format!("{reading:?}, {count} rows, sticks {sticks}");
+            let mut feed = opened(app, reading, &vec![0.0; count], sticks);
+            assert_eq!(feed.mounted, 0..count, "{context}");
+            for row in [0, count - 1] {
+                let resize = feed.resize_row(row, 40.0);
+                feed.window.commit(vec![resize]).unwrap();
+                feed.settle();
+                let top = if row > 0 { 40.0 } else { 0.0 };
+                assert_eq!(
+                    feed.painted(row),
+                    Some((top, top + 40.0)),
+                    "{context}: row {row}"
+                );
+                assert_eq!(feed.end(), (true, sticks), "{context}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn empty_rows_at_either_edge_come_into_view(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        // At the start, where a list stays at its start.
+        let mut heights = vec![100.0; 22];
+        heights[..2].fill(0.0);
+        let mut feed = opened(app, reading, &heights, false);
+        for (row, expected) in [(1, (0.0, 40.0)), (0, (0.0, 40.0))] {
+            assert!(
+                feed.mounted.contains(&row),
+                "{reading:?}: {:?}",
+                feed.mounted
+            );
+            let resize = feed.resize_row(row, 40.0);
+            feed.window.commit(vec![resize]).unwrap();
+            feed.settle();
+            assert_eq!(feed.painted(row), Some(expected), "{reading:?}: row {row}");
+        }
+        assert_eq!(feed.painted(2), Some((80.0, 180.0)), "{reading:?}");
+
+        // At the end, which a list follows.
+        let mut heights = vec![100.0; 22];
+        heights[20..].fill(0.0);
+        let mut feed = opened(app, reading, &heights, true);
+        for row in [20, 21] {
+            assert!(
+                feed.mounted.contains(&row),
+                "{reading:?}: {:?}",
+                feed.mounted
+            );
+            let resize = feed.resize_row(row, 40.0);
+            feed.window.commit(vec![resize]).unwrap();
+            feed.settle();
+            assert_eq!(
+                feed.painted(row),
+                Some((210.0, 250.0)),
+                "{reading:?}: row {row}"
+            );
+        }
+        feed.assert_at_end("two rows of 40");
+        assert_eq!(feed.painted(20), Some((170.0, 210.0)), "{reading:?}");
+    }
+}
+
+#[gpui::test]
+fn an_empty_row_above_the_viewport_grows_without_moving_what_is_read(app: &mut TestAppContext) {
+    for reading in MEASURED {
+        let mut heights = vec![100.0; 21];
+        heights[16] = 0.0;
+        let mut feed = opened(app, reading, &heights, true);
+        feed.wheel(20.0);
+        feed.settle();
+        let read = feed.read_row().expect("a row in view");
+        let resize = feed.resize_row(16, 40.0);
+        feed.window.commit(vec![resize]).unwrap();
+        feed.settle();
+        assert_eq!(feed.read_row(), Some(read), "{reading:?}");
+        feed.wheel(150.0);
+        feed.settle();
+        let above = feed.painted(17).expect("a row in view").0;
+        assert_eq!(feed.painted(16), Some((above - 40.0, above)), "{reading:?}");
+    }
+}
