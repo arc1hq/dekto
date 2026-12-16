@@ -396,6 +396,7 @@ impl Session {
                 unanswered: self.outputs.refreshes.clone(),
                 failed: self.outputs.failed.clone(),
                 stopping: self.outputs.stopping.clone(),
+                window: live.renderer.clone(),
             }),
             Phase::Starting | Phase::NotStarted(_) | Phase::ShuttingDown | Phase::Finished(_) => {
                 None

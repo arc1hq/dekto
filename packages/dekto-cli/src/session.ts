@@ -1,4 +1,5 @@
 import { constants } from "node:os";
+import { buildNotice } from "./build-notice.js";
 import type { DektoPackage } from "./dekto-package.js";
 import {
   type ConsoleLevel,
@@ -258,8 +259,8 @@ export interface SessionState {
   readonly runner: "starting" | "greeted" | "ready";
   /** The number of the newest build that started. */
   readonly newestBuild: number;
-  /** Whether the newest finished build failed. */
-  readonly failing: boolean;
+  /** What the window can say of the newest finished build: `null` unless that failed. */
+  readonly failing: string | null;
   /** The bundle of the newest build that succeeded. */
   readonly newest: Target | null;
   readonly assets: string | null;
@@ -267,6 +268,10 @@ export interface SessionState {
   readonly wanted: Wanted | null;
   /** Whether the runner takes `refresh` lines. */
   readonly takesRefreshes: boolean;
+  /** Whether the runner takes `notice` lines. */
+  readonly takesNotices: boolean;
+  /** The notice that is up, and over which session. A new session starts without one. */
+  readonly notice: { readonly session: number; readonly text: string } | null;
   /** Why the newest build that was sent could not refresh at all, which was said. */
   readonly unavailable: string | null;
   readonly refreshing: Refreshing | null;
@@ -321,11 +326,13 @@ export function initialState(options: {
     ...options,
     runner: "starting",
     newestBuild: 0,
-    failing: false,
+    failing: null,
     newest: null,
     assets: null,
     wanted: null,
     takesRefreshes: false,
+    takesNotices: false,
+    notice: null,
     unavailable: null,
     refreshing: null,
     lastRefresh: 0,
@@ -350,7 +357,44 @@ export function initialState(options: {
 
 /** Applies one input. After an `exit` output every input is ignored. */
 export function advance(state: SessionState, input: SessionInput): Step {
-  if (state.exited) return { state, outputs: [] };
+  return state.exited ? only(state) : notify(decide(state, input));
+}
+
+/**
+ * Has the window say that the build fails while the app runs on, and stop saying it. A load on
+ * its way to the window takes the notice with the session it is over.
+ */
+function notify({ state, outputs }: Step): Step {
+  const { running, unanswered } = state;
+  if (
+    !state.takesNotices ||
+    running === null ||
+    unanswered.length > 0 ||
+    state.closing !== null ||
+    state.exited
+  )
+    return { state, outputs };
+  const { session } = running;
+  const before =
+    state.notice?.session === session ? state.notice.text : undefined;
+  const text =
+    runsWell(state) && !hasScreenAhead(state)
+      ? (state.failing ?? undefined)
+      : undefined;
+  if (text === before) return { state, outputs };
+  const command = {
+    type: "notice",
+    session,
+    ...(text === undefined ? {} : { text }),
+  } as const;
+  return only(
+    { ...state, notice: text === undefined ? null : { session, text } },
+    ...outputs,
+    { type: "send", command },
+  );
+}
+
+function decide(state: SessionState, input: SessionInput): Step {
   switch (input.type) {
     case "build_started":
       return only({ ...state, newestBuild: input.build });
@@ -429,7 +473,7 @@ function buildSucceeded(
     state,
     {
       ...state,
-      failing: false,
+      failing: null,
       newest,
       assets,
       wanted: { ...newest, ...(refresh === undefined ? {} : { refresh }) },
@@ -447,7 +491,7 @@ function buildFailed(
   if (input.build < state.newestBuild || state.closing !== null)
     return only(state);
   const errors = input.errors.filter(({ kind }) => kind !== "warning");
-  const failing = { ...state, failing: true };
+  const failing = { ...state, failing: buildNotice(errors[0] ?? null) };
   const staysUp = canRefresh(state) && !hasScreenAhead(state);
   const outputs = [
     ...input.errors.map(show),
@@ -467,10 +511,18 @@ function canRefresh(state: SessionState): boolean {
   const { running } = state;
   return (
     state.takesRefreshes &&
-    running?.kind === "app" &&
-    running.base !== undefined &&
-    running.session === state.loaded &&
+    running?.base !== undefined &&
     running.session !== state.spent &&
+    runsWell(state)
+  );
+}
+
+/** Whether the app has the window, its script has completed and it did not fail. */
+function runsWell(state: SessionState): boolean {
+  const { running } = state;
+  return (
+    running?.kind === "app" &&
+    running.session === state.loaded &&
     !hasFailed(state) &&
     state.refreshing?.asked !== null &&
     state.unanswered.length === 0
@@ -627,7 +679,12 @@ function hello(
   if (state.runner !== "starting") return only(state);
   const modules = runnerModulesText(line.modules);
   return only(
-    { ...state, runner: "greeted", takesRefreshes: line.takesRefreshes },
+    {
+      ...state,
+      runner: "greeted",
+      takesRefreshes: line.takesRefreshes,
+      takesNotices: line.takesNotices,
+    },
     ...(modules === null ? [] : [print(modules)]),
   );
 }
@@ -1034,7 +1091,7 @@ function reload(state: SessionState): Step {
       spent: state.refreshing?.session ?? state.spent,
     },
     state.newest,
-    ...(state.failing
+    ...(state.failing !== null
       ? [print("The build is failing; reloading the last working version.")]
       : []),
   );

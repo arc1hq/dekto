@@ -190,6 +190,8 @@ pub(crate) struct Surface {
     pub(crate) indicator_timer: Wake<std::time::Instant>,
     /// The wake for a blinking caret's next toggle (CARET-1).
     pub(crate) caret_timer: Wake<std::time::Instant>,
+    /// What `dekto dev` shows over the app; only ever set on a session's main window.
+    pub(crate) dev_notice: Option<crate::DevNotice>,
 }
 
 impl Surface {
@@ -279,6 +281,7 @@ impl Surface {
             tooltip_timer: Wake::default(),
             indicator_timer: Wake::default(),
             caret_timer: Wake::default(),
+            dev_notice: None,
         };
         // A window shown while another app is frontmost is not key, and no activation
         // change reaches it until it becomes key, so its first frame must not draw the
@@ -1290,6 +1293,7 @@ impl Render for Surface {
         let host = self.window_items(host, window, cx);
         let element = crate::retained::SurfaceElement::new(cx.entity(), snapshot.clone());
         let host = self.edit_items(host, cx).child(element);
+        let host = host.children(self.dev_strip());
         let host = host.children(self.stop_notice(cx));
         if let Some(snapshot) = snapshot {
             let (root, notice) = (self.root, self.stop_announcement(cx));

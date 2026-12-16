@@ -404,6 +404,15 @@ const RUNNER_PINS: readonly Pin[] = [
       name: "REFRESH_LINES",
     },
   },
+  {
+    typescript: `${CLI_LINES} NOTICE_LINES`,
+    value: () =>
+      typescriptConstant(readRepoFile(CLI_LINES), "NOTICE_LINES", CLI_LINES),
+    rust: {
+      file: "crates/dekto-runner/src/dev/message.rs",
+      name: "NOTICE_LINES",
+    },
+  },
 ];
 
 const CLI_UPDATE_LIMITS = "packages/dekto-cli/src/update-limits.ts";

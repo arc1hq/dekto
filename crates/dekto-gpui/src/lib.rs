@@ -64,6 +64,7 @@ mod appkit;
 mod application;
 mod clipboard;
 mod commit;
+mod dev_notice;
 mod dropped_files;
 mod file_dialog;
 mod fonts;
@@ -101,6 +102,7 @@ mod windows;
 
 pub use app_menu::{MenuError, develop::DevelopMenu};
 pub use application::run;
+pub use dev_notice::DevNotice;
 pub use notifications::NotificationResponses;
 pub use quit_lane::QuitQuestions;
 pub use transport::*;

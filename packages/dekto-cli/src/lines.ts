@@ -7,6 +7,9 @@ export const LINE_PROTOCOL = 1;
 /** What `hello` says as `refresh` if the runner takes `refresh` lines as this CLI writes them. */
 const REFRESH_LINES = 1;
 
+/** What `hello` says as `notice` if the runner takes `notice` lines as this CLI writes them. */
+const NOTICE_LINES = 1;
+
 /** One line the CLI writes to the runner's stdin. */
 export type RunnerCommand =
   | {
@@ -21,6 +24,12 @@ export type RunnerCommand =
       readonly session: number;
       readonly refresh: number;
       readonly bundle: string;
+    }
+  /** Show `text` over the running session until it is replaced, or no text any more. */
+  | {
+      readonly type: "notice";
+      readonly session: number;
+      readonly text?: string;
     }
   | { readonly type: "quit" };
 
@@ -74,6 +83,8 @@ export type RunnerLine =
       readonly modules: ModuleVersions | null;
       /** Whether it takes `refresh` lines as this CLI writes them. */
       readonly takesRefreshes: boolean;
+      /** Whether it takes `notice` lines as this CLI writes them. */
+      readonly takesNotices: boolean;
     }
   | { readonly type: "window" }
   | {
@@ -165,6 +176,7 @@ export function parseRunnerLine(line: string): RunnerLine | null {
             versions: runnerVersions(members),
             modules: runnerModules(members.modules),
             takesRefreshes: refresh === REFRESH_LINES,
+            takesNotices: members.notice === NOTICE_LINES,
           }
         : null;
     }

@@ -11,6 +11,7 @@ describe("parseRunnerLine", () => {
         versions: { runner: "0.0.0", protocol: 53, hostInterface: 3 },
         modules: new Map(),
         takesRefreshes: false,
+        takesNotices: false,
       },
     ],
     [
@@ -24,16 +25,18 @@ describe("parseRunnerLine", () => {
           ["files", 0],
         ]),
         takesRefreshes: false,
+        takesNotices: false,
       },
     ],
     [
-      '{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3,"modules":{},"refresh":1}',
+      '{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3,"modules":{},"refresh":1,"notice":1}',
       {
         type: "hello",
         lineProtocol: 1,
         versions: { runner: "0.0.0", protocol: 53, hostInterface: 3 },
         modules: new Map(),
         takesRefreshes: true,
+        takesNotices: true,
       },
     ],
     [
@@ -44,6 +47,7 @@ describe("parseRunnerLine", () => {
         versions: null,
         modules: null,
         takesRefreshes: false,
+        takesNotices: false,
       },
     ],
     [
@@ -54,6 +58,7 @@ describe("parseRunnerLine", () => {
         versions: null,
         modules: null,
         takesRefreshes: false,
+        takesNotices: false,
       },
     ],
     ['{"type":"window"}', { type: "window" }],
@@ -167,6 +172,7 @@ describe("parseRunnerLine", () => {
         versions: null,
         modules: new Map(),
         takesRefreshes: false,
+        takesNotices: false,
       });
     },
   );

@@ -215,7 +215,8 @@ by default, for every file of the app and of a linked package. Why it is built t
   took back an edit that did not build.
 - `Reloaded src/index.tsx: <reason>.` when the app was loaded whole, with fresh state.
 - `The build failed. The app keeps running; waiting for a fix.` The errors are above it. The app
-  stays as it was, without an error screen, and the fix refreshes it.
+  stays as it was, without an error screen, and the fix refreshes it. The window says so too
+  ([The strip over the app](#the-strip-over-the-app)).
 - `Fast Refresh is off, so every save reloads the app: <why>.`, once for each reason.
 
 ### When the app is loaded again
@@ -356,7 +357,8 @@ In the terminal:
 The error screen replaces the app when a session fails (its first uncaught exception, or its
 stop), when it reports an unhandled rejection, which does not fail it, and when a build fails,
 the first one too. An app that [Fast Refresh](#fast-refresh) can bring the fix to is not
-replaced for a build that fails: it stays as it is, and the errors are in the terminal. In a
+replaced for a build that fails: it stays as it is, the errors are in the terminal, and a
+[strip](#the-strip-over-the-app) in the window says so. In a
 [menu-bar-only app](host-apis.md#menu-bar-apps) the error screen does not show the main window
 when that is hidden, so look at the terminal. It removes the app's menu bar icons, and the icon
 Dekto shows in their place has "Open _App_", which shows the window with the error screen.
@@ -380,6 +382,31 @@ view in any window: if it does not fit, the lines lose the indentation they shar
 own line is cut at the start, with "…". The cut assumes 7.5 points for each ASCII character
 (SF Mono's advance at 12 points is 7.418) and 17 for any other.
 
+### The strip over the app
+
+While the build fails and the app runs on, what the window shows is older than the sources. A
+small strip near the bottom of the window says so: `Build failed: src/app.tsx:12:5: ` and the
+first line of the message. It names the first error; the terminal has all of them.
+
+- It is there when the app stays up after a build that failed, also because the error screen
+  could not be built, and when `r` or `Reload` has loaded the last version that worked. The next
+  good build takes it away, without waiting for the app to run that build.
+- A load and the error screen take its place, so an app that fails under it shows the error, not
+  the strip.
+- It is one line, cut with "…" where the window ends, in the system's colours for the window's
+  appearance. Control characters, and those that turn the text around them, are shown as U+FFFD.
+- It is drawn over the app, a `Sheet` or `Popover` included, and moves nothing in it; an alert or
+  a file dialog, which macOS draws, is above it. It takes no focus and no key. A press on it does
+  nothing; one beside it is the app's as always, and so is scrolling over it. A drag that began in
+  the app ends where the button is let go, also on it.
+- Only the app's main window has it, not the windows the app opened beside it. If a
+  [menu-bar-only app](host-apis.md#menu-bar-apps) has hidden that window, nothing shows it: the
+  strip is there when the window is shown again, if the build still fails then. Closing the main
+  window of any other app ends the app.
+- VoiceOver is given each new text once, as a polite announcement, and finds the strip as an
+  element of the window.
+- A packaged app never has it, and neither has a bundle the runner was given without `--dev`.
+
 ## Processes and threads
 
 ```
@@ -387,8 +414,9 @@ dekto dev (Node)                          dekto-runner --dev (Rust)
   esbuild, in its own process               main thread      GPUI, the window, the node tree
   watches, builds, maps errors              one JS thread    per session; each has its engine
   decides what is loaded                    dekto-input      reads and checks stdin's lines
-        |  stdin: load, refresh, quit       dekto-load       reads bundles, the newest load only
-        +---------------------------->      dekto-output     writes stdout's lines
+        |  stdin: load, refresh,            dekto-load       reads bundles, the newest load only
+        |         notice, quit              dekto-output     writes stdout's lines
+        +---------------------------->
         <----------------------------+      one helper       per replaced session: joins its JS
            stdout: what sessions did,                        thread, so the main thread never waits
                    and reload
@@ -681,30 +709,32 @@ prints it.
 
 `session` is a whole number above 0 that the command chooses, larger with every `load`.
 `refresh` is one too, larger with every `refresh`. The runner repeats both in its answer and
-reads no order from `refresh`; in a `refresh` line each is at most 9,007,199,254,740,991.
+reads no order from `refresh`; in a `refresh` or `notice` line each is at most
+9,007,199,254,740,991.
 
 | To the runner | Members                      | Meaning                                                                                                                                                                                                                       |
 | ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `load`        | `session` `bundle` `assets`? | Replace the session with this bundle, and if it names a directory, its assets. Both are absolute paths. `bundle` is also the script's name in stacks, exactly as given. Only the newest load that is not being served is kept |
 | `refresh`     | `session` `refresh` `bundle` | Evaluate the script at this absolute path in the running session `session`, which keeps its state. `bundle` is also its name in stacks. [Refreshes](#refreshes) has the answers                                               |
+| `notice`      | `session` `text`?            | Say `text` in the [strip](#the-strip-over-the-app) over the app of the running session `session`, in place of what it says, or without `text`, or with a blank one, take the strip away                                       |
 | `quit`        |                              | Close the window and exit with 0. The end of stdin means the same                                                                                                                                                             |
 
-| To the command   | Members                                                                  | Meaning                                                                                                                                       |
-| ---------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`          | `line_protocol` `runner` `protocol` `host_interface` `modules` `refresh` | The first line, before any window. `refresh` is 1 if the runner takes `refresh` lines                                                         |
-| `window`         |                                                                          | The window exists; loads are accepted, also one that came before                                                                              |
-| `started`        | `session`                                                                | The session before is stopped and this one's engine was started                                                                               |
-| `loaded`         | `session`                                                                | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success                                |
-| `applied`        | `session`                                                                | The first batch of the session was applied; once per session                                                                                  |
-| `load_failed`    | `session` `message`                                                      | The bundle could not be read, or the window refused it; the session before goes on                                                            |
-| `console`        | `session` `level` `text`                                                 | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                                          |
-| `exception`      | `session` `message` `stack` `rejection`                                  | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name                             |
-| `stopped`        | `session` `reason` `detail`                                              | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session                         |
-| `refreshed`      | `session` `refresh` `result`?                                            | The refresh script and its microtasks have completed. `result` is its value if that is a text, which the runner passes on unread              |
-| `refresh_failed` | `session` `refresh` `reason` `message`                                   | Any other end of a refresh; `message` is for people. `reason` is `failed`, `superseded`, `replaced`, `stopped`, `not_running` or `unreadable` |
-| `diagnostic`     | `text`                                                                   | Anything else worth a line in the terminal                                                                                                    |
-| `reload`         |                                                                          | A person chose `Reload` in the menu bar or pressed its shortcut. The command answers with a `load`, or not at all                             |
-| `bye`            | `code`                                                                   | The last line of an orderly exit                                                                                                              |
+| To the command   | Members                                                                           | Meaning                                                                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`          | `line_protocol` `runner` `protocol` `host_interface` `modules` `refresh` `notice` | The first line, before any window. `refresh` is 1 if the runner takes `refresh` lines, and `notice` if it takes `notice` lines                |
+| `window`         |                                                                                   | The window exists; loads are accepted, also one that came before                                                                              |
+| `started`        | `session`                                                                         | The session before is stopped and this one's engine was started                                                                               |
+| `loaded`         | `session`                                                                         | The script and its microtasks have completed. It may follow an `exception` of the script, so it is not success                                |
+| `applied`        | `session`                                                                         | The first batch of the session was applied; once per session                                                                                  |
+| `load_failed`    | `session` `message`                                                               | The bundle could not be read, or the window refused it; the session before goes on                                                            |
+| `console`        | `session` `level` `text`                                                          | `level` is `log`, `info`, `warn`, `error` or `debug`                                                                                          |
+| `exception`      | `session` `message` `stack` `rejection`                                           | The session failed and its frame stays; if `rejection` is true it goes on. `message` starts with the Error's name                             |
+| `stopped`        | `session` `reason` `detail`                                                       | JavaScript stopped. `reason` is `decode`, `version`, `apply`, `engine` or `out_of_memory`; the first one of a session                         |
+| `refreshed`      | `session` `refresh` `result`?                                                     | The refresh script and its microtasks have completed. `result` is its value if that is a text, which the runner passes on unread              |
+| `refresh_failed` | `session` `refresh` `reason` `message`                                            | Any other end of a refresh; `message` is for people. `reason` is `failed`, `superseded`, `replaced`, `stopped`, `not_running` or `unreadable` |
+| `diagnostic`     | `text`                                                                            | Anything else worth a line in the terminal                                                                                                    |
+| `reload`         |                                                                                   | A person chose `Reload` in the menu bar or pressed its shortcut. The command answers with a `load`, or not at all                             |
+| `bye`            | `code`                                                                            | The last line of an orderly exit                                                                                                              |
 
 - A line with `"truncated":true` has a `message`, `stack`, `text` or `detail` that was cut, at
   a code point's boundary.
@@ -714,6 +744,11 @@ reads no order from `refresh`; in a `refresh` line each is at most 9,007,199,254
 - Every `refresh` line the runner can parse gets exactly one answer, `refreshed` or
   `refresh_failed`, unless the process exits first. One it cannot parse is a `diagnostic`,
   as any other line is.
+- A `notice` gets no answer. One for a session that does not have the window does nothing: the
+  load that took the window has taken the strip away. One that comes before the first frame of
+  its session is shown with that frame. The runner takes any text and makes it one line of
+  bounded length ([Limits](#limits)). The command sends none to a runner whose `hello` has no
+  `notice`, which is older than the line.
 - What is sent of a text, and how many lines wait, is bounded: see [Limits](#limits). Only a
   command that writes `refresh` lines and never reads makes more wait: one short answer for
   each refresh that ended before it was served.
@@ -783,6 +818,7 @@ table with it.
 | Wait for a refresh, then the app is loaded again                       | 2,000 ms                    | `REFRESH_PATIENCE_MILLISECONDS` in `packages/dekto-cli/src/session.ts` |
 | Patches of one session, above which the app is loaded again            | 67,108,864 bytes (64 MiB)   | `REFRESH_BUDGET_BYTES` in `packages/dekto-cli/src/session.ts`          |
 | Old frame without a commit of the new session                          | 2 s                         | `HOLD` in `crates/dekto-gpui/src/session.rs`                           |
+| Characters of the strip that are kept; the rest is "…"                 | 512                         | `MAX_NOTICE_CHARACTERS` in `crates/dekto-gpui/src/dev_notice.rs`       |
 | Bundle                                                                 | 33,554,432 bytes (32 MiB)   | `MAX_BUNDLE_BYTES` in `crates/dekto-runner/src/lib.rs`                 |
 | JavaScript heap of a development session                               | 268,435,456 bytes (256 MiB) | `Limits::development` in `crates/dekto-js/src/lib.rs`                  |
 | Line to the runner; a longer one is ignored                            | 65,536 bytes                | `MAX_LINE_BYTES` in `crates/dekto-runner/src/dev/input.rs`             |
@@ -795,7 +831,7 @@ table with it.
 | Wait at the end for a command that reads nothing                       | 1 s                         | `PATIENCE` in `crates/dekto-runner/src/dev/output.rs`                  |
 | Build errors on the error screen                                       | 10                          | `SCREEN_LIMITS.problems` in `packages/dekto-cli/src/screen-data.ts`    |
 | Message on it, in UTF-16 units                                         | 8,192                       | `SCREEN_LIMITS.message` in `packages/dekto-cli/src/screen-data.ts`     |
-| Title, place, frame or source line on it, in UTF-16 units              | 500                         | `SCREEN_LIMITS.line` in `packages/dekto-cli/src/screen-data.ts`        |
+| Title, place, frame, source line or the strip's line, in UTF-16 units  | 500                         | `SCREEN_LIMITS.line` in `packages/dekto-cli/src/screen-data.ts`        |
 | Frames of one stack on it                                              | 100                         | `SCREEN_LIMITS.frames` in `packages/dekto-cli/src/screen-data.ts`      |
 | Source lines on it                                                     | 9                           | `SCREEN_LIMITS.sourceLines` in `packages/dekto-cli/src/screen-data.ts` |
 

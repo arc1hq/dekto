@@ -39,6 +39,13 @@ fn read_with(input: impl BufRead) -> Vec<String> {
                 number.get(),
                 script.display()
             ),
+            Ok(Request::Notice { session, notice }) => {
+                let text = notice.map_or_else(
+                    || "none".to_owned(),
+                    |notice| format!("{:?}", notice.text()),
+                );
+                format!("notice {} {text}", session.get())
+            }
             Err(problem) => problem.to_string(),
         });
     }
@@ -302,4 +309,49 @@ fn only_the_start_of_an_unknown_type_is_repeated() {
         read(format!("{{\"type\":\"{long}\"}}\n")),
         [format!("unknown type {:?}", "é".repeat(SHOWN_CHARACTERS))]
     );
+}
+
+#[test]
+fn a_notice_is_a_session_and_one_drawable_line_or_none() {
+    let long = format!(
+        "{{\"type\":\"notice\",\"session\":4,\"text\":\"{}\"}}\n",
+        "x".repeat(60_000)
+    );
+    let input = r#"{"type":"notice","session":1,"text":"Build failed: a.ts:1:2: no"}
+{"text":"two\nlines\u0007\u202e 日本語","session":2,"type":"notice","other":true}
+{"type":"notice","session":3}
+{"type":"notice","session":3,"text":null}
+{"type":"notice","session":3,"text":" \n"}
+"#;
+    assert_eq!(
+        read(input),
+        [
+            r#"notice 1 "Build failed: a.ts:1:2: no""#.to_owned(),
+            format!("notice 2 {:?}", "two\u{fffd}lines\u{fffd}\u{fffd} 日本語"),
+            "notice 3 none".to_owned(),
+            "notice 3 none".to_owned(),
+            "notice 3 none".to_owned(),
+        ]
+    );
+    let read = read(long);
+    assert!(read[0].len() < 600, "{}", read[0].len());
+    skipped(&[
+        (b"{\"type\":\"notice\"}", "missing field `session`"),
+        (
+            b"{\"type\":\"notice\",\"session\":0}",
+            "expected a nonzero u64",
+        ),
+        (
+            b"{\"type\":\"notice\",\"session\":9007199254740992}",
+            "session 9007199254740992 is over 9007199254740991",
+        ),
+        (
+            b"{\"type\":\"notice\",\"session\":1,\"text\":7}",
+            "invalid type: integer",
+        ),
+        (
+            b"{\"type\":\"notice\",\"session\":1,\"text\":\"\\ud800\"}",
+            "unexpected end of hex escape",
+        ),
+    ]);
 }

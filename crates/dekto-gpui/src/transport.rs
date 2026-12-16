@@ -447,13 +447,14 @@ pub struct Handle {
     pub(crate) linking: crate::linking::SharedAdmission,
     pub(crate) appearance: crate::appearance::Requests,
     pub(crate) quits: crate::quit_lane::AppEnd,
+    pub(crate) notices: crate::dev_notice::Posts,
     /// Set once the window closed or the app is quitting, before the channel closes.
     pub(crate) window_gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Handle {
-    /// A handle whose appearance requests and quit answers go nowhere until a session's
-    /// lanes replace `appearance` and `quits`.
+    /// A handle whose appearance requests, quit answers and notices go nowhere until a
+    /// session's lanes replace `appearance`, `quits` and `notices`.
     pub(crate) fn new(
         commands: async_channel::Sender<Command>,
         quit: async_channel::Sender<()>,
@@ -465,6 +466,7 @@ impl Handle {
             linking,
             appearance: crate::appearance::lane().0,
             quits: crate::quit_lane::lane().0,
+            notices: crate::dev_notice::lane().0,
             window_gone: std::sync::Arc::default(),
         }
     }
@@ -777,6 +779,17 @@ impl Handle {
     /// this one, a request does nothing.
     pub fn set_color_scheme(&self, scheme: Option<dekto_core::ColorScheme>) {
         self.appearance.post(scheme);
+    }
+
+    /// Shows `notice` in a strip over the session's main window while its app runs on, in
+    /// place of the one before, or takes it away with `None`. The strip takes no focus, no
+    /// key and no click outside its own box, and moves nothing in the app. Never waits and
+    /// never fails: notices the main thread has not taken yet coalesce to the newest,
+    /// unordered with commits. One that comes before the session is shown is shown with it.
+    /// A session that failed or stopped shows none, and once another has replaced this one,
+    /// this does nothing. A hidden window shows it once the window is shown again.
+    pub fn show_dev_notice(&self, notice: Option<crate::DevNotice>) {
+        self.notices.post(notice);
     }
 }
 

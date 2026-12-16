@@ -16,7 +16,7 @@ use crate::{
 };
 use input::{Request, Requests};
 use loads::Loads;
-use message::{Message, REFRESH_LINES, Versions};
+use message::{Message, NOTICE_LINES, REFRESH_LINES, Versions};
 use output::Lines;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -166,6 +166,7 @@ impl Process {
             line_protocol: LINE_PROTOCOL,
             versions: Versions::of(modules),
             refresh: REFRESH_LINES,
+            notice: NOTICE_LINES,
         });
         // The session numbers, the bundles and the error screen are the CLI's, so `Reload`
         // asks it. On the main thread, which here only queues a line.
@@ -225,6 +226,7 @@ fn receive(input: impl BufRead, loads: &Loads, loader: &Loader, lines: &Lines) {
         match request {
             Ok(Request::Load(load)) => loads.put(load),
             Ok(Request::Refresh(refresh)) => loads.refresh(loader.ask_refresh(refresh)),
+            Ok(Request::Notice { session, notice }) => loader.show_notice(session, notice),
             Ok(Request::Quit) => return,
             Err(problem) => lines.offer(Message::diagnostic(format!(
                 "an input line was ignored: {problem}"

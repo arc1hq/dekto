@@ -190,6 +190,7 @@ pub(crate) struct Ends {
     quit: async_channel::Receiver<()>,
     appearance: crate::appearance::Receiver,
     quits: crate::quit_lane::NativeEnd,
+    notices: crate::dev_notice::Receiver,
 }
 
 impl Transport {
@@ -206,11 +207,13 @@ impl Transport {
         let (quit, quit_receiver) = async_channel::bounded(1);
         let (appearance, appearance_receiver) = crate::appearance::lane();
         let (quits, quit_answers) = crate::quit_lane::lane();
+        let (notices, notice_receiver) = crate::dev_notice::lane();
         let linking = crate::linking::Admission::shared(root, policy.clone());
         let limiter = crate::linking::Admission::shared_limiter(&linking);
         let mut handle = Handle::new(commands, quit, linking);
         handle.appearance = appearance;
         handle.quits = quits;
+        handle.notices = notices;
         Ok(Self {
             root,
             tree,
@@ -221,6 +224,7 @@ impl Transport {
                 quit: quit_receiver,
                 appearance: appearance_receiver,
                 quits: quit_answers,
+                notices: notice_receiver,
             },
         })
     }
@@ -404,6 +408,7 @@ pub(crate) struct Live {
     _commands: gpui::Task<()>,
     _quit: gpui::Task<()>,
     _appearance: gpui::Task<()>,
+    _notices: gpui::Task<()>,
 }
 
 impl Process {
@@ -506,11 +511,14 @@ impl Process {
         let window = self.window;
         let requests = ends.appearance;
         let appearance = cx.spawn(async move |cx| requests.run(window, cx).await);
+        let notices = ends.notices;
+        let notices = cx.spawn(async move |cx| notices.run(window, cx).await);
         let previous = self.live.replace(Some(Live {
             alerts,
             _commands: commands,
             _quit: quit,
             _appearance: appearance,
+            _notices: notices,
         }));
         debug_assert!(previous.is_none(), "a replaced session is stopped first");
         let mut handle = ends.handle;
@@ -596,6 +604,7 @@ impl Process {
                 environment: Rc::from(callback.unwrap_or_else(|| Box::new(|_| {}))),
                 environment_error: Rc::from(diagnostic.unwrap_or_else(|| Box::new(|_| {}))),
                 first,
+                notice: ends.notices.newest.clone(),
             }),
         };
         self.attach(root, ends, link, start, cx);
@@ -797,6 +806,8 @@ struct Held {
     environment_error: Rc<dyn Fn(EnvironmentError)>,
     /// What the session was told the window's environment is.
     first: environment::FirstSample,
+    /// What `dekto dev` shows over the session by the time it is shown.
+    notice: crate::dev_notice::Newest,
 }
 
 impl Held {
@@ -882,6 +893,7 @@ impl Held {
             environment,
             environment_error,
             first,
+            notice,
         } = self;
         let locale = (launch.platform.locale)();
         cx.update_window(commands.window.into(), |root_view, window, cx| {
@@ -902,6 +914,7 @@ impl Held {
                 surface.install_sampled(window, cx, environment, environment_error, first);
                 // Nothing followed the window since `first`.
                 surface.resample(window, locale, cx);
+                surface.show_dev_notice(notice.get(), cx);
                 batch.map_or(Ok(None), |batch| surface.apply_observed(batch, cx))
             });
             // The frame that replaces the held one must not be drawn before the batch, and

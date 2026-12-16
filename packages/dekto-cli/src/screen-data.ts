@@ -56,7 +56,7 @@ function problemOf(error: MappedError): ScreenProblem {
   const message = cut(whole, SCREEN_LIMITS.message);
   const cutByRunner = error.truncated ? "… (cut by the runner)" : null;
   return {
-    title: line(error.title),
+    title: shortLine(error.title),
     message,
     excerpt: excerpt === null ? null : excerptData(excerpt),
     stack: repeatsExcerpt(frames, excerpt) ? null : stackData(frames),
@@ -69,12 +69,12 @@ function excerptData(excerpt: Excerpt): ScreenExcerpt {
   const { location, firstLine, caret } = excerpt;
   const lines = excerpt.lines.slice(0, SCREEN_LIMITS.sourceLines);
   return {
-    place: line(describeLocation(location)),
+    place: shortLine(describeLocation(location)),
     lines: lines.map((source, index) => ({
       number: `${firstLine + index}`,
       ...(firstLine + index === location.line
         ? markedLine(source, caret)
-        : { text: line(source), mark: null }),
+        : { text: shortLine(source), mark: null }),
     })),
   };
 }
@@ -111,13 +111,13 @@ function stackData(frames: readonly MappedFrame[]): ScreenStack | null {
     ...(hidden > 0 ? [describeHidden(hidden)] : []),
   ];
   return {
-    frames: listed.map((frame) => line(describeFrame(frame))).join("\n"),
+    frames: listed.map((frame) => shortLine(describeFrame(frame))).join("\n"),
     more: notes.length === 0 ? null : notes.join("\n"),
   };
 }
 
-/** `text` as one short line. */
-function line(text: string): string {
+/** `text` as one line that can be drawn, of at most `SCREEN_LIMITS.line` and the "…" of a cut. */
+export function shortLine(text: string): string {
   return cut(singleLine(text), SCREEN_LIMITS.line);
 }
 

@@ -556,6 +556,30 @@ fn a_loader_of_a_run_without_dev_refuses_a_refresh_unread() {
     );
 }
 
+#[test]
+fn only_a_run_that_takes_refreshes_shows_the_notice_of_a_build() -> TestResult {
+    for (target, shown) in [
+        (RefreshTarget::on as fn(_) -> _, Some("Build failed")),
+        (RefreshTarget::off, None),
+    ] {
+        let launcher = Launcher::new();
+        launcher.commit(4);
+        let watch = Watch::new();
+        let launch = launcher.launch_to(watch.recorder.clone())?;
+        let refreshes = target(launch.observer.clone());
+        let mut single = Single::launched_refreshing(launch, refreshes.clone())?;
+        watch.wait(&mut single.native, "loaded");
+        for session in 1..=2 {
+            let session = SessionNumber::new(NonZeroU64::new(session).unwrap());
+            refreshes.show_notice(session, dekto_gpui::DevNotice::new("Build failed"));
+        }
+        single.native.settle();
+        assert_eq!(single.native.dev_notice().as_deref(), shown);
+        assert_eq!(single.close(), Outcome::Success);
+    }
+    Ok(())
+}
+
 /// No launch with update settings takes refreshes, so this one is made to: were it ever
 /// to, the judge's replacement would end them as a reload does.
 #[test]

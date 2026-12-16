@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { ErrorScreen } from "./error-screen.js";
+import { buildFailure } from "./mapped-error.js";
 import { missing, RUNNER } from "./real-runner.test-helper.js";
 import { RefreshApp } from "./refresh-app.test-helper.js";
 import type { RefreshScript } from "./refresh-link.js";
@@ -33,7 +34,8 @@ type Event =
   | `failure: ${string}`
   | "error screen asked for"
   | "error screen up"
-  | `send ${"load" | "refresh"} ${string}`;
+  | `send ${"load" | "refresh"} ${string}`
+  | `notice ${number}: ${string}`;
 
 class DevRun {
   readonly events: Event[] = [];
@@ -98,6 +100,15 @@ class DevRun {
     });
   }
 
+  /** A build that fails. */
+  fail(message: string): void {
+    this.#build += 1;
+    const build = this.#build;
+    this.feed({ type: "build_started", build });
+    const errors = [buildFailure(message)];
+    this.feed({ type: "build_failed", build, errors });
+  }
+
   feed(input: SessionInput): void {
     const { state, outputs } = advance(this.#state, input);
     this.#state = state;
@@ -137,7 +148,9 @@ class DevRun {
     switch (output.type) {
       case "send": {
         const { command } = output;
-        if (command.type !== "quit") {
+        if (command.type === "notice")
+          this.events.push(`notice ${command.session}: ${command.text ?? ""}`);
+        else if (command.type !== "quit") {
           const { bundle } = command;
           const name = bundle.slice(this.#directory.length + 1, -3);
           // How often the settle script is asked depends on what else the engine has to do.
@@ -295,6 +308,24 @@ describe.skipIf(missing)("in the real runner", () => {
       ]);
     },
   );
+
+  test("a build that fails is said over the app that runs on until the fix", async () => {
+    const { run, patches } = await start([app("two")]);
+    const [fixed] = patches;
+    if (fixed === undefined) throw new Error("no patch");
+    run.fail("Expected expression");
+    run.save(fixed);
+    // Whatever the runner did not take would be a line of its own between these.
+    expect(await run.until(REFRESHED)).toEqual([
+      "print: The build failed. The app keeps running; waiting for a fix.",
+      "notice 1: Build failed: Expected expression",
+      BUILT,
+      "send refresh patch.3",
+      "notice 1: ",
+      "console: two, mount 1",
+      REFRESHED,
+    ]);
+  });
 
   test("a tree that the window refuses ends at the error screen, also after a success", async () => {
     const { run, patches } = await start([

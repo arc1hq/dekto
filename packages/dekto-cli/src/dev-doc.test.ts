@@ -78,6 +78,11 @@ const LIMITS = [
     limit(`${CLI}/session.ts`, name, new RegExp(`const ${name} = ([^;]+);`)),
   ),
   seconds("crates/dekto-gpui/src/session.rs", "HOLD"),
+  limit(
+    "crates/dekto-gpui/src/dev_notice.rs",
+    "MAX_NOTICE_CHARACTERS",
+    /const MAX_NOTICE_CHARACTERS: usize = ([^;]+);/,
+  ),
   constant("lib.rs", "MAX_BUNDLE_BYTES"),
   limit(
     "crates/dekto-js/src/lib.rs",
@@ -128,6 +133,8 @@ const MEMBERS: Readonly<Record<string, unknown>> = {
   session: 1,
   // The number of one, and in `hello` that the runner takes them.
   refresh: 1,
+  // In `hello`, that the runner takes them.
+  notice: 1,
   bundle: "/app/app.1.js",
   assets: "/app/assets",
   message: "no",
@@ -174,8 +181,13 @@ const toRunner = protocolRows.slice(1, heading);
 const toCommand = protocolRows.slice(heading + 1);
 
 test("the lines to the runner are what the CLI writes", () => {
-  expect(toRunner.map(({ type }) => type)).toEqual(["load", "refresh", "quit"]);
-  const [load, refresh, quit] = toRunner;
+  expect(toRunner.map(({ type }) => type)).toEqual([
+    "load",
+    "refresh",
+    "notice",
+    "quit",
+  ]);
+  const [load, refresh, notice, quit] = toRunner;
   const command = {
     type: "load",
     session: 1,
@@ -192,6 +204,9 @@ test("the lines to the runner are what the CLI writes", () => {
       bundle: "/app/app.1.js",
     }),
   ).toBe(`${line("refresh", refresh?.members ?? [])}\n`);
+  expect(formatCommand({ type: "notice", session: 1, text: "hi" })).toBe(
+    `${line("notice", notice?.members ?? [])}\n`,
+  );
   expect(formatCommand({ type: "quit" })).toBe(
     `${line("quit", quit?.members ?? [])}\n`,
   );

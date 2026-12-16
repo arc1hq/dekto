@@ -8,6 +8,9 @@ pub(crate) const MAX_TEXT_BYTES: usize = 65_536;
 /// What `hello` says as `refresh`: the runner takes `refresh` lines.
 pub(crate) const REFRESH_LINES: u32 = 1;
 
+/// What `hello` says as `notice`: the runner takes `notice` lines.
+pub(crate) const NOTICE_LINES: u32 = 1;
+
 // `refreshed` has no `truncated`, so its result must not need a cut here.
 const _: () = assert!(dekto_js::MAX_REFRESH_RESULT_BYTES <= MAX_TEXT_BYTES);
 
@@ -23,6 +26,7 @@ pub(crate) enum Message {
         #[serde(flatten)]
         versions: Versions,
         refresh: u32,
+        notice: u32,
     },
     Window,
     Started {

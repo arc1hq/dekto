@@ -106,6 +106,8 @@ impl Surface {
     /// natively from then on, and gives the status items the stopped menu (TRAY-1). Its
     /// session's earlier commits and alerts were applied first.
     pub(crate) fn show_stopped(&mut self, cx: &mut Context<Self>) {
+        // The stop is what the window says from here on.
+        self.dev_notice = None;
         let (shown, beside) = self.core.update(cx, |core, _| {
             let beside: Vec<_> = core
                 .windows

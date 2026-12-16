@@ -408,6 +408,11 @@ impl super::Renderer {
     pub(crate) fn selection_colors(&self) -> &crate::selection_colors::SelectionColors {
         &self.selection_look.colors
     }
+
+    /// The system colours this renderer resolves by, for what the surface draws beside it.
+    pub(crate) fn system_colors(&self) -> &crate::system_colors::SystemColors {
+        &self.system_colors
+    }
 }
 
 /// The frame a surface whose session stopped drew last, as the window's root view.

@@ -241,6 +241,23 @@ impl Sessions {
         })
     }
 
+    /// Draws a frame, then returns what the strip over the running session's app says
+    /// ([`crate::Handle::show_dev_notice`]); `None` when it drew none, or the window shows
+    /// no session's own surface.
+    pub fn dev_notice(&mut self) -> Option<String> {
+        // The update's end draws the frame it made necessary.
+        let notice = self
+            .process
+            .window
+            .update(&mut self.context.cx, |surface, _, cx| {
+                cx.notify();
+                surface.dev_notice.clone()
+            })
+            .ok()??;
+        self.context.debug_bounds(crate::dev_notice::STRIP)?;
+        Some(notice.text().to_owned())
+    }
+
     /// Title and detail (empty when absent) of the oldest unanswered prompt, whichever
     /// session presented it: the test platform has no sheet a replacement could end.
     #[must_use]

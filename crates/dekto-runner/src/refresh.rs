@@ -130,7 +130,8 @@ impl Drop for Asked {
     }
 }
 
-/// Where a process's refreshes go: the session that has the window. Clones share it.
+/// Where a process's refreshes and the notices over its app go: the session that has the
+/// window. Clones share it.
 #[derive(Clone)]
 pub(crate) struct RefreshTarget {
     observer: Arc<dyn Observer>,
@@ -195,6 +196,14 @@ impl RefreshTarget {
         }
     }
 
+    /// Shows `notice` over session `number`'s app, or nothing any more, if it has the
+    /// window; a notice for another one came too late to matter.
+    pub(crate) fn show_notice(&self, number: SessionNumber, notice: Option<dekto_gpui::DevNotice>) {
+        if let Ok(session) = self.session(number) {
+            session.window.show_dev_notice(notice);
+        }
+    }
+
     fn session(&self, number: SessionNumber) -> Result<SessionRefreshes, RefreshRefusal> {
         let current = self.current.as_ref().ok_or(RefreshRefusal::Disabled)?;
         lock(current)
@@ -216,6 +225,8 @@ pub(crate) struct SessionRefreshes {
     pub(crate) failed: Arc<AtomicBool>,
     /// Set once the session is replaced or the app ends.
     pub(crate) stopping: Arc<AtomicBool>,
+    /// Its window, for what `dekto dev` shows over the app.
+    pub(crate) window: dekto_gpui::Handle,
 }
 
 impl SessionRefreshes {

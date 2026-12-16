@@ -28,8 +28,9 @@ fn every_line_is_the_frozen_one() {
                     modules: ModuleVersions::default(),
                 },
                 refresh: 1,
+                notice: 1,
             },
-            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3,"modules":{},"refresh":1}"#
+            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":3,"modules":{},"refresh":1,"notice":1}"#
                 .to_owned(),
         ),
         (
@@ -43,8 +44,9 @@ fn every_line_is_the_frozen_one() {
                     modules: ModuleVersions::listing(&[("zeta", 2), ("alpha", 1)]),
                 },
                 refresh: 1,
+                notice: 1,
             },
-            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":5,"modules":{"zeta":2,"alpha":1},"refresh":1}"#
+            r#"{"type":"hello","line_protocol":1,"runner":"0.0.0","protocol":53,"host_interface":5,"modules":{"zeta":2,"alpha":1},"refresh":1,"notice":1}"#
                 .to_owned(),
         ),
         (Message::Window, r#"{"type":"window"}"#.into()),

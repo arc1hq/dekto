@@ -14,6 +14,7 @@ use std::{
     thread::JoinHandle,
 };
 
+mod notice;
 mod refresh;
 mod reload;
 
@@ -46,16 +47,28 @@ impl Dev {
         Self::naming(most, ModuleVersions::default())
     }
 
+    /// A process that opens `window`.
+    fn with_window(window: dekto_gpui::Options) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::opening(usize::MAX, ModuleVersions::default(), window)
+    }
+
     /// A process whose `hello` names `modules`, and whose CLI closes its output after
     /// `most` lines.
     fn naming(most: usize, modules: ModuleVersions) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::opening(most, modules, dekto_gpui::Options::default())
+    }
+
+    fn opening(
+        most: usize,
+        modules: ModuleVersions,
+        window: dekto_gpui::Options,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let (nudge, nudged) = mpsc::sync_channel(1);
         let wake = move || {
             let _ = nudge.try_send(());
         };
         let (stdin, input) = std::io::pipe()?;
         let (output, stdout) = std::io::pipe()?;
-        let window = dekto_gpui::Options::default();
         let Process { lines, host } =
             Process::start(BufReader::new(stdin), stdout, window, modules, wake.clone())?;
         let mut settings = host.settings();
@@ -159,6 +172,7 @@ fn hello_is_the_first_line_and_window_the_next() -> TestResult {
         "host_interface": dekto_js::HOST_INTERFACE_VERSION,
         "modules": {},
         "refresh": 1,
+        "notice": 1,
     });
     let output = dev.output();
     let first: serde_json::Value = serde_json::from_str(&output[0])?;

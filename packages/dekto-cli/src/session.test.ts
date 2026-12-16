@@ -199,7 +199,7 @@ describe("builds", () => {
     expect(
       machine.feed(buildStarted(4), buildStarted(5), buildFailed(4)),
     ).toEqual([]);
-    expect(machine.state.failing).toBe(false);
+    expect(machine.state.failing).toBeNull();
   });
 
   test("warnings are printed with the build", () => {

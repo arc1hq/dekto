@@ -114,6 +114,17 @@ impl Loader {
         self.refreshes.serve(asked);
     }
 
+    /// Shows `notice` over the app of `session`, or nothing any more with `None`, without
+    /// waiting for the main thread. Does nothing in a run other than `--dev`, or when
+    /// `session` does not have the window.
+    pub(crate) fn show_notice(
+        &self,
+        session: SessionNumber,
+        notice: Option<dekto_gpui::DevNotice>,
+    ) {
+        self.refreshes.show_notice(session, notice);
+    }
+
     /// Closes the window and ends the app, whatever session runs or is requested.
     /// Never waits.
     pub fn quit(&self) {
