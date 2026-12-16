@@ -2,9 +2,13 @@
 //! layer. GPUI draws a scene's shadows before its quads of the same order
 //! (`PrimitiveKind` lists `Shadow` first), so a shadow inside a run's layer would draw
 //! under every quad of that run, the cards before it included; as its own op it ends
-//! the run and takes an order above everything it overlaps, as a `div`'s does.
+//! the run and takes an order above everything it overlaps, as a `div`'s does. A slider's
+//! thumb, which is no node, has an op of its own for the same reason.
 use super::{ClipId, Clips, PaintOp, Scratch, decoration::radii};
-use crate::retained::nodes::{Nodes, Slot};
+use crate::retained::{
+    nodes::{Nodes, Slot},
+    slider,
+};
 use gpui::{Bounds, ContentMask, Pixels, Window};
 
 /// Queues `slot`'s shadow under the box painted at `bounds`, with the ancestors'
@@ -47,5 +51,25 @@ pub(super) fn paint_shadow(
     let mask = clips.bounds(clip).map(|bounds| ContentMask { bounds });
     window.with_content_mask(mask, |window| {
         window.paint_drop_shadows(bounds, radii, &[shadow]);
+    });
+}
+
+/// Paints the shadow of a slider's thumb at `bounds`, its colour times `opacity`, inside
+/// the recorded clip.
+#[inline(never)]
+pub(super) fn paint_thumb_shadow(
+    clips: &Clips,
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+    clip: Option<ClipId>,
+    window: &mut Window,
+) {
+    let mask = clips.bounds(clip).map(|bounds| ContentMask { bounds });
+    window.with_content_mask(mask, |window| {
+        window.paint_drop_shadows(
+            bounds,
+            slider::capsule(bounds),
+            &[slider::thumb_shadow(opacity)],
+        );
     });
 }

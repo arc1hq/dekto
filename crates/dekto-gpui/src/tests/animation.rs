@@ -1514,14 +1514,14 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
             app.add_active_window_view(|window, cx| surface(Rc::new(|_| {}), window, cx));
         cx.update(|_, cx| cx.set_reduce_motion(reduced));
         let thumb = |left| Style {
-            width: Some(points(20.0)),
+            width: Some(points(32.0)),
             height: Some(points(20.0)),
             transition_duration: Some(timing),
             transition_easing: Some(TransitionEasing::EaseOut),
             ..moving([0.0, 0.0, 0.0, left])
         };
         let track = |value| Style {
-            width: Some(points(40.0)),
+            width: Some(points(54.0)),
             height: Some(points(24.0)),
             padding: Some([padding; 4].into()),
             ..fading(
@@ -1546,7 +1546,7 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
         )?;
         let mut displayed = 2.0;
         for value in [true, false, true] {
-            let target = if value { 18.0 } else { 2.0 };
+            let target = if value { 20.0 } else { 2.0 };
             let before = origin(cx, &view, 65537).0;
             commit(
                 cx,
@@ -1571,7 +1571,7 @@ fn switch_declared_motion_reverses_twice_from_the_displayed_thumb() -> TestResul
         }
         advance(cx, 150);
         next(cx);
-        assert!((origin(cx, &view, 65537).0 - 18.0).abs() < 0.01);
+        assert!((origin(cx, &view, 65537).0 - 20.0).abs() < 0.01);
         assert_rgba(
             background(cx, &view, 65536),
             [37.0 / 255.0, 99.0 / 255.0, 235.0 / 255.0, 1.0],

@@ -194,7 +194,7 @@ fn button() -> Vec<Op> {
     ]
 }
 
-/// A subscribed 0..=100 slider in steps of 10 on a 100-point track at x 0..100.
+/// A subscribed 0..=100 slider in steps of 10, 100 points wide from x 0.
 fn slider() -> Vec<Op> {
     let mut props = SliderProps {
         max: 100.0,

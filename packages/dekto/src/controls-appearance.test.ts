@@ -131,7 +131,7 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     return {
       ring: ring(row),
       fill: style(box)?.background,
-      border: style(box)?.border_color,
+      edge: style(box)?.border_width,
       mark:
         mark === undefined
           ? undefined
@@ -144,6 +144,8 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
       ring: ring(row),
       track: style(track)?.background,
       thumb: style(child(track))?.background,
+      edge: style(child(track))?.border_width,
+      shadow: style(child(track))?.shadow?.color,
     };
   };
   const radio = (row: number) => {
@@ -152,7 +154,7 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
     return {
       ring: ring(row),
       face: style(circle)?.background,
-      edge: style(circle)?.border_color,
+      edge: style(circle)?.border_width,
       dot: style(dot)?.background,
       dotOpacity: style(dot)?.opacity,
     };
@@ -170,49 +172,50 @@ function look(sent: (Batch | undefined)[], scheme: Scheme, key = true) {
 
 const ACCENT = [0, 122, 255, 255];
 const WHITE = [255, 255, 255, 255];
-const CLEAR = [0, 0, 0, 0];
-const BORDER = [140, 144, 150, 255];
+// The Switch thumb's soft shadow, the same in every state and appearance.
+const SHADOW = [0, 0, 0, 38];
 
-// The shipped Light controls; the off switch track is NSSwitch's black at 25/255
-// (look-5), the mirror of Dark's white at 25/255.
-const LIGHT_LOOK = {
-  checkboxes: [
-    { ring: ACCENT, fill: WHITE, border: BORDER, mark: undefined },
-    { ring: ACCENT, fill: ACCENT, border: ACCENT, mark: WHITE },
-    { ring: ACCENT, fill: ACCENT, border: ACCENT, mark: WHITE },
-  ],
-  switches: [
-    { ring: ACCENT, track: [0, 0, 0, 25], thumb: WHITE },
-    { ring: ACCENT, track: ACCENT, thumb: WHITE },
-  ],
-  progress: { track: [217, 220, 225, 255], fill: ACCENT },
-  radios: [
-    { ring: ACCENT, face: WHITE, edge: ACCENT, dot: ACCENT, dotOpacity: 1 },
-    { ring: ACCENT, face: WHITE, edge: BORDER, dot: ACCENT, dotOpacity: 0 },
-  ],
-};
+// No face or thumb has a line around it (hue-11's offscreen probe).
+const NO_LINE = { edge: undefined };
+const boxed = (fill: unknown, mark?: unknown, ring?: unknown) => ({
+  ring,
+  fill,
+  mark,
+  ...NO_LINE,
+});
+const toggled = (track: unknown, ring?: unknown, thumb: unknown = WHITE) => ({
+  ring,
+  track,
+  thumb,
+  shadow: SHADOW,
+  ...NO_LINE,
+});
+const disc = (
+  face: unknown,
+  dot: unknown,
+  dotOpacity: number,
+  ring?: unknown,
+) => ({ ring, face, dot, dotOpacity, ...NO_LINE });
 
-// AppKit under darkAqua, drawn offscreen (DARK-3): an off NSButton checkbox or radio is
-// one flat face of white at 25/255 with no stroke, and so is an off NSSwitch track; the
-// NSSwitch thumb is white in every state (hue-10's probe); the NSProgressIndicator track is
-// white at 20/255. Filled states keep the accent and white marks of Light.
-const OFF_FACE = [255, 255, 255, 25];
-const DARK_LOOK = {
+/**
+ * The enabled controls on `off` faces: AppKit draws an off NSButton checkbox or radio and an
+ * off NSSwitch track as one flat ink, black at 25/255 under aqua (look-5, hue-11) and white at
+ * 25/255 under darkAqua (DARK-3). A filled face is the accent with a white mark; the radio's is
+ * a filled disc with a white dot. The NSSwitch thumb is white in every state (hue-10's probe).
+ */
+const enabledLook = (off: number[], bar: number[]) => ({
   checkboxes: [
-    { ring: ACCENT, fill: OFF_FACE, border: CLEAR, mark: undefined },
-    { ring: ACCENT, fill: ACCENT, border: ACCENT, mark: WHITE },
-    { ring: ACCENT, fill: ACCENT, border: ACCENT, mark: WHITE },
+    boxed(off, undefined, ACCENT),
+    boxed(ACCENT, WHITE, ACCENT),
+    boxed(ACCENT, WHITE, ACCENT),
   ],
-  switches: [
-    { ring: ACCENT, track: OFF_FACE, thumb: WHITE },
-    { ring: ACCENT, track: ACCENT, thumb: WHITE },
-  ],
-  progress: { track: [255, 255, 255, 20], fill: ACCENT },
-  radios: [
-    { ring: ACCENT, face: OFF_FACE, edge: ACCENT, dot: ACCENT, dotOpacity: 1 },
-    { ring: ACCENT, face: OFF_FACE, edge: CLEAR, dot: ACCENT, dotOpacity: 0 },
-  ],
-};
+  switches: [toggled(off, ACCENT), toggled(ACCENT, ACCENT)],
+  progress: { track: bar, fill: ACCENT },
+  radios: [disc(ACCENT, WHITE, 1, ACCENT), disc(off, WHITE, 0, ACCENT)],
+});
+const LIGHT_LOOK = enabledLook([0, 0, 0, 25], [217, 220, 225, 255]);
+// The NSProgressIndicator track is white at 20/255.
+const DARK_LOOK = enabledLook([255, 255, 255, 25], [255, 255, 255, 20]);
 
 test.each([
   ["light", LIGHT_LOOK],
@@ -265,8 +268,8 @@ test("every default fill and focus ring of a control is the accent by its name",
   // Three checkboxes, two switches and two radios; Button's ring is its own pale blue.
   expect(rings.filter((ring) => ring === "accent")).toHaveLength(7);
   const fills = nodes.map((node) => node.props.style?.background);
-  // Two filled boxes, the on track, the bar, and each radio's dot, seen or not.
-  expect(fills.filter((fill) => fill === "accent")).toHaveLength(6);
+  // Two filled boxes, the on track, the bar and the selected radio's disc.
+  expect(fills.filter((fill) => fill === "accent")).toHaveLength(5);
 });
 
 // look-5's headless probe of an enabled off NSSwitch: one flat track of black (aqua) or
@@ -315,26 +318,23 @@ test.each(["light", "dark"] as const)(
       progress: { color: "#ff0000", trackColor: "#00ff00" },
       radio: { color: "#0000ff" },
     });
-    // `color` fills and rings a checked or mixed box; an off box keeps the default face.
-    expect(colours.checkboxes.slice(1)).toEqual([
-      { ring: RED, fill: RED, border: RED, mark: WHITE },
-      { ring: RED, fill: RED, border: RED, mark: WHITE },
+    const defaults = lookOf(scheme, {});
+    // `color` fills a checked or mixed box and a selected radio's disc, whose marks stay
+    // white; an off face keeps its default, and every row's focus ring takes the colour.
+    const [offBox] = defaults.checkboxes;
+    expect(colours.checkboxes).toEqual([
+      { ...offBox, ring: RED },
+      boxed(RED, WHITE, RED),
+      boxed(RED, WHITE, RED),
     ]);
-    expect(colours.checkboxes[0]?.ring).toEqual(RED);
     expect(colours.switches).toEqual([
-      { ring: BLUE, track: GREEN, thumb: INK },
-      { ring: BLUE, track: BLUE, thumb: INK },
+      toggled(GREEN, BLUE, INK),
+      toggled(BLUE, BLUE, INK),
     ]);
     expect(colours.progress).toEqual({ track: GREEN, fill: RED });
-    expect(
-      colours.radios.map(({ ring, edge, dot }) => ({ ring, edge, dot })),
-    ).toEqual([
-      { ring: BLUE, edge: BLUE, dot: BLUE },
-      {
-        ring: BLUE,
-        edge: scheme === "dark" ? CLEAR : BORDER,
-        dot: BLUE,
-      },
+    expect(colours.radios).toEqual([
+      disc(BLUE, WHITE, 1, BLUE),
+      { ...defaults.radios[1], ring: BLUE },
     ]);
     // A style background replaces the default track; an explicit trackColor wins over it.
     const styled = { style: { backgroundColor: "#123456" } };
@@ -477,6 +477,52 @@ test("a toggle's face never shrinks beside a long label", () => {
   }
 });
 
+// hue-11's offscreen probe of NSButton's checkbox and radio and of NSSwitch (macOS 27.2):
+// both faces are 16 pt, the box with corners of 5.5 and the radio a disc with a dot 5 pt
+// across; the track is 54 x 24, and its thumb a capsule of 32 x 20, 2 pt inside it at both
+// ends of its travel.
+test("the toggles have AppKit's sizes, with no line around any face", () => {
+  const runtime = realm("light");
+  runtime.panel();
+  expect(runtime.errors).toEqual([]);
+  const styles = currentStyles(runtime.batches);
+  const tree = childrenOf(runtime.batches);
+  const child = (id: number | undefined) => tree.get(id ?? -1)?.[0];
+  const size = (id: number | undefined) => {
+    const style = styles.get(id ?? -1);
+    expect(style).not.toHaveProperty("border_width");
+    expect(style).not.toHaveProperty("border_color");
+    return [style?.width, style?.height, style?.border_radius];
+  };
+  const points = (width: number, height: number, radius: number) => [
+    { points: width },
+    { points: height },
+    radius,
+  ];
+  const rows = tree.get(child(0) ?? -1) ?? [];
+  for (const row of rows.slice(0, 3))
+    expect(size(child(row))).toEqual(points(16, 16, 5.5));
+  const radios = tree.get(rows[6] ?? -1) ?? [];
+  expect(radios).toHaveLength(2);
+  for (const row of radios) {
+    expect(size(child(row))).toEqual(points(16, 16, 8));
+    expect(size(child(child(row)))).toEqual(points(5, 5, 2.5));
+  }
+  const lefts = rows.slice(3, 5).map((row) => {
+    const track = child(row);
+    const thumb = child(track);
+    expect(size(track)).toEqual(points(54, 24, 12));
+    expect(size(thumb)).toEqual(points(32, 20, 10));
+    expect(styles.get(track ?? -1)?.padding).toEqual([2, 2, 2, 2]);
+    return styles.get(thumb ?? -1)?.margin;
+  });
+  // 54 - 32 - 2 x 2: an on thumb ends 2 pt before the track's right end.
+  expect(lefts).toEqual([
+    [0, 0, 0, 0],
+    [0, 0, 0, 18],
+  ]);
+});
+
 test("a toggle with no label has no label View", () => {
   for (const empty of [null, false, true, undefined]) {
     const runtime = realm("light");
@@ -502,20 +548,10 @@ const disabledLook = (
   mark: number[],
   track: number[],
 ) => ({
-  checkboxes: [
-    { ring: undefined, fill: off, border: CLEAR, mark: undefined },
-    { ring: undefined, fill, border: CLEAR, mark },
-    { ring: undefined, fill, border: CLEAR, mark },
-  ],
-  switches: [
-    { ring: undefined, track: off, thumb: WHITE },
-    { ring: undefined, track, thumb: WHITE },
-  ],
+  checkboxes: [boxed(off), boxed(fill, mark), boxed(fill, mark)],
+  switches: [toggled(off), toggled(track)],
   progress: { track: expect.anything(), fill: ACCENT },
-  radios: [
-    { ring: undefined, face: fill, edge: CLEAR, dot: mark, dotOpacity: 1 },
-    { ring: undefined, face: off, edge: CLEAR, dot: mark, dotOpacity: 0 },
-  ],
+  radios: [disc(fill, mark, 1), disc(off, mark, 0)],
 });
 
 test.each([
@@ -627,10 +663,10 @@ test.each([
       expect(onSwitch).toEqual({ ...active.switches[1], track: fill });
       const [chosen, other] = drawn.radios;
       expect(other).toEqual(active.radios[1]);
-      expect(chosen).toMatchObject({ face: fill, edge: CLEAR, dotOpacity: 1 });
+      expect(chosen).toMatchObject({ face: fill, dotOpacity: 1, ...NO_LINE });
       const inks = [chosen?.dot];
       for (const box of filled) {
-        expect(box).toMatchObject({ fill, border: CLEAR });
+        expect(box).toMatchObject({ fill, ...NO_LINE });
         inks.push(box.mark);
       }
       for (const ink of inks) {
@@ -892,103 +928,22 @@ test.each([
   },
 );
 
-// NSSwitch separates its thumb from the off track with a soft shadow (look-4's headless
-// probe: black at 9/255 more than the track beside the thumb, enabled and disabled).
-// Dekto has no shadow, so an off Light thumb takes a 1 pt border over its white face.
-// Disabled, it is black at 26/255, 229, what AppKit's ring reads at the sides beside a
-// disabled track (desk-3). Enabled, on look-5's 230 track, 229 was one level below the
-// track and invisible (desk-6), while AppKit's shadow reads 216 to 218 at the sides
-// (13 to 23 below the track), so the enabled edge is black at 39/255, 216, 14 below the
-// track (look-6). On the blue AppKit draws no grey ring (desk-5: the blue darkens
-// towards the thumb), so an on thumb's border is clear (look-5). Dark and the on state
-// keep the width with a clear colour, so a toggle or a disable never patches a layout key.
-test("a Light switch thumb draws a 1 pt edge for AppKit's thumb shadow", () => {
-  const thumbs = (scheme: "light" | "dark", props: Record<string, unknown>) => {
-    const runtime = realm(scheme);
-    runtime.panel({ switch: props });
-    expect(runtime.errors).toEqual([]);
-    const styles = currentStyles(drawnIn(runtime.batches, scheme));
-    const tree = childrenOf(runtime.batches);
-    const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
-    return rows.slice(3, 5).map((row) => {
-      const track = tree.get(row)?.[0] ?? -1;
-      const style = styles.get(tree.get(track)?.[0] ?? -1);
-      return { width: style?.border_width, edge: style?.border_color };
-    });
-  };
-  const LIGHT_EDGE = [0, 0, 0, 39];
-  const DISABLED_LIGHT_EDGE = [0, 0, 0, 26];
-  for (const props of [{}, { disabled: true }, { thumbColor: "#123456" }]) {
-    // The off thumb first, then the on one.
-    expect(thumbs("light", props)).toEqual([
-      {
-        width: 1,
-        edge: "disabled" in props ? DISABLED_LIGHT_EDGE : LIGHT_EDGE,
-      },
-      { width: 1, edge: CLEAR },
-    ]);
-    expect(thumbs("dark", props)).toEqual([
-      { width: 1, edge: CLEAR },
-      { width: 1, edge: CLEAR },
-    ]);
-  }
-  const white = [255, 255, 255, 255] as const;
-  expect(
-    Math.round(over(DISABLED_LIGHT_EDGE as unknown as Rgba, white)[0]),
-  ).toBe(229);
-});
-
-// desk-6: on look-5's 230 track the enabled off thumb's 229 edge sat one level below the
-// track, while AppKit's shadow reads 216 to 218 at the sides, 13 to 23 below it. The
-// enabled edge lands 14 below its track; the disabled one keeps look-4's 229 on its 242
-// track byte for byte. Disabling and enabling patch only the edge's colour.
-test("an enabled off Light thumb's edge stands 14 below its track; the disabled one keeps 229", () => {
-  const offThumb = (props: Record<string, unknown>) => {
-    const runtime = realm("light");
-    runtime.panel({ switch: props });
-    expect(runtime.errors).toEqual([]);
-    const styles = currentStyles(drawnIn(runtime.batches, "light"));
-    const tree = childrenOf(runtime.batches);
-    const row = (tree.get(tree.get(0)?.[0] ?? -1) ?? [])[3] ?? -1;
-    const track = tree.get(row)?.[0] ?? -1;
-    return {
-      track: styles.get(track)?.background as unknown as Rgba,
-      edge: styles.get(tree.get(track)?.[0] ?? -1)
-        ?.border_color as unknown as Rgba,
-    };
-  };
-  const white = [255, 255, 255, 255] as const;
-  const drawn = (props: Record<string, unknown>) => {
-    const { track, edge } = offThumb(props);
-    return {
-      track: Math.round(over(track, white)[0]),
-      edge: Math.round(over(edge, white)[0]),
-    };
-  };
-  expect(drawn({})).toEqual({ track: 230, edge: 216 });
-  expect(drawn({ disabled: true })).toEqual({ track: 242, edge: 229 });
-  expect(offThumb({ disabled: true }).edge).toEqual([0, 0, 0, 26]);
-
+// NSSwitch's thumb, its shadow included, is the same in every state (hue-10's and hue-11's
+// probes), so disabling a Switch changes its track and its label and leaves the thumb alone.
+test("disabling and enabling a Switch sends nothing for its thumb", () => {
   const runtime = realm("light");
-  runtime.panel({ switch: {} });
-  runtime.panel({ switch: { disabled: true } });
-  runtime.panel({ switch: {} });
-  expect(runtime.errors).toEqual([]);
+  runtime.panel();
   const tree = childrenOf(runtime.batches);
-  const row = (tree.get(tree.get(0)?.[0] ?? -1) ?? [])[3] ?? -1;
-  const thumb = tree.get(tree.get(row)?.[0] ?? -1)?.[0] ?? -1;
-  const edges: unknown[] = [];
-  for (const batch of drawnIn(runtime.batches.slice(1), "light"))
-    for (const op of batch?.ops ?? [])
-      if (op.op === "patch" && op.id === thumb) {
-        const style = op.props.style;
-        if (style === undefined || style === "keep" || style === "reset")
-          throw new Error("the thumb's style must be set");
-        expect(style.set.border_width).toBe(1);
-        edges.push(style.set.border_color);
-      }
-  expect(edges).toEqual([
-    [0, 0, 0, 26],
-    [0, 0, 0, 39],
-  ]);
+  const rows = tree.get(tree.get(0)?.[0] ?? -1) ?? [];
+  const tracks = rows.slice(3, 5).map((row) => tree.get(row)?.[0] ?? -1);
+  const thumbs = tracks.map((track) => tree.get(track)?.[0] ?? -1);
+  runtime.panel({ switch: { disabled: true } });
+  runtime.panel();
+  expect(runtime.errors).toEqual([]);
+  expect(runtime.batches).toHaveLength(3);
+  for (const batch of runtime.batches.slice(1)) {
+    const patched = batch.ops.map((op) => (op.op === "patch" ? op.id : op.op));
+    expect(patched).toEqual(expect.arrayContaining(tracks));
+    for (const thumb of thumbs) expect(patched).not.toContain(thumb);
+  }
 });

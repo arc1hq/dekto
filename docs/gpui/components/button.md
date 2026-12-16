@@ -145,22 +145,46 @@ Checkbox and Switch (`packages/dekto/src/controls.ts`) and RadioGroup
 (`packages/dekto/src/radio-group.ts`) are Views on a pressable row, like Button. Their
 colours are pairs and the name `"accent"`, so native turns them when the appearance or the
 accent colour changes, and no batch is sent (HUE-1).
-Light is unchanged by DARK-3, except the off Switch track and the on thumb (look-5).
 
-| Default ink                                           | Light                     | Dark                                         |
-| ----------------------------------------------------- | ------------------------- | -------------------------------------------- |
-| Off Checkbox box, radio circle                        | white, #8c9096 1 pt ring  | white at 25/255, no ring (`TOGGLE_OFF_DARK`) |
-| Selected radio circle                                 | white, accent ring        | white at 25/255, accent ring                 |
-| Off Switch track                                      | black at 25/255           | white at 25/255 (`TOGGLE_OFF_DARK`)          |
-| Switch thumb                                          | white, 1 pt edge when off | white                                        |
-| Checked or mixed box, on track, radio dot, focus ring | `"accent"`                | `"accent"`                                   |
-| Check mark and dash                                   | white                     | white                                        |
+| Default ink                                           | Light                           | Dark                                |
+| ----------------------------------------------------- | ------------------------------- | ----------------------------------- |
+| Off Checkbox box, radio circle and Switch track       | black at 25/255                 | white at 25/255 (`TOGGLE_OFF_DARK`) |
+| Checked or mixed box, selected circle, on track, ring | `"accent"`                      | `"accent"`                          |
+| Check mark, dash, radio dot                           | white                           | white                               |
+| Switch thumb                                          | white, with [a shadow](#shapes) | the same                            |
 
-The Dark ring is transparent, not the face colour: the quad shader composites the border
-over the background, so the 16 pt shape stays one flat ink as AppKit draws it. An app's
-`color`, `trackColor` and `thumbColor` win in both appearances; Checkbox's `color` fills
-only a checked or mixed box, so an off box keeps its default face. In a
+No face has a line round it. An app's `color`, `trackColor` and `thumbColor` win in both
+appearances; `color` fills only a checked or mixed box or a selected circle, whose marks stay
+white, so an off face keeps its default. In a
 [window that is not key](#toggles-in-a-window-that-is-not-key) a filled face is grey.
+
+### Shapes
+
+They are AppKit's, by hue-11's offscreen probe (8x, macOS 27.2) of NSButton's checkbox and radio
+and of NSSwitch:
+
+| Shape          | Size                                              | Corners |
+| -------------- | ------------------------------------------------- | ------- |
+| Checkbox       | 16 × 16                                           | 5.5     |
+| Radio circle   | 16 × 16                                           | 8       |
+| Radio dot      | 5 × 5                                             | 2.5     |
+| Switch track   | 54 × 24, at every `controlSize` of AppKit's       | 12      |
+| Switch thumb   | 32 × 20, 2 pt inside the track; it travels 18     | 10      |
+| Thumb's shadow | 1 pt down, blur 3, black at 0.15 (`THUMB_SHADOW`) |         |
+
+- **The shadow is the thumb's only edge**, on and off, enabled and disabled and in a window that is
+  not key, as NSSwitch's is. Its numbers are starting values that no screen has confirmed.
+  AppKit's shadow differs between the two: off screen it adds black at up to 10/255 beside the thumb
+  and 14/255 under it, and reaches 2 pt below the track; on screen desk-22's captures fit a blur
+  of 3.75 to 4 at 0.17 in Light. In Dark it hardly shows, 47 to 51 on a track of 52. Until hue-11a
+  a 1 pt line stood for it.
+- **One more draw batch** for each Switch in view: a shadow is not a quad
+  ([shadow.rs](../../../crates/dekto-gpui/src/retained/paint/shadow.rs)).
+- **An app's light `trackColor`** leaves the white thumb with the shadow alone to stand off it.
+- **The radio's dot** starts 5.5 pt into its circle: a whole pixel at 2x, half a pixel at 1x, where
+  its edge is blurred.
+- Before hue-11a the track was 40 × 24 and the thumb 20 × 20, so a Switch's label stands 14 pt
+  further right now. The box and the circle kept their size.
 
 **Measurement (DARK-3).** NSButton checkbox (off, on, mixed), NSButton radio (off, on) and
 NSSwitch (off, on), enabled and disabled, drawn with `cacheDisplay` into a 4x bitmap
@@ -178,26 +202,22 @@ each in sRGB. Readings on macOS 26:
   is opaque white in every state (hue-10's probe: on and off, enabled and disabled, in a window
   that is key and in one that is not, both appearances), and desk-22 saw it white on screen, so
   Dekto's is white.
-- A selected NSButton radio is an accent disc with a white dot. Dekto keeps its own design
-  in both appearances: an accent ring and an 8 pt accent dot.
+- A selected NSButton radio is an accent disc with a white dot, and so is Dekto's (hue-11a).
 - Disabled: off faces drop to 13/255 (see [Disabled faces](#disabled-faces)).
 - In an offscreen NSWindow that was never ordered in (not key), filled states turn grey
   (white at 36/255 with marks at 222/255 in Dark). Off faces and tracks do not change
   ([below](#toggles-in-a-window-that-is-not-key)).
 
-Shapes differ on macOS 26 and are not followed: NSSwitch is 54 × 24 pt with a capsule
-thumb (Dekto 40 × 24 with a round thumb). The Light literals predate macOS 26, which draws
-an off box as black at 25/255 (230 on white) where Dekto draws white with a #8c9096 ring.
 The enabled off Switch track follows AppKit since look-5: black at 25/255, 230 on white
 (it was an opaque #c9ccd1, 201), as look-5's headless probe reads it again and desk-5 read
 227 to 229 on screen away from the thumb ([appearance](appearance.md#enabled-controls)).
-The Light off box has not been checked on screen.
+desk-22 read an off NSButton box at 230 on white on screen.
 
 ### Toggles in a window that is not key
 
 | Ink, window not key                             | Light                       | Dark                        |
 | ----------------------------------------------- | --------------------------- | --------------------------- |
-| Checked or mixed box, on track, selected circle | black at 36/255, no ring    | white at 36/255, no ring    |
+| Checked or mixed box, on track, selected circle | black at 36/255             | white at 36/255             |
 | Check mark, dash, radio dot                     | `"label"`, black at 216/255 | `"label"`, white at 216/255 |
 | The same face, disabled                         | black at 19/255             | white at 19/255             |
 | The same mark, disabled                         | `"tertiaryLabel"`, 66/255   | `"tertiaryLabel"`, 63/255   |
@@ -212,11 +232,8 @@ shown and whose subclass answers whether it is key. Every accent tried (blue, re
 purple) and an orange `bezelColor` or `contentTintColor` give the same grey. A mark's pixels total 222/255, and
 disabled 80 in Light and 77 in Dark, which is the label ink or the tertiary one over the face.
 
-- **RadioGroup** draws AppKit's disc here, not its own ring and dot: without the accent there
-  is nothing the ring would keep. The dot stays 8 pt, where AppKit's is 4.5 pt.
 - **Switch** turns grey and back in one frame, as AppKit's does (desk-22); only a toggle takes the
   150 ms. No transition runs for a [change of the key window](window.md#activation) (hue-10).
-  Its on thumb keeps a clear edge: white reads better on this track (219 on white) than on an off one (230).
 
 ### Disabled faces
 
@@ -226,11 +243,11 @@ AppKit's disabled ones:
 
 | Default ink (disabled)                  | Light                     | Dark                      |
 | --------------------------------------- | ------------------------- | ------------------------- |
-| Off box, radio circle, off Switch track | black at 13/255, no ring  | white at 13/255, no ring  |
-| Checked or mixed box, selected circle   | black at 19/255, no ring  | white at 19/255, no ring  |
+| Off box, radio circle, off Switch track | black at 13/255           | white at 13/255           |
+| Checked or mixed box, selected circle   | black at 19/255           | white at 19/255           |
 | Check mark, dash, radio dot             | `"tertiaryLabel"`, 66/255 | `"tertiaryLabel"`, 63/255 |
 | On Switch track                         | (28,116,244) at 180/255   | (34,127,254) at 180/255   |
-| Switch thumb                            | white, 1 pt edge when off | white                     |
+| Switch thumb                            | as enabled                | as enabled                |
 
 - **Off faces** come from look-2's offscreen probe (`cacheDisplay` over black and
   over white, solved for alpha; macOS 26.5). An off face composites to 242 on white and 41
@@ -240,8 +257,7 @@ AppKit's disabled ones:
   they have [while the window is not key](#toggles-in-a-window-that-is-not-key). hue-10's probe
   draws an NSButton in a window that answers that it is key: a face of 19/255 whose mark totals 80
   in Light and 77 in Dark, whatever the accent, `bezelColor` or `contentTintColor`. desk-22 read
-  the faces on screen beside Dekto's, 236 and 46. An app's `color` is not drawn. A selected radio
-  is AppKit's disc, as without the accent there is nothing Dekto's ring would keep. Before, all
+  the faces on screen beside Dekto's, 236 and 46. An app's `color` is not drawn. Before, all
   three were a dimmed accent, desk-2's reading of macOS 26.5.
 - **An on Switch keeps the accent (hue-10)**, at 180/255: the probe solves a disabled on NSSwitch
   to (0,116,243) at 180/255 in Light and (11,128,255) at 180/255 in Dark. desk-22 read it on
@@ -253,22 +269,6 @@ AppKit's disabled ones:
 - **App colours:** a disabled Switch draws an app's `trackColor.true` at 180/255 of its alpha, as
   the probe's disabled NSSegmentedControl draws a red `selectedSegmentBezelColor` (NSSwitch takes no
   colour), and `trackColor.false` at 111/255. An app `thumbColor` is drawn as declared.
-- **Light thumb edge (look-4, look-5, look-6):** NSSwitch separates its thumb from the off track
-  with a soft shadow, enabled and disabled alike: look-4's headless probe solves the
-  pixels next to the thumb to black at 9/255 more than the track, and on screen desk-3
-  read a 2 pt ring about 12 levels below the track at the sides (226 to 234 beside a
-  disabled 240 track) and about 21 at the bottom. Dekto maps no shadow style key, so an
-  off Light thumb, whatever its `thumbColor`, takes a 1 pt border; the quad shader draws
-  it over the thumb's own fill, inside its 20 pt box, so the layout does not move.
-  Disabled, the border is black at 26/255 (`#0000001a`), 229 over the white face: the
-  disabled Light thumb, before white on its 242 track and nearly invisible, stands off
-  it. Enabled, it is black at 39/255 (`#00000027`), 216, 14 levels below look-5's 230
-  track, where desk-6 read AppKit's shadow at 216 to 218 at the sides (13 to 23 below
-  its track) and the 229 edge one level below the track, invisible (look-6). The border is not a drop shadow: AppKit's is darker below the thumb. On the
-  blue AppKit draws no grey ring (desk-5: the blue darkens towards the thumb instead,
-  which Dekto does not imitate), so an on thumb's border is clear (look-5). Dark and the
-  on state keep the 1 pt width with a transparent colour, so a flip, a toggle or a
-  disable patches only the colour.
 - **Label View:** a Checkbox's or Switch's `children` sit in one View with the row's
   layout (`direction: row`, `align: center`, `gap: 8`) whether or not it is disabled, so
   disabling patches its opacity and never remounts the label. It is one more node per

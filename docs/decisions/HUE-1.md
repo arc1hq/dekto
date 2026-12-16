@@ -75,7 +75,7 @@ The stream is ten units, hue-1 to hue-10, and hue-5b to hue-5d. All of them are 
 - A checked or mixed `Checkbox`, an on `Switch` and a selected `RadioGroup` item are grey in such
   a window too, whatever their colour, with marks in the label ink (hue-5d,
   [button.md](../gpui/components/button.md#toggles-in-a-window-that-is-not-key)). The
-  selected radio is AppKit's disc there and not Dekto's ring and dot, which are the accent's. A
+  selected radio is AppKit's disc with a dot in both windows (hue-11a). A
   disabled `Checkbox` and `RadioGroup` item have that grey in a key window as well, as AppKit's
   do; a disabled on `Switch` and a disabled selected segment keep the accent at 180/255 (hue-10).
 - The filled part of a `ProgressBar` is opaque grey 170 in such a window, in both appearances and
@@ -92,6 +92,15 @@ The stream is ten units, hue-1 to hue-10, and hue-5b to hue-5d. All of them are 
 - Native's own default for a split's divider is a pair, and for a slider's fill the accent, so JS
   sends neither.
 - Nothing is done for Reduce Transparency, because Dekto draws nothing transparent.
+
+**Shapes (hue-11a).** The controls have the sizes AppKit draws them in, and that moves layouts: a
+`Switch` is 54 × 24 and not 40 × 24, 14 pt wider; a `Slider` without a height is 16 high and not
+20; a `ProgressBar` without one is 8 high and not 4. `Checkbox` and the radio circle keep their
+16 pt and lose their line: the off face is the ink of the off Switch track, the checked one a filled
+box and a filled disc with a white dot. The thumbs of `Switch` and `Slider` are capsules whose edge
+is a shadow. A disabled `Slider` has a grey fill. An app that set a size itself keeps it
+([button.md](../gpui/components/button.md#shapes), [slider.md](../gpui/components/slider.md#paint),
+[progress-bar.md](../gpui/components/progress-bar.md)).
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 

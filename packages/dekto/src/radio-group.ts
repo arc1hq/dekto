@@ -9,14 +9,7 @@ import {
 import type { AccessibilityProps } from "./accessibility.js";
 import { Text, View } from "./components.js";
 import { checkChildTypes, validateItemValue } from "./compound-children.js";
-import {
-  DISABLED_OFF,
-  fadedLabel,
-  greyToggle,
-  OFF_EDGE,
-  OFF_FACE,
-  toggle,
-} from "./controls.js";
+import { fadedLabel, greyToggle, toggle, toggleFace } from "./controls.js";
 import {
   plainColor,
   type StyleInput,
@@ -46,12 +39,11 @@ export interface RadioGroupProps
   /** Layout and native arrow navigation; defaults to vertical. */
   orientation?: "horizontal" | "vertical";
   /**
-   * Ring and dot of the selected item, and the focus ring, in place of the accent colour.
-   * Each circle is white in Light, with a #8c9096 ring when unselected; in Dark it is white
-   * at 25/255, with no ring when unselected. A disabled circle is AppKit's disabled off
-   * face, black or white at 13/255, and its label fades. A selected circle is a grey disc
-   * with a dark dot, light in Dark, whatever the colour, while it is disabled and in a window
-   * that is not key.
+   * Fill of the selected item's circle, round a white dot, and the focus ring, in place of
+   * the accent colour. An unselected circle is black at 25/255 in Light and white at 25/255 in
+   * Dark, or 13/255 while disabled, when the label fades too. A selected circle is grey with a
+   * dark dot, light in Dark, whatever the colour, while it is disabled and in a window that is
+   * not key.
    */
   color?: string;
   style?: StyleInput<ViewStyle>;
@@ -109,27 +101,12 @@ function parseItems(children: ReactNode): RadioGroupItemProps[] {
   return items;
 }
 
-// Dark is NSButton's radio drawn offscreen under darkAqua (DARK-3): an off circle is
-// one flat face of white at 25/255 with no stroke. AppKit fills a selected circle with
-// the accent and a white dot; Dekto keeps its Light design, an accent ring and dot,
-// over the Dark face. Disabled, or in a window that is not key, there is no accent to keep,
-// and the circle is AppKit's: a grey disc with a dot in the label ink (hue-5d, hue-10).
+// NSButton's radio, drawn offscreen (hue-11's probe, macOS 27.2): a 16 pt disc in the
+// checkbox's faces, with a white dot 5 pt across when selected.
 const styles = StyleSheet.create({
   group: { gap: 8 },
-  // Never shrinks, so a long label wraps or overflows beside the whole circle.
-  circle: {
-    width: 16,
-    height: 16,
-    flexShrink: 0,
-    borderWidth: 1,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    borderColor: OFF_EDGE,
-    backgroundColor: OFF_FACE,
-  },
-  disabledCircle: { borderColor: "transparent", backgroundColor: DISABLED_OFF },
-  dot: { width: 8, height: 8, borderRadius: 4 },
+  circle: { borderRadius: 8 },
+  dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: "#ffffff" },
   // No min-content floor, so a long label wraps inside a narrow group.
   label: { minWidth: 0 },
 });
@@ -187,17 +164,12 @@ export function RadioGroup(props: RadioGroupProps): ReactNode {
             View,
             {
               accessibilityElementsHidden: true,
-              style: [
-                styles.circle,
-                !enabled && styles.disabledCircle,
-                checked && (enabled ? { borderColor: color } : grey.face),
-              ],
-              ...(checked && enabled && { inactiveStyle: grey.face }),
+              ...toggleFace(styles.circle, checked, !enabled, color),
             },
             createElement(View, {
               style: [
                 styles.dot,
-                enabled ? { backgroundColor: color } : grey.dot,
+                !enabled && grey.dot,
                 { opacity: checked ? 1 : 0 },
               ],
               ...(checked && enabled && { inactiveStyle: grey.dot }),

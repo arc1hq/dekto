@@ -11,7 +11,7 @@ export function ControlsSection(): ReactNode {
     <Card number={14} title="Checkbox and Switch" accent={accents.controls}>
       <Text style={styles.caption}>
         Built from Pressable and Views; the state is app state. Space or Enter
-        toggles a focused control. The Switch thumb jumps: no motion yet.
+        toggles a focused control.
       </Text>
       <Checkbox value={remember} onValueChange={setRemember}>
         <Text style={{ fontSize: 13 }}>Remember me (starts mixed)</Text>

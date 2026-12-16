@@ -80,9 +80,16 @@ const width = (points: number) => (props: Props) =>
 const WHITE = [255, 255, 255, 255];
 // A held grey Button: black at 43/255 in Light, white at 43/255 in Dark.
 const PRESSED_GREY = [0, 0, 0, 43, 255, 255, 255, 43];
-// An off box's face and edge, in Light and then in Dark.
-const OFF_FACE = [255, 255, 255, 255, 255, 255, 255, 25];
-const OFF_EDGE = [140, 144, 150, 255, 0, 0, 0, 0];
+// An off face in Light and then in Dark.
+const OFF_FACE = [0, 0, 0, 25, 255, 255, 255, 25];
+// A checkbox's or radio's face without its colour: no border in any state.
+const FACE = {
+  width: { points: 16 },
+  height: { points: 16 },
+  shrink: 0,
+  align: "center",
+  justify: "center",
+};
 
 test("Checkbox declares its role and state on a focusable pressable row", () => {
   const runtime = realm();
@@ -106,7 +113,7 @@ test("Checkbox declares its role and state on a focusable pressable row", () => 
   });
   const box = findCreated(batch, width(16));
   expect(createdProps(batch).get(box)).toMatchObject({
-    style: { background: "accent", border_color: "accent" },
+    style: { background: "accent" },
   });
   // Mixed draws an 8x2 bar and no glyph; the label text is the only raw text.
   findCreated(batch, width(8));
@@ -191,10 +198,7 @@ test("Checkbox presses request the next state and each toggle is one patch batch
       id: box,
       props: {
         style: {
-          set: expect.objectContaining({
-            background: OFF_FACE,
-            border_color: OFF_EDGE,
-          }),
+          set: { ...FACE, border_radius: 5.5, background: OFF_FACE },
         },
         // An off box looks the same in a window that is not key.
         inactive_style: "reset",
@@ -277,6 +281,14 @@ test("equal Checkbox and Switch props in fresh objects send nothing", () => {
   expect(runtime.batches).toHaveLength(2);
 });
 
+/** The Switch thumb's, 0.15 of black: its only edge, in every state. */
+const THUMB_SHADOW = {
+  color: [0, 0, 0, 38],
+  offset_x: 0,
+  offset_y: 1,
+  blur: 3,
+};
+
 test("Switch toggles by patching only the track fill and the thumb margin", () => {
   const runtime = realm();
   const requests: boolean[] = [];
@@ -287,8 +299,8 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
   runtime.render("switch", props(false), "Wi-Fi");
   const [mount] = runtime.batches;
   const row = findCreated(mount, hasRole("switch"));
-  const track = findCreated(mount, width(40));
-  const thumb = findCreated(mount, width(20));
+  const track = findCreated(mount, width(54));
+  const thumb = findCreated(mount, width(32));
   const nodes = createdProps(mount);
   expect(nodes.get(row)).toMatchObject({
     press: true,
@@ -324,8 +336,20 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
       transition_easing: "ease_out",
     },
   });
-  expect(nodes.get(thumb)).toMatchObject({
-    style: { background: WHITE, margin: [0, 0, 0, 0] },
+  expect(nodes.get(track)?.style).toMatchObject({
+    height: { points: 24 },
+    border_radius: 12,
+    padding: [2, 2, 2, 2],
+  });
+  expect(nodes.get(thumb)?.style).toEqual({
+    width: { points: 32 },
+    height: { points: 20 },
+    border_radius: 10,
+    background: WHITE,
+    margin: [0, 0, 0, 0],
+    shadow: THUMB_SHADOW,
+    transition_duration: 150,
+    transition_easing: "ease_out",
   });
   runtime.press(row);
   expect(requests).toEqual([true]);
@@ -340,7 +364,8 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
       props: {
         style: {
           set: expect.objectContaining({
-            margin: [0, 0, 0, 16],
+            margin: [0, 0, 0, 18],
+            shadow: THUMB_SHADOW,
           }),
         },
       },
@@ -354,7 +379,6 @@ test("Switch toggles by patching only the track fill and the thumb margin", () =
         inactive_style: {
           set: {
             background: [0, 0, 0, 36, 255, 255, 255, 36],
-            border_color: [0, 0, 0, 0],
           },
         },
       },
@@ -576,7 +600,7 @@ test("Slider defaults, style precedence, colours and focus declarations", () => 
     value_change: false,
     slide: false,
     focusable: true,
-    style: { height: { points: 20 } },
+    style: { height: { points: 16 } },
   });
   runtime.render("slider", {
     minimumValue: 10,
@@ -1124,7 +1148,7 @@ test("controlled prop and style changes share one commit batch using the observe
       op: "patch",
       id: sliderId(runtime),
       props: {
-        style: { set: { height: { points: 20 }, width: { points: 220 } } },
+        style: { set: { height: { points: 16 }, width: { points: 220 } } },
       },
     },
     {
@@ -1202,8 +1226,8 @@ test("ProgressBar is a progressbar track with a numeric value over a hidden fill
         view: {
           style: {
             width: { points: 160 },
-            height: { points: 4 },
-            border_radius: 2,
+            height: { points: 8 },
+            border_radius: 4,
             background: TRACK,
           },
           accessibility: {
@@ -1223,7 +1247,7 @@ test("ProgressBar is a progressbar track with a numeric value over a hidden fill
             width: { percent: 40 },
             height: { percent: 100 },
             shrink: 0,
-            border_radius: 2,
+            border_radius: 4,
             background: "accent",
           },
           inactive_style: { background: INACTIVE_BAR },
@@ -1294,7 +1318,7 @@ test("ProgressBar sizes, colours and their precedence over style", () => {
   expect(track?.style).toEqual({
     width: { points: 240 },
     height: { points: 6 },
-    border_radius: 2,
+    border_radius: 4,
     margin: [2, 2, 2, 2],
     background: [0, 255, 0, 255],
   });
@@ -1400,7 +1424,7 @@ test("ProgressBar updates are one batch per commit and equal rerenders send noth
             width: { percent: 60 },
             height: { percent: 100 },
             shrink: 0,
-            border_radius: 2,
+            border_radius: 4,
             background: [255, 0, 0, 255],
           },
         },

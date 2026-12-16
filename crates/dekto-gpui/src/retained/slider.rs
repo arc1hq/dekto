@@ -6,10 +6,13 @@
 //! colours from the tree for each painted slider, so a value change needs a frame but
 //! no layout and no restyle.
 //!
-//! Geometry, all inside the content box: the thumb diameter D is the content height
-//! clamped to the content width; the track is 4 points thick (clamped to D), centred
-//! vertically and inset by D/2 at both ends, so the thumb never leaves the box; the
-//! fill runs from the track start to the thumb centre.
+//! Geometry, all inside the content box and `NSSlider`'s (hue-11's offscreen probe, macOS
+//! 27.2): the thumb is a capsule as high as the box and 4 points wider than high, clamped
+//! to the box's width; the track is 6 points thick (clamped to the box's height), centred
+//! vertically and as wide as the box. The thumb's centre travels the width less one thumb,
+//! so the thumb never leaves the box. The fill runs from the box's left edge to the thumb's
+//! centre: at the minimum it lies whole under the thumb. The thumb has no line; a shadow of
+//! its own (`thumb_shadow`) is its edge.
 //!
 //! Focus ring: while a slider that is not disabled is the keyboard-visible focus
 //! target of an active window (the rule that applies `focus_style`: Tab, or a key on a
@@ -21,8 +24,9 @@
 //! that declares its own `focus_style` owns its indicator and gets no native ring,
 //! exactly as a JS default overlay would be replaced.
 //!
-//! Window that is not key: the fill is grey (`inactive_fill`) whatever colour was declared,
-//! as `NSSlider` greys its own and an app's `trackFillColor`. The track and thumb stay.
+//! Window that is not key, or a disabled slider: the fill is grey (`grey_fill`) whatever
+//! colour was declared, as `NSSlider` greys its own and an app's `trackFillColor`. The track
+//! and thumb stay.
 //!
 //! Pointer: a primary press-down on a slider that is not disabled starts a drag, posts
 //! `slide_start` when subscribed, then jumps the value to the pointer. Each move while
@@ -42,43 +46,62 @@
 use super::{Renderer, layout::LayoutTree, nodes::Slot};
 use crate::system_colors::SystemColors;
 use dekto_core::{Event, EventKind, Modifiers, NodeId, SliderProps, Tree, ValueChange};
-use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, Point, px, quad};
+use gpui::{
+    BorderStyle, Bounds, BoxShadow, Corners, Edges, Hsla, PaintQuad, Pixels, Point, Size, px, quad,
+};
 
-/// Track thickness in logical points, before clamping to the thumb diameter.
-const TRACK_THICKNESS: f32 = 4.0;
+/// Track thickness in logical points, before clamping to the content height.
+const TRACK_THICKNESS: f32 = 6.0;
 
-/// Width of the thumb's outline, drawn in the track colour so a thumb whose colour
-/// matches the background (a white thumb on a white window) still shows its edge. Over the
-/// white thumb the default one is 230 in Light, where `NSSlider`'s shadow reads 238 to 249
-/// beside its knob (hue-10's probe), and cannot be seen in Dark, where the knob needs none.
-const THUMB_OUTLINE: f32 = 1.0;
+/// How much wider than high the thumb is: 12 by 16, 14 by 18, 16 by 20 and 20 by 24 at
+/// `NSSlider`'s four sizes.
+const THUMB_EXTRA_WIDTH: f32 = 4.0;
+
+/// The thumb's shadow, black, the same in both appearances and in every state: its blur,
+/// how far down it lies and its alpha. Starting values, to be corrected beside `AppKit` on a
+/// screen, where `NSSlider`'s fits 3, 1.25 and 0.14 in Light. The Switch's thumb declares
+/// the same numbers (`THUMB_SHADOW` in `controls.ts`).
+const THUMB_SHADOW_BLUR: f32 = 3.0;
+const THUMB_SHADOW_DROP: f32 = 1.0;
+const THUMB_SHADOW_ALPHA: f32 = 0.15;
 
 /// Width of the focus ring around the thumb: the width of the ring border Checkbox
 /// and Switch draw.
 const FOCUS_RING: f32 = 2.0;
 
-/// The fill over the default track in a window that is not key: `NSSlider`'s, black or white
-/// at 36/255 (hue-5d's offscreen probe, macOS 27.2), which lands on 197 on white and on 81
-/// on the dark window's 30.
-const INACTIVE_FILL: dekto_core::ColorValue = dekto_core::ColorValue::Pair {
-    light: dekto_core::Color {
-        r: 0,
-        g: 0,
-        b: 0,
-        a: 36,
-    },
-    dark: dekto_core::Color {
-        r: 255,
-        g: 255,
-        b: 255,
-        a: 36,
-    },
-};
+/// `NSSlider`'s ink, black in Light and white in Dark, at `alpha`.
+const fn ink(alpha: u8) -> dekto_core::ColorValue {
+    dekto_core::ColorValue::Pair {
+        light: dekto_core::Color {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: alpha,
+        },
+        dark: dekto_core::Color {
+            r: 255,
+            g: 255,
+            b: 255,
+            a: alpha,
+        },
+    }
+}
 
-/// The same over a track of the app's own, which `NSSlider` has no twin of: the opaque grey
-/// 170 `NSProgressIndicator` fills its bar with there. A track may have any colour in either
-/// appearance, and the ink above would be lost on one that is already light in Dark.
-const INACTIVE_FILL_ON_APP_TRACK: dekto_core::ColorValue =
+/// The fill over the default track in a window that is not key: `NSSlider`'s ink at 36/255
+/// (hue-5d's offscreen probe, macOS 27.2), which lands on 197 on white and on 81 on the
+/// dark window's 30.
+const INACTIVE_FILL: dekto_core::ColorValue = ink(36);
+
+/// The fill of a disabled slider over the default track, in every window: 13/255 over the
+/// track's 25 is the 37/255 in all that `NSSlider` draws in a key window (hue-11's probe),
+/// 218 on white.
+const DISABLED_FILL: dekto_core::ColorValue = ink(13);
+
+/// Either over a track of the app's own, which `NSSlider` has no twin of: the opaque grey
+/// 170 `NSProgressIndicator` fills its bar with in a window that is not key. A track may have
+/// any colour in either appearance, and the inks above would be lost on one that is already
+/// light in Dark.
+const GREY_FILL_ON_APP_TRACK: dekto_core::ColorValue =
     dekto_core::ColorValue::Rgba(dekto_core::Color {
         r: 170,
         g: 170,
@@ -86,25 +109,28 @@ const INACTIVE_FILL_ON_APP_TRACK: dekto_core::ColorValue =
         a: 255,
     });
 
-/// The grey fill of `slider` in a window that is not key.
-fn inactive_fill(slider: &SliderProps) -> dekto_core::ColorValue {
+/// The grey `slider` is filled with in place of its declared colour, `over_default` being
+/// the one for the default track.
+fn grey_fill(slider: &SliderProps, over_default: dekto_core::ColorValue) -> dekto_core::ColorValue {
     if slider.track_color.is_some() {
-        INACTIVE_FILL_ON_APP_TRACK
+        GREY_FILL_ON_APP_TRACK
     } else {
-        INACTIVE_FILL
+        over_default
     }
 }
 
-/// What a slider shows of the keyboard focus and of its window. An inactive window shows no
-/// focus ring.
+/// What a slider shows of the keyboard focus, of its window and of being disabled. An
+/// inactive window and a disabled slider show no focus ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Emphasis {
-    /// Neither of the others.
+    /// None of the others.
     Plain,
     /// A focus ring around the thumb.
     FocusRing,
     /// The window is not key: the fill is grey.
     Inactive,
+    /// The slider is disabled, in a key window or not: the fill is a fainter grey.
+    Disabled,
 }
 
 /// Share of the range one continuous step moves.
@@ -208,15 +234,15 @@ pub(super) struct Drag {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Track {
     content: Bounds<Pixels>,
-    /// Thumb diameter: content height clamped to content width.
-    diameter: Pixels,
+    /// As high as the content box and `THUMB_EXTRA_WIDTH` wider, clamped to its width.
+    thumb: Size<Pixels>,
 }
 
 /// The three rectangles a slider draws, in window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Parts {
     pub(crate) track: Bounds<Pixels>,
-    /// Zero width at the minimum.
+    /// Ends at the thumb's centre, so half a thumb wide at the minimum.
     pub(crate) fill: Bounds<Pixels>,
     pub(crate) thumb: Bounds<Pixels>,
 }
@@ -227,18 +253,18 @@ impl Track {
         let height = content.size.height.max(Pixels::ZERO);
         Self {
             content,
-            diameter: height.min(width),
+            thumb: gpui::size((height + px(THUMB_EXTRA_WIDTH)).min(width), height),
         }
     }
 
     /// X of the thumb centre at the minimum.
     fn start(self) -> Pixels {
-        self.content.origin.x + self.diameter / 2.0
+        self.content.origin.x + self.thumb.width / 2.0
     }
 
     /// Distance the thumb centre travels from minimum to maximum.
     fn length(self) -> Pixels {
-        (self.content.size.width - self.diameter).max(Pixels::ZERO)
+        (self.content.size.width - self.thumb.width).max(Pixels::ZERO)
     }
 
     /// Position along the track of window x `x`, in 0..=1 with positions beyond either
@@ -249,27 +275,18 @@ impl Track {
         (length > 0.0).then(|| (f64::from(f32::from(x - self.start())) / length).clamp(0.0, 1.0))
     }
 
-    /// The parts drawn with the thumb at `fraction` (0..=1) of the track.
+    /// The parts drawn with the thumb at `fraction` (0..=1) of its travel.
     fn parts(self, fraction: f32) -> Parts {
-        let diameter = self.diameter;
-        let thickness = px(TRACK_THICKNESS).min(diameter);
-        let middle = self.content.origin.y + self.content.size.height / 2.0;
-        let start = self.start();
-        let centre = start + self.length() * fraction;
-        let track_top = middle - thickness / 2.0;
+        let thickness = px(TRACK_THICKNESS).min(self.thumb.height);
+        let corner = self.content.origin;
+        let track_corner = gpui::point(corner.x, corner.y + (self.thumb.height - thickness) / 2.0);
+        let thumb_left = corner.x + self.length() * fraction;
+        let width = self.content.size.width.max(Pixels::ZERO);
+        let filled = thumb_left - corner.x + self.thumb.width / 2.0;
         Parts {
-            track: Bounds::new(
-                gpui::point(start, track_top),
-                gpui::size(self.length(), thickness),
-            ),
-            fill: Bounds::new(
-                gpui::point(start, track_top),
-                gpui::size(centre - start, thickness),
-            ),
-            thumb: Bounds::new(
-                gpui::point(centre - diameter / 2.0, middle - diameter / 2.0),
-                gpui::size(diameter, diameter),
-            ),
+            track: Bounds::new(track_corner, gpui::size(width, thickness)),
+            fill: Bounds::new(track_corner, gpui::size(filled, thickness)),
+            thumb: Bounds::new(gpui::point(thumb_left, corner.y), self.thumb),
         }
     }
 }
@@ -308,13 +325,29 @@ pub(super) fn content_box(
     super::paint::padding_box(bounds, inset, scale)
 }
 
-/// A solid rounded quad; colours are premultiplied by the accumulated `opacity`.
+/// The corner radii of a capsule as large as `bounds`.
+pub(super) fn capsule(bounds: Bounds<Pixels>) -> Corners<Pixels> {
+    Corners::all(bounds.size.width.min(bounds.size.height) / 2.0)
+}
+
+/// The shadow under a thumb drawn with the accumulated `opacity`.
+pub(super) fn thumb_shadow(opacity: f32) -> BoxShadow {
+    BoxShadow {
+        color: gpui::black().opacity(THUMB_SHADOW_ALPHA * opacity),
+        offset: gpui::point(Pixels::ZERO, px(THUMB_SHADOW_DROP)),
+        blur_radius: px(THUMB_SHADOW_BLUR),
+        spread_radius: Pixels::ZERO,
+        inset: false,
+    }
+}
+
+/// A solid capsule; colours are premultiplied by the accumulated `opacity`.
 fn solid(bounds: Bounds<Pixels>, color: Hsla, opacity: f32) -> PaintQuad {
     let mut clear = color;
     clear.a = 0.0;
     quad(
         bounds,
-        Corners::all(bounds.size.height / 2.0).clamp_radii_for_quad_size(bounds.size),
+        capsule(bounds),
         color.opacity(opacity),
         Edges::default(),
         clear.opacity(opacity),
@@ -329,11 +362,18 @@ pub(super) fn has_area(bounds: Bounds<Pixels>) -> bool {
     bounds.size.width > Pixels::ZERO && bounds.size.height > Pixels::ZERO
 }
 
-/// The track, fill and thumb quads, in paint order, of `slider` at its live value drawn
-/// in `content` with accumulated `opacity`, then the focus ring when `emphasis` has one. A
-/// part with no area is left out, so a slider at its minimum draws no fill and a box
-/// with no area draws nothing, not even a ring. Its colours are resolved out of `system`,
-/// but for the fill of an inactive window.
+/// The quads of a slider in paint order. The thumb's shadow goes between `fill` and `thumb`.
+pub(super) struct Quads {
+    pub(super) track: PaintQuad,
+    pub(super) fill: PaintQuad,
+    pub(super) thumb: PaintQuad,
+    /// The focus ring around the thumb.
+    pub(super) ring: Option<PaintQuad>,
+}
+
+/// `slider` at its live value drawn in `content` with accumulated `opacity`, with the ring
+/// or the grey fill `emphasis` asks for; `None` for a box with no area, which draws nothing.
+/// In any other box every part has an area. Its colours are resolved out of `system`.
 // Called from the paint loop for sliders only. Never inlined: inlined into that loop, as
 // some codegen-unit groupings did, it made every node about 6% slower. Not `#[cold]`
 // (see `paint::record_node`).
@@ -344,48 +384,41 @@ pub(super) fn quads(
     opacity: f32,
     emphasis: Emphasis,
     system: &SystemColors,
-) -> impl Iterator<Item = PaintQuad> {
+) -> Option<Quads> {
+    if !has_area(content) {
+        return None;
+    }
     let parts = Track::new(content).parts(fraction(slider, slider.state.value()));
     let color = |declared: Option<dekto_core::ColorValue>, default| {
         crate::style::resolve(declared.unwrap_or(default), system)
     };
     let track = color(slider.track_color, SliderProps::DEFAULT_TRACK_COLOR);
     let declared_fill = match emphasis {
-        Emphasis::Inactive => Some(inactive_fill(slider)),
+        Emphasis::Inactive => Some(grey_fill(slider, INACTIVE_FILL)),
+        Emphasis::Disabled => Some(grey_fill(slider, DISABLED_FILL)),
         Emphasis::Plain | Emphasis::FocusRing => slider.fill_color,
     };
     let fill = color(declared_fill, SliderProps::DEFAULT_FILL_COLOR);
     let thumb = color(slider.thumb_color, SliderProps::DEFAULT_THUMB_COLOR);
-    let outline = px(THUMB_OUTLINE).min(parts.thumb.size.width / 2.0);
-    let ring = (emphasis == Emphasis::FocusRing && has_area(parts.thumb)).then(|| {
+    let ring = (emphasis == Emphasis::FocusRing).then(|| {
         let bounds = parts.thumb.dilate(px(FOCUS_RING));
         let mut clear = fill;
         clear.a = 0.0;
         quad(
             bounds,
-            Corners::all(bounds.size.width / 2.0),
+            capsule(bounds),
             clear,
             Edges::all(px(FOCUS_RING)),
             fill.opacity(opacity),
             BorderStyle::default(),
         )
     });
-    let thumb = quad(
-        parts.thumb,
-        Corners::all(parts.thumb.size.width / 2.0),
-        thumb.opacity(opacity),
-        Edges::all(outline),
-        track.opacity(opacity),
-        BorderStyle::default(),
-    );
-    [
-        solid(parts.track, track, opacity),
-        solid(parts.fill, fill, opacity),
-        thumb,
-    ]
-    .into_iter()
-    .filter(|part| has_area(part.bounds))
-    .chain(ring)
+    Some(Quads {
+        track: solid(parts.track, track, opacity),
+        fill: solid(parts.fill, fill, opacity),
+        thumb: solid(parts.thumb, thumb, opacity),
+        ring,
+    })
 }
 
 /// The slider declaration of live node `id`, if it is a slider.
@@ -592,22 +625,24 @@ mod tests {
     }
 
     #[test]
-    fn the_thumb_is_the_content_height_clamped_to_the_width() {
-        assert_eq!(track(100.0, 20.0).diameter, px(20.0));
-        assert_eq!(track(12.0, 20.0).diameter, px(12.0));
-        // A square box has no travel: every pointer position is both ends.
-        assert_eq!(track(20.0, 20.0).length(), px(0.0));
-        assert_eq!(track(20.0, 20.0).fraction_at(px(25.0)), None);
+    fn the_thumb_is_four_points_wider_than_the_content_height_clamped_to_the_width() {
+        assert_eq!(track(100.0, 16.0).thumb, size(px(20.0), px(16.0)));
+        assert_eq!(track(100.0, 20.0).thumb, size(px(24.0), px(20.0)));
+        assert_eq!(track(12.0, 20.0).thumb, size(px(12.0), px(20.0)));
+        // A box no wider than its thumb has no travel: every pointer position is both ends.
+        assert_eq!(track(24.0, 20.0).length(), px(0.0));
+        assert_eq!(track(24.0, 20.0).fraction_at(px(25.0)), None);
         // A box with no area draws a thumb of no size.
-        assert_eq!(track(-4.0, 20.0).diameter, px(0.0));
+        assert_eq!(track(-4.0, 20.0).thumb.width, px(0.0));
     }
 
     #[test]
     fn pointer_positions_clamp_to_the_track_ends() {
-        let track = track(120.0, 20.0);
-        // Travel runs from x 20 to x 120.
-        assert_eq!(track.fraction_at(px(20.0)), Some(0.0));
-        assert_eq!(track.fraction_at(px(70.0)), Some(0.5));
+        let track = track(124.0, 20.0);
+        // The thumb's centre travels from x 22 to x 122.
+        assert_eq!(track.fraction_at(px(22.0)), Some(0.0));
+        assert_eq!(track.fraction_at(px(72.0)), Some(0.5));
+        assert_eq!(track.fraction_at(px(122.0)), Some(1.0));
         assert_eq!(track.fraction_at(px(-500.0)), Some(0.0));
         assert_eq!(track.fraction_at(px(9_000.0)), Some(1.0));
     }

@@ -1,1 +1,1 @@
-150 ease_out 0 16
+150 ease_out 0 18

@@ -10,9 +10,32 @@ Core owns a Slider's live value (`Tree::slider_state`, changed only through
 
 Track, fill, thumb and focus ring are ordinary quads (`slider::quads`) between the
 background and border, at the live value, under the clip in effect; a value change needs
-a frame but no layout or restyle. A part with no area is not recorded (a slider at its
-minimum draws no fill), since the scene drops a quad whose clipped, device-snapped bounds
-are empty (crates/gpui/src/window.rs:4934; crates/gpui/src/scene.rs:87).
+a frame but no layout or restyle. A slider whose content box has no area records nothing.
+
+The shapes are NSSlider's, drawn off screen on macOS 27.2 at its four sizes (hue-11), and
+all lie inside the content box:
+
+| Part  | Shape                                                                          |
+| ----- | ------------------------------------------------------------------------------ |
+| Thumb | a capsule as high as the box and 4 pt wider than high, without a line: 20 × 16 |
+| Track | 6 pt thick with round ends, as wide as the box, centred on its height          |
+| Fill  | the track's shape from its left end to the thumb's centre                      |
+
+The thumb's centre travels the box's width less one thumb, so the thumb meets the box's edges
+at both ends, and a press or a drag in the last half thumb of either end gives exactly the
+bound. At the minimum the fill lies whole under the thumb. A box narrower than a thumb makes
+the thumb as wide as itself, and one lower than 6 pt the track as high as itself. Without a
+`style.height` JS gives 16 pt, NSSlider's regular size; `height: 20` gives its large size, a 24
+× 20 thumb. The 6 pt were measured at the regular size only.
+
+The thumb's edge is a shadow: black at 0.15, a blur of 3 and 1 pt down, the same in both
+appearances, when the window is not key and when the slider is disabled. The numbers are
+constants of `slider.rs` and the Switch's thumb declares the same. They are starting values:
+on a screen NSSlider's fits 0.14, 3 and 1.25 in Light. It is no node's style, so it has an op
+of its own, `PaintOp::ThumbShadow`, between the fill and the thumb
+(`shadow::paint_thumb_shadow`), which ends a quad run as every shadow does: each slider drawn
+costs one more draw batch. It is no part of `Nodes::shadow_reach`, so a slider that lies less
+than a point above a clip casts nothing into it.
 
 The track, fill and thumb colours each take one colour, a pair or a system colour's name,
 resolved for the window while the quads are recorded (HUE-1). An undeclared fill, and with
@@ -20,8 +43,7 @@ it the focus ring, is `"accent"` (`SliderProps::DEFAULT_FILL_COLOR`). An undecla
 NSSlider's, black at 25/255 in Light and white at 25/255 in Dark
 (`SliderProps::DEFAULT_TRACK_COLOR`): 230 on white and 52 on the 30 window, as desk-22 read
 AppKit's in Dark, where the opaque grey 200 of before was the brightest thing in the control
-(hue-10). The thumb's 1 pt outline has the track's colour: 230 over the white thumb in Light,
-where NSSlider's shadow reads 238 to 249 beside its knob, and nothing in Dark.
+(hue-10).
 
 In a window that is not key the fill is grey whatever its declared colour, and there is no
 focus ring (hue-5d). `record_slider` reads the window's key state while it records, so a key
@@ -31,9 +53,14 @@ label ink at 36/255 over the track (58/255 in all), the same with and without ti
 track and the white thumb do not change. Dekto draws that ink over its default track, 197 on
 white and 81 on the 30 window (hue-10). Over a track of the app's own (`track_color`) it draws an
 opaque grey 170 in both appearances instead: NSSlider takes no such colour, and over a light
-track in Dark the ink could not be told from the track. 170 is NSProgressIndicator's own grey. A disabled Slider gets the
-same grey; Dekto's Slider has no disabled look of its own, where AppKit's fill is 37/255 in
-a key window and 42/255 in another.
+track in Dark the ink could not be told from the track. 170 is NSProgressIndicator's own grey.
+
+A disabled slider's fill is a fainter grey, whatever its tint, and it has no focus ring; the
+track and the thumb stay as they are. It is the same ink at 13/255 over the default track,
+37/255 in all, 218 on white and 63 on the 30 window, as NSSlider draws it in a key window. In
+a window that is not key NSSlider's is 42/255 in all, 5 levels away, and Dekto's stays. Over a
+track of the app's own it is the opaque grey 170 of an inactive one, so there the two look the
+same.
 
 ## Pointer drag
 

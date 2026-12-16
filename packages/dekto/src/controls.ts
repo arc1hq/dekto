@@ -52,10 +52,10 @@ export interface CheckboxProps extends ToggleProps {
   /** Called on press with the requested state: `true` from `false` or `"mixed"`. */
   onValueChange?: (value: boolean) => void;
   /**
-   * Fill and border of a checked or mixed box, and the focus ring, in place of the accent
-   * colour. An off box is white with a #8c9096 border in Light, and white at 25/255 with no
-   * border in Dark. A checked or mixed box is grey, whatever its colour, while it is disabled
-   * and in a window that is not key.
+   * Fill of a checked or mixed box, and the focus ring, in place of the accent colour. An off
+   * box is black at 25/255 in Light and white at 25/255 in Dark, whatever this says. A checked
+   * or mixed box is grey, whatever its colour, while it is disabled and in a window that is
+   * not key.
    */
   color?: string;
 }
@@ -72,21 +72,20 @@ export interface SwitchProps extends ToggleProps {
    * at 111/255. In a window that is not key the `true` track is grey, whatever its colour.
    */
   trackColor?: { false?: string; true?: string };
-  /**
-   * Fill of the thumb; defaults to white. In Light an off thumb keeps a 1 pt edge for
-   * AppKit's thumb shadow: black at 39/255, or at 26/255 while disabled.
-   */
+  /** Fill of the thumb; defaults to white. A soft shadow sets it off from the track. */
   thumbColor?: string;
 }
 
-// An enabled off NSSwitch track under aqua (look-5's headless probe): black at 25/255,
-// 230 on white, the mirror of Dark's.
-const TRACK_OFF: ColorPair = {
+/**
+ * The off face of a checkbox or radio and the off track of a switch. AppKit draws
+ * all three as one flat ink with no line: black at 25/255 in Light, 230 on white (look-5's
+ * and hue-11's offscreen probes), and white at 25/255 in Dark (DARK-3).
+ */
+const OFF_FACE: ColorPair = {
   light: "#00000019",
   dark: AppKitColor.TOGGLE_OFF_DARK,
 };
-// Dark is AppKit drawn offscreen under darkAqua (DARK-3). An off NSButton checkbox or
-// radio and an off NSSwitch track are one flat face of white at 25/255 with no stroke.
+
 // AppKit fills a checked box with its own shade of the accent; Dekto draws the person's
 // accent itself in both appearances, so the fill and the focus ring stay one colour, as
 // SegmentedControl does (DARK-2). Native resolves every one of these (HUE-1), so no toggle
@@ -120,10 +119,10 @@ export const DISABLED_ACCENT: ColorPair = {
 // Dark, which is the label ink and the tertiary one. Off faces, tracks and the thumb do not
 // change. A disabled checkbox or radio has this look in a key window too (hue-10's probe, and
 // desk-22 on screen: 236 in Light and 46 in Dark); only a disabled switch keeps its accent
-// there. The border is clear because it is blended over the face, which fills the box.
+// there.
 const greyLook = (face: ColorPair, ink: "label" | "tertiaryLabel") =>
   StyleSheet.create({
-    face: { backgroundColor: face, borderColor: "transparent" },
+    face: { backgroundColor: face },
     check: { color: ink },
     dot: { backgroundColor: ink },
   });
@@ -137,18 +136,24 @@ const DISABLED_GREY = greyLook(
 export const greyToggle = (disabled: boolean) =>
   disabled ? DISABLED_GREY : GREY;
 
-/** Internal: the off face of a checkbox or radio, and the edge Light draws around it. */
-export const OFF_FACE: ColorPair = {
-  light: "#ffffff",
-  dark: AppKitColor.TOGGLE_OFF_DARK,
-};
-export const OFF_EDGE: ColorPair = { light: "#8c9096", dark: "transparent" };
-
-/** Internal: the disabled off face of a toggle. */
-export const DISABLED_OFF: ColorPair = {
+/** The disabled off face of a toggle. */
+const DISABLED_OFF: ColorPair = {
   light: "#0000000d",
   dark: "#ffffff0d",
 };
+
+/**
+ * The shadow of the Switch's thumb, NSSwitch's only edge against its track, the same in every
+ * state. Starting values, to be corrected beside AppKit on a screen: there NSSwitch's fits a
+ * blur of 3.75 to 4 at 0.17 in Light, and NSSlider's, whose shadow `slider.rs` draws with the
+ * same numbers, one of 3 at 0.14, 1.25 pt down (hue-11's probe).
+ */
+const THUMB_SHADOW = {
+  shadowColor: "#000000",
+  shadowRadius: 3,
+  shadowOffset: { width: 0, height: 1 },
+  shadowOpacity: 0.15,
+} as const satisfies ViewStyle;
 
 const styles = StyleSheet.create({
   // The ring is a border that is always present, so focus changes only its colour
@@ -168,22 +173,22 @@ const styles = StyleSheet.create({
   label: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
   faded: { opacity: AppKitOpacity.DISABLED },
   // Faces never shrink, so a long label wraps or overflows beside the whole face.
-  box: {
+  face: {
     width: 16,
     height: 16,
     flexShrink: 0,
-    borderWidth: 1,
-    borderColor: OFF_EDGE,
-    borderRadius: 3,
     backgroundColor: OFF_FACE,
     alignItems: "center",
     justifyContent: "center",
   },
-  disabledBox: { borderColor: "transparent", backgroundColor: DISABLED_OFF },
+  disabledFace: { backgroundColor: DISABLED_OFF },
+  box: { borderRadius: 5.5 },
   check: { color: "#ffffff", fontSize: 12, fontWeight: "bold", lineHeight: 14 },
   dash: { width: 8, height: 2, backgroundColor: "#ffffff" },
+  // NSSwitch's, 54 x 24 at every control size: a capsule of 32 x 20 that travels 18 (hue-11's
+  // offscreen probe, macOS 27.2).
   track: {
-    width: 40,
+    width: 54,
     height: 24,
     flexShrink: 0,
     borderRadius: 12,
@@ -191,29 +196,16 @@ const styles = StyleSheet.create({
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  // NSSwitch separates its thumb from the off track with a soft shadow, enabled and
-  // disabled alike (look-4's headless probe adds black at 9/255 next to the thumb; on
-  // screen desk-3 read a 2 pt ring about 12 below the track at the sides and 21 at the
-  // bottom). Dekto has no shadow, so an off Light thumb takes a 1 pt border over its
-  // white face. Enabled, it is black at 39/255, 216, 14 below the 230 track, where
-  // desk-6 read AppKit's shadow at 216 to 218 at the sides (the 229 edge before was one
-  // level below that track, look-6). Disabled, it is black at 26/255, 229, which
-  // AppKit's ring reads at the sides (226 to 234 beside a disabled 240 track). On the
-  // blue AppKit draws no grey ring (desk-5), so an on thumb's border is clear (look-5).
-  // The width stays in Dark and in the on state, where the thumb already stands off its
-  // track, so a toggle or a disable patches only the colour.
   thumb: {
-    width: 20,
+    width: 32,
     height: 20,
     borderRadius: 10,
-    borderWidth: 1,
-    borderColor: { light: "#00000027", dark: "transparent" },
+    ...THUMB_SHADOW,
     marginLeft: 0,
     transitionDuration: 150,
     transitionEasing: "ease_out",
   },
-  disabledThumb: { borderColor: { light: "#0000001a", dark: "transparent" } },
-  thumbOn: { marginLeft: 16, borderColor: "transparent" },
+  thumbOn: { marginLeft: 18 },
 });
 
 /**
@@ -236,6 +228,29 @@ function appLabel(props: ToggleProps): ReactNode {
 
 /** The faded style of a disabled toggle's own label text. */
 export const fadedLabel = styles.faded;
+
+/**
+ * Internal: the face of a checkbox or radio, as View props: 16 x 16 in the corners of `shape`,
+ * flat, and filled with `color` when `filled`, or with AppKit's grey while disabled or in a
+ * window that is not key.
+ */
+export const toggleFace = (
+  shape: ViewStyle,
+  filled: boolean,
+  disabled: boolean,
+  color: string,
+): ViewProps => ({
+  style: [
+    styles.face,
+    shape,
+    filled
+      ? disabled
+        ? DISABLED_GREY.face
+        : { backgroundColor: color }
+      : disabled && styles.disabledFace,
+  ],
+  ...(filled && !disabled && { inactiveStyle: GREY.face }),
+});
 
 /**
  * The pressable row of a toggle: its semantics, press, focus and ring, then the
@@ -283,7 +298,6 @@ export function Checkbox(props: CheckboxProps): ReactNode {
     );
   const disabled = props.disabled === true;
   const color = plainColor(props.color, "Checkbox", "color") ?? "accent";
-  const filled = value !== false;
   const grey = greyToggle(disabled);
   // The mark is decoration: the checked state is declared on the row.
   const mark =
@@ -305,17 +319,7 @@ export function Checkbox(props: CheckboxProps): ReactNode {
         : null;
   const box = createElement(
     View,
-    {
-      style: [
-        styles.box,
-        disabled && styles.disabledBox,
-        filled &&
-          (disabled
-            ? grey.face
-            : { backgroundColor: color, borderColor: color }),
-      ],
-      ...(filled && !disabled && { inactiveStyle: grey.face }),
-    },
+    toggleFace(styles.box, value !== false, disabled, color),
     mark,
   );
   const callback = props.onValueChange;
@@ -345,7 +349,7 @@ export function Switch(props: SwitchProps): ReactNode {
   // default keeps of its alpha, 13 of 25.
   const [own, fallback, alpha] = value
     ? [on, disabled ? DISABLED_ACCENT : "accent", DISABLED_FILL_ALPHA]
-    : [off, disabled ? DISABLED_OFF : TRACK_OFF, 111 / 255];
+    : [off, disabled ? DISABLED_OFF : OFF_FACE, 111 / 255];
   const fill =
     own === undefined
       ? fallback
@@ -355,7 +359,6 @@ export function Switch(props: SwitchProps): ReactNode {
   const thumb = createElement(View, {
     style: [
       styles.thumb,
-      disabled && styles.disabledThumb,
       value && styles.thumbOn,
       {
         backgroundColor:
@@ -443,8 +446,8 @@ interface SliderOptions
   disabled?: boolean;
   /**
    * The filled part and the focus ring; defaults to the accent colour. Each tint is one
-   * colour, a `ColorPair` or a `SystemColor`. In a window that is not key the filled part is
-   * grey.
+   * colour, a `ColorPair` or a `SystemColor`. The filled part is grey in a window that is not
+   * key and while the slider is disabled.
    */
   minimumTrackTintColor?: ColorValue;
   /** The empty part; defaults to black at 25/255 in Light and white at 25/255 in Dark. */
@@ -480,15 +483,6 @@ export type SliderProps = SliderOptions &
 /** A fresh object ensures ignored native changes still cause a React commit. */
 const renewSlider = (_: object) => ({});
 
-/**
- * Native slider: dragging and painting continue while JS is busy.
- * Every delivered onSlidingStart is paired with one onSlidingComplete, including
- * when hidden mid-slide, unless unmounted. Completion uses the last native value
- * observed by JS, using the current completion callback or the callback present
- * at slide start if it was removed. The default height is 20 points; user style wins.
- * Keyboard focus (Tab, not a click) draws a native ring in minimumTrackTintColor
- * around the thumb, like the Checkbox and Switch rings; a focusStyle replaces it.
- */
 /** Throws unless every value is a finite number within the wire's magnitude bound. */
 function checkNumbers(component: string, values: unknown[]): void {
   for (const value of values)
@@ -502,6 +496,15 @@ function checkNumbers(component: string, values: unknown[]): void {
       );
 }
 
+/**
+ * Native slider: dragging and painting continue while JS is busy.
+ * Every delivered onSlidingStart is paired with one onSlidingComplete, including
+ * when hidden mid-slide, unless unmounted. Completion uses the last native value
+ * observed by JS, using the current completion callback or the callback present
+ * at slide start if it was removed. The default height is 16 points; user style wins.
+ * Keyboard focus (Tab, not a click) draws a native ring in minimumTrackTintColor
+ * around the thumb, like the Checkbox and Switch rings; a focusStyle replaces it.
+ */
 export function Slider(props: SliderProps): ReactNode {
   const [, reconcileInput] = useReducer(renewSlider, {});
   const {
@@ -534,7 +537,7 @@ export function Slider(props: SliderProps): ReactNode {
     ...common,
     reconcileInput,
     focusable: !disabled && (props.focusable ?? true),
-    style: [{ height: 20 }, style],
+    style: [{ height: 16 }, style],
     slider: {
       min: minimumValue,
       max: maximumValue,
@@ -708,9 +711,9 @@ export interface ProgressBarProps
    */
   trackColor?: string;
   /**
-   * Track style, after the defaults of width 160, height 4 and borderRadius 2. Its
+   * Track style, after the defaults of width 160, height 8 and borderRadius 4. Its
    * background replaces the default track colour but not an explicit `trackColor`.
-   * Padding and borders shrink the area the fill spans; the fill keeps radius 2.
+   * Padding and borders shrink the area the fill spans; the fill keeps radius 4.
    */
   style?: StyleInput<ViewStyle>;
   /** Removes the bar from layout, paint and the semantic tree. */
@@ -720,15 +723,16 @@ export interface ProgressBarProps
 // Dark is NSProgressIndicator's bar drawn offscreen under darkAqua (DARK-3): a track of
 // white at 20/255 and a fill of the nominal accent, as in Light. In a window that is not key
 // the fill is grey 170 in both, under every accent (hue-5d's probe). NSProgressIndicator has no
-// colour of an app's own; NSSlider greys its `trackFillColor`, so `color` turns grey too.
+// colour of an app's own; NSSlider greys its `trackFillColor`, so `color` turns grey too. The
+// bar is 8 pt thick with round ends (hue-11's probe, and on screen).
 const progressStyles = StyleSheet.create({
   track: {
     width: 160,
-    height: 4,
-    borderRadius: 2,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: { light: "#d9dce1", dark: AppKitColor.CONTROL_FILL_DARK },
   },
-  fill: { height: "100%", flexShrink: 0, borderRadius: 2 },
+  fill: { height: "100%", flexShrink: 0, borderRadius: 4 },
   inactiveFill: { backgroundColor: "#aaaaaa" },
 });
 

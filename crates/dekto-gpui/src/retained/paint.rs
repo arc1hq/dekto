@@ -72,7 +72,7 @@ pub(super) use preview::PreviewBuffers;
 use preview::{
     dim_source, paint_preview_rows, queue_reorder_line, record_preview_input, undim_source,
 };
-use shadow::{paint_shadow, record_shadow};
+use shadow::{paint_shadow, paint_thumb_shadow, record_shadow};
 use sticky::{queue_sticky, record_sticky, unqueue_row};
 
 /// Child lists this short are tested child by child; ordering checks cost more.
@@ -181,6 +181,12 @@ enum PaintOp {
         opacity: f32,
         clip: Option<ClipId>,
     },
+    /// The shadow of a slider's thumb at `bounds` (`shadow::paint_thumb_shadow`).
+    ThumbShadow {
+        bounds: Bounds<Pixels>,
+        opacity: f32,
+        clip: Option<ClipId>,
+    },
     /// A text input's text in a reorder preview: `rows` of `Scratch::preview_rows`.
     PreviewInput {
         rows: Range<usize>,
@@ -245,6 +251,7 @@ impl Scratch {
                 PaintOp::Text { .. }
                 | PaintOp::Input { .. }
                 | PaintOp::Shadow { .. }
+                | PaintOp::ThumbShadow { .. }
                 | PaintOp::PreviewInput { .. }
                 | PaintOp::Image { .. }
                 | PaintOp::Path { .. }
@@ -1751,6 +1758,13 @@ fn emit(
                     *clip,
                     window,
                 );
+            }
+            PaintOp::ThumbShadow {
+                bounds,
+                opacity,
+                clip,
+            } => {
+                paint_thumb_shadow(&scratch.clips, *bounds, *opacity, *clip, window);
             }
             PaintOp::Input { slot } => {
                 let Some(input) = nodes.get_mut(*slot).input_mut() else {

@@ -196,11 +196,11 @@ pub(super) fn record_dividers(
     );
 }
 
-/// Queues a slider's track, fill, thumb and focus ring between its background and its
-/// border, at the live value core holds, under the clip in effect at the node. The ring
-/// shows while the slider shows its focus style, unless it is disabled or declares a
-/// focus style of its own, which then is the indicator. In an inactive window the fill is
-/// grey.
+/// Queues a slider's track, fill, thumb with its shadow and focus ring between its
+/// background and its border, at the live value core holds, under the clip in effect at the
+/// node. The ring shows while the slider shows its focus style, unless it declares a focus
+/// style of its own, which then is the indicator. A disabled slider shows no ring and a grey
+/// fill; in an inactive window the fill is grey too.
 fn record_slider(
     traversal: &Traversal<'_>,
     scratch: &mut Scratch,
@@ -217,9 +217,10 @@ fn record_slider(
     };
     let content =
         super::super::slider::content_box(traversal.layout, state.layout, bounds, traversal.scale);
-    let ring =
-        traversal.ring == Some(state.id) && !slider.disabled && slider.props.focus_style.is_empty();
-    let emphasis = if traversal.inactive {
+    let ring = traversal.ring == Some(state.id) && slider.props.focus_style.is_empty();
+    let emphasis = if slider.disabled {
+        Emphasis::Disabled
+    } else if traversal.inactive {
         Emphasis::Inactive
     } else if ring {
         Emphasis::FocusRing
@@ -227,7 +228,19 @@ fn record_slider(
         Emphasis::Plain
     };
     let system = traversal.system_colors;
-    for quad in super::super::slider::quads(slider, content, opacity, emphasis, system) {
+    let Some(quads) = super::super::slider::quads(slider, content, opacity, emphasis, system)
+    else {
+        return;
+    };
+    for quad in [quads.track, quads.fill] {
+        scratch.quad(ClippedQuad { quad, clip });
+    }
+    scratch.ops.push(PaintOp::ThumbShadow {
+        bounds: quads.thumb.bounds,
+        opacity,
+        clip,
+    });
+    for quad in std::iter::once(quads.thumb).chain(quads.ring) {
         scratch.quad(ClippedQuad { quad, clip });
     }
 }

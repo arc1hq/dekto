@@ -9,11 +9,14 @@ value `{now, min: 0, max: 1}`, and an accessibility-hidden fill.
 `value` clamps a finite number to 0..1, so rounding just past an end never throws; NaN,
 infinities and non-numbers throw during render. The fill's width is the fraction of the
 track's content box as a percent length. Tiny fractions print in exponent form
-(`"5e-7%"`), which `"N%"` lengths accept (STYLE-EXP). Defaults: track 160 × 4 pt, radius
-2, #d9dce1 in Light and white at 20/255 in Dark (`trackColor` wins over a `style`
-background); fill `"accent"`. The fill keeps
-radius 2 whatever the track's, and the overflow clip is rectangular, so a custom track
-radius is not traced. Fill changes snap (no native width transition), a static bar
+(`"5e-7%"`), which `"N%"` lengths accept (STYLE-EXP). Defaults: track 160 × 8 pt, radius
+4, #d9dce1 in Light and white at 20/255 in Dark (`trackColor` wins over a `style`
+background); fill `"accent"`. 8 pt with round ends is NSProgressIndicator's bar, off screen and
+on (hue-11's probe); it was 4 pt before hue-11a. The fill keeps
+radius 4 whatever the track's, and the overflow clip is rectangular, so a custom track
+radius is not traced, and a fill under 8 pt wide, the first 5% of a default bar, shows its own
+narrower ends over the track's rounder one. NSProgressIndicator clips its fill to the bar and
+draws at least a 4 pt cap, at 0 too. Fill changes snap (no native width transition), a static bar
 requests no frames, and an update is one batch: a style patch for the fill and an
 accessibility patch for the track.
 

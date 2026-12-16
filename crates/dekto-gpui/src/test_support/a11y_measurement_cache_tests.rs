@@ -380,7 +380,7 @@ fn cached_snapshots_carry_the_value_after_a_drag_a_key_and_an_action() -> TestRe
     check(&mut harness, 1);
     check(&mut harness, 0);
     assert_eq!(published_value(&harness, slider), Some(0.0));
-    // The thumb centre travels from x 10 to x 190: x 100 is 50, x 150 snaps to 80.
+    // The thumb centre travels from x 12 to x 188: x 100 is 50, x 150 snaps to 80.
     harness.context.update(|_, cx| {
         harness.view.update(cx, |surface, cx| {
             surface.lease(cx, |renderer, core, _| {
