@@ -105,7 +105,9 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 # status items with SF Symbols and menus (TRAY-1). NSImageRep and NSBitmapImageRep: their
 # asset icons are built from pixels dekto-assets checked (TRAY-1); NSGraphics gates that rep's
 # initialiser and names its device RGB colour space.
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSScroller", "NSControl", "NSResponder", "NSView", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSAlert", "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSImage", "NSCell", "NSAccessibilityProtocols", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "objc2-core-foundation", "objc2-uniform-type-identifiers", "block2"] }
+# NSViewController: the checks of the wash on a title bar make their windows from one, the
+# binding's only safe way to make a window (hue-11f).
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSButton", "NSScroller", "NSControl", "NSResponder", "NSView", "NSViewController", "NSWindow", "NSTextInputContext", "NSWorkspace", "NSAccessibility", "NSAppearance", "NSColor", "NSColorSpace", "NSPanel", "NSSavePanel", "NSOpenPanel", "NSAlert", "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSMenu", "NSMenuItem", "NSImage", "NSCell", "NSAccessibilityProtocols", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "objc2-core-foundation", "objc2-uniform-type-identifiers", "block2"] }
 # macOS only: a dialog's file extensions become `UTType`s for the panel's allowed content
 # types; exact version already locked through objc2-app-kit.
 objc2-uniform-type-identifiers = { version = "=0.3.2", default-features = false, features = ["std", "UTType"] }

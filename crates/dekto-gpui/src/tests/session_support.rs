@@ -149,6 +149,8 @@ pub(crate) struct Shared {
     pub(crate) answers: RefCell<Vec<async_channel::Sender<usize>>>,
     /// Close-button states applied, in order.
     pub(crate) close_button: RefCell<Vec<bool>>,
+    /// What the main window's title bar was given of its sheets' wash, in order (hue-11f).
+    pub(crate) titlebar_washes: RefCell<Vec<Option<gpui::Hsla>>>,
     /// Platform compositions discarded.
     pub(crate) discarded: Cell<u32>,
     /// Payloads `next` refuses.
@@ -289,6 +291,26 @@ impl Shared {
         }
     }
 
+    /// The title bar the main window's sheets wash, which records what it is given.
+    fn titlebar_wash(self: &Rc<Self>) -> crate::titlebar_wash::Effect {
+        let shared = self.clone();
+        Rc::new(move |_, wash| shared.titlebar_washes.borrow_mut().push(wash))
+    }
+
+    /// The platform every session of the stage runs on.
+    fn platform(self: &Rc<Self>) -> Platform {
+        Platform {
+            motion: || crate::motion::Preference::new(|| None),
+            scroller: || crate::scroller::Preference::new(|| None),
+            locale: || NativeLocale {
+                time_zone: TIME_ZONE.with_borrow(Clone::clone),
+                ..NativeLocale::fixed(crate::locale::Captured::en_us())
+            },
+            presenter: self.presenter(),
+            panel: self.panel.logging(&self.log).seam(),
+        }
+    }
+
     /// A presenter whose answers the test sends and whose native sheets end into `log`.
     fn presenter(self: &Rc<Self>) -> Presenter {
         let shared = self.clone();
@@ -335,24 +357,44 @@ pub(crate) fn first_tree() -> Tree {
 impl Stage {
     /// Opens the window and starts session 1, with nothing committed.
     pub(crate) fn open() -> Result<Self, Box<dyn Error>> {
-        Self::open_on(TestAppContext::single(), Rc::default(), None)
+        Self::open_on(
+            TestAppContext::single(),
+            Rc::default(),
+            None,
+            Titlebar::Standard,
+        )
     }
 
     /// [`Stage::open`] in `app`, whose globals the test may have installed first.
     pub(crate) fn open_in(app: TestAppContext) -> Result<Self, Box<dyn Error>> {
-        Self::open_on(app, Rc::default(), None)
+        Self::open_on(app, Rc::default(), None, Titlebar::Standard)
     }
 
     /// [`Stage::open`] for a menu-bar-only app, whose main window shows here as a windowed
     /// app's does.
     pub(crate) fn menu_bar_app() -> Result<Self, Box<dyn Error>> {
-        Self::open_on(TestAppContext::single(), Rc::default(), Some("Notes"))
+        Self::open_on(
+            TestAppContext::single(),
+            Rc::default(),
+            Some("Notes"),
+            Titlebar::Standard,
+        )
+    }
+
+    /// [`Stage::open`] with the main window's `titlebar`.
+    pub(crate) fn with_titlebar(titlebar: Titlebar) -> Result<Self, Box<dyn Error>> {
+        Self::open_on(TestAppContext::single(), Rc::default(), None, titlebar)
     }
 
     /// [`Stage::open`] on the fake text system of [`super::support::faces`], with every
     /// session reporting to `shared`, which the test may have filled first.
     pub(crate) fn on_fake_text(shared: Rc<Shared>) -> Result<Self, Box<dyn Error>> {
-        Self::open_on(super::support::faces::app(), shared, None)
+        Self::open_on(
+            super::support::faces::app(),
+            shared,
+            None,
+            Titlebar::Standard,
+        )
     }
 
     /// `menu_bar_app` names the app when it is a menu-bar-only one.
@@ -360,6 +402,7 @@ impl Stage {
         mut app: TestAppContext,
         shared: Rc<Shared>,
         menu_bar_app: Option<&str>,
+        titlebar: Titlebar,
     ) -> Result<Self, Box<dyn Error>> {
         let log = shared.log.clone();
         let exit = crate::application::Exit::new(Rc::new(move |_: &mut gpui::App| {
@@ -370,6 +413,7 @@ impl Stage {
         app.update(|cx| crate::app_menu::install(cx, "Notes", menu.clone()))?;
         let options = Options {
             title: LAUNCH_TITLE.into(),
+            titlebar,
             host_api_policy: dekto_core::HostApiPolicy {
                 write_clipboard: true,
                 file_drops: true,
@@ -384,25 +428,14 @@ impl Stage {
             limiter,
             ends,
         } = Transport::new(&options.host_api_policy)?;
-        let launch = Rc::new(Launch::new(
-            options,
-            Platform {
-                motion: || crate::motion::Preference::new(|| None),
-                scroller: || crate::scroller::Preference::new(|| None),
-                locale: || NativeLocale {
-                    time_zone: TIME_ZONE.with_borrow(Clone::clone),
-                    ..NativeLocale::fixed(crate::locale::Captured::en_us())
-                },
-                presenter: shared.presenter(),
-                panel: shared.panel.logging(&shared.log).seam(),
-            },
-        ));
+        let launch = Rc::new(Launch::new(options, shared.platform()));
         let (view, link) = shared.session(1).split();
         let applied = shared.clone();
         let discards = shared.clone();
         let window = app.open_active_window(size(px(640.0), px(480.0)), |window, cx| {
             let clipboard = launch.clipboard(limiter);
             let mut surface = launch.surface(root, tree, clipboard, view, window, cx);
+            surface.titlebar_wash.effect = applied.titlebar_wash();
             surface.close_button_effect =
                 Rc::new(move |_, enabled| applied.close_button.borrow_mut().push(enabled));
             surface

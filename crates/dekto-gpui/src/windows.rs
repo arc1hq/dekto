@@ -294,11 +294,12 @@ pub(crate) fn settle(main: &Entity<Surface>, cx: &mut App) -> bool {
 /// whether or not it is closable; the session goes on.
 fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx: &mut App) {
     let Opening { root, spec, slice } = opening;
-    let (background, close_button_effect, main_window) = {
+    let (background, close_button_effect, titlebar_wash, main_window) = {
         let main = main.read(cx);
         (
             main.background,
             main.close_button_effect.clone(),
+            main.titlebar_wash.beside(titlebar(spec.titlebar)),
             main.window,
         )
     };
@@ -328,6 +329,7 @@ fn open(main: &Entity<Surface>, core: &Entity<SessionCore>, opening: Opening, cx
             cx.new(|cx| {
                 let mut surface = Surface::secondary(&session, root, background, window, cx);
                 surface.close_button_effect = close_button_effect;
+                surface.titlebar_wash = titlebar_wash;
                 surface.launch_title = name;
                 if let Some(slice) = slice.take() {
                     surface.apply_first(slice, cx);

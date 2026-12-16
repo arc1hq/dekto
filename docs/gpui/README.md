@@ -134,6 +134,7 @@ windows, and how a commit reaches each window, lives in these modules:
 | `secure_input.rs`      | The system's protection of a focused password field ([PWD-1](../decisions/PWD-1.md)): `SecureInput`, the process's one owner and a GPUI `Global` that `run_process` installs; a `Claim` per surface; the `EventInput` seam (Carbon and `NSTextInputContext` in `secure_input/macos.rs`, one of the modules allowed `unsafe_code`, absent under `cfg(test)`; a recorder in tests)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `main_window.rs`       | What closing the main window does (`MainWindow`, a GPUI `Global`): its close button and Close Window ask the quit driver, or hide it in a menu-bar-only app ([TRAY-1](../decisions/TRAY-1.md) Stage B); `LaunchMode`, what `run_process` decides before the run loop (Accessory policy, hidden unfocused launch window, no launch activation); `reveal`, which the status `open` role, the quit driver and re-opening the app use; `reveal_for_sheet`, the same for a sheet about to begin on the hidden window; `leave_front` and `return_from_back`, which give the front back and undo it; `hold` and `follow_unhide`, which keep a window opened in an app the person hid off screen until the app comes back; hides and shows go through `PlatformEffects::{hide_main, show_main}` ([status item](components/status-item.md#menu-bar-only-apps)) |
 | `windows.rs`           | The windows a session opens beside its main window. A commit records its window changes and the opened windows' slices on `SessionCore::windows` inside its lease; `windows::settle`, after the commit's update, closes then opens platform windows with no lease held. Spec to `WindowOptions` (`window_options`), cascade placement, the per-window surface (`Surface::secondary`), what a hand close does (`close_requested`), the refused-open report, the injectable opener (`SessionWindows::opener`), each window's environment from its open (`environment::lend`, `Surface::install_beside`) and the key record that posts `window_key` (`Surface::key_changed`)                                                                                                                                                                             |
+| `titlebar_wash.rs`     | What a standard title bar shows of the wash its sheets lay over the page, handed over in the frame that paints it ([sheet](components/sheet.md#the-title-bar)); the view itself is `appkit::titlebar`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 [window.md](components/window.md#several-windows) describes the behaviour.
 
@@ -332,14 +333,16 @@ open or save panel filters by; objc2-user-notifications is the system notificati
 centre (`UNUserNotificationCenter`), which Dekto drives itself instead of through GPUI
 ([notifications](components/notifications.md#never-gpuis-notification-functions)). They
 are used only in the macOS code of `dekto_gpui`: `appkit` (`appkit::native_window`
-finds a window's GPUI view), `input_method`, `motion`, `scroller`, `non_blinking`,
+finds a window's GPUI view, and `appkit::titlebar` washes its title bar behind a
+[sheet](components/sheet.md#the-title-bar)), `input_method`, `motion`, `scroller`, `non_blinking`,
 `selection_colors`, `locale`, `linking`, `prompt`, `prompt::alert::macos` (Dekto's own
 [alerts](components/alert.md#keys-and-the-first-focus)), `quit_event`, `file_dialog::macos`
 (the open and save panels, [file dialog](components/file-dialog.md#appkit-panels)),
 `notifications::center`, `status_item::native`
 ([status item](components/status-item.md#appkit)), `status_item::install_native` (its
 main-thread marker) and `app_menu`'s `PlatformEffects::hide_main` (`orderOut:`), and in
-macOS-only tests, test support and the `dekto-gpui-platform-status-menu` check bin.
+macOS-only tests, test support and the `dekto-gpui-platform-status-menu` and
+`dekto-gpui-platform-titlebar` check bins.
 `quit_routes::install_system_quit` reads its main-thread marker the same way, and
 `dekto-gpui-platform-quit-event`, an app with no window that receives quit Apple Events from a
 second process, reaches them only through test support. The rows below are the window and input-method lookups; the later AppKit reads are listed
@@ -415,6 +418,9 @@ crates/dekto-gpui/
                                  an app's the same way, never shown, for the same bin
     quit_event_probe.rs          crate::quit_event_probe (macOS): installs the quit route and
                                  sends quit Apple Events, for dekto-gpui-platform-quit-event
+    titlebar_probe.rs            crate::titlebar_probe (macOS): windows that are never on the
+                                 screen, washed through the production code and drawn into a
+                                 bitmap, for dekto-gpui-platform-titlebar
   tests/*.rs                     integration test binaries (test-support feature); each
                                  root's inner attributes include #![cfg(test)]
   src/bin/platform_fonts.rs      dekto-gpui-platform-fonts (test-support): app fonts and the
@@ -430,6 +436,9 @@ crates/dekto-gpui/
   src/bin/platform_quit_event.rs   dekto-gpui-platform-quit-event (test-support): quit Apple
                                  Events between two processes, and what their sender hears;
                                  tests/platform_quit_event.rs starts it the same way
+  src/bin/platform_titlebar.rs   dekto-gpui-platform-titlebar (test-support): the sheet's wash
+                                 on a real title bar, pixel by pixel;
+                                 tests/platform_titlebar.rs starts it the same way
   examples/render_timing/        the timing benchmark, a directory example with test = true
     main.rs                      flag dispatch; lists every mode
     <family>.rs                  one mode family each; its //! header names its gates

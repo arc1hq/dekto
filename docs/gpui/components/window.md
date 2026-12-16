@@ -258,8 +258,10 @@ help is in the [QUIT-1 decision](../../decisions/QUIT-1.md).
 
 `quit_event::install` registers a `DektoQuitEventHandler`, a main-thread-only `NSObject`
 subclass whose one ivar is the route its events take (`quit_routes::SystemQuits`).
-`quit_event.rs` is one of the six
-`dekto-gpui` modules allowed `unsafe_code` (the others are `non_blinking.rs`, the caret
+`quit_event.rs` is one of the seven
+`dekto-gpui` modules allowed `unsafe_code` (the others are `appkit.rs`, whose view over a
+title bar is a defined class so that the pointer passes through it
+([sheet](sheet.md#the-title-bar)), `non_blinking.rs`, the caret
 blink setting lookup, `file_dialog/macos.rs`, which creates open and save panels,
 `notifications/center.rs`, the notification centre adapter, `status_item/native.rs`,
 whose status menu target is a defined class set with `setTarget:` and `setAction:`, and

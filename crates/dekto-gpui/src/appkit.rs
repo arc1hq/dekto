@@ -1,4 +1,4 @@
-//! Safe identity lookup of a GPUI window's `AppKit` objects.
+//! Identity lookup of a GPUI window's `AppKit` objects, and what Dekto changes in its title bar.
 
 use gpui::Window;
 use objc2::{MainThreadMarker, rc::Retained};
@@ -87,4 +87,216 @@ pub(crate) fn traffic_light_frames(
         frame(NSWindowButton::MiniaturizeButton)?,
         frame(NSWindowButton::ZoomButton)?,
     ])
+}
+
+/// Lays `wash` over the hosting window's title bar, or takes it away for `None`, on the
+/// GPUI main thread (hue-11f). A test window needs no platform effect.
+pub(crate) fn wash_titlebar(window: &Window, wash: Option<gpui::Hsla>) {
+    if let Some(native) = native_window(window) {
+        titlebar::wash(&native.window, &native.view, wash);
+    }
+}
+
+/// The view that dims a standard title bar behind an open sheet.
+///
+/// It is a subview of the title bar, found through public accessors alone:
+/// `standardWindowButton:` and that button's `superview`. It lies just below the lowest
+/// window button, and so over the title, a toolbar and a tab bar and under the buttons,
+/// where `AppKit`'s own wash for a sheet lies. A title bar that is not built that way is
+/// left as it is.
+pub(crate) mod titlebar {
+    #![expect(
+        unsafe_code,
+        reason = "a view the pointer passes through needs a defined class, and `superview` and a colour in the window's own colour space have only unsafe bindings"
+    )]
+
+    use gpui::{Hsla, Rgba};
+    use objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+    };
+    use objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSColor, NSCompositingOperation, NSRectFillUsingOperation,
+        NSView, NSWindow, NSWindowButton, NSWindowOrderingMode,
+    };
+    use objc2_foundation::{NSPoint, NSRect};
+    use std::{
+        cell::Cell,
+        ptr::{self, NonNull},
+    };
+
+    /// How far apart two edges may be, in points, and still count as one: less than a pixel
+    /// of any display.
+    const SAME_EDGE: f64 = 0.25;
+
+    define_class!(
+        // SAFETY: `NSView` allows subclassing and needs nothing of a subclass that keeps its
+        // designated initializer, and this class does not implement `Drop`; objc2 drops its
+        // ivars when the object is deallocated.
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "DektoTitlebarWash"]
+        #[ivars = Cell<Rgba>]
+        /// Fills itself with its ivar, whose alpha is 1. How much of the bar
+        /// that covers is the view's `alphaValue`, so a fade redraws nothing.
+        struct Strip;
+
+        impl Strip {
+            // SAFETY: `-(void)drawRect:(NSRect)dirtyRect` (`NSView.h`).
+            #[unsafe(method(drawRect:))]
+            fn draw_rect(&self, _dirty: NSRect) {
+                self.color().set();
+                // Over, not `NSRectFill`'s copy: without a layer of its own the view draws
+                // into the bar's.
+                NSRectFillUsingOperation(self.bounds(), NSCompositingOperation::SourceOver);
+            }
+
+            // SAFETY: `-(nullable NSView *)hitTest:(NSPoint)point` (`NSView.h`), which
+            // returns an object its caller does not own, as `method_id` makes it.
+            #[unsafe(method_id(hitTest:))]
+            fn hit_test(&self, _point: NSPoint) -> Option<Retained<NSView>> {
+                // Every click, drag and double click reaches what lies below.
+                None
+            }
+
+            // SAFETY: `@property (readonly) BOOL mouseDownCanMoveWindow` (`NSView.h`).
+            #[unsafe(method(mouseDownCanMoveWindow))]
+            fn mouse_down_can_move_window(&self) -> bool {
+                true
+            }
+        }
+    );
+
+    impl Strip {
+        fn new(frame: NSRect, mtm: MainThreadMarker) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(Cell::default());
+            // SAFETY: `initWithFrame:` is `NSView`'s designated initializer, takes one
+            // `NSRect` and returns the object it was sent to; the ivars are already set.
+            let strip: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+            strip.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            strip
+        }
+
+        /// The fill in the window's own colour space. GPUI's layer has none, which Core
+        /// Animation does not convert (`CAMetalLayer.h`, `colorspace`), so the page's wash
+        /// reaches the display as the numbers it is, and this one must too: a colour tagged
+        /// sRGB would be converted, and differ at the seam on a display of another gamma.
+        fn color(&self) -> Retained<NSColor> {
+            let Rgba { r, g, b, a } = self.ivars().get();
+            let [red, green, blue, alpha] = [r, g, b, a].map(f64::from);
+            let Some(space) = self.window().and_then(|window| window.colorSpace()) else {
+                return NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha);
+            };
+            if space.numberOfColorComponents() != 3 {
+                return NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha);
+            }
+            let mut components = [red, green, blue, alpha];
+            // SAFETY: the pointer is to the four numbers above, three for the space and one
+            // for alpha as counted, which outlive the call; `AppKit` copies them.
+            unsafe {
+                NSColor::colorWithColorSpace_components_count(
+                    &space,
+                    NonNull::from(&mut components).cast(),
+                    4,
+                )
+            }
+        }
+
+        fn show(&self, wash: Hsla) {
+            let fill = Rgba::from(wash.alpha(1.0));
+            if self.ivars().replace(fill) != fill {
+                self.setNeedsDisplay(true);
+            }
+            self.setAlphaValue(f64::from(wash.a));
+        }
+    }
+
+    /// Lays `wash` over `window`'s title bar, or takes it away for `None`. `content` is the
+    /// view the page is drawn in. Calling it again changes only what differs.
+    pub(crate) fn wash(window: &NSWindow, content: &NSView, wash: Option<Hsla>) {
+        let buttons: Vec<Retained<NSView>> = [
+            NSWindowButton::CloseButton,
+            NSWindowButton::MiniaturizeButton,
+            NSWindowButton::ZoomButton,
+        ]
+        .into_iter()
+        .filter_map(|kind| window.standardWindowButton(kind))
+        .map(|button| Retained::into_super(Retained::into_super(button)))
+        .collect();
+        let Some(bar) = buttons.first().and_then(|button| superview(button)) else {
+            return;
+        };
+        // Looked for, not kept: a surface that ended cannot leave one behind.
+        let shown = bar
+            .subviews()
+            .iter()
+            .find_map(|view| view.downcast::<Strip>().ok());
+        let Some(wash) = wash else {
+            if let Some(strip) = shown {
+                strip.removeFromSuperview();
+            }
+            return;
+        };
+        let strip = match shown {
+            Some(strip) => strip,
+            None if is_titlebar(&bar, window, content) => Strip::new(bar.bounds(), bar.mtm()),
+            None => return,
+        };
+        strip.show(wash);
+        // `AppKit` takes its title out and puts it back just below the close button, over the
+        // strip, when the appearance changes, in a layout pass that may still be due.
+        bar.layoutSubtreeIfNeeded();
+        let views = bar.subviews().to_vec();
+        let place = |wanted: &NSView| {
+            views
+                .iter()
+                .position(|view| Retained::as_ptr(view) == ptr::from_ref(wanted))
+        };
+        // One of them is in the bar: its superview is how the bar was found.
+        let lowest = buttons.iter().filter_map(|button| place(button)).min();
+        if let Some(lowest) = lowest
+            && place(&strip).map(|index| index + 1) != Some(lowest)
+        {
+            bar.addSubview_positioned_relativeTo(
+                &strip,
+                NSWindowOrderingMode::Below,
+                views.get(lowest).map(|view| &**view),
+            );
+        }
+    }
+
+    /// The view `view` lies in.
+    pub(crate) fn superview(view: &NSView) -> Option<Retained<NSView>> {
+        // SAFETY: a view does not retain its superview but clears the reference when that one
+        // goes, on the main thread, where every `NSView` is; the binding retains what it returns.
+        unsafe { view.superview() }
+    }
+
+    /// Whether `bar` is a title bar a wash may cover: as wide as the window it is in, and
+    /// above `content`. A bar `AppKit` took into a window of its own, as in full screen, lies
+    /// over no content of ours.
+    fn is_titlebar(bar: &NSView, window: &NSWindow, content: &NSView) -> bool {
+        let Some(host) = bar.window() else {
+            return false;
+        };
+        let content = (Retained::as_ptr(&host) == ptr::from_ref(window))
+            .then(|| content.convertRect_toView(content.bounds(), None));
+        covers_titlebar(
+            bar.convertRect_toView(bar.bounds(), None),
+            host.frame().size.width,
+            content,
+        )
+    }
+
+    /// [`is_titlebar`]'s rule on rectangles in the window's coordinates, whose y runs up.
+    pub(crate) fn covers_titlebar(bar: NSRect, width: f64, content: Option<NSRect>) -> bool {
+        bar.size.height > SAME_EDGE
+            && bar.origin.x.abs() <= SAME_EDGE
+            && (bar.size.width - width).abs() <= SAME_EDGE
+            && content.is_none_or(|content| {
+                bar.origin.y >= content.origin.y + content.size.height - SAME_EDGE
+            })
+    }
 }

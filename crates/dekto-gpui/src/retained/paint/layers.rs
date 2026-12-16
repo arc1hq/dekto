@@ -3,10 +3,11 @@
 
 use super::{ClippedQuad, Context, Scratch, Traversal, Visit};
 use crate::retained::{
+    Renderer,
     layout::{self, Origin},
     nodes::Slot,
 };
-use gpui::{BorderStyle, Bounds, Corners, Edges, px, quad};
+use gpui::{BorderStyle, Bounds, Corners, Edges, Hsla, px, quad};
 
 /// One root layer in the root's paint order, derived at commit
 /// (`Renderer::order_root_layers`) so a frame does no per-root-child work.
@@ -87,6 +88,15 @@ pub(super) fn restore_layers(traversal: &mut Traversal<'_>, root: Slot) {
         .extend(layers.iter().map(|layer| layer.slot));
 }
 
+impl Renderer {
+    /// What the latest frame's sheets laid over the page together: one wash with the effect
+    /// of all their backdrops, for what lies beside the content. `None` when no sheet drew
+    /// one.
+    pub(crate) fn sheet_wash(&self) -> Option<Hsla> {
+        self.paint.wash
+    }
+}
+
 /// The pinned context a `Visit::Layer` enters with, or `None` when it draws nothing.
 /// Takes the loop's scratch by reference and nothing by value larger than a register
 /// pair, so the loop keeps the shape `drain` documents.
@@ -145,6 +155,7 @@ fn place_sheet(
             ),
             clip: None,
         });
+        scratch.wash = Some(super::super::sheet::stack(scratch.wash, color));
     }
     traversal.hits.sheet_backdrop(id);
     let scale = traversal.scale;

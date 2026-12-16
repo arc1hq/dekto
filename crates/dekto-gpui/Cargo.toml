@@ -101,3 +101,15 @@ required-features = ["test-support"]
 [[test]]
 name = "platform_quit_event"
 required-features = ["test-support"]
+
+# AppKit windows live on the main thread, which no libtest test runs on, so the checks of the wash
+# on a title bar run as this process's `main` (tests/platform_titlebar.rs starts it). No window is
+# ever on the screen.
+[[bin]]
+name = "dekto-gpui-platform-titlebar"
+path = "src/bin/platform_titlebar.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "platform_titlebar"
+required-features = ["test-support"]

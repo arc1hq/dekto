@@ -231,6 +231,9 @@ pub(super) struct Scratch {
     preview_rows: Vec<super::input::PreviewRow>,
     /// Date fields' shaped lines and colour runs, one per `PaintOp::Date`.
     date_rows: Vec<super::date_field::DateRow>,
+    /// What the sheets this recording drew lay over the page together (`sheet::stack`);
+    /// `None` without a wash.
+    wash: Option<Hsla>,
 }
 
 impl Scratch {
@@ -242,6 +245,7 @@ impl Scratch {
         self.clips.0.clear();
         self.preview_rows.clear();
         self.date_rows.clear();
+        self.wash = None;
     }
 
     fn quad(&mut self, quad: ClippedQuad) {

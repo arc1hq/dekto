@@ -9,7 +9,7 @@ in, and no button answered Return. `Alert` refused a destructive button, so an a
 write "Delete" as an ordinary one, and Dekto then started the keyboard focus on it: by the
 code, one Space deleted.
 
-The stream is hue-1 to hue-10, hue-5b to hue-5d, hue-11a, hue-11c, hue-11e and hue-12. All of them
+The stream is hue-1 to hue-10, hue-5b to hue-5d, hue-11a, hue-11c, hue-11e, hue-11f and hue-12. All of them
 are in.
 
 ## Decision
@@ -119,6 +119,12 @@ a `ScrollView` the ring moves inside rather than being cut
 ([focus.md](../gpui/components/focus.md#the-focus-ring)). A click shows no ring, but for a text field
 and, since hue-12, a `DateCalendar`, as `NSDatePicker`
 ([after a click](../gpui/components/focus.md#after-a-click)).
+
+**Title bar behind a sheet (hue-11f).** An open sheet also washes a standard title bar, as AppKit's
+does: a view of Dekto's below the window's buttons shows the colour and alpha the frame laid over
+the page. It is found through public accessors only (`standardWindowButton:` and its `superview`),
+and a bar that is not as wide as its window, or not above the content, is left as AppKit draws it
+([sheet.md](../gpui/components/sheet.md#the-title-bar)).
 
 **Buttons and focus (hue-4, hue-5, hue-6).**
 
@@ -238,6 +244,7 @@ is its key while another button has the focus), hue-7 (the field's frame),
 hue-8a (panels on the new colours), hue-8b (controls on them, last and droppable), hue-9 (the
 chat and the gallery), hue-10 (what a second look beside AppKit found wrong in the controls'
 colours), hue-11a (the controls' shapes and sizes), hue-11c (a drawn magnifier, and the window
-behind its sheet), hue-11e (the system's focus ring), hue-12 (what the look at hue-11 on a screen
+behind its sheet), hue-11e (the system's focus ring), hue-11f (the sheet's
+wash on a standard title bar), hue-12 (what the look at hue-11 on a screen
 found: the thumbs' shadows, the ring after a click on a day, the Checkbox's marks, the ProgressBar's
 ends and edge, the date field's line).

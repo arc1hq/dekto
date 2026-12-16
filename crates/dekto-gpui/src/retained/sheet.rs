@@ -150,6 +150,16 @@ pub(super) fn backdrop(color: Hsla, strength: f32) -> Option<Hsla> {
     (strength > 0.0).then(|| color.opacity(strength))
 }
 
+/// The one wash that does what `under`, if any, and `over` painted on it do: a sheet over a
+/// sheet washes the page twice, in one colour, and lets through what both let through.
+pub(super) fn stack(under: Option<Hsla>, over: Hsla) -> Hsla {
+    let under = under.map_or(0.0, |wash| wash.a);
+    Hsla {
+        a: under + over.a - under * over.a,
+        ..over
+    }
+}
+
 #[cfg(test)]
 impl Renderer {
     /// Layout generation, which every compute after a write or at a new size bumps.
@@ -167,6 +177,28 @@ impl Renderer {
 mod tests {
     use super::*;
     const BACKDROP: Hsla = crate::selection_colors::SelectionColors::FALLBACK.sheet_backdrop;
+
+    /// What a sheet over a sheet does to the page, painted one wash after the other.
+    #[test]
+    fn one_wash_does_what_all_of_them_do() {
+        let half = BACKDROP.opacity(0.5);
+        let painted = |page: f32, washes: &[Hsla]| {
+            washes
+                .iter()
+                .fold(page, |below, wash| below + (wash.l - below) * wash.a)
+        };
+        for washes in [&[BACKDROP][..], &[BACKDROP, half], &[half, BACKDROP, half]] {
+            let one = washes
+                .iter()
+                .fold(None, |under, wash| Some(stack(under, *wash)))
+                .unwrap();
+            assert_eq!((one.h, one.s, one.l), (BACKDROP.h, BACKDROP.s, BACKDROP.l));
+            for page in [0.0, 0.118, 1.0] {
+                assert!((painted(page, &[one]) - painted(page, washes)).abs() < 1e-6);
+            }
+        }
+        assert_eq!(stack(None, half), half);
+    }
 
     fn at(x: f32, y: f32) -> Point<f32> {
         point(x, y)

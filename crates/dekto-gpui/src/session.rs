@@ -295,6 +295,7 @@ impl Launch {
             .core
             .update(cx, |core, _| core.clipboard = clipboard);
         surface.launch_title.clone_from(&self.title);
+        surface.titlebar_wash.opened_with(self.titlebar);
         surface.follow_motion((self.platform.motion)(), cx);
         surface.follow_scroller_style((self.platform.scroller)(), cx);
         surface.core.update(cx, |core, _| {
@@ -957,6 +958,7 @@ impl Stopped {
 /// The window's own state a surface passes to the one that replaces it.
 struct Heir {
     close_button_effect: crate::application::CloseButtonEffect,
+    titlebar_wash: crate::titlebar_wash::TitlebarWash,
     input: crate::input_method::Session,
     menu_rebuilt: usize,
     menu_declared: bool,
@@ -1028,6 +1030,7 @@ impl Surface {
         });
         Heir {
             close_button_effect: self.close_button_effect.clone(),
+            titlebar_wash: self.titlebar_wash.successor(),
             input: self.session.successor(),
             menu_rebuilt: menu.0,
             menu_declared: menu.1,
@@ -1041,6 +1044,7 @@ impl Surface {
         // Unknown until this surface's first frame applies it: an in-window sheet or an
         // alert's native one may have disabled it.
         self.close_button_enabled = None;
+        self.titlebar_wash = heir.titlebar_wash;
         self.session = heir.input;
         self.core.update(cx, |core, cx| {
             core.menu_budget.rebuilt = heir.menu_rebuilt;

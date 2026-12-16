@@ -125,7 +125,35 @@ reaching it, as layers are painted last and in order.
 The look changes at the commit that opens or closes the sheet, so the colours are back while the
 wash still fades, when the focus is. Everything that decides what a key, a drag, a tooltip or a
 secure field does reads `focus.inactive`, the window's own state, which a sheet does not touch.
-The title bar is AppKit's, and a standard one is not washed.
+
+### The title bar
+
+AppKit's wash covers the window with its title bar, under the window buttons. A standard title
+bar lies above Dekto's content, so it is washed with a view of its own (hue-11f): 255 reads 204
+and, in Dark, 38 reads 27, the title dims with it, and the buttons keep their look.
+
+- **What it shows** is what the frame laid over the page. `place_sheet` folds each backdrop it
+  records into one colour and alpha (`sheet::stack`, so a sheet over a sheet counts twice), and
+  `SurfaceElement::paint` hands the result to `TitlebarWash::follow` in the same call. The bar has
+  no clock, timer or fade of its own. A bar the content lies under (a transparent title bar) has
+  the page's wash already and gets none.
+- **The view** (`appkit::titlebar`) is a subview of the window buttons' `superview`, just below the
+  lowest button, so it lies over the title, a toolbar and tabs. It lets every click, drag and double
+  click through (`hitTest:` answers nil) and is no accessibility element. Its fill is opaque in the
+  window's own colour space, because GPUI's Metal layer is not colour matched, and the alpha is the
+  view's, so a fade redraws nothing.
+- **Its place is checked in every painted frame while a wash shows.** AppKit takes its title out and
+  puts it back below the close button, so over the wash, when the appearance changes. The next
+  frame puts the wash over it again.
+- **No hierarchy is taken for granted.** The bar must be as wide as its window and lie above the
+  content (`covers_titlebar`), or nothing is added: a window without buttons, or a macOS release
+  that builds its bar another way, shows the bar as AppKit draws it.
+- **It is gone** with the first frame after the sheet's exit. The view is looked for and not kept, so
+  the first frame of the next session takes away what a session that ended with a sheet open left.
+
+A standard bar and the page are dimmed in one main-thread turn, but by two layers: AppKit's is
+committed as the turn ends and GPUI's drawable is presented when the GPU is done, so a screen may
+show a step of the fade one frame apart.
 
 ## Motion
 
@@ -203,7 +231,7 @@ rendered.
 The same `Surface::window_items` update reconciles the window's red close button with
 `sheet_presented`, even without an application menu. It starts enabled, is disabled
 once at presentation and restored once at dismissal (after the exit fade). Quiet and
-fade frames make no platform call. A hidden sheet, a modal or a popover alone leaves
+fade frames make no platform call for it. A hidden sheet, a modal or a popover alone leaves
 it enabled; a Picker or modal above a sheet does not release it; overlapping sheet
 lifetimes do not flicker. `appkit::close_button_enabled` finds the window by identity,
 does nothing for GPUI test windows, changes only
@@ -228,10 +256,13 @@ asks the app first ([window](window.md#asking-before-a-quit)).
 - Placement, clip and accessibility bounds come from the same layout and window size,
   so painted, hit and published rectangles agree, including mid-fade and after a
   resize.
-- Fade frames run no layout compute and no restyle; no per-frame platform call.
+- Fade frames run no layout compute and no restyle. The one platform call of a painted frame is
+  the title bar's wash, made only while a sheet washes a window with a standard title bar and
+  once when it ends.
+- The wash of a standard title bar and of the page are one colour and alpha in every frame.
 - What is behind an open sheet draws as in a window that is not key, and nothing but its look
   depends on that.
 - Nothing outside the panel receives hover, cursor, press or context-menu input while
   a sheet is drawn.
 
-Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c
+Stage IDs: SH-0, SH-2, SH-3, SH-4, SH-5, SH-7, SH-7b, SH-8, RM-1, AX-PRESS-FOCUS, HUE-1, hue-11c, hue-11f

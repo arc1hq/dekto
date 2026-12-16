@@ -165,6 +165,7 @@ pub(crate) struct Surface {
     pub(crate) close_button_effect: CloseButtonEffect,
     /// The state last applied; `None` when the button's state is not known.
     pub(crate) close_button_enabled: Option<bool>,
+    pub(crate) titlebar_wash: crate::titlebar_wash::TitlebarWash,
     /// Follows the window's activation and stops native holds when the window closes or
     /// the app quits.
     pub(crate) subscriptions: gpui::Subscription,
@@ -262,6 +263,7 @@ impl Surface {
                 let _ = (window, enabled);
             }),
             close_button_enabled: Some(true),
+            titlebar_wash: crate::titlebar_wash::TitlebarWash::native(),
             subscriptions: gpui::Subscription::join(
                 activation_subscription,
                 gpui::Subscription::join(closed_subscription, quit_subscription),

@@ -1,0 +1,222 @@
+//! Checks the wash on a standard title bar on the main thread, where `AppKit` windows live
+//! and no libtest test runs; `tests/platform_titlebar.rs` starts this process and reads its
+//! lines (hue-11f).
+//!
+//! It builds real `NSWindow`s, never orders one in, washes them through the production code
+//! (`dekto_gpui::titlebar_probe`) and compares drawings: every pixel of the bar outside the
+//! buttons, the title's among them, is what the wash makes of the pixel without it.
+//!
+//! Prints `ok <check>` for each check that holds and `FAIL <check>: <detail>` for each that
+//! does not, and exits with failure if any failed.
+
+#[cfg(target_os = "macos")]
+fn main() -> std::process::ExitCode {
+    if checks::run() {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::FAILURE
+    }
+}
+
+/// The wash on a title bar is macOS's; elsewhere there is nothing to check.
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+mod checks {
+    use dekto_gpui::titlebar_probe::{Frame, Look, Shot, TitlebarProbe, Wash};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+    /// Runs every check; whether all held.
+    pub(super) fn run() -> bool {
+        let Some(mtm) = MainThreadMarker::new() else {
+            println!("FAIL main thread: this process must check on its main thread");
+            return false;
+        };
+        // Never an app a person could see or bring to the front.
+        NSApplication::sharedApplication(mtm)
+            .setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+        let mut held = true;
+        for (check, result) in [
+            (
+                "every step of a fade dims the whole bar with its title",
+                dims(mtm),
+            ),
+            (
+                "on a display of another gamma the wash is the same numbers",
+                matches(mtm),
+            ),
+            (
+                "the wash lies just below the buttons, for nobody to meet",
+                lies(mtm),
+            ),
+            ("a wash given again stays the one view", again(mtm)),
+            (
+                "after a change of appearance the next frame dims the title again",
+                turns(mtm),
+            ),
+            ("the wash grows with the bar", grows(mtm)),
+            ("a bar without its wash is as it was", leaves(mtm)),
+            (
+                "a bar over the content, and a window without one, get none",
+                others(mtm),
+            ),
+        ] {
+            match result {
+                Ok(()) => println!("ok {check}"),
+                Err(detail) => {
+                    held = false;
+                    println!("FAIL {check}: {detail}");
+                }
+            }
+        }
+        held
+    }
+
+    fn expect(holds: bool, detail: impl FnOnce() -> String) -> Result<(), String> {
+        if holds { Ok(()) } else { Err(detail()) }
+    }
+
+    /// Whether `washed` is `plain` with `wash` over it, to within a level of rounding.
+    fn dimmed(plain: &Shot, washed: &Shot, wash: Wash) -> Result<(), String> {
+        expect(
+            plain.rows.len() == washed.rows.len() && plain.pixels().count() > 0,
+            || "the two drawings do not match in size, or are empty".to_owned(),
+        )?;
+        let furthest = plain
+            .rows
+            .iter()
+            .flatten()
+            .zip(washed.rows.iter().flatten())
+            .filter_map(|(plain, washed)| Some(((*plain)?, (*washed)?)))
+            .map(|(plain, washed)| {
+                let expected = plain * (1.0 - wash.alpha) + wash.grey * 255.0 * wash.alpha;
+                (plain, washed, (washed - expected).abs())
+            })
+            .max_by(|one, other| one.2.total_cmp(&other.2));
+        let Some((plain, washed, off)) = furthest else {
+            return Err("no pixel outside the buttons".to_owned());
+        };
+        expect(off <= 1.5, || {
+            format!("{plain} became {washed}, {off} from what {wash:?} makes of it")
+        })
+    }
+
+    fn washed(probe: &TitlebarProbe, shown: f32) -> (Shot, Wash) {
+        probe.wash(Some(shown));
+        (probe.shot(), probe.wash_of(shown))
+    }
+
+    fn dims(mtm: MainThreadMarker) -> Result<(), String> {
+        for look in [Look::Light, Look::Dark] {
+            let probe = TitlebarProbe::new(Frame::Standard, look, mtm);
+            let plain = probe.shot();
+            let first = plain.pixels().next();
+            expect(
+                plain
+                    .pixels()
+                    .any(|pixel| first.is_some_and(|first| (pixel - first).abs() > 30.0)),
+                || format!("{look:?}: the bar shows no title"),
+            )?;
+            for shown in [0.1, 0.35, 0.8, 1.0] {
+                let (shot, wash) = washed(&probe, shown);
+                dimmed(&plain, &shot, wash)
+                    .map_err(|detail| format!("{look:?}, {shown} of the way: {detail}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The page's wash reaches a display as numbers it does not convert, so the bar's must.
+    fn matches(mtm: MainThreadMarker) -> Result<(), String> {
+        for look in [Look::Light, Look::Dark] {
+            let probe = TitlebarProbe::new(Frame::Standard, look, mtm);
+            probe.set_other_gamma();
+            let plain = probe.shot();
+            let (shot, wash) = washed(&probe, 1.0);
+            dimmed(&plain, &shot, wash).map_err(|detail| format!("{look:?}: {detail}"))?;
+        }
+        Ok(())
+    }
+
+    fn lies(mtm: MainThreadMarker) -> Result<(), String> {
+        let probe = TitlebarProbe::new(Frame::Standard, Look::Light, mtm);
+        let hits = probe.hits();
+        expect(hits.iter().flatten().count() > 0, || "no hits".to_owned())?;
+        expect(!probe.wash_below_buttons(), || "before the wash".to_owned())?;
+        probe.wash(Some(1.0));
+        expect(probe.wash_below_buttons(), || "its place".to_owned())?;
+        expect(probe.hits() == hits, || {
+            "the pointer meets other views".to_owned()
+        })
+    }
+
+    fn again(mtm: MainThreadMarker) -> Result<(), String> {
+        let probe = TitlebarProbe::new(Frame::Standard, Look::Light, mtm);
+        let before = probe.views();
+        for shown in [0.2, 0.2, 1.0, 1.0] {
+            probe.wash(Some(shown));
+            let views = probe.views();
+            expect(views == before + 1, || format!("{views} after {before}"))?;
+        }
+        Ok(())
+    }
+
+    fn turns(mtm: MainThreadMarker) -> Result<(), String> {
+        // Once its appearance has changed, with or without a wash, `AppKit` rules the bar off
+        // with a line one point high in a view above the one the buttons are in. It is a
+        // black that lets the wash through, not a part of the bar the wash lies over.
+        let above_line = |mut shot: Shot| {
+            shot.rows
+                .truncate(shot.rows.len().saturating_sub(shot.scale));
+            shot
+        };
+        let mut probe = TitlebarProbe::new(Frame::Standard, Look::Light, mtm);
+        probe.wash(Some(1.0));
+        let _ = probe.shot();
+        probe.set_look(Look::Dark);
+        // The frame may come before `AppKit`'s own layout, as here.
+        let (first, wash) = washed(&probe, 1.0);
+        let (second, _) = washed(&probe, 1.0);
+        probe.wash(None);
+        let plain = above_line(probe.shot());
+        let (first, second) = (above_line(first), above_line(second));
+        dimmed(&plain, &first, wash).map_err(|detail| format!("the first frame: {detail}"))?;
+        dimmed(&plain, &second, wash).map_err(|detail| format!("the second frame: {detail}"))
+    }
+
+    fn grows(mtm: MainThreadMarker) -> Result<(), String> {
+        let probe = TitlebarProbe::new(Frame::Standard, Look::Light, mtm);
+        probe.wash(Some(1.0));
+        probe.set_width(560.0);
+        let wide = probe.shot();
+        probe.wash(None);
+        dimmed(&probe.shot(), &wide, probe.wash_of(1.0))
+    }
+
+    fn leaves(mtm: MainThreadMarker) -> Result<(), String> {
+        let probe = TitlebarProbe::new(Frame::Standard, Look::Dark, mtm);
+        let (views, plain) = (probe.views(), probe.shot());
+        probe.wash(Some(1.0));
+        let _ = probe.shot();
+        probe.wash(None);
+        probe.wash(None);
+        expect(probe.views() == views, || "a view is left".to_owned())?;
+        expect(probe.shot().rows == plain.rows, || {
+            "the drawing differs".to_owned()
+        })
+    }
+
+    fn others(mtm: MainThreadMarker) -> Result<(), String> {
+        for frame in [Frame::ContentBelow, Frame::Bare] {
+            let probe = TitlebarProbe::new(frame, Look::Light, mtm);
+            let views = probe.views();
+            probe.wash(Some(1.0));
+            expect(views > 0 && probe.views() == views, || {
+                format!("{frame:?} got a view")
+            })?;
+        }
+        Ok(())
+    }
+}

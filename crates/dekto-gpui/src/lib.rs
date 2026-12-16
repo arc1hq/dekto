@@ -96,6 +96,7 @@ mod status_item;
 mod stopped;
 mod style;
 mod system_colors;
+mod titlebar_wash;
 mod transport;
 mod window_router;
 mod windows;
@@ -129,3 +130,7 @@ pub mod quit_event_probe;
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 #[path = "test_support/status_probe.rs"]
 pub mod status_probe;
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+#[path = "test_support/titlebar_probe.rs"]
+pub mod titlebar_probe;
