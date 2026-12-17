@@ -3,6 +3,7 @@
 
 #[cfg(any(test, feature = "test-support"))]
 use super::RowIndex;
+use super::emptied::Showing;
 use super::geometry::{ListGeometry, ModeRows, list_cross, mounted_node};
 use super::state::WaitingScroll;
 use super::sticky::{occupied_main, sticky_placement};
@@ -170,8 +171,11 @@ impl Renderer {
         // As a View's request does (`landed`), whether or not it moved anything.
         let at_end = self.at_end(slot);
         self.land_list(slot, at_end);
-        if !at_end && matches!(target, dekto_core::ScrollTarget::Offset(_)) {
-            self.focus.scroll_holds.remove(&self.nodes.get(slot).id);
+        let id = self.nodes.get(slot).id;
+        // The content of one that shows nothing would take it back to the edge it keeps.
+        let lands = !at_end && self.showing(id) != Showing::Nothing;
+        if lands && matches!(target, dekto_core::ScrollTarget::Offset(_)) {
+            self.focus.scroll_holds.remove(&id);
         }
         moved
     }

@@ -247,12 +247,7 @@ impl Renderer {
                 state.showing = Showing::New;
                 // The rows at that edge are not on their way, whatever was asked for last.
                 state.last_posted = None;
-                Kept {
-                    held: None,
-                    offset: 0.0,
-                    ..kept
-                }
-                .corrected(&state.rows)
+                kept.at_edge().corrected(&state.rows)
             } else {
                 kept.corrected(&state.rows)
             };

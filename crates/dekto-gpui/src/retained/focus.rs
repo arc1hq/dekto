@@ -70,8 +70,9 @@ pub(super) enum ScrollHold {
     /// Keep a list at this offset while that is at its end. Rows estimated too short, or a
     /// viewport that its measured row is still to shrink, end before the place that was
     /// asked for, or in view of it: the list would stop short of it, and one that declares
-    /// `stick_to_end` would follow an end that is not there. Anywhere else the anchor of the
-    /// leading row keeps what the list shows.
+    /// `stick_to_end` would follow an end that is not there. Also while the list shows
+    /// nothing, as it goes back to the edge it keeps once its empty rows get their content.
+    /// Anywhere else the anchor of the leading row keeps what the list shows.
     Offset(dekto_core::ScrollOffset),
 }
 

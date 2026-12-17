@@ -149,11 +149,13 @@ fn viewport(late: &mut Late) -> f64 {
 
 /// The rows of a list all get empty wherever it is, and their content back at rest or while it
 /// looks through them. From the frame of that on, whatever it draws begins with its first row,
-/// or ends with its last if it follows its end. Returns whether it was at rest.
-fn refill(app: &mut TestAppContext, seed: u64) -> bool {
+/// or ends with its last if it follows its end. Once it has drawn some it is never blank, unless
+/// it is `windowed` and JS has taken that row away. Returns whether it was at rest.
+fn refill(app: &mut TestAppContext, seed: u64, windowed: bool) -> bool {
     let mut random = Random(0x6c73_7439 + seed);
     let mut case = Case::of(&mut random);
     case.reading.estimate = Some([10.0, 40.0, 100.0, 300.0][random.below(4) as usize]);
+    case.reading.windowed = windowed;
     case.headers = None;
     case.rows = [5, 120, 700, 1_500][random.below(4) as usize];
     let mut feed = Feed::closed(app, case.reading);
@@ -195,6 +197,10 @@ fn refill(app: &mut TestAppContext, seed: u64) -> bool {
     let blank = late.feed.read_row().is_none();
     let (_, follows) = late.feed.end();
     let heights: Vec<_> = (0..count).map(|_| case.height(&mut random)).collect();
+    // JS may have read a request before the fill, and answer it after that.
+    let outdated = (random.below(2) == 0)
+        .then(|| late.read_request())
+        .flatten();
     late.resize(0..count, |row| heights[row]);
     let tall = |height: &f64| *height > 0.0;
     let Some(first) = heights.iter().position(tall).filter(|_| blank) else {
@@ -202,25 +208,42 @@ fn refill(app: &mut TestAppContext, seed: u64) -> bool {
     };
     let last = heights.iter().rposition(tall).unwrap_or(first);
     let length: f64 = heights.iter().sum();
-    let mut filled = false;
-    while late.deliver() {
-        filled = true;
-    }
     let mut drawn = false;
-    for _ in 0..400 {
-        let at_end = follows && length > viewport(&mut late);
+    let mut look = |late: &mut Late| {
+        let at_end = follows && length > viewport(late);
         if let Some(fault) = late.misplaced(at_end, first..last) {
             panic!("{fault}: {context}");
         }
-        drawn |= late.feed.read_row().is_some();
+        let shows = late.feed.read_row().is_some();
+        let edge = if at_end { last } else { first };
+        assert!(
+            shows || !drawn || late.awaits(edge),
+            "it is blank again: {context}"
+        );
+        drawn |= shows;
+        drawn
+    };
+    let filled = late.deliver();
+    if filled {
         // Where every row it starts with was mounted, the frame of the fill has them.
-        assert!(drawn || !rests || !filled, "nothing is drawn: {context}");
+        assert!(
+            look(&mut late) || (windowed && !rests),
+            "nothing is drawn: {context}"
+        );
+    }
+    if let Some(range) = outdated {
+        late.answer_to(range);
+    }
+    let mut shown = false;
+    for _ in 0..400 {
         let drew = late.feed.window.step(16) > 0;
+        shown = look(&mut late);
         if !(late.answer() | late.deliver() | drew) {
             break;
         }
+        shown = look(&mut late);
     }
-    assert!(drawn || !filled, "nothing is ever drawn: {context}");
+    assert!(shown || !filled, "nothing is ever drawn: {context}");
     late.rest();
     late.assert_shown(&context);
     rests
@@ -233,7 +256,15 @@ fn a_list_emptied_whole_and_filled_again_begins_at_the_edge_it_keeps(app: &mut T
     // were mounted again, and still taken to be as empty as before that.
     const FOUND: [u64; 3] = [2_642, 9_108, 6_028];
     let seeds = (0..48).chain(FOUND);
-    let rests = seeds.filter(|&seed| refill(app, seed)).count();
+    let rests = seeds.filter(|&seed| refill(app, seed, true)).count();
+    assert!(rests > 12, "{rests} cases were at rest");
+}
+
+#[gpui::test]
+fn a_plain_list_emptied_whole_and_filled_again_begins_at_the_edge_it_keeps(
+    app: &mut TestAppContext,
+) {
+    let rests = (0..48).filter(|&seed| refill(app, seed, false)).count();
     assert!(rests > 12, "{rests} cases were at rest");
 }
 

@@ -94,6 +94,11 @@ impl Renderer {
         } else {
             self.lists.estimated.remove(&node.id());
         }
+        // Only a measured list whose rows are all mounted is asked what it showed. A fixed one
+        // that seemed to show nothing would not keep its place.
+        if !matches!(mode, ExtentMode::Estimated(_)) || list_config(node).windowed {
+            self.lists.showing.remove(&node.id());
+        }
         index.sticky = sticky;
         let metadata = &list_config(node).row_metadata;
         let mut sticky = index.sticky.take();

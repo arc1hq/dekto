@@ -6,6 +6,7 @@
 use super::MeasurementCounters;
 use super::RowIndex;
 use super::admission::{PlacementMemo, RowWorkBudget};
+use super::emptied::Showing;
 use super::restore::{Presented, Restore};
 use super::windowed::Windowed;
 use dekto_core::{NodeId, NodeMap, NodeSet};
@@ -104,6 +105,9 @@ pub(in crate::retained) struct Lists {
     /// Anchors captured by commits since the list's last layout, restored by its next
     /// layout against the final geometry of every such commit. Hidden lists keep theirs.
     pub(in crate::retained) restores: NodeMap<Restore>,
+    /// What each measured list whose rows are all mounted last showed; a windowed list's is in
+    /// its `Windowed`. One without an entry has shown nothing yet.
+    pub(in crate::retained) showing: NodeMap<Showing>,
     /// Accepted `scroll_list` requests awaiting their list's next layout, latest per
     /// list. Empty unless a commit asked for one, so layout checks only `is_empty`.
     pub(in crate::retained) scrolls: NodeMap<WaitingScroll>,
@@ -179,7 +183,7 @@ impl Lists {
     }
 
     /// Forgets list `id`, whose declaration was dropped or which was destroyed: its
-    /// membership, windowed state, mode, estimate, presented geometry and restore.
+    /// membership, windowed state, mode, estimate, presented geometry, what it showed and restore.
     /// Pending scroll requests, placements and row work are released elsewhere.
     pub(in crate::retained) fn forget(&mut self, id: NodeId) {
         self.windowed.remove(&id);
@@ -187,6 +191,7 @@ impl Lists {
         self.declared.remove(&id);
         self.estimated.remove(&id);
         self.presented.remove(&id);
+        self.showing.remove(&id);
         self.restores.remove(&id);
     }
 }

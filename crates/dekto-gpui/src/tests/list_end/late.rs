@@ -1,5 +1,5 @@
-//! JS as an app has it, for a windowed list: it answers late, and what it sends takes a while
-//! to arrive. [`Late`] is a [`Feed`] whose commits wait.
+//! JS as an app has it: it answers late, and what it sends takes a while to arrive. [`Late`] is
+//! a [`Feed`] whose commits wait. One that is not windowed asks for nothing.
 use super::*;
 use dekto_core::ListRange;
 use std::collections::VecDeque;
@@ -29,7 +29,6 @@ pub(super) struct Late {
 impl Late {
     /// `feed` once it has opened.
     pub(super) fn new(feed: Feed) -> Self {
-        assert!(feed.reading.windowed, "any other list asks for nothing");
         let mut late = Self {
             feed,
             heard: None,
@@ -86,12 +85,23 @@ impl Late {
         self.sent.push_back(ops);
     }
 
-    /// JS reads the newest request. Returns whether there was one.
-    pub(super) fn answer(&mut self) -> bool {
+    /// JS reads the newest request, and is busy with something else before it answers that.
+    pub(super) fn read_request(&mut self) -> Option<ListRange> {
         self.hear();
-        let Some(range) = self.heard.take() else {
-            return false;
-        };
+        self.heard.take()
+    }
+
+    /// JS reads the newest request and answers it. Returns whether there was one.
+    pub(super) fn answer(&mut self) -> bool {
+        let range = self.read_request();
+        if let Some(range) = range {
+            self.answer_to(range);
+        }
+        range.is_some()
+    }
+
+    /// JS answers a request that it has read.
+    pub(super) fn answer_to(&mut self, range: ListRange) {
         let rows = self.feed.rows.len();
         let window = range.start() as usize..range.end() as usize;
         let pins: Vec<_> = range.focus().into_iter().chain(range.drag()).collect();
@@ -104,7 +114,6 @@ impl Late {
             self.pins = pins;
             self.mount(0, 0, &[], window);
         }
-        true
     }
 
     /// Native gets JS's next commit, if there is one.
@@ -115,6 +124,12 @@ impl Late {
         self.feed.window.commit(ops).unwrap();
         self.hear();
         true
+    }
+
+    /// Whether JS has yet to mount row `row`, or to take back what took it away, or either is
+    /// on its way.
+    pub(super) fn awaits(&self, row: usize) -> bool {
+        self.feed.rows[row].node.is_none() || !self.sent.is_empty()
     }
 
     /// Frames, answers and commits until nothing is left to do.
@@ -295,8 +310,8 @@ impl Late {
 
     /// What is wrong with the rows drawn if a list is at one edge of those from `rows.start` to
     /// `rows.end`, which are the first and the last to take room: at their end if it `follows`
-    /// that. Either the row there is drawn at the viewport's edge, or JS has not mounted it, and
-    /// those that it has leave room for it.
+    /// that. Either the row there is drawn at the viewport's edge, or native waits for JS to mount
+    /// it, and those that are drawn leave room for it.
     pub(super) fn misplaced(&mut self, follows: bool, rows: Range<usize>) -> Option<String> {
         let viewport = f64::from(self.feed.window.bounds(LIST).unwrap().size.height);
         let (first, (top, _)) = self.feed.read_row()?;
@@ -313,13 +328,20 @@ impl Late {
         let placed = if row == edge {
             gap.abs() < SNAP
         } else {
-            self.feed.rows[edge].node.is_none() && gap > SNAP
+            self.awaits(edge) && gap > SNAP
         };
         (!placed).then(|| format!("row {row} is drawn {gap} points from the edge of row {edge}"))
     }
 
     /// What native takes each row to have.
     fn extents(&mut self) -> Vec<f64> {
+        if !self.feed.reading.windowed {
+            let nodes: Vec<_> = self.feed.rows.iter().map(|row| row.node.unwrap()).collect();
+            return self.feed.window.read(|surface| {
+                let row = |node| surface.renderer.measured_row(id(LIST), id(node)).extent;
+                nodes.iter().map(|&node| row(node)).collect()
+            });
+        }
         let rows = u32::try_from(self.feed.rows.len()).unwrap();
         let read = |surface: &Surface| {
             let row = |row| surface.renderer.logical_row(id(LIST), row).unwrap().extent;

@@ -1155,6 +1155,12 @@ commit like any other: the keyed anchor absorbs the change of never-measured row
 above it, so rows on screen do not move. Both modes use keyed commit anchoring;
 changing mode or axis resets to the new mode's clamped start.
 
+A list that shows no row, because all that it has measured are empty, keeps no place but an
+edge: its start, or the end it follows. If most of the rows that it found empty change in one
+go and one gets an extent, it goes back to that edge in the same frame, and takes those that
+it has not measured since to be as long as estimated. A `scroll_list` or `focus` request that
+is still settling wins over the edge. If fewer change, the list stays with those.
+
 Estimated lists share a surface budget of 32 row-island computations per native
 frame, including nested lists, re-entry after eviction and focus retries. A row
 whose island is already ready and clean costs nothing. Fixed lists take no
@@ -1479,10 +1485,10 @@ What a list must not lack are the rows of its layout window: those in the viewpo
 rows of no extent right before and after those, up to 64 at either edge, as an unmounted one
 could not get an extent; if all its rows are empty, there is nowhere to scroll to, and it
 has the 512 at the edge the list keeps. Until it has been through them all, a list that shows
-none of its rows asks for those that it does not know yet. If most of the rows that it found
-empty and has mounted change in one go meanwhile, and one gets an extent, all have: the list
-goes back to the edge it keeps, its start or the end it follows, takes every row that it has
-not measured since to be as long as estimated, and asks for the rows there at once.
+none of its rows asks for those that it does not know yet. If most of the empty rows that it
+has mounted change in one go meanwhile, and one gets an extent, all have: the list goes
+[back to the edge it keeps](#measured-rows), takes the unmounted rows too to be as long as
+estimated, and asks for the rows there at once.
 
 A request is needed when a row of the layout window is unmounted, when the mounted rows
 fail to cover the viewport plus 1.5 viewports ahead in the scroll direction, or when a

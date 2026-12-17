@@ -1,9 +1,12 @@
-//! A long windowed list whose rows all get empty and then their content again (lst-9). Native
+//! A long list whose rows all get empty and then their content again (lst-9, lst-10). Native
 //! looks through the empty rows for one that takes room, and the content may come at any
 //! moment of that or after it. A list of empty rows has no place but the edge it keeps.
 use super::late::Late;
 use super::*;
 
+mod plain;
+
+/// How many rows a windowed list has.
 const ROWS: usize = 3_000;
 
 /// Heights of one to five lines.
@@ -19,34 +22,40 @@ enum Place {
     End,
 }
 
-/// A list of rows that are of [`lines`] height, at rest at `place`.
-fn filled(app: &mut TestAppContext, estimate: f64, sticks: bool, place: Place) -> Late {
-    let reading = Reading {
+/// A windowed list of measured rows.
+const fn windowed(estimate: f64) -> Reading {
+    Reading {
         windowed: true,
         estimate: Some(estimate),
-    };
+    }
+}
+
+/// A list of rows that are of [`lines`] height, at rest at `place`.
+fn filled(app: &mut TestAppContext, reading: Reading, sticks: bool, place: Place) -> Late {
+    let rows = if reading.windowed { ROWS } else { plain::ROWS };
     let mut feed = Feed::closed(app, reading);
     feed.open(&[], sticks, Vec::new());
     let mut late = Late::new(feed);
-    let heights: Vec<_> = (0..ROWS).map(lines).collect();
+    let heights: Vec<_> = (0..rows).map(lines).collect();
     late.edit(0, 0, &heights);
     late.rest();
     late.send(vec![match place {
         Place::Start => to_offset(0.0),
-        Place::Middle => to_row(ROWS / 2),
+        Place::Middle => to_row(rows / 2),
         Place::End => to_end(),
     }]);
     late.rest();
     late
 }
 
-/// Each list of these tests, with what it is.
-fn each(app: &mut TestAppContext, mut test: impl FnMut(Late, &str)) {
+/// Each list of these tests read as `reading` says, with what it is.
+fn each(app: &mut TestAppContext, reading: fn(f64) -> Reading, mut test: impl FnMut(Late, &str)) {
     for estimate in [60.0, 100.0] {
         for sticks in [false, true] {
             for place in [Place::Start, Place::Middle, Place::End] {
-                let context = format!("estimate {estimate}, sticks {sticks}, {place:?}");
-                test(filled(app, estimate, sticks, place), &context);
+                let reading = reading(estimate);
+                let context = format!("{reading:?}, sticks {sticks}, {place:?}");
+                test(filled(app, reading, sticks, place), &context);
             }
         }
     }
@@ -66,11 +75,12 @@ fn frame(late: &mut Late) -> bool {
 #[track_caller]
 fn fill(late: &mut Late, context: &str) {
     let (_, follows) = late.feed.end();
-    late.resize(0..ROWS, lines);
+    let rows = late.feed.rows.len();
+    late.resize(0..rows, lines);
     while late.deliver() {}
     let mut drawn = false;
     for _ in 0..2_000 {
-        if let Some(fault) = late.misplaced(follows, 0..ROWS - 1) {
+        if let Some(fault) = late.misplaced(follows, 0..rows - 1) {
             panic!("{fault}: {context}");
         }
         drawn |= late.feed.read_row().is_some();
@@ -85,12 +95,13 @@ fn fill(late: &mut Late, context: &str) {
 
 #[gpui::test]
 fn a_list_emptied_whole_and_filled_at_rest_starts_at_the_edge_it_keeps(app: &mut TestAppContext) {
-    each(app, |mut late, context| {
-        late.resize(0..ROWS, |_| 0.0);
+    let mut test = |mut late: Late, context: &str| {
+        let rows = late.feed.rows.len();
+        late.resize(0..rows, |_| 0.0);
         late.rest();
         late.assert_shown(context);
         let (_, follows) = late.feed.end();
-        late.resize(0..ROWS, lines);
+        late.resize(0..rows, lines);
         assert!(late.deliver());
         // JS had these rows mounted, so the frame of the fill itself shows them.
         let (first, (top, _)) = late
@@ -101,7 +112,9 @@ fn a_list_emptied_whole_and_filled_at_rest_starts_at_the_edge_it_keeps(app: &mut
             assert_eq!((first, top), (0, 0.0), "{context}");
         }
         fill(&mut late, context);
-    });
+    };
+    each(app, windowed, &mut test);
+    each(app, plain::reading, &mut test);
 }
 
 /// It stepped back through rows it had been through, 64 at a time, with blank frames between.
@@ -110,7 +123,7 @@ fn a_list_filled_while_it_looks_through_empty_rows_starts_at_the_edge_it_keeps(
     app: &mut TestAppContext,
 ) {
     for away in [1, 600, 1_200] {
-        each(app, |mut late, context| {
+        each(app, windowed, |mut late, context| {
             let last = ROWS - 1;
             late.resize(0..ROWS, |_| 0.0);
             assert!(late.deliver());
@@ -138,11 +151,7 @@ fn a_list_filled_while_it_looks_through_empty_rows_starts_at_the_edge_it_keeps(
 /// Rows that have no content yet when the list opens are no other.
 #[gpui::test]
 fn a_list_that_opens_with_empty_rows_starts_at_its_edge_once_they_fill(app: &mut TestAppContext) {
-    let reading = Reading {
-        windowed: true,
-        estimate: Some(60.0),
-    };
-    let mut feed = Feed::closed(app, reading);
+    let mut feed = Feed::closed(app, windowed(60.0));
     feed.open(&[], false, Vec::new());
     let mut late = Late::new(feed);
     late.edit(0, 0, &vec![0.0; ROWS]);
@@ -152,11 +161,9 @@ fn a_list_that_opens_with_empty_rows_starts_at_its_edge_once_they_fill(app: &mut
     fill(&mut late, "opened empty");
 }
 
-/// The list is in a measured row that the commit of the fill resizes, and so has not got its
-/// size when it goes back. Its place until then is what the commit kept.
-#[gpui::test]
-fn a_list_in_a_row_that_is_resized_with_it_goes_back_too(app: &mut TestAppContext) {
-    let mut late = filled(app, 100.0, false, Place::Middle);
+/// Moves the list into a measured row of another one, below 20 points of other content.
+/// Returns the node of that.
+fn into_measured_row(late: &mut Late) -> u64 {
     let outer = late.feed.next;
     let (before, row, space) = (outer + 1, outer + 2, outer + 3);
     late.feed.next += 4;
@@ -184,6 +191,15 @@ fn a_list_in_a_row_that_is_resized_with_it_goes_back_too(app: &mut TestAppContex
         append(row, LIST),
     ]);
     late.rest();
+    space
+}
+
+/// The list is in a measured row that the commit of the fill resizes, and so has not got its
+/// size when it goes back. Its place until then is what the commit kept.
+#[gpui::test]
+fn a_list_in_a_row_that_is_resized_with_it_goes_back_too(app: &mut TestAppContext) {
+    let mut late = filled(app, windowed(100.0), false, Place::Middle);
+    let space = into_measured_row(&mut late);
     late.resize(0..ROWS, |_| 0.0);
     while late.feed.mounted.end < ROWS - 200 {
         assert!(frame(&mut late), "{:?}", late.feed.mounted);
@@ -200,7 +216,7 @@ fn a_list_in_a_row_that_is_resized_with_it_goes_back_too(app: &mut TestAppContex
 /// stays with that row, and does not look through the others again.
 #[gpui::test]
 fn one_row_that_comes_back_is_shown_where_it_is(app: &mut TestAppContext) {
-    let mut late = filled(app, 100.0, false, Place::Start);
+    let mut late = filled(app, windowed(100.0), false, Place::Start);
     late.resize(0..2_600, |_| 0.0);
     late.resize(2_601..ROWS, |_| 0.0);
     late.rest();
@@ -224,11 +240,7 @@ fn one_row_that_comes_back_is_shown_where_it_is(app: &mut TestAppContext) {
 /// Rows that have no content until it is loaded do not take the reader from where they are.
 #[gpui::test]
 fn rows_that_load_where_the_reader_went_stay_there(app: &mut TestAppContext) {
-    let reading = Reading {
-        windowed: true,
-        estimate: Some(60.0),
-    };
-    let mut feed = Feed::closed(app, reading);
+    let mut feed = Feed::closed(app, windowed(60.0));
     feed.open(&[], false, Vec::new());
     let mut late = Late::new(feed);
     let mut heights = vec![0.0; ROWS];
@@ -254,7 +266,7 @@ fn rows_that_load_where_the_reader_went_stay_there(app: &mut TestAppContext) {
 /// once all have their content.
 #[gpui::test]
 fn a_list_filled_at_rest_has_the_length_of_all_its_rows(app: &mut TestAppContext) {
-    let mut late = filled(app, 60.0, false, Place::Start);
+    let mut late = filled(app, windowed(60.0), false, Place::Start);
     late.resize(0..ROWS, |_| 0.0);
     late.rest();
     late.resize(0..ROWS, |_| 60.0);
@@ -269,7 +281,7 @@ fn a_list_filled_at_rest_has_the_length_of_all_its_rows(app: &mut TestAppContext
 /// A frame gets as far as its row budget allows, and a request names all it can.
 #[gpui::test]
 fn a_list_looks_through_its_empty_rows_in_few_frames(app: &mut TestAppContext) {
-    each(app, |mut late, context| {
+    each(app, windowed, |mut late, context| {
         late.posted.clear();
         late.resize(0..ROWS, |_| 0.0);
         assert!(late.deliver());
@@ -297,7 +309,7 @@ fn look_past(late: &mut Late, rows: usize) {
 /// A scroll or a focus that comes with the content is a newer wish than the edge.
 #[gpui::test]
 fn a_list_told_where_to_go_as_it_is_filled_goes_there(app: &mut TestAppContext) {
-    let mut late = filled(app, 60.0, false, Place::Start);
+    let mut late = filled(app, windowed(60.0), false, Place::Start);
     look_past(&mut late, 600);
     late.resize(0..ROWS, lines);
     late.send_along(vec![to_row(2_000)]);
@@ -311,6 +323,16 @@ fn a_list_told_where_to_go_as_it_is_filled_goes_there(app: &mut TestAppContext) 
     late.rest();
     late.assert_shown("told an offset");
     assert_eq!(late.feed.offset().to_bits(), 9_000.0_f64.to_bits());
+
+    // JS has mounted the rows there. The frame measures them, and would go back to the edge.
+    look_past(&mut late, 600);
+    let there = late.feed.offset();
+    assert!(there > 1_000.0, "{there}");
+    late.resize(0..ROWS, |_| 60.0);
+    late.send_along(vec![to_offset(there)]);
+    late.rest();
+    late.assert_shown("told the offset it has");
+    assert_eq!(late.feed.offset().to_bits(), there.to_bits());
 
     look_past(&mut late, 600);
     let row = late.feed.mounted.start + late.feed.mounted.len() / 2;
@@ -336,7 +358,7 @@ fn a_list_told_where_to_go_as_it_is_filled_goes_there(app: &mut TestAppContext) 
 /// is asked for in the frame of that, and not after its answer to the older one.
 #[gpui::test]
 fn a_list_asks_for_the_rows_at_its_edge_in_the_frame_of_the_fill(app: &mut TestAppContext) {
-    let mut late = filled(app, 60.0, false, Place::Start);
+    let mut late = filled(app, windowed(60.0), false, Place::Start);
     look_past(&mut late, 600);
     late.posted.clear();
     while late.posted.is_empty() {
@@ -348,4 +370,39 @@ fn a_list_asks_for_the_rows_at_its_edge_in_the_frame_of_the_fill(app: &mut TestA
     assert!(late.deliver());
     let asked: Vec<_> = late.posted.iter().map(|range| range.start()).collect();
     assert_eq!(asked, [0]);
+}
+
+/// JS reads a request, makes the fill, and only then answers the request, which takes the rows
+/// away that the list shows by now. The list has asked for them in the frame of the fill, so it
+/// is blank until JS answers that, and no longer.
+#[gpui::test]
+fn an_answer_to_an_older_request_blanks_a_filled_list_for_one_answer(app: &mut TestAppContext) {
+    let mut late = filled(app, windowed(60.0), false, Place::Start);
+    late.resize(0..ROWS, |_| 0.0);
+    assert!(late.deliver());
+    let older = loop {
+        late.feed.window.step(16);
+        let Some(range) = late.read_request() else {
+            continue;
+        };
+        if range.start() > 0 {
+            break range;
+        }
+        late.answer_to(range);
+        late.deliver();
+    };
+    assert!(late.feed.rows[0].node.is_some());
+    late.resize(0..ROWS, lines);
+    assert!(late.deliver());
+    assert_eq!(late.feed.read_row(), Some((0, (0.0, 20.0))));
+
+    late.answer_to(older);
+    assert!(late.deliver());
+    assert_eq!(late.feed.read_row(), None);
+    assert!(
+        late.answer(),
+        "the frame of the fill asked for the first rows"
+    );
+    assert!(late.deliver());
+    assert_eq!(late.feed.read_row(), Some((0, (0.0, 20.0))));
 }

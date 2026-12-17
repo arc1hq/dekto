@@ -3,6 +3,7 @@
 //! order, and placement of ready rows in either mode.
 
 use super::admission::{MAX_ADMITTED_ROWS, Placed, ROW_COMPUTATIONS_PER_FRAME, window_key};
+use super::emptied::Showing;
 use super::geometry::{
     ListGeometry, count_points, device_position, list_cross, measured_bounds, row_cross,
     row_extent, row_start,
@@ -62,6 +63,15 @@ pub(super) struct Kept<K> {
 }
 
 impl<K: Copy + PartialEq + std::fmt::Debug> Kept<K> {
+    /// The same for a list that goes back to the edge it keeps, its start or its end.
+    pub(super) fn at_edge(self) -> Self {
+        Self {
+            held: None,
+            offset: 0.0,
+            ..self
+        }
+    }
+
     /// The corrected logical offset over `rows`, after their extents changed;
     /// unclamped when it keeps a held row.
     pub(super) fn corrected<R: ListRows<Key = K>>(&self, rows: &R) -> f64 {
@@ -169,12 +179,16 @@ impl Renderer {
             }),
         };
         let keeps_end = self.keeps_end(id);
+        let showing = self.lists.showing.get(&id).copied().unwrap_or_default();
         let index = self.list_indices.get_mut(id);
+        // As in a windowed list, rows that all get their content may have been anywhere when the
+        // list showed none. A scroll that is held decides after that.
+        let mut returns = showing == Showing::Nothing && index.owes_most_empty_rows();
         if self.lists.row_phase == 0 {
             index.intrinsic_layouts = 0;
         }
         let position = Position::capture(index, anchor_geometry, offset);
-        let kept = Kept {
+        let mut kept = Kept {
             position,
             old_extent: anchor_row(position)
                 .and_then(|row| index.row_info(row))
@@ -189,7 +203,13 @@ impl Renderer {
         let mut processed =
             NodeSet::with_capacity_and_hasher(candidates.len(), NodeIdState::default());
         while let Some((row_id, priority)) = candidates.pop_front() {
-            if priority != self.lists.row_phase || !processed.insert(row_id) {
+            // A list that goes back to its edge has another anchor, after the phase of that. A
+            // row whose measurement was refused in its own phase is not drawn in a later one.
+            let late = priority < self.lists.row_phase
+                && !matches!(showing, Showing::Row(_))
+                && !self.list_indices.get(id).measured(row_id);
+            let due = priority == self.lists.row_phase || late;
+            if !due || !processed.insert(row_id) {
                 continue;
             }
             let previous_extent = self
@@ -235,6 +255,12 @@ impl Renderer {
                     accepted: true,
                 } => {
                     measured_any = true;
+                    let mut reordered = previous_extent.to_bits() != measured.to_bits();
+                    if returns && measured > 0.0 {
+                        (returns, reordered) = (false, true);
+                        self.start_over(tree, id);
+                        kept = kept.at_edge();
+                    }
                     let index = self.list_indices.get(id);
                     let length = index.total(
                         geometry.gap,
@@ -250,7 +276,7 @@ impl Renderer {
                         (length - f64::from(geometry.viewport)).max(0.0),
                     ));
                     scroll.place_logical(along(axis, corrected));
-                    if previous_extent.to_bits() != measured.to_bits() {
+                    if reordered {
                         self.update_sticky(tree, id, geometry, corrected, window.scale_factor());
                         candidates = self.window_candidates(tree, id, geometry, corrected).into();
                     }
@@ -271,6 +297,9 @@ impl Renderer {
             self.resolve_measured_scroll(tree, slot, ListGeometry { length, ..geometry });
         }
         self.place_measured_window(tree, slot, geometry, window, MeasuredMode::Mounted);
+        if self.lists.row_phase == self.lists.row_work.final_phase() {
+            self.note_mounted_shown(id, geometry);
+        }
     }
 
     /// One admitted candidate `candidate` of measured list `list` (laid out in `slot`),

@@ -373,9 +373,7 @@ impl RowIndex {
                 branch: if row.visible { capacity + position } else { 0 },
             };
         }
-        for cursor in (1..capacity).rev() {
-            nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
-        }
+        Self::sum_up(&mut nodes, capacity);
         let mode = ExtentMode::Fixed(rows.first().map_or(0.0, |row| row.extent));
         debug_assert!(
             zero_extents || rows.iter().all(|row| row.extent > 0.0),
@@ -403,6 +401,17 @@ impl RowIndex {
             cursor_visits: std::cell::Cell::new(0),
             #[cfg(test)]
             retention_probes: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Computes every inner node of a tree from its `capacity` leaves.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "`nodes` has twice `capacity` entries, so every inner node and its children are in it"
+    )]
+    fn sum_up(nodes: &mut [TreeNode], capacity: usize) {
+        for cursor in (1..capacity).rev() {
+            nodes[cursor] = Self::parent(cursor, nodes[cursor * 2], nodes[cursor * 2 + 1]);
         }
     }
 
@@ -558,16 +567,46 @@ impl RowIndex {
             .is_some_and(|rows| rows.owed.len() > rows.settled.len())
     }
 
-    /// Whether some rows are measured as they are now and none of those takes room. O(1)
-    /// where each does, and as far as the first that does anywhere else.
-    pub(super) fn takes_no_room(&self) -> bool {
+    /// Whether any shown row takes no room, measured so as it is now. O(1).
+    pub(super) fn has_settled_empty_rows(&self) -> bool {
         self.empty
             .as_ref()
             .is_some_and(|rows| !rows.settled.is_empty())
-            && !self
-                .rows
-                .iter()
-                .any(|row| row.visible && row.extent > 0.0 && self.is_measured(row))
+    }
+
+    /// The first shown row that takes room, measured so as it is now. It costs as many steps as
+    /// rows come before that.
+    pub(super) fn first_with_room(&self) -> Option<NodeId> {
+        self.rows
+            .iter()
+            .find(|row| row.visible && row.extent > 0.0 && self.is_measured(row))
+            .map(|row| row.id)
+    }
+
+    /// Takes the shown rows of no extent that are owed a measurement to have the estimated
+    /// extent again. O(n) at once, however many they are.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "filed positions are rows, whose leaves and all ancestors are in the complete tree"
+    )]
+    pub(super) fn forget_owed_empty_rows(&mut self) {
+        let ExtentMode::Estimated(estimate) = self.mode else {
+            unreachable!("only measured lists file empty rows");
+        };
+        let Some(rows) = self.empty.as_deref_mut() else {
+            return;
+        };
+        let owed = std::mem::take(&mut rows.owed);
+        if rows.settled.is_empty() {
+            self.empty = None;
+        }
+        for position in owed {
+            self.row_mut(position).extent = estimate;
+            self.nodes[self.capacity + position.0].summary = Self::leaf(self.row(position));
+        }
+        Self::sum_up(&mut self.nodes, self.capacity);
+        self.window = None;
+        self.touch();
     }
 
     /// The shown rows of no extent that are owed a measurement, outwards from row `from`,

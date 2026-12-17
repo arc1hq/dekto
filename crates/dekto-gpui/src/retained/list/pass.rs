@@ -238,19 +238,14 @@ impl Renderer {
             && main_axis(self.list_offset(id), axis).to_bits() == anchored_at.to_bits()
             && !self.focus.scroll_holds.contains_key(&id)
             && !self.list_size_settled(tree, id);
-        let blank = self
-            .lists
-            .windowed
-            .get(&id)
-            .is_some_and(|state| state.showing == Showing::Nothing);
+        // One that shows nothing has no place to keep, and may be about to go back to its edge.
+        let keeps = keeps && self.showing(id) != Showing::Nothing;
         self.layout_list_rows(tree, slot, geometry, scale, window);
         if !keeps {
             return;
         }
         let placed = main_axis(self.list_offset(id), axis);
         if let Some(state) = self.lists.windowed.get_mut(&id) {
-            // One that shows nothing has none, and may just have gone back to its edge.
-            let place = place.filter(|_| !blank);
             state.held = place.map(|position| HeldPlace { position, placed });
         } else if let Some(restore) = restore {
             self.lists.restores.insert(id, restore.kept_at(placed));
